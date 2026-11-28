@@ -78,3 +78,13 @@ func TestTasksShowPrintsTheLog(t *testing.T) {
 	assert.Contains(t, out.String(), "2026-11-21T18:30:00Z  agent:bee  comment: starting")
 	assert.Contains(t, out.String(), "2026-11-21T18:30:00Z  agent:bee  status done\n")
 }
+
+func TestTasksResumeAsksForTheTask(t *testing.T) {
+	open := sampleTask
+	open.Status = task.Open
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, open) })
+	var out bytes.Buffer
+	require.NoError(t, TasksResumeCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
+	assert.Equal(t, "POST /v1/tasks/"+sampleTask.ID+"/resume", s.path)
+	assert.Equal(t, sampleTask.ID+" open\n", out.String())
+}

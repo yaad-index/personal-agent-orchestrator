@@ -18,6 +18,31 @@ type TasksCmd struct {
 	Show   TasksShowCmd   `cmd:"" help:"Show one task."`
 	Create TasksCreateCmd `cmd:"" help:"Create a task, owned by the operator."`
 	Cancel TasksCancelCmd `cmd:"" help:"Cancel a task that is not over."`
+	Resume TasksResumeCmd `cmd:"" help:"Make a paused task open again, once its owner holds its tags."`
+}
+
+// TasksResumeCmd resumes a paused task as the operator.
+type TasksResumeCmd struct {
+	NodeFlags
+	ID string `arg:"" help:"The task's id."`
+}
+
+// Run implements tasks resume.
+func (c TasksResumeCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksResumeCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	t, err := cl.ResumeTask(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s %s\n", t.ID, t.Status)
+	return err
 }
 
 // TasksCancelCmd cancels a task as the operator.

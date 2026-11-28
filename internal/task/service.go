@@ -103,12 +103,8 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 			}
 		}
 	}
-	for _, tag := range t.Tags {
-		// By tag alone: a grant of one agent's name says nothing of the work
-		// that may be sent to every agent carrying a tag.
-		if !access.Allowed(s.Auth, who, access.Route, access.Resource{Kind: access.ResourceAgent, Tags: []string{tag}}) {
-			return Task{}, ErrNotFound
-		}
+	if _, ok := s.unheld(who, t.Tags); ok {
+		return Task{}, ErrNotFound
 	}
 	if t.Parent != "" {
 		p, _, err := s.Store.Get(t.Parent)
@@ -337,6 +333,83 @@ func (s *Service) cancel(ctx context.Context, who access.Subject, id, reason str
 	t.Status = Canceled
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Canceled, Text: reason})
 	if err := s.Store.Put(FolderArchive, t); err != nil {
+		return Task{}, err
+	}
+	s.changed()
+	return t, nil
+}
+
+// unheld returns a tag of tags that who does not hold now, read afresh: one
+// who may not send work to every agent carrying (ADR-0060 point 3). By tag
+// alone: a grant of one agent's name says nothing of the work that may be sent
+// to every agent carrying a tag.
+func (s *Service) unheld(who access.Subject, tags []string) (string, bool) {
+	for _, tag := range tags {
+		if !access.Allowed(s.Auth, who, access.Route, access.Resource{Kind: access.ResourceAgent, Tags: []string{tag}}) {
+			return tag, true
+		}
+	}
+	return "", false
+}
+
+// Unauthorized reports a tag of t its owner no longer holds, read afresh, and
+// whether there is one: a task is no stronger than its owner at dispatch, as
+// at creation (ADR-0060 point 3). An owner that is not a subject holds none.
+func (s *Service) Unauthorized(t Task) (string, bool) {
+	owner, err := access.ParseSubject(t.Owner)
+	if err != nil {
+		return "", true
+	}
+	return s.unheld(owner, t.Tags)
+}
+
+// Pause stops an open task pao may no longer dispatch, its owner having lost
+// tag, and records why. It is not dispatched until the operator resumes it
+// (ADR-0060 point 4). It reports false where the task was no longer open and
+// unassigned, so there was nothing to pause.
+func (s *Service) Pause(id, tag string) (Task, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, folder, err := s.Store.Get(id)
+	if err != nil {
+		return Task{}, false, err
+	}
+	if folder != FolderOpen || t.Status != Open || t.Assignee != "" {
+		return t, false, nil
+	}
+	t.Status = Paused
+	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: fmt.Sprintf("paused: its owner %s no longer holds tag %q", t.Owner, tag)})
+	if err := s.Store.Put(FolderOpen, t); err != nil {
+		return Task{}, false, err
+	}
+	s.changed()
+	return t, true, nil
+}
+
+// Resume makes a paused task open again, the operator's act alone, and only
+// once its owner holds every tag it carries again (ADR-0060 point 4).
+func (s *Service) Resume(who access.Subject, id string) (Task, error) {
+	if who.Kind != access.KindOperator {
+		return Task{}, fmt.Errorf("%w: only the operator resumes a task", ErrDenied)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, _, err := s.Store.Get(id)
+	if err != nil {
+		return Task{}, s.storeError(who, err)
+	}
+	if !s.visible(who, t) {
+		return Task{}, ErrNotFound
+	}
+	if t.Status != Paused {
+		return Task{}, fmt.Errorf("%w: task %s is %s, not paused", ErrBadRequest, t.ID, t.Status)
+	}
+	if tag, missing := s.Unauthorized(t); missing {
+		return Task{}, fmt.Errorf("%w: its owner %s still does not hold tag %q; grant it first, or cancel the task", ErrBadRequest, t.Owner, tag)
+	}
+	t.Status = Open
+	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "resumed"})
+	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err
 	}
 	s.changed()

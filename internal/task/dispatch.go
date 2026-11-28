@@ -160,6 +160,13 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		if d.inFlight(d.spawning, t.ID) {
 			continue
 		}
+		// A task is no stronger than its owner now: one whose owner lost a tag
+		// it carries is paused and shown, never run with it nor left waiting
+		// (ADR-0060 points 3 and 4).
+		if tag, missing := d.Svc.Unauthorized(t); missing {
+			d.pause(t, tag)
+			continue
+		}
 		agent, why := d.pick(t, candidates, busy)
 		if agent == "" && d.OneOffs != nil {
 			recipe, rwhy := d.pickRecipe(t)
@@ -183,6 +190,19 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		if d.assign(ctx, t.ID, agent) {
 			busy[agent] = true
 		}
+	}
+}
+
+// pause pauses t, whose owner no longer holds tag, and tells the operator.
+func (d *Dispatcher) pause(t Task, tag string) {
+	_, paused, err := d.Svc.Pause(t.ID, tag)
+	switch {
+	case err != nil:
+		slog.Warn("dispatch: could not pause a task its owner may no longer run", "task", t.ID, "error", err)
+	case paused && d.Warn != nil:
+		d.Warn(fmt.Sprintf("Task %s (%s) is paused: its owner %s no longer holds tag %q. Grant the tag again and resume it (pao tasks resume %s), or cancel it.", t.ID, t.Title, t.Owner, tag, t.ID))
+	case paused:
+		slog.Warn("task paused: its owner no longer holds a tag it carries", "task", t.ID, "owner", t.Owner, "tag", tag)
 	}
 }
 

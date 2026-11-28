@@ -9,6 +9,7 @@ pao tasks create --title "Weekly report" --description "Write it." --done "It is
 pao tasks list
 pao tasks show <id>
 pao tasks cancel <id> --reason "not needed"
+pao tasks resume <id>
 ```
 
 Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`. Every tag a task carries must be one its creator's own access reaches.
@@ -22,6 +23,8 @@ pao gives an open task to an agent that:
 - has budget headroom by its own profile's rule (see [budget.md](budget.md)).
 
 With no such agent, pao starts a one-off from a recipe whose tags cover the task's and whose account has headroom. The one-off is killed when the task is over, and what it made is harvested. If neither is possible, the task waits, and its log says why.
+
+Before it is given to any agent, a task's tags are checked again against its owner's access as it is now. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
 
 ## Secrets
 

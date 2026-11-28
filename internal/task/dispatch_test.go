@@ -115,7 +115,8 @@ func TestAnAgentMustCarryEveryTagAndBeReachableByTheOwner(t *testing.T) {
 	d.Pass(context.Background())
 	assert.Equal(t, "far", get(t, s, both.ID).Assignee, "the agent carrying only r is not given a task tagged r and x, though it runs and would be preferred")
 
-	// An owner that may not reach the only carrier.
+	// An owner that reaches one agent by name holds none of its tags: its task
+	// is paused, not sent on (ADR-0060 point 3).
 	fleet.candidates = []Candidate{{Name: "other", Tags: []string{"r", "x"}, Account: "sub"}}
 	g["agent:boss"] = []access.Grant{{Subject: access.Agent("boss"), Kind: access.ResourceAgent, Name: "far"}}
 	tk, err := s.Create(context.Background(), access.Operator, newTask("r"))
@@ -124,8 +125,59 @@ func TestAnAgentMustCarryEveryTagAndBeReachableByTheOwner(t *testing.T) {
 	require.NoError(t, s.Store.Put(FolderOpen, tk))
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
-	assert.Equal(t, Open, got.Status)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "no agent its owner may reach, and that reaches its tools, carries every tag of r")
+	assert.Equal(t, Paused, got.Status)
+	assert.Empty(t, fleet.sent("other"))
+}
+
+func TestATaskWhoseOwnerLostATagIsPausedShownAndNotRunUntilResumed(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
+	g := opGrants("r", "x")
+	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
+	var warned []string
+	d.Warn = func(text string) { warned = append(warned, text) }
+	tk := create(t, s, access.Operator, "r", "x")
+
+	g["operator"] = []access.Grant{tagGrant("operator", "r")} // x taken away after creation
+	d.Pass(context.Background())
+	got := get(t, s, tk.ID)
+	assert.Equal(t, Paused, got.Status)
+	assert.Empty(t, got.Assignee)
+	assert.Empty(t, fleet.sent("bee"), "never run with a tag its owner lost")
+	assert.Equal(t, LogEntry{At: at, By: Pao, Kind: EntryStatus, Status: Paused, Text: `paused: its owner operator no longer holds tag "x"`}, got.Log[len(got.Log)-1])
+	require.Len(t, warned, 1)
+	assert.Contains(t, warned[0], `Task `+tk.ID+` (Weekly report) is paused: its owner operator no longer holds tag "x"`)
+	assert.Contains(t, warned[0], "pao tasks resume "+tk.ID)
+
+	d.Pass(context.Background())
+	assert.Len(t, warned, 1, "told once, not on every pass")
+	assert.Empty(t, fleet.sent("bee"))
+
+	_, err := s.Resume(access.Operator, tk.ID)
+	assert.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `still does not hold tag "x"`)
+	_, err = s.Resume(access.Agent("bee"), tk.ID)
+	assert.ErrorIs(t, err, ErrDenied, "the operator's act alone")
+
+	g["operator"] = []access.Grant{tagGrant("operator", "r"), tagGrant("operator", "x")}
+	resumed, err := s.Resume(access.Operator, tk.ID)
+	require.NoError(t, err)
+	assert.Equal(t, Open, resumed.Status)
+	d.Pass(context.Background())
+	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "runs once its owner holds the tag again")
+	_, err = s.Resume(access.Operator, tk.ID)
+	assert.ErrorContains(t, err, "not paused")
+}
+
+func TestAPausedTaskCanBeCanceled(t *testing.T) {
+	g := opGrants("r")
+	d, s := dispatcher(t, g, &fakeFleet{}, nil)
+	tk := create(t, s, access.Operator, "r")
+	g["operator"] = nil
+	d.Pass(context.Background())
+	require.Equal(t, Paused, get(t, s, tk.ID).Status)
+	got, err := s.Cancel(context.Background(), access.Operator, tk.ID, "retired")
+	require.NoError(t, err)
+	assert.Equal(t, Canceled, got.Status)
 }
 
 func TestAnAgentHoldsOneTaskAtATime(t *testing.T) {

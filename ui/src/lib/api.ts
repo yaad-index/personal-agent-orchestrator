@@ -146,7 +146,7 @@ export const agentAction = (name: string, action: "start" | "stop" | "restart") 
 export const spawn = (recipe: string, name: string, channel = "") => call<Spawned>("POST", "/v1/temp", { recipe, name, channel });
 export const kill = (name: string) => call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}`);
 
-export type TaskStatus = "open" | "assigned" | "running" | "blocked" | "done" | "failed" | "canceled";
+export type TaskStatus = "open" | "paused" | "assigned" | "running" | "blocked" | "done" | "failed" | "canceled";
 
 export interface TaskAttachments {
   tools?: string[];
@@ -197,6 +197,7 @@ export interface NewTask {
 export const tasks = () => call<Task[]>("GET", "/v1/tasks");
 export const getTask = (id: string) => call<Task>("GET", `/v1/tasks/${encodeURIComponent(id)}`);
 export const createTask = (t: NewTask) => call<Task>("POST", "/v1/tasks", t);
+export const resumeTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/resume`);
 export const cancelTask = (id: string, reason: string) =>
   call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/cancel`, { reason });
 

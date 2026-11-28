@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getTask, cancelTask, type Task } from "../lib/api";
+  import { getTask, cancelTask, resumeTask, type Task } from "../lib/api";
   import { terminal, warns } from "../lib/tasks";
 
   let { id, onLost }: { id: string; onLost: (err: unknown) => void } = $props();
@@ -19,6 +19,19 @@
   }
 
   onMount(load);
+
+  async function resume() {
+    busy = true;
+    error = "";
+    try {
+      t = await resumeTask(id);
+    } catch (err) {
+      onLost(err);
+      error = err instanceof Error ? err.message : "Could not resume the task.";
+    } finally {
+      busy = false;
+    }
+  }
 
   async function cancel() {
     if (!t || !confirm(`Cancel "${t.title}"? A one-off agent started for it is harvested and removed.`)) return;
@@ -78,6 +91,16 @@
           </li>
         {/each}
       </ol>
+    {/if}
+
+    {#if t.status === "paused"}
+      <h2>Paused</h2>
+      <p class="muted">
+        pao will not run this task: its owner no longer holds a tag it carries. The log says which. Grant the tag again, then resume it, or cancel it.
+      </p>
+      <div class="actions">
+        <button disabled={busy} onclick={resume}>{busy ? "Resuming…" : "Resume task"}</button>
+      </div>
     {/if}
 
     {#if !terminal(t.status)}

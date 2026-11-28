@@ -65,6 +65,14 @@ func (a taskAPI) Cancel(ctx context.Context, id, reason string) (local.TaskJSON,
 	return local.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
 }
 
+func (a taskAPI) Resume(_ context.Context, id string) (local.TaskJSON, error) {
+	t, err := a.svc.Resume(access.Operator, id)
+	if err != nil {
+		return local.TaskJSON{}, err
+	}
+	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
+}
+
 // taskFleet is the node's agents as dispatch sees them: this node's agents, but
 // never the governor, which translates commands and runs no work.
 type taskFleet struct {
