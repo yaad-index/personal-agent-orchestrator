@@ -20,6 +20,7 @@ type TriggersCmd struct {
 	Remove TriggersRemoveCmd `cmd:"" help:"Remove a trigger; the tasks it fired stay."`
 	Fire   TriggersFireCmd   `cmd:"" help:"Fire a trigger now, by hand."`
 	Resume TriggersResumeCmd `cmd:"" help:"Make a paused trigger active again, once its owner holds its task's tags."`
+	Key    TriggersKeyCmd    `cmd:"" help:"Give a call trigger a new key; the old one fires nothing from then on."`
 }
 
 // TriggersListCmd lists the triggers.
@@ -123,8 +124,42 @@ func (c TriggersSetCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "%s %s\n", got.Name, got.State)
+	if _, err := fmt.Fprintf(w, "%s %s\n", got.Trigger.Name, got.Trigger.State); err != nil {
+		return err
+	}
+	return printKey(w, got.Trigger.Name, got.Key)
+}
+
+// printKey shows a call trigger's new key, the one time it is shown.
+func printKey(w io.Writer, name, key string) error {
+	if key == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "key: %s\nThis key is shown once and is not kept: store it where the caller reads it. A call fires %s with\n  POST /v1/signal/%s, header Authorization: Bearer <key>, the body its payload.\n", key, name, name)
 	return err
+}
+
+// TriggersKeyCmd gives a call trigger a new key.
+type TriggersKeyCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"The call trigger's name."`
+}
+
+// Run implements triggers key.
+func (c TriggersKeyCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TriggersKeyCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	key, err := cl.RotateTriggerKey(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	return printKey(w, c.Name, key)
 }
 
 // TriggersRemoveCmd removes a trigger.

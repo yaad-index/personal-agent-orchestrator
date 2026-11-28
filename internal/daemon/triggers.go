@@ -16,14 +16,37 @@ type triggersAPI struct{ e *trigger.Engine }
 
 var _ local.TriggersAPI = triggersAPI{}
 
-func (a triggersAPI) List(context.Context) ([]trigger.Trigger, error) { return a.e.Store.List() }
-
-func (a triggersAPI) Get(_ context.Context, name string) (trigger.Trigger, error) {
-	return a.e.Store.Get(name)
+// shown is a trigger as the operator is shown it: without its key's hash,
+// which is pao's alone.
+func shown(t trigger.Trigger) trigger.Trigger {
+	t.KeyHash = ""
+	return t
 }
 
-func (a triggersAPI) Set(_ context.Context, t trigger.Trigger) (trigger.Trigger, error) {
-	return a.e.Set(access.Operator, t)
+func (a triggersAPI) List(context.Context) ([]trigger.Trigger, error) {
+	ts, err := a.e.Store.List()
+	for i := range ts {
+		ts[i] = shown(ts[i])
+	}
+	return ts, err
+}
+
+func (a triggersAPI) Get(_ context.Context, name string) (trigger.Trigger, error) {
+	t, err := a.e.Store.Get(name)
+	return shown(t), err
+}
+
+func (a triggersAPI) Set(_ context.Context, t trigger.Trigger) (local.SetTriggerJSON, error) {
+	got, key, err := a.e.Set(access.Operator, t)
+	return local.SetTriggerJSON{Trigger: shown(got), Key: key}, err
+}
+
+func (a triggersAPI) RotateKey(_ context.Context, name string) (string, error) {
+	return a.e.RotateKey(name)
+}
+
+func (a triggersAPI) Call(ctx context.Context, name, key, payload string) (task.Task, error) {
+	return a.e.FireCall(ctx, name, key, payload)
 }
 
 func (a triggersAPI) Remove(_ context.Context, name string) error { return a.e.Remove(name) }
@@ -33,5 +56,6 @@ func (a triggersAPI) Fire(ctx context.Context, name, payload string) (task.Task,
 }
 
 func (a triggersAPI) Resume(_ context.Context, name string) (trigger.Trigger, error) {
-	return a.e.Resume(name)
+	t, err := a.e.Resume(name)
+	return shown(t), err
 }

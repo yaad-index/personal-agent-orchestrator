@@ -18,7 +18,7 @@ func TestTriggersSetSendsTheFilesTrigger(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "weekly.yaml")
 	require.NoError(t, os.WriteFile(f, []byte("name: weekly\nsignal:\n  kind: time\n  daily: \"07:30\"\ntask:\n  title: Weekly report\n  description: Write it.\n  done: Posted.\n  tags: [reports]\n"), 0o600))
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, trigger.Trigger{Name: "weekly", State: trigger.Active})
+		writeJSON(w, 200, map[string]any{"trigger": trigger.Trigger{Name: "weekly", State: trigger.Active}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, TriggersSetCmd{NodeFlags: s.flags(t), File: f}.run(&out))
@@ -49,4 +49,24 @@ func TestTriggersFireAndList(t *testing.T) {
 	out.Reset()
 	require.NoError(t, TriggersListCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Equal(t, "weekly\tpaused\tevery 24h\tt-1\n", out.String())
+}
+
+func TestANewCallTriggersKeyIsPrintedOnce(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "alert.yaml")
+	require.NoError(t, os.WriteFile(f, []byte("name: alert\nsignal: {kind: call}\ntask:\n  title: Look\n  description: Look at it.\n  done: Looked.\n  tags: [ops]\n"), 0o600))
+	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/triggers/alert/key" {
+			writeJSON(w, 200, map[string]string{"key": "pt_rotated"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"trigger": trigger.Trigger{Name: "alert", State: trigger.Active}, "key": "pt_new"})
+	})
+	var out bytes.Buffer
+	require.NoError(t, TriggersSetCmd{NodeFlags: s.flags(t), File: f}.run(&out))
+	assert.Contains(t, out.String(), "alert active\nkey: pt_new\n")
+	assert.Contains(t, out.String(), "POST /v1/signal/alert")
+	out.Reset()
+	require.NoError(t, TriggersKeyCmd{NodeFlags: s.flags(t), Name: "alert"}.run(&out))
+	assert.Contains(t, out.String(), "key: pt_rotated")
+	assert.Equal(t, "POST /v1/triggers/alert/key", s.path)
 }
