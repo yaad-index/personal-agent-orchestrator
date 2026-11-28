@@ -289,7 +289,7 @@ func (s *Service) report(ctx context.Context, who access.Subject, id string, r R
 	if !assigned(who, t) {
 		return Task{}, "", ErrNotAssignee
 	}
-	if t.Status.Terminal() {
+	if t.stopped() {
 		return Task{}, "", fmt.Errorf("%w: task %s is %s and takes no more reports", ErrBadRequest, t.ID, t.Status)
 	}
 	if err := s.approve(ctx, who, ActionReport, map[string]string{"id": id, "status": string(r.Status)}); err != nil {
@@ -421,6 +421,32 @@ func (s *Service) Pause(id, tag string) (Task, bool, error) {
 	return t, true, nil
 }
 
+// PauseRun stops the run of a task a one-off is working, its owner having lost
+// tag, which a call under the task's standing authorization found (ADR-0062
+// point 4). The task keeps its assignee until the dispatcher removes the
+// one-off, and is not dispatched again until the operator resumes it. It
+// reports false where there was no such run to pause.
+func (s *Service) PauseRun(id, tag string) (Task, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, _, err := s.Store.Get(id)
+	if err != nil {
+		return Task{}, false, err
+	}
+	// A one-off taken back after a failed handoff keeps OneOff with no
+	// assignee: there is no run to pause.
+	if t.stopped() || !t.OneOff || t.Assignee == "" {
+		return t, false, nil
+	}
+	t.Status = Paused
+	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: fmt.Sprintf("paused: its owner %s no longer holds tag %q; its one-off is stopped", t.Owner, tag)})
+	if err := s.Store.Put(FolderOpen, t); err != nil {
+		return Task{}, false, err
+	}
+	s.changed()
+	return t, true, nil
+}
+
 // Resume makes a paused task open again, the operator's act alone, and only
 // once its owner holds every tag it carries again (ADR-0060 point 4).
 func (s *Service) Resume(ctx context.Context, who access.Subject, id string) (Task, error) {
@@ -448,10 +474,15 @@ func (s *Service) resume(who access.Subject, id string) (Task, error) {
 	if t.Status != Paused {
 		return Task{}, fmt.Errorf("%w: task %s is %s, not paused", ErrBadRequest, t.ID, t.Status)
 	}
+	if t.Assignee != "" && !t.Removed {
+		return Task{}, fmt.Errorf("%w: task %s's one-off %s is still being stopped; try again shortly", ErrBadRequest, t.ID, t.Assignee)
+	}
 	if tag, missing := s.Unauthorized(t); missing {
 		return Task{}, fmt.Errorf("%w: its owner %s still does not hold tag %q; grant it first, or cancel the task", ErrBadRequest, t.Owner, tag)
 	}
 	t.Status = Open
+	// A run that was paused is dispatched afresh, as if never handed out.
+	t.Assignee, t.OneOff, t.Removed, t.Transcript = "", false, false, ""
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "resumed"})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err

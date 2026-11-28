@@ -175,12 +175,12 @@ func (d *Dispatcher) kill(ctx context.Context, owner access.Subject, name string
 	}
 }
 
-// remove kills the one-off agent of a task that is over, harvesting first, and
-// notes it in the task's log.
+// remove kills the one-off agent of a task that is over or paused, harvesting
+// first, and notes it in the task's log.
 func (d *Dispatcher) remove(ctx context.Context, id string) {
 	defer d.end(d.removing, id)
 	t, _, err := d.Svc.Store.Get(id)
-	if err != nil || !t.Status.Terminal() || !t.OneOff || t.Removed || t.Assignee == "" {
+	if err != nil || !t.stopped() || !t.OneOff || t.Removed || t.Assignee == "" {
 		return
 	}
 	owner, err := access.ParseSubject(t.Owner)

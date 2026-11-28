@@ -137,7 +137,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	for _, e := range all {
 		t := e.Task
 		switch {
-		case t.Assignee != "" && !t.Status.Terminal():
+		case t.Assignee != "" && !t.stopped():
 			busy[t.Assignee] = true
 			d.watch(t)
 		case t.Assignee != "" && t.OneOff && !t.Removed:
@@ -201,9 +201,27 @@ func (d *Dispatcher) pause(ctx context.Context, t Task, tag string) {
 		slog.Warn("dispatch: could not pause a task its owner may no longer run", "task", t.ID, "error", err)
 		return
 	}
-	if !paused {
+	if paused {
+		d.tellPaused(ctx, t, tag)
+	}
+}
+
+// PauseRun pauses the run of task id, which a one-off is working, its owner
+// no longer holding tag (ADR-0062 point 4): the one-off is removed on the next
+// pass and the operator and the owner are told as for any pause.
+func (d *Dispatcher) PauseRun(ctx context.Context, id, tag string) {
+	t, paused, err := d.Svc.PauseRun(id, tag)
+	if err != nil {
+		slog.Warn("dispatch: could not pause a run its owner may no longer authorize", "task", id, "error", err)
 		return
 	}
+	if paused {
+		d.tellPaused(ctx, t, tag)
+	}
+}
+
+// tellPaused tells the operator and the owner that t is paused.
+func (d *Dispatcher) tellPaused(ctx context.Context, t Task, tag string) {
 	warn := fmt.Sprintf("Task %s (%s) is paused: its owner %s no longer holds tag %q. Grant the tag again and resume it (pao tasks resume %s), or cancel it.", t.ID, t.Title, t.Owner, tag, t.ID)
 	// For a task the operator owns, the warning is the owner's notice
 	// (ADR-0061 point 4), not a second one beside it.
