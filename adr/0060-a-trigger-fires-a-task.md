@@ -1,6 +1,6 @@
 # ADR 0060: A trigger fires a task, from a signal, under its owner's tags read afresh
 
-**Status:** Proposed
+**Status:** Accepted (2026-11-28)
 
 Builds on ADR-0037 (the task and its dispatch-and-report model), ADR-0041 (task-agents), ADR-0044 (the tag as the capability primitive), ADR-0012 (grants and the access matrix), ADR-0006 (temporary agents) and ADR-0058 point 6 (where pao tells a user about their agents). Supersedes nothing.
 
