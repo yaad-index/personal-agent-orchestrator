@@ -51,6 +51,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
@@ -75,6 +76,9 @@ type Options struct {
 	PromptSettle time.Duration
 	// DispatchEvery is how often open tasks are dispatched; zero is every 5s.
 	DispatchEvery time.Duration
+	// TriggerEvery is how often the triggers' schedules are checked; zero is
+	// once a minute (ADR-0060 point 2).
+	TriggerEvery time.Duration
 	// BudgetReader builds a metered account's reader; nil builds the reader the
 	// account's config names.
 	BudgetReader func(config.Account) (budget.Reader, error)
@@ -494,6 +498,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	dispatcher.OneOffs = taskOneOffs{mgr: mgr, secrets: secrets, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
 	dispatcher.SecretPath = secrets.Path
+	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Warn: warnOperators}
+	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
 	dispatcher.Injected = func(secret string) (string, []string, bool) {
 		r := injectRule(cfg.Orchestrator, secret)
 		if r == nil {
@@ -640,6 +646,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	go book.Run(budgetCtx, cfg.Orchestrator.Budget.Poll)
 	go dispatcher.Run(budgetCtx, opts.DispatchEvery)
+	triggerEvery := opts.TriggerEvery
+	if triggerEvery <= 0 {
+		triggerEvery = time.Minute
+	}
+	go triggers.Run(budgetCtx, triggerEvery)
 	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(cfg.Profiles))
 
 	restarting := false

@@ -66,6 +66,8 @@ type New struct {
 	How         string
 	Tags        []string
 	Parent      string
+	// Trigger names the trigger whose firing makes the task (ADR-0060).
+	Trigger     string
 	Attachments Attachments
 }
 
@@ -85,7 +87,7 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	t := Task{
 		ID: id, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How,
-		Tags: n.Tags, Owner: who.String(), Parent: n.Parent, Attachments: n.Attachments,
+		Tags: n.Tags, Owner: who.String(), Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments,
 		Status: Open, Created: at, Updated: at,
 	}
 	if err := t.Validate(); err != nil {

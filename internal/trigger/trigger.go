@@ -1,0 +1,196 @@
+// Package trigger is what fires a task (ADR-0060): a stored definition of an
+// owner, the signal it waits for and the task it fires. A firing creates an
+// ordinary task (ADR-0037), owned by the trigger's owner, which pao dispatches
+// by its tags as any other. A trigger runs nothing itself.
+package trigger
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+)
+
+// The kinds of signal a trigger waits for (ADR-0060 point 2).
+const (
+	// SignalTime is a schedule pao checks about once a minute.
+	SignalTime = "time"
+	// SignalManual is fired on demand by the operator.
+	SignalManual = "manual"
+)
+
+// The states of a trigger.
+const (
+	// Active fires on its signal.
+	Active = "active"
+	// Paused does not fire until the operator resumes it: its owner no longer
+	// holds a tag its task carries (ADR-0060 point 4).
+	Paused = "paused"
+)
+
+// MinEvery is the shortest interval a schedule may repeat at: pao checks about
+// once a minute, so a shorter one would not be kept anyway.
+const MinEvery = time.Minute
+
+// MaxLog is how many log entries a trigger keeps, the oldest let go first.
+const MaxLog = 50
+
+var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// Signal is what a trigger waits for.
+type Signal struct {
+	// Kind is time or manual.
+	Kind string `yaml:"kind" json:"kind"`
+	// Every repeats a time signal at this interval, from the last firing.
+	Every string `yaml:"every,omitempty" json:"every,omitempty"`
+	// Daily fires a time signal once a day at this time, "HH:MM", in the
+	// node's local time.
+	Daily string `yaml:"daily,omitempty" json:"daily,omitempty"`
+}
+
+// Spec is the task a trigger fires, defined inline (ADR-0060 point 1).
+type Spec struct {
+	Title       string           `yaml:"title" json:"title"`
+	Description string           `yaml:"description" json:"description"`
+	Done        string           `yaml:"done" json:"done"`
+	How         string           `yaml:"how,omitempty" json:"how,omitempty"`
+	Tags        []string         `yaml:"tags" json:"tags"`
+	Attachments task.Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
+}
+
+// Entry is one thing that happened to a trigger.
+type Entry struct {
+	At time.Time `yaml:"at" json:"at"`
+	// Text says what: a task it fired, a firing it skipped and why, a pause or
+	// a resume.
+	Text string `yaml:"text" json:"text"`
+	// Task is the task a firing created, if any.
+	Task string `yaml:"task,omitempty" json:"task,omitempty"`
+}
+
+// Trigger is one trigger.
+type Trigger struct {
+	Name string `yaml:"name" json:"name"`
+	// Owner is the subject its tasks belong to, as grants name it.
+	Owner  string `yaml:"owner" json:"owner"`
+	Signal Signal `yaml:"signal" json:"signal"`
+	Task   Spec   `yaml:"task" json:"task"`
+	// State is active or paused.
+	State string `yaml:"state" json:"state"`
+	// Created is when it was made; a schedule counts from it until it fires.
+	Created time.Time `yaml:"created" json:"created"`
+	// Fired is when it last created a task, and LastTask that task.
+	Fired    time.Time `yaml:"fired,omitempty" json:"fired,omitzero"`
+	LastTask string    `yaml:"last_task,omitempty" json:"last_task,omitempty"`
+	// Checked is the last scheduled time it was considered for, fired or not,
+	// so a firing that was skipped is not tried again for the same time.
+	Checked time.Time `yaml:"checked,omitempty" json:"checked,omitzero"`
+	Log     []Entry   `yaml:"log,omitempty" json:"log,omitempty"`
+}
+
+// Validate reports whether t is a whole trigger.
+func (t Trigger) Validate() error {
+	var errs []error
+	if !namePattern.MatchString(t.Name) {
+		errs = append(errs, fmt.Errorf("name %q must be lowercase letters, digits, '-' or '_', at most 64", t.Name))
+	}
+	switch t.State {
+	case Active, Paused:
+	default:
+		errs = append(errs, fmt.Errorf("state %q is not %s or %s", t.State, Active, Paused))
+	}
+	if err := t.Signal.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	// the task it fires must be one, as any task is checked when made
+	probe := task.Task{ID: "t-20000101-000000-000000", Title: t.Task.Title, Description: t.Task.Description, Done: t.Task.Done, How: t.Task.How, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Owner: t.Owner, Status: task.Open}
+	if err := probe.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("task: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+func (s Signal) validate() error {
+	switch s.Kind {
+	case SignalManual:
+		if s.Every != "" || s.Daily != "" {
+			return errors.New("a manual signal has no schedule")
+		}
+		return nil
+	case SignalTime:
+		if (s.Every == "") == (s.Daily == "") {
+			return errors.New("a time signal has one of every or daily")
+		}
+		if s.Every != "" {
+			d, err := time.ParseDuration(s.Every)
+			if err != nil || d < MinEvery {
+				return fmt.Errorf("every %q must be a duration of at least %s", s.Every, MinEvery)
+			}
+			return nil
+		}
+		if _, _, err := clock(s.Daily); err != nil {
+			return err
+		}
+		return nil
+	}
+	return fmt.Errorf("signal kind %q is not %s or %s", s.Kind, SignalTime, SignalManual)
+}
+
+func clock(s string) (int, int, error) {
+	t, err := time.Parse("15:04", s)
+	if err != nil || !strings.Contains(s, ":") || len(s) != 5 {
+		return 0, 0, fmt.Errorf("daily %q must be a time of day, HH:MM", s)
+	}
+	return t.Hour(), t.Minute(), nil
+}
+
+// Due returns the latest scheduled time of a time trigger at or before now that
+// it has not yet been considered for, and whether there is one. Missed times
+// collapse to the latest, so a trigger whose node was down fires once at start,
+// not once per time it missed (ADR-0060 point 2).
+func (t Trigger) Due(now time.Time) (time.Time, bool) {
+	if t.State != Active || t.Signal.Kind != SignalTime {
+		return time.Time{}, false
+	}
+	since := t.Created
+	if t.Checked.After(since) {
+		since = t.Checked
+	}
+	var at time.Time
+	if t.Signal.Every != "" {
+		every, err := time.ParseDuration(t.Signal.Every)
+		if err != nil {
+			return time.Time{}, false
+		}
+		at = since.Add(every)
+		if at.After(now) {
+			return time.Time{}, false
+		}
+		// the latest step at or before now
+		at = at.Add(now.Sub(at) / every * every)
+	} else {
+		h, m, err := clock(t.Signal.Daily)
+		if err != nil {
+			return time.Time{}, false
+		}
+		local := now.In(time.Local)
+		at = time.Date(local.Year(), local.Month(), local.Day(), h, m, 0, 0, time.Local)
+		if at.After(now) {
+			at = at.AddDate(0, 0, -1)
+		}
+	}
+	if !at.After(since) {
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+func (t *Trigger) add(e Entry) {
+	t.Log = append(t.Log, e)
+	if over := len(t.Log) - MaxLog; over > 0 {
+		t.Log = append([]Entry(nil), t.Log[over:]...)
+	}
+}

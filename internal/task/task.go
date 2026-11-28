@@ -71,6 +71,8 @@ type Task struct {
 	Owner string `yaml:"owner" json:"owner"`
 	// Parent is the task this one was created from, if any (ADR-0036 point 5).
 	Parent string `yaml:"parent,omitempty" json:"parent,omitempty"`
+	// Trigger is the trigger whose firing created it, if any (ADR-0060 point 1).
+	Trigger string `yaml:"trigger,omitempty" json:"trigger,omitempty"`
 	// Attachments are what an agent needs to run it.
 	Attachments Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
 	// Status is where it is in its life.

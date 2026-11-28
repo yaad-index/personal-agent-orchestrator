@@ -26,6 +26,38 @@ With no such agent, pao starts a one-off from a recipe whose tags cover the task
 
 Before it is given to any agent, a task's tags are checked again against its owner's access as it is now. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
 
+## Triggers
+
+A trigger fires a task (ADR-0060): on a schedule, or by hand. Each firing makes an ordinary task, owned by the trigger's owner and named after the trigger, which pao dispatches as above. A trigger is defined in a YAML file and set from the command line; the operator owns it.
+
+```yaml
+# weekly.yaml
+name: weekly-report
+signal:
+  kind: time        # or manual
+  daily: "07:30"    # node local time; or every: 6h (at least 1m)
+task:
+  title: Weekly report
+  description: Write the weekly report.
+  done: It is posted.
+  tags: [reports]
+```
+
+```
+pao triggers set weekly.yaml
+pao triggers list
+pao triggers show weekly-report
+pao triggers fire weekly-report --payload "anything the task should read"
+pao triggers resume weekly-report
+pao triggers remove weekly-report
+```
+
+- pao checks schedules about once a minute, so a firing may come a minute or two late. Exact-time work belongs to the system's own scheduler. A trigger whose times were missed while pao was down fires once at start, for the latest of them.
+- A trigger does not fire while the last task it made is not over. The skipped firing is recorded in its log, and firing it by hand is refused until that task is done, failed or canceled.
+- The owner must hold every tag of the task when the trigger is set, and again each time it fires. If the owner has lost one, the trigger is paused, it makes no task, and the operator is told. `pao triggers resume` makes it active again once the tag is held; the times it missed while paused are not fired.
+- A payload given when firing is put in the task's description, as text to read. It changes nothing else about the task.
+- Removing a trigger leaves the tasks it made as they are.
+
 ## Secrets
 
 A task can name a secret configured on the node:
