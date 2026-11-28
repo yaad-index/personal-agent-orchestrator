@@ -47,7 +47,21 @@ To watch one such task anyway, create it with `--still-ask` (or tick "Still ask"
 
 The owner's grants are read again on each call. If the owner has lost one of the task's tags, the call is refused and the task is paused. Its one-off is removed, and what it made is harvested. `pao tasks resume <id>` starts it again on a new one-off once the tag is held again.
 
-A deny rule in the gate's policy refuses its call even here, and even for the operator. Before listing a tag, review what its tools can do and add deny rules for the calls that must never run. Where one tool reaches many things, such as a generic turn-off, match on the arguments.
+A deny rule in the gate's policy refuses its call even here, and even for the operator. Before listing a tag, review what its tools can do and sort their calls into three groups:
+- **allow**: runs unasked, the default for a call in scope;
+- **deny**: never runs;
+- **ask**: the operator is asked first, even here. A call no one answers in time is refused.
+
+Deny and ask are rules in `policy.json` in the state directory: a tool, a regular expression over the call's arguments as JSON with sorted keys, and `"effect": "deny"` or `"effect": "ask"`. A deny is checked first, then an ask, then everything else. Where one tool reaches many things, such as a generic turn-off, match on the arguments. A tool from an MCP server is named `pao.<server>__<tool>` there, for example `pao.ha__HassTurnOff`:
+
+```json
+[
+  {"tool": "pao.ha__HassTurnOff", "match": "\"domain\":\"alarm_control_panel\"", "effect": "deny"},
+  {"tool": "pao.ha__HassTurnOff", "match": "\"domain\":\"lock\"", "effect": "ask"}
+]
+```
+
+Answering "always" to a question an ask rule raised allows that call once: the rule asks again next time.
 
 ## Telling the owner
 
