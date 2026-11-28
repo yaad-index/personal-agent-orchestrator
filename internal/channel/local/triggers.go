@@ -1,0 +1,157 @@
+package local
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
+)
+
+// TriggersAPI is the operator's control of triggers (ADR-0060): what they are,
+// making and removing them, firing one by hand and resuming a paused one.
+type TriggersAPI interface {
+	List(ctx context.Context) ([]trigger.Trigger, error)
+	Get(ctx context.Context, name string) (trigger.Trigger, error)
+	// Set makes or replaces a trigger owned by the operator.
+	Set(ctx context.Context, t trigger.Trigger) (trigger.Trigger, error)
+	Remove(ctx context.Context, name string) error
+	// Fire fires a trigger by hand, with an optional payload for its task to
+	// read, and returns the task it made.
+	Fire(ctx context.Context, name, payload string) (task.Task, error)
+	Resume(ctx context.Context, name string) (trigger.Trigger, error)
+}
+
+// FireJSON is a request to fire a trigger by hand.
+type FireJSON struct {
+	Payload string `json:"payload,omitempty"`
+}
+
+// WithTriggers serves the trigger routes.
+func WithTriggers(a TriggersAPI) Option { return func(s *Server) { s.triggers = a } }
+
+func (s *Server) registerTriggers(mux *http.ServeMux) {
+	if s.triggers == nil {
+		return
+	}
+	mux.HandleFunc("GET /v1/triggers", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.triggers.List(r.Context())
+		if err != nil {
+			writeError(w, triggerStatus(err), err.Error())
+			return
+		}
+		if out == nil {
+			out = []trigger.Trigger{}
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
+	mux.HandleFunc("GET /v1/triggers/{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		t, err := s.triggers.Get(r.Context(), r.PathValue("name"))
+		if err != nil {
+			writeError(w, triggerStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	}))
+	mux.HandleFunc("PUT /v1/triggers/{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		var t trigger.Trigger
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<17)).Decode(&t); err != nil {
+			writeError(w, http.StatusBadRequest, "the body must be a trigger")
+			return
+		}
+		if t.Name != r.PathValue("name") {
+			writeError(w, http.StatusBadRequest, "the trigger's name is the one in the path")
+			return
+		}
+		out, err := s.triggers.Set(r.Context(), t)
+		if err != nil {
+			writeError(w, triggerStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
+	mux.HandleFunc("DELETE /v1/triggers/{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.triggers.Remove(r.Context(), r.PathValue("name")); err != nil {
+			writeError(w, triggerStatus(err), err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	mux.HandleFunc("POST /v1/triggers/{name}/fire", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		var req FireJSON
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "a fire request is a JSON object")
+			return
+		}
+		t, err := s.triggers.Fire(r.Context(), r.PathValue("name"), req.Payload)
+		if err != nil {
+			writeError(w, triggerStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	}))
+	mux.HandleFunc("POST /v1/triggers/{name}/resume", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		t, err := s.triggers.Resume(r.Context(), r.PathValue("name"))
+		if err != nil {
+			writeError(w, triggerStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	}))
+}
+
+func triggerStatus(err error) int {
+	switch {
+	case errors.Is(err, trigger.ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, trigger.ErrBusy), errors.Is(err, trigger.ErrPaused), errors.Is(err, trigger.ErrUnauthorized):
+		return http.StatusConflict
+	case errors.Is(err, ErrBadRequest), errors.Is(err, trigger.ErrInvalid), errors.Is(err, trigger.ErrForbidden), errors.Is(err, task.ErrBadRequest):
+		return http.StatusBadRequest
+	default:
+		return tempStatus(err)
+	}
+}
+
+// Triggers lists the triggers.
+func (c *Client) Triggers(ctx context.Context) ([]trigger.Trigger, error) {
+	var out []trigger.Trigger
+	err := c.do(ctx, http.MethodGet, "/v1/triggers", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// Trigger reads one trigger.
+func (c *Client) Trigger(ctx context.Context, name string) (trigger.Trigger, error) {
+	var out trigger.Trigger
+	err := c.do(ctx, http.MethodGet, "/v1/triggers/"+url.PathEscape(name), nil, http.StatusOK, &out)
+	return out, err
+}
+
+// SetTrigger makes or replaces a trigger.
+func (c *Client) SetTrigger(ctx context.Context, t trigger.Trigger) (trigger.Trigger, error) {
+	var out trigger.Trigger
+	err := c.do(ctx, http.MethodPut, "/v1/triggers/"+url.PathEscape(t.Name), t, http.StatusOK, &out)
+	return out, err
+}
+
+// RemoveTrigger removes a trigger.
+func (c *Client) RemoveTrigger(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/triggers/"+url.PathEscape(name), nil, http.StatusNoContent, nil)
+}
+
+// FireTrigger fires a trigger by hand and returns the task it made.
+func (c *Client) FireTrigger(ctx context.Context, name, payload string) (task.Task, error) {
+	var out task.Task
+	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/fire", FireJSON{Payload: payload}, http.StatusOK, &out)
+	return out, err
+}
+
+// ResumeTrigger resumes a paused trigger.
+func (c *Client) ResumeTrigger(ctx context.Context, name string) (trigger.Trigger, error) {
+	var out trigger.Trigger
+	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/resume", nil, http.StatusOK, &out)
+	return out, err
+}

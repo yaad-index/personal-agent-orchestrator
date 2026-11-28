@@ -1,0 +1,200 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
+)
+
+// TriggersCmd groups the commands on triggers, which fire tasks (ADR-0060).
+type TriggersCmd struct {
+	List   TriggersListCmd   `cmd:"" help:"List the triggers."`
+	Show   TriggersShowCmd   `cmd:"" help:"Show one trigger and what it did."`
+	Set    TriggersSetCmd    `cmd:"" help:"Make or replace a trigger, owned by the operator, from a YAML file."`
+	Remove TriggersRemoveCmd `cmd:"" help:"Remove a trigger; the tasks it fired stay."`
+	Fire   TriggersFireCmd   `cmd:"" help:"Fire a trigger now, by hand."`
+	Resume TriggersResumeCmd `cmd:"" help:"Make a paused trigger active again, once its owner holds its task's tags."`
+}
+
+// TriggersListCmd lists the triggers.
+type TriggersListCmd struct{ NodeFlags }
+
+// Run implements triggers list.
+func (c TriggersListCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TriggersListCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	ts, err := cl.Triggers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range ts {
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", t.Name, t.State, signalText(t.Signal), t.LastTask); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func signalText(s trigger.Signal) string {
+	switch {
+	case s.Every != "":
+		return "every " + s.Every
+	case s.Daily != "":
+		return "daily " + s.Daily
+	}
+	return s.Kind
+}
+
+// TriggersShowCmd shows one trigger.
+type TriggersShowCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"The trigger's name."`
+}
+
+// Run implements triggers show.
+func (c TriggersShowCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TriggersShowCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	t, err := cl.Trigger(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "name:      %s\nstate:     %s\nsignal:    %s\nowner:     %s\ntask:      %s\ntags:      %s\n", t.Name, t.State, signalText(t.Signal), t.Owner, t.Task.Title, strings.Join(t.Task.Tags, ", "))
+	if t.LastTask != "" {
+		fmt.Fprintf(&b, "last task: %s (%s)\n", t.LastTask, t.Fired.Format(time.RFC3339))
+	}
+	for _, e := range t.Log {
+		fmt.Fprintf(&b, "  %s  %s", e.At.Format(time.RFC3339), e.Text)
+		if e.Task != "" {
+			fmt.Fprintf(&b, " (%s)", e.Task)
+		}
+		b.WriteString("\n")
+	}
+	_, err = io.WriteString(w, b.String())
+	return err
+}
+
+// TriggersSetCmd makes or replaces a trigger from a file.
+type TriggersSetCmd struct {
+	NodeFlags
+	File string `arg:"" type:"existingfile" help:"A YAML file holding the trigger: name, signal and task."`
+}
+
+// Run implements triggers set.
+func (c TriggersSetCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TriggersSetCmd) run(w io.Writer) error {
+	b, err := os.ReadFile(c.File)
+	if err != nil {
+		return err
+	}
+	var t trigger.Trigger
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&t); err != nil {
+		return fmt.Errorf("%s: %w", c.File, err)
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	got, err := cl.SetTrigger(ctx, t)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s %s\n", got.Name, got.State)
+	return err
+}
+
+// TriggersRemoveCmd removes a trigger.
+type TriggersRemoveCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"The trigger's name."`
+}
+
+// Run implements triggers remove.
+func (c TriggersRemoveCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TriggersRemoveCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	if err := cl.RemoveTrigger(ctx, c.Name); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s removed\n", c.Name)
+	return err
+}
+
+// TriggersFireCmd fires a trigger by hand.
+type TriggersFireCmd struct {
+	NodeFlags
+	Name    string `arg:"" help:"The trigger's name."`
+	Payload string `help:"Text the task is given to read, as data."`
+}
+
+// Run implements triggers fire.
+func (c TriggersFireCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TriggersFireCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	t, err := cl.FireTrigger(ctx, c.Name, c.Payload)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, t.ID)
+	return err
+}
+
+// TriggersResumeCmd resumes a paused trigger.
+type TriggersResumeCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"The trigger's name."`
+}
+
+// Run implements triggers resume.
+func (c TriggersResumeCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TriggersResumeCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	t, err := cl.ResumeTrigger(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s %s\n", t.Name, t.State)
+	return err
+}
