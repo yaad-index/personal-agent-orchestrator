@@ -431,3 +431,49 @@ func TestTheStandInComparedForAMissingTriggerIsNoKey(t *testing.T) {
 	assert.ErrorIs(t, err, ErrBadKey)
 	assert.Empty(t, ft.made)
 }
+
+func TestAReminderTellsItsOwnerWithNoTaskEachTimeItFires(t *testing.T) {
+	e, ft, clk, _ := engine(t)
+	type told struct {
+		owner access.Subject
+		text  string
+	}
+	var sent []told
+	e.Tell = func(_ context.Context, owner access.Subject, text string) error {
+		sent = append(sent, told{owner, text})
+		return nil
+	}
+	_, _, err := e.Set(access.Operator, Trigger{Name: "stretch", Signal: Signal{Kind: SignalTime, Every: "1h"}, Notify: "stand up and stretch"})
+	require.NoError(t, err, "a reminder carries no task, so no tags")
+	ft.held["operator"] = nil
+	for range 2 {
+		clk.t = clk.t.Add(time.Hour)
+		e.Pass(context.Background())
+	}
+	assert.Empty(t, ft.made, "no task, no agent")
+	require.Len(t, sent, 2, "it fires every time: there is no task to wait on")
+	assert.Equal(t, told{access.Operator, "Reminder (stretch): stand up and stretch"}, sent[0])
+	got, _ := e.Store.Get("stretch")
+	assert.Equal(t, Active, got.State, "and it never pauses: it reaches only its owner")
+	assert.Equal(t, "reminded its owner, by a time signal", got.Log[len(got.Log)-1].Text)
+
+	_, err = e.Fire(context.Background(), "stretch", "the meeting moved")
+	require.NoError(t, err)
+	assert.Equal(t, "Reminder (stretch): stand up and stretch\nthe meeting moved", sent[2].text)
+
+	e.Tell = func(context.Context, access.Subject, string) error { return errors.New("no channel") }
+	_, err = e.Fire(context.Background(), "stretch", "")
+	assert.ErrorContains(t, err, "no channel")
+	got, _ = e.Store.Get("stretch")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "could not send its reminder: no channel")
+}
+
+func TestAReminderHasNoTaskAndIsShort(t *testing.T) {
+	both := report("x", Signal{Kind: SignalManual})
+	both.Notify, both.State, both.Owner = "hi", Active, "operator"
+	assert.ErrorContains(t, both.Validate(), "a task or a notify, not both")
+	long := Trigger{Name: "x", Signal: Signal{Kind: SignalManual}, State: Active, Owner: "operator", Notify: strings.Repeat("x", MaxNotify+1)}
+	assert.ErrorContains(t, long.Validate(), "notify is at most")
+	long.Notify = "ok"
+	assert.NoError(t, long.Validate())
+}

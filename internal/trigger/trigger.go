@@ -37,6 +37,9 @@ const (
 // once a minute, so a shorter one would not be kept anyway.
 const MinEvery = time.Minute
 
+// MaxNotify is the longest reminder a trigger may carry.
+const MaxNotify = 2000
+
 // MaxLog is how many log entries a trigger keeps, the oldest let go first.
 const MaxLog = 50
 
@@ -79,7 +82,12 @@ type Trigger struct {
 	// Owner is the subject its tasks belong to, as grants name it.
 	Owner  string `yaml:"owner" json:"owner"`
 	Signal Signal `yaml:"signal" json:"signal"`
-	Task   Spec   `yaml:"task" json:"task"`
+	// Task is the task a firing makes. A trigger has a task or a Notify, not
+	// both.
+	Task Spec `yaml:"task,omitempty" json:"task,omitzero"`
+	// Notify, in place of a task, is a reminder: the message a firing sends
+	// its owner, with no agent and no task (ADR-0060 point 6).
+	Notify string `yaml:"notify,omitempty" json:"notify,omitempty"`
 	// State is active or paused.
 	State string `yaml:"state" json:"state"`
 	// Created is when it was made; a schedule counts from it until it fires.
@@ -110,12 +118,26 @@ func (t Trigger) Validate() error {
 	if err := t.Signal.validate(); err != nil {
 		errs = append(errs, err)
 	}
+	if t.Notify != "" {
+		switch {
+		case !t.Task.isZero():
+			errs = append(errs, errors.New("a trigger has a task or a notify, not both"))
+		case len(t.Notify) > MaxNotify:
+			errs = append(errs, fmt.Errorf("notify is at most %d bytes", MaxNotify))
+		}
+		return errors.Join(errs...)
+	}
 	// the task it fires must be one, as any task is checked when made
 	probe := task.Task{ID: "t-20000101-000000-000000", Title: t.Task.Title, Description: t.Task.Description, Done: t.Task.Done, How: t.Task.How, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Owner: t.Owner, Status: task.Open}
 	if err := probe.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("task: %w", err))
 	}
 	return errors.Join(errs...)
+}
+
+func (s Spec) isZero() bool {
+	return s.Title == "" && s.Description == "" && s.Done == "" && s.How == "" && len(s.Tags) == 0 &&
+		len(s.Attachments.Tools) == 0 && len(s.Attachments.Scripts) == 0 && s.Attachments.Secret == ""
 }
 
 func (s Signal) validate() error {

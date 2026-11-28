@@ -498,7 +498,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	dispatcher.OneOffs = taskOneOffs{mgr: mgr, secrets: secrets, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
 	dispatcher.SecretPath = secrets.Path
-	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Warn: warnOperators}
+	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Warn: warnOperators, Tell: remindOwner(layer)}
 	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
 	dispatcher.Injected = func(secret string) (string, []string, bool) {
 		r := injectRule(cfg.Orchestrator, secret)
