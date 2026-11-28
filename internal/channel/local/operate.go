@@ -23,6 +23,18 @@ type RecipeJSON struct {
 	Tags        []string `json:"tags"`
 }
 
+// TagJSON is a tag the node knows, as the UI offers it: one an agent or recipe
+// here carries, or a grant names.
+type TagJSON struct {
+	Name string `json:"name"`
+	// Held is whether the operator holds it: a task or trigger the operator
+	// owns may carry it.
+	Held bool `json:"held"`
+	// Carried is whether an agent or recipe here carries it, so a task tagged
+	// with it alone has something to run it.
+	Carried bool `json:"carried"`
+}
+
 // ChannelJSON is one of the node's channels, by name and kind, with the
 // groups and named topics it serves by name: what a destination or a default
 // names, as group:<name>. It never
@@ -47,6 +59,12 @@ func WithRecipes(list func() ([]RecipeJSON, error)) Option {
 	return func(s *Server) { s.recipes = list }
 }
 
+// WithTags serves the tags the node knows at GET /v1/tags, for the UI to offer
+// in place of free text.
+func WithTags(list func() ([]TagJSON, error)) Option {
+	return func(s *Server) { s.tags = list }
+}
+
 func (s *Server) registerOperate(mux *http.ServeMux) {
 	if s.questions != nil {
 		mux.HandleFunc("GET /v1/questions", s.auth(func(w http.ResponseWriter, _ *http.Request) {
@@ -68,6 +86,23 @@ func (s *Server) registerOperate(mux *http.ServeMux) {
 			writeJSON(w, http.StatusOK, list)
 		}))
 	}
+	if s.tags != nil {
+		mux.HandleFunc("GET /v1/tags", s.auth(func(w http.ResponseWriter, _ *http.Request) {
+			list, err := s.tags()
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, list)
+		}))
+	}
+}
+
+// Tags lists the tags the node knows.
+func (c *Client) Tags(ctx context.Context) ([]TagJSON, error) {
+	var out []TagJSON
+	err := c.do(ctx, http.MethodGet, "/v1/tags", nil, http.StatusOK, &out)
+	return out, err
 }
 
 // Questions lists the approval questions waiting on the node.

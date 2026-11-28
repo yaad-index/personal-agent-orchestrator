@@ -71,3 +71,52 @@ func TestTheChannelsListedForTheUIHoldNothingButNames(t *testing.T) {
 		assert.NotContains(t, string(b), never)
 	}
 }
+
+func TestTheTagsOfferedAreThoseKnownHereWithWhatTheOperatorHoldsAndWhatRunsThem(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"a": "", "gov": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.Governor.Agent = "gov"
+		for i := range cfg.Profiles {
+			if cfg.Profiles[i].Name == "a" {
+				cfg.Profiles[i].Tags = []string{"team", "solo"}
+			} else {
+				cfg.Profiles[i].Tags = []string{"team", "steer"}
+			}
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, grantsFile), []byte(
+			`{"version":1,"grants":[{"subject":"operator","kind":"agent","tag":"team"},{"subject":"operator","kind":"agent","tag":"temp"},{"subject":"agent:a","kind":"agent","tag":"orphan"}]}`), 0o600))
+	})
+	ctx := context.Background()
+	got, err := n.client.Tags(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []local.TagJSON{
+		{Name: "orphan", Held: false, Carried: false},
+		{Name: "solo", Held: false, Carried: true},
+		{Name: "steer", Held: false, Carried: false},
+		{Name: "team", Held: true, Carried: true},
+		{Name: "temp", Held: true, Carried: true},
+	}, got, "known from agents, recipes and grants; the governor runs no task")
+
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "solo"})
+	require.NoError(t, err)
+	got, err = n.client.Tags(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, local.TagJSON{Name: "solo", Held: true, Carried: true}, got[1], "held is read afresh")
+}
+
+func TestARecipeThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+	})
+	_, err := n.client.Recipes(context.Background())
+	require.Error(t, err, "the recipes page shows the fault")
+	got, err := n.client.Tags(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []local.TagJSON{{Name: "team", Held: true, Carried: true}, {Name: "temp", Held: true, Carried: false}}, got)
+}
