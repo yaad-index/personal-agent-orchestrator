@@ -127,6 +127,14 @@ export interface Recipe {
   tags: string[];
 }
 
+// A tag the node knows: held, the operator may give it to a task or trigger;
+// carried, an agent or recipe here would run a task tagged with it.
+export interface Tag {
+  name: string;
+  held: boolean;
+  carried: boolean;
+}
+
 export interface Spawned {
   name: string;
 }
@@ -140,6 +148,7 @@ export const questions = () => call<Question[]>("GET", "/v1/questions");
 export const decide = (id: string, decision: "allow" | "always" | "deny", reason = "") =>
   call<void>("POST", "/v1/decisions", { id, decision, reason });
 export const recipes = () => call<Recipe[]>("GET", "/v1/recipes");
+export const tags = () => call<Tag[]>("GET", "/v1/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart") =>
   call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}`);
 // An empty channel leaves it to pao, which picks the node's only channel.

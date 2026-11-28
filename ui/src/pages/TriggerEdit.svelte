@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getTrigger, setTrigger, type SignalKind, type Trigger } from "../lib/api";
-  import { list } from "../lib/tasks";
+  import TagPicker from "../components/TagPicker.svelte";
 
   // name is the trigger changed; empty for a new one
   let { name = "", onLost }: { name?: string; onLost: (err: unknown) => void } = $props();
@@ -14,7 +14,7 @@
   let title = $state("");
   let description = $state("");
   let done = $state("");
-  let tags = $state("");
+  let tags = $state<string[]>([]);
   let how = $state("");
   let notify = $state("");
   let busy = $state(false);
@@ -36,7 +36,7 @@
       title = t.task?.title ?? "";
       description = t.task?.description ?? "";
       done = t.task?.done ?? "";
-      tags = t.task?.tags.join(", ") ?? "";
+      tags = t.task?.tags ?? [];
       how = t.task?.how ?? "";
     } catch (err) {
       onLost(err);
@@ -51,7 +51,7 @@
       signal: kind === "time" ? (schedule === "every" ? { kind, every: every.trim() } : { kind, daily: daily.trim() }) : { kind },
     };
     if (fires === "reminder") t.notify = notify.trim();
-    else t.task = { title: title.trim(), description: description.trim(), done: done.trim(), tags: list(tags), how: how.trim() || undefined };
+    else t.task = { title: title.trim(), description: description.trim(), done: done.trim(), tags, how: how.trim() || undefined };
     busy = true;
     error = "";
     try {
@@ -118,14 +118,13 @@
           <textarea id="g-desc" class="code" rows="5" bind:value={description} required></textarea>
           <label for="g-done">Done when</label>
           <textarea id="g-done" class="code" rows="3" bind:value={done} required></textarea>
-          <label for="g-tags">Tags of the agents that may run it (comma-separated): only tags you hold</label>
-          <input id="g-tags" bind:value={tags} required />
+          <TagPicker bind:value={tags} mode="held" legend="Tags of the agents that may run it: only tags you hold" {onLost} />
           <label for="g-how">How (optional)</label>
           <input id="g-how" bind:value={how} />
         {/if}
       </fieldset>
 
-      <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+      <button type="submit" disabled={busy || (fires === "task" && tags.length === 0)}>{busy ? "Saving…" : "Save"}</button>
     </form>
   {/if}
 </section>

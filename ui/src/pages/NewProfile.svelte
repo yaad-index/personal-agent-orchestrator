@@ -1,11 +1,12 @@
 <script lang="ts">
   import { draftProfile } from "../lib/api";
+  import TagPicker from "../components/TagPicker.svelte";
 
   let { onDraft, onLost }: { onDraft: (text: string) => void; onLost: (err: unknown) => void } = $props();
   let name = $state("");
   let workdir = $state("");
   let model = $state("sonnet");
-  let tags = $state("");
+  let tags = $state<string[]>([]);
   let error = $state("");
   let busy = $state(false);
 
@@ -18,7 +19,7 @@
         name: name.trim(),
         workdir: workdir.trim(),
         model: model.trim(),
-        tags: tags.split(/[,\s]+/).filter((t) => t),
+        tags,
       });
       onDraft(d.text);
     } catch (err) {
@@ -41,8 +42,7 @@
     <input id="workdir" bind:value={workdir} placeholder="/home/you/agents/notes" required />
     <label for="model">Model</label>
     <input id="model" bind:value={model} placeholder="sonnet" />
-    <label for="tags">Tags</label>
-    <input id="tags" bind:value={tags} placeholder="home, writing" />
+    <TagPicker bind:value={tags} mode="known" legend="Tags" onLost={onLost} />
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button type="submit" disabled={busy || !name.trim() || !workdir.trim()}>{busy ? "Working…" : "Continue"}</button>
   </form>

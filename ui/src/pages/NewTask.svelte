@@ -1,12 +1,13 @@
 <script lang="ts">
   import { createTask } from "../lib/api";
   import { list } from "../lib/tasks";
+  import TagPicker from "../components/TagPicker.svelte";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let title = $state("");
   let description = $state("");
   let done = $state("");
-  let tags = $state("");
+  let tags = $state<string[]>([]);
   let how = $state("");
   let parent = $state("");
   let tools = $state("");
@@ -24,7 +25,7 @@
         title: title.trim(),
         description: description.trim(),
         done: done.trim(),
-        tags: list(tags),
+        tags,
         how: how.trim() || undefined,
         parent: parent.trim() || undefined,
         attachments: { tools: list(tools), scripts: list(scripts), secret: secret.trim() || undefined },
@@ -51,8 +52,7 @@
     <textarea id="t-desc" class="code" rows="5" bind:value={description} required></textarea>
     <label for="t-done">Done when</label>
     <textarea id="t-done" class="code" rows="3" bind:value={done} required></textarea>
-    <label for="t-tags">Tags of the agents that may run it (comma-separated)</label>
-    <input id="t-tags" bind:value={tags} required />
+    <TagPicker bind:value={tags} mode="held" legend="Tags of the agents that may run it: only tags you hold" {onLost} />
     <label for="t-how">How (optional): the skill, tool or template it is done with</label>
     <input id="t-how" bind:value={how} />
     <label for="t-parent">Created from task (optional)</label>
@@ -63,6 +63,6 @@
     <input id="t-scripts" bind:value={scripts} />
     <label for="t-secret">Secret it needs (optional): its name, never its value</label>
     <input id="t-secret" bind:value={secret} autocomplete="off" />
-    <button type="submit" disabled={busy}>{busy ? "Creating…" : "Create task"}</button>
+    <button type="submit" disabled={busy || tags.length === 0}>{busy ? "Creating…" : "Create task"}</button>
   </form>
 </section>

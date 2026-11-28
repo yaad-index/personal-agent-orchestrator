@@ -1,13 +1,16 @@
 package daemon
 
 import (
+	"log/slog"
 	"runtime/debug"
 	"slices"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
@@ -98,6 +101,54 @@ func recipesOf(m *temp.Manager) func() ([]local.RecipeJSON, error) {
 // channelsOf is the node's channels for the UI: the local channel and each
 // configured one, by name and kind, with its groups and named topics by name. Each field is
 // copied by name, so nothing else of a channel's configuration reaches it.
+// tagsOf lists the tags the node knows, by name: those its local agents and
+// recipes carry, and those grants name. Held is read afresh, as the operator's
+// access is now; Carried says whether something here would run a task tagged
+// with it alone, as dispatch picks: a local agent other than the governor, or
+// a recipe (ADR-0036 point 3).
+func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store, auth access.Authorizer, governor string) func() ([]local.TagJSON, error) {
+	return func() ([]local.TagJSON, error) {
+		carried := map[string]bool{}
+		known := map[string]bool{}
+		for _, a := range reg.All() {
+			if a.Profile.Node != "" {
+				continue
+			}
+			for _, t := range a.Profile.Tags {
+				known[t] = true
+				if a.Profile.Name != governor {
+					carried[t] = true
+				}
+			}
+		}
+		// A recipe that cannot be read is shown on the recipes page; it does not
+		// keep the agents' and grants' tags from being offered.
+		recipes, err := recipesOf(m)()
+		if err != nil {
+			slog.Warn("tags: the recipes could not be read, so their tags are not offered", "error", err)
+		}
+		for _, r := range recipes {
+			for _, t := range r.Tags {
+				known[t], carried[t] = true, true
+			}
+		}
+		if gs != nil {
+			for _, e := range gs.Document().Grants {
+				if e.Tag != "" {
+					known[e.Tag] = true
+				}
+			}
+		}
+		out := make([]local.TagJSON, 0, len(known))
+		for t := range known {
+			held := access.Allowed(auth, access.Operator, access.Route, access.Resource{Kind: access.ResourceAgent, Tags: []string{t}})
+			out = append(out, local.TagJSON{Name: t, Held: held, Carried: carried[t]})
+		}
+		slices.SortFunc(out, func(a, b local.TagJSON) int { return strings.Compare(a.Name, b.Name) })
+		return out, nil
+	}
+}
+
 func channelsOf(providers []config.Provider, chans []config.Channel) []local.ChannelJSON {
 	out := []local.ChannelJSON{{Name: local.Source, Kind: local.Source, Groups: []string{}}}
 	for _, c := range chans {

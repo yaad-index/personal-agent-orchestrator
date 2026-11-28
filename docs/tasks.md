@@ -14,6 +14,8 @@ pao tasks resume <id>
 
 Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`. Every tag a task carries must be one its creator's own access reaches.
 
+In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; one no agent or recipe here carries is marked, since nothing would run it. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
+
 ## Where it runs
 
 pao gives an open task to an agent that:
