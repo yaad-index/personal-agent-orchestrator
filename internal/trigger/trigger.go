@@ -20,6 +20,8 @@ const (
 	SignalTime = "time"
 	// SignalManual is fired on demand by the operator.
 	SignalManual = "manual"
+	// SignalCall is fired by an HTTP call carrying the trigger's own key.
+	SignalCall = "call"
 )
 
 // The states of a trigger.
@@ -89,6 +91,9 @@ type Trigger struct {
 	// so a firing that was skipped is not tried again for the same time.
 	Checked time.Time `yaml:"checked,omitempty" json:"checked,omitzero"`
 	Log     []Entry   `yaml:"log,omitempty" json:"log,omitempty"`
+	// KeyHash is the hash of a call trigger's key; the key itself is shown
+	// once, when it is issued, and never kept (ADR-0060 point 2).
+	KeyHash string `yaml:"key_hash,omitempty" json:"key_hash,omitempty"`
 }
 
 // Validate reports whether t is a whole trigger.
@@ -115,9 +120,9 @@ func (t Trigger) Validate() error {
 
 func (s Signal) validate() error {
 	switch s.Kind {
-	case SignalManual:
+	case SignalManual, SignalCall:
 		if s.Every != "" || s.Daily != "" {
-			return errors.New("a manual signal has no schedule")
+			return fmt.Errorf("a %s signal has no schedule", s.Kind)
 		}
 		return nil
 	case SignalTime:
@@ -136,7 +141,7 @@ func (s Signal) validate() error {
 		}
 		return nil
 	}
-	return fmt.Errorf("signal kind %q is not %s or %s", s.Kind, SignalTime, SignalManual)
+	return fmt.Errorf("signal kind %q is not %s, %s or %s", s.Kind, SignalTime, SignalManual, SignalCall)
 }
 
 func clock(s string) (int, int, error) {

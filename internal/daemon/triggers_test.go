@@ -2,6 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,8 +30,8 @@ func TestTheOperatorMakesAndFiresATriggerWhichMakesAnOrdinaryTask(t *testing.T) 
 
 	set, err := n.client.SetTrigger(ctx, manualTrigger("queue", "team"))
 	require.NoError(t, err)
-	assert.Equal(t, "operator", set.Owner)
-	assert.Equal(t, trigger.Active, set.State)
+	assert.Equal(t, "operator", set.Trigger.Owner)
+	assert.Equal(t, trigger.Active, set.Trigger.State)
 
 	made, err := n.client.FireTrigger(ctx, "queue", "queue depth 41")
 	require.NoError(t, err)
@@ -87,4 +91,68 @@ func TestAFiringWhoseOwnerLostTheTagPausesTheTriggerUntilResumed(t *testing.T) {
 	assert.Equal(t, trigger.Active, resumed.State)
 	_, err = n.client.FireTrigger(ctx, "queue", "")
 	require.NoError(t, err)
+}
+
+func signal(t *testing.T, n *node, name, auth, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, n.url+"/v1/signal/"+name, strings.NewReader(body))
+	require.NoError(t, err)
+	if auth != "" {
+		req.Header.Set("Authorization", "Bearer "+auth)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func TestACallTriggerIsFiredByItsKeyAloneNeverTheOperatorsToken(t *testing.T) {
+	n := startNode(t, map[string]string{"a": ""})
+	ctx := context.Background()
+	call := manualTrigger("alert", "team")
+	call.Signal = trigger.Signal{Kind: trigger.SignalCall}
+	set, err := n.client.SetTrigger(ctx, call)
+	require.NoError(t, err)
+	key := set.Key
+	require.NotEmpty(t, key)
+	assert.Empty(t, set.Trigger.KeyHash, "the hash is pao's alone")
+	listed, err := n.client.Triggers(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, listed[0].KeyHash)
+
+	for _, c := range []struct{ name, auth string }{
+		{"alert", ""}, {"alert", "pt_wrong"}, {"alert", n.token}, {"nope", key},
+	} {
+		code, body := signal(t, n, c.name, c.auth, "x")
+		assert.Equal(t, http.StatusUnauthorized, code, "%s with %q", c.name, c.auth)
+		assert.Contains(t, body, "unauthorized")
+	}
+	tasks, err := n.client.Tasks(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, tasks, "nothing fired")
+
+	code, _ := signal(t, n, "alert", key, strings.Repeat("x", trigger.MaxPayload+1))
+	assert.Equal(t, http.StatusRequestEntityTooLarge, code)
+
+	code, body := signal(t, n, "alert", key, "disk full on db1")
+	require.Equal(t, http.StatusAccepted, code, body)
+	var called local.CalledJSON
+	require.NoError(t, json.Unmarshal([]byte(body), &called))
+	got, err := n.client.Task(ctx, called.Task)
+	require.NoError(t, err)
+	assert.Contains(t, got.Description, "disk full on db1")
+	assert.Equal(t, "operator", got.Owner)
+
+	code, _ = signal(t, n, "alert", key, "again")
+	assert.Equal(t, http.StatusConflict, code, "its last task is not over")
+
+	fresh, err := n.client.RotateTriggerKey(ctx, "alert")
+	require.NoError(t, err)
+	_, err = n.client.CancelTask(ctx, called.Task, "")
+	require.NoError(t, err)
+	code, _ = signal(t, n, "alert", key, "old key")
+	assert.Equal(t, http.StatusUnauthorized, code)
+	code, _ = signal(t, n, "alert", fresh, "new key")
+	assert.Equal(t, http.StatusAccepted, code)
 }

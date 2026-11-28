@@ -34,7 +34,7 @@ A trigger fires a task (ADR-0060): on a schedule, or by hand. Each firing makes 
 # weekly.yaml
 name: weekly-report
 signal:
-  kind: time        # or manual
+  kind: time        # or manual, or call
   daily: "07:30"    # node local time; or every: 6h (at least 1m)
 task:
   title: Weekly report
@@ -57,6 +57,27 @@ pao triggers remove weekly-report
 - The owner must hold every tag of the task when the trigger is set, and again each time it fires. If the owner has lost one, the trigger is paused, it makes no task, and the operator is told. `pao triggers resume` makes it active again once the tag is held; the times it missed while paused are not fired.
 - A payload given when firing is put in the task's description, as text to read. It changes nothing else about the task.
 - Removing a trigger leaves the tasks it made as they are.
+
+### Fired by a call
+
+A trigger of kind `call` is fired by another system calling pao. Setting it prints its key once:
+
+```
+$ pao triggers set alert.yaml
+alert active
+key: pt_…
+```
+
+pao keeps only a hash of the key, so store the key where the caller reads it. The caller fires the trigger with:
+
+```
+POST /v1/signal/alert
+Authorization: Bearer <key>
+
+the body: text the task is given to read
+```
+
+The answer is `202` with the id of the task it made, `409` if the trigger's last task is not over or the trigger is paused, and `401` for anything else: a wrong key, or no call trigger of that name. A key fires its own trigger and nothing else. The operator's token is not a key, and a key gives no other access to pao. `pao triggers key alert` replaces the key; from then on the old one fires nothing. The call reaches pao's own listener, on localhost unless `listen` says otherwise, so a system elsewhere needs a way to that address. A payload is at most 4 KiB.
 
 ## Secrets
 
