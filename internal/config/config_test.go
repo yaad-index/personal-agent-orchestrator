@@ -939,3 +939,22 @@ func TestTheNotifyLabelHasADefaultAndIsOneLine(t *testing.T) {
 	_, err = load("notify_label: " + strings.Repeat("x", MaxNotifyLabel) + "\n")
 	assert.NoError(t, err, "the longest allowed")
 }
+
+func TestUnattendedTagsAreNoneUnlessListedAndMustBeTags(t *testing.T) {
+	load := func(node string) (*Config, error) {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+node)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		return Load(filepath.Join(dir, "pao.yaml"))
+	}
+	cfg, err := load("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Orchestrator.UnattendedTags, "off by default")
+	cfg, err = load("unattended_tags: [ha, doc-sweep]\n")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ha", "doc-sweep"}, cfg.Orchestrator.UnattendedTags)
+	for _, bad := range []string{"[Ha]", `["two words"]`, `[""]`} {
+		_, err = load("unattended_tags: " + bad + "\n")
+		assert.ErrorContains(t, err, "unattended_tags: tag", bad)
+	}
+}

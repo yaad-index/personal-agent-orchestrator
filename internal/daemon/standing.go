@@ -1,0 +1,92 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
+)
+
+// standingRuns is the part of the task service a standing authorization reads.
+type standingRuns interface {
+	RunOf(agent string) (task.Task, bool)
+	Unauthorized(t task.Task) (string, bool)
+}
+
+// standing is a task's standing authorization as the gate asks it (ADR-0062):
+// a call a one-off makes for an operator-owned task whose every tag is opted
+// in, within the task's own scope, runs unasked.
+type standing struct {
+	runs standingRuns
+	// pause stops a run whose owner no longer holds tag.
+	pause func(ctx context.Context, id, tag string)
+	// unattended are the tags opted in (point 8).
+	unattended map[string]bool
+	// toolTags are the tags of each of pao's proxied tools, by the action name
+	// the gate judges its call under.
+	toolTags map[string][]string
+}
+
+func newStanding(runs standingRuns, pause func(ctx context.Context, id, tag string), unattended []string, proxied []upstream.Tool) *standing {
+	s := &standing{runs: runs, pause: pause, unattended: map[string]bool{}, toolTags: map[string][]string{}}
+	for _, t := range unattended {
+		s.unattended[t] = true
+	}
+	for _, t := range proxied {
+		s.toolTags[mcpsrv.ProxiedAction(t.Name)] = t.Tags
+	}
+	return s
+}
+
+// Covers says whether agent's call to tool is made under a task's standing
+// authorization.
+func (s *standing) Covers(ctx context.Context, agent, tool string) (gate.Coverage, string) {
+	if len(s.unattended) == 0 {
+		return gate.NotCovered, ""
+	}
+	t, ok := s.runs.RunOf(agent)
+	if !ok || t.Owner != access.Operator.String() {
+		// Only the operator's task carries standing authorization; an agent's
+		// keeps the gate (point 1).
+		return gate.NotCovered, ""
+	}
+	for _, tag := range t.Tags {
+		if !s.unattended[tag] {
+			return gate.NotCovered, ""
+		}
+	}
+	// Checked on every call, not by a human: a tag the owner lost stops the
+	// run (point 4).
+	if tag, missing := s.runs.Unauthorized(t); missing {
+		s.pause(ctx, t.ID, tag)
+		return gate.Refused, fmt.Sprintf("task %s is paused: its owner %s no longer holds tag %q", t.ID, t.Owner, tag)
+	}
+	if s.inScope(t, tool) {
+		return gate.Covered, fmt.Sprintf("in the scope of task %s", t.ID)
+	}
+	return gate.NotCovered, ""
+}
+
+// inScope reports whether tool is one of pao's proxied tools a tag of t
+// grants, or a backend tool t declares (points 2 and 3).
+func (s *standing) inScope(t task.Task, tool string) bool {
+	if tags, proxied := s.toolTags[tool]; proxied {
+		return slices.ContainsFunc(tags, func(tag string) bool { return slices.Contains(t.Tags, tag) })
+	}
+	// A declared name covers a backend tool only, never one of pao's own
+	// actions or another MCP server's tool.
+	if strings.HasPrefix(tool, "pao.") || strings.HasPrefix(tool, "mcp__") {
+		return false
+	}
+	if slices.Contains(t.Attachments.Tools, tool) {
+		return true
+	}
+	// A declared script runs through the shell.
+	return tool == "Bash" && len(t.Attachments.Scripts) > 0
+}

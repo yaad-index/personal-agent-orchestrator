@@ -74,6 +74,12 @@ type Orchestrator struct {
 	// or a reminder, as an automated notification (ADR-0061 point 3). Default
 	// DefaultNotifyLabel.
 	NotifyLabel string `yaml:"notify_label"`
+	// UnattendedTags are the tags a task may run under standing authorization
+	// with (ADR-0062 point 8): an operator-owned task, every tag of which is
+	// listed, runs its in-scope calls on a one-off without the gate asking.
+	// Empty, the default, means no task does. Configure the deny rules for a
+	// tag's tools before listing it.
+	UnattendedTags []string `yaml:"unattended_tags"`
 	// MeshFile is the mesh document: the list of nodes in the mesh, the same on
 	// every node (ADR-0017 point 9). Empty means this node is not part of a mesh.
 	// A relative path is resolved against the directory of the orchestrator config.
@@ -906,6 +912,11 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}
 	if len(o.NotifyLabel) > MaxNotifyLabel || strings.ContainsAny(o.NotifyLabel, "\r\n") || strings.TrimSpace(o.NotifyLabel) != o.NotifyLabel {
 		return nil, fmt.Errorf("%s: notify_label must be one line of at most %d bytes, with no space around it", path, MaxNotifyLabel)
+	}
+	for _, t := range o.UnattendedTags {
+		if !namePattern.MatchString(t) {
+			return nil, fmt.Errorf("%s: unattended_tags: tag %q must be lowercase letters, digits, '-' or '_'", path, t)
+		}
 	}
 	if len(o.Gate.AutoAllow) == 0 {
 		o.Gate.AutoAllow = []string{"read"}
