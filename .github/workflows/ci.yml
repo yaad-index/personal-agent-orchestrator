@@ -96,6 +96,9 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.11.4
+          # the schema check fetches over the network each run; a timeout
+          # there fails a PR whose code is fine
+          verify: false
 
       - name: Test
         run: go test -race ./...
