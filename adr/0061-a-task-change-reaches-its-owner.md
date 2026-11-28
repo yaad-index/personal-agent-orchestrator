@@ -1,6 +1,6 @@
 # ADR 0061: A task's status change or comment reaches its owner, through their agent
 
-**Status:** Proposed
+**Status:** Accepted (2026-11-28)
 
 Builds on ADR-0037 (the task and its dispatch-and-report model), ADR-0036 point 4 (the task's log of comments, status changes and a cancel), ADR-0058 point 6 (how pao tells a user about their agents, the path used here for an operator owner and as the fallback), ADR-0060 point 6 (a reminder, the other automated notice to an owner) and ADR-0060 point 4 (the pause pao raises at a stale-tag re-check and warns the operators of). Supersedes nothing.
 
