@@ -57,7 +57,11 @@
       <h1>{t.title}</h1>
       <span class="badge" class:warn={warns(t.status)}>{t.status}</span>
     </div>
-    <p class="muted">{t.id} · owner {t.owner}{t.parent ? ` · from ${t.parent}` : ""}</p>
+    <p class="muted">
+      {t.id} · owner {t.owner}{t.parent ? ` · from ${t.parent}` : ""}{#if t.trigger}{" · made by trigger "}<a
+          href={"#/triggers/" + encodeURIComponent(t.trigger)}>{t.trigger}</a
+        >{/if}
+    </p>
 
     <dl class="facts">
       <dt>What to do</dt><dd class="pre">{t.description}</dd>
