@@ -71,6 +71,8 @@ type Channels interface {
 // Gate is the approval gate.
 type Gate interface {
 	Decide(ctx context.Context, req gate.Request) gate.Decision
+	// Denied reports whether a deny rule refuses the action, and why.
+	Denied(tool string, input json.RawMessage) (string, bool)
 }
 
 // Follower stops following an agent's transcript.
@@ -194,13 +196,24 @@ func (m *Manager) lockFor(name string) *sync.Mutex {
 
 // authorize decides whether who may do action on res. Both the operator and an
 // agent need the access matrix to allow it; an agent then needs the approval gate
-// to approve it, while the operator's own act is not asked of anyone. A refusal
-// by the matrix reads as an agent that does not exist; anything else, including a
-// missing gate, is a refusal.
+// to approve it, while the operator's own act is not asked of anyone, only
+// refused by a deny rule (ADR-0062 point 5). A refusal by the matrix reads as an
+// agent that does not exist; anything else, including a missing gate for an
+// agent, is a refusal.
 func (m *Manager) authorize(ctx context.Context, who access.Subject, action access.Action, res access.Resource, detail map[string]string) error {
 	if who.Kind == access.KindOperator {
 		if !access.Allowed(m.Auth, who, action, res) {
 			return ErrNotFound
+		}
+		if m.Gate == nil {
+			return nil
+		}
+		input, err := json.Marshal(detail)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrDenied, err)
+		}
+		if reason, denied := m.Gate.Denied("pao."+string(action), input); denied {
+			return fmt.Errorf("%w: %s", ErrDenied, reason)
 		}
 		return nil
 	}

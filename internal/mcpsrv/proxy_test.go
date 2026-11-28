@@ -100,6 +100,8 @@ func (g *lockedGate) Decide(_ context.Context, req gate.Request) gate.Decision {
 	return gate.Decision{Reason: "the operator said no"}
 }
 
+func (g *lockedGate) Denied(string, json.RawMessage) (string, bool) { return "", false }
+
 func (g *lockedGate) questions() []gate.Request {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -352,4 +354,22 @@ func TestACallToAToolRevokedSinceItWasOfferedIsAnsweredAsUnknown(t *testing.T) {
 	assert.Equal(t, `unknown tool "search__delete"`, werr.Message, "the server's own words for a tool that does not exist")
 	assert.Empty(t, p.made(), "nothing was forwarded")
 	assert.Empty(t, g.questions(), "and nothing was asked")
+}
+
+func TestADenyRuleRefusesTheOperatorsOwnCallAndOnlyThatOne(t *testing.T) {
+	pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"),
+		gate.Rule{Tool: "pao.search__query", Match: `"q":"secret"`, Effect: gate.EffectDeny})
+	require.NoError(t, err)
+	p := &fakeProxy{tools: searchTools()}
+	// No asker: the operator is never asked, so a question would fail the test.
+	cs := connect(t, proxyServer(t, p, grantList{opResearch}, &gate.Gate{Policy: pol}), "op")
+
+	failed, text := toolText(t, cs, "search__query", map[string]any{"q": "secret"})
+	assert.True(t, failed)
+	assert.Contains(t, text, "denied: denied by policy")
+	assert.Empty(t, p.made(), "a denied call is never forwarded")
+
+	failed, text = toolText(t, cs, "search__query", map[string]any{"q": "fine"})
+	assert.False(t, failed, text)
+	assert.Equal(t, []proxyCall{{"search__query", `{"q":"fine"}`}}, p.made(), "a call no deny matches goes through unasked, as before")
 }

@@ -2,6 +2,7 @@ package temp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -123,6 +124,8 @@ func (g *fakeGate) Decide(_ context.Context, r gate.Request) gate.Decision {
 	}
 	return gate.Decision{Via: "operator", Reason: "no thanks"}
 }
+
+func (g *fakeGate) Denied(string, json.RawMessage) (string, bool) { return "", false }
 
 type fakeFollow struct{ ev *events }
 
@@ -420,6 +423,13 @@ func TestNoGateMeansNoAgentRequestGoesThrough(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrDenied)
 	assert.Empty(t, e.reg.Temps())
+}
+
+func TestNoGateStillLetsTheOperatorSpawn(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Gate = nil
+	e.spawn(t, "a")
+	assert.Len(t, e.reg.Temps(), 1)
 }
 
 // Kill ----------------------------------------------------------------
@@ -851,4 +861,21 @@ func TestAMasterAuthorizedSpawnKeepsItsTags(t *testing.T) {
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator, Authorized: true})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"research", "night"}, p.Tags)
+}
+
+func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
+	pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"),
+		gate.Rule{Tool: "pao." + string(access.Spawn), Match: `"agent":"forbidden"`, Effect: gate.EffectDeny})
+	require.NoError(t, err)
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	// No asker: the operator is never asked, so a question would fail the test.
+	e.m.Gate = &gate.Gate{Policy: pol}
+
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "forbidden", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrDenied)
+	assert.Contains(t, err.Error(), "denied by policy")
+	assert.Empty(t, e.reg.Temps())
+
+	e.spawn(t, "allowed")
+	assert.Len(t, e.reg.Temps(), 1, "a spawn no deny matches goes through unasked, as before")
 }

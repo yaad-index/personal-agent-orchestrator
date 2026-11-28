@@ -167,6 +167,8 @@ func WithAuthorizer(a access.Authorizer) Option { return func(s *Server) { s.aut
 // Gate judges an action pao is about to take (ADR-0004).
 type Gate interface {
 	Decide(ctx context.Context, req gate.Request) gate.Decision
+	// Denied reports whether a deny rule refuses the action, and why.
+	Denied(tool string, input json.RawMessage) (string, bool)
 }
 
 // WithGate sets the approval gate. Without one, every action asked for by an
@@ -179,11 +181,22 @@ var ErrDenied = errors.New("denied")
 // approve asks the gate about an action pao is about to take for who: when an
 // agent calls a tool, pao is the actor, so pao's action is what is judged, here
 // on pao's side, where no agent's setup can skip it. The operator's own call is
-// not asked: the gate's questions go to the operator. A denial means pao does not
-// act; the agent is told so.
+// not asked, since the gate's questions go to the operator, but a deny rule
+// still refuses it (ADR-0062 point 5). A denial means pao does not act; the
+// caller is told so.
 func (s *Server) approve(ctx context.Context, who access.Subject, action string, input any) error {
 	switch who.Kind {
 	case access.KindOperator:
+		if s.gate == nil {
+			return nil
+		}
+		b, err := json.Marshal(input)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrDenied, err)
+		}
+		if reason, denied := s.gate.Denied(action, b); denied {
+			return fmt.Errorf("%w: %s", ErrDenied, reason)
+		}
 		return nil
 	case access.KindAgent:
 	default:

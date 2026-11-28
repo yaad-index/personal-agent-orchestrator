@@ -164,6 +164,20 @@ func (p *Policy) Lookup(tool, canonicalInput string) (Rule, bool) {
 	return Rule{}, false
 }
 
+// Denies returns the first deny rule matching the action, wherever it stands
+// in the order: a deny overrides every allow, a remembered approval included,
+// and binds the operator too (ADR-0062 point 5).
+func (p *Policy) Denies(tool, canonicalInput string) (Rule, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for i := range p.rules {
+		if p.rules[i].Effect == EffectDeny && p.rules[i].matches(tool, canonicalInput) {
+			return p.rules[i], true
+		}
+	}
+	return Rule{}, false
+}
+
 // Remember writes back an operator approval: a rule that allows exactly this
 // tool with exactly this input. It goes before the builtin rules and is
 // persisted before it takes effect, so an approval is never remembered only in
