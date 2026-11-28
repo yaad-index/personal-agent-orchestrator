@@ -70,6 +70,10 @@ type Orchestrator struct {
 	// the default, name or channel (ADR-0058 point 10). An agent's profile may
 	// say otherwise.
 	MessagePrefix string `yaml:"message_prefix"`
+	// NotifyLabel marks a notice pao sends of its own accord, a task's change
+	// or a reminder, as an automated notification (ADR-0061 point 3). Default
+	// DefaultNotifyLabel.
+	NotifyLabel string `yaml:"notify_label"`
 	// MeshFile is the mesh document: the list of nodes in the mesh, the same on
 	// every node (ADR-0017 point 9). Empty means this node is not part of a mesh.
 	// A relative path is resolved against the directory of the orchestrator config.
@@ -827,6 +831,9 @@ const (
 	DefaultTmuxSocket    = "pao"
 	DefaultMessageWindow = 500
 	DefaultLevel         = 1
+	DefaultNotifyLabel   = "[automated-notification]"
+	// MaxNotifyLabel is the longest notify_label.
+	MaxNotifyLabel = 64
 )
 
 // Config is the loaded and validated result.
@@ -893,6 +900,12 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}
 	if !slices.Contains(core.Prefixes, o.MessagePrefix) {
 		return nil, fmt.Errorf("%s: message_prefix %q must be one of %s", path, o.MessagePrefix, strings.Join(core.Prefixes, ", "))
+	}
+	if o.NotifyLabel == "" {
+		o.NotifyLabel = DefaultNotifyLabel
+	}
+	if len(o.NotifyLabel) > MaxNotifyLabel || strings.ContainsAny(o.NotifyLabel, "\r\n") || strings.TrimSpace(o.NotifyLabel) != o.NotifyLabel {
+		return nil, fmt.Errorf("%s: notify_label must be one line of at most %d bytes, with no space around it", path, MaxNotifyLabel)
 	}
 	if len(o.Gate.AutoAllow) == 0 {
 		o.Gate.AutoAllow = []string{"read"}

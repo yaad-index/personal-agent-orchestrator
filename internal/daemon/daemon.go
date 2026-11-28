@@ -5,6 +5,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -491,6 +492,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// Set before any surface serves, so no create can race the hook.
 	fleet := taskFleet{reg: reg, router: router, governor: cfg.Orchestrator.Governor.Agent}
 	dispatcher := task.NewDispatcher(tasks, fleet, book)
+	notifyLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
 	warnOperators := func(text string) {
 		if _, err := layer.NotifyOperators(budgetCtx, core.Message{Sender: "pao", Text: text}); err != nil {
 			slog.Warn("could not warn the operator", "error", err)
@@ -498,7 +500,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	dispatcher.OneOffs = taskOneOffs{mgr: mgr, secrets: secrets, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
 	dispatcher.SecretPath = secrets.Path
-	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Warn: warnOperators, Tell: remindOwner(layer)}
+	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Warn: warnOperators, Tell: remindOwner(layer, notifyLabel)}
 	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
 	dispatcher.Injected = func(secret string) (string, []string, bool) {
 		r := injectRule(cfg.Orchestrator, secret)
@@ -513,6 +515,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	tasks.Proxied = taskToolReach.Proxied
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
+	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
 	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)))
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {

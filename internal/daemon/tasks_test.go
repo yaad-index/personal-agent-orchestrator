@@ -570,3 +570,42 @@ func TestTheOperatorResumesOnlyAPausedTask(t *testing.T) {
 	_, err = n.client.ResumeTask(ctx, "t-20991231-000000-000000")
 	assert.ErrorContains(t, err, "404")
 }
+
+type noticeFleet struct {
+	running map[string]bool
+	fail    error
+	got     []string
+}
+
+func (f *noticeFleet) Running(agent string) bool { return f.running[agent] }
+func (f *noticeFleet) Deliver(_ context.Context, agent, text string) error {
+	if f.fail != nil {
+		return f.fail
+	}
+	f.got = append(f.got, agent+": "+text)
+	return nil
+}
+
+func TestATaskNoticeGoesIntoARunningOwnersSessionElseToTheOperators(t *testing.T) {
+	fleet := &noticeFleet{running: map[string]bool{"boss": true}}
+	inbox := operatorInbox{got: make(chan core.Message, 4)}
+	notify := notifyOwner(fleet, inbox, "[auto]")
+	ctx := context.Background()
+
+	notify(ctx, "agent:boss", "Task t-1 (x): picked up by agent bee.")
+	assert.Equal(t, []string{"boss: [auto] Task t-1 (x): picked up by agent bee."}, fleet.got, "into the owner agent's own session")
+	assert.Empty(t, inbox.got)
+
+	notify(ctx, "operator", "Task t-2 (y): agent:bee reported it done.")
+	m := <-inbox.got
+	assert.Equal(t, task.Pao, m.Sender)
+	assert.Equal(t, "[auto] Task t-2 (y): agent:bee reported it done.", m.Text)
+
+	notify(ctx, "agent:sleepy", "Task t-3 (z): agent:bee reported it done.")
+	assert.Equal(t, "[auto] For agent:sleepy, which is not running: Task t-3 (z): agent:bee reported it done.", (<-inbox.got).Text, "a stopped owner is neither woken nor queued for")
+
+	fleet.fail = fmt.Errorf("pane gone")
+	notify(ctx, "agent:boss", "Task t-4 (w): agent:bee reported it done.")
+	assert.Equal(t, "[auto] For agent:boss, which could not be told: Task t-4 (w): agent:bee reported it done.", (<-inbox.got).Text)
+	assert.Len(t, fleet.got, 1)
+}

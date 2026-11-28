@@ -65,8 +65,8 @@ func (a taskAPI) Cancel(ctx context.Context, id, reason string) (local.TaskJSON,
 	return local.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
 }
 
-func (a taskAPI) Resume(_ context.Context, id string) (local.TaskJSON, error) {
-	t, err := a.svc.Resume(access.Operator, id)
+func (a taskAPI) Resume(ctx context.Context, id string) (local.TaskJSON, error) {
+	t, err := a.svc.Resume(ctx, access.Operator, id)
 	if err != nil {
 		return local.TaskJSON{}, err
 	}
@@ -297,10 +297,51 @@ func (l taskLiveness) Stalled(agent string) bool {
 	return ok && v.Flag(time.Now(), l.thresholds) == registry.FlagIdle
 }
 
+// taskNoticeTo is where a task's notice to its owner can go: into a running
+// agent's session, or to the operators.
+type taskNoticeTo interface {
+	Running(agent string) bool
+	Deliver(ctx context.Context, agent, text string) error
+}
+
+// notifyOwner delivers a task's notice to its owner (ADR-0061 point 2): into
+// the owner agent's own session when it is running, as an input it acts on,
+// and otherwise to the operators, as for an operator owner, so a notice is
+// never lost to a stopped agent. What cannot be delivered is logged, never
+// written to the task, so a failed notice is not itself a change.
+func notifyOwner(to taskNoticeTo, operators interface {
+	NotifyOperators(ctx context.Context, m core.Message) (core.Message, error)
+}, label string) func(ctx context.Context, owner, body string) {
+	return func(ctx context.Context, owner, body string) {
+		text := label + " " + body
+		if s, err := access.ParseSubject(owner); err == nil && s.Kind == access.KindAgent {
+			why := "which is not running"
+			if to.Running(s.Name) {
+				err := to.Deliver(ctx, s.Name, text)
+				if err == nil {
+					return
+				}
+				slog.Warn("could not deliver a task notice to its owner; telling the operators", "owner", owner, "error", err)
+				why = "which could not be told"
+			}
+			text = fmt.Sprintf("%s For %s, %s: %s", label, owner, why, body)
+		}
+		if _, err := operators.NotifyOperators(ctx, core.Message{Sender: task.Pao, Text: text}); err != nil {
+			slog.Warn("could not deliver a task notice", "owner", owner, "error", err)
+		}
+	}
+}
+
+// Running reports whether agent is running here.
+func (f taskFleet) Running(agent string) bool {
+	_, state, ok := f.reg.Lookup(agent)
+	return ok && state == core.Running
+}
+
 // Tell tells a running agent; one that is not running has no work to stop, and
 // telling it would only start it.
 func (f taskFleet) Tell(ctx context.Context, agent, text string) error {
-	if _, state, ok := f.reg.Lookup(agent); !ok || state != core.Running {
+	if !f.Running(agent) {
 		return nil
 	}
 	return f.Deliver(ctx, agent, text)
