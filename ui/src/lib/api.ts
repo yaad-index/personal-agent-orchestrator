@@ -172,6 +172,8 @@ export interface Task {
   tags: string[];
   owner: string;
   parent?: string;
+  // the trigger whose firing made it
+  trigger?: string;
   attachments?: TaskAttachments;
   status: TaskStatus;
   assignee?: string;
@@ -200,6 +202,57 @@ export const createTask = (t: NewTask) => call<Task>("POST", "/v1/tasks", t);
 export const resumeTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/resume`);
 export const cancelTask = (id: string, reason: string) =>
   call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/cancel`, { reason });
+
+// A trigger fires a task, or reminds its owner, on a schedule, by hand, or by a call (ADR-0060).
+export type SignalKind = "time" | "manual" | "call";
+
+export interface Signal {
+  kind: SignalKind;
+  every?: string;
+  daily?: string;
+}
+
+export interface TriggerTask {
+  title: string;
+  description: string;
+  done: string;
+  how?: string;
+  tags: string[];
+}
+
+export interface TriggerEntry {
+  at: string;
+  text: string;
+  task?: string;
+}
+
+export interface Trigger {
+  name: string;
+  owner?: string;
+  signal: Signal;
+  task?: TriggerTask;
+  notify?: string;
+  state?: "active" | "paused";
+  created?: string;
+  fired?: string;
+  last_task?: string;
+  log?: TriggerEntry[];
+}
+
+export interface SetTrigger {
+  trigger: Trigger;
+  // a new call trigger's key, shown this once
+  key?: string;
+}
+
+export const triggers = () => call<Trigger[]>("GET", "/v1/triggers");
+export const getTrigger = (name: string) => call<Trigger>("GET", `/v1/triggers/${encodeURIComponent(name)}`);
+export const setTrigger = (t: Trigger) => call<SetTrigger>("PUT", `/v1/triggers/${encodeURIComponent(t.name)}`, t);
+export const removeTrigger = (name: string) => call<void>("DELETE", `/v1/triggers/${encodeURIComponent(name)}`);
+export const fireTrigger = (name: string, payload: string) =>
+  call<Task>("POST", `/v1/triggers/${encodeURIComponent(name)}/fire`, { payload });
+export const resumeTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/resume`);
+export const rotateTriggerKey = (name: string) => call<{ key: string }>("POST", `/v1/triggers/${encodeURIComponent(name)}/key`);
 
 export interface Channel {
   name: string;

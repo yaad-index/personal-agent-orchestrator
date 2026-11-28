@@ -8,6 +8,9 @@
   import NewProfile from "./pages/NewProfile.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
+  import Triggers from "./pages/Triggers.svelte";
+  import TriggerView from "./pages/TriggerView.svelte";
+  import TriggerEdit from "./pages/TriggerEdit.svelte";
   import TaskView from "./pages/TaskView.svelte";
   import NewTask from "./pages/NewTask.svelte";
   import Bindings from "./pages/Bindings.svelte";
@@ -64,6 +67,7 @@
       <a href="#/approvals" class:active={page === "approvals"}>Approvals</a>
       <a href="#/watch" class:active={page.startsWith("watch")}>Watch</a>
       <a href="#/tasks" class:active={page.startsWith("tasks")}>Tasks</a>
+      <a href="#/triggers" class:active={page.startsWith("triggers")}>Triggers</a>
       <a href="#/bindings" class:active={page === "bindings"}>Bindings</a>
       <a href="#/channels" class:active={page === "channels"}>Channels</a>
       <a href="#/harvests" class:active={page.startsWith("harvests")}>Harvests</a>
@@ -93,6 +97,14 @@
       <Channels onLost={lost} />
     {:else if page === "bindings"}
       <Bindings onLost={lost} />
+    {:else if page === "triggers"}
+      <Triggers onLost={lost} />
+    {:else if page === "triggers/new"}
+      <TriggerEdit onLost={lost} />
+    {:else if page.startsWith("triggers/") && page.endsWith("/edit")}
+      {#key page}<TriggerEdit name={decodeURIComponent(page.slice("triggers/".length, -"/edit".length))} onLost={lost} />{/key}
+    {:else if page.startsWith("triggers/")}
+      {#key page}<TriggerView name={decodeURIComponent(page.slice("triggers/".length))} onLost={lost} />{/key}
     {:else if page === "tasks"}
       <Tasks onLost={lost} />
     {:else if page === "tasks/new"}

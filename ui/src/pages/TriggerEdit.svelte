@@ -1,0 +1,131 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { getTrigger, setTrigger, type SignalKind, type Trigger } from "../lib/api";
+  import { list } from "../lib/tasks";
+
+  // name is the trigger changed; empty for a new one
+  let { name = "", onLost }: { name?: string; onLost: (err: unknown) => void } = $props();
+  let tname = $state("");
+  let kind = $state<SignalKind>("time");
+  let schedule = $state<"every" | "daily">("daily");
+  let every = $state("24h");
+  let daily = $state("09:00");
+  let fires = $state<"task" | "reminder">("task");
+  let title = $state("");
+  let description = $state("");
+  let done = $state("");
+  let tags = $state("");
+  let how = $state("");
+  let notify = $state("");
+  let busy = $state(false);
+  let error = $state("");
+  // a new call trigger's key, shown this once
+  let key = $state("");
+
+  onMount(async () => {
+    if (!name) return;
+    try {
+      const t = await getTrigger(name);
+      tname = t.name;
+      kind = t.signal.kind;
+      schedule = t.signal.every ? "every" : "daily";
+      every = t.signal.every || "24h";
+      daily = t.signal.daily || "09:00";
+      fires = t.notify ? "reminder" : "task";
+      notify = t.notify ?? "";
+      title = t.task?.title ?? "";
+      description = t.task?.description ?? "";
+      done = t.task?.done ?? "";
+      tags = t.task?.tags.join(", ") ?? "";
+      how = t.task?.how ?? "";
+    } catch (err) {
+      onLost(err);
+      error = err instanceof Error ? err.message : "Could not load the trigger.";
+    }
+  });
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    const t: Trigger = {
+      name: (name || tname).trim(),
+      signal: kind === "time" ? (schedule === "every" ? { kind, every: every.trim() } : { kind, daily: daily.trim() }) : { kind },
+    };
+    if (fires === "reminder") t.notify = notify.trim();
+    else t.task = { title: title.trim(), description: description.trim(), done: done.trim(), tags: list(tags), how: how.trim() || undefined };
+    busy = true;
+    error = "";
+    try {
+      const r = await setTrigger(t);
+      if (r.key) key = r.key;
+      else location.hash = "#/triggers/" + encodeURIComponent(r.trigger.name);
+    } catch (err) {
+      onLost(err);
+      error = err instanceof Error ? err.message : "Could not save the trigger.";
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<section>
+  <p><a href={name ? "#/triggers/" + encodeURIComponent(name) : "#/triggers"}>← {name || "Triggers"}</a></p>
+  <h1>{name ? `Change ${name}` : "New trigger"}</h1>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if key}
+    <div class="card notice">
+      <p>Saved. Its key, shown this once: pao keeps only a hash of it, so store it where the caller reads it now.</p>
+      <p><code class="wrap">{key}</code></p>
+      <p class="muted small">A call fires it with <code>POST /v1/signal/{tname}</code> and the header <code>Authorization: Bearer &lt;key&gt;</code>; the body is the payload.</p>
+      <a class="button" href={"#/triggers/" + encodeURIComponent(tname)}>Done</a>
+    </div>
+  {:else}
+    <form class="stack" onsubmit={save}>
+      <label for="g-name">Name</label>
+      <input id="g-name" bind:value={tname} required disabled={!!name} placeholder="lowercase letters, digits, - or _" />
+
+      <fieldset>
+        <legend>Fires</legend>
+        <label class="check"><input type="radio" bind:group={kind} value="time" /> on a schedule</label>
+        {#if kind === "time"}
+          <div class="group-row">
+            <select aria-label="Schedule" bind:value={schedule}>
+              <option value="daily">daily at</option>
+              <option value="every">every</option>
+            </select>
+            {#if schedule === "daily"}
+              <input aria-label="Time of day" bind:value={daily} placeholder="HH:MM" required />
+            {:else}
+              <input aria-label="Interval" bind:value={every} placeholder="e.g. 6h, 30m" required />
+            {/if}
+          </div>
+          <p class="muted small">Checked about once a minute, in the node's time zone: a firing may come a minute or two late.</p>
+        {/if}
+        <label class="check"><input type="radio" bind:group={kind} value="manual" /> by hand only</label>
+        <label class="check"><input type="radio" bind:group={kind} value="call" /> when another system calls pao with its key</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Does</legend>
+        <label class="check"><input type="radio" bind:group={fires} value="task" /> makes a task, which an agent with its tags runs</label>
+        <label class="check"><input type="radio" bind:group={fires} value="reminder" /> reminds you, with no agent</label>
+        {#if fires === "reminder"}
+          <label for="g-notify">Message</label>
+          <textarea id="g-notify" rows="3" bind:value={notify} required></textarea>
+        {:else}
+          <label for="g-title">Title</label>
+          <input id="g-title" bind:value={title} required />
+          <label for="g-desc">What to do</label>
+          <textarea id="g-desc" class="code" rows="5" bind:value={description} required></textarea>
+          <label for="g-done">Done when</label>
+          <textarea id="g-done" class="code" rows="3" bind:value={done} required></textarea>
+          <label for="g-tags">Tags of the agents that may run it (comma-separated): only tags you hold</label>
+          <input id="g-tags" bind:value={tags} required />
+          <label for="g-how">How (optional)</label>
+          <input id="g-how" bind:value={how} />
+        {/if}
+      </fieldset>
+
+      <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+    </form>
+  {/if}
+</section>
