@@ -146,6 +146,9 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 	line("tools", strings.Join(t.Attachments.Tools, ", "))
 	line("scripts", strings.Join(t.Attachments.Scripts, ", "))
 	line("secret", t.Attachments.Secret)
+	if t.StillAsk {
+		line("still ask", "yes, every call goes to the gate")
+	}
 	line("created", t.Created.Format(time.RFC3339))
 	line("updated", t.Updated.Format(time.RFC3339))
 	fmt.Fprintf(&b, "\n%s\n\ndone when: %s\n", t.Description, t.Done)
@@ -182,6 +185,7 @@ type TasksCreateCmd struct {
 	Tool        []string `help:"A tool it uses. Repeat for more."`
 	Script      []string `help:"A script it runs. Repeat for more."`
 	Secret      string   `help:"The name of a secret the run needs, never its value."`
+	StillAsk    bool     `help:"Ask before its calls even where it would run unattended."`
 }
 
 // Run implements tasks create.
@@ -196,7 +200,7 @@ func (c TasksCreateCmd) run(w io.Writer) error {
 	defer cancel()
 	t, err := cl.CreateTask(ctx, local.NewTaskJSON{
 		Title: c.Title, Description: c.Description, Done: c.Done, Tags: c.Tag, How: c.How, Parent: c.Parent,
-		Attachments: task.Attachments{Tools: c.Tool, Scripts: c.Script, Secret: c.Secret},
+		Attachments: task.Attachments{Tools: c.Tool, Scripts: c.Script, Secret: c.Secret}, StillAsk: c.StillAsk,
 	})
 	if err != nil {
 		return err

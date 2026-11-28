@@ -90,11 +90,14 @@ func TestOnlyAnOperatorsRunWhoseEveryTagIsOptedInIsCovered(t *testing.T) {
 	agentOwned.Owner = "agent:boss"
 	wider := haRun()
 	wider.Tags = []string{"ha", "mail"}
+	watched := haRun()
+	watched.StillAsk = true
 	for name, c := range map[string]struct {
 		runs       *fakeRuns
 		unattended []string
 	}{
 		"agent-owned":      {&fakeRuns{run: agentOwned, has: true}, []string{"ha"}},
+		"still asks":       {&fakeRuns{run: watched, has: true}, []string{"ha"}},
 		"a tag not opted":  {&fakeRuns{run: wider, has: true}, []string{"ha"}},
 		"no run":           {&fakeRuns{}, []string{"ha"}},
 		"nothing opted in": {&fakeRuns{run: haRun(), has: true}, nil},

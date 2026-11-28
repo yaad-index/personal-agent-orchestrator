@@ -180,7 +180,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, kind, payload string
 	}
 	n := task.New{
 		Title: t.Task.Title, Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
-		Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name,
+		Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk,
 	}
 	made, err := e.Tasks.Create(ctx, owner, n)
 	if err != nil {

@@ -40,9 +40,11 @@ var Statuses = []Status{Open, Paused, Assigned, Running, Blocked, Done, Failed, 
 // Valid reports whether s is a known status.
 func (s Status) Valid() bool { return slices.Contains(Statuses, s) }
 
-// Attachments are what an agent needs to run a task. They widen nothing: a tool
-// or script is still bound by the running agent's access and the gate (ADR-0036
-// point 2), and the secret is a reference, never its value (ADR-0036 point 3).
+// Attachments are what an agent needs to run a task. A tool or script is still
+// bound by the running agent's access and the gate (ADR-0036 point 2), except
+// that a task running under its standing authorization runs the backend tools
+// it names, and the shell for a script it names, unasked (ADR-0062 point 3).
+// The secret is a reference, never its value (ADR-0036 point 3).
 type Attachments struct {
 	// Tools names tools the task uses.
 	Tools []string `yaml:"tools,omitempty" json:"tools,omitempty"`
@@ -77,6 +79,10 @@ type Task struct {
 	Trigger string `yaml:"trigger,omitempty" json:"trigger,omitempty"`
 	// Attachments are what an agent needs to run it.
 	Attachments Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
+	// StillAsk keeps every call of its run going to the gate, even where it
+	// would run under its standing authorization (ADR-0062 point 9): the
+	// owner's choice to watch this one task.
+	StillAsk bool `yaml:"still_ask,omitempty" json:"still_ask,omitempty"`
 	// Status is where it is in its life.
 	Status Status `yaml:"status" json:"status"`
 	// Assignee is the agent working it, once dispatched.

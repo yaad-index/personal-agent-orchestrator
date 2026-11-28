@@ -49,7 +49,7 @@ type createTaskInput struct {
 	How         string   `json:"how,omitempty" jsonschema:"the skill, tool or template it is done with"`
 	Tags        []string `json:"tags" jsonschema:"the tags of the agents that may run it; each must be a tag your own access reaches"`
 	Parent      string   `json:"parent,omitempty" jsonschema:"the id of the task this one is created from, such as the task a review reviews"`
-	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses; they are still bound by the running agent's own access and the gate"`
+	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses; for a task an agent owns they are still bound by the running agent's own access and the gate"`
 	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
 	Secret      string   `json:"secret,omitempty" jsonschema:"the NAME of a secret the run needs, never its value"`
 }

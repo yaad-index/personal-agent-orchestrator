@@ -33,7 +33,7 @@ type taskAPI struct{ svc *task.Service }
 var _ local.TasksAPI = taskAPI{}
 
 func (a taskAPI) Create(ctx context.Context, n local.NewTaskJSON) (local.TaskJSON, error) {
-	t, err := a.svc.Create(ctx, access.Operator, task.New{Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments})
+	t, err := a.svc.Create(ctx, access.Operator, task.New{Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk})
 	if err != nil {
 		return local.TaskJSON{}, err
 	}

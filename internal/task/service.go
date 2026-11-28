@@ -76,6 +76,8 @@ type New struct {
 	// Trigger names the trigger whose firing makes the task (ADR-0060).
 	Trigger     string
 	Attachments Attachments
+	// StillAsk keeps the run's every call going to the gate.
+	StillAsk bool
 }
 
 // Create makes an open task owned by who. Each of its tags must be one who may
@@ -94,7 +96,7 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	t := Task{
 		ID: id, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How,
-		Tags: n.Tags, Owner: who.String(), Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments,
+		Tags: n.Tags, Owner: who.String(), Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
 		Status: Open, Created: at, Updated: at,
 	}
 	if err := t.Validate(); err != nil {
@@ -423,9 +425,10 @@ func (s *Service) Pause(id, tag string) (Task, bool, error) {
 
 // RunOf returns the task a one-off agent is working, the run it was started
 // for, and whether there is one. A configured agent has none: whatever it is
-// given, its session is not the task's alone (ADR-0062 point 2).
+// given, its session is not the task's alone (ADR-0062 point 2). A run is
+// never over, so only the open folder is read: the gate asks on every call.
 func (s *Service) RunOf(agent string) (Task, bool) {
-	all, err := s.Store.List()
+	all, err := s.Store.In(FolderOpen)
 	if err != nil {
 		slog.Warn("tasks: some task files could not be read", "error", err)
 	}

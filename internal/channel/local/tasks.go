@@ -25,6 +25,7 @@ type NewTaskJSON struct {
 	Tags        []string         `json:"tags"`
 	Parent      string           `json:"parent,omitempty"`
 	Attachments task.Attachments `json:"attachments,omitzero"`
+	StillAsk    bool             `json:"still_ask,omitempty"`
 }
 
 // TasksAPI is the operator's task operations, under the same checks as every

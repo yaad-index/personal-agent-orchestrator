@@ -34,10 +34,11 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{
 		Title: "Weekly report", Description: "Write the weekly report.", Done: "It is posted.", Tags: []string{"team"},
-		Attachments: task.Attachments{Secret: "report-api"},
+		Attachments: task.Attachments{Secret: "report-api"}, StillAsk: true,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, task.Open, created.Status)
+	assert.True(t, created.StillAsk, "the operator's choice to watch it is kept")
 	assert.Equal(t, "operator", created.Owner)
 	assert.Equal(t, task.FolderOpen, created.Folder)
 	assert.FileExists(t, filepath.Join(n.stateDir, "tasks", "open", created.ID+".yaml"), "a task is a file in the node's state")

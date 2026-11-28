@@ -34,7 +34,7 @@ func (f *fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (t
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.n++
-	t := task.Task{ID: fmt.Sprintf("t-20300101-000000-%06x", f.n), Title: n.Title, Description: n.Description, Done: n.Done, Tags: n.Tags, Owner: who.String(), Trigger: n.Trigger, Status: task.Open}
+	t := task.Task{ID: fmt.Sprintf("t-20300101-000000-%06x", f.n), Title: n.Title, Description: n.Description, Done: n.Done, Tags: n.Tags, Owner: who.String(), Trigger: n.Trigger, StillAsk: n.StillAsk, Status: task.Open}
 	f.made = append(f.made, t)
 	f.state[t.ID] = task.Open
 	return t, nil
@@ -476,4 +476,19 @@ func TestAReminderHasNoTaskAndIsShort(t *testing.T) {
 	assert.ErrorContains(t, long.Validate(), "notify is at most")
 	long.Notify = "ok"
 	assert.NoError(t, long.Validate())
+}
+
+func TestATriggerThatStillAsksFiresTasksThatStillAsk(t *testing.T) {
+	e, ft, _, _ := engine(t)
+	watched := report("watched", Signal{Kind: SignalManual})
+	watched.Task.StillAsk = true
+	_, _, err := e.Set(access.Operator, watched)
+	require.NoError(t, err)
+	_, err = e.Fire(context.Background(), "watched", "")
+	require.NoError(t, err)
+	require.Len(t, ft.made, 1)
+	assert.True(t, ft.made[0].StillAsk)
+
+	reminder := Trigger{Name: "x", Signal: Signal{Kind: SignalManual}, State: Active, Owner: "operator", Notify: "hi", Task: Spec{StillAsk: true}}
+	assert.ErrorContains(t, reminder.Validate(), "a task or a notify, not both", "still_ask is part of a task")
 }

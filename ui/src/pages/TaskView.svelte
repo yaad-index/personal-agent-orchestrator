@@ -73,6 +73,7 @@
       {#if t.attachments?.tools?.length}<dt>Tools</dt><dd>{t.attachments.tools.join(", ")}</dd>{/if}
       {#if t.attachments?.scripts?.length}<dt>Scripts</dt><dd>{t.attachments.scripts.join(", ")}</dd>{/if}
       {#if t.attachments?.secret}<dt>Secret</dt><dd>{t.attachments.secret}</dd>{/if}
+      {#if t.still_ask}<dt>Still asks</dt><dd>every call goes to the gate</dd>{/if}
       <dt>Folder</dt><dd class="muted">{t.folder}</dd>
       <dt>Created</dt><dd>{new Date(t.created).toLocaleString()}</dd>
       <dt>Updated</dt><dd>{new Date(t.updated).toLocaleString()}</dd>

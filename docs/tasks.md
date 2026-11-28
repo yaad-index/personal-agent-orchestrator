@@ -43,6 +43,8 @@ In scope are:
 
 Anything else still goes to the gate, and so does a call from an agent with no task behind it.
 
+To watch one such task anyway, create it with `--still-ask` (or tick "Still ask" in the UI, or set `still_ask: true` in a trigger's task). Its every call then goes to the gate as if it had no standing authorization. The flag can only make a task stricter.
+
 The owner's grants are read again on each call. If the owner has lost one of the task's tags, the call is refused and the task is paused. Its one-off is removed, and what it made is harvested. `pao tasks resume <id>` starts it again on a new one-off once the tag is held again.
 
 A deny rule in the gate's policy refuses its call even here, and even for the operator. Before listing a tag, review what its tools can do and add deny rules for the calls that must never run. Where one tool reaches many things, such as a generic turn-off, match on the arguments.
