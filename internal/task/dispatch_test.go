@@ -152,19 +152,19 @@ func TestATaskWhoseOwnerLostATagIsPausedShownAndNotRunUntilResumed(t *testing.T)
 	assert.Len(t, warned, 1, "told once, not on every pass")
 	assert.Empty(t, fleet.sent("bee"))
 
-	_, err := s.Resume(access.Operator, tk.ID)
+	_, err := s.Resume(context.Background(), access.Operator, tk.ID)
 	assert.ErrorIs(t, err, ErrBadRequest)
 	assert.ErrorContains(t, err, `still does not hold tag "x"`)
-	_, err = s.Resume(access.Agent("bee"), tk.ID)
+	_, err = s.Resume(context.Background(), access.Agent("bee"), tk.ID)
 	assert.ErrorIs(t, err, ErrDenied, "the operator's act alone")
 
 	g["operator"] = []access.Grant{tagGrant("operator", "r"), tagGrant("operator", "x")}
-	resumed, err := s.Resume(access.Operator, tk.ID)
+	resumed, err := s.Resume(context.Background(), access.Operator, tk.ID)
 	require.NoError(t, err)
 	assert.Equal(t, Open, resumed.Status)
 	d.Pass(context.Background())
 	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "runs once its owner holds the tag again")
-	_, err = s.Resume(access.Operator, tk.ID)
+	_, err = s.Resume(context.Background(), access.Operator, tk.ID)
 	assert.ErrorContains(t, err, "not paused")
 }
 

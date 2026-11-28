@@ -918,3 +918,24 @@ func TestTheMessagePrefixIsOffByDefaultAndOneOfThree(t *testing.T) {
 	_, err = load("", "message_prefix: loud\n")
 	assert.ErrorContains(t, err, `message_prefix "loud" must be one of off, name, channel`)
 }
+
+func TestTheNotifyLabelHasADefaultAndIsOneLine(t *testing.T) {
+	load := func(node string) (*Config, error) {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+node)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		return Load(filepath.Join(dir, "pao.yaml"))
+	}
+	cfg, err := load("")
+	require.NoError(t, err)
+	assert.Equal(t, "[automated-notification]", cfg.Orchestrator.NotifyLabel)
+	cfg, err = load("notify_label: \"(pao)\"\n")
+	require.NoError(t, err)
+	assert.Equal(t, "(pao)", cfg.Orchestrator.NotifyLabel)
+	for _, bad := range []string{`"a\nb"`, `" padded"`, strings.Repeat("x", MaxNotifyLabel+1)} {
+		_, err = load("notify_label: " + bad + "\n")
+		assert.ErrorContains(t, err, "notify_label must be one line", bad)
+	}
+	_, err = load("notify_label: " + strings.Repeat("x", MaxNotifyLabel) + "\n")
+	assert.NoError(t, err, "the longest allowed")
+}

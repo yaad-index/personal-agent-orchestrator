@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,8 +168,21 @@ func TestAReminderReachesTheOperatorAndMakesNoTask(t *testing.T) {
 	assert.Empty(t, made.ID)
 	got := n.next(t)
 	assert.Equal(t, "pao", got.Sender)
-	assert.Equal(t, "Reminder (stretch): stand up and stretch", got.Text)
+	assert.Equal(t, "[automated-notification] Reminder (stretch): stand up and stretch", got.Text, "a reminder carries the notice label (ADR-0061 point 3)")
 	tasks, err := n.client.Tasks(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, tasks)
+}
+
+func TestAPausedTaskTellsItsOperatorOwnerOnceLabelled(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"a": ""}, nil, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
+	ctx := context.Background()
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}})
+	require.NoError(t, err)
+	_, err = n.client.RemoveGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"})
+	require.NoError(t, err)
+	got := n.next(t)
+	assert.Equal(t, "pao", got.Sender)
+	assert.True(t, strings.HasPrefix(got.Text, "[automated-notification] Task "+created.ID+" (x) is paused"), got.Text)
+	quiet(t, n, 300*time.Millisecond, "the warning is the notice, not a second message")
 }

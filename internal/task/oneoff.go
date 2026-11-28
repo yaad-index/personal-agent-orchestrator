@@ -156,7 +156,9 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe, secret string, ow
 	if err := d.Fleet.Deliver(ctx, name, text); err != nil {
 		d.unassign(id, name, err)
 		d.kill(ctx, owner, name)
+		return
 	}
+	d.pickedUp(ctx, t)
 }
 
 func (d *Dispatcher) injected(secret string) (string, []string, bool) {

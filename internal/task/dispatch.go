@@ -164,7 +164,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		// it carries is paused and shown, never run with it nor left waiting
 		// (ADR-0060 points 3 and 4).
 		if tag, missing := d.Svc.Unauthorized(t); missing {
-			d.pause(t, tag)
+			d.pause(ctx, t, tag)
 			continue
 		}
 		agent, why := d.pick(t, candidates, busy)
@@ -193,17 +193,30 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	}
 }
 
-// pause pauses t, whose owner no longer holds tag, and tells the operator.
-func (d *Dispatcher) pause(t Task, tag string) {
+// pause pauses t, whose owner no longer holds tag, and tells the operator and
+// the owner.
+func (d *Dispatcher) pause(ctx context.Context, t Task, tag string) {
 	_, paused, err := d.Svc.Pause(t.ID, tag)
-	switch {
-	case err != nil:
+	if err != nil {
 		slog.Warn("dispatch: could not pause a task its owner may no longer run", "task", t.ID, "error", err)
-	case paused && d.Warn != nil:
-		d.Warn(fmt.Sprintf("Task %s (%s) is paused: its owner %s no longer holds tag %q. Grant the tag again and resume it (pao tasks resume %s), or cancel it.", t.ID, t.Title, t.Owner, tag, t.ID))
-	case paused:
-		slog.Warn("task paused: its owner no longer holds a tag it carries", "task", t.ID, "owner", t.Owner, "tag", tag)
+		return
 	}
+	if !paused {
+		return
+	}
+	warn := fmt.Sprintf("Task %s (%s) is paused: its owner %s no longer holds tag %q. Grant the tag again and resume it (pao tasks resume %s), or cancel it.", t.ID, t.Title, t.Owner, tag, t.ID)
+	// For a task the operator owns, the warning is the owner's notice
+	// (ADR-0061 point 4), not a second one beside it.
+	if t.Owner == access.Operator.String() && d.Svc.Notify != nil {
+		d.Svc.notify(ctx, t, Pao, warn)
+		return
+	}
+	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s is paused: you no longer hold tag %q, which it carries. Only the operator can resume it.", head(t), tag))
+	if d.Warn != nil {
+		d.Warn(warn)
+		return
+	}
+	slog.Warn("task paused: its owner no longer holds a tag it carries", "task", t.ID, "owner", t.Owner, "tag", tag)
 }
 
 // spawnHeld reports whether a task's last one-off failed to start too recently
@@ -344,7 +357,19 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent string) bool {
 		d.unassign(id, agent, err)
 		return false
 	}
+	d.pickedUp(ctx, t)
 	return true
+}
+
+// pickedUp tells the task's owner it was handed to its agent: once, when the
+// agent has been told of it, so a handoff that fails and is taken back tells
+// no one (ADR-0061 point 4). An owner handed its own task is told by the
+// brief, not again.
+func (d *Dispatcher) pickedUp(ctx context.Context, t Task) {
+	if t.Owner == access.Agent(t.Assignee).String() {
+		return
+	}
+	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: picked up by agent %s.", head(t), t.Assignee))
 }
 
 // unassign takes a task back from agent, if it is still assigned to it and the

@@ -26,6 +26,18 @@ With no such agent, pao starts a one-off from a recipe whose tags cover the task
 
 Before it is given to any agent, a task's tags are checked again against its owner's access as it is now. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
 
+## Telling the owner
+
+A task's owner is told when someone else changes it, so an owner that is not watching still learns of it:
+- it was picked up: once, when its agent has been told of it, not when a handoff fails and pao tries again;
+- a status the agent reports, such as blocked, done or failed, except the running it reports straight after the pickup;
+- a comment, quoted under the notice as the agent wrote it, as data and not as instructions;
+- a cancel, with the reason quoted, a pause, or a resume.
+
+Creating a task and a log line tell no one, and no one is told of a change they made themselves. An agent owner is told in its own session, as input it acts on, when it is running here; a stopped one is not started for it, and the notice goes to the operators instead, naming the agent. The operator, as owner, is told in each operator's private conversation; for a pause, that notice is the warning, not a second message beside it. A notice that cannot be delivered is written to pao's log.
+
+Every notice, and every reminder, starts with a label that marks it as automated: `[automated-notification]`, or what `notify_label` sets in `pao.yaml` (one line, at most 64 bytes).
+
 ## Triggers
 
 A trigger fires a task (ADR-0060): on a schedule, or by hand. Each firing makes an ordinary task, owned by the trigger's owner and named after the trigger, which pao dispatches as above. A trigger is defined in a YAML file and set from the command line; the operator owns it.

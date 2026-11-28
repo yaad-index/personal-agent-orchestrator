@@ -22,9 +22,9 @@ var _ local.TriggersAPI = triggersAPI{}
 // operator in each operator's private conversation, and an agent through
 // where pao tells of that agent, its user's permission channel (ADR-0058
 // point 6).
-func remindOwner(layer *comm.Layer) func(ctx context.Context, owner access.Subject, text string) error {
+func remindOwner(layer *comm.Layer, label string) func(ctx context.Context, owner access.Subject, text string) error {
 	return func(ctx context.Context, owner access.Subject, text string) error {
-		m := core.Message{Sender: "pao", Text: text}
+		m := core.Message{Sender: "pao", Text: label + " " + text}
 		var err error
 		if owner.Kind == access.KindAgent {
 			_, err = layer.NotifyAgent(ctx, owner.Name, m)
