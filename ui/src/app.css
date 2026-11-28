@@ -118,3 +118,9 @@ p code { word-break: break-all; }
 }
 table.channels td, table.providers td { overflow-wrap: anywhere; }
 table.channels td.row-actions { overflow-wrap: normal; }
+
+/* Text that must wrap at the page's width: a long line, or one unbroken token such as a key. */
+.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
