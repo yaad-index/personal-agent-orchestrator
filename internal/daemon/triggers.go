@@ -5,6 +5,8 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
@@ -15,6 +17,23 @@ import (
 type triggersAPI struct{ e *trigger.Engine }
 
 var _ local.TriggersAPI = triggersAPI{}
+
+// remindOwner sends a reminder to a trigger's owner (ADR-0060 point 6): the
+// operator in each operator's private conversation, and an agent through
+// where pao tells of that agent, its user's permission channel (ADR-0058
+// point 6).
+func remindOwner(layer *comm.Layer) func(ctx context.Context, owner access.Subject, text string) error {
+	return func(ctx context.Context, owner access.Subject, text string) error {
+		m := core.Message{Sender: "pao", Text: text}
+		var err error
+		if owner.Kind == access.KindAgent {
+			_, err = layer.NotifyAgent(ctx, owner.Name, m)
+		} else {
+			_, err = layer.NotifyOperators(ctx, m)
+		}
+		return err
+	}
+}
 
 // shown is a trigger as the operator is shown it: without its key's hash,
 // which is pao's alone.

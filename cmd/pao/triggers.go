@@ -206,6 +206,10 @@ func (c TriggersFireCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if t.ID == "" {
+		_, err = fmt.Fprintf(w, "%s: reminder sent\n", c.Name)
+		return err
+	}
 	_, err = fmt.Fprintln(w, t.ID)
 	return err
 }

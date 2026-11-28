@@ -156,3 +156,19 @@ func TestACallTriggerIsFiredByItsKeyAloneNeverTheOperatorsToken(t *testing.T) {
 	code, _ = signal(t, n, "alert", fresh, "new key")
 	assert.Equal(t, http.StatusAccepted, code)
 }
+
+func TestAReminderReachesTheOperatorAndMakesNoTask(t *testing.T) {
+	n := startNode(t, map[string]string{"a": ""})
+	ctx := context.Background()
+	_, err := n.client.SetTrigger(ctx, trigger.Trigger{Name: "stretch", Signal: trigger.Signal{Kind: trigger.SignalManual}, Notify: "stand up and stretch"})
+	require.NoError(t, err)
+	made, err := n.client.FireTrigger(ctx, "stretch", "")
+	require.NoError(t, err)
+	assert.Empty(t, made.ID)
+	got := n.next(t)
+	assert.Equal(t, "pao", got.Sender)
+	assert.Equal(t, "Reminder (stretch): stand up and stretch", got.Text)
+	tasks, err := n.client.Tasks(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, tasks)
+}

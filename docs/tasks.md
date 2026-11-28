@@ -58,6 +58,20 @@ pao triggers remove weekly-report
 - A payload given when firing is put in the task's description, as text to read. It changes nothing else about the task.
 - Removing a trigger leaves the tasks it made as they are.
 
+### Reminders
+
+A trigger may carry a message instead of a task: a reminder. Firing it sends the message to its owner, with no agent and no task. The operator is told in each operator's private conversation; an agent's reminder would go where pao tells of that agent, its user's permission channel.
+
+```yaml
+name: stretch
+signal:
+  kind: time
+  every: 2h
+notify: Stand up and stretch.
+```
+
+A reminder fires every time it is due, since there is no task to wait on, and it has no tags to check, since it reaches only its owner. A payload given when firing it is added under the message. pao's existing reminders are unchanged; nothing has been moved onto triggers.
+
 ### Fired by a call
 
 A trigger of kind `call` is fired by another system calling pao. Setting it prints its key once:
