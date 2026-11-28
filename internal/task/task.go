@@ -28,7 +28,9 @@ const (
 	Failed   Status = "failed"
 	Canceled Status = "canceled"
 	// Paused is a task pao will not dispatch because its owner no longer holds
-	// a tag it carries (ADR-0060 point 4), until the operator resumes it.
+	// a tag it carries (ADR-0060 point 4), until the operator resumes it. A
+	// one-off's run paused this way keeps its assignee until the one-off is
+	// removed (ADR-0062 point 4).
 	Paused Status = "paused"
 )
 
@@ -125,6 +127,10 @@ const (
 // Terminal reports whether a task in status s is over: it takes no more reports
 // and is kept in the archive.
 func (s Status) Terminal() bool { return s == Done || s == Failed || s == Canceled }
+
+// stopped reports whether the task's agent has no more work on it: the task
+// is over, or paused.
+func (t Task) stopped() bool { return t.Status.Terminal() || t.Status == Paused }
 
 // add appends e to the log, letting the oldest entries go past MaxLog.
 func (t *Task) add(e LogEntry) {
