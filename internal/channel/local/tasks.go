@@ -34,6 +34,8 @@ type TasksAPI interface {
 	List(ctx context.Context) ([]TaskJSON, error)
 	Get(ctx context.Context, id string) (TaskJSON, error)
 	Cancel(ctx context.Context, id, reason string) (TaskJSON, error)
+	// Resume makes a paused task open again, once its owner holds its tags.
+	Resume(ctx context.Context, id string) (TaskJSON, error)
 }
 
 // WithTasks serves the task routes.
@@ -47,6 +49,16 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/tasks", s.auth(s.listTasks))
 	mux.HandleFunc("GET /v1/tasks/{id}", s.auth(s.getTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/cancel", s.auth(s.cancelTask))
+	mux.HandleFunc("POST /v1/tasks/{id}/resume", s.auth(s.resumeTask))
+}
+
+func (s *Server) resumeTask(w http.ResponseWriter, r *http.Request) {
+	t, err := s.tasks.Resume(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, taskStatus(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
 }
 
 // CancelTaskJSON is a request to cancel a task.
@@ -132,6 +144,13 @@ func (c *Client) CreateTask(ctx context.Context, n NewTaskJSON) (TaskJSON, error
 func (c *Client) Tasks(ctx context.Context) ([]TaskJSON, error) {
 	var out []TaskJSON
 	err := c.do(ctx, http.MethodGet, "/v1/tasks", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// ResumeTask makes a paused task open again, as the operator.
+func (c *Client) ResumeTask(ctx context.Context, id string) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/resume", nil, http.StatusOK, &out)
 	return out, err
 }
 

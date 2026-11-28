@@ -194,7 +194,7 @@ func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.
 	}
 }
 
-func TestAOneOffIsSpawnedForTheOwnerAndNotForPao(t *testing.T) {
+func TestATaskWhoseOwnerHoldsNoneOfItsTagsIsPausedAndNoOneOffIsSpawned(t *testing.T) {
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "recipes")
@@ -204,8 +204,9 @@ func TestAOneOffIsSpawnedForTheOwnerAndNotForPao(t *testing.T) {
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
-	// A task owned by an agent with no grants: its one-off would be that agent's
-	// spawn, which the matrix refuses.
+	// A task owned by an agent with no grants: before a one-off would be spawned
+	// for it, as that agent, the owner's hold on its tags is checked, and it
+	// holds none (ADR-0060 point 3).
 	id, err := task.NewID(time.Now())
 	require.NoError(t, err)
 	st := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
@@ -213,11 +214,15 @@ func TestAOneOffIsSpawnedForTheOwnerAndNotForPao(t *testing.T) {
 	require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Owner: "agent:nobody", Status: task.Open, Created: now, Updated: now}))
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(context.Background(), id)
-		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "a one-off from recipe fake could not be started")
+		return err == nil && got.Status == task.Paused
 	}, 15*time.Second, 50*time.Millisecond)
 	got, err := n.client.Task(context.Background(), id)
 	require.NoError(t, err)
 	assert.Empty(t, got.Assignee)
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, `its owner agent:nobody no longer holds tag "temp"`)
+	temps, err := n.client.Agents(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, temps, "no one-off was spawned for it")
 }
 
 func paneEnv(t *testing.T, n *node, agent string) string {
@@ -552,4 +557,16 @@ func TestATranscriptAlwaysThereStillEndsInAFailureOnTime(t *testing.T) {
 	assert.Contains(t, err.Error(), "kept coming back")
 	assert.Less(t, time.Since(start), time.Second, "ended by the deadline (80ms here), not by luck")
 	assert.Less(t, stats, 200, "and it sleeps a poll between passes rather than spinning")
+}
+
+func TestTheOperatorResumesOnlyAPausedTask(t *testing.T) {
+	n := startNode(t, map[string]string{"a": ""})
+	ctx := context.Background()
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	require.NoError(t, err)
+	_, err = n.client.ResumeTask(ctx, created.ID)
+	assert.ErrorContains(t, err, "400")
+	assert.ErrorContains(t, err, "not paused")
+	_, err = n.client.ResumeTask(ctx, "t-20991231-000000-000000")
+	assert.ErrorContains(t, err, "404")
 }

@@ -27,10 +27,13 @@ const (
 	Done     Status = "done"
 	Failed   Status = "failed"
 	Canceled Status = "canceled"
+	// Paused is a task pao will not dispatch because its owner no longer holds
+	// a tag it carries (ADR-0060 point 4), until the operator resumes it.
+	Paused Status = "paused"
 )
 
 // Statuses are every status, in a task's usual order.
-var Statuses = []Status{Open, Assigned, Running, Blocked, Done, Failed, Canceled}
+var Statuses = []Status{Open, Paused, Assigned, Running, Blocked, Done, Failed, Canceled}
 
 // Valid reports whether s is a known status.
 func (s Status) Valid() bool { return slices.Contains(Statuses, s) }
