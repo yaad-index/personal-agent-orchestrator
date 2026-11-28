@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -24,6 +25,9 @@ type fakeTasks struct {
 	made  []task.Task
 	n     int
 	state map[string]task.Status
+	// getErr, when set, is what reading a task answers; askedAs who read it
+	getErr  error
+	askedAs []access.Subject
 }
 
 func (f *fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (task.Task, error) {
@@ -36,9 +40,13 @@ func (f *fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (t
 	return t, nil
 }
 
-func (f *fakeTasks) Get(_ context.Context, _ access.Subject, id string) (task.Entry, error) {
+func (f *fakeTasks) Get(_ context.Context, who access.Subject, id string) (task.Entry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.askedAs = append(f.askedAs, who)
+	if f.getErr != nil {
+		return task.Entry{}, f.getErr
+	}
 	st, ok := f.state[id]
 	if !ok {
 		return task.Entry{}, task.ErrNotFound
@@ -387,4 +395,39 @@ func TestAPayloadIsCutAtACharacterNotInsideOne(t *testing.T) {
 	assert.True(t, utf8.ValidString(got), "no broken character at the cut")
 	assert.True(t, strings.HasSuffix(got, strings.Repeat("a", 10)), "the straddling character is left out whole")
 	assert.Equal(t, "d", withPayload("d", ""))
+}
+
+func TestALastTaskThatCannotBeReadIsTakenAsNotOverAndOneThatIsGoneIsOver(t *testing.T) {
+	e, ft, _, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("q", Signal{Kind: SignalManual}))
+	require.NoError(t, err)
+	_, err = e.Fire(context.Background(), "q", "")
+	require.NoError(t, err)
+	ft.finish(ft.made[0].ID)
+
+	ft.getErr = errors.New("disk on fire")
+	_, err = e.Fire(context.Background(), "q", "")
+	assert.ErrorIs(t, err, ErrBusy, "fails closed: no second task while the first's state is unknown")
+	assert.Len(t, ft.made, 1)
+	got, _ := e.Store.Get("q")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "could not be read")
+
+	ft.getErr = task.ErrNotFound
+	_, err = e.Fire(context.Background(), "q", "")
+	require.NoError(t, err, "a task that is gone is over")
+	for _, who := range ft.askedAs {
+		assert.Equal(t, access.Operator, who, "read as its owner, the operator here")
+	}
+}
+
+func TestTheStandInComparedForAMissingTriggerIsNoKey(t *testing.T) {
+	e, ft, _, _ := engine(t)
+	_, err := e.FireCall(context.Background(), "nope", "no call trigger", "")
+	assert.ErrorIs(t, err, ErrBadKey)
+	tr := report("manual", Signal{Kind: SignalManual})
+	_, _, err = e.Set(access.Operator, tr)
+	require.NoError(t, err)
+	_, err = e.FireCall(context.Background(), "manual", "no call trigger", "")
+	assert.ErrorIs(t, err, ErrBadKey)
+	assert.Empty(t, ft.made)
 }

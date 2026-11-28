@@ -126,7 +126,13 @@ func (e *Engine) FireCall(ctx context.Context, name, key, payload string) (task.
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t, err := e.Store.Get(name)
-	if err != nil || t.Signal.Kind != SignalCall || !keyMatches(t.KeyHash, key) {
+	hash := t.KeyHash
+	if err != nil || t.Signal.Kind != SignalCall {
+		// compare all the same, so the time taken does not tell a name that
+		// is no call trigger from a wrong key
+		hash = noKey
+	}
+	if !keyMatches(hash, key) || hash == noKey {
 		return task.Task{}, ErrBadKey
 	}
 	return e.fireLocked(ctx, t, SignalCall, payload, time.Time{})
@@ -146,8 +152,14 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, kind, payload string
 		return task.Task{}, e.skip(t, now, fmt.Errorf("owner %q is not a subject", t.Owner), "")
 	}
 	if t.LastTask != "" {
-		if last, err := e.Tasks.Get(ctx, access.Operator, t.LastTask); err == nil && !last.Task.Status.Terminal() {
+		// Read as its owner, whose task it is. Only a task that is gone lets
+		// the trigger fire again; one that cannot be read is taken as not over.
+		last, err := e.Tasks.Get(ctx, owner, t.LastTask)
+		switch {
+		case err == nil && !last.Task.Status.Terminal():
 			return task.Task{}, e.skip(t, now, ErrBusy, fmt.Sprintf("skipped a %s firing: its last task %s is %s", kind, last.Task.ID, last.Task.Status))
+		case err != nil && !errors.Is(err, task.ErrNotFound):
+			return task.Task{}, e.skip(t, now, fmt.Errorf("%w: its last task %s could not be read: %v", ErrBusy, t.LastTask, err), fmt.Sprintf("skipped a %s firing: its last task %s could not be read", kind, t.LastTask))
 		}
 	}
 	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
@@ -310,6 +322,10 @@ func (e *Engine) RotateKey(name string) (string, error) {
 // ErrBadKey is a call that fires nothing: no call trigger of that name, or not
 // its key.
 var ErrBadKey = errors.New("no call trigger of that name takes that key")
+
+// noKey is a hash no key has, compared against where a call names no call
+// trigger.
+var noKey = hashKey("no call trigger")
 
 // newKey makes a call trigger's key and the hash kept of it.
 func newKey() (key, hash string, err error) {
