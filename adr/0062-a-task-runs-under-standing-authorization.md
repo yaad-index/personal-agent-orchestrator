@@ -1,6 +1,6 @@
 # ADR 0062: A task runs under its own standing authorization; the gate is for what has none
 
-**Status:** Proposed
+**Status:** Accepted (2026-11-28)
 
 Builds on ADR-0004 (the approval gate, its risk levels and deny rules), ADR-0012 (grants and the access matrix), ADR-0044 (the tag as the capability primitive), ADR-0036 (the task, its declared tools and scripts), ADR-0037 (task dispatch), ADR-0041 (task-agents) and ADR-0060 (a task's tags checked at creation and again at every dispatch, read afresh). Amends ADR-0036 point 2. Supersedes nothing.
 
@@ -30,7 +30,7 @@ The missing idea is that authorizing the task was the approval. This ADR makes a
 
 8. **Standing authorization is off until the operator opts a tag in.** The operator keeps a list of the tags that may run unattended, off by default, and a task runs under standing authorization only when every tag it carries is on that list; a task with any tag not on it keeps the gate. The opt-in is an enforced check at the point of authorizing a call, not a process note: creating the first operator-owned one-off tagged with a tag does not flip that tag's tools to never-asks unless the tag was opted in first. Opting a tag in is where the operator reviews what its tools can do and configures the denies for the dangerous ones, argument-level where a tool reaches across targets (a generic turn-off hitting a lock or alarm) or narrowing the entities exposed upstream. So the flip from always-asks to never-asks is a recorded decision, never a side effect of creating a task.
 
-9. **The one open choice: whether a subset still asks inside an authorized task.** The recommended default is the pure boundary, nothing in-scope asks, with the deny rule of point 5 the only hard stop, plus an optional per-task "still ask" flag that can only make a task stricter, never looser. The alternative is a global high-risk subset that always asks even inside a task, which would bring the fail-closed failure back to every unattended task. This is the maintainer's to confirm.
+9. **Inside an authorized task, nothing in-scope asks; the per-task flag is the only added strictness.** The maintainer chose (2026-11-28) the pure boundary: within a task's scope nothing asks, the deny rule of point 5 is the only hard stop, and an optional per-task "still ask" flag can make one task stricter, never looser. The rejected alternative, a global high-risk subset that always asks even inside a task, would have brought the fail-closed failure back to every unattended task.
 
 ## What this ADR deliberately does NOT decide
 
