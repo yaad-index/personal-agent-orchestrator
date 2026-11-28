@@ -33,6 +33,8 @@ const (
 // Gate is the approval gate.
 type Gate interface {
 	Decide(ctx context.Context, req gate.Request) gate.Decision
+	// Denied reports whether a deny rule refuses the action, and why.
+	Denied(tool string, input json.RawMessage) (string, bool)
 }
 
 // Service is the task operations every surface calls, under the same checks:
@@ -195,10 +197,21 @@ func (s *Service) visible(who access.Subject, t Task) bool {
 	return false
 }
 
-// approve asks the gate about an agent's request. The operator is not asked:
-// the gate judges what agents do (ADR-0004).
+// approve asks the gate about an agent's request. The operator is not asked,
+// since the gate judges what agents do (ADR-0004), but a deny rule still
+// refuses the operator's request (ADR-0062 point 5).
 func (s *Service) approve(ctx context.Context, who access.Subject, action string, detail any) error {
 	if who.Kind == access.KindOperator {
+		if s.Gate == nil {
+			return nil
+		}
+		input, err := json.Marshal(detail)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrDenied, err)
+		}
+		if reason, denied := s.Gate.Denied(action, input); denied {
+			return fmt.Errorf("%w: %s", ErrDenied, reason)
+		}
 		return nil
 	}
 	if who.Kind != access.KindAgent {

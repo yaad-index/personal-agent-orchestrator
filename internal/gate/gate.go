@@ -110,12 +110,13 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 		return closed("the action's input could not be read: " + err.Error())
 	}
 
+	if _, denied := g.Policy.Denies(req.Tool, canon); denied {
+		return Decision{Via: "rule", Reason: "denied by policy"}
+	}
 	if rule, ok := g.Policy.Lookup(req.Tool, canon); ok {
 		switch {
 		case rule.Effect == EffectAllow:
 			return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
-		case rule.Effect == EffectDeny:
-			return Decision{Via: "rule", Reason: "denied by policy"}
 		case g.AutoAllow[rule.Risk]:
 			return Decision{Allow: true, Via: "rule", Reason: fmt.Sprintf("%s actions are allowed", rule.Risk)}
 		}
@@ -195,6 +196,21 @@ func (g *Gate) askOperator(ctx context.Context, req Request, canon string) Decis
 		}
 	}
 	return Decision{Allow: true, Via: "operator", Reason: "approved by the operator"}
+}
+
+// Denied reports whether a deny rule refuses the action, and why. It is the
+// whole of the gate for the operator's own act: the operator is never asked,
+// but a deny binds them as it binds an agent (ADR-0062 point 5). An input that
+// cannot be read is refused, as Decide refuses it.
+func (g *Gate) Denied(tool string, input json.RawMessage) (string, bool) {
+	canon, err := canonical(input)
+	if err != nil {
+		return "the action's input could not be read: " + err.Error(), true
+	}
+	if _, denied := g.Policy.Denies(tool, canon); denied {
+		return "denied by policy", true
+	}
+	return "", false
 }
 
 func closed(reason string) Decision {

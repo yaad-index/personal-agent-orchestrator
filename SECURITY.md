@@ -79,7 +79,10 @@ may read files from reading the same files on purpose; that is the limit above.
 The approval gate is the control on what an agent may do. A tool call the
 backend's hook covers is checked against the policy: what the policy allows
 runs, anything else is asked of the operator, and an unanswered or failed
-question is a denial. The access matrix sits behind the operations pao exposes to
+question is a denial. A rule that denies refuses its call outright, wherever it
+stands in the policy: it overrides any allow, a remembered approval included,
+and it binds the operator's own calls through pao too, which are otherwise
+never asked. The access matrix sits behind the operations pao exposes to
 agents: an agent reaches another agent only through a grant the operator made
 (`pao access grant`), and with no grants it reaches none. The tools pao offers
 from upstream MCP servers are resources of the same matrix: a subject is offered,

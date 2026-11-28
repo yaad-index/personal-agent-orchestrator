@@ -409,3 +409,28 @@ func TestParseAnswer(t *testing.T) {
 		assert.False(t, ok, "%q", d)
 	}
 }
+
+func TestADenyOverridesAnAllowPlacedBeforeIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	require.NoError(t, os.WriteFile(path, []byte(`[
+		{"tool":"Bash","match":"rm","effect":"allow","source":"operator"},
+		{"tool":"Bash","match":"rm -rf","effect":"deny","source":"config"}
+	]`), 0o600))
+	pol, err := LoadPolicy(path)
+	require.NoError(t, err)
+	g := &Gate{Policy: pol}
+
+	d := g.Decide(context.Background(), Request{Agent: "a", Tool: "Bash", Input: json.RawMessage(`{"command":"rm -rf /"}`)})
+	assert.False(t, d.Allow, "a deny wins wherever it stands")
+	assert.Equal(t, "rule", d.Via)
+	d = g.Decide(context.Background(), Request{Agent: "a", Tool: "Bash", Input: json.RawMessage(`{"command":"rm x"}`)})
+	assert.True(t, d.Allow, "the allow still holds where no deny matches")
+
+	reason, denied := g.Denied("Bash", json.RawMessage(`{"command":"rm -rf /"}`))
+	assert.True(t, denied)
+	assert.Equal(t, "denied by policy", reason)
+	_, denied = g.Denied("Bash", json.RawMessage(`{"command":"rm x"}`))
+	assert.False(t, denied)
+	_, denied = g.Denied("Bash", json.RawMessage(`{not json`))
+	assert.True(t, denied, "an input that cannot be read is refused")
+}

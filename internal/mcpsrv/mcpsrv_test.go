@@ -653,6 +653,8 @@ func (g recordingGate) Decide(_ context.Context, req gate.Request) gate.Decision
 	return gate.Decision{Reason: "the operator said no"}
 }
 
+func (g recordingGate) Denied(string, json.RawMessage) (string, bool) { return "", false }
+
 func TestEveryToolAnAgentCallsIsPaosActionAndJudgedOnPaosSide(t *testing.T) {
 	ops := sampleOps
 	ops.sent = []Delivered{{Agent: "tmp-a"}}

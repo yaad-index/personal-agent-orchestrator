@@ -39,6 +39,8 @@ func (g *fakeGate) Decide(_ context.Context, r gate.Request) gate.Decision {
 	return gate.Decision{Allow: true}
 }
 
+func (g *fakeGate) Denied(string, json.RawMessage) (string, bool) { return "", false }
+
 var at = time.Date(2026, 11, 21, 18, 30, 0, 0, time.UTC)
 
 func service(t *testing.T, g grants) (*Service, *fakeGate) {
