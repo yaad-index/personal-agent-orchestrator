@@ -16,6 +16,7 @@
   let done = $state("");
   let tags = $state<string[]>([]);
   let how = $state("");
+  let stillAsk = $state(false);
   let notify = $state("");
   let busy = $state(false);
   let error = $state("");
@@ -38,6 +39,7 @@
       done = t.task?.done ?? "";
       tags = t.task?.tags ?? [];
       how = t.task?.how ?? "";
+      stillAsk = t.task?.still_ask ?? false;
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the trigger.";
@@ -51,7 +53,7 @@
       signal: kind === "time" ? (schedule === "every" ? { kind, every: every.trim() } : { kind, daily: daily.trim() }) : { kind },
     };
     if (fires === "reminder") t.notify = notify.trim();
-    else t.task = { title: title.trim(), description: description.trim(), done: done.trim(), tags, how: how.trim() || undefined };
+    else t.task = { title: title.trim(), description: description.trim(), done: done.trim(), tags, how: how.trim() || undefined, still_ask: stillAsk || undefined };
     busy = true;
     error = "";
     try {
@@ -121,6 +123,7 @@
           <TagPicker bind:value={tags} mode="held" legend="Tags of the agents that may run it: only tags you hold" {onLost} />
           <label for="g-how">How (optional)</label>
           <input id="g-how" bind:value={how} />
+          <label class="check"><input type="checkbox" bind:checked={stillAsk} /> Still ask before each call of its tasks, even if they could run unattended</label>
         {/if}
       </fieldset>
 

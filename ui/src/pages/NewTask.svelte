@@ -13,6 +13,7 @@
   let tools = $state("");
   let scripts = $state("");
   let secret = $state("");
+  let stillAsk = $state(false);
   let busy = $state(false);
   let error = $state("");
 
@@ -29,6 +30,7 @@
         how: how.trim() || undefined,
         parent: parent.trim() || undefined,
         attachments: { tools: list(tools), scripts: list(scripts), secret: secret.trim() || undefined },
+        still_ask: stillAsk || undefined,
       });
       location.hash = "#/tasks/" + encodeURIComponent(t.id);
     } catch (err) {
@@ -43,7 +45,7 @@
 <section>
   <p><a href="#/tasks">← Tasks</a></p>
   <h1>New task</h1>
-  <p class="muted">An agent whose tags match picks it up. Nothing here widens what the agent may do: its tools and scripts are still bound by its access and the gate.</p>
+  <p class="muted">An agent whose tags match picks it up. Its calls go through the gate, unless every tag it carries is listed in <code>unattended_tags</code> and it runs on a one-off: then the tools its tags grant, and the tools and scripts named here, run without asking.</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <form class="stack" onsubmit={submit}>
     <label for="t-title">Title</label>
@@ -63,6 +65,7 @@
     <input id="t-scripts" bind:value={scripts} />
     <label for="t-secret">Secret it needs (optional): its name, never its value</label>
     <input id="t-secret" bind:value={secret} autocomplete="off" />
+    <label class="check"><input type="checkbox" bind:checked={stillAsk} /> Still ask before each call, even if it could run unattended</label>
     <button type="submit" disabled={busy || tags.length === 0}>{busy ? "Creating…" : "Create task"}</button>
   </form>
 </section>

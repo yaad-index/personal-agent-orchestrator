@@ -133,3 +133,35 @@ func TestRunOfIsTheTaskAOneOffWasStartedForWhileItRuns(t *testing.T) {
 	_, ok = s.RunOf("writer-a")
 	assert.False(t, ok, "a run that is over is no run")
 }
+
+func TestInReadsOneFolderAlone(t *testing.T) {
+	s, _ := service(t, opGrants("r"))
+	open := create(t, s, access.Operator, "r")
+	over := create(t, s, access.Operator, "r")
+	_, err := s.Cancel(context.Background(), access.Operator, over.ID, "")
+	require.NoError(t, err)
+
+	in, err := s.Store.In(FolderOpen)
+	require.NoError(t, err)
+	require.Len(t, in, 1)
+	assert.Equal(t, open.ID, in[0].Task.ID)
+	assert.Equal(t, FolderOpen, in[0].Folder)
+	_, err = s.Store.In("../archive")
+	assert.Error(t, err, "a folder is one word, never a path")
+}
+
+func TestRunOfFindsTheRunWhateverTheArchiveHolds(t *testing.T) {
+	s, _ := service(t, opGrants("r"))
+	for range 50 {
+		over := create(t, s, access.Operator, "r")
+		over.Status, over.Assignee, over.OneOff = Done, "writer-a", true // an earlier run of the same name, over
+		require.NoError(t, s.Store.Put(FolderArchive, over))
+	}
+	run := create(t, s, access.Operator, "r")
+	run.Status, run.Assignee, run.OneOff = Running, "writer-a", true
+	require.NoError(t, s.Store.Put(FolderOpen, run))
+
+	got, ok := s.RunOf("writer-a")
+	require.True(t, ok)
+	assert.Equal(t, run.ID, got.ID, "the live run, never an archived one of the same agent")
+}

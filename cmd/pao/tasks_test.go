@@ -88,3 +88,19 @@ func TestTasksResumeAsksForTheTask(t *testing.T) {
 	assert.Equal(t, "POST /v1/tasks/"+sampleTask.ID+"/resume", s.path)
 	assert.Equal(t, sampleTask.ID+" open\n", out.String())
 }
+
+func TestTasksCreateSendsStillAsk(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, sampleTask) })
+	var out bytes.Buffer
+	require.NoError(t, TasksCreateCmd{NodeFlags: s.flags(t), Title: "Lights", Description: "Off at night.", Done: "Off.", Tag: []string{"ha"}, StillAsk: true}.run(&out))
+	assert.JSONEq(t, `{"title":"Lights","description":"Off at night.","done":"Off.","tags":["ha"],"still_ask":true}`, s.body)
+}
+
+func TestTasksShowSaysATaskStillAsks(t *testing.T) {
+	watched := sampleTask
+	watched.StillAsk = true
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, watched) })
+	var out bytes.Buffer
+	require.NoError(t, TasksShowCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
+	assert.Contains(t, out.String(), "still ask:   yes, every call goes to the gate")
+}

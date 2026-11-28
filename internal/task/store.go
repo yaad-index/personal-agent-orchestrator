@@ -112,18 +112,11 @@ func (s *Store) List() ([]Entry, error) {
 		if !f.IsDir() || !ValidFolder(f.Name()) {
 			continue
 		}
-		files, err := filepath.Glob(filepath.Join(s.Root, f.Name(), "t-*.yaml"))
+		in, err := s.readFolder(f.Name())
 		if err != nil {
-			return nil, err
+			errs = append(errs, err)
 		}
-		for _, p := range files {
-			t, err := readTask(p)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			out = append(out, Entry{Task: t, Folder: f.Name()})
-		}
+		out = append(out, in...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Task.Created.Equal(out[j].Task.Created) {
@@ -131,6 +124,37 @@ func (s *Store) List() ([]Entry, error) {
 		}
 		return out[i].Task.ID > out[j].Task.ID
 	})
+	return out, errors.Join(errs...)
+}
+
+// In returns the tasks in one folder, unsorted. It reads that folder alone, so
+// a lookup among the open tasks does not read every task ever archived.
+func (s *Store) In(folder string) ([]Entry, error) {
+	if !ValidFolder(folder) {
+		return nil, fmt.Errorf("folder %q must be one lowercase word", folder)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readFolder(folder)
+}
+
+// readFolder reads the tasks in folder, with s.mu held. A file that cannot be
+// read is reported and skipped.
+func (s *Store) readFolder(folder string) ([]Entry, error) {
+	files, err := filepath.Glob(filepath.Join(s.Root, folder, "t-*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	var errs []error
+	for _, p := range files {
+		t, err := readTask(p)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		out = append(out, Entry{Task: t, Folder: folder})
+	}
 	return out, errors.Join(errs...)
 }
 

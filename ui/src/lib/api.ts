@@ -184,6 +184,8 @@ export interface Task {
   // the trigger whose firing made it
   trigger?: string;
   attachments?: TaskAttachments;
+  // every call of its run goes to the gate, even where it would run unattended
+  still_ask?: boolean;
   status: TaskStatus;
   assignee?: string;
   one_off?: boolean;
@@ -203,6 +205,7 @@ export interface NewTask {
   tags: string[];
   parent?: string;
   attachments?: TaskAttachments;
+  still_ask?: boolean;
 }
 
 export const tasks = () => call<Task[]>("GET", "/v1/tasks");
@@ -227,6 +230,7 @@ export interface TriggerTask {
   done: string;
   how?: string;
   tags: string[];
+  still_ask?: boolean;
 }
 
 export interface TriggerEntry {

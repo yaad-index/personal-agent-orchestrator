@@ -64,6 +64,9 @@ type Spec struct {
 	How         string           `yaml:"how,omitempty" json:"how,omitempty"`
 	Tags        []string         `yaml:"tags" json:"tags"`
 	Attachments task.Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
+	// StillAsk keeps the calls of each task it fires going to the gate
+	// (ADR-0062 point 9).
+	StillAsk bool `yaml:"still_ask,omitempty" json:"still_ask,omitempty"`
 }
 
 // Entry is one thing that happened to a trigger.
@@ -137,7 +140,7 @@ func (t Trigger) Validate() error {
 
 func (s Spec) isZero() bool {
 	return s.Title == "" && s.Description == "" && s.Done == "" && s.How == "" && len(s.Tags) == 0 &&
-		len(s.Attachments.Tools) == 0 && len(s.Attachments.Scripts) == 0 && s.Attachments.Secret == ""
+		len(s.Attachments.Tools) == 0 && len(s.Attachments.Scripts) == 0 && s.Attachments.Secret == "" && !s.StillAsk
 }
 
 func (s Signal) validate() error {
