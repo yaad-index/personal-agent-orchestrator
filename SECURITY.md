@@ -82,7 +82,10 @@ runs, anything else is asked of the operator, and an unanswered or failed
 question is a denial. A rule that denies refuses its call outright, wherever it
 stands in the policy: it overrides any allow, a remembered approval included,
 and it binds the operator's own calls through pao too, which are otherwise
-never asked. The access matrix sits behind the operations pao exposes to
+never asked. A task the operator owns, running on a one-off started for it with
+every tag listed in `unattended_tags`, runs the calls in its own scope without a
+question (docs/tasks.md); that list is empty by default, and the scope is the
+autonomy it is given. The access matrix sits behind the operations pao exposes to
 agents: an agent reaches another agent only through a grant the operator made
 (`pao access grant`), and with no grants it reaches none. The tools pao offers
 from upstream MCP servers are resources of the same matrix: a subject is offered,

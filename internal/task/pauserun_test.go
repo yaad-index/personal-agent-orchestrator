@@ -28,6 +28,8 @@ func TestAPausedRunStopsItsOneOffAndAResumeDispatchesItAfresh(t *testing.T) {
 	assert.Equal(t, Paused, got.Status)
 	assert.Equal(t, "writer-a", got.Assignee, "kept until its one-off is removed")
 	assert.Equal(t, `paused: its owner operator no longer holds tag "r"; its one-off is stopped`, got.Log[len(got.Log)-1].Text)
+	_, ok := s.RunOf("writer-a")
+	assert.False(t, ok, "a paused run is no run")
 	require.Len(t, warned, 1)
 	assert.Contains(t, warned[0], "is paused: its owner operator no longer holds tag \"r\"")
 	d.PauseRun(ctx, tk.ID, "r")
@@ -109,4 +111,25 @@ func TestATaskTakenBackFromItsOneOffHasNoRunToPause(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, paused)
 	assert.Equal(t, Open, get(t, s, tk.ID).Status)
+}
+
+func TestRunOfIsTheTaskAOneOffWasStartedForWhileItRuns(t *testing.T) {
+	ctx := context.Background()
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r", "configured"), fleet, headroomOf{"sub": true}, o)
+	onAgent := create(t, s, access.Operator, "configured")
+	run := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool { return get(t, s, onAgent.ID).Assignee == "bee" && get(t, s, run.ID).Assignee != "" })
+
+	got, ok := s.RunOf("writer-a")
+	require.True(t, ok)
+	assert.Equal(t, run.ID, got.ID)
+	_, ok = s.RunOf("bee")
+	assert.False(t, ok, "a configured agent's session is not its task's alone")
+
+	_, err := s.Report(ctx, access.Agent("writer-a"), run.ID, Report{Status: Done})
+	require.NoError(t, err)
+	_, ok = s.RunOf("writer-a")
+	assert.False(t, ok, "a run that is over is no run")
 }

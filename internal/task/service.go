@@ -421,6 +421,22 @@ func (s *Service) Pause(id, tag string) (Task, bool, error) {
 	return t, true, nil
 }
 
+// RunOf returns the task a one-off agent is working, the run it was started
+// for, and whether there is one. A configured agent has none: whatever it is
+// given, its session is not the task's alone (ADR-0062 point 2).
+func (s *Service) RunOf(agent string) (Task, bool) {
+	all, err := s.Store.List()
+	if err != nil {
+		slog.Warn("tasks: some task files could not be read", "error", err)
+	}
+	for _, e := range all {
+		if t := e.Task; t.OneOff && t.Assignee == agent && !t.stopped() {
+			return t, true
+		}
+	}
+	return Task{}, false
+}
+
 // PauseRun stops the run of a task a one-off is working, its owner having lost
 // tag, which a call under the task's standing authorization found (ADR-0062
 // point 4). The task keeps its assignee until the dispatcher removes the

@@ -28,6 +28,25 @@ With no such agent, pao starts a one-off from a recipe whose tags cover the task
 
 Before it is given to any agent, a task's tags are checked again against its owner's access as it is now. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
 
+## Running unattended
+
+By default every tool call a task's agent makes goes through the gate like any other agent's. A call that needs a question fails when no one answers, so a task fired at night stops at its first such call.
+
+A task can instead run under its own standing authorization. Its in-scope calls then run without a question. This applies only when all of these hold:
+- the operator owns it (a trigger the operator owns counts);
+- it runs on a one-off started for it, not on a configured agent;
+- every one of its tags is listed in `unattended_tags` in `pao.yaml`. The list is empty by default, so no task runs this way until a tag is listed.
+
+In scope are:
+- pao's tools from MCP servers that carry one of the task's own tags. The tags of the one-off's recipe do not count.
+- the backend's tools the task names in its tools, such as `Write`. A script it names allows `Bash`, and allowing `Bash` hands over a whole shell, which no tag bounds.
+
+Anything else still goes to the gate, and so does a call from an agent with no task behind it.
+
+The owner's grants are read again on each call. If the owner has lost one of the task's tags, the call is refused and the task is paused. Its one-off is removed, and what it made is harvested. `pao tasks resume <id>` starts it again on a new one-off once the tag is held again.
+
+A deny rule in the gate's policy refuses its call even here, and even for the operator. Before listing a tag, review what its tools can do and add deny rules for the calls that must never run. Where one tool reaches many things, such as a generic turn-off, match on the arguments.
+
 ## Telling the owner
 
 A task's owner is told when someone else changes it, so an owner that is not watching still learns of it:

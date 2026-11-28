@@ -492,6 +492,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// Set before any surface serves, so no create can race the hook.
 	fleet := taskFleet{reg: reg, router: router, governor: cfg.Orchestrator.Governor.Agent}
 	dispatcher := task.NewDispatcher(tasks, fleet, book)
+	// A task's standing authorization (ADR-0062), set before any surface
+	// serves, so no call is decided without it.
+	gt.Standing = newStanding(tasks, dispatcher.PauseRun, cfg.Orchestrator.UnattendedTags, upstream.Offered(cfg.Orchestrator.MCPUpstreams))
 	notifyLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
 	warnOperators := func(text string) {
 		if _, err := layer.NotifyOperators(budgetCtx, core.Message{Sender: "pao", Text: text}); err != nil {
