@@ -139,6 +139,11 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	if _, denied := g.Policy.Denies(req.Tool, canon); denied {
 		return Decision{Via: "rule", Reason: "denied by policy"}
 	}
+	// An ask rule puts the action to the operator ahead of everything that
+	// would let it run unasked, a task's standing authorization included.
+	if _, ask := g.Policy.Asks(req.Tool, canon); ask {
+		return g.ask(ctx, req, canon, false)
+	}
 	if g.Standing != nil {
 		switch c, why := g.Standing.Covers(ctx, req.Agent, req.Tool); c {
 		case Covered:
@@ -156,7 +161,7 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 		}
 		// A known but higher-risk action asks the operator directly: the policy
 		// has already classified it, so there is nothing fuzzy for a judge.
-		return g.askOperator(ctx, req, canon)
+		return g.ask(ctx, req, canon, true)
 	}
 
 	// Uncovered: a judge first, if there is one.
@@ -171,7 +176,7 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 			return Decision{Via: "judge", Reason: orDefault(reason, "denied by the judge")}
 		}
 	}
-	return g.askOperator(ctx, req, canon)
+	return g.ask(ctx, req, canon, true)
 }
 
 // judge asks the judge with its own time limit.
@@ -202,7 +207,11 @@ func (g *Gate) judge(ctx context.Context, req Request) (Verdict, string, error) 
 	}
 }
 
-func (g *Gate) askOperator(ctx context.Context, req Request, canon string) Decision {
+// ask puts the action to the operator. remember says whether an "always"
+// answer is written back: not for an action an ask rule matched, since the ask
+// rule comes before any allow and would ask again, so an allow written back
+// would only look like it holds.
+func (g *Gate) ask(ctx context.Context, req Request, canon string, remember bool) Decision {
 	if g.Asker == nil {
 		return closed("no operator is configured to approve this action")
 	}
@@ -222,6 +231,9 @@ func (g *Gate) askOperator(ctx context.Context, req Request, canon string) Decis
 	}
 	if !ans.Allow {
 		return Decision{Via: "operator", Reason: orDefault(ans.Reason, "denied by the operator")}
+	}
+	if ans.Remember && !remember {
+		return Decision{Allow: true, Via: "operator", Reason: "approved by the operator for this once: a rule asks about it every time"}
 	}
 	if ans.Remember {
 		if err := g.Policy.Remember(req.Tool, canon); err != nil {

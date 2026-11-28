@@ -46,6 +46,9 @@ const (
 	EffectAllow Effect = "allow"
 	// EffectDeny always denies a matching action.
 	EffectDeny Effect = "deny"
+	// EffectAsk always asks the operator about a matching action, even one a
+	// task's standing authorization would run unasked.
+	EffectAsk Effect = "ask"
 )
 
 // Rule maps an action to a risk level or forces a decision. Rules are checked
@@ -78,7 +81,7 @@ func (r *Rule) compile() error {
 	if r.Risk != "" && !r.Risk.Valid() {
 		return fmt.Errorf("rule for %q: unknown risk %q", r.Tool, r.Risk)
 	}
-	if r.Effect != EffectNone && r.Effect != EffectAllow && r.Effect != EffectDeny {
+	if r.Effect != EffectNone && r.Effect != EffectAllow && r.Effect != EffectDeny && r.Effect != EffectAsk {
 		return fmt.Errorf("rule for %q: unknown effect %q", r.Tool, r.Effect)
 	}
 	if r.Match != "" {
@@ -168,10 +171,22 @@ func (p *Policy) Lookup(tool, canonicalInput string) (Rule, bool) {
 // in the order: a deny overrides every allow, a remembered approval included,
 // and binds the operator too (ADR-0062 point 5).
 func (p *Policy) Denies(tool, canonicalInput string) (Rule, bool) {
+	return p.first(EffectDeny, tool, canonicalInput)
+}
+
+// Asks returns the first ask rule matching the action, wherever it stands in
+// the order: the operator is asked about it even where an allow, a risk level
+// or a task's standing authorization would let it run unasked. Only a deny
+// comes before it.
+func (p *Policy) Asks(tool, canonicalInput string) (Rule, bool) {
+	return p.first(EffectAsk, tool, canonicalInput)
+}
+
+func (p *Policy) first(effect Effect, tool, canonicalInput string) (Rule, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for i := range p.rules {
-		if p.rules[i].Effect == EffectDeny && p.rules[i].matches(tool, canonicalInput) {
+		if p.rules[i].Effect == effect && p.rules[i].matches(tool, canonicalInput) {
 			return p.rules[i], true
 		}
 	}
