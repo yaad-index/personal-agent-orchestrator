@@ -71,16 +71,42 @@ type Asker interface {
 type Decision struct {
 	Allow  bool   `json:"allow"`
 	Reason string `json:"reason"`
-	// Via says how it was decided: "rule", "judge", "operator" or "closed".
+	// Via says how it was decided: "rule", "standing", "judge", "operator" or
+	// "closed".
 	Via string `json:"via"`
+}
+
+// Coverage is what a task's standing authorization says of a call (ADR-0062).
+type Coverage int
+
+const (
+	// NotCovered leaves the call to the gate as if there were no task: it is
+	// not made under any task's standing authorization.
+	NotCovered Coverage = iota
+	// Covered allows the call unasked: it is in the scope of the task the
+	// agent runs, which the operator authorized up front.
+	Covered
+	// Refused refuses the call outright, never asked: it is made under a
+	// task's standing authorization that no longer holds.
+	Refused
+)
+
+// Standing says whether an agent's call is made under a task's standing
+// authorization (ADR-0062), and why when it is refused.
+type Standing interface {
+	Covers(ctx context.Context, agent, tool string) (Coverage, string)
 }
 
 // Gate decides actions. Judge may be nil (no judge configured): an uncovered
 // action then goes straight to the operator.
 type Gate struct {
 	Policy *Policy
-	Judge  Judge
-	Asker  Asker
+	// Standing, when set, is consulted after the deny rules and before
+	// anything else: a covered call runs unasked, a refused one is denied.
+	// Nil leaves every call to the rules, the judge and the operator.
+	Standing Standing
+	Judge    Judge
+	Asker    Asker
 	// AutoAllow is the set of risk levels that need no question. Anything
 	// else, including a risk level not listed, is asked.
 	AutoAllow map[Risk]bool
@@ -112,6 +138,14 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 
 	if _, denied := g.Policy.Denies(req.Tool, canon); denied {
 		return Decision{Via: "rule", Reason: "denied by policy"}
+	}
+	if g.Standing != nil {
+		switch c, why := g.Standing.Covers(ctx, req.Agent, req.Tool); c {
+		case Covered:
+			return Decision{Allow: true, Via: "standing", Reason: orDefault(why, "in the scope of the task it runs")}
+		case Refused:
+			return Decision{Via: "standing", Reason: orDefault(why, "its task's standing authorization no longer holds")}
+		}
 	}
 	if rule, ok := g.Policy.Lookup(req.Tool, canon); ok {
 		switch {
