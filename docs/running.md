@@ -151,6 +151,12 @@ tags:
   - an agent on another node: nothing here.
 
   A configured agent's tags are read at start, so a change to its file applies when it is restarted.
+- **Who may put a tag on an agent** is the same for every tag, an owner tag such as `alice` as much as one that carries tools, since a tag on an agent decides which tasks it is given and which grants reach it:
+  - the operator, in an agent file or a recipe;
+  - a spawner, which may add to a spawn only a tag it *holds*: a grant of its own reaches agents carrying that tag. Carrying a tag never counts, so an agent tagged `alice` cannot start a child tagged `alice` without such a grant;
+  - a one-off takes its task's tags, each of which the task's owner holds.
+
+  No one else may, and never the agent itself.
 - **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries. pao's own tools that no tag carries, such as the governor's `propose_command`, are still reached by a grant naming the tool.
 - **A command grant** is already the tag of its own name, carrying its `exec__` tool. Another tag may list that tool too.
 - **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.

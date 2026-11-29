@@ -898,3 +898,27 @@ func TestAKillEndsTheAgentsRunsAfterItStopsAndBeforeTheHarvestTakesTheirOutput(t
 	require.NoError(t, err)
 	assert.Equal(t, "half of it", string(got), "what the ended run kept is harvested")
 }
+
+// TestCarryingATagNeverLetsAnAgentPutItOnAnother pins ADR-0065 points 8 and
+// 9: an agent that carries alice, alice's agent, does not thereby hold alice,
+// so it cannot spawn a child tagged alice that would receive alice's tasks;
+// only a grant reaching agents tagged alice lets it.
+func TestCarryingATagNeverLetsAnAgentPutItOnAnother(t *testing.T) {
+	boss := access.Agent("boss")
+	carries := func(agent string) []string {
+		if agent == "boss" {
+			return []string{"alice", "research"}
+		}
+		return nil
+	}
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research")}, Carries: carries}
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
+	require.ErrorIs(t, err, ErrNotFound, "carrying alice is not holding it")
+	assert.Empty(t, e.reg.Temps())
+
+	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "alice")}, Carries: carries}
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
+	require.NoError(t, err, "a grant reaching agents tagged alice is holding it")
+	assert.Equal(t, []string{"research", "alice"}, p.Tags)
+}
