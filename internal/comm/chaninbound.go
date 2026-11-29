@@ -113,6 +113,12 @@ type ChannelInbound struct {
 	// delivered (ADR-0045 point 5); none is preprocessed for a sender who is not
 	// admitted.
 	Media string
+	// Attachment is what a non-text inbound carries, when it carries content
+	// pao can take: its name, MIME type and the adapter's reference to fetch it
+	// by, never the content. Size is its size as the platform says, 0 when it
+	// does not.
+	Attachment *core.Attachment
+	Size       int64
 	// Press marks a button press (ADR-0027 point 4): Text is the command the
 	// button carries, and Sender the platform's authenticated sender of the press.
 	// A press is only ever a command; one that is not is refused and never routed.
@@ -401,11 +407,10 @@ func (l *Layer) receiveFromGroup(ctx context.Context, in ChannelInbound) (Channe
 // receiveAsOperator acts on an inbound from a subject routed as the operator, in a
 // private conversation or an admitted group alike (ADR-0028 point 4).
 func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subject string) (ChannelResult, error) {
-	// No kind of media has a preprocessor yet, so an admitted one is refused
-	// with the reason, never delivered raw and never dropped unseen (ADR-0045
-	// point 5). Its caption goes with it.
+	// Media is taken for its agent, or refused with the reason, never delivered
+	// raw and never dropped unseen (ADR-0045 point 5).
 	if in.Media != "" {
-		return ChannelResult{Reply: fmt.Sprintf(ReplyNoPreprocessor, in.Media)}, l.reject(in, RecordMessage, "no preprocessor for a "+in.Media, in.Raw)
+		return l.receiveMedia(ctx, in, subject)
 	}
 	if in.Press && !command.Is(in.Text) {
 		return ChannelResult{Reply: ReplyNotACommand}, l.reject(in, RecordMessage, "press not a command", in.Raw)
@@ -438,20 +443,11 @@ func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subjec
 		in.Target, in.Text = *res.Address, res.Text
 	}
 
-	reply := in.Reply
-	if reply == "" && in.ReplyNative != "" {
-		if n, ok := l.channelIDs[in.Channel]; ok {
-			reply, _ = l.composites.id(FormatComposite(n, in.ReplyNative))
-		}
-	}
+	reply := l.replyOf(in)
 	target := in.Target
-	if target.Kind == 0 && reply != "" {
+	if target.Kind == 0 {
 		// A reply to an agent's message with no address goes to that agent.
-		if m, err := l.store.Get(reply); err == nil {
-			if _, err := l.router.Resolve(core.Target{Kind: core.ByName, Value: m.Sender}); err == nil {
-				target = core.Target{Kind: core.ByName, Value: m.Sender}
-			}
-		}
+		target = l.repliedTo(reply)
 	}
 	conversation := in.Sender
 	if in.Group {

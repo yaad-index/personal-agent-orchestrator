@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -72,6 +73,11 @@ func (s *service) handler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case strings.Contains(r.URL.Path, "/file/bot"):
+		// a file the service hands over: its address carries the credential
+		_, _ = io.WriteString(w, "IMGDATA")
+	case strings.HasSuffix(r.URL.Path, "/getFile"):
+		_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"file_id":%q,"file_unique_id":"u1","file_size":7,"file_path":"photos/p.jpg"}}`, body["file_id"])
 	case strings.HasSuffix(r.URL.Path, "/getUpdates"):
 		out := s.pending
 		s.pending = nil
@@ -937,4 +943,55 @@ func TestOneBotCarriesAPrivateChannelAndAGroupChannel(t *testing.T) {
 
 	svc.push(chatUpdate(3, 12, person, "/pao agent wasp from my private chat"))
 	assert.Equal(t, "only bee is reached from this channel.", lineWith(t, svc, person, "is reached"))
+}
+
+func TestAPhotoFromThePersonReachesTheAgentAsAPathItCanOpen(t *testing.T) {
+	svc := &service{}
+	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
+	t.Cleanup(ts.Close)
+	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
+		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
+	}, func(o *Options) { o.Adapters = builtin.Table() })
+	ctx := context.Background()
+	channelIs(t, n, "chat", "bee")
+	const person = 4243
+	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	inv, err := n.client.Invite(ctx, "alice", time.Hour)
+	require.NoError(t, err)
+	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))
+	require.Eventually(t, func() bool { return len(svc.texts(person)) == 1 }, 5*time.Second, 20*time.Millisecond)
+	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
+
+	photo := chatUpdate(2, 11, person, "")
+	msg := photo["message"].(map[string]any)
+	delete(msg, "text")
+	msg["caption"] = "what is this"
+	msg["photo"] = []map[string]any{{"file_id": "ph1", "file_unique_id": "u1", "width": 1, "height": 1, "file_size": 7}}
+	svc.push(photo)
+
+	var out string
+	require.Eventually(t, func() bool {
+		for _, s := range svc.texts(person) {
+			if strings.Contains(s, "[photo: ") {
+				out = s
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 20*time.Millisecond, "the agent got the photo by its path")
+	dir := filepath.Join(n.stateDir, "inbox", "bee")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	path := filepath.Join(dir, entries[0].Name())
+	assert.Contains(t, out, "[photo: "+path+"]", "the path the agent was given is the file kept")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "IMGDATA", string(data))
+	fi, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	assert.NotContains(t, out, "tok-1", "the credential never reaches the agent")
 }

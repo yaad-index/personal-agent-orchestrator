@@ -72,6 +72,14 @@ type Adapter interface {
 	Channels() []comm.Channel
 }
 
+// Fetcher is an adapter that can fetch an inbound attachment's content by the
+// reference it gave the attachment, at most max bytes. The platform's
+// credential stays inside the adapter: it is never in a reference, an error or
+// the content's name.
+type Fetcher interface {
+	Fetch(ctx context.Context, ref string, max int64) ([]byte, error)
+}
+
 // Announcer is an adapter that can say a line of pao's own in any conversation
 // of its platform, named as the layer names it, whether or not a channel is
 // there yet: how a target is shown to be the operator's before it becomes a

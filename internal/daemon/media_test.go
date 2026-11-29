@@ -1,0 +1,133 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+)
+
+// fetchAdapter is an adapter that fetches from a map of references.
+type fetchAdapter struct {
+	files map[string]string
+	err   error
+	asked []string
+}
+
+func (f *fetchAdapter) Run(context.Context) error { return nil }
+func (f *fetchAdapter) Channels() []comm.Channel  { return nil }
+func (f *fetchAdapter) Fetch(_ context.Context, ref string, max int64) ([]byte, error) {
+	f.asked = append(f.asked, ref)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []byte(f.files[ref]), nil
+}
+
+func inboxSetup(t *testing.T) (*inbox, *fetchAdapter, string) {
+	t.Helper()
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "a"}))
+	require.NoError(t, reg.Add(core.Profile{Name: "far", Node: "n2"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-x"}, registry.TempInfo{Created: time.Now()}))
+	f := &fetchAdapter{files: map[string]string{"f1": "PNGDATA"}}
+	state := t.TempDir()
+	b := newInbox(state, map[string]adapter.Adapter{"tg": f}, reg)
+	b.now = func() time.Time { return time.Date(2026, 11, 29, 18, 0, 0, 0, time.UTC) }
+	return b, f, state
+}
+
+func mediaIn(kind, name string) comm.MediaInbound {
+	return comm.MediaInbound{Channel: "chat", Provider: "tg", Agent: "a", Kind: kind,
+		Attachment: core.Attachment{Name: name, MIME: "image/jpeg", Ref: "f1"}, Size: 7, Caption: "look"}
+}
+
+func TestAPhotoIsKeptInItsAgentsInboxForItAlone(t *testing.T) {
+	b, f, state := inboxSetup(t)
+	got, err := b.Take(context.Background(), mediaIn("photo", "photo.jpg"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"f1"}, f.asked)
+	path := got.Attachment.Ref
+	assert.True(t, strings.HasPrefix(path, filepath.Join(state, "inbox", "a")+string(filepath.Separator)), path)
+	assert.Regexp(t, `/20261129T180000Z-[0-9a-f]{8}-photo\.jpg$`, path)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "PNGDATA", string(data))
+	fi, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm(), "pao's own user alone")
+	di, err := os.Stat(filepath.Dir(path))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), di.Mode().Perm())
+	assert.Equal(t, "[photo: "+path+"]\nlook", got.Text)
+	assert.Equal(t, core.Attachment{Name: "photo.jpg", MIME: "image/jpeg", Ref: path}, got.Attachment)
+
+	again, err := b.Take(context.Background(), mediaIn("photo", "photo.jpg"))
+	require.NoError(t, err)
+	assert.NotEqual(t, path, again.Attachment.Ref, "a second one never overwrites the first")
+}
+
+func TestAFileIsDescribedWithItsNameTypeAndSize(t *testing.T) {
+	b, _, _ := inboxSetup(t)
+	in := mediaIn("file", "report.pdf")
+	in.Attachment.MIME, in.Caption = "application/pdf", ""
+	got, err := b.Take(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "[file report.pdf (application/pdf, 7 bytes): "+got.Attachment.Ref+"]", got.Text, "no caption, no second line")
+}
+
+func TestASentNameIsMadeSafeToKeep(t *testing.T) {
+	for name, want := range map[string]string{
+		"../../etc/passwd":               "passwd",
+		"a b?c*.pdf":                     "a_b_c_.pdf",
+		".hidden":                        "hidden",
+		"":                               "file",
+		"..":                             "file",
+		strings.Repeat("x", 90) + ".txt": strings.Repeat("x", 76) + ".txt",
+	} {
+		assert.Equal(t, want, keptName(name), name)
+	}
+}
+
+func TestMediaIsRefusedWhereItCannotBeTakenAndNothingIsFetched(t *testing.T) {
+	b, f, state := inboxSetup(t)
+	for name, c := range map[string]struct {
+		in   comm.MediaInbound
+		want string
+	}{
+		"voice waits for transcription": {mediaIn("voice note", "v.ogg"), comm.ErrNoPreprocessor.Error()},
+		"audio waits for transcription": {mediaIn("audio file", "a.mp3"), comm.ErrNoPreprocessor.Error()},
+		"a provider that cannot fetch":  {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Provider = "other"; return m }(), comm.ErrNoPreprocessor.Error()},
+		"an unknown agent":              {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "ghost"; return m }(), `agent "ghost" is not on this node`},
+		"an agent on another node":      {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "far"; return m }(), `agent "far" is not on this node`},
+		"a temporary agent":             {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "tmp-x"; return m }(), "only to a configured agent"},
+		"too large":                     {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Size = maxMedia + 1; return m }(), "more than the 20 MB taken"},
+	} {
+		_, err := b.Take(context.Background(), c.in)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), c.want, name)
+	}
+	assert.Empty(t, f.asked, "nothing was fetched")
+	_, err := os.Stat(filepath.Join(state, "inbox"))
+	assert.True(t, os.IsNotExist(err), "and nothing kept")
+}
+
+func TestAFailedFetchKeepsNothing(t *testing.T) {
+	b, f, state := inboxSetup(t)
+	f.err = errors.New("the download failed")
+	_, err := b.Take(context.Background(), mediaIn("photo", "p.jpg"))
+	assert.EqualError(t, err, "the download failed")
+	entries, _ := os.ReadDir(filepath.Join(state, "inbox", "a"))
+	assert.Empty(t, entries)
+}
