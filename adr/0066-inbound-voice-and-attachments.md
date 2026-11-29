@@ -1,6 +1,6 @@
 # ADR 0066: Inbound voice and attachments — pao fetches the media, transcribes speech, hands the agent a path
 
-**Status:** Proposed (2026-11-29)
+**Status:** Accepted (2026-11-29)
 
 **Builds on:** 0045 (the voice/attachment seam, whose open points this settles), 0010 (the message model), 0009 (channels), 0019 (channel adapters and identity), 0004 (the gate), 0058 (the operator and permission channel), 0062 (standing authorization), 0065 (tags and a tool's risk). **Amends:** 0045, settling its open media points.
 
