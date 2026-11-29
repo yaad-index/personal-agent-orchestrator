@@ -266,11 +266,11 @@ func TestTheChannelsDefaultAgentIsReloadedSwitchedAtRuntimeAndSpeaksUnprefixed(t
 	lineWith(t, svc, person, `no agent "nobody"`)
 	svc.push(chatUpdate(9, 18, person, "/pao agents"))
 	out = lineWith(t, svc, person, "agents you may reach:")
-	assert.Equal(t, "agents you may reach:\nbee: running; tags team\nwasp: running; tags team", out)
+	assert.Equal(t, "agents you may reach:\nbee: running; tags team, alice\nwasp: running; tags team, alice", out)
 	require.NoError(t, n.client.AgentAction(ctx, "wasp", "stop"))
 	svc.push(chatUpdate(10, 19, person, "/pao agents"))
 	out = lineWith(t, svc, person, "wasp: stopped")
-	assert.Equal(t, "agents you may reach:\nbee: running; tags team\nwasp: stopped; tags team", out, "the state is read when asked")
+	assert.Equal(t, "agents you may reach:\nbee: running; tags team, alice\nwasp: stopped; tags team, alice", out, "the state is read when asked")
 	for _, s := range svc.texts(person) {
 		assert.NotContains(t, s, "echo: [alice]: /pao", "no command reached an agent")
 	}
@@ -614,7 +614,7 @@ func TestABindingSetWhileTheNodeRunsFollowsTheAgent(t *testing.T) {
 		cfg.Orchestrator.Bindings = []config.Binding{{Agent: "bee", Stream: config.StreamStderr, To: "private:alice"}}
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "hidden" {
-				cfg.Profiles[i].Tags = []string{"elsewhere"}
+				cfg.Profiles[i].Tags = []string{"elsewhere", "alice"}
 			}
 		}
 	})
@@ -789,7 +789,7 @@ func TestAPressOfACommandWithAListIsAnsweredInThePressersPrivateChat(t *testing.
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
 
 	svc.push(pressUpdate(2, 77, person, "cb-1", "/pao agents"))
-	assert.Equal(t, "agents you may reach:\nbee: stopped; tags team\nwasp: stopped; tags team", lineWith(t, svc, person, "agents you may reach"),
+	assert.Equal(t, "agents you may reach:\nbee: stopped; tags team, alice\nwasp: stopped; tags team, alice", lineWith(t, svc, person, "agents you may reach"),
 		"the command ran as the presser, and its whole answer is a message in the presser's chat")
 	require.Eventually(t, func() bool { return len(svc.calls("answerCallbackQuery")) == 1 }, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, "done: the answer is in your private chat with the bot", svc.calls("answerCallbackQuery")[0]["text"])

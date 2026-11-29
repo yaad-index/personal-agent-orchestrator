@@ -148,5 +148,5 @@ func TestTheMasterListsAgentsOnOtherNodesOverMCP(t *testing.T) {
 	require.Len(t, out.Agents, 1)
 	assert.Equal(t, "bee", out.Agents[0].Name)
 	assert.Equal(t, "n-b", out.Agents[0].Node, "an agent on another node says which")
-	assert.Equal(t, []string{"team"}, out.Agents[0].Tags)
+	assert.Equal(t, []string{"team", "alice"}, out.Agents[0].Tags)
 }

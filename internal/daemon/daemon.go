@@ -195,6 +195,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return err
 	}
 	warnUnknownOwners(ids, cfg.Orchestrator.Channels)
+	if err := checkOwnerTags(ids, cfg.Profiles); err != nil {
+		return err
+	}
 	defaults, err := defaultagent.Open(filepath.Join(cfg.Orchestrator.StateDir, defaultsFile))
 	if err != nil {
 		return err
@@ -352,7 +355,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// point 2); a profile saved while its agent runs is applied when it stops.
 	var profiles *profileFiles
 	if cfg.Orchestrator.ProfilesDir != "" {
-		profiles = newProfileFiles(cfg.Orchestrator.AgentsDir, cfg.Orchestrator.ProfilesDir, cfg.Orchestrator, reg, savedProfileCheck(reg, cfg.Orchestrator.Channels))
+		profiles = newProfileFiles(cfg.Orchestrator.AgentsDir, cfg.Orchestrator.ProfilesDir, cfg.Orchestrator, reg, savedProfileCheck(reg, cfg.Orchestrator.Channels, ids))
 	}
 	life := lifecycle{router: router, plane: plane, reg: reg, follow: hook.follow, profiles: profiles}
 	saved, err := loadSavedStreams(filepath.Join(cfg.Orchestrator.StateDir, "streams.json"))

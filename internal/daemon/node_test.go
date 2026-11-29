@@ -81,9 +81,9 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatTheOperatorHoldsAndWhatRunsThem(
 		cfg.Orchestrator.Governor.Agent = "gov"
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "a" {
-				cfg.Profiles[i].Tags = []string{"team", "solo"}
+				cfg.Profiles[i].Tags = []string{"team", "solo", "alice"}
 			} else {
-				cfg.Profiles[i].Tags = []string{"team", "steer"}
+				cfg.Profiles[i].Tags = []string{"team", "steer", "alice"}
 			}
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, grantsFile), []byte(
@@ -93,6 +93,7 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatTheOperatorHoldsAndWhatRunsThem(
 	got, err := n.client.Tags(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []local.TagJSON{
+		{Name: "alice", Held: false, Carried: true},
 		{Name: "orphan", Held: false, Carried: false},
 		{Name: "solo", Held: false, Carried: true},
 		{Name: "steer", Held: false, Carried: false},
@@ -104,7 +105,7 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatTheOperatorHoldsAndWhatRunsThem(
 	require.NoError(t, err)
 	got, err = n.client.Tags(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, local.TagJSON{Name: "solo", Held: true, Carried: true}, got[1], "held is read afresh")
+	assert.Equal(t, local.TagJSON{Name: "solo", Held: true, Carried: true}, got[2], "held is read afresh")
 }
 
 func TestARecipeThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
@@ -118,5 +119,5 @@ func TestARecipeThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
 	require.Error(t, err, "the recipes page shows the fault")
 	got, err := n.client.Tags(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, []local.TagJSON{{Name: "team", Held: true, Carried: true}, {Name: "temp", Held: true, Carried: false}}, got)
+	assert.Equal(t, []local.TagJSON{{Name: "alice", Held: false, Carried: true}, {Name: "team", Held: true, Carried: true}, {Name: "temp", Held: true, Carried: false}}, got)
 }

@@ -161,3 +161,27 @@ func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, er
 	}
 	return p, nil
 }
+
+// CheckOwnerTag checks an agent's owner tag against its user: (ADR-0065 point
+// 6). A tag equal to its user: or to any human subject's name is an owner tag;
+// an agent carries at most one, exactly one when it has a user:, that one equal
+// to its user:, and none when it has no user:.
+func CheckOwnerTag(p core.Profile, human func(string) bool) error {
+	var owners []string
+	for _, t := range p.Tags {
+		if t == p.User || human(t) {
+			owners = append(owners, t)
+		}
+	}
+	switch {
+	case len(owners) > 1:
+		return fmt.Errorf("agent %q carries %d owner tags (%s): an agent belongs to at most one person", p.Name, len(owners), strings.Join(owners, ", "))
+	case p.User == "" && len(owners) == 1:
+		return fmt.Errorf("agent %q carries the owner tag %q but has no user:; set user: %s, or drop the tag", p.Name, owners[0], owners[0])
+	case p.User != "" && len(owners) == 0:
+		return fmt.Errorf("agent %q has user: %s but no owner tag; add the tag %q", p.Name, p.User, p.User)
+	case p.User != "" && owners[0] != p.User:
+		return fmt.Errorf("agent %q carries the owner tag %q but has user: %s; the two must name the same person", p.Name, owners[0], p.User)
+	}
+	return nil
+}

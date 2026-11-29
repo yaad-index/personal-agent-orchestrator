@@ -1,0 +1,187 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+const legacyProfile = `# notes: hand-written
+name: notes
+tags: [home, writing]
+backend: claude-code
+workdir: /srv/agents/notes
+# who it belongs to
+user: alice
+account: sub
+inherit: [instructions]
+log_channel: notes-log
+message_prefix: name
+levels:
+  tool_call: 2
+budget:
+  floor: 10
+startup:
+  command: claude --model sonnet
+  ready_pattern: READY
+  ready_timeout: 30s
+transcript:
+  format: claude-code
+  path: /home/u/.claude/projects/-srv-agents-notes
+`
+
+func TestATemplateCarriesNothingOfAnyOneAgent(t *testing.T) {
+	for field, line := range map[string]string{
+		"name": "name: a", "tags": "tags: [x]", "workdir": "workdir: /w", "user": "user: alice",
+		"transcript.path": "transcript:\n  format: claude-code\n  path: /p", "log_channel": "log_channel: l",
+		"message_prefix": "message_prefix: name", "levels": "levels:\n  tool_call: 1", "budget": "budget:\n  floor: 5",
+	} {
+		_, err := ParseTemplate([]byte("backend: claude-code\n" + line + "\n"))
+		require.Error(t, err, field)
+		assert.True(t, errors.Is(err, ErrLegacyProfile), field)
+		assert.Contains(t, err.Error(), field, "names what it carries")
+		assert.Contains(t, err.Error(), "pao config migrate")
+	}
+	_, err := ParseTemplate([]byte("backend: claude-code\naccount: sub\n"))
+	assert.NoError(t, err, "a default account is the template's")
+}
+
+func TestAnAgentNamesItsTemplateAndItsOwnSettingsWin(t *testing.T) {
+	_, err := ParseInstance([]byte("name: a\n"))
+	assert.ErrorContains(t, err, "profile is required")
+	_, err = ParseInstance([]byte("name: a\nprofile: cc\nbackend: x\n"))
+	assert.Error(t, err, "how to run a backend is not the agent's to say")
+
+	in, err := ParseInstance([]byte("name: a\nprofile: cc\ntags: [t]\nworkdir: /w\nuser: alice\ntranscript:\n  path: /p\n"))
+	require.NoError(t, err)
+	tmpl := core.Profile{Backend: "claude-code", Account: "sub", Startup: core.Startup{Command: "run"}, Transcript: core.Transcript{Format: "claude-code"}}
+	p := in.Resolve(tmpl)
+	assert.Equal(t, core.Profile{Name: "a", Tags: []string{"t"}, Workdir: "/w", User: "alice", Backend: "claude-code", Account: "sub",
+		Startup: core.Startup{Command: "run"}, Transcript: core.Transcript{Format: "claude-code", Path: "/p"}}, p)
+	in.Account = "other"
+	assert.Equal(t, "other", in.Resolve(tmpl).Account, "an agent may draw on another account than its template's")
+}
+
+func TestATemplateIsNamedByItsFile(t *testing.T) {
+	dir := t.TempDir()
+	writeRaw(t, filepath.Join(dir, "Bad Name.yaml"), "backend: claude-code\n")
+	_, err := LoadTemplates(dir)
+	assert.ErrorContains(t, err, "named by its file")
+	_, err = ParseAgent([]byte("name: a\nprofile: absent\n"), Templates{}, Orchestrator{})
+	assert.ErrorContains(t, err, `profile "absent" is no template`)
+}
+
+func TestSplittingAnOldProfileLosesNothing(t *testing.T) {
+	name, tmpl, agent, err := SplitLegacy([]byte(legacyProfile))
+	require.NoError(t, err)
+	assert.Equal(t, "notes", name)
+	assert.Contains(t, string(agent), "# notes: hand-written", "the file's head comment rides on name, the agent's")
+	assert.Contains(t, string(agent), "# who it belongs to\nuser: alice", "comments go with their settings")
+	assert.Contains(t, string(agent), "name: notes\nprofile: notes\n", "the template is named right after the agent")
+	assert.NotContains(t, string(tmpl), "#")
+
+	old, err := ParseProfile([]byte(legacyProfile), Orchestrator{Accounts: []Account{{Name: "sub", Metered: boolp(false)}}})
+	require.NoError(t, err)
+	tp, err := ParseTemplate(tmpl)
+	require.NoError(t, err, string(tmpl))
+	in, err := ParseInstance(agent)
+	require.NoError(t, err, string(agent))
+	assert.Equal(t, old, in.Resolve(tp), "the agent over its template is the old profile exactly")
+
+	_, _, _, err = SplitLegacy([]byte("backend: x\n"))
+	assert.Error(t, err, "no name to split by")
+}
+
+// loadableLegacy is legacyProfile without a log channel, which would need the
+// node's channels configured.
+var loadableLegacy = strings.Replace(legacyProfile, "log_channel: notes-log\n", "", 1)
+
+func TestMigrateConvertsOnceKeepsTheOriginalAndNeverOverwrites(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\naccounts:\n  - {name: sub, metered: false}\n")
+	writeRaw(t, filepath.Join(dir, "profiles", "old-file.yaml"), loadableLegacy)
+	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\n")
+
+	_, err := Load(path)
+	require.ErrorIs(t, err, ErrLegacyProfile, "a node never reads an old profile as a template")
+
+	done, err := Migrate(path)
+	require.NoError(t, err)
+	require.Len(t, done, 1, "the template already written as one is left alone")
+	assert.Equal(t, filepath.Join(dir, "profiles", "notes.yaml"), done[0].Template, "the template is named after the agent")
+	assert.Equal(t, filepath.Join(dir, "agents", "notes.yaml"), done[0].Agent)
+	_, err = os.Stat(filepath.Join(dir, "profiles", "old-file.yaml"))
+	assert.True(t, os.IsNotExist(err), "the old file is replaced by the template")
+	kept, err := os.ReadFile(filepath.Join(dir, "profiles", "old-file.yaml.pre-0065"))
+	require.NoError(t, err)
+	assert.Equal(t, loadableLegacy, string(kept))
+
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.Len(t, cfg.Profiles, 1)
+	assert.Equal(t, "notes", cfg.Profiles[0].Name)
+
+	again, err := Migrate(path)
+	require.NoError(t, err)
+	assert.Empty(t, again, "nothing left to do")
+
+	writeRaw(t, filepath.Join(dir, "profiles", "dup.yaml"), loadableLegacy)
+	_, err = Migrate(path)
+	assert.ErrorContains(t, err, "agent file", "an agent file is never overwritten")
+	require.NoError(t, os.Remove(filepath.Join(dir, "profiles", "dup.yaml")))
+
+	writeRaw(t, filepath.Join(dir, "profiles", "other.yaml"), strings.Replace(loadableLegacy, "name: notes", "name: cc", 1))
+	_, err = Migrate(path)
+	assert.ErrorContains(t, err, "template file", "a template is never overwritten")
+	b, err := os.ReadFile(filepath.Join(dir, "profiles", "cc.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, "backend: claude-code\n", string(b))
+	_, err = os.Stat(filepath.Join(dir, "agents", "cc.yaml"))
+	assert.True(t, os.IsNotExist(err), "and nothing of that profile was written")
+}
+
+func TestSeveralAgentsRunOnOneTemplate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
+	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\nstartup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\n")
+	for _, n := range []string{"a", "b"} {
+		writeRaw(t, filepath.Join(dir, "agents", n+".yaml"), "name: "+n+"\nprofile: cc\ntags: ["+n+"]\ntranscript:\n  path: /t/"+n+"\n")
+	}
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.Len(t, cfg.Profiles, 2)
+	assert.Equal(t, []string{"a"}, cfg.Profiles[0].Tags)
+	assert.Equal(t, "/t/b", cfg.Profiles[1].Transcript.Path)
+	assert.Equal(t, filepath.Join(dir, "agents"), cfg.Orchestrator.AgentsDir)
+
+	empty := t.TempDir()
+	writeRaw(t, filepath.Join(empty, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
+	cfg, err = Load(filepath.Join(empty, "pao.yaml"))
+	require.NoError(t, err, "no agents directory is a node with no agents")
+	assert.Empty(t, cfg.Profiles)
+}
+
+func boolp(b bool) *bool { return &b }
+
+func TestAnAgentsOwnerTagIsItsUser(t *testing.T) {
+	human := func(n string) bool { return n == "alice" || n == "bob" }
+	check := func(user string, tags ...string) error {
+		return CheckOwnerTag(core.Profile{Name: "a", User: user, Tags: tags}, human)
+	}
+	assert.NoError(t, check("alice", "alice", "main", "team"))
+	assert.NoError(t, check("", "team"), "no user:, no owner tag: the governor, a shared agent")
+	assert.NoError(t, check("carol", "carol"), "user:'s own tag, though no subject of that name is on this node yet")
+	assert.ErrorContains(t, check("alice", "alice", "bob"), "2 owner tags")
+	assert.ErrorContains(t, check("", "bob"), `owner tag "bob" but has no user:`)
+	assert.ErrorContains(t, check("alice", "team"), "no owner tag")
+	assert.ErrorContains(t, check("alice", "bob"), `owner tag "bob" but has user: alice`)
+}

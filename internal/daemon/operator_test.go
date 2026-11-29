@@ -76,7 +76,7 @@ func TestANodeThatRanBeforeIsSeededSoItsOperatorKeepsItsAgents(t *testing.T) {
 	ctx := context.Background()
 	gs, err := n.client.Grants(ctx, "")
 	require.NoError(t, err)
-	assert.Equal(t, local.GrantsJSON{Version: 1, Grants: []local.GrantJSON{opTeam}}, gs, "explicit, listed grants")
+	assert.Equal(t, local.GrantsJSON{Version: 1, Grants: []local.GrantJSON{{Subject: "operator", Kind: "agent", Tag: "alice"}, opTeam}}, gs, "explicit, listed grants, one for each tag the agents carry")
 	_, err = n.client.Post(ctx, "human", "still here", "name", "boss")
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human]: still here", n.next(t).Text)

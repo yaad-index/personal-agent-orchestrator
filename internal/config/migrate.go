@@ -7,15 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
 // agentKeys are the top-level keys of an old profile that are the agent's own
-// (ADR-0065 point 5); transcript.path is too, beneath transcript.
+// (ADR-0065 point 5); transcript.path is too, beneath transcript. An old
+// profile's account becomes its template's default account.
 var agentKeys = map[string]bool{
-	"name": true, "tags": true, "workdir": true, "user": true, "account": false,
+	"name": true, "tags": true, "workdir": true, "user": true,
 	"log_channel": true, "message_prefix": true, "levels": true, "budget": true,
 }
 
@@ -150,6 +150,9 @@ func Migrate(path string) ([]Migration, error) {
 			return out, fmt.Errorf("%s: agent file %s already exists; resolve it by hand", f, agentFile)
 		}
 		templateFile := filepath.Join(profiles, name+".yaml")
+		if _, err := os.Stat(templateFile); templateFile != f && err == nil {
+			return out, fmt.Errorf("%s: template file %s already exists; resolve it by hand", f, templateFile)
+		}
 		info, err := os.Stat(f)
 		if err != nil {
 			return out, err
@@ -172,9 +175,4 @@ func Migrate(path string) ([]Migration, error) {
 		out = append(out, Migration{Profile: f, Template: templateFile, Agent: agentFile, Kept: kept})
 	}
 	return out, nil
-}
-
-// LegacyHint is the message for a node refusing old profiles.
-func LegacyHint(path string) string {
-	return strings.TrimSpace(fmt.Sprintf("convert them with: pao config migrate %s", path))
 }
