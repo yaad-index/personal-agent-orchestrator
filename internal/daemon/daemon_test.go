@@ -396,7 +396,7 @@ func TestTheBackendAdapterStartsTheAgentWithOnlyPaosContext(t *testing.T) {
 	h := settings.Hooks.PreToolUse[0].Hooks[0]
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	assert.Equal(t, "'"+exe+"' hook", h.Command, "this program is the gate hook")
+	assert.Equal(t, "'"+exe+"' hook --within=35s || exit 2", h.Command, "this program is the gate hook, bounded and failing closed")
 	assert.Equal(t, 65, h.Timeout, "the gate's ask timeout (5s) and the margin")
 	assert.NotEmpty(t, settings.Excludes)
 	require.NotNil(t, settings.AutoMemory)
