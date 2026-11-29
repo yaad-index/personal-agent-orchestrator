@@ -20,6 +20,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
@@ -245,7 +246,7 @@ func TestATasksSecretIsAFileForItsOneOffAloneAndGoneWithIt(t *testing.T) {
 		// The recipe carries "team", as the configured agent does: the secret
 		// is what sends the task to a one-off.
 		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "  tags: [temp]\n", "  tags: [temp, team]\n", 1)
+		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team]\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -351,7 +352,7 @@ func TestASecretIsWipedWhenItsOneOffFailsToStart(t *testing.T) {
 		// A transcript format the node has no reader for: the spawn is refused
 		// after the secret was put in place.
 		body := strings.Replace(tempRecipe("@@SCRIPT@@", "broken", "READY>", "no-such-format"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "  tags: [temp]\n", "  tags: [temp, team]\n", 1)
+		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team]\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -467,7 +468,7 @@ func TestATranscriptThatIsNotThereIsToldToTheOperator(t *testing.T) {
 		// No transcript path: the node locates it where the harness keeps one,
 		// under the home directory, where the fake agent never writes.
 		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "    path: \"{workdir}/t.jsonl\"\n", "", 1)
+		body = strings.Replace(body, "transcript:\n  path: \"{workdir}/t.jsonl\"\n", "", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -609,4 +610,17 @@ func TestATaskNoticeGoesIntoARunningOwnersSessionElseToTheOperators(t *testing.T
 	notify(ctx, "agent:boss", "Task t-4 (w): agent:bee reported it done.")
 	assert.Equal(t, "[auto] For agent:boss, which could not be told: Task t-4 (w): agent:bee reported it done.", (<-inbox.got).Text)
 	assert.Len(t, fleet.got, 1)
+}
+
+func TestAOneOffIsChosenByItsRecipesOwnAccountAndBudget(t *testing.T) {
+	dir := t.TempDir()
+	body := goodRecipe("fake") + "account: own\nbudget:\n  floor: 12\n"
+	body = strings.Replace(body, "  backend: claude-code\n", "  backend: claude-code\n  account: tmpl\n", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", "/bin/true")), 0o600))
+	o := taskOneOffs{mgr: &temp.Manager{Recipes: func() (*recipe.Set, error) { return recipe.LoadDir(dir) }}}
+	got := o.Recipes()
+	require.Len(t, got, 1)
+	assert.Equal(t, []string{"temp"}, got[0].Tags)
+	assert.Equal(t, "own", got[0].Account, "the recipe's account over its template's")
+	assert.InDelta(t, 12.0, got[0].Budget.Floor, 0)
 }

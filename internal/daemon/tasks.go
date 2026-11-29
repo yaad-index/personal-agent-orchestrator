@@ -134,7 +134,7 @@ func (o taskOneOffs) Recipes() []task.Recipe {
 	var out []task.Recipe
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)
-		out = append(out, task.Recipe{Name: n, Tags: r.Profile.Tags, Account: r.Profile.Account, Budget: r.Profile.Budget})
+		out = append(out, task.Recipe{Name: n, Tags: r.Tags, Account: r.AccountName(), Budget: r.Budget})
 	}
 	return out
 }

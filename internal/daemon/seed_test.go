@@ -47,7 +47,7 @@ func TestTheSeedIsATagScopePerTagAndACellPerUntaggedAgent(t *testing.T) {
 }
 
 func TestARecipeWithNoTagIsReportedAndNotGuessed(t *testing.T) {
-	body := strings.Replace(tempRecipe("/bin/true", "bare", "READY>", "claude-code"), "  tags: [temp]\n", "", 1)
+	body := strings.Replace(tempRecipe("/bin/true", "bare", "READY>", "claude-code"), "tags: [temp]\n", "", 1)
 	require.NotContains(t, body, "tags:")
 	set, err := recipe.LoadDir(recipesIn(t, map[string]string{"bare": body}))
 	require.NoError(t, err)
