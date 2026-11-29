@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
@@ -39,15 +40,26 @@ func (a lifecycleAPI) Session(ctx context.Context, name string) (local.AgentSess
 	return local.AgentSessionJSON{Socket: a.socket, Session: tmux.SessionName(name)}, nil
 }
 
+// run does the action and logs it if it fails, so a failed start, stop or
+// restart is in the node's log and not only in the caller's answer.
 func (a lifecycleAPI) run(ctx context.Context, name, action string, local func(context.Context, string) error) error {
 	e, remote, err := locateForOperator(a.auth, access.Lifecycle, a.life.reg, a.dir, name)
 	if err != nil {
 		return err
 	}
 	if remote {
-		return a.cmds.Lifecycle(ctx, e.Node, name, action)
+		err = a.cmds.Lifecycle(ctx, e.Node, name, action)
+	} else {
+		err = translate(local(ctx, name))
 	}
-	return translate(local(ctx, name))
+	if err != nil {
+		node := e.Node
+		if !remote {
+			node = "this node"
+		}
+		slog.Warn("an agent action failed", "agent", name, "action", action, "node", node, "error", err)
+	}
+	return err
 }
 
 func (a lifecycleAPI) Start(ctx context.Context, name string) error {

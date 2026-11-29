@@ -80,10 +80,12 @@ func (l lifecycle) Restart(ctx context.Context, name string) error {
 		return temporaryAgentError(fmt.Sprintf("%q is a temporary agent: killing it destroys its workdir, so it is not restarted", p.Name))
 	}
 	if err := l.stop(ctx, p); err != nil {
-		return err
+		return fmt.Errorf("restarting %q: stopping it failed, so it was not started again: %w", p.Name, err)
 	}
-	_, err = l.router.Ensure(ctx, p)
-	return err
+	if _, err := l.router.Ensure(ctx, p); err != nil {
+		return fmt.Errorf("restarting %q: it was stopped, then starting it again failed: %w", p.Name, err)
+	}
+	return nil
 }
 
 func (l lifecycle) stop(ctx context.Context, p core.Profile) error {
