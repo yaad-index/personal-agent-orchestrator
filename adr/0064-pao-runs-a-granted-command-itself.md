@@ -1,6 +1,6 @@
 # ADR 0064: pao runs a granted command itself, through an exec tool it owns
 
-**Status:** Proposed (2026-11-29)
+**Status:** Accepted (2026-11-29)
 
 **Builds on:** 0063, 0037, 0053, 0049, 0006, 0036, 0024, 0004, 0012. **Amends:** nothing (it settles the execution mechanism ADR-0063 deferred). **Supersedes:** nothing.
 
