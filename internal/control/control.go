@@ -272,7 +272,10 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 				fresh := asked == nil || askedParsed != parsed || !asked.Same(m)
 				if !asking && fresh && now.Sub(blockedSince) >= p.settle {
 					asking, asked, askedParsed = true, &m, parsed
-					q := prompt.Question{Agent: prof.Name, Excerpt: excerpt(pane), Menu: m, Parsed: parsed, Apply: p.applier(prof, blocking, m, &stopped)}
+					q := p.question(prof, blocking, pane, m, parsed, func(ctx context.Context) error {
+						stopped.Store(true)
+						return p.Kill(ctx, prof)
+					})
 					slog.Info("asking the operator about a menu no prompt answers", "agent", prof.Name, "options", len(m.Options))
 					go func() { answers <- p.ask(askCtx, q) }()
 				}
@@ -353,16 +356,16 @@ func AsReadinessError(err error) (*ReadinessError, bool) {
 	return nil, false
 }
 
-// applier carries out the operator's answer to menu m: an option's keys only
-// if the pane still shows m with its cursor in place (ADR-0067 point 6).
-func (p *Plane) applier(prof core.Profile, blocking *regexp.Regexp, m prompt.Menu, stopped *atomic.Bool) func(context.Context, prompt.Choice) error {
-	return func(ctx context.Context, c prompt.Choice) error {
+// question is the operator's question about menu m on prof's pane. Its answer
+// sends an option's keys only if the pane still shows m with its cursor in
+// place (ADR-0067 point 6); stop is how the agent is stopped.
+func (p *Plane) question(prof core.Profile, blocking *regexp.Regexp, pane string, m prompt.Menu, parsed bool, stop func(context.Context) error) prompt.Question {
+	return prompt.Question{Agent: prof.Name, Excerpt: excerpt(pane), Menu: m, Parsed: parsed, Apply: func(ctx context.Context, c prompt.Choice) error {
 		switch {
 		case c.Leave:
 			return nil
 		case c.Stop:
-			stopped.Store(true)
-			return p.Kill(ctx, prof)
+			return stop(ctx)
 		}
 		pane, err := p.term.Capture(ctx, prof.Name)
 		if err != nil {
@@ -375,6 +378,64 @@ func (p *Plane) applier(prof core.Profile, blocking *regexp.Regexp, m prompt.Men
 		keys := m.Keys(c.Option)
 		slog.Info("answering a menu as the operator chose", "agent", prof.Name, "option", m.Options[c.Option], "keys", keys)
 		return p.term.SendKeys(ctx, prof.Name, keys...)
+	}}
+}
+
+// WatchMenus watches a running agent's pane for a menu while the agent seems
+// stuck (ADR-0067 point 4), until ctx ends: every interval, if stalled says
+// nothing has moved for a while and the pane matches the template's blocking
+// pattern with one menu read from it, that menu is put to the operator. A menu
+// is asked once while it stays shown; if it goes and comes back it is asked
+// again. Unlike at start, a pane no menu can be read from is not asked about:
+// a running agent's own input line is the likelier match. stop is how the
+// operator's stop is carried out.
+func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time.Duration, stalled func() bool, stop func(context.Context) error) {
+	if prof.Blocking == "" || p.ask == nil {
+		return
+	}
+	blocking, err := regexp.Compile(prof.Blocking)
+	if err != nil {
+		slog.Warn("a template's blocking pattern does not compile, so its menus are not watched", "agent", prof.Name, "error", err)
+		return
+	}
+	answers := make(chan error, 1)
+	var (
+		asking bool
+		asked  *prompt.Menu
+	)
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-answers:
+			asking = false
+			if errors.Is(err, prompt.ErrChanged) {
+				asked = nil
+			}
+			continue
+		case <-tick.C:
+		}
+		if asking || !stalled() {
+			continue
+		}
+		pane, err := p.term.Capture(ctx, prof.Name)
+		if err != nil {
+			continue
+		}
+		if !blocking.MatchString(pane) {
+			asked = nil
+			continue
+		}
+		m, ok := prompt.Parse(pane)
+		if !ok || (asked != nil && asked.Same(m)) {
+			continue
+		}
+		asking, asked = true, &m
+		q := p.question(prof, blocking, pane, m, true, stop)
+		slog.Info("asking the operator about a menu a running agent waits on", "agent", prof.Name, "options", len(m.Options))
+		go func() { answers <- p.ask(ctx, q) }()
 	}
 }
 
