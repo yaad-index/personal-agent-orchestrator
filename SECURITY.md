@@ -86,7 +86,12 @@ never asked. A shell command is allowed only command by command, by a rule
 naming each exactly (what an "always" writes back): a regular expression or a
 risk level never allows one, and a line pao cannot resolve into plain commands
 (a variable, a glob, a substitution, an interpreter reading its code from
-stdin) is always asked about, with the reason. A task the operator owns, running on a one-off started for it with
+stdin) is always asked about, with the reason. A command grant (docs/commands.md)
+lets an agent run the commands it admits on one host as one login user, which
+pao runs itself over its own ssh connection: the key is read for the run alone
+and never reaches an agent, the host key is pinned and never trusted on first
+use, a command the grant does not admit is asked, its not-allowed set refuses
+outright, and a grant never reaches this node as the user pao runs as. A task the operator owns, running on a one-off started for it with
 every tag listed in `unattended_tags`, runs the calls in its own scope without a
 question (docs/tasks.md); that list is empty by default, and the scope is the
 autonomy it is given. The access matrix sits behind the operations pao exposes to

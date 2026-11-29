@@ -5,6 +5,7 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -67,7 +68,7 @@ func TestABadGrantIsRefusedAtLoad(t *testing.T) {
 }
 
 func TestAGrantToThisNodeAsPaosOwnUserIsRefused(t *testing.T) {
-	self := node{user: "pao", names: []string{action.LocalHost, "box.lan", "box", "192.168.7.7"}}
+	self := Node{user: "pao", names: []string{action.LocalHost, "box.lan", "box", "192.168.7.7"}}
 	grant := func(host, user string) map[string]action.Grant {
 		return map[string]action.Grant{"t": {Host: host, User: user, Key: "k", KnownHosts: host + " ssh-ed25519 AAAA"}}
 	}
@@ -78,14 +79,14 @@ func TestAGrantToThisNodeAsPaosOwnUserIsRefused(t *testing.T) {
 		assert.NoError(t, validateGrants(grant(host, "ops"), self, o), "another user on this node is the host's own fence")
 	}
 	assert.NoError(t, validateGrants(grant("web1", "pao"), self, o), "the same name on another host is another account")
-	assert.ErrorContains(t, validateGrants(grant("localhost", "ops"), node{names: []string{action.LocalHost}}, o), "needs pao's own user known")
+	assert.ErrorContains(t, validateGrants(grant("localhost", "ops"), Node{names: []string{action.LocalHost}}, o), "needs pao's own user known")
 
 	for _, host := range []string{"::1", "0", "2130706433", "0x7f000001", "127.1"} {
 		assert.ErrorContains(t, validateGrants(grant(host, "pao"), self, o), "dotted IPv4", "%s: another spelling of this node is no host at all", host)
 	}
 
 	// the real node: pao's own user is refused, by name and by its own address
-	me := thisNode()
+	me := ThisNode()
 	require.NotEmpty(t, me.user)
 	assert.Error(t, validateGrants(grant(action.LocalHost, me.user), me, o))
 	addrs, err := net.InterfaceAddrs()
@@ -98,7 +99,7 @@ func TestAGrantToThisNodeAsPaosOwnUserIsRefused(t *testing.T) {
 }
 
 func TestAGrantsKeyIsItsOwnConfiguredCredential(t *testing.T) {
-	self := node{user: "pao", names: []string{action.LocalHost}}
+	self := Node{user: "pao", names: []string{action.LocalHost}}
 	g := map[string]action.Grant{"t": {Host: "web1", User: "deploy", Key: "k", KnownHosts: "web1 ssh-ed25519 AAAA"}}
 	for name, c := range map[string]struct {
 		o    Orchestrator
@@ -116,4 +117,30 @@ func TestAGrantsKeyIsItsOwnConfiguredCredential(t *testing.T) {
 	assert.True(t, o.BoundToGrant("k"))
 	assert.False(t, o.BoundToGrant("other"))
 	assert.False(t, o.BoundToGrant(""))
+}
+
+func TestExecCapsAreReadAndMustBePositive(t *testing.T) {
+	cfg, err := loadNode(t, "")
+	require.NoError(t, err)
+	assert.Zero(t, cfg.Orchestrator.Gate.Exec, "zero takes the runner's defaults")
+	cfg, err = loadNode(t, "gate:\n  exec: {timeout: 2m, max_output: 4096, concurrent: 2}\n")
+	require.NoError(t, err)
+	assert.Equal(t, ExecCaps{Timeout: 2 * time.Minute, MaxOutput: 4096, Concurrent: 2}, cfg.Orchestrator.Gate.Exec)
+	for _, bad := range []string{"{timeout: -1s}", "{max_output: -1}", "{concurrent: -1}"} {
+		_, err = loadNode(t, "gate:\n  exec: "+bad+"\n")
+		assert.ErrorContains(t, err, "gate.exec caps must be positive", bad)
+	}
+}
+
+func TestNoUpstreamServerMayBeNamedExec(t *testing.T) {
+	_, err := loadNode(t, "mcp_upstreams:\n  - name: exec\n    url: https://mcp.example/mcp\n    tools:\n      q: {}\n")
+	assert.ErrorContains(t, err, "pao's own, for the command grants' tools")
+}
+
+func TestLocalIPIsTheNodeLoopbackOrUnspecified(t *testing.T) {
+	n := Node{user: "pao", names: []string{action.LocalHost, "192.168.7.7"}}
+	for ip, want := range map[string]bool{"127.0.0.1": true, "127.9.9.9": true, "::1": true, "0.0.0.0": true, "::": true, "192.168.7.7": true, "10.0.0.7": false, "2001:db8::1": false} {
+		assert.Equal(t, want, n.LocalIP(net.ParseIP(ip)), ip)
+	}
+	assert.Equal(t, "pao", n.User())
 }

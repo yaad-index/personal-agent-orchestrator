@@ -726,6 +726,10 @@ func checkUpstreams(path string, us []MCPUpstream) error {
 		if names[u.Name] {
 			return fmt.Errorf("%s: name %q is already used", at, u.Name)
 		}
+		if u.Name == "exec" {
+			// exec__<tag> is a command grant's tool (ADR-0064 point 1)
+			return fmt.Errorf("%s: name %q is pao's own, for the command grants' tools", at, u.Name)
+		}
 		names[u.Name] = true
 		if err := checkUpstreamWay(u); err != nil {
 			return fmt.Errorf("%s: %w", at, err)
@@ -826,6 +830,22 @@ type Gate struct {
 	// AskTimeout bounds how long the operator is waited for; an unanswered
 	// question is a denial. Default 5m.
 	AskTimeout time.Duration `yaml:"ask_timeout"`
+	// Exec caps the commands pao runs through a command grant's exec tool
+	// (ADR-0064 point 6).
+	Exec ExecCaps `yaml:"exec"`
+}
+
+// ExecCaps caps an exec run; zero takes the default. A run past a cap is
+// ended, and the agent is told which.
+type ExecCaps struct {
+	// Timeout caps a run's wall-clock time. Default 10m.
+	Timeout time.Duration `yaml:"timeout"`
+	// MaxOutput caps a run's output, stdout and stderr together, in bytes.
+	// Default 1 MiB.
+	MaxOutput int `yaml:"max_output"`
+	// Concurrent caps how many runs are under way at once on the node; one
+	// past it is refused, not queued. Default 4.
+	Concurrent int `yaml:"concurrent"`
 }
 
 // DefaultAskTimeout is the gate's default time to wait for the operator.
@@ -924,7 +944,7 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 			return nil, fmt.Errorf("%s: unattended_tags: tag %q must be lowercase letters, digits, '-' or '_'", path, t)
 		}
 	}
-	if err := validateGrants(o.CommandGrants, thisNode(), o); err != nil {
+	if err := validateGrants(o.CommandGrants, ThisNode(), o); err != nil {
 		return nil, fmt.Errorf("%s: command_grants: %w", path, err)
 	}
 	if len(o.Gate.AutoAllow) == 0 {
@@ -952,6 +972,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}
 	if o.Gate.AskTimeout < 0 {
 		return nil, fmt.Errorf("%s: gate.ask_timeout must be positive", path)
+	}
+	if c := o.Gate.Exec; c.Timeout < 0 || c.MaxOutput < 0 || c.Concurrent < 0 {
+		return nil, fmt.Errorf("%s: gate.exec caps must be positive", path)
 	}
 	if !filepath.IsAbs(o.StateDir) {
 		o.StateDir = filepath.Join(filepath.Dir(path), o.StateDir)

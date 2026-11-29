@@ -112,9 +112,31 @@ type Server struct {
 	// list_channels tool.
 	channels func() []ChannelInfo
 
+	// exec is the command grants' exec tools; nil for none.
+	exec Exec
+
 	mu       sync.Mutex
 	subjects map[access.Subject]*offer
+
+	runsMu sync.Mutex
+	runSeq int
+	// runs are the exec runs under way, by subject, to end when the subject
+	// goes (ADR-0064 point 7).
+	runs map[access.Subject]map[int]context.CancelFunc
 }
+
+// Exec is the command grants' exec tools (ADR-0064): one per grant, offered
+// to the subjects whose access reaches its tag, as an upstream's tools are.
+type Exec interface {
+	// Tools lists the exec tools, each carrying its grant's tag.
+	Tools() []upstream.Tool
+	// Run runs the command a call asks for, once the gate has allowed it.
+	Run(ctx context.Context, who access.Subject, tool string, args json.RawMessage) (*mcp.CallToolResult, error)
+}
+
+// WithExec offers the exec tools. A call to one is judged by the gate as
+// ProxiedAction of its name, which decides it by the grant behind it.
+func WithExec(e Exec) Option { return func(s *Server) { s.exec = e } }
 
 // offer is the server one subject's sessions share, with the proxied tools on it
 // now.
@@ -262,6 +284,15 @@ func (s *Server) sync(ctx context.Context, who access.Subject, o *offer) {
 			}
 		}
 	}
+	execs := map[string]bool{}
+	if s.exec != nil {
+		for _, t := range s.exec.Tools() {
+			if access.Allowed(s.auth, who, access.CallTool, access.ToolResource(t.Name, t.Tags)) {
+				want[t.Name] = t
+				execs[t.Name] = true
+			}
+		}
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if may := s.mayPropose(who); may != o.propose {
@@ -289,7 +320,11 @@ func (s *Server) sync(ctx context.Context, who access.Subject, o *offer) {
 		if have, ok := o.proxied[name]; ok && reflect.DeepEqual(have, t) {
 			continue
 		}
-		o.srv.AddTool(&mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema}, s.proxied(t))
+		handler := s.proxied(t)
+		if execs[name] {
+			handler = s.execCall(t)
+		}
+		o.srv.AddTool(&mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema}, handler)
 		o.proxied[name] = t
 	}
 }
@@ -299,6 +334,7 @@ func (s *Server) sync(ctx context.Context, who access.Subject, o *offer) {
 // backend ends. A request who makes later is given a new server, built from its
 // access as it stands then.
 func (s *Server) Forget(who access.Subject) {
+	s.endRuns(who)
 	s.mu.Lock()
 	o, ok := s.subjects[who]
 	delete(s.subjects, who)
@@ -344,6 +380,60 @@ func (s *Server) proxied(t upstream.Tool) mcp.ToolHandler {
 			return toolError(err), nil
 		}
 		return res, nil
+	}
+}
+
+// execCall runs an exec tool's command for the caller: the caller's access
+// reaches the tool, checked again at the call; the gate judges it by the
+// grant behind it; then pao runs it, for as long as the caller is here.
+func (s *Server) execCall(t upstream.Tool) mcp.ToolHandler {
+	name := t.Name
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		who := subject(req)
+		if !access.Allowed(s.auth, who, access.CallTool, access.ToolResource(t.Name, t.Tags)) {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", name)}
+		}
+		args := req.Params.Arguments
+		if err := s.approve(ctx, who, ProxiedAction(name), args); err != nil {
+			return toolError(err), nil
+		}
+		ctx, done := s.track(ctx, who)
+		defer done()
+		return s.exec.Run(ctx, who, name, args)
+	}
+}
+
+// track registers a run of who's, to be ended if who goes first.
+func (s *Server) track(ctx context.Context, who access.Subject) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	s.runsMu.Lock()
+	defer s.runsMu.Unlock()
+	if s.runs == nil {
+		s.runs = map[access.Subject]map[int]context.CancelFunc{}
+	}
+	if s.runs[who] == nil {
+		s.runs[who] = map[int]context.CancelFunc{}
+	}
+	s.runSeq++
+	id := s.runSeq
+	s.runs[who][id] = cancel
+	return ctx, func() {
+		cancel()
+		s.runsMu.Lock()
+		delete(s.runs[who], id)
+		if len(s.runs[who]) == 0 {
+			delete(s.runs, who)
+		}
+		s.runsMu.Unlock()
+	}
+}
+
+// endRuns ends every run of who's under way.
+func (s *Server) endRuns(who access.Subject) {
+	s.runsMu.Lock()
+	defer s.runsMu.Unlock()
+	for _, cancel := range s.runs[who] {
+		cancel()
 	}
 }
 

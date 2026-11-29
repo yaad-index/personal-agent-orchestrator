@@ -10,4 +10,6 @@ To drive pao in plain words, see [the governor](docs/governor.md).
 
 To run pao as a service so its agents outlive a restart, and to reach its management UI, see [running pao](docs/running.md).
 
+To let an agent run a bounded set of commands on a host, see [running commands on a host](docs/commands.md).
+
 What pao does and does not promise about keeping an agent within bounds is in [SECURITY.md](SECURITY.md).

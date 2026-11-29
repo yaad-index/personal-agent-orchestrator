@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,13 +28,18 @@ import (
 
 // Target is where a run goes and as whom.
 type Target struct {
+	// Host is the host's name: the one its pinned keys are listed under.
 	Host string
-	User string
+	// Address, when set, is where to connect: Host as resolved and checked by
+	// the caller, so the name cannot resolve elsewhere between the check and
+	// the connection. The host key is still checked under Host.
+	Address string
+	User    string
 	// Port is the ssh port; empty for 22.
 	Port string
 	// KnownHosts are the host key lines pao trusts for Host, in known_hosts
-	// form. A run with none is refused: the first key a host offers is never
-	// trusted.
+	// form under Host's name alone, whatever the port. A run with none is
+	// refused: the first key a host offers is never trusted.
 	KnownHosts string
 	// Key names the secret holding the private key, resolved for the run.
 	Key string
@@ -209,6 +215,8 @@ func (run Run) validate() error {
 	switch {
 	case !hostPattern.MatchString(t.Host):
 		return fmt.Errorf("host %q is not a host name", t.Host)
+	case t.Address != "" && net.ParseIP(t.Address) == nil:
+		return fmt.Errorf("address %q is not an IP address", t.Address)
 	case !userPattern.MatchString(t.User):
 		return fmt.Errorf("user %q is not a login user name", t.User)
 	case t.Port != "" && !portPattern.MatchString(t.Port):
@@ -283,6 +291,7 @@ func args(run Run, dir string) []string {
 		"StrictHostKeyChecking=yes",
 		"UserKnownHostsFile=" + filepath.Join(dir, "known_hosts"),
 		"GlobalKnownHostsFile=/dev/null",
+		"HostKeyAlias=" + run.Host,
 		"UpdateHostKeys=no",
 		"ProxyCommand=none",
 		"ProxyJump=none",
@@ -302,7 +311,11 @@ func args(run Run, dir string) []string {
 	} {
 		a = append(a, "-o", o)
 	}
-	return append(a, "-T", "--", run.Host, remote(run.Argv))
+	dest := run.Host
+	if run.Address != "" {
+		dest = run.Address
+	}
+	return append(a, "-T", "--", dest, remote(run.Argv))
 }
 
 // remote is the command line the login shell on the host parses: each word

@@ -40,6 +40,7 @@ A task can instead run under its own standing authorization. Its in-scope calls 
 In scope are:
 - pao's tools from MCP servers that carry one of the task's own tags. The tags of the one-off's recipe do not count.
 - the backend's tools the task names in its tools, such as `Write`. The shell, `Bash`, is never in scope, even named or implied by a script: a shell call always goes to the gate, as below.
+- the exec tool of a command grant whose tag the task carries, for the commands that grant admits ([commands.md](commands.md)). A command the grant does not admit is put to the operator, standing authorization or not.
 
 Anything else still goes to the gate, and so does a call from an agent with no task behind it.
 

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
@@ -185,4 +186,16 @@ func TestTheNodeRunsAnOptedInRunsDeclaredCallUnasked(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, d.Allow, d.Reason)
 	assert.Equal(t, "standing", d.Via)
+}
+
+func TestAnOperatorsRunCarryingAGrantsTagIsCoveredForItsExecTool(t *testing.T) {
+	run := haRun()
+	run.Tags = []string{"lab"}
+	o := config.Orchestrator{UnattendedTags: []string{"lab"}, CommandGrants: map[string]action.Grant{"lab": {Host: "web1"}, "prod": {Host: "db1"}}}
+	var p pauses
+	s := standingFor(o, &fakeRuns{run: run, has: true}, p.pause)
+	got, _ := s.Covers(context.Background(), "writer-a", "pao.exec__lab")
+	assert.Equal(t, gate.Covered, got, "the tool's use; what it runs is still the grant's to admit")
+	got, _ = s.Covers(context.Background(), "writer-a", "pao.exec__prod")
+	assert.Equal(t, gate.NotCovered, got, "another grant's tool")
 }

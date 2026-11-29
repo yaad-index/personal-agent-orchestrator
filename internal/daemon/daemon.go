@@ -37,6 +37,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh"
@@ -363,9 +364,21 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		},
 	}
 
-	policy, err := gate.LoadPolicy(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), mcpsrv.GateRules(mcpsrv.DefaultServerName, upstream.Offered(cfg.Orchestrator.MCPUpstreams)...)...)
+	// The command grants' exec tools (ADR-0064) are pao's own tools, offered
+	// by tag as an upstream server's are.
+	offered := offeredTools(cfg.Orchestrator)
+	policy, err := gate.LoadPolicy(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), mcpsrv.GateRules(mcpsrv.DefaultServerName, offered...)...)
 	if err != nil {
 		return err
+	}
+	// A run's key and host keys live in a directory of its own for the run
+	// alone; at start no run is under way, so whatever is left is swept.
+	runner := &hostexec.Runner{
+		Dir: filepath.Join(cfg.Orchestrator.StateDir, "exec"), Resolve: grantKeys(cfg.Orchestrator, secretValues),
+		Timeout: cfg.Orchestrator.Gate.Exec.Timeout, MaxOutput: cfg.Orchestrator.Gate.Exec.MaxOutput, Concurrent: cfg.Orchestrator.Gate.Exec.Concurrent,
+	}
+	if err := runner.Sweep(); err != nil {
+		return fmt.Errorf("sweep exec runs: %w", err)
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
 	decider := &gateDecider{pending: pending}
@@ -373,7 +386,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	for _, r := range cfg.Orchestrator.Gate.AutoAllow {
 		autoAllow[gate.Risk(r)] = true
 	}
-	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout}
+	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
+		Grants: grantScope(cfg.Orchestrator.CommandGrants)}
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err
@@ -421,8 +435,15 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Gate: gt,
 		HasSecret: taskHasSecret(cfg.Orchestrator)}
+	execs := &execer{grants: cfg.Orchestrator.CommandGrants, runner: runner, node: config.ThisNode(), lookup: lookupIP, log: slog.Default(),
+		taskOf: func(agent string) string {
+			if t, ok := tasks.RunOf(agent); ok {
+				return t.ID
+			}
+			return ""
+		}}
 	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy), mcpsrv.WithGovernor(cfg.Orchestrator.Governor.Agent),
-		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks))
+		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithExec(execs))
 	mcpServers.Store(mcpServer)
 	mcpHandler := mcpServer.Handler()
 
@@ -494,7 +515,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	dispatcher := task.NewDispatcher(tasks, fleet, book)
 	// A task's standing authorization (ADR-0062), set before any surface
 	// serves, so no call is decided without it.
-	gt.Standing = newStanding(tasks, dispatcher.PauseRun, cfg.Orchestrator.UnattendedTags, upstream.Offered(cfg.Orchestrator.MCPUpstreams))
+	gt.Standing = standingFor(cfg.Orchestrator, tasks, dispatcher.PauseRun)
 	notifyLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
 	warnOperators := func(text string) {
 		if _, err := layer.NotifyOperators(budgetCtx, core.Message{Sender: "pao", Text: text}); err != nil {
