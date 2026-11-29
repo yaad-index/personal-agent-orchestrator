@@ -107,20 +107,71 @@ func (c ConfigCheckCmd) Run() error {
 	return err
 }
 
-// VersionCmd prints the module version recorded in the build.
+// VersionCmd prints the build's version, commit and build time.
 type VersionCmd struct{}
 
 // Run implements the version command.
 func (VersionCmd) Run() error {
-	_, err := fmt.Fprintln(os.Stdout, buildVersion())
+	_, err := fmt.Fprintln(os.Stdout, versionLine())
 	return err
 }
 
+// Set at build time by `make build`: -ldflags "-X main.version=... -X
+// main.commit=... -X main.date=...". A plain `go build` leaves them empty, and
+// the module version and VCS details Go records in the binary stand in.
+var version, commit, date string
+
 func buildVersion() string {
+	if version != "" {
+		return version
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}
 	return "devel"
+}
+
+// versionLine is the version, with the commit and build time where known.
+func versionLine() string {
+	c, when, dirty := commit, "", false
+	if date != "" {
+		when = "built " + date
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			switch {
+			case s.Key == "vcs.revision" && c == "":
+				c = s.Value
+			case s.Key == "vcs.time" && when == "":
+				// Go records the commit's time, not the build's.
+				when = "committed " + s.Value
+			case s.Key == "vcs.modified" && commit == "":
+				dirty = s.Value == "true"
+			}
+		}
+	}
+	return formatVersion(buildVersion(), c, when, dirty)
+}
+
+// formatVersion is v with its commit and when, an already-labelled time.
+func formatVersion(v, commit, when string, dirty bool) string {
+	var extra []string
+	if commit != "" {
+		if len(commit) > 12 {
+			commit = commit[:12]
+		}
+		if dirty {
+			commit += "-dirty"
+		}
+		extra = append(extra, "commit "+commit)
+	}
+	if when != "" {
+		extra = append(extra, when)
+	}
+	if len(extra) == 0 {
+		return v
+	}
+	return v + " (" + strings.Join(extra, ", ") + ")"
 }
 
 // startEnv is the environment pao started with. The node takes credentials
