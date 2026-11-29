@@ -272,3 +272,15 @@ func TestADraftNamesItsTemplateWhereTheNodeHasSeveral(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, text, "profile: cc-opus")
 }
+
+func TestADraftIsRefusedWithoutAClaudeCodeTemplateToRunOn(t *testing.T) {
+	f, _, _ := profileSetup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "other.yaml"), []byte(strings.Replace(ccTemplate, "backend: claude-code", "backend: codex", 1)), 0o600))
+	_, err := f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x", Profile: "other"})
+	assert.ErrorIs(t, err, local.ErrInvalid)
+	assert.ErrorContains(t, err, "not Claude Code", "a draft is a Claude Code agent")
+
+	require.NoError(t, os.Remove(filepath.Join(f.templates, "cc.yaml")))
+	_, err = f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x"})
+	assert.ErrorContains(t, err, "no Claude Code template", "the other backend's template is not picked instead")
+}
