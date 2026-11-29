@@ -373,7 +373,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// The command grants' exec tools (ADR-0064) are pao's own tools, offered
 	// by tag as an upstream server's are.
 	offered := offeredTools(cfg.Orchestrator)
-	policy, err := gate.LoadPolicy(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), mcpsrv.GateRules(mcpsrv.DefaultServerName, offered...)...)
+	// A tag's deny and ask rules bind their tools for every caller (ADR-0065
+	// point 4); they join the node's own rules and are never stored.
+	policy, err := gate.LoadPolicy(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), append(mcpsrv.GateRules(mcpsrv.DefaultServerName, offered...), cfg.Orchestrator.BundleRules(mcpsrv.ProxiedAction)...)...)
 	if err != nil {
 		return err
 	}
@@ -451,7 +453,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Gate: gt,
 		HasSecret: taskHasSecret(cfg.Orchestrator)}
-	execs := &execer{grants: cfg.Orchestrator.CommandGrants, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
+	execs := &execer{grants: cfg.Orchestrator.CommandGrants, bundlesOf: cfg.Orchestrator.BundlesOf, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
 		workdir: func(agent string) (string, bool) {
 			p, _, ok := reg.Lookup(agent)
 			return p.Workdir, ok

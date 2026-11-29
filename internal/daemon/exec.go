@@ -29,7 +29,13 @@ import (
 // execTools are the exec tools of the command grants, one per grant, named by
 // and carrying its tag (ADR-0064 point 1). As the tools of an upstream server,
 // a subject is offered one only when its access reaches the tag.
-func execTools(grants map[string]action.Grant) []upstream.Tool {
+//
+// A grant's tool carries the grant's own tag, and the tags whose bundles list
+// it (ADR-0065 point 13), by bundlesOf.
+func execTools(grants map[string]action.Grant, bundlesOf func(tool string) []string) []upstream.Tool {
+	if bundlesOf == nil {
+		bundlesOf = func(string) []string { return nil }
+	}
 	var out []upstream.Tool
 	for _, tag := range slices.Sorted(maps.Keys(grants)) {
 		g := grants[tag]
@@ -48,7 +54,7 @@ func execTools(grants map[string]action.Grant) []upstream.Tool {
 				"required":             []string{"command"},
 				"additionalProperties": false,
 			},
-			Tags: []string{tag},
+			Tags: append([]string{tag}, bundlesOf(action.ExecTool(tag))...),
 		})
 	}
 	return out
@@ -76,7 +82,9 @@ type runner interface {
 // execer runs an exec tool's command once the gate has allowed it.
 type execer struct {
 	grants map[string]action.Grant
-	runner runner
+	// bundlesOf are the tags whose bundles carry a tool.
+	bundlesOf func(tool string) []string
+	runner    runner
 	// node is who and where pao runs, read at each run so an address the
 	// node gains since start counts: a run never reaches it as pao's own
 	// user.
@@ -179,7 +187,7 @@ func readScript(dir, name string) ([]byte, error) {
 var _ mcpsrv.Exec = (*execer)(nil)
 
 // Tools lists the exec tools.
-func (e *execer) Tools() []upstream.Tool { return execTools(e.grants) }
+func (e *execer) Tools() []upstream.Tool { return execTools(e.grants, e.bundlesOf) }
 
 // Run runs a prepared call's command on the grant's host as its user, with
 // the script's held bytes on its stdin when it runs one.

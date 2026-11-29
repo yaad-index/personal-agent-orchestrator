@@ -44,7 +44,7 @@ func standingFor(o config.Orchestrator, runs standingRuns, pause func(ctx contex
 // offeredTools are the tools pao offers by tag: the upstream servers' and the
 // command grants' exec tools.
 func offeredTools(o config.Orchestrator) []upstream.Tool {
-	return append(upstream.Offered(o.MCPUpstreams), execTools(o.CommandGrants)...)
+	return append(upstream.Offered(o.MCPUpstreams), execTools(o.CommandGrants, o.BundlesOf)...)
 }
 
 func newStanding(runs standingRuns, pause func(ctx context.Context, id, tag string), unattended []string, proxied []upstream.Tool) *standing {

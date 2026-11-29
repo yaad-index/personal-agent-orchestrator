@@ -90,6 +90,9 @@ type Orchestrator struct {
 	// reaches, and the commands it may run there. pao runs a granted command
 	// itself, through its exec tool (ADR-0064).
 	CommandGrants map[string]action.Grant `yaml:"command_grants"`
+	// Tags are the capability bundles, by tag (ADR-0065 point 1). A tag
+	// defined nowhere is an empty bundle.
+	Tags map[string]Bundle `yaml:"tags"`
 	// MeshFile is the mesh document: the list of nodes in the mesh, the same on
 	// every node (ADR-0017 point 9). Empty means this node is not part of a mesh.
 	// A relative path is resolved against the directory of the orchestrator config.
@@ -1008,9 +1011,20 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		o.managedChannels[c.Name] = true
 	}
 	o.Channels = append(o.Channels, managed.Channels...)
+	for _, u := range o.MCPUpstreams {
+		for t, conf := range u.Tools {
+			if len(conf.Tags) > 0 {
+				return nil, fmt.Errorf("%s: mcp_upstreams %q tool %q: %w", path, u.Name, t, ErrLegacyToolTags)
+			}
+		}
+	}
 	if err := checkUpstreams(path, o.MCPUpstreams); err != nil {
 		return nil, err
 	}
+	if err := checkBundles(o); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	giveToolsTheirTags(&o)
 	if err := checkAccounts(path, o.Accounts); err != nil {
 		return nil, err
 	}
@@ -1112,6 +1126,18 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		}
 		seen[p.Name] = f
 		cfg.Profiles = append(cfg.Profiles, p)
+	}
+	// A tag is never an agent's name, so a capability is never taken for an
+	// address (ADR-0065 point 12).
+	for name := range cfg.Orchestrator.Tags {
+		if f, ok := seen[name]; ok {
+			return nil, fmt.Errorf("%s: tags.%s: %s defines an agent of that name; a tag may not reuse an agent's name", path, name, f)
+		}
+	}
+	for name := range cfg.Orchestrator.CommandGrants {
+		if f, ok := seen[name]; ok {
+			return nil, fmt.Errorf("%s: command_grants.%s: %s defines an agent of that name; a tag may not reuse an agent's name", path, name, f)
+		}
 	}
 	if err := checkGovernor(path, cfg.Orchestrator.Governor, seen); err != nil {
 		return nil, err

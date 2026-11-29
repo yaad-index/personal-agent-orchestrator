@@ -63,8 +63,11 @@ func (c ConfigMigrateCmd) Run() error {
 	done, err := config.Migrate(c.Path)
 	for _, m := range done {
 		line := fmt.Sprintf("%s -> template %s, agent %s (original kept as %s)", m.Profile, m.Template, m.Agent, m.Kept)
-		if m.Recipe != "" {
+		switch {
+		case m.Recipe != "":
 			line = fmt.Sprintf("recipe %s converted (original kept as %s)", m.Recipe, m.Kept)
+		case m.Config != "":
+			line = fmt.Sprintf("%s: the tools' tags moved into tags: (original kept as %s)", m.Config, m.Kept)
 		}
 		if _, werr := fmt.Fprintln(os.Stdout, line); werr != nil {
 			return werr

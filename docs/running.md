@@ -122,6 +122,37 @@ Without `managed`, pao writes no configuration and the UI changes none of those 
 
 At start, the channels of both files are joined. A channel, group or topic defined in both, by name or by number, stops pao from loading, and the error names both files; pao never picks one. pao writes the file only with content that loads and that this build's channel adapters accept, and writes it whole, so it is never half-written. Read it, back it up or delete it as you like, but don't edit it while pao runs: pao's next write replaces it. `pao config check` names it.
 
+## Tags: what each tool belongs to
+
+A tag is a bundle of capability, defined once in `pao.yaml` (ADR-0065): the tools it carries, and the deny and ask rules that come with them.
+
+```yaml
+mcp_upstreams:
+  - name: ha
+    command: [ha-mcp]
+    tools:
+      HassTurnOn: {}
+      HassTurnOff: {}
+      GetLiveContext: {risk: read}
+
+tags:
+  ha:
+    tools: [ha__HassTurnOn, ha__HassTurnOff, ha__GetLiveContext]
+    policy:
+      - {tool: ha__HassTurnOff, match: 'fridge|kitchen plug', effect: deny}
+  lights:
+    tools: [ha__HassTurnOn]
+```
+
+- **A tool's tags** are the tags whose bundles list it, by its pao-side name `<server>__<tool>`, or `exec__<grant>` for a command grant. Access reads them as before: `pao access grant agent:ops --tool-tag ha` reaches every tool `ha` carries. A tool no tag lists reaches no one through a tag.
+- **A command grant** is already the tag of its own name, carrying its `exec__` tool. Another tag may list that tool too.
+- **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.
+- **A tag no bundle defines** is empty: it carries nothing. Owner tags such as `alice`, and `main`, need no entry. An empty one may still be written (`alice: {}`) to document it.
+- **Names:** a tag may not reuse an agent's name.
+- **Upgrading:** a config that still lists `tags:` under an upstream tool stops pao at start. `pao config migrate` moves each such tag into a bundle that lists the tool, keeping the config's other settings and comments, and leaves the original as `pao.yaml.pre-0065`. Every tool keeps exactly the tags it had.
+
+The registry is read at start: a change to it applies when pao restarts.
+
 ## The management UI
 
 pao serves its management UI at `/ui` on the same address as its API, `listen` in `pao.yaml`, which is on localhost by default: `http://127.0.0.1:7744/ui/` unless you changed it. Sign in with the node's operator token, the one in the variable `token_env` names. The sign-in lasts 12 hours, or until you sign out or pao restarts.

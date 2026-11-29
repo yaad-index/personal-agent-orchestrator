@@ -63,10 +63,17 @@ func TestTheGrantBehindAnExecToolIsCheckedOnItsOwnHostAndUser(t *testing.T) {
 }
 
 func TestEachGrantIsOneExecToolCarryingItsTag(t *testing.T) {
-	tools := execTools(map[string]action.Grant{"web2": {Host: "web2", User: "ops"}, "web1": web1Grant()})
+	bundles := func(tool string) []string {
+		if tool == "exec__web2" {
+			return []string{"ops"}
+		}
+		return nil
+	}
+	tools := execTools(map[string]action.Grant{"web2": {Host: "web2", User: "ops"}, "web1": web1Grant()}, bundles)
 	require.Len(t, tools, 2)
 	assert.Equal(t, "exec__web1", tools[0].Name)
 	assert.Equal(t, []string{"web1"}, tools[0].Tags)
+	assert.Equal(t, []string{"web2", "ops"}, tools[1].Tags, "and the tags whose bundles list it (ADR-0065 point 13)")
 	assert.Contains(t, tools[0].Description, "on web1 as deploy")
 	b, err := json.Marshal(tools[0].InputSchema)
 	require.NoError(t, err)
@@ -370,4 +377,14 @@ func TestACanceledRunThatCannotBeKeptIsLogged(t *testing.T) {
 	_, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
 	require.NoError(t, err)
 	assert.Contains(t, log.String(), "canceled, incomplete")
+}
+
+func TestTheToolsOfferedByTagIncludeAGrantsToolUnderEachTagCarryingIt(t *testing.T) {
+	o := config.Orchestrator{
+		CommandGrants: map[string]action.Grant{"lab": web1Grant()},
+		Tags:          map[string]config.Bundle{"ops": {Tools: []string{"exec__lab"}}},
+	}
+	tools := offeredTools(o)
+	require.Len(t, tools, 1)
+	assert.Equal(t, []string{"lab", "ops"}, tools[0].Tags, "standing authorization reads the same tags access does")
 }

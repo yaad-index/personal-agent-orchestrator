@@ -80,6 +80,9 @@ type Rule struct {
 	re *regexp.Regexp
 }
 
+// Check reports whether the rule is well formed, as loading a policy checks it.
+func (r Rule) Check() error { return r.compile() }
+
 func (r *Rule) compile() error {
 	if r.Tool == "" {
 		return errors.New("rule has no tool")
