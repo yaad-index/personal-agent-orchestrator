@@ -45,7 +45,9 @@ func identityErr(err error) error {
 
 // AddSubject adds a person, unless their name is already a tag something here
 // carries for another reason: a person's name on an agent is that person's
-// owner tag, so it would attach to them unseen (ADR-0065 point 6).
+// owner tag, so it would attach to them unseen (ADR-0065 point 6). The check
+// and the add are not one step: a tag added in between is caught by the owner
+// check at the next start.
 func (a identityAPI) AddSubject(_ context.Context, name string) error {
 	if a.tagged != nil {
 		if what := a.tagged(name); what != "" {
