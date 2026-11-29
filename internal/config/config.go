@@ -1314,6 +1314,9 @@ func checkLoopback(addr string) error {
 func ValidateProfile(p core.Profile) error { return validate(p) }
 
 func validate(p core.Profile) error {
+	if err := checkPrompts(p.Prompts); err != nil {
+		return err
+	}
 	if !namePattern.MatchString(p.Name) {
 		return fmt.Errorf("name %q must be lowercase letters, digits, '-' or '_'", p.Name)
 	}

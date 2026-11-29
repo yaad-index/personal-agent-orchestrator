@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -319,6 +320,16 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			var out []control.Prompt
 			for _, q := range backends.Table().Prompts(p) {
 				out = append(out, control.Prompt{About: q.About, Pattern: q.Pattern, Keys: q.Keys, Tries: q.Tries})
+			}
+			// then what the template knows of its backend's menus (ADR-0065
+			// point 15), each checked when the configuration was loaded
+			for _, q := range p.Prompts {
+				re, err := regexp.Compile(q.Match)
+				if err != nil {
+					slog.Warn("a template's start-up prompt does not compile, so it is not answered", "agent", p.Name, "prompt", q.About, "error", err)
+					continue
+				}
+				out = append(out, control.Prompt{About: q.About, Pattern: re, Keys: q.Keys, Tries: q.Tries})
 			}
 			return out
 		}),
