@@ -49,7 +49,32 @@ type CLI struct {
 
 // ConfigCmd groups the configuration commands.
 type ConfigCmd struct {
-	Check ConfigCheckCmd `cmd:"" help:"Validate the orchestrator config, every agent profile it references and every channel's adapter options."`
+	Check   ConfigCheckCmd   `cmd:"" help:"Validate the orchestrator config, every template and agent it references and every channel's adapter options."`
+	Migrate ConfigMigrateCmd `cmd:"" help:"Split each old profile, agent and template in one, into a template and an agent (ADR-0065), keeping the original beside it."`
+}
+
+// ConfigMigrateCmd converts old profiles into templates and agents, once.
+type ConfigMigrateCmd struct {
+	Path string `arg:"" type:"existingfile" help:"Path to the orchestrator config file."`
+}
+
+// Run implements config migrate.
+func (c ConfigMigrateCmd) Run() error {
+	done, err := config.Migrate(c.Path)
+	for _, m := range done {
+		if _, werr := fmt.Fprintf(os.Stdout, "%s -> template %s, agent %s (original kept as %s)\n", m.Profile, m.Template, m.Agent, m.Kept); werr != nil {
+			return werr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if len(done) == 0 {
+		_, err = fmt.Fprintln(os.Stdout, "nothing to migrate: every profile is already a template")
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, "check the result with: pao config check "+c.Path)
+	return err
 }
 
 // ConfigCheckCmd loads and validates a config without starting anything.
