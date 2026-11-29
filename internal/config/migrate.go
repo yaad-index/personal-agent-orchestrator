@@ -99,6 +99,9 @@ type Migration struct {
 	// Recipe is set, instead of Template and Agent, for a recipe converted in
 	// place.
 	Recipe string
+	// Config is set for the orchestrator config, its tools' tags moved into
+	// the tag registry.
+	Config string
 }
 
 // Migrate converts every old profile of the configuration at path into a
@@ -108,7 +111,8 @@ type Migration struct {
 // is already a template is left alone, and an agent file that already exists
 // is never overwritten. Each old recipe is converted in place, its spawned
 // agent's own settings moved out of its profile (point 7), the original kept
-// the same way.
+// the same way. Last, the config's per-tool tags become tags in its registry
+// (point 14), the config kept beside it the same way.
 func Migrate(path string) ([]Migration, error) {
 	var o Orchestrator
 	if err := decodeFile(path, &o); err != nil {
@@ -185,7 +189,12 @@ func Migrate(path string) ([]Migration, error) {
 		recipes = filepath.Join(resolve(o.StateDir, ""), "recipes")
 	}
 	rs, err := migrateRecipes(resolve(recipes, ""))
-	return append(out, rs...), err
+	out = append(out, rs...)
+	if err != nil {
+		return out, err
+	}
+	cs, err := migrateToolTags(path)
+	return append(out, cs...), err
 }
 
 // recipeKeys are the keys of a recipe's old inline profile that are the
@@ -320,4 +329,111 @@ func migrateRecipes(dir string) ([]Migration, error) {
 		out = append(out, Migration{Profile: f, Recipe: f, Kept: kept})
 	}
 	return out, nil
+}
+
+// SplitToolTags moves each upstream tool's own tags into the tag registry of
+// an orchestrator config: a tool tagged t becomes a tool of the bundle t
+// (ADR-0065 point 14), keeping every other setting and comment. changed is
+// false for a config with no per-tool tags.
+func SplitToolTags(b []byte) (out []byte, changed bool, err error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, false, err
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, false, errors.New("not an orchestrator config: a mapping of settings")
+	}
+	top := doc.Content[0]
+	value := func(m *yaml.Node, key string) *yaml.Node {
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if m.Content[i].Value == key {
+				return m.Content[i+1]
+			}
+		}
+		return nil
+	}
+	bundles := map[string][]string{}
+	var order []string
+	if ups := value(top, "mcp_upstreams"); ups != nil && ups.Kind == yaml.SequenceNode {
+		for _, u := range ups.Content {
+			name, tools := value(u, "name"), value(u, "tools")
+			if name == nil || tools == nil || tools.Kind != yaml.MappingNode {
+				continue
+			}
+			for i := 0; i+1 < len(tools.Content); i += 2 {
+				tool, conf := tools.Content[i].Value, tools.Content[i+1]
+				if conf.Kind != yaml.MappingNode {
+					continue
+				}
+				var keep []*yaml.Node
+				for j := 0; j+1 < len(conf.Content); j += 2 {
+					if conf.Content[j].Value != "tags" {
+						keep = append(keep, conf.Content[j], conf.Content[j+1])
+						continue
+					}
+					for _, t := range conf.Content[j+1].Content {
+						if _, seen := bundles[t.Value]; !seen {
+							order = append(order, t.Value)
+						}
+						bundles[t.Value] = append(bundles[t.Value], ToolName(name.Value, tool))
+					}
+				}
+				conf.Content = keep
+			}
+		}
+	}
+	if len(order) == 0 {
+		return b, false, nil
+	}
+	reg := value(top, "tags")
+	if reg == nil {
+		reg = &yaml.Node{Kind: yaml.MappingNode}
+		top.Content = append(top.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "tags", HeadComment: "Capability bundles: each tag's tools (ADR-0065), moved here from the tools' own tags."}, reg)
+	}
+	for _, name := range order {
+		if value(reg, name) != nil {
+			return nil, false, fmt.Errorf("tags.%s is already defined; add its tools %v to it by hand", name, bundles[name])
+		}
+		tools := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+		for _, t := range bundles[name] {
+			tools.Content = append(tools.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: t})
+		}
+		reg.Content = append(reg.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: name},
+			&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: "tools"}, tools}})
+	}
+	if out, err = encode(top); err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+// migrateToolTags converts the orchestrator config at path in place, keeping
+// the original beside it with the suffix .pre-0065.
+func migrateToolTags(path string) ([]Migration, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	nb, changed, err := SplitToolTags(b)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if !changed {
+		return nil, nil
+	}
+	kept := path + ".pre-0065"
+	if _, err := os.Stat(kept); err == nil {
+		return nil, fmt.Errorf("%s: %s already exists; move it aside first", path, kept)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(kept, b, info.Mode().Perm()); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, nb, info.Mode().Perm()); err != nil {
+		return nil, err
+	}
+	return []Migration{{Profile: path, Config: path, Kept: kept}}, nil
 }

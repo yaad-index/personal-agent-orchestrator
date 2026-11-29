@@ -443,7 +443,7 @@ func TestProvidersRejects(t *testing.T) {
 }
 
 func TestUpstreamsAreLoadedWithTheirToolsTagsAndRisk(t *testing.T) {
-	path, err := channelsConfig(t, "mcp_upstreams:\n  - name: search\n    url: https://mcp.example/mcp\n    credential_env: PAO_SEARCH\n    tools:\n      query:\n        tags: [research]\n        risk: read\n      purge: {}\n")
+	path, err := channelsConfig(t, "mcp_upstreams:\n  - name: search\n    url: https://mcp.example/mcp\n    credential_env: PAO_SEARCH\n    tools:\n      query:\n        risk: read\n      purge: {}\ntags:\n  research:\n    tools: [search__query]\n")
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
@@ -467,7 +467,7 @@ func TestUpstreamsRejects(t *testing.T) {
 		"bad tool":       {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      \"a b\": {}\n", `tool "a b"`},
 		"long tool":      {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      " + strings.Repeat("t", 62) + ": {}\n", "at most 64"},
 		"bad risk":       {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      q:\n        risk: harmless\n", "unknown risk"},
-		"bad tag":        {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      q:\n        tags: [\"a b\"]\n", "tag"},
+		"per-tool tags":  {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      q:\n        tags: [x]\n", "pao config migrate"},
 		"unknown field":  {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    token: x\n" + tools, "token"},
 	} {
 		_, err := channelsConfig(t, c.body)

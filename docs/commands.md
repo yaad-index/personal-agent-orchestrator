@@ -77,6 +77,8 @@ pao access grant agent:ops --tool-tag web1-pkg
 
 An agent without the grant is not offered the tool, and a call to it is answered as one to a tool that does not exist.
 
+The grant's name is the tag that carries its tool. A tag in the registry may carry the tool too, `tools: [exec__web1-pkg]`, and grants to that tag reach it as well ([running.md](running.md), "Tags").
+
 ## What happens to a call
 
 The tool takes one command, `{"command": "sudo apt-get update -y"}`.

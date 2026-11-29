@@ -175,3 +175,25 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, left, "the run's key is gone with it")
 }
+
+func TestAGrantOnATagCarryingAnExecToolOffersIt(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	require.NoError(t, os.WriteFile(keyFile, []byte("not a real key\n"), 0o600))
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "lab-key", File: keyFile})
+		cfg.Orchestrator.CommandGrants = map[string]action.Grant{"lab": {
+			Host: "127.0.0.1", User: "deploy", Port: "1", Key: "lab-key", KnownHosts: "127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA",
+			Allow: []action.Allow{{Binary: "uptime"}},
+		}}
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"ops": {Tools: []string{"exec__lab"}}}
+	})
+	ctx := context.Background()
+	_, err := n.client.Post(ctx, "human", "wake up", "name", "boss")
+	require.NoError(t, err)
+	_ = n.next(t)
+	boss := mcpSession(t, n, agentToken(t, n, "boss"))
+	assert.NotContains(t, toolNames(t, boss), "exec__lab")
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "tool", Tag: "ops"})
+	require.NoError(t, err)
+	assert.Contains(t, toolNames(t, boss), "exec__lab", "reached through the tag ops, which carries it")
+}

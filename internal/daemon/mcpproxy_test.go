@@ -135,3 +135,36 @@ func TestAnAgentWhoseSessionIsOpenIsToldOfAGrantAddedToIt(t *testing.T) {
 	}
 	assert.Contains(t, toolNames(t, boss), "search__query")
 }
+
+func TestATagsDenyBindsItsToolAtTheGate(t *testing.T) {
+	url, calls := searchUpstream(t, "upstream-secret")
+	t.Setenv(upstreamCredEnv, "upstream-secret")
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
+			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
+			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"research"}, Risk: gate.RiskRead}},
+		}}
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"research": {
+			Tools:  []string{"search__query"},
+			Policy: []config.BundleRule{{Tool: "search__query", Match: "forbidden", Effect: gate.EffectDeny}},
+		}}
+	})
+	ctx := context.Background()
+	_, err := n.client.Post(ctx, "human", "wake up", "name", "boss")
+	require.NoError(t, err)
+	_ = n.next(t)
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "tool", Tag: "research"})
+	require.NoError(t, err)
+	boss := mcpSession(t, n, agentToken(t, n, "boss"))
+
+	res, err := boss.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "x"}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%+v", res.Content)
+	assert.Equal(t, int32(1), calls.Load())
+
+	res, err = boss.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "forbidden"}})
+	if err == nil {
+		assert.True(t, res.IsError, "the tag's deny refuses the call, though the tool's risk is read")
+	}
+	assert.Equal(t, int32(1), calls.Load(), "the upstream was never called")
+}
