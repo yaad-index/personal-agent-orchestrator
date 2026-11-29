@@ -91,3 +91,28 @@ func TestHookFailsClosedOnUnreadableInput(t *testing.T) {
 		assert.Equal(t, "deny", o.Out.Decision, "input %q", in)
 	}
 }
+
+// stuckAsker never answers until its context ends.
+type stuckAsker struct{}
+
+func (stuckAsker) Ask(ctx context.Context, _ gate.Request, _ string) (gate.Answer, error) {
+	<-ctx.Done()
+	return gate.Answer{}, ctx.Err()
+}
+
+func TestAHookDeniesBeforeTheBackendGivesUpOnIt(t *testing.T) {
+	// The gate here waits a second for an operator who never answers; the
+	// hook's own deadline is shorter, and it denies when it passes, since a
+	// backend that gives up on its hook lets the call through.
+	sock := gateSocket(t, stuckAsker{})
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	var buf bytes.Buffer
+	start := time.Now()
+	require.NoError(t, runHook(ctx, strings.NewReader(bashLs), &buf, "a", sock))
+	assert.Less(t, time.Since(start), 900*time.Millisecond, "it did not wait for the gate")
+	var o out
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &o), buf.String())
+	assert.Equal(t, "deny", o.Out.Decision)
+	assert.Contains(t, o.Out.Reason, "did not answer in time")
+}

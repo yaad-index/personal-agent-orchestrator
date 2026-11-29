@@ -396,7 +396,7 @@ func TestTheBackendAdapterStartsTheAgentWithOnlyPaosContext(t *testing.T) {
 	h := settings.Hooks.PreToolUse[0].Hooks[0]
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	assert.Equal(t, "'"+exe+"' hook", h.Command, "this program is the gate hook")
+	assert.Equal(t, "'"+exe+"' hook --within=35s || exit 2", h.Command, "this program is the gate hook, bounded and failing closed")
 	assert.Equal(t, 65, h.Timeout, "the gate's ask timeout (5s) and the margin")
 	assert.NotEmpty(t, settings.Excludes)
 	require.NotNil(t, settings.AutoMemory)
@@ -596,4 +596,15 @@ func TestWithTheNodesDefaultPrefixTheAgentReadsTheTextAloneAndAProfileMaySayOthe
 	_, err = n.client.Post(ctx, "human", "hello b", "name", "b")
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human@local]: hello b", n.next(t).Text, "its own setting, naming the channel it came in on")
+}
+
+func TestTheGateHookAnswersBeforeTheBackendStopsWaitingForIt(t *testing.T) {
+	l, err := backendLaunch(15 * time.Minute)
+	require.NoError(t, err)
+	_, within, ok := strings.Cut(l.Hook, " hook --within=")
+	require.True(t, ok, l.Hook)
+	d, err := time.ParseDuration(within)
+	require.NoError(t, err)
+	assert.Greater(t, d, 15*time.Minute, "it outlasts the operator's time to answer")
+	assert.Less(t, d, l.HookTimeout, "and answers before the backend gives up on it, which would let the call through")
 }

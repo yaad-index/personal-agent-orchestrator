@@ -87,7 +87,7 @@ func TestByDefaultTheAgentLoadsOnlyItsProfileAndPao(t *testing.T) {
 	require.Len(t, s.Hooks.PreToolUse[0].Hooks, 1)
 	h := s.Hooks.PreToolUse[0].Hooks[0]
 	assert.Equal(t, "command", h.Type)
-	assert.Equal(t, launch.Hook, h.Command, "the hook command reaches the backend as given")
+	assert.Equal(t, launch.Hook+" || exit 2", h.Command, "the hook command reaches the backend as given, made to block on any failure")
 	assert.Equal(t, 660, h.Timeout)
 
 	var mcp struct {
