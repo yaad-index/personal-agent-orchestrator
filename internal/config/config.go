@@ -1321,7 +1321,7 @@ func checkLoopback(addr string) error {
 func ValidateProfile(p core.Profile) error { return validate(p) }
 
 func validate(p core.Profile) error {
-	if err := checkPrompts(p.Prompts); err != nil {
+	if err := checkPrompts(p); err != nil {
 		return err
 	}
 	if !namePattern.MatchString(p.Name) {

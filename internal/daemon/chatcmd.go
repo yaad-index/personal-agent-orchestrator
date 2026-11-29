@@ -11,6 +11,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
@@ -18,6 +19,7 @@ import (
 // surface's own stream, binding, view, temporary-agent and gate operations, with the same checks, so a
 // command can do nothing from chat that the operator could not do at the node.
 type chatCommands struct {
+	prompts  *prompt.Pending
 	streams  *streamAPI
 	standing *standingAPI
 	temps    *tempAPI
@@ -59,6 +61,15 @@ func (c chatCommands) Decide(_ context.Context, id, decision, reason string) err
 		return fmt.Errorf(`decision must be "allow", "always" or "deny", not %q`, decision)
 	}
 	return c.decider.Answer(id, ans)
+}
+
+// Choose answers a menu an agent waits on.
+func (c chatCommands) Choose(ctx context.Context, id, choice string) error {
+	ch, ok := prompt.ParseChoice(choice)
+	if !ok {
+		return fmt.Errorf(`choose an option by its number, "leave" or "stop", not %q`, choice)
+	}
+	return c.prompts.Answer(ctx, id, ch)
 }
 
 // Agents lists the agents the operator may see, with the same check the agent

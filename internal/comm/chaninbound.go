@@ -504,7 +504,9 @@ func (noCommands) SetStream(context.Context, string, string, int) error { return
 func (noCommands) View(context.Context, string, string) error           { return errNoCommands }
 func (noCommands) Log(context.Context, string, string) error            { return errNoCommands }
 func (noCommands) Decide(context.Context, string, string, string) error { return errNoCommands }
-func (noCommands) Agents(context.Context) ([]command.Agent, error)      { return nil, errNoCommands }
+
+func (noCommands) Choose(context.Context, string, string) error    { return errNoCommands }
+func (noCommands) Agents(context.Context) ([]command.Agent, error) { return nil, errNoCommands }
 func (noCommands) Bind(context.Context, command.Binding) (command.Binding, error) {
 	return command.Binding{}, errNoCommands
 }

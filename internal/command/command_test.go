@@ -58,6 +58,11 @@ func (f *fakeOps) Decide(_ context.Context, id, decision, reason string) error {
 	return f.err
 }
 
+func (f *fakeOps) Choose(_ context.Context, id, choice string) error {
+	f.calls = append(f.calls, "choose|"+id+"|"+choice)
+	return f.err
+}
+
 func (f *fakeOps) Bind(_ context.Context, b Binding) (Binding, error) {
 	f.calls = append(f.calls, strings.Join([]string{"bind", b.Agent, b.Stream, b.To, b.Level, b.Prefix}, "|"))
 	if b.Stream == "" {
@@ -214,13 +219,15 @@ func TestViewAndDecide(t *testing.T) {
 		"/pao always s2.q3":                "decide|s2.q3|always|",
 		"/pao deny q3":                     "decide|q3|deny|",
 		"/pao deny q3 not on main, please": "decide|q3|deny|not on main, please",
+		"/pao choose n1.p2 2":              "choose|n1.p2|2",
+		"/pao choose p2 leave":             "choose|p2|leave",
 	} {
 		ops := &fakeOps{}
 		res := Run(context.Background(), ops, operator, text)
 		assert.Equal(t, []string{want}, ops.calls, "%q", text)
 		assert.NotEmpty(t, res.Reply)
 	}
-	for _, text := range []string{"/pao view coder", "/pao view coder stop", "/pao log coder", "/pao log coder stop", "/pao allow", "/pao allow q3 because", "/pao deny"} {
+	for _, text := range []string{"/pao view coder", "/pao view coder stop", "/pao log coder", "/pao log coder stop", "/pao allow", "/pao allow q3 because", "/pao deny", "/pao choose p2", "/pao choose p2 2 3"} {
 		ops := &fakeOps{}
 		res := Run(context.Background(), ops, operator, text)
 		assert.Empty(t, ops.calls, "%q", text)
@@ -261,6 +268,14 @@ func TestFailureIsTheOperationsOwnWords(t *testing.T) {
 
 // A steering command from a caller who is not the operator is answered exactly
 // as a word that is no command at all, and nothing is run.
+func TestOnlyTheOperatorAnswersAMenu(t *testing.T) {
+	for _, text := range []string{"/pao choose p1 2", "/pao choose p1 stop"} {
+		ops := &fakeOps{}
+		Run(context.Background(), ops, other, text)
+		assert.Empty(t, ops.calls, "%q from someone else reaches nothing", text)
+	}
+}
+
 func TestOperatorCommandsRefusedAsUnknown(t *testing.T) {
 	for _, s := range table {
 		if !s.operator {
@@ -476,6 +491,7 @@ func TestProposable(t *testing.T) {
 		"/pao allow q1":              "not a command a governor may propose",
 		"/pao always q1":             "not a command a governor may propose",
 		"/pao deny q1":               "not a command a governor may propose",
+		"/pao choose p1 2":           "not a command a governor may propose",
 		"/pao coder fix it":          "not a command a governor may propose",
 		"/pao do bind coder":         "not a command a governor may propose",
 		"/pao":                       "not a command a governor may propose",

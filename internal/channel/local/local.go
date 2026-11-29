@@ -79,6 +79,7 @@ type Server struct {
 	// triggers is the operator's control of triggers (ADR-0060).
 	triggers  TriggersAPI
 	questions func() []QuestionJSON
+	prompts   PromptsAPI
 	recipes   func() ([]RecipeJSON, error)
 	tags      func() ([]TagJSON, error)
 	bundles   func(ctx context.Context) ([]BundleJSON, error)
@@ -187,6 +188,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerTasks(mux)
 	s.registerProfiles(mux)
 	s.registerOperate(mux)
+	s.registerPrompts(mux)
 	s.registerChannelConfig(mux)
 	s.registerLogs(mux)
 	s.registerTriggers(mux)
