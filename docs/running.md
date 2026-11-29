@@ -1,9 +1,5 @@
 # Running pao as a service
 
-## Building
-
-`make build` writes `bin/pao` with its version stamped in: `git describe` of the checkout, its commit and the build time. `pao version` prints them, as `pao-v0.1.0-36-g13f6717 (commit 13f67178a640, built 2026-11-29T13:52:34Z)`. A plain `go build ./cmd/pao` works too, and reports Go's own module version with the commit and that commit's time.
-
 pao runs each agent in a session of its own tmux server. When pao starts, it takes back every configured agent whose session is still running, so an agent keeps its conversation across a pao restart ([ADR-0051](../adr/0051-agents-outlive-a-pao-restart.md)). That only works if stopping pao doesn't stop the tmux server with it.
 
 pao starts the tmux server itself the first time an agent comes up, so the server is pao's child. A service manager that stops a service's whole process group takes the server down too, and every agent with it.
@@ -185,3 +181,7 @@ The UI's Profiles page lists every agent file in `agents_dir`, with the template
 An agent is edited as the text of its file, so comments and layout stay as you wrote them. A save is checked exactly as loading the configuration checks it, resolved over its template, and refused if it wouldn't load. A saved agent applies without restarting pao: a new one is added at once, a stopped agent takes its new file at once, and a running agent takes it when it's restarted. An agent keeps its name; a new name is a new agent. Templates are edited as files for now.
 
 "New profile" asks for a name, a working directory and tags, and fills in a starting agent file on the node's Claude Code template, for you to read and change before it's created. Where the node has several Claude Code templates, the draft names the one to use; a model is a template's, so it is not asked for.
+
+## Building
+
+`make build` writes `bin/pao` with its version stamped in: `git describe` of the checkout, its commit and the build time. `pao version` prints them, as `pao-v0.1.0-36-g13f6717 (commit 13f67178a640, built 2026-11-29T13:52:34Z)`. A plain `go build ./cmd/pao` works too, and reports Go's own module version with the commit and that commit's time.
