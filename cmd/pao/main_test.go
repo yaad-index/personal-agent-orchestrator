@@ -25,6 +25,22 @@ func TestParseVersion(t *testing.T) {
 
 func TestBuildVersionNotEmpty(t *testing.T) {
 	assert.NotEmpty(t, buildVersion())
+	assert.True(t, strings.HasPrefix(versionLine(), buildVersion()))
+}
+
+func TestAnInjectedVersionWinsOverTheModulesOwn(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+	version = "pao-v0.1.0-36-g13f6717"
+	assert.Equal(t, "pao-v0.1.0-36-g13f6717", buildVersion())
+}
+
+func TestTheVersionLineNamesItsCommitAndBuildTime(t *testing.T) {
+	assert.Equal(t, "v1", formatVersion("v1", "", "", false))
+	assert.Equal(t, "v1 (commit 13f67178a640, built 2026-11-29T13:00:00Z)",
+		formatVersion("v1", "13f67178a64052b168bc4609f3ace00f3531c780", "built 2026-11-29T13:00:00Z", false), "the commit shortened to 12")
+	assert.Equal(t, "v1 (commit abc-dirty)", formatVersion("v1", "abc", "", true))
+	assert.Equal(t, "v1 (committed 2026-11-29)", formatVersion("v1", "", "committed 2026-11-29", false))
 }
 
 const oldProfile = "name: a\ntags: [team]\nbackend: claude-code\nworkdir: /srv/a\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n  path: /tmp/t\n"
