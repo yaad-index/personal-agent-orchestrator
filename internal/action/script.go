@@ -1,6 +1,7 @@
 package action
 
 import (
+	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -47,7 +48,9 @@ func isScriptShell(name string) bool {
 // RunsOtherFiles reports whether a script's code may run code from another
 // file, which its hash does not cover: it sources one, runs one by path or
 // through an interpreter, evaluates text, or names a command pao cannot read,
-// directly or through a wrapper. A script that does is never remembered by an
+// directly or through a wrapper; or it changes where a later command is found
+// or what it loads, by setting a variable other than a plain setting or by a
+// builtin such as alias or hash. A script that does is never remembered by an
 // "always" (ADR-0064 point 3); the check errs towards finding one, which costs
 // only the "always". A script that does not parse counts as one that does.
 func RunsOtherFiles(script []byte) bool {
@@ -60,19 +63,52 @@ func RunsOtherFiles(script []byte) bool {
 		if other {
 			return false
 		}
-		s, ok := n.(*syntax.Stmt)
-		if !ok {
-			return true
+		switch n := n.(type) {
+		case *syntax.DeclClause:
+			// export, declare, local, readonly, typeset: an assignment that
+			// outlives one command
+			for _, a := range n.Args {
+				if a.Name == nil || !plainSetting(a.Name.Value) {
+					other = true
+				}
+			}
+		case *syntax.CallExpr:
+			for _, a := range n.Assigns {
+				if a.Name == nil || !plainSetting(a.Name.Value) {
+					other = true
+				}
+			}
+			if !other && len(n.Args) > 0 {
+				other = runsOther(n.Args)
+			}
 		}
-		call, ok := s.Cmd.(*syntax.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return true
-		}
-		other = runsOther(call.Args)
 		return !other
 	})
 	return other
 }
+
+// plainSettings are the environment variables a script may set and still be
+// remembered: settings that change how a program speaks or asks, never where
+// a command is found, what is loaded into it, or a program it runs (as PATH,
+// LD_PRELOAD, BASH_ENV, HOME, PAGER or GIT_SSH_COMMAND can). Any other changes
+// which code a later run of the same bytes runs, which their hash does not
+// cover.
+var plainSettings = set("LANG", "LANGUAGE", "TZ", "DEBIAN_FRONTEND", "DEBCONF_NONINTERACTIVE_SEEN",
+	"NEEDRESTART_MODE", "NEEDRESTART_SUSPEND", "APT_LISTCHANGES_FRONTEND", "UCF_FORCE_CONFFOLD", "UCF_FORCE_CONFFNEW",
+	"COLUMNS", "NO_COLOR", "TERM", "CI")
+
+// plainSetting reports whether setting name leaves which code runs alone: a
+// plain setting, or a name in lower case, a script's own variable by
+// convention, never the environment a program reads to find or load code.
+func plainSetting(name string) bool {
+	return plainSettings[name] || strings.HasPrefix(name, "LC_") || lowerName.MatchString(name)
+}
+
+var lowerName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+
+// resolving are shell builtins that change how a later command is found or
+// run, or run text given to them: alias, hash -p, enable -f, trap.
+var resolving = set("alias", "hash", "enable", "trap")
 
 // unknown stands for a word whose value only the running shell decides.
 const unknown = "\x00unknown"
@@ -100,7 +136,14 @@ func runsOther(words []*syntax.Word) bool {
 	}
 	for _, c := range cmds {
 		name := c.Binary
+		for _, e := range c.Env {
+			if !plainSetting(e.Name) {
+				return true // env NAME=, sudo NAME=: what the command finds or loads
+			}
+		}
 		switch {
+		case resolving[name]:
+			return true
 		case name == unknown:
 			return true // a command named at run time; ". x" and "source x" come back as scripts, eval as refused
 		case strings.Contains(name, "/") || c.Script != "" || len(c.Hops) > 0:
