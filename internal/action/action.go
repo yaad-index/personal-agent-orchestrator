@@ -1,0 +1,84 @@
+// Package action turns an agent's action into the canonical form the gate
+// matches against (ADR-0063 point 3). An MCP tool call becomes its arguments as
+// JSON with sorted keys; a shell command becomes the simple commands it runs,
+// each split into components. Every consumer reads this form, so nothing
+// re-parses an action on its own.
+package action
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+)
+
+// ShellTool is the backend tool whose input carries a shell command line.
+const ShellTool = "Bash"
+
+// Action is one action in canonical form.
+type Action struct {
+	Tool string
+	// Input is the tool's arguments as JSON with sorted keys.
+	Input string
+	// Commands are what a shell command line runs, outermost first; nil for
+	// any other tool, and for a line that was refused.
+	Commands []Command
+	// Refused says why a shell command line has no commands pao can match:
+	// it does not fully determine what it runs. A refused line is never
+	// guessed at (ADR-0063 point 4).
+	Refused *Refusal
+}
+
+// Of reads tool's input into its canonical form. An error means the input is
+// not readable JSON; a shell command line pao cannot resolve is not an error
+// but an Action whose Refused says why.
+func Of(tool string, input json.RawMessage) (Action, error) {
+	canon, err := Canonical(input)
+	if err != nil {
+		return Action{}, err
+	}
+	a := Action{Tool: tool, Input: canon}
+	if tool != ShellTool {
+		return a, nil
+	}
+	var in struct {
+		Command *string `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(canon), &in); err != nil || in.Command == nil {
+		a.Refused = &Refusal{Class: ClassSyntax, Detail: "the shell call carries no command"}
+		return a, nil
+	}
+	cmds, err := ParseShell(*in.Command)
+	var r *Refusal
+	switch {
+	case errors.As(err, &r):
+		a.Refused = r
+	case err != nil:
+		a.Refused = &Refusal{Class: ClassSyntax, Detail: err.Error()}
+	default:
+		a.Commands = cmds
+	}
+	return a, nil
+}
+
+// Canonical re-encodes JSON with sorted keys and no insignificant whitespace,
+// so a rule matches the same action however the backend ordered its arguments.
+// Empty input is an empty object.
+func Canonical(raw json.RawMessage) (string, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return "{}", nil
+	}
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // keep numbers exactly as written; float64 would reshape them
+	if err := dec.Decode(&v); err != nil {
+		return "", err
+	}
+	if dec.More() {
+		return "", errors.New("trailing data after the input")
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}

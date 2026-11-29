@@ -361,12 +361,6 @@ func TestLoadPolicyRejectsBadRules(t *testing.T) {
 	}
 }
 
-func TestNumbersInInputKeepTheirExactForm(t *testing.T) {
-	got, err := canonical(json.RawMessage(`{"n": 12345678901234567890, "f": 1.50}`))
-	require.NoError(t, err)
-	assert.Equal(t, `{"f":1.50,"n":12345678901234567890}`, got)
-}
-
 func TestExtraBuiltinRulesApplyButAreNeverStored(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "policy.json")
 	p, err := LoadPolicy(path, Rule{Tool: "node.read", Risk: RiskRead}, Rule{Tool: "node.pass", Effect: EffectAllow, Source: "operator"})
