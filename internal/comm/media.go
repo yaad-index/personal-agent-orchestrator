@@ -27,6 +27,8 @@ type MediaInbound struct {
 	Kind       string
 	Attachment core.Attachment
 	Size       int64
+	// Seconds is a recording's length, 0 when unknown.
+	Seconds int
 	// Caption is the text sent with it, if any.
 	Caption string
 }
@@ -82,7 +84,7 @@ func (l *Layer) receiveMedia(ctx context.Context, in ChannelInbound, subject str
 	}
 	taken, err := l.media.Take(ctx, MediaInbound{
 		Channel: in.Channel, Provider: in.Provider, Agent: target.Value, Kind: in.Media,
-		Attachment: *in.Attachment, Size: in.Size, Caption: in.Text,
+		Attachment: *in.Attachment, Size: in.Size, Seconds: in.Seconds, Caption: in.Text,
 	})
 	switch {
 	case errors.Is(err, ErrNoPreprocessor):

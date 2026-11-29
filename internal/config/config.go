@@ -135,6 +135,10 @@ type Orchestrator struct {
 	// Secrets are the secrets a task may name, each held orchestrator-side and
 	// resolved only at run (ADR-0036 point 3, extending ADR-0015 point 4).
 	Secrets []Secret `yaml:"secrets"`
+	// Speech is where a voice note or an audio file is transcribed (ADR-0066
+	// point 4): an OpenAI-compatible transcription endpoint. Unset, voice is
+	// refused with a reason and audio never leaves the node.
+	Speech *Speech `yaml:"speech"`
 }
 
 // Secret is one secret a task may name. Its value is in the daemon's
@@ -1035,6 +1039,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}
 	if err := checkSecrets(path, o.Secrets); err != nil {
 		return nil, err
+	}
+	if err := checkSpeech(o); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := checkUpstreamSecrets(path, o.MCPUpstreams, o.Secrets); err != nil {
 		return nil, err

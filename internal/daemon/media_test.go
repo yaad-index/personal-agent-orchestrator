@@ -131,3 +131,65 @@ func TestAFailedFetchKeepsNothing(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Join(state, "inbox", "a"))
 	assert.Empty(t, entries)
 }
+
+// fakeSpeech transcribes as told, and records what it was sent.
+type fakeSpeech struct {
+	said string
+	err  error
+	got  []string
+}
+
+func (f *fakeSpeech) Transcribe(_ context.Context, name string, data []byte) (string, error) {
+	f.got = append(f.got, name+":"+string(data))
+	return f.said, f.err
+}
+
+func TestAVoiceNoteIsTranscribedAndItsRecordingKept(t *testing.T) {
+	b, _, _ := inboxSetup(t)
+	sp := &fakeSpeech{said: "turn off the lights"}
+	b.speech, b.maxSeconds = sp, 60
+	in := mediaIn("voice note", "voice.ogg")
+	in.Seconds = 7
+	got, err := b.Take(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"voice.ogg:PNGDATA"}, sp.got, "the recording went to the endpoint")
+	assert.Equal(t, "[voice note, transcribed]: turn off the lights\n(recording: "+got.Attachment.Ref+")\nlook", got.Text)
+	data, err := os.ReadFile(got.Attachment.Ref)
+	require.NoError(t, err)
+	assert.Equal(t, "PNGDATA", string(data), "kept for the agent to open")
+
+	sp.said = ""
+	in = mediaIn("audio file", "song.mp3")
+	in.Caption = ""
+	got, err = b.Take(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "[audio file song.mp3, transcribed]: (nothing could be made out)\n(recording: "+got.Attachment.Ref+")", got.Text)
+}
+
+func TestVoiceGoesNowhereWithoutAnEndpoint(t *testing.T) {
+	b, f, _ := inboxSetup(t)
+	_, err := b.Take(context.Background(), mediaIn("voice note", "voice.ogg"))
+	assert.ErrorIs(t, err, comm.ErrNoPreprocessor)
+	assert.Empty(t, f.asked, "not even fetched")
+}
+
+func TestARecordingTooLongIsRefusedBeforeItIsFetched(t *testing.T) {
+	b, f, _ := inboxSetup(t)
+	sp := &fakeSpeech{said: "x"}
+	b.speech, b.maxSeconds = sp, 60
+	in := mediaIn("voice note", "voice.ogg")
+	in.Seconds = 61
+	_, err := b.Take(context.Background(), in)
+	assert.ErrorContains(t, err, "61 seconds long, more than the 60 transcribed")
+	assert.Empty(t, f.asked)
+	assert.Empty(t, sp.got)
+}
+
+func TestAFailedTranscriptionKeepsNothing(t *testing.T) {
+	b, _, state := inboxSetup(t)
+	b.speech, b.maxSeconds = &fakeSpeech{err: errors.New("the transcription endpoint answered 500: boom")}, 60
+	_, err := b.Take(context.Background(), mediaIn("voice note", "voice.ogg"))
+	assert.EqualError(t, err, "the transcription failed: the transcription endpoint answered 500: boom")
+	entries, _ := os.ReadDir(filepath.Join(state, "inbox", "a"))
+	assert.Empty(t, entries, "the recording is not kept when nothing is handed over")
+}

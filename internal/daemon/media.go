@@ -23,9 +23,17 @@ import (
 const maxMedia = 20 << 20
 
 // storedKinds are the kinds of media kept as a file and handed to the agent by
-// path. A voice note or an audio file waits for a transcription to be set up,
-// and is refused until then (ADR-0045 point 5).
-var storedKinds = map[string]bool{"photo": true, "file": true, "video": true, "video note": true, "animation": true}
+// path; spokenKinds are transcribed as well, where the node has somewhere to
+// send them (ADR-0066 point 4), and refused where it does not.
+var (
+	storedKinds = map[string]bool{"photo": true, "file": true, "video": true, "video note": true, "animation": true}
+	spokenKinds = map[string]bool{"voice note": true, "audio file": true}
+)
+
+// transcriber says what is said in a recording.
+type transcriber interface {
+	Transcribe(ctx context.Context, name string, data []byte) (string, error)
+}
 
 // inbox keeps media for the agents it goes to, in a directory of pao's own
 // beside its state, never in an agent's working directory: one directory per
@@ -37,6 +45,10 @@ type inbox struct {
 	reg      *registry.Registry
 	max      int64
 	now      func() time.Time
+	// speech transcribes voice and audio, nil where the node has no endpoint;
+	// maxSeconds is the longest recording it is sent.
+	speech     transcriber
+	maxSeconds int
 }
 
 func newInbox(stateDir string, adapters map[string]adapter.Adapter, reg *registry.Registry) *inbox {
@@ -52,7 +64,8 @@ func newInbox(stateDir string, adapters map[string]adapter.Adapter, reg *registr
 // Take implements comm.Media.
 func (b *inbox) Take(ctx context.Context, in comm.MediaInbound) (comm.MediaTaken, error) {
 	fetcher, ok := b.fetchers[in.Provider]
-	if !ok || !storedKinds[in.Kind] {
+	spoken := spokenKinds[in.Kind] && b.speech != nil
+	if !ok || (!storedKinds[in.Kind] && !spoken) {
 		return comm.MediaTaken{}, comm.ErrNoPreprocessor
 	}
 	p, _, ok := b.reg.Lookup(in.Agent)
@@ -67,6 +80,9 @@ func (b *inbox) Take(ctx context.Context, in comm.MediaInbound) (comm.MediaTaken
 	if in.Size > b.max {
 		return comm.MediaTaken{}, fmt.Errorf("it is %d MB, more than the %d MB taken", in.Size>>20, b.max>>20)
 	}
+	if spoken && in.Seconds > b.maxSeconds {
+		return comm.MediaTaken{}, fmt.Errorf("it is %d seconds long, more than the %d transcribed", in.Seconds, b.maxSeconds)
+	}
 	data, err := fetcher.Fetch(ctx, in.Attachment.Ref, b.max)
 	if err != nil {
 		return comm.MediaTaken{}, err
@@ -76,7 +92,33 @@ func (b *inbox) Take(ctx context.Context, in comm.MediaInbound) (comm.MediaTaken
 		return comm.MediaTaken{}, err
 	}
 	stored := core.Attachment{Name: in.Attachment.Name, MIME: in.Attachment.MIME, Ref: path}
-	return comm.MediaTaken{Text: mediaText(in.Kind, stored, int64(len(data)), in.Caption), Attachment: stored}, nil
+	if !spoken {
+		return comm.MediaTaken{Text: mediaText(in.Kind, stored, int64(len(data)), in.Caption), Attachment: stored}, nil
+	}
+	text, err := b.speech.Transcribe(ctx, in.Attachment.Name, data)
+	if err != nil {
+		// nothing is handed over, so nothing is kept
+		_ = os.Remove(path)
+		return comm.MediaTaken{}, fmt.Errorf("the transcription failed: %w", err)
+	}
+	return comm.MediaTaken{Text: spokenText(in.Kind, stored, text, in.Caption), Attachment: stored}, nil
+}
+
+// spokenText is what the agent reads in a recording's place: what was said,
+// then where the recording is, then the caption sent with it.
+func spokenText(kind string, a core.Attachment, said, caption string) string {
+	if said == "" {
+		said = "(nothing could be made out)"
+	}
+	label := "[" + kind + ", transcribed]"
+	if kind != "voice note" {
+		label = "[" + kind + " " + a.Name + ", transcribed]"
+	}
+	out := label + ": " + said + "\n(recording: " + a.Ref + ")"
+	if caption = strings.TrimSpace(caption); caption != "" {
+		out += "\n" + caption
+	}
+	return out
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

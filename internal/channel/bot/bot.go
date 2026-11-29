@@ -492,7 +492,7 @@ func (b *Bot) handle(ctx context.Context, u *models.Update) {
 		// whether it is admitted before anything is done with it (ADR-0045
 		// point 5). A caption is never read as a command or a registration.
 		in.Media, in.Text = media, m.Caption
-		in.Attachment, in.Size = attachmentOf(m)
+		in.Attachment, in.Size, in.Seconds = attachmentAndLength(m)
 		in.Raw = truncate("["+media+"] "+m.Caption, 4096)
 		b.deliver(ctx, at, group, m.From.ID, sender, in)
 		return

@@ -119,6 +119,9 @@ type ChannelInbound struct {
 	// does not.
 	Attachment *core.Attachment
 	Size       int64
+	// Seconds is a recording's length as the platform says, 0 when it does
+	// not or the attachment is no recording.
+	Seconds int
 	// Press marks a button press (ADR-0027 point 4): Text is the command the
 	// button carries, and Sender the platform's authenticated sender of the press.
 	// A press is only ever a command; one that is not is refused and never routed.

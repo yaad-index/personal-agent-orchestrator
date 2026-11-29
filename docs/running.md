@@ -121,7 +121,26 @@ what is this?
 
 A file is named with its type and size: `[file report.pdf (application/pdf, 1.2 MB): <path>]`. The agent opens it by that path, which works because pao's gate allows its reads. A caption is only ever the message's text: never a command, an address or a registration.
 
-Media is taken only for a configured agent of this node, up to 20 MB, and only from someone the channel admits. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: a voice note or an audio file (until speech can be transcribed), a sticker or a location, media for a temporary agent, or one too large.
+A voice note or an audio file is transcribed, where the node has somewhere to send it. Name an OpenAI-compatible transcription endpoint, one with `/audio/transcriptions` under the URL given:
+
+```yaml
+speech:
+  url: http://stt.lan:8123/v1     # pao posts the recording to <url>/audio/transcriptions
+  language: en                    # optional: the language spoken; left out, the endpoint tells
+  secret: stt-token               # optional: a secret sent as the endpoint's bearer token
+  max_seconds: 600                # optional: the longest recording sent; 600 by default
+```
+
+The agent then reads what was said, and where the recording is kept:
+
+```
+[voice note, transcribed]: turn the hall lights off
+(recording: /var/lib/pao/state/inbox/notes/20261129T180000Z-1a2b3c4d-voice.ogg)
+```
+
+Without `speech`, a voice note or an audio file is refused, and the recording goes nowhere. A recording the endpoint can't transcribe is refused with why, and nothing is kept. Choose the endpoint knowing a person's voice goes there: one on your own network keeps it there.
+
+Media is taken only for a configured agent of this node, up to 20 MB, and only from someone the channel admits. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: voice without `speech`, a recording longer than `max_seconds`, a sticker or a location, media for a temporary agent, or one too large.
 
 ## The file pao manages
 

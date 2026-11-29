@@ -995,3 +995,61 @@ func TestAPhotoFromThePersonReachesTheAgentAsAPathItCanOpen(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
 	assert.NotContains(t, out, "tok-1", "the credential never reaches the agent")
 }
+
+func TestAVoiceNoteFromThePersonReachesTheAgentTranscribed(t *testing.T) {
+	svc := &service{}
+	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
+	t.Cleanup(ts.Close)
+	var sentAudio, sentAuth string
+	stt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sentAuth = r.Header.Get("Authorization")
+		if f, _, err := r.FormFile("file"); err == nil {
+			b, _ := io.ReadAll(f)
+			sentAudio = string(b)
+		}
+		_, _ = io.WriteString(w, `{"text":"hello from a voice note"}`)
+	}))
+	t.Cleanup(stt.Close)
+	sttToken := filepath.Join(t.TempDir(), "stt.token")
+	require.NoError(t, os.WriteFile(sttToken, []byte("stt-secret\n"), 0o600))
+	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
+		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
+		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "stt", File: sttToken})
+		cfg.Orchestrator.Speech = &config.Speech{URL: stt.URL + "/v1", MaxSeconds: 60, Secret: "stt"}
+	}, func(o *Options) { o.Adapters = builtin.Table() })
+	ctx := context.Background()
+	channelIs(t, n, "chat", "bee")
+	const person = 4244
+	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	inv, err := n.client.Invite(ctx, "alice", time.Hour)
+	require.NoError(t, err)
+	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))
+	require.Eventually(t, func() bool { return len(svc.texts(person)) == 1 }, 5*time.Second, 20*time.Millisecond)
+	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
+
+	voice := chatUpdate(2, 11, person, "")
+	msg := voice["message"].(map[string]any)
+	delete(msg, "text")
+	msg["voice"] = map[string]any{"file_id": "vo1", "file_unique_id": "u1", "duration": 3, "mime_type": "audio/ogg", "file_size": 7}
+	svc.push(voice)
+
+	var out string
+	require.Eventually(t, func() bool {
+		for _, s := range svc.texts(person) {
+			if strings.Contains(s, "transcribed") {
+				out = s
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 20*time.Millisecond, "the agent got the voice note as text")
+	assert.Contains(t, out, "[voice note, transcribed]: hello from a voice note")
+	assert.Equal(t, "IMGDATA", sentAudio, "the recording the service handed over went to the endpoint")
+	assert.Equal(t, "Bearer stt-secret", sentAuth, "with the endpoint's own secret, its line end trimmed")
+	assert.NotContains(t, out, "stt-secret")
+	entries, err := os.ReadDir(filepath.Join(n.stateDir, "inbox", "bee"))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "and is kept for the agent")
+}
