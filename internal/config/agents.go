@@ -82,10 +82,19 @@ func ParseTemplate(b []byte) (core.Profile, error) {
 	if err := dec.Decode(&p); err != nil {
 		return core.Profile{}, errors.New(strings.TrimSpace(err.Error()))
 	}
-	if own := instanceFields(p); len(own) > 0 {
-		return core.Profile{}, fmt.Errorf("%w (it sets %s)", ErrLegacyProfile, strings.Join(own, ", "))
+	if err := CheckTemplate(p); err != nil {
+		return core.Profile{}, err
 	}
 	return p, nil
+}
+
+// CheckTemplate refuses a template that carries anything of one agent's own:
+// ErrLegacyProfile, naming what it carries.
+func CheckTemplate(p core.Profile) error {
+	if own := instanceFields(p); len(own) > 0 {
+		return fmt.Errorf("%w (it sets %s)", ErrLegacyProfile, strings.Join(own, ", "))
+	}
+	return nil
 }
 
 // ParseInstance reads an agent's file.

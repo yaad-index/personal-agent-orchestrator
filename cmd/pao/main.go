@@ -62,7 +62,11 @@ type ConfigMigrateCmd struct {
 func (c ConfigMigrateCmd) Run() error {
 	done, err := config.Migrate(c.Path)
 	for _, m := range done {
-		if _, werr := fmt.Fprintf(os.Stdout, "%s -> template %s, agent %s (original kept as %s)\n", m.Profile, m.Template, m.Agent, m.Kept); werr != nil {
+		line := fmt.Sprintf("%s -> template %s, agent %s (original kept as %s)", m.Profile, m.Template, m.Agent, m.Kept)
+		if m.Recipe != "" {
+			line = fmt.Sprintf("recipe %s converted (original kept as %s)", m.Recipe, m.Kept)
+		}
+		if _, werr := fmt.Fprintln(os.Stdout, line); werr != nil {
 			return werr
 		}
 	}
@@ -70,7 +74,7 @@ func (c ConfigMigrateCmd) Run() error {
 		return err
 	}
 	if len(done) == 0 {
-		_, err = fmt.Fprintln(os.Stdout, "nothing to migrate: every profile is already a template")
+		_, err = fmt.Fprintln(os.Stdout, "nothing to migrate: every profile is already a template, and every recipe already converted")
 		return err
 	}
 	_, err = fmt.Fprintln(os.Stdout, "check the result with: pao config check "+c.Path)

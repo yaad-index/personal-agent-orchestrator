@@ -172,6 +172,31 @@ Several agents can run on one template. To vary a template, copy it under a new 
 
 A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Convert such files once with `pao config migrate /path/to/pao.yaml`. It splits each one into a template, named after the agent, and an agent file, keeping every setting and its comments, and leaves the original beside it as `<file>.pre-0065`. Templates that came out alike can be merged by hand afterwards.
 
+### Recipes
+
+A recipe, which temporary agents and one-offs are spawned from, is a template that also says where a spawned agent's working directory comes from (ADR-0065 point 7). It stays one file, so a set of recipes pulled from git carries everything it needs. Its `profile:` is a template, held to the same rules: nothing of any one agent's own. What each spawned agent carries goes at the recipe's top level:
+
+```yaml
+# recipes/researcher.yaml
+name: researcher
+description: reads and reports
+tags: [research]            # every agent spawned from it carries these
+profile:                    # the template
+  backend: claude-code
+  startup:
+    command: "claude --model sonnet --allowedTools {tools}"
+    ready_pattern: 'for shortcuts'
+    ready_timeout: 60s
+  transcript:
+    format: claude-code
+workdir:
+  files:
+    README.md: hello
+tools: [Read, Grep]
+```
+
+Besides `tags`, the top level takes `levels`, `budget`, `message_prefix`, `transcript.path` (which may use `{name}`, `{workdir}` and `{tools}`), and an `account` that overrides the template's. A recipe that still sets one of these inside `profile:` is refused at start. `pao config migrate` moves them up, recipe by recipe, keeping comments, and leaves each original beside it as `<file>.pre-0065`. For a set pulled from git, change the set's repository too, or the next pull brings the old form back.
+
 ### Agents in the UI
 
 The UI's Profiles page lists every agent file in `agents_dir`, with the template it runs on, and what the node does with it:

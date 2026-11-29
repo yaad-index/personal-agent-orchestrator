@@ -89,7 +89,7 @@ func recipesOf(m *temp.Manager) func() ([]local.RecipeJSON, error) {
 		}
 		for _, n := range set.Names() {
 			r, _ := set.Get(n)
-			tags := slices.Clone(r.Profile.Tags)
+			tags := slices.Clone(r.Tags)
 			if tags == nil {
 				tags = []string{}
 			}

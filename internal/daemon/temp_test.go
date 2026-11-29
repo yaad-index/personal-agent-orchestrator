@@ -24,16 +24,17 @@ import (
 func tempRecipe(script, name, ready, format string) string {
 	return fmt.Sprintf(`name: %s
 description: a fake agent
+tags: [temp]
 profile:
   backend: claude-code
-  tags: [temp]
   startup:
     command: "env TRANSCRIPT={workdir}/t.jsonl sh %s"
     ready_pattern: %q
     ready_timeout: 700ms
   transcript:
     format: %s
-    path: "{workdir}/t.jsonl"
+transcript:
+  path: "{workdir}/t.jsonl"
 workdir:
   files:
     README.md: hello

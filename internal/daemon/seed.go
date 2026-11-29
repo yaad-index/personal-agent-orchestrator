@@ -34,10 +34,10 @@ func operatorSeed(profiles []core.Profile, recipes *recipe.Set) (seed []access.G
 	}
 	for _, n := range recipes.Names() {
 		r, _ := recipes.Get(n)
-		if len(r.Profile.Tags) == 0 {
+		if len(r.Tags) == 0 {
 			untagged = append(untagged, n)
 		}
-		add(r.Profile.Tags)
+		add(r.Tags)
 	}
 	slices.Sort(tags)
 	for _, t := range tags {

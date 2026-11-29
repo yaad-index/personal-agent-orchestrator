@@ -274,7 +274,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if slices.Contains(core.ReservedNames, name) || slices.Contains(core.CommandWords, name) {
 		return core.Profile{}, fmt.Errorf("%w: agent name %q is reserved", ErrBadRequest, name)
 	}
-	extra, err := extraTags(rec.Profile.Tags, req.Tags)
+	extra, err := extraTags(rec.Tags, req.Tags)
 	if err != nil {
 		return core.Profile{}, err
 	}
@@ -290,7 +290,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		if len(extra) > 0 {
 			detail["tags"] = strings.Join(extra, ",")
 		}
-		if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, rec.Profile.Tags), detail); err != nil {
+		if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, rec.Tags), detail); err != nil {
 			return core.Profile{}, err
 		}
 	}

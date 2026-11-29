@@ -8,14 +8,16 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
 	"github.com/stretchr/testify/require"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 const validRecipe = `name: researcher
 description: reads and reports
+tags: [research]
 profile:
   backend: claude-code
-  tags: [research]
   startup:
     command: "run-agent --name {name} --tools {tools} --dir {workdir}"
     ready_pattern: "READY>"
@@ -53,7 +55,7 @@ func TestParseAValidRecipe(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "researcher", r.Name)
 	assert.Equal(t, []string{"Read", "Grep"}, r.Tools)
-	assert.Equal(t, []string{"research"}, r.Profile.Tags)
+	assert.Equal(t, []string{"research"}, r.Tags)
 	src := r.Source()
 	assert.Equal(t, map[string][]byte{"README.md": []byte("hello")}, src.Files)
 	assert.Nil(t, src.Git)
@@ -70,7 +72,7 @@ func TestInstantiateFillsNameWorkdirAndTranscript(t *testing.T) {
 	assert.Equal(t, "/srv/pao/temp/tmp-a", p.Workdir)
 	assert.Equal(t, "/srv/pao/temp/tmp-a/.transcripts", p.Transcript.Path, "an empty transcript path is derived from the workdir by the backend")
 	assert.Equal(t, "run-agent --name 'tmp-a' --tools 'Read,Grep' --dir '/srv/pao/temp/tmp-a'", p.Startup.Command)
-	assert.Equal(t, r.Profile.Tags, p.Tags)
+	assert.Equal(t, r.Tags, p.Tags)
 	assert.Empty(t, r.Profile.Name, "the recipe itself is not changed by instantiating it")
 }
 
@@ -80,11 +82,11 @@ func TestInstantiateDoesNotShareTagsWithTheRecipe(t *testing.T) {
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
 	p.Tags[0] = "mutated"
-	assert.Equal(t, []string{"research"}, r.Profile.Tags)
+	assert.Equal(t, []string{"research"}, r.Tags)
 }
 
 func TestInstantiateCarriesTheInheritListWithoutSharingIt(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "  tags: [research]\n", "  tags: [research]\n  inherit: [mcp, memory]\n", 1))
+	r, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  inherit: [mcp, memory]\n", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -141,7 +143,7 @@ func TestSubstitutionIsSinglePass(t *testing.T) {
 }
 
 func TestTranscriptPathMayUsePlaceholdersUnquoted(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "    format: harness-jsonl", "    format: harness-jsonl\n    path: \"{workdir}/out-{name}\"", 1))
+	r, err := parse(t, validRecipe+"transcript:\n  path: \"{workdir}/out-{name}\"\n")
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w x", nil)
 	require.NoError(t, err)
@@ -252,7 +254,7 @@ func TestADuplicateNameAcrossSetsFailsTheLoad(t *testing.T) {
 }
 
 func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "  transcript:\n", "  levels:\n    message: 2\n  transcript:\n", 1))
+	r, err := parse(t, strings.Replace(validRecipe, "tags: [research]\n", "tags: [research]\nlevels:\n  message: 2\n", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -262,4 +264,40 @@ func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {
 	for _, v := range r.Profile.Levels {
 		assert.NotEqual(t, 9, v)
 	}
+}
+
+func TestAnOldRecipeIsRefusedWithThePointerToMigrate(t *testing.T) {
+	old := strings.Replace(validRecipe, "tags: [research]\nprofile:\n  backend: claude-code\n", "profile:\n  backend: claude-code\n  tags: [research]\n", 1)
+	_, err := parse(t, old)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "profile:")
+	assert.Contains(t, err.Error(), "tags")
+	assert.Contains(t, err.Error(), "pao config migrate")
+	for _, field := range []string{"  name: x\n", "  workdir: /w\n", "  user: alice\n"} {
+		_, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n"+field, 1))
+		assert.Error(t, err, field)
+	}
+}
+
+func TestASpawnTakesTheRecipesOwnSettingsOverItsTemplate(t *testing.T) {
+	r, err := parse(t, validRecipe+"levels:\n  message: 2\nbudget:\n  floor: 7\nmessage_prefix: channel\ntranscript:\n  path: \"{workdir}/{name}.jsonl\"\n")
+	require.NoError(t, err)
+	r.Profile.Account = "tmpl"
+	p, err := r.Instantiate("a", "/w", locate)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"research"}, p.Tags)
+	assert.Equal(t, 2, p.Levels["message"])
+	assert.InDelta(t, 7.0, p.Budget.Floor, 0)
+	assert.EqualValues(t, core.PrefixChannel, p.MessagePrefix)
+	assert.Equal(t, "/w/a.jsonl", p.Transcript.Path, "the path's placeholders are filled")
+	assert.Equal(t, "tmpl", p.Account, "the template's account, with none on the recipe")
+	r.Account = "own"
+	p, err = r.Instantiate("a", "/w", locate)
+	require.NoError(t, err)
+	assert.Equal(t, "own", p.Account)
+	p.Tags[0] = "changed"
+	assert.Equal(t, []string{"research"}, r.Tags, "a spawn shares nothing with the recipe")
+
+	_, err = parse(t, validRecipe+"transcript:\n  path: \"{nope}\"\n")
+	assert.ErrorContains(t, err, "unknown placeholder {nope}")
 }

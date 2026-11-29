@@ -46,11 +46,24 @@ type Recipe struct {
 	// Name is the recipe's name; it must equal the file's name without .yaml.
 	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
-	// Profile is the ephemeral profile. Its name and workdir are set per spawn
-	// and must be left out. Its startup command and transcript path may use
-	// the placeholders {name}, {workdir} and {tools}; an empty transcript path
-	// is derived from the workdir by the backend.
+	// Profile is the template the agents spawned from the recipe run on
+	// (ADR-0065 point 7), held to a template's rules: nothing of one agent's
+	// own. Its startup command may use the placeholders {name}, {workdir} and
+	// {tools}.
 	Profile core.Profile `yaml:"profile"`
+	// Tags are the tags each agent spawned from the recipe carries, before a
+	// spawn's extra tags.
+	Tags []string `yaml:"tags"`
+	// Transcript is where a spawned agent's transcript is. Its path may use the
+	// placeholders; empty is derived from the workdir by the backend.
+	Transcript struct {
+		Path string `yaml:"path"`
+	} `yaml:"transcript"`
+	Levels        core.Levels     `yaml:"levels"`
+	Budget        core.BudgetRule `yaml:"budget"`
+	MessagePrefix string          `yaml:"message_prefix"`
+	// Account overrides the template's account, when set.
+	Account string `yaml:"account"`
 	// Workdir says where the agent's isolated workdir comes from.
 	Workdir Workdir `yaml:"workdir"`
 	// Tools is the tool set the agent may use. It reaches the startup command
@@ -71,6 +84,15 @@ type Workdir struct {
 type Git struct {
 	URL string `yaml:"url"`
 	Ref string `yaml:"ref"`
+}
+
+// AccountName is the account a spawn draws on: the recipe's own, or else its
+// template's.
+func (r Recipe) AccountName() string {
+	if r.Account != "" {
+		return r.Account
+	}
+	return r.Profile.Account
 }
 
 // Source returns the workdir source in the form the provisioner takes.
@@ -99,9 +121,12 @@ func (r Recipe) Instantiate(name, workdir string, locate Locator) (core.Profile,
 	p := r.Profile
 	// The recipe is shared by every spawn from it: nothing a profile holds by
 	// reference may point back into it.
-	p.Tags = slices.Clone(r.Profile.Tags)
-	p.Levels = maps.Clone(r.Profile.Levels)
+	p.Tags = slices.Clone(r.Tags)
+	p.Levels = maps.Clone(r.Levels)
 	p.Inherit = slices.Clone(r.Profile.Inherit)
+	p.Transcript.Path = r.Transcript.Path
+	p.Budget, p.MessagePrefix = r.Budget, r.MessagePrefix
+	p.Account = r.AccountName()
 	p.Name = name
 	p.Workdir = workdir
 
@@ -129,13 +154,10 @@ func (r Recipe) Check() error {
 	if !namePattern.MatchString(r.Name) {
 		return fmt.Errorf("name %q must be lowercase letters, digits, '-' or '_'", r.Name)
 	}
-	if r.Profile.Name != "" {
-		return fmt.Errorf("profile.name must be left out: the name is chosen at spawn")
+	if err := config.CheckTemplate(r.Profile); err != nil {
+		return fmt.Errorf("profile: %w", err)
 	}
-	if r.Profile.Workdir != "" {
-		return fmt.Errorf("profile.workdir must be left out: the workdir is provisioned at spawn")
-	}
-	for _, s := range []string{r.Profile.Startup.Command, r.Profile.Transcript.Path} {
+	for _, s := range []string{r.Profile.Startup.Command, r.Transcript.Path} {
 		for _, m := range placeholders(s) {
 			switch word := s[m[2]:m[3]]; word {
 			case "name", "workdir", "tools":

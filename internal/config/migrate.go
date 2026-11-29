@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -95,6 +96,9 @@ func encode(n *yaml.Node) ([]byte, error) {
 // it became, and where the original was kept.
 type Migration struct {
 	Profile, Template, Agent, Kept string
+	// Recipe is set, instead of Template and Agent, for a recipe converted in
+	// place.
+	Recipe string
 }
 
 // Migrate converts every old profile of the configuration at path into a
@@ -102,7 +106,9 @@ type Migration struct {
 // profile under the same file name, the agent goes into the agents directory,
 // and the original is kept beside it with the suffix .pre-0065. A profile that
 // is already a template is left alone, and an agent file that already exists
-// is never overwritten.
+// is never overwritten. Each old recipe is converted in place, its spawned
+// agent's own settings moved out of its profile (point 7), the original kept
+// the same way.
 func Migrate(path string) ([]Migration, error) {
 	var o Orchestrator
 	if err := decodeFile(path, &o); err != nil {
@@ -173,6 +179,144 @@ func Migrate(path string) ([]Migration, error) {
 			return out, err
 		}
 		out = append(out, Migration{Profile: f, Template: templateFile, Agent: agentFile, Kept: kept})
+	}
+	recipes := o.RecipesDir
+	if recipes == "" {
+		recipes = filepath.Join(resolve(o.StateDir, ""), "recipes")
+	}
+	rs, err := migrateRecipes(resolve(recipes, ""))
+	return append(out, rs...), err
+}
+
+// recipeKeys are the keys of a recipe's old inline profile that are the
+// spawned agent's own, and move to the recipe's top level (ADR-0065 point 7);
+// transcript.path does too.
+var recipeKeys = map[string]bool{"tags": true, "levels": true, "budget": true, "message_prefix": true}
+
+// SplitLegacyRecipe moves a spawned agent's own settings out of a recipe's
+// inline profile to the recipe's top level, keeping comments. changed is false
+// for a recipe that needs nothing moved. A profile setting a recipe cannot
+// hold at all (a name, a workdir, a user or a log channel) is left for the
+// operator to resolve.
+func SplitLegacyRecipe(b []byte) (out []byte, changed bool, err error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, false, err
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, false, errors.New("not a recipe: a mapping of settings")
+	}
+	top := doc.Content[0]
+	has := map[string]bool{}
+	var prof *yaml.Node
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		has[top.Content[i].Value] = true
+		if top.Content[i].Value == "profile" && top.Content[i+1].Kind == yaml.MappingNode {
+			prof = top.Content[i+1]
+		}
+	}
+	if prof == nil {
+		return b, false, nil
+	}
+	var keep, lift []*yaml.Node
+	for i := 0; i+1 < len(prof.Content); i += 2 {
+		k, v := prof.Content[i], prof.Content[i+1]
+		switch {
+		case k.Value == "name" || k.Value == "workdir" || k.Value == "user" || k.Value == "log_channel":
+			return nil, false, fmt.Errorf("profile.%s has no place in a recipe; remove it by hand", k.Value)
+		case recipeKeys[k.Value]:
+			lift = append(lift, k, v)
+		case k.Value == "transcript" && v.Kind == yaml.MappingNode:
+			rest := &yaml.Node{Kind: yaml.MappingNode, Style: v.Style}
+			for j := 0; j+1 < len(v.Content); j += 2 {
+				if v.Content[j].Value == "path" {
+					lift = append(lift, &yaml.Node{Kind: yaml.ScalarNode, Value: "transcript"}, &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{v.Content[j], v.Content[j+1]}})
+				} else {
+					rest.Content = append(rest.Content, v.Content[j], v.Content[j+1])
+				}
+			}
+			if len(rest.Content) > 0 {
+				keep = append(keep, k, rest)
+			}
+		default:
+			keep = append(keep, k, v)
+		}
+	}
+	if len(lift) == 0 {
+		return b, false, nil
+	}
+	for i := 0; i < len(lift); i += 2 {
+		if has[lift[i].Value] {
+			return nil, false, fmt.Errorf("%s is set both in profile and at the top level; resolve it by hand", lift[i].Value)
+		}
+	}
+	prof.Content = keep
+	top.Content = append(top.Content, lift...)
+	if out, err = encode(top); err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+// recipeFiles are the recipe files under dir, as the node loads them: *.yaml
+// in it, and in each directory in it not starting with '.'.
+func recipeFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, e := range entries {
+		switch {
+		case e.IsDir() && !strings.HasPrefix(e.Name(), "."):
+			sub, err := filepath.Glob(filepath.Join(dir, e.Name(), "*.yaml"))
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, sub...)
+		case !e.IsDir() && strings.HasSuffix(e.Name(), ".yaml"):
+			files = append(files, filepath.Join(dir, e.Name()))
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// migrateRecipes converts each old recipe under dir in place, keeping the
+// original beside it with the suffix .pre-0065.
+func migrateRecipes(dir string) ([]Migration, error) {
+	files, err := recipeFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []Migration
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return out, err
+		}
+		nb, changed, err := SplitLegacyRecipe(b)
+		if err != nil {
+			return out, fmt.Errorf("%s: %w", f, err)
+		}
+		if !changed {
+			continue
+		}
+		info, err := os.Stat(f)
+		if err != nil {
+			return out, err
+		}
+		kept := f + ".pre-0065"
+		if err := os.WriteFile(kept, b, info.Mode().Perm()); err != nil {
+			return out, err
+		}
+		if err := os.WriteFile(f, nb, info.Mode().Perm()); err != nil {
+			return out, err
+		}
+		out = append(out, Migration{Profile: f, Recipe: f, Kept: kept})
 	}
 	return out, nil
 }

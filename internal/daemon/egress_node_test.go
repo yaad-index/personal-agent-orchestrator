@@ -31,7 +31,7 @@ func injectNode(t *testing.T, recipe string, optFns ...func(*Options)) *node {
 		rdir := filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(recipe, "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "  tags: [temp]\n", "  tags: [temp, team]\n", 1)
+		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team]\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}

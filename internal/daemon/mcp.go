@@ -87,7 +87,7 @@ func (o mcpOps) Recipes() ([]mcpsrv.RecipeInfo, error) {
 	var out []mcpsrv.RecipeInfo
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)
-		out = append(out, mcpsrv.RecipeInfo{Name: n, Description: r.Description, Tags: r.Profile.Tags})
+		out = append(out, mcpsrv.RecipeInfo{Name: n, Description: r.Description, Tags: r.Tags})
 	}
 	return out, nil
 }

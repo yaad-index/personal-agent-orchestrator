@@ -26,9 +26,9 @@ import (
 
 const recipeYAML = `name: researcher
 description: reads and reports
+tags: [research]
 profile:
   backend: claude-code
-  tags: [research]
   startup:
     command: "run-agent --name {name}"
     ready_pattern: "READY>"
