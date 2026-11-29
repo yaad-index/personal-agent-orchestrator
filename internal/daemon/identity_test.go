@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -97,4 +98,46 @@ func TestAPermissionChannelIsOneOfTheSubjectsOwnChannels(t *testing.T) {
 	require.NoError(t, a.SetPermission(ctx, "alice", "dm"))
 	require.NoError(t, ids.SetOperator("alice", false))
 	assert.Equal(t, "dm", ids.Permission("alice"), "the operator flag and the permission channel are kept apart")
+}
+
+func TestAPersonIsNotAddedUnderANameSomethingAlreadyCarriesAsATag(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Profiles[0].Tags = []string{"team", "alice", "carol"}
+		cfg.Profiles[0].User = "alice"
+	})
+	ctx := context.Background()
+
+	err := n.client.AddSubject(ctx, "team")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"team" is already a tag agent "bee" carries`)
+	err = n.client.AddSubject(ctx, "temp")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `recipe "fake"`, "a recipe's agents belong to no one")
+	assert.Error(t, n.client.AddSubject(ctx, "carol"), "carol's name on alice's agent would become a second owner tag")
+
+	require.NoError(t, n.client.AddSubject(ctx, "alice"), "the agent's own user: her name there is her owner tag already")
+	require.NoError(t, n.client.AddSubject(ctx, "dave"), "a name nothing carries")
+	subs, err := n.client.Subjects(ctx)
+	require.NoError(t, err)
+	var names []string
+	for _, s := range subs {
+		names = append(names, s.Name)
+	}
+	assert.ElementsMatch(t, []string{"alice", "dave"}, names, "nothing refused was added")
+}
+
+func TestAPersonIsNotAddedWhileARecipeCannotBeRead(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+	})
+	err := n.client.AddSubject(context.Background(), "dave")
+	require.Error(t, err, "the unread recipe might carry the name")
+	assert.Contains(t, err.Error(), "recipes could not be read")
 }

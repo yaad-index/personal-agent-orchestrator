@@ -24,6 +24,9 @@ type identityAPI struct {
 	owners map[string]string
 	// logs returns the agents' log channels, by channel name; nil for none.
 	logs func() map[string]string
+	// tagged says what carries name as a tag other than as that person's
+	// owner tag, or "" for nothing; nil checks nothing.
+	tagged func(name string) string
 }
 
 func identityErr(err error) error {
@@ -40,7 +43,17 @@ func identityErr(err error) error {
 	return err
 }
 
+// AddSubject adds a person, unless their name is already a tag something here
+// carries for another reason: a person's name on an agent is that person's
+// owner tag, so it would attach to them unseen (ADR-0065 point 6). The check
+// and the add are not one step: a tag added in between is caught by the owner
+// check at the next start.
 func (a identityAPI) AddSubject(_ context.Context, name string) error {
+	if a.tagged != nil {
+		if what := a.tagged(name); what != "" {
+			return translated{local.ErrConflict, fmt.Errorf("%q is already a tag %s carries; a person's name on an agent is that person's owner tag, so rename the tag or the person first", name, what)}
+		}
+	}
 	return identityErr(a.s.AddSubject(name))
 }
 
