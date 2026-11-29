@@ -69,6 +69,8 @@ func TestTheUIReadsOnlyFieldsTheNodeSends(t *testing.T) {
 		"Profile":            reflect.TypeFor[local.ProfileJSON](),
 		"ProfileFile":        reflect.TypeFor[local.ProfileFileJSON](),
 		"ProfileDraft":       reflect.TypeFor[local.ProfileDraftJSON](),
+		"Template":           reflect.TypeFor[local.TemplateJSON](),
+		"TemplateFile":       reflect.TypeFor[local.TemplateFileJSON](),
 		"Recipe":             reflect.TypeFor[local.RecipeJSON](),
 		"Spawned":            reflect.TypeFor[local.SpawnJSON](),
 		"KillResult":         reflect.TypeFor[local.KillJSON](),

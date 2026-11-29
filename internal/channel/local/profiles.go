@@ -60,6 +60,21 @@ type ProfileDraftJSON struct {
 	Tags  []string `json:"tags"`
 }
 
+// TemplateJSON is a template in the profiles directory, named by its file
+// (ADR-0065 point 5). Templates are read here, not written.
+type TemplateJSON struct {
+	Name    string `json:"name"`
+	Backend string `json:"backend,omitempty"`
+	// Error is why the file is no template the node would load.
+	Error string `json:"error,omitempty"`
+}
+
+// TemplateFileJSON is a template with its file's text.
+type TemplateFileJSON struct {
+	TemplateJSON
+	Text string `json:"text"`
+}
+
 // ProfileTextJSON is the text a profile is saved as.
 type ProfileTextJSON struct {
 	Text string `json:"text"`
@@ -84,6 +99,10 @@ type ProfilesAPI interface {
 	// Draft is a new profile's starting text, for the operator to read and
 	// change before creating it. Nothing is written.
 	Draft(d ProfileDraftJSON) (string, error)
+	// Templates lists the templates the agents run on.
+	Templates() ([]TemplateJSON, error)
+	// Template reads one template with its text.
+	Template(name string) (TemplateFileJSON, error)
 }
 
 // WithProfiles serves the node's profiles at /v1/profiles.
@@ -112,7 +131,7 @@ func (s *Server) registerProfiles(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/profiles/draft", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var d ProfileDraftJSON
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&d); err != nil {
-			writeError(w, http.StatusBadRequest, "the body must be {\"name\": ..., \"workdir\": ..., \"model\": ..., \"tags\": [...]}")
+			writeError(w, http.StatusBadRequest, "the body must be {\"name\": ..., \"workdir\": ..., \"profile\": ..., \"tags\": [...]}")
 			return
 		}
 		text, err := s.profiles.Draft(d)
@@ -121,6 +140,22 @@ func (s *Server) registerProfiles(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, ProfileTextJSON{Text: text})
+	}))
+	mux.HandleFunc("GET /v1/templates", s.auth(func(w http.ResponseWriter, _ *http.Request) {
+		list, err := s.profiles.Templates()
+		if err != nil {
+			writeError(w, profileStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+	}))
+	mux.HandleFunc("GET /v1/templates/{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		t, err := s.profiles.Template(r.PathValue("name"))
+		if err != nil {
+			writeError(w, profileStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
 	}))
 	mux.HandleFunc("POST /v1/profiles", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var body ProfileTextJSON
@@ -195,4 +230,18 @@ func (c *Client) DraftProfile(ctx context.Context, d ProfileDraftJSON) (string, 
 	var out ProfileTextJSON
 	err := c.do(ctx, http.MethodPost, "/v1/profiles/draft", d, http.StatusOK, &out)
 	return out.Text, err
+}
+
+// Templates lists the node's templates.
+func (c *Client) Templates(ctx context.Context) ([]TemplateJSON, error) {
+	var out []TemplateJSON
+	err := c.do(ctx, http.MethodGet, "/v1/templates", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// Template reads one template with its text.
+func (c *Client) Template(ctx context.Context, name string) (TemplateFileJSON, error) {
+	var out TemplateFileJSON
+	err := c.do(ctx, http.MethodGet, "/v1/templates/"+url.PathEscape(name), nil, http.StatusOK, &out)
+	return out, err
 }

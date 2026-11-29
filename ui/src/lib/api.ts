@@ -81,6 +81,8 @@ export interface Profile {
   file: string;
   // name is the agent the profile defines; empty for an invalid file.
   name: string;
+  // template is the template the agent runs on (ADR-0065).
+  template?: string;
   backend?: string;
   tags: string[];
   // status is "loaded", "restart_to_apply", "not_applied" or "invalid".
@@ -96,8 +98,23 @@ export interface ProfileFile extends Profile {
 export interface ProfileDraft {
   name: string;
   workdir: string;
-  model: string;
+  // profile is the template the new agent runs on; empty for the node's only
+  // Claude Code template.
+  profile: string;
   tags: string[];
+}
+
+// Template is a template in the profiles directory, named by its file. The UI
+// reads templates; it does not write them.
+export interface Template {
+  name: string;
+  backend?: string;
+  // error is why the file is no template the node would load.
+  error?: string;
+}
+
+export interface TemplateFile extends Template {
+  text: string;
 }
 
 export const login = (token: string) => call<void>("POST", "/ui/api/login", { token });
@@ -110,6 +127,8 @@ export const profile = (file: string) => call<ProfileFile>("GET", `/v1/profiles/
 export const createProfile = (text: string) => call<Profile>("POST", "/v1/profiles", { text });
 export const saveProfile = (file: string, text: string) => call<Profile>("PUT", `/v1/profiles/${encodeURIComponent(file)}`, { text });
 export const draftProfile = (d: ProfileDraft) => call<{ text: string }>("POST", "/v1/profiles/draft", d);
+export const templates = () => call<Template[]>("GET", "/v1/templates");
+export const template = (name: string) => call<TemplateFile>("GET", `/v1/templates/${encodeURIComponent(name)}`);
 export const restartNode = () => call<void>("POST", "/v1/node/restart");
 export const restartAgent = (name: string) => call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/restart`);
 

@@ -180,9 +180,11 @@ The UI's Profiles page lists every agent file in `agents_dir`, with the template
 - **Not applied:** the file was changed outside pao since the node started. Saving it from the UI applies it.
 - **Invalid:** the node wouldn't load it. The page shows why.
 
-An agent is edited as the text of its file, so comments and layout stay as you wrote them. A save is checked exactly as loading the configuration checks it, resolved over its template, and refused if it wouldn't load. A saved agent applies without restarting pao: a new one is added at once, a stopped agent takes its new file at once, and a running agent takes it when it's restarted. An agent keeps its name; a new name is a new agent. Templates are edited as files for now.
+An agent is edited as the text of its file, so comments and layout stay as you wrote them. A save is checked exactly as loading the configuration checks it, resolved over its template, and refused if it wouldn't load. A saved agent applies without restarting pao: a new one is added at once, a stopped agent takes its new file at once, and a running agent takes it when it's restarted. An agent keeps its name; a new name is a new agent.
 
-"New profile" asks for a name, a working directory and tags, and fills in a starting agent file on the node's Claude Code template, for you to read and change before it's created. Where the node has several Claude Code templates, the draft names the one to use; a model is a template's, so it is not asked for.
+The page also lists the templates, each with the backend it runs or why it wouldn't load, and shows each one's text read-only. Templates are edited as files. The node reads them when it starts, so a change to one applies when pao restarts, or to one agent when its file is saved again from the UI.
+
+"New agent" asks for a name, a working directory, a template and tags, and fills in a starting agent file for you to read and change before it's created. Only Claude Code templates are offered, and the node's only one is chosen for you. A model belongs to a template, so it is not asked for: pick the template that runs the model you want.
 
 ## Building
 
