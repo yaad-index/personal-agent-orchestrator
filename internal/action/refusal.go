@@ -24,10 +24,18 @@ const (
 	ClassWrapper Class = "wrapper"
 	// ClassSSH is an ssh invocation outside the form pao authorizes.
 	ClassSSH Class = "ssh"
+	// ClassNoGrant is a host, or a login user on it, that no grant reaches.
+	ClassNoGrant Class = "no-grant"
+	// ClassNotAdmitted is a component no rule of a grant admits.
+	ClassNotAdmitted Class = "not-admitted"
+	// ClassDenied is a command a grant's not-allowed set refuses.
+	ClassDenied Class = "denied"
 )
 
-// Refusal is why a command line has no commands pao can match. Component is
-// the part of the line at fault, as written.
+// Refusal is why a command is not run unasked: a line pao cannot match, or a
+// command the grants do not admit. Component is the part at fault, as
+// written; never the rule that matched, so a reason cannot be used to map the
+// deny set (ADR-0063 point 8).
 type Refusal struct {
 	Class     Class  `json:"class"`
 	Component string `json:"component,omitempty"`

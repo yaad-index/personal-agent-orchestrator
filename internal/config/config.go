@@ -21,6 +21,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -80,6 +81,11 @@ type Orchestrator struct {
 	// Empty, the default, means no task does. Configure the deny rules for a
 	// tag's tools before listing it.
 	UnattendedTags []string `yaml:"unattended_tags"`
+	// CommandGrants are the command grants, by the tag that confers each
+	// (ADR-0063 points 1 and 9): the host and login user holding the tag
+	// reaches, and the commands it may run there. pao runs a granted command
+	// itself, through its exec tool (ADR-0064).
+	CommandGrants map[string]action.Grant `yaml:"command_grants"`
 	// MeshFile is the mesh document: the list of nodes in the mesh, the same on
 	// every node (ADR-0017 point 9). Empty means this node is not part of a mesh.
 	// A relative path is resolved against the directory of the orchestrator config.
@@ -917,6 +923,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		if !namePattern.MatchString(t) {
 			return nil, fmt.Errorf("%s: unattended_tags: tag %q must be lowercase letters, digits, '-' or '_'", path, t)
 		}
+	}
+	if err := validateGrants(o.CommandGrants, thisNode()); err != nil {
+		return nil, fmt.Errorf("%s: command_grants: %w", path, err)
 	}
 	if len(o.Gate.AutoAllow) == 0 {
 		o.Gate.AutoAllow = []string{"read"}
