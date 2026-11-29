@@ -647,6 +647,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if channelConfig != nil {
 		channelConfig.providers = adapters
 	}
+	// Media an admitted person sends is fetched through the adapter that got it
+	// and kept for its agent (ADR-0045 point 5).
+	layer.SetMedia(newInbox(cfg.Orchestrator.StateDir, adapters, reg))
 	// Every channel is known now: the bindings kept from before can be applied.
 	streams.restore()
 	adaptersCtx, stopAdapters := context.WithCancel(ctx)

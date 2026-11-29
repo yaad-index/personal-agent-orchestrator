@@ -110,6 +110,19 @@ pao asks its questions about an agent, and tells its notices about it, in the pe
 
 An agent may have a log channel, off by default: name it in the agent's profile with `log_channel: <channel>`. It is shown everything the agent says at the `log` level, tool calls and detail its own channel is not shown, and what is sent to the agent too, for watching and debugging it. It must be a group or topic channel of the agent's user, and no other agent's: the user's private conversation is where pao asks its questions, and a log channel takes no input at all. Anything written there, the owner's words, a command or a button press, is rejected and recorded, and none of it reaches the agent. A log channel has no default agent, cannot be a permission channel, and is shown only its agent's output, never another's or a message pao sends to every channel. `/pao log <agent> pause` (or `pao log pause <agent>`) stops sending to it, and `resume` starts again. What the agent says while it is paused is not sent later; it stays in the agent's transcript. A pause lasts until it is resumed or pao starts again.
 
+### Photos, files and voice
+
+A photo, a file, a video or an animation an admitted person sends goes to the channel's agent, or to the agent whose message it answers. pao fetches it through the channel's own connection, so the service's credential never reaches the agent, and keeps it in `<state_dir>/inbox/<agent>/`, readable by pao's user alone, never in the agent's working directory. The agent reads where it is, and the caption on the next line:
+
+```
+[photo: /var/lib/pao/state/inbox/notes/20261129T180000Z-1a2b3c4d-photo.jpg]
+what is this?
+```
+
+A file is named with its type and size: `[file report.pdf (application/pdf, 1.2 MB): <path>]`. The agent opens it by that path, which works because pao's gate allows its reads. A caption is only ever the message's text: never a command, an address or a registration.
+
+Media is taken only for a configured agent of this node, up to 20 MB, and only from someone the channel admits. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: a voice note or an audio file (until speech can be transcribed), a sticker or a location, media for a temporary agent, or one too large.
+
 ## The file pao manages
 
 pao never writes `pao.yaml`. Settings the management UI sets go in a second file, which you name in `pao.yaml`:

@@ -102,6 +102,7 @@ type Layer struct {
 	store    *msgstore.Store
 	router   Router
 	pre      map[string]Preprocessor
+	media    Media
 	channels []Channel
 
 	// governor is the node's governor, by name; empty for none (ADR-0030).
