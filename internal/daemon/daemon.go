@@ -51,6 +51,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/runsecret"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/speech"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
@@ -660,7 +661,21 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	// Media an admitted person sends is fetched through the adapter that got it
 	// and kept for its agent (ADR-0045 point 5).
-	layer.SetMedia(newInbox(cfg.Orchestrator.StateDir, adapters, reg))
+	box := newInbox(cfg.Orchestrator.StateDir, adapters, reg)
+	if sp := cfg.Orchestrator.Speech; sp != nil {
+		// voice goes only where the operator said, and only when they did
+		// (ADR-0066 point 4)
+		c := speech.Client{URL: sp.URL, Language: sp.Language}
+		if sp.Secret != "" {
+			read, name := readSecret(cfg.Orchestrator, secretValues), sp.Secret
+			c.Token = func() (string, error) {
+				b, err := read(name)
+				return strings.TrimSpace(string(b)), err
+			}
+		}
+		box.speech, box.maxSeconds = c, sp.MaxSeconds
+	}
+	layer.SetMedia(box)
 	// Every channel is known now: the bindings kept from before can be applied.
 	streams.restore()
 	adaptersCtx, stopAdapters := context.WithCancel(ctx)

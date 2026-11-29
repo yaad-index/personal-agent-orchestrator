@@ -1079,7 +1079,7 @@ func TestAVoiceNoteOrPhotoReachesTheLayerAsMediaWithItsCaptionNeverItsContent(t 
 	got := h.inbound()
 	require.Len(t, got, 2, "a message with neither text nor media is not a message to a bot")
 	assert.Equal(t, comm.ChannelInbound{Provider: "chat", Sender: "900", Native: "900:60", Media: "voice note", Text: "/register SEC", Raw: "[voice note] /register SEC",
-		Attachment: &core.Attachment{Name: "voice.ogg", MIME: "audio/ogg", Ref: "secret-file-id"}}, got[0],
+		Attachment: &core.Attachment{Name: "voice.ogg", MIME: "audio/ogg", Ref: "secret-file-id"}, Seconds: 7}, got[0],
 		"its kind, its caption and the reference to fetch it by go to the layer, never its content, and a caption is never a registration")
 	assert.Equal(t, "photo", got[1].Media)
 	assert.Equal(t, &core.Attachment{Name: "photo.jpg", MIME: "image/jpeg", Ref: "p1"}, got[1].Attachment)

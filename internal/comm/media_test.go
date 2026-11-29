@@ -28,7 +28,7 @@ func (f *fakeMedia) Take(_ context.Context, in MediaInbound) (MediaTaken, error)
 
 func photoIn(caption string) ChannelInbound {
 	return ChannelInbound{Channel: "chat", Provider: "tg", Sender: "op", Media: "photo", Text: caption, Raw: "[photo] " + caption,
-		Attachment: &core.Attachment{Name: "photo.jpg", MIME: "image/jpeg", Ref: "file-1"}, Size: 1234}
+		Attachment: &core.Attachment{Name: "photo.jpg", MIME: "image/jpeg", Ref: "file-1"}, Size: 1234, Seconds: 5}
 }
 
 func TestMediaGoesToTheChannelsAgentAsWhatItsTakerSays(t *testing.T) {
@@ -43,7 +43,7 @@ func TestMediaGoesToTheChannelsAgentAsWhatItsTakerSays(t *testing.T) {
 	assert.Empty(t, res.Reply)
 	require.Len(t, m.asked, 1)
 	assert.Equal(t, MediaInbound{Channel: "chat", Provider: "tg", Agent: "a", Kind: "photo",
-		Attachment: core.Attachment{Name: "photo.jpg", MIME: "image/jpeg", Ref: "file-1"}, Size: 1234, Caption: "/pao agents"}, m.asked[0],
+		Attachment: core.Attachment{Name: "photo.jpg", MIME: "image/jpeg", Ref: "file-1"}, Size: 1234, Seconds: 5, Caption: "/pao agents"}, m.asked[0],
 		"taken for the channel's own agent")
 	require.Len(t, r.routed, 1)
 	assert.Equal(t, "[alice]: [photo: /inbox/a/p.jpg]\n/pao agents", r.routed[0].Line(), "the agent reads where to open it, and the caption")

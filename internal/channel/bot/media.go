@@ -18,6 +18,24 @@ import (
 // file id, its name and type, and its size; nil for one that carries nothing
 // pao can fetch, such as a sticker or a location.
 func attachmentOf(m *models.Message) (*core.Attachment, int64) {
+	a, size, _ := attachmentAndLength(m)
+	return a, size
+}
+
+// attachmentAndLength is attachmentOf with a recording's length in seconds,
+// 0 for anything that is no recording.
+func attachmentAndLength(m *models.Message) (*core.Attachment, int64, int) {
+	a, size := attachmentOnly(m)
+	switch {
+	case m.Voice != nil:
+		return a, size, m.Voice.Duration
+	case m.Audio != nil:
+		return a, size, m.Audio.Duration
+	}
+	return a, size, 0
+}
+
+func attachmentOnly(m *models.Message) (*core.Attachment, int64) {
 	at := func(id, name, mime, def, defMIME string, size int64) (*core.Attachment, int64) {
 		if name == "" {
 			name = def
