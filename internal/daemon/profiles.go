@@ -340,14 +340,14 @@ func (f *profileFiles) draftTemplate(name string) (string, error) {
 		switch {
 		case !ok:
 			return "", fmt.Errorf("%w: profile %q is no template on this node", local.ErrInvalid, name)
-		case t.Backend != claudecode.Format:
+		case t.Backend != claudecode.Name:
 			return "", fmt.Errorf("%w: template %q runs %s, not Claude Code", local.ErrInvalid, name, t.Backend)
 		}
 		return name, nil
 	}
 	var cc []string
 	for n, t := range templates {
-		if t.Backend == claudecode.Format {
+		if t.Backend == claudecode.Name {
 			cc = append(cc, n)
 		}
 	}
