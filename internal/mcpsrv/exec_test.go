@@ -143,3 +143,75 @@ func TestAnExecCallWhoseScriptCannotBeReadIsNeitherAskedNorRun(t *testing.T) {
 	assert.Empty(t, g.questions())
 	assert.Empty(t, e.made())
 }
+
+// slowExec ends a canceled run only after keeping its output a moment later.
+type slowExec struct {
+	fakeExec
+	kept chan struct{}
+}
+
+func (e *slowExec) Run(ctx context.Context, who access.Subject, tool string, p Prepared) (*mcp.CallToolResult, error) {
+	<-ctx.Done()
+	time.Sleep(100 * time.Millisecond)
+	close(e.kept)
+	return &mcp.CallToolResult{}, nil
+}
+
+func TestEndRunsWaitsUntilEachRunHasKeptWhatItMade(t *testing.T) {
+	e := &slowExec{kept: make(chan struct{})}
+	s, url := execServer(t, e, grantList{bossWeb1}, &lockedGate{allow: true})
+	cs := connect(t, url, "a")
+	go func() {
+		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "exec__web1", Arguments: map[string]any{"q": "x"}})
+	}()
+	require.Eventually(t, func() bool { s.runsMu.Lock(); defer s.runsMu.Unlock(); return len(s.runs) == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	s.EndRuns(context.Background(), access.Agent("boss"))
+	select {
+	case <-e.kept:
+	default:
+		t.Fatal("EndRuns returned before the run kept its output")
+	}
+	s.runsMu.Lock()
+	assert.Empty(t, s.running, "nothing left to wait on")
+	s.runsMu.Unlock()
+
+	s.EndRuns(context.Background(), access.Agent("nobody"))
+}
+
+func TestEndRunsWaitsNoLongerThanItsContext(t *testing.T) {
+	stuck := &stuckExec{}
+	s, url := execServer(t, stuck, grantList{bossWeb1}, &lockedGate{allow: true})
+	cs := connect(t, url, "a")
+	go func() {
+		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "exec__web1", Arguments: map[string]any{"q": "x"}})
+	}()
+	require.Eventually(t, func() bool { s.runsMu.Lock(); defer s.runsMu.Unlock(); return len(s.runs) == 1 }, 5*time.Second, 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	s.EndRuns(ctx, access.Agent("boss"))
+	assert.Less(t, time.Since(start), 2*time.Second)
+	close(stuck.release())
+}
+
+// stuckExec ignores its context until released.
+type stuckExec struct {
+	fakeExec
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+func (e *stuckExec) release() chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ch == nil {
+		e.ch = make(chan struct{})
+	}
+	return e.ch
+}
+
+func (e *stuckExec) Run(context.Context, access.Subject, string, Prepared) (*mcp.CallToolResult, error) {
+	<-e.release()
+	return &mcp.CallToolResult{}, nil
+}

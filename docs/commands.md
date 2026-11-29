@@ -124,7 +124,7 @@ gate:
 
 A run past a cap is ended, with everything it started, and the agent is told which cap it hit (`timeout`, `output-cap` or `busy`).
 
-A run whose agent goes, by a kill, a cancel or a pause, is ended with it. Its partial output is written to pao's log, marked incomplete, with the task's id.
+A run whose agent goes, by a kill, a cancel or a pause, is ended with it. Its partial output is kept in the agent's working directory, under `pao-exec-canceled/`, marked incomplete, with the task's id. A one-off's runs are ended before its working directory is harvested, so the harvest takes that output to the task's owner. Where it can't be kept, it is written to pao's log instead.
 
 The connection reads no ssh configuration. It forwards nothing, opens no terminal and never prompts, so a `sudo` that wants a password fails at once instead of waiting.
 
