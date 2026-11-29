@@ -27,6 +27,7 @@ func (s *Server) registerLifecycle(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("POST /v1/agents/{name}/{action}", s.auth(s.agentAction))
+	mux.HandleFunc("GET /v1/agents/{name}/session", s.auth(s.agentSession))
 }
 
 func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
@@ -52,4 +53,38 @@ func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
 // AgentAction runs "start", "stop" or "restart" on a configured agent.
 func (c *Client) AgentAction(ctx context.Context, name, action string) error {
 	return c.do(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(name)+"/"+url.PathEscape(action), nil, http.StatusNoContent, nil)
+}
+
+// AgentSessionJSON is where an agent's terminal is on this node: the tmux
+// server's socket name and the agent's session on it.
+type AgentSessionJSON struct {
+	Socket  string `json:"socket"`
+	Session string `json:"session"`
+}
+
+// Sessions says where an agent's terminal is, for the operator to attach to
+// it. A lifecycle that has it serves GET /v1/agents/{name}/session.
+type Sessions interface {
+	Session(ctx context.Context, name string) (AgentSessionJSON, error)
+}
+
+func (s *Server) agentSession(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.lifecycle.(Sessions)
+	if !ok {
+		writeError(w, http.StatusNotFound, "this node does not say where its agents' terminals are")
+		return
+	}
+	out, err := sess.Session(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// AgentSession asks where an agent's terminal is on this node.
+func (c *Client) AgentSession(ctx context.Context, name string) (AgentSessionJSON, error) {
+	var out AgentSessionJSON
+	err := c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(name)+"/session", nil, http.StatusOK, &out)
+	return out, err
 }
