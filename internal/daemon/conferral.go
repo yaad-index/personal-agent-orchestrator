@@ -1,0 +1,70 @@
+package daemon
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+)
+
+// conferralGate lets a node start only once carrying a tag can confer its
+// bundle's tools without changing who reaches what unseen (ADR-0065 point
+// 14). A node that converted, or has nothing to convert, carries the marker;
+// one with anything to convert or confirm stops, naming each, until `pao
+// config migrate` has done it.
+func conferralGate(cfg *config.Config) error {
+	marker := filepath.Join(cfg.Orchestrator.StateDir, config.ConferralMarker)
+	switch _, err := os.Stat(marker); {
+	case err == nil:
+		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	plan, err := config.PlanConferral(cfg)
+	if err != nil {
+		return err
+	}
+	if !plan.Clean() {
+		var lines []string
+		for agent, tags := range plan.Convert {
+			lines = append(lines, fmt.Sprintf("agent:%s holds tool-tag grants %s, which become tags on it", agent, strings.Join(tags, ", ")))
+		}
+		lines = append(lines, plan.Problems(nil)...)
+		if len(lines) == 0 {
+			lines = append(lines, fmt.Sprintf("%d agent tool-tag grant(s) for tags the agents already carry, which the conversion removes", len(plan.Drop)))
+		}
+		return fmt.Errorf("an agent now reaches a tool by the tags it carries (ADR-0065), and this node has not been converted:\n  %s\nrun: pao config migrate <config> (add --confer <agent>:<tag> for each tag you confirm)", strings.Join(lines, "\n  "))
+	}
+	return os.WriteFile(marker, []byte("nothing to convert\n"), 0o600)
+}
+
+// carriedTags are the tags an agent carries that confer their bundles' tools
+// (ADR-0065 points 2 and 8), by kind of agent, read afresh at each call:
+//   - a one-off: its task's tags, and none before it has a task. Its recipe's
+//     tags only matched it to the task;
+//   - another temporary agent: its recipe's tags and its spawn's extra tags;
+//   - a configured agent here: its own file's tags;
+//   - anything else, an agent on another node included: none.
+func carriedTags(reg *registry.Registry, runOf func(agent string) (task.Task, bool)) func(string) []string {
+	return func(name string) []string {
+		if v, ok := reg.TempOf(name); ok {
+			if v.Info.OneOff {
+				if t, ok := runOf(name); ok {
+					return t.Tags
+				}
+				return nil
+			}
+			return v.Profile.Tags
+		}
+		p, _, ok := reg.Lookup(name)
+		if !ok || p.Node != "" {
+			return nil
+		}
+		return p.Tags
+	}
+}

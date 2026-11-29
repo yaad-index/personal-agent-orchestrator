@@ -55,17 +55,20 @@ type ConfigCmd struct {
 
 // ConfigMigrateCmd converts old profiles into templates and agents, once.
 type ConfigMigrateCmd struct {
-	Path string `arg:"" type:"existingfile" help:"Path to the orchestrator config file."`
+	Path   string   `arg:"" type:"existingfile" help:"Path to the orchestrator config file."`
+	Confer []string `name:"confer" placeholder:"AGENT:TAG" help:"Confirm that an agent or recipe carrying a tag should now have that tag's tools (repeatable)."`
 }
 
 // Run implements config migrate.
 func (c ConfigMigrateCmd) Run() error {
-	done, err := config.Migrate(c.Path)
+	done, err := config.Migrate(c.Path, c.Confer...)
 	for _, m := range done {
 		line := fmt.Sprintf("%s -> template %s, agent %s (original kept as %s)", m.Profile, m.Template, m.Agent, m.Kept)
 		switch {
 		case m.Recipe != "":
 			line = fmt.Sprintf("recipe %s converted (original kept as %s)", m.Recipe, m.Kept)
+		case len(m.Tags) > 0:
+			line = fmt.Sprintf("%s: tags %s added, each from a tool-tag grant it held (original kept as %s)", m.Agent, strings.Join(m.Tags, ", "), m.Kept)
 		case m.Config != "":
 			line = fmt.Sprintf("%s: the tools' tags moved into tags: (original kept as %s)", m.Config, m.Kept)
 		}

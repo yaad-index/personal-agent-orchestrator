@@ -48,6 +48,11 @@ func TestAnAgentRunsACommandThroughItsGrantsExecToolAsTheGateDecides(t *testing.
 			Allow: []action.Allow{{Binary: "uptime"}, {Binary: "reboot"}},
 			Deny:  []action.Deny{{Binary: "reboot"}},
 		}}
+		for i := range cfg.Profiles {
+			if cfg.Profiles[i].Name == "boss" {
+				cfg.Profiles[i].Tags = append(cfg.Profiles[i].Tags, "lab")
+			}
+		}
 	})
 	_, err := os.Stat(filepath.Join(n.stateDir, "exec", "run-old"))
 	assert.True(t, os.IsNotExist(err), "a crashed run's key does not outlive a restart")
@@ -56,11 +61,7 @@ func TestAnAgentRunsACommandThroughItsGrantsExecToolAsTheGateDecides(t *testing.
 	require.NoError(t, err)
 	_ = n.next(t)
 	boss := mcpSession(t, n, agentToken(t, n, "boss"))
-	assert.NotContains(t, toolNames(t, boss), "exec__lab", "without the tag, no tool")
-
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "tool", Tag: "lab"})
-	require.NoError(t, err)
-	require.Contains(t, toolNames(t, boss), "exec__lab")
+	require.Contains(t, toolNames(t, boss), "exec__lab", "boss carries the grant's tag")
 
 	// refused by the grant's not-allowed set: never asked
 	res, err := boss.CallTool(ctx, &mcp.CallToolParams{Name: "exec__lab", Arguments: map[string]any{"command": "reboot"}})
@@ -142,9 +143,10 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 		}}
 	}, func(o *Options) { o.ExecSSH = ssh })
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	// the operator may add only a tag it holds to a spawn
+	_, err := n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "lab"})
 	require.NoError(t, err)
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Tag: "lab"})
+	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "", "lab")
 	require.NoError(t, err)
 	agent := mcpSession(t, n, agentToken(t, n, "tmp-a"))
 
@@ -176,24 +178,28 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 	assert.Empty(t, left, "the run's key is gone with it")
 }
 
-func TestAGrantOnATagCarryingAnExecToolOffersIt(t *testing.T) {
+func TestATagCarryingAnExecToolOffersItToTheAgentsCarryingIt(t *testing.T) {
 	keyFile := filepath.Join(t.TempDir(), "key")
 	require.NoError(t, os.WriteFile(keyFile, []byte("not a real key\n"), 0o600))
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": "", "other": ""}, func(_, _ string, cfg *config.Config) {
 		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "lab-key", File: keyFile})
 		cfg.Orchestrator.CommandGrants = map[string]action.Grant{"lab": {
 			Host: "127.0.0.1", User: "deploy", Port: "1", Key: "lab-key", KnownHosts: "127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA",
 			Allow: []action.Allow{{Binary: "uptime"}},
 		}}
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"ops": {Tools: []string{"exec__lab"}}}
+		for i := range cfg.Profiles {
+			if cfg.Profiles[i].Name == "boss" {
+				cfg.Profiles[i].Tags = append(cfg.Profiles[i].Tags, "ops")
+			}
+		}
 	})
 	ctx := context.Background()
-	_, err := n.client.Post(ctx, "human", "wake up", "name", "boss")
-	require.NoError(t, err)
-	_ = n.next(t)
-	boss := mcpSession(t, n, agentToken(t, n, "boss"))
-	assert.NotContains(t, toolNames(t, boss), "exec__lab")
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "tool", Tag: "ops"})
-	require.NoError(t, err)
-	assert.Contains(t, toolNames(t, boss), "exec__lab", "reached through the tag ops, which carries it")
+	for _, a := range []string{"boss", "other"} {
+		_, err := n.client.Post(ctx, "human", "wake up", "name", a)
+		require.NoError(t, err)
+		_ = n.next(t)
+	}
+	assert.Contains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, "boss"))), "exec__lab", "through the tag ops, which carries it")
+	assert.NotContains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, "other"))), "exec__lab")
 }

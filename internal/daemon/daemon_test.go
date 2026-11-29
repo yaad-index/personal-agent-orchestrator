@@ -146,6 +146,10 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 	// not wait on that question. A hook may write its own policy over this.
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), []byte(`[{"tool":"pao.route","effect":"allow"}]`), 0o600))
 
+	// A test node is one that converted to carrying tags (ADR-0065 point 14);
+	// the conversion itself is tested on its own.
+	require.NoError(t, os.MkdirAll(cfg.Orchestrator.StateDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, config.ConferralMarker), nil, 0o600))
 	if adjust != nil {
 		adjust(dir, scriptPath, cfg)
 	}

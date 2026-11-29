@@ -128,3 +128,18 @@ func TestTheGovernorReadsWhatItsOwnGrantsReach(t *testing.T) {
 	_, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "send_message", Arguments: map[string]any{"name": "bee", "text": "stop"}})
 	assert.Error(t, err, "the governor sends to no agent, though its grants reach bee")
 }
+
+func TestTheGovernorIsGivenItsProposeToolByAGrantNamingIt(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"gov": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Governor = config.Governor{Agent: "gov"}
+	})
+	ctx := context.Background()
+	_, err := n.client.Post(ctx, "human", "wake up", "name", "gov")
+	require.NoError(t, err)
+	_ = n.next(t)
+	cs := mcpSession(t, n, agentToken(t, n, "gov"))
+	assert.NotContains(t, toolNames(t, cs), "propose_command")
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:gov", Kind: "tool", Name: "propose_command"})
+	require.NoError(t, err, "pao's own tool, which no tag carries, is still granted by name (ADR-0065)")
+	assert.Contains(t, toolNames(t, cs), "propose_command")
+}

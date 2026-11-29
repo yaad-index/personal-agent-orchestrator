@@ -61,33 +61,40 @@ func toolNames(t *testing.T, cs *mcp.ClientSession) []string {
 	return out
 }
 
-func TestAnAgentReachesAnUpstreamToolOnlyThroughAGrantAndPaoCallsItWithItsOwnCredential(t *testing.T) {
+func TestAnAgentReachesAnUpstreamToolOnlyThroughATagItCarriesAndPaoCallsItWithItsOwnCredential(t *testing.T) {
 	url, calls := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": "", "other": ""}, func(_, _ string, cfg *config.Config) {
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
 			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"research"}, Risk: gate.RiskRead}},
 		}}
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"research": {Tools: []string{"search__query"}}}
+		for i := range cfg.Profiles {
+			if cfg.Profiles[i].Name == "boss" {
+				cfg.Profiles[i].Tags = append(cfg.Profiles[i].Tags, "research")
+			}
+		}
 	})
 	ctx := context.Background()
 	_, set := os.LookupEnv(upstreamCredEnv)
 	assert.False(t, set, "the credential is taken out of the environment agents inherit")
 
-	_, err := n.client.Post(ctx, "human", "wake up", "name", "boss")
-	require.NoError(t, err)
-	_ = n.next(t)
-	boss := mcpSession(t, n, agentToken(t, n, "boss"))
-
-	assert.NotContains(t, toolNames(t, boss), "search__query", "not granted: not listed")
-	_, err = boss.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "x"}})
+	for _, a := range []string{"boss", "other"} {
+		_, err := n.client.Post(ctx, "human", "wake up", "name", a)
+		require.NoError(t, err)
+		_ = n.next(t)
+	}
+	other := mcpSession(t, n, agentToken(t, n, "other"))
+	assert.NotContains(t, toolNames(t, other), "search__query", "not carrying research: not listed")
+	_, err := other.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "x"}})
 	require.Error(t, err, "and not callable: it is not there")
 	assert.Zero(t, calls.Load())
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:other", Kind: "tool", Tag: "research"})
+	require.Error(t, err, "and no grant gives it to an agent")
 
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "tool", Tag: "research"})
-	require.NoError(t, err)
-
-	assert.Contains(t, toolNames(t, boss), "search__query", "granted, listed at once")
+	boss := mcpSession(t, n, agentToken(t, n, "boss"))
+	assert.Contains(t, toolNames(t, boss), "search__query", "carrying research, which carries the tool")
 	assert.NotContains(t, toolNames(t, boss), "search__secret", "a tool the configuration does not name never is")
 	res, err := boss.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "x"}})
 	require.NoError(t, err)
@@ -99,7 +106,7 @@ func TestAnAgentReachesAnUpstreamToolOnlyThroughAGrantAndPaoCallsItWithItsOwnCre
 	assert.NotContains(t, toolNames(t, mcpSession(t, n, token)), "search__query")
 }
 
-func TestAnAgentWhoseSessionIsOpenIsToldOfAGrantAddedToIt(t *testing.T) {
+func TestAnOperatorWhoseSessionIsOpenIsToldOfAToolGrantAddedToIt(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
@@ -107,33 +114,31 @@ func TestAnAgentWhoseSessionIsOpenIsToldOfAGrantAddedToIt(t *testing.T) {
 			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
 			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"research"}, Risk: gate.RiskRead}},
 		}}
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"research": {Tools: []string{"search__query"}}}
 	})
 	ctx := context.Background()
-	_, err := n.client.Post(ctx, "human", "wake up", "name", "boss")
-	require.NoError(t, err)
-	_ = n.next(t)
 
-	// The agent keeps its session open, with the stream notifications arrive on,
-	// as a coding agent does, and lists its tools once.
+	// The session stays open, with the stream notifications arrive on, as a
+	// coding agent's does, and lists its tools once. A person reaches a tool by
+	// a grant naming its tag (ADR-0065 point 3).
 	changed := make(chan struct{}, 8)
-	boss, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, &mcp.ClientOptions{
+	op, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, &mcp.ClientOptions{
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) { changed <- struct{}{} },
 	}).Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint: n.url + "/mcp", HTTPClient: &http.Client{Transport: bearerRT{agentToken(t, n, "boss")}}, MaxRetries: -1,
+		Endpoint: n.url + "/mcp", HTTPClient: &http.Client{Transport: bearerRT{token}}, MaxRetries: -1,
 	}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-06-18"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = boss.Close() })
-	assert.NotContains(t, toolNames(t, boss), "search__query")
+	t.Cleanup(func() { _ = op.Close() })
+	assert.NotContains(t, toolNames(t, op), "search__query")
 
-	// The operator grants the tool; the agent is told, without asking.
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "tool", Tag: "research"})
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "tool", Tag: "research"})
 	require.NoError(t, err)
 	select {
 	case <-changed:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the agent was not told its tools changed")
+		t.Fatal("the session was not told its tools changed")
 	}
-	assert.Contains(t, toolNames(t, boss), "search__query")
+	assert.Contains(t, toolNames(t, op), "search__query")
 }
 
 func TestATagsDenyBindsItsToolAtTheGate(t *testing.T) {
@@ -148,13 +153,12 @@ func TestATagsDenyBindsItsToolAtTheGate(t *testing.T) {
 			Tools:  []string{"search__query"},
 			Policy: []config.BundleRule{{Tool: "search__query", Match: "forbidden", Effect: gate.EffectDeny}},
 		}}
+		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "research")
 	})
 	ctx := context.Background()
 	_, err := n.client.Post(ctx, "human", "wake up", "name", "boss")
 	require.NoError(t, err)
 	_ = n.next(t)
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "tool", Tag: "research"})
-	require.NoError(t, err)
 	boss := mcpSession(t, n, agentToken(t, n, "boss"))
 
 	res, err := boss.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "x"}})

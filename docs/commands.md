@@ -69,13 +69,16 @@ A grant to this node as another user needs an sshd here that lets that user log 
 
 ## Giving the tool to an agent
 
-Each grant is a tool on pao's MCP surface, `exec__<tag>`, offered by its tag the way an upstream server's tools are:
+Each grant is a tool on pao's MCP surface, `exec__<tag>`. An agent reaches it by carrying the grant's tag (ADR-0065), in its agent file:
 
-```
-pao access grant agent:ops --tool-tag web1-pkg
+```yaml
+# agents/ops.yaml
+name: ops
+profile: claude-code-sonnet
+tags: [web1-pkg]
 ```
 
-An agent without the grant is not offered the tool, and a call to it is answered as one to a tool that does not exist.
+An agent without the tag is not offered the tool, and a call to it is answered as one to a tool that does not exist. A one-off reaches it when its task carries the tag.
 
 The grant's name is the tag that carries its tool. A tag in the registry may carry the tool too, `tools: [exec__web1-pkg]`, and grants to that tag reach it as well ([running.md](running.md), "Tags").
 

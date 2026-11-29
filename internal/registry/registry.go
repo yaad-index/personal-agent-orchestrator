@@ -36,6 +36,9 @@ type TempInfo struct {
 	Channel string
 	// Recipe names the recipe the agent was spawned from, if any.
 	Recipe string
+	// OneOff says the task dispatcher spawned the agent for a task: what it
+	// carries is its task's tags, not its recipe's (ADR-0065 point 8).
+	OneOff bool
 }
 
 type entry struct {

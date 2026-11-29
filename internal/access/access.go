@@ -185,14 +185,31 @@ type Grants interface {
 // itself granted anything it was not given (ADR-0012 point 2).
 type Matrix struct {
 	Grants Grants
+	// Carries are the tags an agent carries that confer their bundles' tools
+	// (ADR-0065 point 2), read afresh at each decision. When set, an agent
+	// reaches a tool only through them, never through a grant; nil leaves
+	// tools to grants, as before the conversion.
+	Carries func(agent string) []string
+	// Granted are the tools an agent still reaches by a grant naming the tool:
+	// pao's own tools that no bundle carries, such as the governor's propose
+	// tool.
+	Granted func(tool string) bool
 }
 
 // Allow implements Authorizer.
 func (m Matrix) Allow(s Subject, _ Action, r Resource) bool {
-	if m.Grants == nil {
+	if _, err := ParseSubject(s.String()); err != nil {
 		return false
 	}
-	if _, err := ParseSubject(s.String()); err != nil {
+	if s.Kind == KindAgent && r.Kind == ResourceTool && m.Carries != nil && (m.Granted == nil || !m.Granted(r.Name)) {
+		for _, t := range m.Carries(s.Name) {
+			if slices.Contains(r.Tags, t) {
+				return true
+			}
+		}
+		return false
+	}
+	if m.Grants == nil {
 		return false
 	}
 	for _, g := range m.Grants.Of(s) {
