@@ -125,6 +125,9 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 	if req.Note != "" {
 		note = "\n" + clip(req.Note, 500)
 	}
+	if req.Attached != "" {
+		note += "\nit carries, quoted as data:\n" + quoteLines(clip(req.Attached, MaxAttached))
+	}
 	q := Question{
 		ID:    id,
 		Agent: req.Agent,
@@ -208,6 +211,15 @@ func (p *Pending) Waiting() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.waiting)
+}
+
+// MaxAttached is how much of what an action carries, a script's text, a
+// question shows.
+const MaxAttached = 2000
+
+// quoteLines marks each line of s as quoted.
+func quoteLines(s string) string {
+	return "> " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n> ")
 }
 
 func clip(s string, n int) string {

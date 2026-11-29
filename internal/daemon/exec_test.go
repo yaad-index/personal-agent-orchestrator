@@ -3,6 +3,8 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -20,6 +22,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 )
 
 func web1Grant() action.Grant {
@@ -67,7 +70,10 @@ func TestEachGrantIsOneExecToolCarryingItsTag(t *testing.T) {
 	assert.Contains(t, tools[0].Description, "on web1 as deploy")
 	b, err := json.Marshal(tools[0].InputSchema)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"type":"object","properties":{"command":{"type":"string","description":"The one command to run, as you would type it."}},"required":["command"],"additionalProperties":false}`, string(b))
+	assert.JSONEq(t, `{"type":"object","properties":{
+		"command":{"type":"string","description":"The one command to run, as you would type it. With script, the shell to run it with (sh, bash or dash) and its arguments."},
+		"script":{"type":"string","description":"A script in your working directory to run on the host: pao reads it, and runs those exact bytes."}},
+		"required":["command"],"additionalProperties":false}`, string(b))
 }
 
 type fakeRunner struct {
@@ -86,7 +92,7 @@ func testExecer(r runner, ips ...string) (*execer, *bytes.Buffer) {
 	return &execer{
 		grants: map[string]action.Grant{"web1": web1Grant()},
 		runner: r,
-		node:   config.Node{},
+		node:   func() config.Node { return config.Node{} },
 		lookup: func(context.Context, string) ([]net.IP, error) {
 			var out []net.IP
 			for _, s := range ips {
@@ -108,7 +114,7 @@ func resultText(t *testing.T, res *mcp.CallToolResult) string {
 func TestAnExecRunGoesToTheGrantsHostAsItsUserAtTheCheckedAddress(t *testing.T) {
 	r := &fakeRunner{res: hostexec.Result{Stdout: []byte("up 3 days\n"), Stderr: []byte("warn\n"), Exit: 0}}
 	e, _ := testExecer(r, "2001:db8::7", "10.0.0.7")
-	res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"sudo  reboot"}`))
+	res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"sudo  reboot"}`)})
 	require.NoError(t, err)
 	require.Len(t, r.runs, 1)
 	assert.Equal(t, hostexec.Target{Host: "web1", Address: "10.0.0.7", User: "deploy", Port: "2222", KnownHosts: "web1 ssh-ed25519 AAAA", Key: "web1-key"}, r.runs[0].Target, "IPv4 first")
@@ -121,7 +127,7 @@ func TestAnExecRunGoesToTheGrantsHostAsItsUserAtTheCheckedAddress(t *testing.T) 
 func TestAnExecRunPaoEndedIsAnErrorTheCallerReadsByClass(t *testing.T) {
 	r := &fakeRunner{res: hostexec.Result{Stdout: []byte("partial\xff"), Exit: -1, Failure: &hostexec.Failure{Class: hostexec.ClassTimeout, Detail: "the run passed 10m0s"}}}
 	e, log := testExecer(r, "10.0.0.7")
-	res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"uptime"}`))
+	res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
 	require.NoError(t, err)
 	assert.True(t, res.IsError)
 	text := resultText(t, res)
@@ -133,7 +139,7 @@ func TestAnExecRunPaoEndedIsAnErrorTheCallerReadsByClass(t *testing.T) {
 func TestACanceledRunsPartialOutputIsLoggedForTheOwner(t *testing.T) {
 	r := &fakeRunner{res: hostexec.Result{Stdout: []byte("half of it"), Exit: -1, Failure: &hostexec.Failure{Class: hostexec.ClassCanceled, Detail: "the run was ended by its caller"}}}
 	e, log := testExecer(r, "10.0.0.7")
-	_, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"uptime"}`))
+	_, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
 	require.NoError(t, err)
 	assert.Contains(t, log.String(), "canceled, incomplete")
 	assert.Contains(t, log.String(), "task=t-bee")
@@ -155,11 +161,11 @@ func TestAnExecRunNeverReachesThisNodeAsPaosOwnUser(t *testing.T) {
 		}
 		r := &fakeRunner{}
 		e, _ := testExecer(r, ips...)
-		e.node = config.ThisNode()
+		e.node = config.ThisNode
 		g := e.grants["web1"]
-		g.User = e.node.User()
+		g.User = config.ThisNode().User()
 		e.grants["web1"] = g
-		res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"uptime"}`))
+		res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
 		require.NoError(t, err)
 		assert.True(t, res.IsError, "%v", ips)
 		assert.Contains(t, resultText(t, res), "resolves to this node", "%v", ips)
@@ -168,15 +174,15 @@ func TestAnExecRunNeverReachesThisNodeAsPaosOwnUser(t *testing.T) {
 		// another user on this node is that account's own fence
 		g.User = "deploy"
 		e.grants["web1"] = g
-		_, err = e.Run(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"uptime"}`))
+		_, err = e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
 		require.NoError(t, err)
 		assert.Len(t, r.runs, 1, "%v", ips)
 	}
 
 	r := &fakeRunner{}
 	e, _ := testExecer(r, "127.0.0.1")
-	e.node = config.Node{} // whose user cannot be told
-	res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"uptime"}`))
+	e.node = func() config.Node { return config.Node{} } // whose user cannot be told
+	res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
 	require.NoError(t, err)
 	assert.Contains(t, resultText(t, res), "cannot be told")
 	assert.Empty(t, r.runs)
@@ -199,7 +205,7 @@ func TestAnExecRunThatCannotStartIsAnErrorWithNoRun(t *testing.T) {
 		if c.lookup != nil {
 			e.lookup = c.lookup
 		}
-		res, err := e.Run(context.Background(), access.Agent("bee"), c.tool, json.RawMessage(c.input))
+		res, err := e.Run(context.Background(), access.Agent("bee"), c.tool, mcpsrv.Prepared{Args: json.RawMessage(c.input)})
 		require.NoError(t, err, name)
 		assert.True(t, res.IsError, name)
 		assert.Contains(t, resultText(t, res), c.want, name)
@@ -207,7 +213,7 @@ func TestAnExecRunThatCannotStartIsAnErrorWithNoRun(t *testing.T) {
 	}
 	r := &fakeRunner{err: errors.New("no host key is pinned")}
 	e, _ := testExecer(r, "10.0.0.7")
-	res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"uptime"}`))
+	res, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
 	require.NoError(t, err)
 	assert.Contains(t, resultText(t, res), "could not start: no host key is pinned")
 }
@@ -219,7 +225,7 @@ func TestAGrantWhoseHostIsAnAddressIsNotLookedUp(t *testing.T) {
 	g := e.grants["web1"]
 	g.Host = "10.1.2.3"
 	e.grants["web1"] = g
-	_, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"uptime"}`))
+	_, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
 	require.NoError(t, err)
 	assert.Equal(t, "10.1.2.3", r.runs[0].Address)
 }
@@ -237,4 +243,89 @@ func TestTheRunnerResolvesTheGrantsKeysAndNothingElse(t *testing.T) {
 	assert.Equal(t, "PRIVATE KEY\n", string(v))
 	_, err = resolve("task")
 	assert.ErrorContains(t, err, "no grant key")
+}
+
+func scriptExecer(t *testing.T, r runner) (*execer, string) {
+	t.Helper()
+	dir := t.TempDir()
+	e, _ := testExecer(r, "10.0.0.7")
+	e.workdir = func(agent string) (string, bool) { return dir, agent == "bee" }
+	return e, dir
+}
+
+func TestAScriptIsReadOnceFromTheCallersWorkdirAndItsBytesAreRun(t *testing.T) {
+	r := &fakeRunner{}
+	e, dir := scriptExecer(t, r)
+	body := "apt-get update\napt-get upgrade -y\n"
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "ops"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ops", "m.sh"), []byte(body), 0o600))
+
+	p, err := e.Prepare(context.Background(), access.Agent("bee"), "exec__web1",
+		json.RawMessage(`{"command":"bash --dry","script":"ops/m.sh","script_sha256":"forged","script_runs_others":false}`))
+	require.NoError(t, err)
+	var in map[string]any
+	require.NoError(t, json.Unmarshal(p.Args, &in))
+	sum := sha256.Sum256([]byte(body))
+	assert.Equal(t, hex.EncodeToString(sum[:]), in["script_sha256"], "pao's own hash of the bytes, the caller's replaced")
+	assert.NotEqual(t, "forged", in["script_sha256"])
+	assert.Len(t, in["script_sha256"], 64)
+	assert.Equal(t, false, in["script_runs_others"])
+	assert.Equal(t, []byte(body), p.Stdin)
+	assert.Equal(t, body, p.Attached)
+
+	// what the gate judged is what runs, even if the file changes after
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ops", "m.sh"), []byte("rm -rf /\n"), 0o600))
+	_, err = e.Run(context.Background(), access.Agent("bee"), "exec__web1", p)
+	require.NoError(t, err)
+	require.Len(t, r.runs, 1)
+	assert.Equal(t, []string{"bash", "-s", "--", "--dry"}, r.runs[0].Argv)
+	assert.Equal(t, []byte(body), r.runs[0].Stdin, "the bytes read, not the file as it is now")
+}
+
+func TestAScriptThatRunsOtherFilesIsMarkedSo(t *testing.T) {
+	e, dir := scriptExecer(t, &fakeRunner{})
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "m.sh"), []byte(". ./lib.sh\n"), 0o600))
+	p, err := e.Prepare(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"sh","script":"m.sh"}`))
+	require.NoError(t, err)
+	var in map[string]any
+	require.NoError(t, json.Unmarshal(p.Args, &in))
+	assert.Equal(t, true, in["script_runs_others"])
+}
+
+func TestAScriptIsNeverReadFromOutsideTheCallersWorkdir(t *testing.T) {
+	e, dir := scriptExecer(t, &fakeRunner{})
+	outside := filepath.Join(t.TempDir(), "secret")
+	require.NoError(t, os.WriteFile(outside, []byte("PRIVATE KEY"), 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link.sh")))
+	require.NoError(t, os.Symlink("../"+filepath.Base(filepath.Dir(outside)), filepath.Join(dir, "up")))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "big.sh"), make([]byte, MaxScript+1), 0o600))
+	for name, c := range map[string]struct {
+		who    access.Subject
+		script string
+		want   string
+	}{
+		"dotdot":    {access.Agent("bee"), "../secret", "could not be read"},
+		"absolute":  {access.Agent("bee"), outside, "could not be read"},
+		"symlink":   {access.Agent("bee"), "link.sh", "could not be read"},
+		"directory": {access.Agent("bee"), "sub", "not a regular file"},
+		"missing":   {access.Agent("bee"), "nope.sh", "could not be read"},
+		"too big":   {access.Agent("bee"), "big.sh", "over"},
+		"empty":     {access.Agent("bee"), "", "must name a file"},
+		"operator":  {access.Operator, "m.sh", "has none"},
+		"no dir":    {access.Agent("other"), "m.sh", "no working directory"},
+	} {
+		input, _ := json.Marshal(map[string]string{"command": "sh", "script": c.script})
+		_, err := e.Prepare(context.Background(), c.who, "exec__web1", input)
+		assert.ErrorContains(t, err, c.want, name)
+	}
+}
+
+func TestACallWithNoScriptIsPreparedAsIsLessWhatOnlyPaoMaySet(t *testing.T) {
+	e, _ := scriptExecer(t, &fakeRunner{})
+	p, err := e.Prepare(context.Background(), access.Agent("bee"), "exec__web1", json.RawMessage(`{"command":"uptime","script_sha256":"x","script_runs_others":false}`))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"command":"uptime"}`, string(p.Args))
+	assert.Nil(t, p.Stdin)
+	assert.Empty(t, p.Attached)
 }

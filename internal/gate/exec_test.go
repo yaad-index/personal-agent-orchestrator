@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -197,4 +198,61 @@ func TestACommandRuleMayBeForAnExecTool(t *testing.T) {
 func mustJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func scriptReq(sha string, others bool) Request {
+	b, _ := json.Marshal(map[string]any{"command": "bash --dry", "script": "m.sh", "script_sha256": sha, "script_runs_others": others})
+	r := req(execTool, string(b))
+	r.Attached = "apt-get update\n"
+	return r
+}
+
+func TestAScriptIsAskedWithItsTextAndAlwaysBindsToItsHash(t *testing.T) {
+	asker := &fakeAsker{ans: Answer{Allow: true, Remember: true}}
+	g, path := newGate(t, "", nil, asker)
+	g.Grants = &oneGrant{}
+	g.Standing = coverAll{Covered}
+	d := g.Decide(context.Background(), scriptReq("aaaa", false))
+	assert.True(t, d.Allow)
+	assert.Equal(t, "operator", d.Via, "a script is never admitted by a grant's rules, standing or not")
+	assert.Contains(t, asker.notes[0], "a script")
+	assert.Equal(t, "apt-get update\n", asker.attached[0], "the operator reads what it runs")
+
+	d = g.Decide(context.Background(), scriptReq("aaaa", false))
+	assert.Equal(t, "rule", d.Via, "the same bytes and arguments, remembered")
+	asker.ans = Answer{Allow: false}
+	d = g.Decide(context.Background(), scriptReq("bbbb", false))
+	assert.Equal(t, "operator", d.Via, "an edited script is another action")
+
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"script": "sha256:aaaa"`)
+}
+
+func TestAScriptThatRunsOtherFilesIsNeverRemembered(t *testing.T) {
+	stored := `[{"tool":"pao.exec__web1","command":{"binary":"bash","script":"sha256:cccc","args":["--dry"]},"effect":"allow"}]`
+	asker := &fakeAsker{ans: Answer{Allow: true, Remember: true}}
+	g, path := newGate(t, stored, nil, asker)
+	g.Grants = &oneGrant{}
+	d := g.Decide(context.Background(), scriptReq("cccc", true))
+	assert.Equal(t, "operator", d.Via, "not even by a rule written by hand")
+	assert.Contains(t, d.Reason, "for this once")
+	assert.Contains(t, asker.notes[0], "cannot be remembered")
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(b), `"tool"`), "nothing written")
+}
+
+func TestAScriptOnTheHostNamedByItsPathIsNeverRemembered(t *testing.T) {
+	stored := `[{"tool":"pao.exec__web1","command":{"binary":"bash","script":"/opt/m.sh"},"effect":"allow"}]`
+	asker := &fakeAsker{ans: Answer{Allow: true, Remember: true}}
+	g, path := newGate(t, stored, nil, asker)
+	g.Grants = &oneGrant{}
+	d := g.Decide(context.Background(), execReq("bash /opt/m.sh"))
+	assert.Equal(t, "operator", d.Via, "not even by a rule written by hand")
+	assert.Contains(t, d.Reason, "for this once")
+	assert.Contains(t, asker.notes[0], "does not fix the bytes it runs")
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(b), `"tool"`), "nothing written")
 }

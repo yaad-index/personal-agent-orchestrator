@@ -174,3 +174,48 @@ func TestTheOperatorReadsPaosNoteBesideTheAction(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"agent":"a","tool":"Bash","input":{},"Note":"trust me"}`), &in))
 	assert.Empty(t, in.Note, "nor can an agent set it")
 }
+
+func TestTheOperatorReadsWhatAnActionCarriesQuotedAndClipped(t *testing.T) {
+	var got string
+	p := NewPending(NotifyFunc(func(_ context.Context, text string) error { got = text; return nil }))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = p.Ask(ctx, Request{Agent: "a", Tool: "pao.exec__w", Attached: "apt-get update\nrm -rf /x\n" + strings.Repeat("y", MaxAttached)}, `{}`)
+	assert.Contains(t, got, "it carries, quoted as data:\n> apt-get update\n> rm -rf /x\n> yyy")
+	assert.Contains(t, got, "…")
+	assert.Less(t, len(got), MaxAttached+600)
+
+	b, err := json.Marshal(Request{Attached: "secret"})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "secret", "never part of the request on the wire")
+}
+
+func TestTheShellCarriesNoScriptAlways(t *testing.T) {
+	stored := `[{"tool":"Bash","command":{"binary":"bash","script":"m.sh"},"effect":"allow"}]`
+	asker := &fakeAsker{ans: Answer{Allow: true, Remember: true}}
+	g, path := newGate(t, stored, nil, asker)
+	d := g.Decide(context.Background(), bash("bash m.sh"))
+	assert.Equal(t, "operator", d.Via, "a script by path is asked about, a rule for it notwithstanding")
+	assert.Contains(t, d.Reason, "for this once")
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(b), `"tool"`), "nothing written")
+
+	d = g.Decide(context.Background(), bash("make test && bash m.sh"))
+	assert.Contains(t, d.Reason, "for this once", "a line with a script in it is not remembered, any of it")
+}
+
+func TestAProgramRunByPathIsNeverRemembered(t *testing.T) {
+	asker := &fakeAsker{ans: Answer{Allow: true, Remember: true}}
+	g, path := newGate(t, `[{"tool":"Bash","command":{"binary":"./build"},"effect":"allow"}]`, nil, asker)
+	for _, line := range []string{"./build", "/tmp/x --y", "sudo ./build"} {
+		d := g.Decide(context.Background(), bash(line))
+		assert.Contains(t, d.Reason, "for this once", line)
+	}
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(b), `"tool"`), "nothing written")
+	d := g.Decide(context.Background(), bash("make"))
+	assert.Equal(t, "operator", d.Via)
+	assert.NotContains(t, d.Reason, "for this once", "a program found by name is remembered")
+}

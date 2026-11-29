@@ -431,6 +431,11 @@ func sudoUser(c Command) string {
 // admits returns nil when a rule of g admits c in full, or the first component
 // the closest rule does not admit.
 func (g Grant) admits(c Command) *Refusal {
+	if c.Script != "" {
+		// What runs is the script's code, which a rule over the command line
+		// cannot see (ADR-0063 point 7).
+		return notAdmitted(c.Script, "a script, whose code a rule does not see")
+	}
 	var best *Refusal
 	for _, a := range g.Allow {
 		if a.Binary != c.Binary {
@@ -457,11 +462,6 @@ func notAdmitted(component, detail string) *Refusal {
 }
 
 func (a Allow) admits(c Command) *Refusal {
-	if c.Script != "" {
-		// What runs is the script's code, which a rule over the command line
-		// cannot see (ADR-0063 point 7).
-		return notAdmitted(c.Script, "a script, whose code a rule does not see")
-	}
 	switch {
 	case c.Sudo && a.Sudo == "":
 		return notAdmitted("sudo", "run under sudo")

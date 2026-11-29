@@ -58,7 +58,7 @@ func TestAComponentNoRuleAdmitsIsNotAdmittedAndNamed(t *testing.T) {
 		`ssh web1 "sudo apt-get install -t"`:                             "-t",
 		`ssh web1 "sudo apt-get"`:                                        "",
 		`ssh web1 "rm -rf /"`:                                            "rm",
-		`ssh web1 "sudo bash maint.sh"`:                                  "bash",
+		`ssh web1 "sudo bash maint.sh"`:                                  "maint.sh",
 		`ssh web1 "uptime -p"`:                                           "-p",
 		`ssh web1 "uptime now"`:                                          "now",
 		`ssh web1 "/usr/bin/apt-get update"`:                             "/usr/bin/apt-get",

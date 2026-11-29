@@ -70,6 +70,8 @@ A shell command is decided command by command. The line is parsed the way the sh
 {"tool": "Bash", "command": {"binary": "make", "args": ["test"]}, "effect": "allow", "source": "operator"}
 ```
 
+"Always" is never offered for a line that runs a file named by its path, a script (`bash m.sh`, `. ./env.sh`) or a program (`./build`, `/tmp/tool`): what the path names can change between one run and the next. The operator is asked each time, and "always" allows it once.
+
 A line whose parsed form does not say what runs is never allowed by a rule: a variable or substitution, an unquoted glob, a loop or a function, an interpreter reading its code from stdin (`curl … | bash`), or a wrapper pao does not follow (`xargs`, `find -exec`). The operator is asked, with the reason, and "always" allows it once; with no answer it is refused, and the agent is told why.
 
 ## Telling the owner
