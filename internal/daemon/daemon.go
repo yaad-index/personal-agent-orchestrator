@@ -451,7 +451,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return err
 	}
 	standingOps := &standingAPI{auth: auth, reg: reg, set: standing}
-	lifeOps := &lifecycleAPI{auth: auth, life: life}
+	socket := cfg.Orchestrator.TmuxSocket
+	if socket == "" {
+		socket = config.DefaultTmuxSocket
+	}
+	lifeOps := &lifecycleAPI{auth: auth, life: life, socket: socket}
 	ops := &mcpOps{reg: reg, thresholds: mgr.Thresholds, recipes: mgr.Recipes, mgr: mgr, store: harvests, layer: layer, auth: auth, resolve: router.Resolve, propose: cfg.Orchestrator.Governor.Propose}
 	resolver := mcpsrv.Chain{
 		mcpsrv.NewOperatorResolver(token),

@@ -30,6 +30,7 @@ type CLI struct {
 	Stream   StreamCmd   `cmd:"" help:"Bind an agent's output to a channel, or clear the binding."`
 	Bindings StandingCmd `cmd:"" help:"Standing bindings: which destinations follow an agent's output or stderr."`
 	Watch    WatchCmd    `cmd:"" help:"Follow an agent's output on demand, here or on another node."`
+	Attach   AttachCmd   `cmd:"" help:"Attach to an agent's terminal on this node; detach to leave it running."`
 	View     ViewCmd     `cmd:"" help:"Pause, resume or backtrack the view of an agent's output."`
 	Log      LogCmd      `cmd:"" help:"Pause or resume an agent's log channel."`
 	Agent    AgentCmd    `cmd:"" help:"Start, stop or restart a configured agent."`
