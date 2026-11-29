@@ -10,9 +10,9 @@ The governor answers where it was asked: privately, or in the group the request 
 
 ## Setting one up
 
-### 1. A profile
+### 1. An agent
 
-The governor is an ordinary configured agent with its own profile and working directory. Give it an inexpensive model: its job is parse, match, confirm, emit.
+The governor is an ordinary configured agent, a file in `agents_dir` on a template of its own, with its own working directory. Give it an inexpensive model: its job is parse, match, confirm, emit.
 
 The start command must begin a **new session** each time, never resume an earlier one. pao starts the governor afresh whenever a request comes from a different operator than the last. A fresh context is what keeps one operator's request out of another's.
 
@@ -32,7 +32,7 @@ They list only the commands the governor may propose on this node, under the nod
 
 ```yaml
 governor:
-  agent: gov                       # the profile's name
+  agent: gov                       # the agent's name
   propose: [agents, view, spawn]   # optional: a narrower set of commands
   prefix: /gpao                    # optional: the default
 ```

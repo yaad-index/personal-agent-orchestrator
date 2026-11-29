@@ -16,18 +16,23 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
+// profileText is an agent's file, on the template cc.
 func profileText(name, extra string) string {
-	return "# hand-written, kept as it is\nname: " + name + "\ntags: [home]\nbackend: claude-code\n" +
-		"inherit: [instructions, mcp, skills, settings, memory]\n" +
-		"startup:\n  command: run\n  ready_pattern: READY\n  ready_timeout: 5s\n" +
-		"transcript:\n  format: claude-code\n  path: /tmp/t\n" + extra
+	return "# hand-written, kept as it is\nname: " + name + "\nprofile: cc\ntags: [home]\n" +
+		"transcript:\n  path: /tmp/t\n" + extra
 }
+
+const ccTemplate = "backend: claude-code\ninherit: [instructions, mcp, skills, settings, memory]\n" +
+	"startup:\n  command: run\n  ready_pattern: READY\n  ready_timeout: 5s\n" +
+	"transcript:\n  format: claude-code\n"
 
 func profileSetup(t *testing.T) (*profileFiles, *registry.Registry, string) {
 	t.Helper()
 	dir := t.TempDir()
+	templates := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(templates, "cc.yaml"), []byte(ccTemplate), 0o600))
 	reg := registry.New()
-	return newProfileFiles(dir, config.Orchestrator{}, reg, checkProfile), reg, dir
+	return newProfileFiles(dir, templates, config.Orchestrator{}, reg, checkProfile), reg, dir
 }
 
 func TestANewProfileIsWrittenAsGivenAndBecomesAnAgentAtOnce(t *testing.T) {
@@ -35,7 +40,7 @@ func TestANewProfileIsWrittenAsGivenAndBecomesAnAgentAtOnce(t *testing.T) {
 	text := profileText("notes", "")
 	got, err := f.Create(text)
 	require.NoError(t, err)
-	assert.Equal(t, local.ProfileJSON{File: "notes.yaml", Name: "notes", Backend: "claude-code", Tags: []string{"home"}, Status: local.ProfileLoaded}, got)
+	assert.Equal(t, local.ProfileJSON{File: "notes.yaml", Name: "notes", Template: "cc", Backend: "claude-code", Tags: []string{"home"}, Status: local.ProfileLoaded}, got)
 
 	b, err := os.ReadFile(filepath.Join(dir, "notes.yaml"))
 	require.NoError(t, err)
@@ -154,8 +159,11 @@ func TestTheListSaysWhatTheNodeRunsOfEachFile(t *testing.T) {
 
 func TestAProfileTheNodeCannotRunIsRefused(t *testing.T) {
 	f, _, _ := profileSetup(t)
-	_, err := f.Create(strings.Replace(profileText("x", ""), "format: claude-code", "format: nope", 1))
+	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "nope.yaml"), []byte(strings.Replace(ccTemplate, "format: claude-code", "format: nope", 1)), 0o600))
+	_, err := f.Create(strings.Replace(profileText("x", ""), "profile: cc", "profile: nope", 1))
 	assert.ErrorIs(t, err, local.ErrInvalid, "a transcript format the node cannot read")
+	_, err = f.Create(strings.Replace(profileText("y", ""), "profile: cc", "profile: absent", 1))
+	assert.ErrorIs(t, err, local.ErrInvalid, "a template the node does not have")
 }
 
 func TestATemporaryAgentsNameIsTaken(t *testing.T) {
@@ -166,15 +174,19 @@ func TestATemporaryAgentsNameIsTaken(t *testing.T) {
 }
 
 func TestAProfileCreatedOnTheNodeRunsAndAnEditAppliesAtItsRestart(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+	var templates string
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		cfg.Orchestrator.ProfilesDir = filepath.Join(dir, "profiles")
+		cfg.Orchestrator.AgentsDir = filepath.Join(dir, "agents")
+		templates = cfg.Orchestrator.ProfilesDir
 		require.NoError(t, os.MkdirAll(cfg.Orchestrator.ProfilesDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(templates, "echo.yaml"), []byte("backend: claude-code\n"+
+			"startup:\n  command: \"env TRANSCRIPT="+filepath.Join(dir, "transcripts", "b.jsonl")+" sh "+script+"\"\n"+
+			"  ready_pattern: READY>\n  ready_timeout: 700ms\ntranscript:\n  format: claude-code\n"), 0o600))
 	})
 	ctx := context.Background()
-	text := "name: b\ntags: [team]\nbackend: claude-code\nworkdir: " + n.dir + "\n" +
-		"startup:\n  command: \"env TRANSCRIPT=" + filepath.Join(n.dir, "transcripts", "b.jsonl") + " sh " + n.scriptPath + "\"\n" +
-		"  ready_pattern: READY>\n  ready_timeout: 700ms\n" +
-		"transcript:\n  format: claude-code\n  path: " + filepath.Join(n.dir, "transcripts", "b.jsonl") + "\n"
+	text := "name: b\nprofile: echo\ntags: [team]\nworkdir: " + n.dir + "\n" +
+		"transcript:\n  path: " + filepath.Join(n.dir, "transcripts", "b.jsonl") + "\n"
 	created, err := n.client.CreateProfile(ctx, text)
 	require.NoError(t, err)
 	assert.Equal(t, local.ProfileLoaded, created.Status)
@@ -199,17 +211,19 @@ func TestAProfileCreatedOnTheNodeRunsAndAnEditAppliesAtItsRestart(t *testing.T) 
 
 func TestADraftIsAProfileTheNodeWouldLoadAndNothingIsWritten(t *testing.T) {
 	f, reg, dir := profileSetup(t)
-	text, err := f.Draft(local.ProfileDraftJSON{Name: "notes", Workdir: "/srv/agents/notes", Model: "sonnet", Tags: []string{"home", "writing"}})
+	text, err := f.Draft(local.ProfileDraftJSON{Name: "notes", Workdir: "/srv/agents/notes", Tags: []string{"home", "writing"}})
 	require.NoError(t, err)
-	p, err := config.ParseProfile([]byte(text), config.Orchestrator{})
+	templates, err := config.LoadTemplates(f.templates)
+	require.NoError(t, err)
+	p, err := config.ParseAgent([]byte(text), templates, config.Orchestrator{})
 	require.NoError(t, err, text)
 	assert.Equal(t, "notes", p.Name)
 	assert.Equal(t, []string{"home", "writing"}, p.Tags)
 	assert.Equal(t, "/srv/agents/notes", p.Workdir)
-	assert.Equal(t, "claude --model sonnet", p.Startup.Command)
+	assert.Equal(t, "run", p.Startup.Command, "the template's, the node's only Claude Code one")
 	home, _ := os.UserHomeDir()
 	assert.Equal(t, filepath.Join(home, ".claude", "projects", "-srv-agents-notes"), p.Transcript.Path, "where Claude Code keeps that directory's transcripts")
-	assert.Contains(t, text, "# notes: an agent run with Claude Code.")
+	assert.Contains(t, text, "# notes: an agent run on template cc.")
 	entries, _ := os.ReadDir(dir)
 	assert.Empty(t, entries)
 	assert.Empty(t, reg.All())
@@ -218,7 +232,8 @@ func TestADraftIsAProfileTheNodeWouldLoadAndNothingIsWritten(t *testing.T) {
 		"bad name":     {Name: "Notes", Workdir: "/srv/x"},
 		"relative dir": {Name: "n", Workdir: "srv/x"},
 		"unclean dir":  {Name: "n", Workdir: "/srv/../x"},
-		"bad model":    {Name: "n", Workdir: "/srv/x", Model: "sonnet; rm -rf"},
+		"a model":      {Name: "n", Workdir: "/srv/x", Model: "sonnet"},
+		"no template":  {Name: "n", Workdir: "/srv/x", Profile: "absent"},
 		"bad tag":      {Name: "n", Workdir: "/srv/x", Tags: []string{"Has Space"}},
 	} {
 		_, err := f.Draft(d)
@@ -246,4 +261,26 @@ func TestAConfiguredAgentIsOneOfTheProfilesNeverATemporaryOne(t *testing.T) {
 	assert.True(t, configured("notes"), "a profile added after start")
 	assert.False(t, configured("tmp-a"))
 	assert.False(t, configured("nobody"))
+}
+
+func TestADraftNamesItsTemplateWhereTheNodeHasSeveral(t *testing.T) {
+	f, _, _ := profileSetup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "cc-opus.yaml"), []byte(strings.Replace(ccTemplate, "command: run", "command: run-opus", 1)), 0o600))
+	_, err := f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x"})
+	assert.ErrorIs(t, err, local.ErrInvalid, "several Claude Code templates: which one is not guessed")
+	text, err := f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x", Profile: "cc-opus"})
+	require.NoError(t, err)
+	assert.Contains(t, text, "profile: cc-opus")
+}
+
+func TestADraftIsRefusedWithoutAClaudeCodeTemplateToRunOn(t *testing.T) {
+	f, _, _ := profileSetup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "other.yaml"), []byte(strings.Replace(ccTemplate, "backend: claude-code", "backend: codex", 1)), 0o600))
+	_, err := f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x", Profile: "other"})
+	assert.ErrorIs(t, err, local.ErrInvalid)
+	assert.ErrorContains(t, err, "not Claude Code", "a draft is a Claude Code agent")
+
+	require.NoError(t, os.Remove(filepath.Join(f.templates, "cc.yaml")))
+	_, err = f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x"})
+	assert.ErrorContains(t, err, "no Claude Code template", "the other backend's template is not picked instead")
 }

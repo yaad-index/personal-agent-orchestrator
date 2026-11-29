@@ -27,16 +27,39 @@ func TestBuildVersionNotEmpty(t *testing.T) {
 	assert.NotEmpty(t, buildVersion())
 }
 
+const oldProfile = "name: a\ntags: [team]\nbackend: claude-code\nworkdir: /srv/a\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n  path: /tmp/t\n"
+
 func TestConfigCheckRunsAgainstALoadableConfig(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pao.yaml"), []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "a.yaml"), []byte("name: a\nbackend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n  path: /tmp/t\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\ntranscript:\n  path: /tmp/t\n"), 0o600))
 
 	assert.NoError(t, ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}.Run())
 
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "b.yaml"), []byte("name: a\nbackend: x\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n  path: /tmp/t\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "b.yaml"), []byte("name: a\nprofile: cc\ntranscript:\n  path: /tmp/t\n"), 0o600))
 	assert.Error(t, ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}.Run(), "a duplicate agent name fails the check")
+}
+
+func TestAnOldProfileFailsTheCheckAndMigrateConvertsItOnce(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "a.yaml"), []byte(oldProfile), 0o600))
+
+	err := ConfigCheckCmd{Path: path}.Run()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "pao config migrate")
+
+	require.NoError(t, ConfigMigrateCmd{Path: path}.Run())
+	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "loads once converted")
+	kept, err := os.ReadFile(filepath.Join(dir, "profiles", "a.yaml.pre-0065"))
+	require.NoError(t, err)
+	assert.Equal(t, oldProfile, string(kept), "the original is kept as it was")
+	require.NoError(t, ConfigMigrateCmd{Path: path}.Run(), "a second run finds nothing to do")
 }
 
 func TestConfigCheckValidatesEachProvidersAdapterOptions(t *testing.T) {

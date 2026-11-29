@@ -12,6 +12,8 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 )
 
 type listed struct {
@@ -102,4 +104,23 @@ func TestABadGrantsFileStopsTheNode(t *testing.T) {
 	err := Run(ctx, cfg, token, Options{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), grantsFile)
+}
+
+func TestAnAgentCarryingAnotherPersonsNameStopsTheNode(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	require.NoError(t, os.MkdirAll(state, 0o700))
+	ids, err := identity.Open(filepath.Join(state, "identity.db"))
+	require.NoError(t, err)
+	require.NoError(t, ids.AddSubject("bob"))
+	require.NoError(t, ids.Close())
+	cfg := &config.Config{
+		Orchestrator: config.Orchestrator{Node: "n1", StateDir: state, TmuxSocket: "pao-unused", MessageWindow: 10, Level: 1},
+		Profiles:     []core.Profile{{Name: "a", User: "alice", Tags: []string{"alice", "bob"}, Transcript: core.Transcript{Format: "claude-code"}}},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err = Run(ctx, cfg, token, Options{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `agent "a" carries 2 owner tags (alice, bob)`, "bob is a person here, so his name on alice's agent is an owner tag")
 }

@@ -102,9 +102,12 @@ func logChannelsOf(reg *registry.Registry, chs []config.Channel) func() map[stri
 // savedProfileCheck is what a profile saved while the node runs must pass, as
 // one loaded at start does: a transcript format it can read, and a log channel,
 // if it names one, among the node's channels and no other agent's.
-func savedProfileCheck(reg *registry.Registry, chs []config.Channel) func(core.Profile) error {
+func savedProfileCheck(reg *registry.Registry, chs []config.Channel, ids subjectLister) func(core.Profile) error {
 	return func(p core.Profile) error {
 		if err := checkProfile(p); err != nil {
+			return err
+		}
+		if err := checkOwnerTags(ids, []core.Profile{p}); err != nil {
 			return err
 		}
 		var others []core.Profile
@@ -157,9 +160,31 @@ func rekeyIdentity(ids interface {
 // warnUnknownOwners logs each channel whose owner is no subject the node knows.
 // Such a channel acts on nothing until the subject is added, which fails safe
 // but is easy to miss, as a misspelt owner would be.
-func warnUnknownOwners(ids interface {
+// subjectLister lists the node's human subjects.
+type subjectLister interface {
 	Subjects() ([]identity.Subject, error)
-}, chs []config.Channel) {
+}
+
+// checkOwnerTags checks each agent's owner tag against its user: by the
+// subjects as they are now (ADR-0065 point 6).
+func checkOwnerTags(ids subjectLister, ps []core.Profile) error {
+	subs, err := ids.Subjects()
+	if err != nil {
+		return fmt.Errorf("listing the subjects to check owner tags: %w", err)
+	}
+	human := make(map[string]bool, len(subs))
+	for _, s := range subs {
+		human[s.Name] = true
+	}
+	for _, p := range ps {
+		if err := config.CheckOwnerTag(p, func(t string) bool { return human[t] }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func warnUnknownOwners(ids subjectLister, chs []config.Channel) {
 	subs, err := ids.Subjects()
 	if err != nil {
 		slog.Warn("could not list the subjects to check the channels' owners", "error", err)

@@ -17,7 +17,7 @@ import (
 )
 
 func logProfile(name, log string) core.Profile {
-	return core.Profile{Name: name, User: "alice", LogChannel: log, Transcript: core.Transcript{Format: "claude-code"}}
+	return core.Profile{Name: name, User: "alice", Tags: []string{"alice"}, LogChannel: log, Transcript: core.Transcript{Format: "claude-code"}}
 }
 
 var logChs = []config.Channel{
@@ -40,7 +40,7 @@ func TestTheLogChannelsAreTheProfilesAsTheyAreNow(t *testing.T) {
 func TestAProfileSavedWhileTheNodeRunsHasItsLogChannelChecked(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(logProfile("a", "logs")))
-	check := savedProfileCheck(reg, logChs)
+	check := savedProfileCheck(reg, logChs, subjects{"alice", "bob"})
 	require.NoError(t, check(logProfile("a", "logs")), "its own, saved again")
 	require.NoError(t, check(logProfile("b", "more")))
 	assert.ErrorContains(t, check(logProfile("b", "logs")), `already agent "a"'s`)
@@ -48,6 +48,9 @@ func TestAProfileSavedWhileTheNodeRunsHasItsLogChannelChecked(t *testing.T) {
 	p := logProfile("b", "")
 	p.Transcript.Format = "nope"
 	assert.ErrorContains(t, check(p), "unknown transcript format", "and what it checked before")
+	p = logProfile("b", "")
+	p.Tags = append(p.Tags, "bob")
+	assert.ErrorContains(t, check(p), "2 owner tags", "and its owner tag, by the subjects there are")
 }
 
 func TestALogChannelIsNoAgentsDefaultAndNoOnesPermissionChannel(t *testing.T) {
@@ -76,4 +79,15 @@ func TestALogChannelIsNoAgentsDefaultAndNoOnesPermissionChannel(t *testing.T) {
 	require.ErrorIs(t, err, local.ErrBadRequest)
 	assert.Contains(t, err.Error(), "no question there could be answered")
 	require.NoError(t, a.SetPermission(ctx, "alice", "more"))
+}
+
+// subjects is a fixed set of human subjects.
+type subjects []string
+
+func (s subjects) Subjects() ([]identity.Subject, error) {
+	out := make([]identity.Subject, 0, len(s))
+	for _, n := range s {
+		out = append(out, identity.Subject{Name: n})
+	}
+	return out, nil
 }

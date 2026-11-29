@@ -1,0 +1,187 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+// A profile is a template and an agent is an instance of one, never the same
+// record (ADR-0065 point 5). A template, a file in the profiles directory named
+// by its file, holds how to run a backend; an instance, a file in the agents
+// directory, names one template and carries what is the agent's own. Loading
+// resolves each instance over its template into the core.Profile the rest of
+// pao runs.
+
+// Instance is an agent: an instance of one template, with what is its own.
+type Instance struct {
+	// Name addresses exactly one agent.
+	Name string `yaml:"name"`
+	// Profile names the template the agent runs on: a file in the profiles
+	// directory, without .yaml.
+	Profile string `yaml:"profile"`
+	Workdir string `yaml:"workdir"`
+	// Tags are the agent's tags, capability and identity alike.
+	Tags []string `yaml:"tags"`
+	// User is the human subject the agent belongs to (ADR-0058 point 6).
+	User string `yaml:"user"`
+	// Account overrides the template's account, when set.
+	Account string `yaml:"account"`
+	// Transcript is where the agent's transcript is: its path depends on the
+	// agent's working directory, so it is the agent's own.
+	Transcript struct {
+		Path string `yaml:"path"`
+	} `yaml:"transcript"`
+	LogChannel    string          `yaml:"log_channel"`
+	MessagePrefix string          `yaml:"message_prefix"`
+	Levels        core.Levels     `yaml:"levels"`
+	Budget        core.BudgetRule `yaml:"budget"`
+}
+
+// ErrLegacyProfile is a profile that still holds an agent's identity, from
+// before profiles and agents were separate: it is converted once by `pao config
+// migrate`, never read both ways (ADR-0065 point 5).
+var ErrLegacyProfile = errors.New("holds an agent (a name, tags, a workdir, a user or another agent's own setting), not a template: profiles and agents are now separate files (ADR-0065); run `pao config migrate <config>` to convert it")
+
+// instanceFields reports which of an agent's own settings p carries, by their
+// names in a file.
+func instanceFields(p core.Profile) []string {
+	var out []string
+	add := func(set bool, name string) {
+		if set {
+			out = append(out, name)
+		}
+	}
+	add(p.Name != "", "name")
+	add(len(p.Tags) > 0, "tags")
+	add(p.Workdir != "", "workdir")
+	add(p.User != "", "user")
+	add(p.Transcript.Path != "", "transcript.path")
+	add(p.LogChannel != "", "log_channel")
+	add(p.MessagePrefix != "", "message_prefix")
+	add(len(p.Levels) > 0, "levels")
+	add(!reflect.DeepEqual(p.Budget, core.BudgetRule{}), "budget")
+	return out
+}
+
+// ParseTemplate reads a template: a profile with nothing of any one agent's in
+// it. One that still holds an agent is ErrLegacyProfile.
+func ParseTemplate(b []byte) (core.Profile, error) {
+	var p core.Profile
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&p); err != nil {
+		return core.Profile{}, errors.New(strings.TrimSpace(err.Error()))
+	}
+	if own := instanceFields(p); len(own) > 0 {
+		return core.Profile{}, fmt.Errorf("%w (it sets %s)", ErrLegacyProfile, strings.Join(own, ", "))
+	}
+	return p, nil
+}
+
+// ParseInstance reads an agent's file.
+func ParseInstance(b []byte) (Instance, error) {
+	var in Instance
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&in); err != nil {
+		return Instance{}, errors.New(strings.TrimSpace(err.Error()))
+	}
+	if in.Profile == "" {
+		return Instance{}, errors.New("profile is required: the template the agent runs on")
+	}
+	return in, nil
+}
+
+// Resolve is the agent as it runs: its template, with the agent's own settings
+// over it.
+func (in Instance) Resolve(t core.Profile) core.Profile {
+	p := t
+	p.Name, p.Tags, p.Workdir, p.User = in.Name, in.Tags, in.Workdir, in.User
+	p.Transcript.Path = in.Transcript.Path
+	p.LogChannel, p.MessagePrefix, p.Levels, p.Budget = in.LogChannel, in.MessagePrefix, in.Levels, in.Budget
+	if in.Account != "" {
+		p.Account = in.Account
+	}
+	return p
+}
+
+// Templates are the node's templates by name.
+type Templates map[string]core.Profile
+
+// LoadTemplates reads every template in dir, each named by its file.
+func LoadTemplates(dir string) (Templates, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	out := Templates{}
+	for _, f := range files {
+		name := strings.TrimSuffix(filepath.Base(f), ".yaml")
+		if !namePattern.MatchString(name) {
+			return nil, fmt.Errorf("%s: a template is named by its file: lowercase letters, digits, '-' or '_'", f)
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		t, err := ParseTemplate(b)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		out[name] = t
+	}
+	return out, nil
+}
+
+// ParseAgent reads an agent's file and resolves it over its template, checked
+// as the node checks an agent it is about to run.
+func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, error) {
+	in, err := ParseInstance(b)
+	if err != nil {
+		return core.Profile{}, err
+	}
+	t, ok := templates[in.Profile]
+	if !ok {
+		return core.Profile{}, fmt.Errorf("profile %q is no template in the profiles directory", in.Profile)
+	}
+	p := in.Resolve(t)
+	if err := checkProfile(p, o); err != nil {
+		return core.Profile{}, err
+	}
+	return p, nil
+}
+
+// CheckOwnerTag checks an agent's owner tag against its user: (ADR-0065 point
+// 6). A tag equal to its user: or to any human subject's name is an owner tag;
+// an agent carries at most one, exactly one when it has a user:, that one equal
+// to its user:, and none when it has no user:.
+func CheckOwnerTag(p core.Profile, human func(string) bool) error {
+	var owners []string
+	for _, t := range p.Tags {
+		if t == p.User || human(t) {
+			owners = append(owners, t)
+		}
+	}
+	switch {
+	case len(owners) > 1:
+		return fmt.Errorf("agent %q carries %d owner tags (%s): an agent belongs to at most one person", p.Name, len(owners), strings.Join(owners, ", "))
+	case p.User == "" && len(owners) == 1:
+		return fmt.Errorf("agent %q carries the owner tag %q but has no user:; set user: %s, or drop the tag", p.Name, owners[0], owners[0])
+	case p.User != "" && len(owners) == 0:
+		return fmt.Errorf("agent %q has user: %s but no owner tag; add the tag %q", p.Name, p.User, p.User)
+	case p.User != "" && owners[0] != p.User:
+		return fmt.Errorf("agent %q carries the owner tag %q but has user: %s; the two must name the same person", p.Name, owners[0], p.User)
+	}
+	return nil
+}

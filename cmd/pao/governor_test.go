@@ -18,7 +18,9 @@ func governorConfig(t *testing.T, extra string) string {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	path := filepath.Join(dir, "pao.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+extra), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "gov.yaml"), []byte("name: gov\nbackend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n  path: /tmp/t\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "gov.yaml"), []byte("name: gov\nprofile: cc\ntranscript:\n  path: /tmp/t\n"), 0o600))
 	return path
 }
 

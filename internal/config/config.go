@@ -42,7 +42,11 @@ type Orchestrator struct {
 	Managed string `yaml:"managed"`
 	// managedChannels are the names of the channels the managed file defines.
 	managedChannels map[string]bool
-	// ProfilesDir holds one YAML profile per agent. A relative path is
+	// AgentsDir holds one YAML file per agent, each an instance of a template
+	// in ProfilesDir (ADR-0065 point 5). A relative path is resolved against the
+	// directory of the orchestrator config. Default "agents".
+	AgentsDir string `yaml:"agents_dir"`
+	// ProfilesDir holds the templates, one YAML file each, named by the file. A relative path is
 	// resolved against the directory of the orchestrator config.
 	ProfilesDir string `yaml:"profiles_dir"`
 	// RecipesDir holds recipes for temporary agents (ADR-0006 point 5): *.yaml
@@ -1071,16 +1075,27 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(filepath.Dir(path), dir)
 	}
+	if o.AgentsDir == "" {
+		o.AgentsDir = "agents"
+	}
+	agentsDir := o.AgentsDir
+	if !filepath.IsAbs(agentsDir) {
+		agentsDir = filepath.Join(filepath.Dir(path), agentsDir)
+	}
+	templates, err := LoadTemplates(dir)
+	if err != nil {
+		return nil, err
+	}
 
-	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	files, err := filepath.Glob(filepath.Join(agentsDir, "*.yaml"))
 	if err != nil {
 		return nil, err
 	}
 	sort.Strings(files)
 
-	// The profiles directory as a path the node can use after start, when the
-	// management UI reads and writes profiles there.
-	o.ProfilesDir = dir
+	// The directories as paths the node can use after start, when the
+	// management UI reads and writes agents and templates there.
+	o.ProfilesDir, o.AgentsDir = dir, agentsDir
 	cfg := &Config{Orchestrator: o, Mesh: meshDoc}
 	seen := make(map[string]string)
 	for _, f := range files {
@@ -1088,7 +1103,7 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		p, err := ParseProfile(b, o)
+		p, err := ParseAgent(b, templates, o)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
@@ -1475,16 +1490,23 @@ func ParseProfile(b []byte, o Orchestrator) (core.Profile, error) {
 	if err := dec.Decode(&p); err != nil {
 		return core.Profile{}, errors.New(strings.TrimSpace(err.Error()))
 	}
-	if err := validate(p); err != nil {
+	if err := checkProfile(p, o); err != nil {
 		return core.Profile{}, err
+	}
+	return p, nil
+}
+
+// checkProfile checks an agent's resolved profile as loading the configuration
+// does: the profile itself, its backend with the node's default tools applied,
+// and its account.
+func checkProfile(p core.Profile, o Orchestrator) error {
+	if err := validate(p); err != nil {
+		return err
 	}
 	// The node's default tools apply at launch: a backend that cannot turn them
 	// off is refused here, not when the agent first starts.
 	if err := builtin.Table().Check(p.WithToolDefaults(o.ProfileDefaults.Tools)); err != nil {
-		return core.Profile{}, fmt.Errorf("with profile_defaults: %w", err)
+		return fmt.Errorf("with profile_defaults: %w", err)
 	}
-	if err := o.CheckAccount(p.Account); err != nil {
-		return core.Profile{}, err
-	}
-	return p, nil
+	return o.CheckAccount(p.Account)
 }

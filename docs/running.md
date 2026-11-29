@@ -41,7 +41,7 @@ profile_defaults:
 
 This is the recommended default for any node whose agents are reached through a chat. pao turns nothing off on its own: without this block every agent has all its backend's tools.
 
-A profile, or a recipe's profile, can give its own list. That list replaces the default; it isn't added to it:
+A template, or a recipe's profile, can give its own list. That list replaces the default; it isn't added to it:
 
 ```yaml
 # profiles/notes.yaml
@@ -91,10 +91,14 @@ A person is bound on a provider, not on a channel: the sender id the platform gi
 A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none. An agent belongs to a user, named in its profile:
 
 ```yaml
-# profiles/notes.yaml
+# agents/notes.yaml
 name: notes
+profile: claude-code-sonnet
+tags: [alice]    # its owner tag, the same person as user:
 user: alice      # only a channel alice owns may be this agent's
 ```
+
+An agent with a `user` carries exactly one owner tag, the tag of that user's name, and an agent without one carries none (ADR-0065). Any tag equal to a person's name is taken as an owner tag, so an agent carrying another person's name, two people's names, or a person's name with no `user` stops the node at start, naming the agent; a save from the UI is refused the same way.
 
 Setting a channel's default agent is refused unless the agent's `user` is the channel's `owner`. An agent with no `user` is no channel's. An agent is the default of one channel at a time: making it another's moves it there. pao warns at start about a channel whose owner is no subject it knows, since that channel acts on nothing until the subject is added.
 
@@ -136,14 +140,44 @@ The **Harvests** page lists what killed temporary agents left behind, shows a ha
 
 The UI acts as the operator, so keep it on localhost. To reach it from another machine, forward the port over SSH (`ssh -L 7744:127.0.0.1:7744 <host>`) rather than binding `listen` to a public address.
 
-### Profiles
+### Templates and agents
 
-The UI's Profiles page lists every file in `profiles_dir` and what the node does with it:
+A profile is a template, never an agent (ADR-0065). A template, a file in `profiles_dir` named by its file, holds how to run a backend: the backend, its start-up command and model, the ready pattern, the transcript format, the tools turned off, the inherited environment, egress and a default account. An agent is a file in `agents_dir` (default `agents`, beside the config) that names one template and holds what is its own: its name, its tags, its working directory and transcript path, its `user`, its log channel, message prefix, budget and levels, and an account if it differs from the template's.
+
+```yaml
+# profiles/claude-code-sonnet.yaml: a template
+backend: claude-code
+inherit: []
+startup:
+  command: claude --model sonnet
+  ready_pattern: 'for shortcuts|bypass permissions|Try "'
+  ready_timeout: 60s
+transcript:
+  format: claude-code
+```
+
+```yaml
+# agents/notes.yaml: an agent
+name: notes
+profile: claude-code-sonnet
+tags: [home]
+workdir: /srv/agents/notes
+transcript:
+  path: /home/pao/.claude/projects/-srv-agents-notes
+```
+
+Several agents can run on one template. To vary a template, copy it under a new name.
+
+A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Convert such files once with `pao config migrate /path/to/pao.yaml`. It splits each one into a template, named after the agent, and an agent file, keeping every setting and its comments, and leaves the original beside it as `<file>.pre-0065`. Templates that came out alike can be merged by hand afterwards.
+
+### Agents in the UI
+
+The UI's Profiles page lists every agent file in `agents_dir`, with the template it runs on, and what the node does with it:
 - **Loaded:** the node runs the profile as written.
 - **Restart to apply:** it was saved while its agent ran. The agent keeps the profile it started with until it's restarted, which the page offers.
 - **Not applied:** the file was changed outside pao since the node started. Saving it from the UI applies it.
 - **Invalid:** the node wouldn't load it. The page shows why.
 
-A profile is edited as the text of its file, so comments and layout stay as you wrote them. A save is checked exactly as loading the configuration checks it, and refused if it wouldn't load. A saved profile applies without restarting pao: a new profile becomes an agent at once, a stopped agent takes its new profile at once, and a running agent takes it when it's restarted. A profile keeps its agent's name; a new name is a new profile.
+An agent is edited as the text of its file, so comments and layout stay as you wrote them. A save is checked exactly as loading the configuration checks it, resolved over its template, and refused if it wouldn't load. A saved agent applies without restarting pao: a new one is added at once, a stopped agent takes its new file at once, and a running agent takes it when it's restarted. An agent keeps its name; a new name is a new agent. Templates are edited as files for now.
 
-"New profile" asks for a name, a working directory, a model and tags, and fills in a starting Claude Code profile for you to read and change before it's created.
+"New profile" asks for a name, a working directory and tags, and fills in a starting agent file on the node's Claude Code template, for you to read and change before it's created. Where the node has several Claude Code templates, the draft names the one to use; a model is a template's, so it is not asked for.

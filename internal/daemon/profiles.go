@@ -29,9 +29,11 @@ import (
 // the node loads them at start; a file is written whole, so its own comments
 // and layout are kept exactly as the operator wrote them.
 type profileFiles struct {
-	dir  string
-	orch config.Orchestrator
-	reg  *registry.Registry
+	// dir holds the agents, and templates the templates they run on (ADR-0065).
+	dir       string
+	templates string
+	orch      config.Orchestrator
+	reg       *registry.Registry
 	// check is what else a profile must pass before the node runs it, such as
 	// a transcript format it can read.
 	check func(core.Profile) error
@@ -45,8 +47,8 @@ type profileFiles struct {
 
 var _ local.ProfilesAPI = (*profileFiles)(nil)
 
-func newProfileFiles(dir string, orch config.Orchestrator, reg *registry.Registry, check func(core.Profile) error) *profileFiles {
-	return &profileFiles{dir: dir, orch: orch, reg: reg, check: check, locate: locate, pending: map[string]core.Profile{}}
+func newProfileFiles(agents, templates string, orch config.Orchestrator, reg *registry.Registry, check func(core.Profile) error) *profileFiles {
+	return &profileFiles{dir: agents, templates: templates, orch: orch, reg: reg, check: check, locate: locate, pending: map[string]core.Profile{}}
 }
 
 // fileName is a profile file's name: a plain name ending in .yaml, never a path.
@@ -57,8 +59,14 @@ func fileName(file string) error {
 	return nil
 }
 
+// parse reads an agent's file, resolved over its template as the node loads
+// it; the templates are read afresh, so one added since start counts.
 func (f *profileFiles) parse(b []byte) (core.Profile, error) {
-	p, err := config.ParseProfile(b, f.orch)
+	templates, err := config.LoadTemplates(f.templates)
+	if err != nil {
+		return core.Profile{}, fmt.Errorf("%w: %v", local.ErrInvalid, err)
+	}
+	p, err := config.ParseAgent(b, templates, f.orch)
 	if err == nil && f.check != nil {
 		err = f.check(p)
 	}
@@ -77,6 +85,9 @@ func (f *profileFiles) view(file string, b []byte) local.ProfileJSON {
 		return v
 	}
 	v.Name, v.Backend = p.Name, p.Backend
+	if in, err := config.ParseInstance(b); err == nil {
+		v.Template = in.Profile
+	}
 	if p.Tags != nil {
 		v.Tags = slices.Clone(p.Tags)
 	}
@@ -140,6 +151,9 @@ func (f *profileFiles) Create(text string) (local.ProfileJSON, error) {
 		return local.ProfileJSON{}, fmt.Errorf("%w: a profile file %s", local.ErrExists, file)
 	}
 	if err := f.nameFree(p.Name, ""); err != nil {
+		return local.ProfileJSON{}, err
+	}
+	if err := os.MkdirAll(f.dir, 0o755); err != nil {
 		return local.ProfileJSON{}, err
 	}
 	if err := writeFile(filepath.Join(f.dir, file), []byte(text), 0o644); err != nil {
@@ -269,8 +283,7 @@ func writeFile(path string, b []byte, mode os.FileMode) error {
 }
 
 var (
-	draftName  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-	draftModel = regexp.MustCompile(`^[a-z0-9][a-z0-9.\-]{0,63}$`)
+	draftName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 )
 
 // Draft is a new Claude Code profile's starting text: commented, with the
@@ -282,8 +295,12 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 		return "", fmt.Errorf("%w: name %q must be lowercase letters, digits, '-' or '_'", local.ErrInvalid, d.Name)
 	case !filepath.IsAbs(d.Workdir) || filepath.Clean(d.Workdir) != d.Workdir:
 		return "", fmt.Errorf("%w: workdir must be an absolute path", local.ErrInvalid)
-	case d.Model != "" && !draftModel.MatchString(d.Model):
-		return "", fmt.Errorf("%w: model %q is not a model name", local.ErrInvalid, d.Model)
+	case d.Model != "":
+		return "", fmt.Errorf("%w: a model belongs to a template, not an agent (ADR-0065): choose the template that runs the model", local.ErrInvalid)
+	}
+	template, err := f.draftTemplate(d.Profile)
+	if err != nil {
+		return "", err
 	}
 	for _, t := range d.Tags {
 		if !draftName.MatchString(t) {
@@ -294,28 +311,16 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%w: the node cannot tell where Claude Code keeps transcripts", local.ErrInvalid)
 	}
-	command := "claude"
-	if d.Model != "" {
-		command += " --model " + d.Model
-	}
 	q := func(s string) string {
 		b, _ := yaml.Marshal(s)
 		return strings.TrimSpace(string(b))
 	}
-	text := "# " + d.Name + ": an agent run with Claude Code.\n" +
+	text := "# " + d.Name + ": an agent run on template " + template + ".\n" +
 		"name: " + d.Name + "\n" +
+		"profile: " + template + "\n" +
 		"tags: [" + strings.Join(d.Tags, ", ") + "]\n" +
-		"backend: claude-code\n" +
 		"workdir: " + q(d.Workdir) + "\n" +
-		"# The agent loads only its working directory, pao's MCP configuration and\n" +
-		"# pao's gate hook: nothing from the node user's own Claude setup (ADR-0025).\n" +
-		"inherit: []\n" +
-		"startup:\n" +
-		"  command: " + q(command) + "\n" +
-		"  ready_pattern: " + q(claudeReadyPattern) + "\n" +
-		"  ready_timeout: 60s\n" +
 		"transcript:\n" +
-		"  format: " + claudecode.Format + "\n" +
 		"  path: " + q(transcript) + "\n"
 	if _, err := f.parse([]byte(text)); err != nil {
 		return "", err
@@ -323,8 +328,38 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	return text, nil
 }
 
-// claudeReadyPattern is what Claude Code's pane shows once it takes input.
-const claudeReadyPattern = `for shortcuts|bypass permissions|Try "`
+// draftTemplate is the template a draft runs on: the one named, which must run
+// Claude Code, or the node's only Claude Code template.
+func (f *profileFiles) draftTemplate(name string) (string, error) {
+	templates, err := config.LoadTemplates(f.templates)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", local.ErrInvalid, err)
+	}
+	if name != "" {
+		t, ok := templates[name]
+		switch {
+		case !ok:
+			return "", fmt.Errorf("%w: profile %q is no template on this node", local.ErrInvalid, name)
+		case t.Backend != claudecode.Name:
+			return "", fmt.Errorf("%w: template %q runs %s, not Claude Code", local.ErrInvalid, name, t.Backend)
+		}
+		return name, nil
+	}
+	var cc []string
+	for n, t := range templates {
+		if t.Backend == claudecode.Name {
+			cc = append(cc, n)
+		}
+	}
+	sort.Strings(cc)
+	switch len(cc) {
+	case 1:
+		return cc[0], nil
+	case 0:
+		return "", fmt.Errorf("%w: the node has no Claude Code template in its profiles directory to make an agent from", local.ErrInvalid)
+	}
+	return "", fmt.Errorf("%w: the node has several Claude Code templates (%s): name the one to use", local.ErrInvalid, strings.Join(cc, ", "))
+}
 
 // configuredIn reports whether an agent is one the operator's profiles define,
 // those added from the management UI after start included, and never a

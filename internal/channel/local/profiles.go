@@ -29,10 +29,12 @@ type ProfileJSON struct {
 	// File is the file's name, which addresses the profile.
 	File string `json:"file"`
 	// Name is the agent the profile defines; empty for an invalid file.
-	Name    string   `json:"name"`
-	Backend string   `json:"backend,omitempty"`
-	Tags    []string `json:"tags"`
-	Status  string   `json:"status"`
+	Name string `json:"name"`
+	// Template is the profile, the template, the agent runs on (ADR-0065).
+	Template string   `json:"template,omitempty"`
+	Backend  string   `json:"backend,omitempty"`
+	Tags     []string `json:"tags"`
+	Status   string   `json:"status"`
 	// Running says the agent is running.
 	Running bool `json:"running"`
 	// Error is why an invalid file would not load.
@@ -47,10 +49,15 @@ type ProfileFileJSON struct {
 
 // ProfileDraftJSON is what a new profile's starting text is made from.
 type ProfileDraftJSON struct {
-	Name    string   `json:"name"`
-	Workdir string   `json:"workdir"`
-	Model   string   `json:"model"`
-	Tags    []string `json:"tags"`
+	Name    string `json:"name"`
+	Workdir string `json:"workdir"`
+	// Profile is the template the new agent runs on; empty picks the node's
+	// one Claude Code template, if it has exactly one.
+	Profile string `json:"profile"`
+	// Model is no longer the agent's to set: a model belongs to a template
+	// (ADR-0065). A draft that names one is refused, with the reason.
+	Model string   `json:"model"`
+	Tags  []string `json:"tags"`
 }
 
 // ProfileTextJSON is the text a profile is saved as.
