@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"slices"
@@ -95,6 +96,31 @@ func recipesOf(m *temp.Manager) func() ([]local.RecipeJSON, error) {
 			out = append(out, local.RecipeJSON{Name: n, Description: r.Description, Tags: tags})
 		}
 		return out, nil
+	}
+}
+
+// taggedBy says what carries name as a tag other than as that person's owner
+// tag: a local agent that does not belong to them, or a recipe, whose agents
+// belong to no one; "" for nothing.
+func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string {
+	return func(name string) string {
+		for _, a := range reg.All() {
+			if a.Profile.Node == "" && a.Profile.User != name && slices.Contains(a.Profile.Tags, name) {
+				return fmt.Sprintf("agent %q", a.Profile.Name)
+			}
+		}
+		// The check cannot pass over a recipe it cannot read: a person is
+		// added once the recipes are fixed.
+		recipes, err := recipesOf(m)()
+		if err != nil {
+			return fmt.Sprintf("perhaps a recipe (the recipes could not be read: %v)", err)
+		}
+		for _, r := range recipes {
+			if slices.Contains(r.Tags, name) {
+				return fmt.Sprintf("recipe %q", r.Name)
+			}
+		}
+		return ""
 	}
 }
 
