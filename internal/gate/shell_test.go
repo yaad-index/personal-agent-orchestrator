@@ -153,7 +153,7 @@ func TestACommandRuleIsValidatedAndMatchesOnlyParsedCommands(t *testing.T) {
 	assert.False(t, ok, "a command rule is no catch-all for the tool's raw input")
 	_, ok = p.Denies("Bash", `{}`)
 	assert.False(t, ok)
-	assert.False(t, p.AdmitsCommands(nil), "nothing is not admitted")
+	assert.False(t, p.AdmitsCommands("Bash", nil), "nothing is not admitted")
 }
 
 func TestTheOperatorReadsPaosNoteBesideTheAction(t *testing.T) {

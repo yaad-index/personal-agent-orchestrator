@@ -354,9 +354,10 @@ func (f taskFleet) Tell(ctx context.Context, agent, text string) error {
 func resolveSecret(o config.Orchestrator, fromEnv map[string]string) func(name string) ([]byte, error) {
 	read := readSecret(o, fromEnv)
 	return func(name string) ([]byte, error) {
-		// A server's or a channel's secret is never resolved into a run
-		// (ADR-0053 point 1, ADR-0057 point 3).
-		if o.BoundToUpstream(name) || o.BoundToProvider(name) {
+		// A server's, a channel's or a command grant's secret is never
+		// resolved into a run (ADR-0053 point 1, ADR-0057 point 3, ADR-0064
+		// point 4).
+		if o.BoundToUpstream(name) || o.BoundToProvider(name) || o.BoundToGrant(name) {
 			return nil, fmt.Errorf("no secret named %q is configured", name)
 		}
 		return read(name)
@@ -428,11 +429,12 @@ func upstreamCredential(u config.MCPUpstream, o config.Orchestrator, fromEnv map
 }
 
 // taskHasSecret says whether a task may name a secret: one that is configured
-// and is not a server's or a provider's credential, which to a task is not
-// configured (ADR-0053 point 1, ADR-0057 point 3).
+// and is not a server's, a provider's or a command grant's credential, which to
+// a task is not configured (ADR-0053 point 1, ADR-0057 point 3, ADR-0064 point
+// 4).
 func taskHasSecret(o config.Orchestrator) func(name string) bool {
 	return func(name string) bool {
 		_, ok := o.Secret(name)
-		return ok && !o.BoundToUpstream(name) && !o.BoundToProvider(name)
+		return ok && !o.BoundToUpstream(name) && !o.BoundToProvider(name) && !o.BoundToGrant(name)
 	}
 }

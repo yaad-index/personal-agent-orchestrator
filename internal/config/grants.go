@@ -58,7 +58,7 @@ func (n node) local(host string) bool {
 // could read the node's secrets and state, which a grant never reaches
 // (ADR-0064 point 1). The names checked are the ones the config writes; the
 // executor checks the host again once its pinned configuration resolves it.
-func validateGrants(grants map[string]action.Grant, self node) error {
+func validateGrants(grants map[string]action.Grant, self node, o Orchestrator) error {
 	var errs []error
 	for _, tag := range slices.Sorted(maps.Keys(grants)) {
 		g := grants[tag]
@@ -69,6 +69,17 @@ func validateGrants(grants map[string]action.Grant, self node) error {
 		if err := g.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tag, err))
 			continue
+		}
+		// The key is the grant's own credential: configured, not injected
+		// into an agent's calls, and no server's or channel's (ADR-0053 point
+		// 1). Tasks may not name it (BoundToGrant).
+		switch sec, ok := o.Secret(g.Key); {
+		case !ok:
+			errs = append(errs, fmt.Errorf("%s: key: no secret named %q is configured", tag, g.Key))
+		case sec.Inject != nil:
+			errs = append(errs, fmt.Errorf("%s: key: secret %q is injected through the egress proxy; a grant's key is its own", tag, g.Key))
+		case o.BoundToUpstream(g.Key) || o.BoundToProvider(g.Key):
+			errs = append(errs, fmt.Errorf("%s: key: secret %q is already another credential", tag, g.Key))
 		}
 		if self.local(g.Host) {
 			switch {
@@ -81,4 +92,10 @@ func validateGrants(grants map[string]action.Grant, self node) error {
 		grants[tag] = g // with its defaults
 	}
 	return errors.Join(errs...)
+}
+
+// BoundToGrant reports whether the secret named name is a command grant's
+// key, which no task may name and no run is given (ADR-0064 point 4).
+func (o Orchestrator) BoundToGrant(name string) bool {
+	return name != "" && slices.ContainsFunc(slices.Collect(maps.Values(o.CommandGrants)), func(g action.Grant) bool { return g.Key == name })
 }

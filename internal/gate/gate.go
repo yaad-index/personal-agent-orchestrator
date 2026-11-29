@@ -102,6 +102,13 @@ type Standing interface {
 	Covers(ctx context.Context, agent, tool string) (Coverage, string)
 }
 
+// Grants checks the commands an exec tool would run against the command grant
+// behind it (ADR-0063): admitted, denied by its not-allowed set, or not
+// admitted, with the reason.
+type Grants interface {
+	Scope(tool string, cmds []action.Command) action.Outcome
+}
+
 // Gate decides actions. Judge may be nil (no judge configured): an uncovered
 // action then goes straight to the operator.
 type Gate struct {
@@ -110,8 +117,11 @@ type Gate struct {
 	// anything else: a covered call runs unasked, a refused one is denied.
 	// Nil leaves every call to the rules, the judge and the operator.
 	Standing Standing
-	Judge    Judge
-	Asker    Asker
+	// Grants, when set, decides an exec tool's commands; nil refuses every
+	// exec call.
+	Grants Grants
+	Judge  Judge
+	Asker  Asker
 	// AutoAllow is the set of risk levels that need no question. Anything
 	// else, including a risk level not listed, is asked.
 	AutoAllow map[Risk]bool
@@ -149,6 +159,11 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	// would let it run unasked, a task's standing authorization included.
 	if _, ask := g.Policy.Asks(req.Tool, canon); ask {
 		return g.ask(ctx, req, canon, nil)
+	}
+	if _, exec := action.ExecTag(req.Tool); exec {
+		// Ahead of standing authorization, which only says the task may use
+		// the tool: what the tool runs is the grant's to admit.
+		return g.exec(ctx, req)
 	}
 	if g.Standing != nil {
 		switch c, why := g.Standing.Covers(ctx, req.Agent, req.Tool); c {
@@ -202,16 +217,63 @@ func (g *Gate) escalate(ctx context.Context, req Request, canon string, remember
 func (g *Gate) shell(ctx context.Context, req Request, act action.Action) Decision {
 	if r := act.Refused; r != nil {
 		req.Note = "pao could not resolve the line, so no rule can allow it: " + r.Error()
-		d := g.ask(ctx, req, act.Input, nil)
-		if !d.Allow && d.Via == "closed" {
-			d.Reason += "; " + req.Note
-		}
-		return d
+		return withNote(g.ask(ctx, req, act.Input, nil), req.Note)
 	}
-	if g.Policy.AdmitsCommands(act.Commands) {
+	if g.Policy.AdmitsCommands(req.Tool, act.Commands) {
 		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
 	}
-	return g.escalate(ctx, req, act.Input, func() error { return g.Policy.RememberCommands(act.Commands) })
+	return g.escalate(ctx, req, act.Input, func() error { return g.Policy.RememberCommands(req.Tool, act.Commands) })
+}
+
+// exec decides an exec tool's call (ADR-0063, ADR-0064). The grant behind the
+// tool is always the admission: a command its not-allowed set refuses is
+// refused outright, and one it does not admit goes to the operator with the
+// reason, never through a task's standing authorization or a judge. Only a
+// command the grant admits, or one an earlier "always" remembered for this
+// tool, may run unasked, and the first only under a task's standing
+// authorization; otherwise the operator is asked, as for any action.
+func (g *Gate) exec(ctx context.Context, req Request) Decision {
+	act, err := action.OfExec(req.Tool, req.Input)
+	if err != nil {
+		return closed("the action's input could not be read: " + err.Error())
+	}
+	if r := act.Refused; r != nil {
+		req.Note = "pao could not resolve the command, so no grant can admit it: " + r.Error()
+		return withNote(g.ask(ctx, req, act.Input, nil), req.Note)
+	}
+	if g.Grants == nil {
+		return closed("no command grants are configured")
+	}
+	o := g.Grants.Scope(req.Tool, act.Commands)
+	if o.Effect == action.Denied {
+		return Decision{Via: "grant", Reason: o.Reason.Error()}
+	}
+	remember := func() error { return g.Policy.RememberCommands(req.Tool, act.Commands) }
+	if g.Policy.AdmitsCommands(req.Tool, act.Commands) {
+		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
+	}
+	if o.Effect != action.Admitted {
+		req.Note = "the grant does not admit it: " + o.Reason.Error()
+		return withNote(g.ask(ctx, req, act.Input, remember), req.Note)
+	}
+	if g.Standing != nil {
+		switch c, why := g.Standing.Covers(ctx, req.Agent, req.Tool); c {
+		case Covered:
+			return Decision{Allow: true, Via: "standing", Reason: orDefault(why, "in the scope of the task it runs")}
+		case Refused:
+			return Decision{Via: "standing", Reason: orDefault(why, "its task's standing authorization no longer holds")}
+		}
+	}
+	return g.escalate(ctx, req, act.Input, remember)
+}
+
+// withNote adds note to a decision the gate closed, so the agent is told why
+// it was not let through unasked.
+func withNote(d Decision, note string) Decision {
+	if !d.Allow && d.Via == "closed" {
+		d.Reason += "; " + note
+	}
+	return d
 }
 
 // judge asks the judge with its own time limit.
@@ -291,6 +353,15 @@ func (g *Gate) Denied(tool string, input json.RawMessage) (string, bool) {
 	}
 	if _, denied := g.Policy.Denies(tool, canon); denied {
 		return "denied by policy", true
+	}
+	// An exec tool's grant refuses what its not-allowed set names, the
+	// operator's own call included (ADR-0063 point 6).
+	if _, exec := action.ExecTag(tool); exec && g.Grants != nil {
+		if act, err := action.OfExec(tool, input); err == nil && act.Refused == nil {
+			if o := g.Grants.Scope(tool, act.Commands); o.Effect == action.Denied {
+				return o.Reason.Error(), true
+			}
+		}
 	}
 	return "", false
 }
