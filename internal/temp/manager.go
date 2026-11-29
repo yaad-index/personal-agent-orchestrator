@@ -141,6 +141,8 @@ type SpawnRequest struct {
 	// it holds.
 	Tags      []string
 	Requester access.Subject
+	// OneOff says the task dispatcher spawns the agent for a task.
+	OneOff bool
 	// Authorized says the request was already authorized by whoever sent it, so it is
 	// not decided again here. The master sets it when it commands a node: the master
 	// has checked the access seam and the gate for the real requester, which it names
@@ -323,7 +325,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 		}
 	}
-	if err := m.Registry.AddTemp(prof, registry.TempInfo{Created: m.now(), Channel: channel, Recipe: rec.Name}); err != nil {
+	if err := m.Registry.AddTemp(prof, registry.TempInfo{Created: m.now(), Channel: channel, Recipe: rec.Name, OneOff: req.OneOff}); err != nil {
 		undo()
 		return core.Profile{}, err
 	}

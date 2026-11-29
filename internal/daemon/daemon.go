@@ -173,6 +173,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if err := os.MkdirAll(cfg.Orchestrator.StateDir, 0o700); err != nil {
 		return err
 	}
+	if err := conferralGate(cfg); err != nil {
+		return err
+	}
 	// A node that kept messages has run before; it is what an upgrade starts from.
 	ranBefore := exists(filepath.Join(cfg.Orchestrator.StateDir, "messages.db"))
 	store, err := msgstore.Open(filepath.Join(cfg.Orchestrator.StateDir, "messages.db"), cfg.Orchestrator.MessageWindow)
@@ -209,9 +212,16 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if err := seedOperator(grantStore, ranBefore, cfg.Profiles, cfg.Orchestrator.RecipesDir); err != nil {
 		return err
 	}
+	// runOf finds the task a one-off works, once the tasks exist.
+	var runOf atomic.Pointer[func(agent string) (task.Task, bool)]
 	auth := opts.Authorizer
 	if auth == nil {
-		auth = access.Matrix{Grants: grantStore}
+		auth = access.Matrix{Grants: grantStore, Granted: func(tool string) bool { return slices.Contains(config.GrantedTools, tool) }, Carries: carriedTags(reg, func(agent string) (task.Task, bool) {
+			if f := runOf.Load(); f != nil {
+				return (*f)(agent)
+			}
+			return task.Task{}, false
+		})}
 	}
 	// governorServes says whether the governor is serving a request, set once
 	// the layer exists.
@@ -538,6 +548,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// A task's standing authorization (ADR-0062), set before any surface
 	// serves, so no call is decided without it.
 	gt.Standing = standingFor(cfg.Orchestrator, tasks, dispatcher.PauseRun)
+	runOfTasks := tasks.RunOf
+	runOf.Store(&runOfTasks)
 	notifyLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
 	warnOperators := func(text string) {
 		if _, err := layer.NotifyOperators(budgetCtx, core.Message{Sender: "pao", Text: text}); err != nil {

@@ -40,6 +40,9 @@ type Fleet interface {
 type Tools interface {
 	Proxied(tool string) bool
 	Reaches(agent, tool string) bool
+	// Carried says whether one of tags carries the tool: what a one-off,
+	// which carries its task's tags, reaches (ADR-0065 point 8).
+	Carried(tags []string, tool string) bool
 }
 
 // Headroom answers whether an agent on account, judged by its rule, may be

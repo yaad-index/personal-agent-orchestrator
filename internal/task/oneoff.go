@@ -55,10 +55,10 @@ const (
 // there is none.
 func (d *Dispatcher) pickRecipe(t Task) (string, string) {
 	for _, tool := range t.Attachments.Tools {
-		if d.Tools != nil && d.Tools.Proxied(tool) {
-			// A new agent holds no grant by name, so no proxied tool is in its
-			// reach: such a task can only go to an agent that already exists.
-			return "", fmt.Sprintf("a new agent could not reach the attached tool %s", tool)
+		if d.Tools != nil && d.Tools.Proxied(tool) && !d.Tools.Carried(t.Tags, tool) {
+			// A one-off carries its task's tags and nothing else, so it reaches
+			// only a tool one of them carries.
+			return "", fmt.Sprintf("a one-off, which carries the task's tags, could not reach the attached tool %s: none of them carries it", tool)
 		}
 	}
 	var carriers []Recipe

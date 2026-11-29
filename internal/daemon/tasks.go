@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -140,7 +141,7 @@ func (o taskOneOffs) Recipes() []task.Recipe {
 }
 
 func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret string) (agent, transcript string, err error) {
-	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: "local"}
+	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: "local", OneOff: true}
 	// The agent's name is chosen first, so its egress and its secret are in
 	// place before it starts: its environment is made once, at launch.
 	name, err := oneOffName(recipe)
@@ -404,6 +405,15 @@ func newTaskTools(auth access.Authorizer, ups []config.MCPUpstream) taskTools {
 }
 
 func (t taskTools) Proxied(tool string) bool { _, ok := t.tools[tool]; return ok }
+
+func (t taskTools) Carried(tags []string, tool string) bool {
+	for _, tag := range tags {
+		if slices.Contains(t.tools[tool], tag) {
+			return true
+		}
+	}
+	return false
+}
 
 func (t taskTools) Reaches(agent, tool string) bool {
 	tags, ok := t.tools[tool]

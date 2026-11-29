@@ -144,12 +144,25 @@ tags:
     tools: [ha__HassTurnOn]
 ```
 
-- **A tool's tags** are the tags whose bundles list it, by its pao-side name `<server>__<tool>`, or `exec__<grant>` for a command grant. Access reads them as before: `pao access grant agent:ops --tool-tag ha` reaches every tool `ha` carries. A tool no tag lists reaches no one through a tag.
+- **An agent reaches a tool by carrying a tag** whose bundle lists it, by the tool's pao-side name `<server>__<tool>`, or `exec__<grant>` for a command grant. No grant gives an agent a tool; `pao access grant agent:… --tool-tag …` is refused, and says which tag to put on the agent instead. What an agent carries depends on the agent:
+  - a configured agent: the tags in its file;
+  - a temporary agent: its recipe's tags and its spawn's extra tags;
+  - a one-off: its task's tags only. Its recipe's tags only matched it to the task, and before it has a task it carries nothing;
+  - an agent on another node: nothing here.
+
+  A configured agent's tags are read at start, so a change to its file applies when it is restarted.
+- **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries. pao's own tools that no tag carries, such as the governor's `propose_command`, are still reached by a grant naming the tool.
 - **A command grant** is already the tag of its own name, carrying its `exec__` tool. Another tag may list that tool too.
 - **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.
 - **A tag no bundle defines** is empty: it carries nothing. Owner tags such as `alice`, and `main`, need no entry. An empty one may still be written (`alice: {}`) to document it.
 - **Names:** a tag may not reuse an agent's name.
-- **Upgrading:** a config that still lists `tags:` under an upstream tool stops pao at start. `pao config migrate` moves each such tag into a bundle that lists the tool, keeping the config's other settings and comments, and leaves the original as `pao.yaml.pre-0065`. Every tool keeps exactly the tags it had.
+- **Upgrading:** an agent used to reach a tool only by a grant, so carrying a tag starts to give its bundle's tools when you upgrade. pao converts once, and won't start until it has. `pao config migrate` turns each `agent:X → tool-tag B` grant into the tag `B` on agent X's file and removes the grant: X keeps exactly the tools it had. It refuses, listing each:
+  - a grant of one tool by name to an agent, which has no tag to become: put the tool in a tag's bundle and the tag on the agent, or revoke it;
+  - a grant to an agent that has no file here, such as a temporary agent long gone: revoke it;
+  - a tag an agent or recipe already carries that would now give tools nothing granted before. Rename the tag or the bundle, or confirm it with `--confer <agent-or-recipe>:<tag>`.
+
+  Once nothing is left, it records the conversion as `tags-0065` in the state directory, and pao starts. A node with nothing to convert records it at its first start. If the state directory is lost, the check runs again at the next start.
+- **Per-tool tags:** a config that still lists `tags:` under an upstream tool stops pao at start. `pao config migrate` moves each such tag into a bundle that lists the tool, keeping the config's other settings and comments, and leaves the original as `pao.yaml.pre-0065`. Every tool keeps exactly the tags it had.
 
 The registry is read at start: a change to it applies when pao restarts.
 

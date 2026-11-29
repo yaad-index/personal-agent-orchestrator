@@ -16,6 +16,19 @@ import (
 type toolReach map[string][]string
 
 func (r toolReach) Proxied(tool string) bool { _, ok := r[tool]; return ok }
+
+// Carried reads an entry "#tag" as the tag carrying the tool.
+func (r toolReach) Carried(tags []string, tool string) bool {
+	for _, t := range tags {
+		for _, a := range r[tool] {
+			if a == "#"+t {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r toolReach) Reaches(agent, tool string) bool {
 	for _, a := range r[tool] {
 		if a == agent {
@@ -114,9 +127,23 @@ func TestAProxiedToolNoAgentReachesKeepsTheTaskWaitingAndOffOneOffs(t *testing.T
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "a new agent could not reach the attached tool search__query")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "a one-off, which carries the task's tags, could not reach the attached tool search__query")
 	spawned, _ := o.snapshot()
 	assert.Empty(t, spawned)
+}
+
+func TestAOneOffIsStartedForAProxiedToolItsTasksTagsCarry(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	d.Tools = toolReach{"search__query": {"#r"}}
+	n := newTask("r")
+	n.Attachments.Tools = []string{"search__query"}
+	_, err := s.Create(context.Background(), access.Operator, n)
+	require.NoError(t, err)
+	d.Pass(context.Background())
+	require.Eventually(t, func() bool { spawned, _ := o.snapshot(); return len(spawned) == 1 }, 5*time.Second, 10*time.Millisecond,
+		"the one-off carries r, which carries the tool (ADR-0065 point 8)")
 }
 
 func TestATaskWithASecretAndAProxiedToolIsRefusedAtCreate(t *testing.T) {

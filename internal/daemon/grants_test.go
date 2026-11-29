@@ -77,9 +77,13 @@ func TestAGrantMadeAtRuntimeBoundsWhatAnAgentReachesAndARevocationTakesItBack(t 
 	assert.ErrorContains(t, err, "400")
 	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "channel", Name: "x"})
 	assert.ErrorContains(t, err, "400", "only agents and tools are enforced so far")
-	ch, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Name: "search__query"})
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Name: "search__query"})
+	assert.ErrorContains(t, err, "an agent reaches a tool by a tag it carries", "never by a grant (ADR-0065)")
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Tag: "research"})
+	assert.ErrorContains(t, err, "put tag research on agent tmp-a")
+	ch, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "tool", Name: "search__query"})
 	require.NoError(t, err)
-	assert.True(t, ch.Changed, "a tool can be granted before anything offers it")
+	assert.True(t, ch.Changed, "a person's tool grant stays, and can be made before anything offers the tool")
 }
 
 func TestGrantsAreReloadedAtStart(t *testing.T) {

@@ -102,6 +102,8 @@ type Migration struct {
 	// Config is set for the orchestrator config, its tools' tags moved into
 	// the tag registry.
 	Config string
+	// Tags are the tags added to Agent, each from a tool-tag grant it held.
+	Tags []string
 }
 
 // Migrate converts every old profile of the configuration at path into a
@@ -113,7 +115,7 @@ type Migration struct {
 // agent's own settings moved out of its profile (point 7), the original kept
 // the same way. Last, the config's per-tool tags become tags in its registry
 // (point 14), the config kept beside it the same way.
-func Migrate(path string) ([]Migration, error) {
+func Migrate(path string, confer ...string) ([]Migration, error) {
 	var o Orchestrator
 	if err := decodeFile(path, &o); err != nil {
 		return nil, err
@@ -167,8 +169,8 @@ func Migrate(path string) ([]Migration, error) {
 		if err != nil {
 			return out, err
 		}
-		kept := f + ".pre-0065"
-		if err := os.WriteFile(kept, b, info.Mode().Perm()); err != nil {
+		kept, err := keepOriginal(f, b, info.Mode().Perm())
+		if err != nil {
 			return out, err
 		}
 		if err := os.WriteFile(agentFile, agent, info.Mode().Perm()); err != nil {
@@ -194,7 +196,12 @@ func Migrate(path string) ([]Migration, error) {
 		return out, err
 	}
 	cs, err := migrateToolTags(path)
-	return append(out, cs...), err
+	out = append(out, cs...)
+	if err != nil {
+		return out, err
+	}
+	gs, err := convertConferral(path, confer)
+	return append(out, gs...), err
 }
 
 // recipeKeys are the keys of a recipe's old inline profile that are the
@@ -319,8 +326,8 @@ func migrateRecipes(dir string) ([]Migration, error) {
 		if err != nil {
 			return out, err
 		}
-		kept := f + ".pre-0065"
-		if err := os.WriteFile(kept, b, info.Mode().Perm()); err != nil {
+		kept, err := keepOriginal(f, b, info.Mode().Perm())
+		if err != nil {
 			return out, err
 		}
 		if err := os.WriteFile(f, nb, info.Mode().Perm()); err != nil {
@@ -421,19 +428,35 @@ func migrateToolTags(path string) ([]Migration, error) {
 	if !changed {
 		return nil, nil
 	}
-	kept := path + ".pre-0065"
-	if _, err := os.Stat(kept); err == nil {
-		return nil, fmt.Errorf("%s: %s already exists; move it aside first", path, kept)
-	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(kept, b, info.Mode().Perm()); err != nil {
+	kept, err := keepOriginal(path, b, info.Mode().Perm())
+	if err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(path, nb, info.Mode().Perm()); err != nil {
 		return nil, err
 	}
 	return []Migration{{Profile: path, Config: path, Kept: kept}}, nil
+}
+
+// keepOriginal writes b, a file's content before a conversion, beside it with
+// the suffix .pre-0065, never over one already there: that is an earlier
+// original, and the operator moves it aside.
+func keepOriginal(path string, b []byte, perm os.FileMode) (string, error) {
+	kept := path + ".pre-0065"
+	f, err := os.OpenFile(kept, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("%s: %s already exists; move it aside first", path, kept)
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		return "", err
+	}
+	return kept, f.Close()
 }
