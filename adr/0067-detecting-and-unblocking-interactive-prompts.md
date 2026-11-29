@@ -1,6 +1,6 @@
 # ADR 0067: Detecting an interactive prompt and unblocking it through the operator
 
-**Status:** Proposed (2026-11-29)
+**Status:** Accepted (2026-11-29)
 
 **Builds on:** 0065 point 15 (a template carries how its backend gets past its own blocking prompts), 0011 (pluggable backends), 0004 (the gate and its operator questions), 0058 (the operator and the permission channel), 0062 (standing authorization). **Amends:** 0065 point 15, turning its reserved follow-up into a concrete design.
 
