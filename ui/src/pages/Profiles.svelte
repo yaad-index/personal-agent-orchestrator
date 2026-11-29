@@ -8,13 +8,24 @@
   let tmpls: Template[] | null = $state(null);
   let error = $state("");
 
-  onMount(async () => {
-    try {
-      [list, tmpls] = await Promise.all([profiles(), templates()]);
-    } catch (err) {
-      onLost(err);
-      error = err instanceof Error ? err.message : "Could not load the profiles.";
-    }
+  let tmplError = $state("");
+
+  // The two lists load on their own, so one failing leaves the other shown.
+  onMount(() => {
+    profiles().then(
+      (l) => (list = l),
+      (err) => {
+        onLost(err);
+        error = err instanceof Error ? err.message : "Could not load the agents.";
+      },
+    );
+    templates().then(
+      (t) => (tmpls = t),
+      (err) => {
+        onLost(err);
+        tmplError = err instanceof Error ? err.message : "Could not load the templates.";
+      },
+    );
   });
 </script>
 
@@ -48,6 +59,7 @@
   {/if}
   <h2>Templates</h2>
   <p class="muted">Edited as files in the profiles directory.</p>
+  {#if tmplError}<p class="error" role="alert">{tmplError}</p>{/if}
   {#if tmpls && tmpls.length === 0}
     <p class="muted">No templates yet.</p>
   {:else if tmpls}
