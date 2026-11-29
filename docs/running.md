@@ -241,6 +241,18 @@ transcript:
 
 Several agents can run on one template. To vary a template, copy it under a new name.
 
+A template can also say how its backend gets past a question it stops at while it starts, where no one is at the terminal to answer. pao answers the questions its adapter knows by itself, such as Claude Code's whether to trust the working directory. A template adds the ones its backend asks beyond those. Claude Code's first-run theme picker, for one:
+
+```yaml
+prompts:
+  - about: choose the theme          # named in the log when it is answered
+    match: Choose the text style that looks best with your terminal
+    keys: [Enter]                    # the highlighted choice, "Auto (match terminal)"
+    tries: 2                         # sent again if the question is still shown a moment later
+```
+
+`match` is a regular expression over the agent's screen. `keys` are what answer it, in order: named keys (`Enter`, `Escape`, `Tab`, `Space`, the arrows, `Home`, `End`, `PageUp`, `PageDown`) or single letters and digits, never a line of text. A question is answered only for an agent the operator configured or one spawned from a recipe, and only while it starts.
+
 A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Convert such files once with `pao config migrate /path/to/pao.yaml`. It splits each one into a template, named after the agent, and an agent file, keeping every setting and its comments, and leaves the original beside it as `<file>.pre-0065`. Templates that came out alike can be merged by hand afterwards.
 
 ### Recipes

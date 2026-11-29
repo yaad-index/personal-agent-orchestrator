@@ -56,6 +56,10 @@ type Profile struct {
 	Inherit []string `yaml:"inherit"`
 	// Tools is what the profile turns off of its backend's own tools.
 	Tools Tools `yaml:"tools"`
+	// Prompts are questions the backend stops at while it starts, each with
+	// the keys that answer it (ADR-0065 point 15): what this template knows of
+	// its backend's menus, answered after its adapter's own.
+	Prompts []StartPrompt `yaml:"prompts"`
 	// Account names the account the agent draws on (ADR-0015 point 3), one of
 	// the node's configured accounts. The account's credential stays in the
 	// orchestrator config, never here (ADR-0015 point 4).
@@ -352,4 +356,19 @@ func (p Profile) DisabledTools() []string {
 		return nil
 	}
 	return *p.Tools.Disable
+}
+
+// StartPrompt is a question a backend stops at while it starts, and the keys
+// that answer it.
+type StartPrompt struct {
+	// About names the question, for the log.
+	About string `yaml:"about"`
+	// Match is a regular expression over the pane while the question is shown.
+	Match string `yaml:"match"`
+	// Keys are the terminal keys that answer it, sent in order: a key's name,
+	// such as Enter or Down, or one letter or digit.
+	Keys []string `yaml:"keys"`
+	// Tries is how many times the keys may be sent while the question stays
+	// shown; zero means once.
+	Tries int `yaml:"tries"`
 }

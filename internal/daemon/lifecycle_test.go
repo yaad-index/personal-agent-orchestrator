@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"time"
 )
 
 const stuckAgent = `sh -c "echo please log in to continue; exec cat"`
@@ -158,4 +160,28 @@ func TestASecondaryDoesNotCommandAnotherNodesAgents(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404", "the master's agent is not this node's, and a secondary has no directory")
 	assert.False(t, tmuxHasSession(t, a, "boss"))
+}
+
+// TestATemplatesPromptAnswersAQuestionItsBackendStopsAt starts an agent whose
+// backend stops at a first-run question until a key is pressed: only the
+// template's prompt gets it to ready (ADR-0065 point 15).
+func TestATemplatesPromptAnswersAQuestionItsBackendStopsAt(t *testing.T) {
+	const question = `sh -c 'echo Choose the text style that looks best with your terminal; read x; echo "READY>"; exec sleep 300' sh`
+	for name, prompts := range map[string][]core.StartPrompt{
+		"answered":   {{About: "choose the theme", Match: "Choose the text style that looks best", Keys: []string{"Enter"}, Tries: 2}},
+		"unanswered": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := startNodeWith(t, map[string]string{"bee": question}, func(_, _ string, cfg *config.Config) {
+				cfg.Profiles[0].Prompts = prompts
+				cfg.Profiles[0].Startup.ReadyTimeout = 3 * time.Second
+			})
+			err := n.client.AgentAction(context.Background(), "bee", "start")
+			if prompts == nil {
+				require.Error(t, err, "the question is never answered, so it never becomes ready")
+				return
+			}
+			require.NoError(t, err, "the template's prompt answered it")
+		})
+	}
 }
