@@ -1,6 +1,6 @@
 # ADR 0065: Profiles are templates, agents are instances, and a tag is a capability bundle
 
-**Status:** Proposed
+**Status:** Accepted (2026-11-29)
 
 **Builds on:** 0015 (profiles), 0003 and 0012 (agent tags as an address and access scope; grant/confer), 0024 and 0044 (tool tags reached by a grant; capabilities), 0062 (standing authorization), 0063 and 0064 (command grants and their exec tool), 0037 (tasks), 0060 (triggers), 0058 (a channel's owner and a user's permission channel), 0004 (the gate). **Amends:** 0015 (splits the profile==agent record of point 1 into a template and an instance, and makes point 2's inheritance optional); 0024 and 0044 point 5 (their tag-scope grant is kept for human subjects, read against a bundle rather than a per-tool tag; what is added is that an agent reaches a bundle's tools by *carrying* its tag, so `agent → tool-tag` grants go away while human tool grants stay); 0003 and 0012 points 1, 3, 5 (their tag-scope grant, symmetric for humans and agents, is kept for humans against bundles, and an agent tag additionally confers capability by membership, not only an address). **Supersedes:** nothing.
 
