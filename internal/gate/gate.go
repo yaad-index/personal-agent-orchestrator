@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
@@ -23,6 +24,10 @@ type Request struct {
 	// Note is what pao adds for the operator to read beside the action, such
 	// as why a command line was not resolved. It never comes from the agent.
 	Note string `json:"-"`
+	// Attached is what the action carries that its input does not show, for
+	// the operator to read before answering: a script's text. pao sets it
+	// from what it read; it never comes from the agent's input.
+	Attached string `json:"-"`
 }
 
 // Verdict is a judge's answer.
@@ -219,10 +224,28 @@ func (g *Gate) shell(ctx context.Context, req Request, act action.Action) Decisi
 		req.Note = "pao could not resolve the line, so no rule can allow it: " + r.Error()
 		return withNote(g.ask(ctx, req, act.Input, nil), req.Note)
 	}
-	if g.Policy.AdmitsCommands(req.Tool, act.Commands) {
+	remember := func() error { return g.Policy.RememberCommands(req.Tool, act.Commands) }
+	if unpinned(act.Commands) {
+		// The shell carries no script "always": a path does not fix the
+		// bytes it runs (ADR-0064 point 1, ADR-0063 point 7).
+		remember = nil
+	} else if g.Policy.AdmitsCommands(req.Tool, act.Commands) {
 		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
 	}
-	return g.escalate(ctx, req, act.Input, func() error { return g.Policy.RememberCommands(req.Tool, act.Commands) })
+	return g.escalate(ctx, req, act.Input, remember)
+}
+
+// unpinned reports whether any of cmds runs a file named by its path, a
+// script or a program, rather than a program found by name or a script by the
+// hash of bytes pao holds: what a path names can change between one run and
+// the next, so an "always" for it would cover whatever it later holds.
+func unpinned(cmds []action.Command) bool {
+	for _, c := range cmds {
+		if (c.Script != "" && !strings.HasPrefix(c.Script, "sha256:")) || strings.Contains(c.Binary, "/") {
+			return true
+		}
+	}
+	return false
 }
 
 // exec decides an exec tool's call (ADR-0063, ADR-0064). The grant behind the
@@ -249,11 +272,23 @@ func (g *Gate) exec(ctx context.Context, req Request) Decision {
 		return Decision{Via: "grant", Reason: o.Reason.Error()}
 	}
 	remember := func() error { return g.Policy.RememberCommands(req.Tool, act.Commands) }
-	if g.Policy.AdmitsCommands(req.Tool, act.Commands) {
+	var caveat string
+	switch {
+	case act.Script != nil && act.Script.RunsOthers:
+		// Its hash does not cover all the code it runs (ADR-0064 point 3).
+		remember = nil
+		caveat = "; the script runs other files, which its hash does not cover, so it cannot be remembered"
+	case unpinned(act.Commands):
+		// A script or program on the host, named by its path: nothing fixes
+		// its bytes (ADR-0063 point 7).
+		remember = nil
+		caveat = "; it runs a file named by its path, which does not fix the bytes it runs, so it cannot be remembered"
+	}
+	if remember != nil && g.Policy.AdmitsCommands(req.Tool, act.Commands) {
 		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
 	}
 	if o.Effect != action.Admitted {
-		req.Note = "the grant does not admit it: " + o.Reason.Error()
+		req.Note = "the grant does not admit it: " + o.Reason.Error() + caveat
 		return withNote(g.ask(ctx, req, act.Input, remember), req.Note)
 	}
 	if g.Standing != nil {

@@ -2,12 +2,16 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +42,8 @@ func execTools(grants map[string]action.Grant) []upstream.Tool {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"command": map[string]any{"type": "string", "description": "The one command to run, as you would type it."},
+					"command": map[string]any{"type": "string", "description": "The one command to run, as you would type it. With script, the shell to run it with (sh, bash or dash) and its arguments."},
+					"script":  map[string]any{"type": "string", "description": "A script in your working directory to run on the host: pao reads it, and runs those exact bytes."},
 				},
 				"required":             []string{"command"},
 				"additionalProperties": false,
@@ -72,14 +77,93 @@ type runner interface {
 type execer struct {
 	grants map[string]action.Grant
 	runner runner
-	// node is who and where pao runs: a run never reaches it as pao's own
+	// node is who and where pao runs, read at each run so an address the
+	// node gains since start counts: a run never reaches it as pao's own
 	// user.
-	node config.Node
+	node func() config.Node
 	// lookup resolves a host name to its addresses.
 	lookup func(ctx context.Context, host string) ([]net.IP, error)
 	// taskOf names the task an agent runs, for the log of a run it lost.
 	taskOf func(agent string) string
-	log    *slog.Logger
+	// workdir is an agent's working directory, where a script it names is.
+	workdir func(agent string) (string, bool)
+	log     *slog.Logger
+}
+
+// MaxScript is the largest script an exec call may run.
+const MaxScript = 1 << 20
+
+// Prepare reads the script a call names, if it names one: once, from the
+// caller's working directory and nowhere outside it, a regular file of at
+// most MaxScript bytes. Its hash, and whether it runs other files, go into
+// the arguments the gate judges, set by pao alone; its bytes are held for the
+// run (ADR-0064 point 3).
+func (e *execer) Prepare(_ context.Context, who access.Subject, _ string, args json.RawMessage) (mcpsrv.Prepared, error) {
+	var in map[string]any
+	if err := json.Unmarshal(args, &in); err != nil {
+		return mcpsrv.Prepared{}, fmt.Errorf("the call's input could not be read: %w", err)
+	}
+	// what pao finds in a script is pao's to say
+	delete(in, "script_sha256")
+	delete(in, "script_runs_others")
+	name, _ := in["script"].(string)
+	if _, named := in["script"]; !named {
+		b, err := json.Marshal(in)
+		return mcpsrv.Prepared{Args: b}, err
+	}
+	if name == "" {
+		return mcpsrv.Prepared{}, errors.New("script must name a file in your working directory")
+	}
+	if who.Kind != access.KindAgent || e.workdir == nil {
+		return mcpsrv.Prepared{}, errors.New("a script is read from the calling agent's working directory, and this caller has none")
+	}
+	dir, ok := e.workdir(who.Name)
+	if !ok || dir == "" {
+		return mcpsrv.Prepared{}, fmt.Errorf("agent %s has no working directory to read a script from", who.Name)
+	}
+	body, err := readScript(dir, name)
+	if err != nil {
+		return mcpsrv.Prepared{}, err
+	}
+	sum := sha256.Sum256(body)
+	in["script_sha256"] = hex.EncodeToString(sum[:])
+	in["script_runs_others"] = action.RunsOtherFiles(body)
+	b, err := json.Marshal(in)
+	if err != nil {
+		return mcpsrv.Prepared{}, err
+	}
+	return mcpsrv.Prepared{Args: b, Stdin: body, Attached: strings.ToValidUTF8(string(body), "\uFFFD")}, nil
+}
+
+// readScript reads name beneath dir: a path that leaves dir, by '..', an
+// absolute path or a symbolic link pointing out, is refused, so a script can
+// never be one of pao's own files.
+func readScript(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("the working directory could not be opened: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("script %q could not be read from your working directory: %w", name, err)
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("script %q is not a regular file", name)
+	}
+	body, err := io.ReadAll(io.LimitReader(f, MaxScript+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > MaxScript {
+		return nil, fmt.Errorf("script %q is over %d bytes", name, MaxScript)
+	}
+	return body, nil
 }
 
 var _ mcpsrv.Exec = (*execer)(nil)
@@ -87,8 +171,10 @@ var _ mcpsrv.Exec = (*execer)(nil)
 // Tools lists the exec tools.
 func (e *execer) Tools() []upstream.Tool { return execTools(e.grants) }
 
-// Run runs the command a call asks for on the grant's host as its user.
-func (e *execer) Run(ctx context.Context, who access.Subject, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
+// Run runs a prepared call's command on the grant's host as its user, with
+// the script's held bytes on its stdin when it runs one.
+func (e *execer) Run(ctx context.Context, who access.Subject, tool string, p mcpsrv.Prepared) (*mcp.CallToolResult, error) {
+	args := p.Args
 	tag, _ := action.ExecTag(mcpsrv.ProxiedAction(tool))
 	g, ok := e.grants[tag]
 	if !ok {
@@ -107,7 +193,7 @@ func (e *execer) Run(ctx context.Context, who access.Subject, tool string, args 
 	}
 	res, err := e.runner.Run(ctx, hostexec.Run{Target: hostexec.Target{
 		Host: g.Host, Address: addr, User: g.User, Port: g.Port, KnownHosts: g.KnownHosts, Key: g.Key,
-	}, Argv: act.Argv})
+	}, Argv: act.Argv, Stdin: p.Stdin})
 	if err != nil {
 		return execError("the run could not start: " + err.Error()), nil
 	}
@@ -136,11 +222,12 @@ func (e *execer) address(ctx context.Context, g action.Grant) (string, error) {
 	if len(ips) == 0 {
 		return "", fmt.Errorf("the grant's host %s resolves to no address", g.Host)
 	}
+	node := e.node()
 	for _, ip := range ips {
-		if !e.node.LocalIP(ip) {
+		if !node.LocalIP(ip) {
 			continue
 		}
-		switch me := e.node.User(); {
+		switch me := node.User(); {
 		case me == "":
 			return "", fmt.Errorf("the grant's host %s resolves to this node, and the user pao runs as cannot be told, to refuse it", g.Host)
 		case g.User == me:

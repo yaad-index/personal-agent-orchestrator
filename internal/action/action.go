@@ -24,6 +24,8 @@ type Action struct {
 	Commands []Command
 	// Argv is an exec tool's command as pao runs it; nil for any other tool.
 	Argv []string
+	// Script is the script an exec call runs, when it runs one.
+	Script *Script
 	// Refused says why a shell command line has no commands pao can match:
 	// it does not fully determine what it runs. A refused line is never
 	// guessed at (ADR-0063 point 4).
@@ -83,4 +85,14 @@ func Canonical(raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// Script is a file of the caller's that an exec call runs, as pao read it.
+type Script struct {
+	Name string
+	// SHA256 is the hash of the bytes pao read and runs.
+	SHA256 string
+	// RunsOthers says its code may run another file's, which the hash does
+	// not cover.
+	RunsOthers bool
 }

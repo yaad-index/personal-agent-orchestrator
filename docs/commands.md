@@ -90,6 +90,26 @@ The tool takes one command, `{"command": "sudo apt-get update -y"}`.
   4. Answering "always" remembers the exact command for that tool, by its components, never as a pattern.
 - **The output** comes back to the agent as data, with the exit status.
 
+## Scripts
+
+An agent can run a script from its own working directory on the host:
+
+```json
+{"command": "bash --dry-run", "script": "ops/maintain.sh"}
+```
+
+- **What runs:** `command` names the shell (`sh`, `bash` or `dash`) and the script's arguments. pao reads the script once and runs `<shell> -s -- <arguments>` on the host, with those bytes on its stdin. The bytes the operator approved are the bytes that run, even if the file changes afterwards.
+- **What pao reads:** the script must be a regular file of at most 1 MiB, beneath the agent's working directory. A path that leaves the directory, by `..`, an absolute path or a symbolic link pointing out, is refused. Only an agent with a working directory can run one.
+- **The decision:** a grant's rules never admit a script, since they can't see its code. A script is always put to the operator, with its text beside the question (the first 2000 characters).
+  - Answering "always" remembers the script by its content hash, with its shell and arguments. The same bytes run unasked next time, including unattended. An edited script is another script and is asked about again.
+  - A script that may run another file's code is never remembered, because its hash does not cover that code. That covers:
+    - sourcing one (`. lib.sh`), running one by path (`./helper`) or through an interpreter, `eval`, or a command named by a variable;
+    - changing where a later command is found or what it loads: setting `PATH`, `LD_PRELOAD`, `HOME` or any other variable outside a few plain settings (`LANG`, `LC_*`, `TZ`, `DEBIAN_FRONTEND` and the like, or a name in lower case, the script's own variable by convention), whether in front of a command, with `export`/`declare`, or through `env` or `sudo`;
+    - the builtins `alias`, `hash`, `enable` and `trap`.
+
+    pao errs towards finding such a script; it only costs the "always".
+- **A script already on the host,** named in `command` (`bash /opt/maintain.sh`), is just a command. A grant's rules never admit it, and nothing pins its bytes, so it is asked about every time. The same goes for any program named by its path: "always" is never offered for it, since what the path names can change. A grant rule can still admit a fixed path the operator names, such as `binary: /usr/sbin/service`.
+
 ## Limits
 
 A run is capped in time, output and how many run at once on the node:
@@ -108,4 +128,4 @@ A run whose agent goes, by a kill, a cancel or a pause, is ended with it. Its pa
 
 The connection reads no ssh configuration. It forwards nothing, opens no terminal and never prompts, so a `sudo` that wants a password fails at once instead of waiting.
 
-Not in this version: scripts, and pipes or redirections run by pao itself.
+Not in this version: pipes or redirections run by pao itself.

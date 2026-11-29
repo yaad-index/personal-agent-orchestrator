@@ -130,8 +130,24 @@ type Server struct {
 type Exec interface {
 	// Tools lists the exec tools, each carrying its grant's tag.
 	Tools() []upstream.Tool
-	// Run runs the command a call asks for, once the gate has allowed it.
-	Run(ctx context.Context, who access.Subject, tool string, args json.RawMessage) (*mcp.CallToolResult, error)
+	// Prepare reads what a call runs before the gate judges it: a script's
+	// bytes, held so the bytes run are the bytes judged (ADR-0064 point 3).
+	Prepare(ctx context.Context, who access.Subject, tool string, args json.RawMessage) (Prepared, error)
+	// Run runs a prepared call, once the gate has allowed it.
+	Run(ctx context.Context, who access.Subject, tool string, p Prepared) (*mcp.CallToolResult, error)
+}
+
+// Prepared is an exec call as the gate judges it and pao runs it.
+type Prepared struct {
+	// Args are the call's arguments with what pao found added, such as a
+	// script's hash: what the gate judges.
+	Args json.RawMessage
+	// Stdin is what the command reads: a script's bytes as read; nil for
+	// none.
+	Stdin []byte
+	// Attached is what the operator is shown beside a question: a script's
+	// text.
+	Attached string
 }
 
 // WithExec offers the exec tools. A call to one is judged by the gate as
@@ -207,6 +223,12 @@ var ErrDenied = errors.New("denied")
 // still refuses it (ADR-0062 point 5). A denial means pao does not act; the
 // caller is told so.
 func (s *Server) approve(ctx context.Context, who access.Subject, action string, input any) error {
+	return s.approveWith(ctx, who, action, input, "")
+}
+
+// approveWith is approve, with what the action carries beyond its input
+// shown to the operator if asked.
+func (s *Server) approveWith(ctx context.Context, who access.Subject, action string, input any, attached string) error {
 	switch who.Kind {
 	case access.KindOperator:
 		if s.gate == nil {
@@ -231,7 +253,7 @@ func (s *Server) approve(ctx context.Context, who access.Subject, action string,
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrDenied, err)
 	}
-	d := s.gate.Decide(ctx, gate.Request{Agent: who.Name, Tool: action, Input: b})
+	d := s.gate.Decide(ctx, gate.Request{Agent: who.Name, Tool: action, Input: b, Attached: attached})
 	if !d.Allow {
 		return fmt.Errorf("%w: %s", ErrDenied, d.Reason)
 	}
@@ -393,13 +415,16 @@ func (s *Server) execCall(t upstream.Tool) mcp.ToolHandler {
 		if !access.Allowed(s.auth, who, access.CallTool, access.ToolResource(t.Name, t.Tags)) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", name)}
 		}
-		args := req.Params.Arguments
-		if err := s.approve(ctx, who, ProxiedAction(name), args); err != nil {
+		p, err := s.exec.Prepare(ctx, who, name, req.Params.Arguments)
+		if err != nil {
+			return toolError(err), nil
+		}
+		if err := s.approveWith(ctx, who, ProxiedAction(name), p.Args, p.Attached); err != nil {
 			return toolError(err), nil
 		}
 		ctx, done := s.track(ctx, who)
 		defer done()
-		return s.exec.Run(ctx, who, name, args)
+		return s.exec.Run(ctx, who, name, p)
 	}
 }
 

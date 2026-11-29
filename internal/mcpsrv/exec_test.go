@@ -3,8 +3,10 @@ package mcpsrv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +33,15 @@ func (e *fakeExec) Tools() []upstream.Tool {
 	return []upstream.Tool{{Name: "exec__web1", Description: "Run on web1.", InputSchema: objectSchema, Tags: []string{"web1"}}}
 }
 
-func (e *fakeExec) Run(ctx context.Context, who access.Subject, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
+func (e *fakeExec) Prepare(_ context.Context, _ access.Subject, _ string, args json.RawMessage) (Prepared, error) {
+	if strings.Contains(string(args), "unreadable") {
+		return Prepared{}, errors.New("script could not be read")
+	}
+	return Prepared{Args: args, Attached: "the script"}, nil
+}
+
+func (e *fakeExec) Run(ctx context.Context, who access.Subject, tool string, p Prepared) (*mcp.CallToolResult, error) {
+	args := p.Args
 	e.mu.Lock()
 	e.runs = append(e.runs, who.String()+" "+tool+" "+string(args))
 	e.mu.Unlock()
@@ -83,6 +93,7 @@ func TestAnExecCallIsJudgedByTheGateThenRun(t *testing.T) {
 	assert.Equal(t, `ran {"q":"uptime"}`, text)
 	require.Len(t, g.questions(), 1)
 	assert.Equal(t, "pao.exec__web1", g.questions()[0].Tool, "judged as pao's action, which the gate decides by the grant")
+	assert.Equal(t, "the script", g.questions()[0].Attached, "what it carries is shown with it")
 	assert.Equal(t, []string{`agent:boss exec__web1 {"q":"uptime"}`}, e.made())
 
 	g.allow = false
@@ -120,4 +131,15 @@ func TestARunIsEndedWhenItsCallerGoes(t *testing.T) {
 	s.runsMu.Lock()
 	assert.Empty(t, s.runs, "nothing left tracked")
 	s.runsMu.Unlock()
+}
+
+func TestAnExecCallWhoseScriptCannotBeReadIsNeitherAskedNorRun(t *testing.T) {
+	e := &fakeExec{}
+	g := &lockedGate{allow: true}
+	_, url := execServer(t, e, grantList{bossWeb1}, g)
+	failed, text := toolText(t, connect(t, url, "a"), "exec__web1", map[string]any{"q": "unreadable"})
+	assert.True(t, failed)
+	assert.Contains(t, text, "script could not be read")
+	assert.Empty(t, g.questions())
+	assert.Empty(t, e.made())
 }

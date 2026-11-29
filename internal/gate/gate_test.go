@@ -15,18 +15,20 @@ import (
 )
 
 type fakeAsker struct {
-	mu    sync.Mutex
-	calls []string
-	notes []string
-	ans   Answer
-	err   error
-	block bool
+	mu       sync.Mutex
+	calls    []string
+	notes    []string
+	attached []string
+	ans      Answer
+	err      error
+	block    bool
 }
 
 func (f *fakeAsker) Ask(ctx context.Context, req Request, canon string) (Answer, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, req.Tool+" "+canon)
 	f.notes = append(f.notes, req.Note)
+	f.attached = append(f.attached, req.Attached)
 	f.mu.Unlock()
 	if f.block {
 		<-ctx.Done()
