@@ -21,9 +21,18 @@ type Grant struct {
 	Host string `yaml:"host"`
 	// User is the login user on Host.
 	User string `yaml:"user"`
+	// Port is the ssh port on Host; empty for 22.
+	Port string `yaml:"port"`
 	// Shell is the grammar of User's login shell on Host, which parses the
 	// command pao sends: posix (the default) or bash.
 	Shell string `yaml:"shell"`
+	// Key names the secret holding the private key pao connects with,
+	// resolved for each run alone and never given to an agent (ADR-0064
+	// point 4).
+	Key string `yaml:"key"`
+	// KnownHosts are the host key lines pao trusts for Host, in known_hosts
+	// form. pao never trusts the first key a host offers.
+	KnownHosts string `yaml:"known_hosts"`
 	// Allow are the commands it admits. A command no rule admits in full is
 	// not admitted.
 	Allow []Allow `yaml:"allow"`
@@ -123,6 +132,15 @@ func (g *Grant) Validate() error {
 	}
 	if !grantUserPattern.MatchString(g.User) {
 		errs = append(errs, fmt.Errorf("user %q is not a login user name", g.User))
+	}
+	if g.Port != "" && !portPattern.MatchString(g.Port) {
+		errs = append(errs, fmt.Errorf("port %q is not a number", g.Port))
+	}
+	if g.Key == "" {
+		errs = append(errs, errors.New("no key is named"))
+	}
+	if strings.TrimSpace(g.KnownHosts) == "" {
+		errs = append(errs, errors.New("no known_hosts: pao never trusts the first key a host offers"))
 	}
 	switch g.Shell {
 	case "":

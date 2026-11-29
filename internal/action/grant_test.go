@@ -9,7 +9,7 @@ import (
 
 // pkg admits package maintenance on web1 as deploy, and refuses a purge.
 func pkg() Grant {
-	return Grant{Host: "web1", User: "deploy", Allow: []Allow{{
+	return Grant{Host: "web1", User: "deploy", Key: "web1-key", KnownHosts: "web1 ssh-ed25519 AAAA", Allow: []Allow{{
 		Binary:      "apt-get",
 		Sudo:        "root",
 		Subcommands: []string{"update", "upgrade", "install", "purge"},
@@ -201,6 +201,9 @@ func TestAGrantIsValidated(t *testing.T) {
 		"via":          {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Via: []string{"sudo"}}}},
 		"sudo":         {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Sudo: "a b"}}},
 		"deny binary":  {Host: "h", User: "u", Deny: []Deny{{Subcommands: []string{"x"}}}},
+		"port":         {Host: "h", User: "u", Port: "22x", Key: "k", KnownHosts: "h k"},
+		"no key":       {Host: "h", User: "u", KnownHosts: "h k"},
+		"no known":     {Host: "h", User: "u", Key: "k", KnownHosts: " \n"},
 	} {
 		assert.Error(t, bad.Validate(), name)
 	}
@@ -261,7 +264,7 @@ func TestANumericHostMustBeADottedQuad(t *testing.T) {
 		assert.ErrorContains(t, g.Validate(), "dotted IPv4", host)
 	}
 	for _, host := range []string{"10.0.0.1", "0.0.0.0", "deadbeef", "web1", "1e100.net"} {
-		g := Grant{Host: host, User: "u"}
+		g := Grant{Host: host, User: "u", Key: "k", KnownHosts: host + " ssh-ed25519 AAAA"}
 		assert.NoError(t, g.Validate(), host)
 	}
 }

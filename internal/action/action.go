@@ -22,6 +22,8 @@ type Action struct {
 	// Commands are what a shell command line runs, outermost first; nil for
 	// any other tool, and for a line that was refused.
 	Commands []Command
+	// Argv is an exec tool's command as pao runs it; nil for any other tool.
+	Argv []string
 	// Refused says why a shell command line has no commands pao can match:
 	// it does not fully determine what it runs. A refused line is never
 	// guessed at (ADR-0063 point 4).

@@ -70,10 +70,11 @@ type Rule struct {
 	// Source records where the rule came from: "builtin", "operator" (written
 	// back from an approval) or "config".
 	Source string `json:"source,omitempty"`
-	// Command makes this a component rule for a shell command (ADR-0063 point
-	// 3): it allows exactly this command, every component equal, and nothing
-	// else. A shell command is admitted only by component rules, never by a
-	// regular expression or a risk level (point 10).
+	// Command makes this a component rule for a shell command, or for a
+	// command an exec tool runs (ADR-0063 point 3): it allows exactly this
+	// command, every component equal, and nothing else. Such a command is
+	// admitted only by component rules, never by a regular expression or a
+	// risk level (point 10).
 	Command *action.Command `json:"command,omitempty"`
 
 	re *regexp.Regexp
@@ -85,8 +86,8 @@ func (r *Rule) compile() error {
 	}
 	if r.Command != nil {
 		switch {
-		case r.Tool != action.ShellTool:
-			return fmt.Errorf("rule for %q: a command rule is for %s", r.Tool, action.ShellTool)
+		case !commandTool(r.Tool):
+			return fmt.Errorf("rule for %q: a command rule is for %s or an exec tool", r.Tool, action.ShellTool)
 		case r.Match != "" || r.Risk != "":
 			return fmt.Errorf("rule for %q: a command rule has no match or risk", r.Tool)
 		case r.Effect != EffectAllow:
@@ -215,43 +216,50 @@ func (p *Policy) first(effect Effect, tool, canonicalInput string) (Rule, bool) 
 	return Rule{}, false
 }
 
-// AdmitsCommands reports whether a command rule allows each of cmds.
-func (p *Policy) AdmitsCommands(cmds []action.Command) bool {
+// commandTool reports whether tool's calls are commands, decided by command
+// rules: the shell, and each exec tool.
+func commandTool(tool string) bool {
+	_, exec := action.ExecTag(tool)
+	return tool == action.ShellTool || exec
+}
+
+// AdmitsCommands reports whether a command rule for tool allows each of cmds.
+func (p *Policy) AdmitsCommands(tool string, cmds []action.Command) bool {
 	if len(cmds) == 0 {
 		return false
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for _, c := range cmds {
-		if !p.admitsLocked(c.Canonical()) {
+		if !p.admitsLocked(tool, c.Canonical()) {
 			return false
 		}
 	}
 	return true
 }
 
-func (p *Policy) admitsLocked(canon string) bool {
+func (p *Policy) admitsLocked(tool, canon string) bool {
 	return slices.ContainsFunc(p.rules, func(r Rule) bool {
-		return r.Command != nil && r.Command.Canonical() == canon
+		return r.Command != nil && r.Tool == tool && r.Command.Canonical() == canon
 	})
 }
 
-// RememberCommands writes back an operator approval of a shell command line:
-// a command rule for each of its commands not already allowed, persisted
-// before it takes effect.
-func (p *Policy) RememberCommands(cmds []action.Command) error {
+// RememberCommands writes back an operator approval of tool's commands: a
+// command rule for each not already allowed, persisted before it takes
+// effect.
+func (p *Policy) RememberCommands(tool string, cmds []action.Command) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var add []Rule
 	seen := map[string]bool{}
 	for _, c := range cmds {
 		canon := c.Canonical()
-		if seen[canon] || p.admitsLocked(canon) {
+		if seen[canon] || p.admitsLocked(tool, canon) {
 			continue
 		}
 		seen[canon] = true
 		c := c
-		add = append(add, Rule{Tool: action.ShellTool, Command: &c, Effect: EffectAllow, Source: "operator"})
+		add = append(add, Rule{Tool: tool, Command: &c, Effect: EffectAllow, Source: "operator"})
 	}
 	if len(add) == 0 {
 		return nil

@@ -924,7 +924,7 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 			return nil, fmt.Errorf("%s: unattended_tags: tag %q must be lowercase letters, digits, '-' or '_'", path, t)
 		}
 	}
-	if err := validateGrants(o.CommandGrants, thisNode()); err != nil {
+	if err := validateGrants(o.CommandGrants, thisNode(), o); err != nil {
 		return nil, fmt.Errorf("%s: command_grants: %w", path, err)
 	}
 	if len(o.Gate.AutoAllow) == 0 {
