@@ -82,7 +82,11 @@ runs, anything else is asked of the operator, and an unanswered or failed
 question is a denial. A rule that denies refuses its call outright, wherever it
 stands in the policy: it overrides any allow, a remembered approval included,
 and it binds the operator's own calls through pao too, which are otherwise
-never asked. A task the operator owns, running on a one-off started for it with
+never asked. A shell command is allowed only command by command, by a rule
+naming each exactly (what an "always" writes back): a regular expression or a
+risk level never allows one, and a line pao cannot resolve into plain commands
+(a variable, a glob, a substitution, an interpreter reading its code from
+stdin) is always asked about, with the reason. A task the operator owns, running on a one-off started for it with
 every tag listed in `unattended_tags`, runs the calls in its own scope without a
 question (docs/tasks.md); that list is empty by default, and the scope is the
 autonomy it is given. The access matrix sits behind the operations pao exposes to

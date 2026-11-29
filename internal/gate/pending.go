@@ -121,11 +121,15 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 		p.mu.Unlock()
 	}()
 
+	note := ""
+	if req.Note != "" {
+		note = "\n" + clip(req.Note, 500)
+	}
 	q := Question{
 		ID:    id,
 		Agent: req.Agent,
-		Text: fmt.Sprintf("agent %q wants to run %s: %s\nanswer:  /pao allow %s   |   /pao always %s  (allow and remember)   |   /pao deny %s [reason]",
-			req.Agent, req.Tool, clip(canonicalInput, 1000), id, id, id),
+		Text: fmt.Sprintf("agent %q wants to run %s: %s%s\nanswer:  /pao allow %s   |   /pao always %s  (allow and remember)   |   /pao deny %s [reason]",
+			req.Agent, req.Tool, clip(canonicalInput, 1000), note, id, id, id),
 		Actions: []core.Action{
 			{Label: "ALLOW", Command: "/pao allow " + id},
 			{Label: "ALWAYS", Command: "/pao always " + id},

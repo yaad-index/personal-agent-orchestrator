@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -75,19 +76,18 @@ func (s *standing) Covers(ctx context.Context, agent, tool string) (gate.Coverag
 }
 
 // inScope reports whether tool is one of pao's proxied tools a tag of t
-// grants, or a backend tool t declares (points 2 and 3).
+// grants, or a backend tool t declares (points 2 and 3). The shell is never in
+// scope, declared or not, nor implied by a declared script: a command reaches
+// a host only through a command grant, which pao's exec tool runs (ADR-0063
+// point 10, ADR-0064 point 1), so a shell call goes to the gate.
 func (s *standing) inScope(t task.Task, tool string) bool {
 	if tags, proxied := s.toolTags[tool]; proxied {
 		return slices.ContainsFunc(tags, func(tag string) bool { return slices.Contains(t.Tags, tag) })
 	}
 	// A declared name covers a backend tool only, never one of pao's own
 	// actions or another MCP server's tool.
-	if strings.HasPrefix(tool, "pao.") || strings.HasPrefix(tool, "mcp__") {
+	if strings.HasPrefix(tool, "pao.") || strings.HasPrefix(tool, "mcp__") || tool == action.ShellTool {
 		return false
 	}
-	if slices.Contains(t.Attachments.Tools, tool) {
-		return true
-	}
-	// A declared script runs through the shell.
-	return tool == "Bash" && len(t.Attachments.Scripts) > 0
+	return slices.Contains(t.Attachments.Tools, tool)
 }

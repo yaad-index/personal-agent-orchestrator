@@ -39,7 +39,7 @@ A task can instead run under its own standing authorization. Its in-scope calls 
 
 In scope are:
 - pao's tools from MCP servers that carry one of the task's own tags. The tags of the one-off's recipe do not count.
-- the backend's tools the task names in its tools, such as `Write`. A script it names allows `Bash`, and allowing `Bash` hands over a whole shell, which no tag bounds.
+- the backend's tools the task names in its tools, such as `Write`. The shell, `Bash`, is never in scope, even named or implied by a script: a shell call always goes to the gate, as below.
 
 Anything else still goes to the gate, and so does a call from an agent with no task behind it.
 
@@ -62,6 +62,14 @@ Deny and ask are rules in `policy.json` in the state directory: a tool, a regula
 ```
 
 Answering "always" to a question an ask rule raised allows that call once: the rule asks again next time.
+
+A shell command is decided command by command. The line is parsed the way the shell would run it: separators, pipes and subshells split it, and a command run through `sudo`, `sh -c`, `env`, `timeout` or `ssh` is followed into the one it runs. Each command must be allowed by a rule naming it exactly; a regular expression or a risk level never allows a shell command, though a deny or ask rule still applies to the call's arguments. Answering "always" remembers each command the line runs, as a rule with a `command` instead of a `match`:
+
+```json
+{"tool": "Bash", "command": {"binary": "make", "args": ["test"]}, "effect": "allow", "source": "operator"}
+```
+
+A line whose parsed form does not say what runs is never allowed by a rule: a variable or substitution, an unquoted glob, a loop or a function, an interpreter reading its code from stdin (`curl … | bash`), or a wrapper pao does not follow (`xargs`, `find -exec`). The operator is asked, with the reason, and "always" allows it once; with no answer it is refused, and the agent is told why.
 
 ## Telling the owner
 

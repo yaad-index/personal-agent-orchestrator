@@ -507,7 +507,8 @@ func TestEndToEndAlwaysWritesTheApprovalBackIntoThePolicy(t *testing.T) {
 
 	b, err := os.ReadFile(filepath.Join(n.stateDir, "policy.json"))
 	require.NoError(t, err)
-	assert.Contains(t, string(b), "make test")
+	assert.Contains(t, string(b), `"binary": "make"`, "remembered as the command's components")
+	assert.NotContains(t, string(b), `"match"`)
 	assert.Contains(t, string(b), `"source": "operator"`)
 }
 

@@ -13,7 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 )
 
 // Risk is how consequential an action is (ADR-0004 point 2).
@@ -67,6 +70,11 @@ type Rule struct {
 	// Source records where the rule came from: "builtin", "operator" (written
 	// back from an approval) or "config".
 	Source string `json:"source,omitempty"`
+	// Command makes this a component rule for a shell command (ADR-0063 point
+	// 3): it allows exactly this command, every component equal, and nothing
+	// else. A shell command is admitted only by component rules, never by a
+	// regular expression or a risk level (point 10).
+	Command *action.Command `json:"command,omitempty"`
 
 	re *regexp.Regexp
 }
@@ -74,6 +82,19 @@ type Rule struct {
 func (r *Rule) compile() error {
 	if r.Tool == "" {
 		return errors.New("rule has no tool")
+	}
+	if r.Command != nil {
+		switch {
+		case r.Tool != action.ShellTool:
+			return fmt.Errorf("rule for %q: a command rule is for %s", r.Tool, action.ShellTool)
+		case r.Match != "" || r.Risk != "":
+			return fmt.Errorf("rule for %q: a command rule has no match or risk", r.Tool)
+		case r.Effect != EffectAllow:
+			return fmt.Errorf("rule for %q: a command rule allows", r.Tool)
+		case r.Command.Binary == "":
+			return fmt.Errorf("rule for %q: a command rule names a binary", r.Tool)
+		}
+		return nil
 	}
 	if r.Risk == "" && r.Effect == EffectNone {
 		return fmt.Errorf("rule for %q has neither a risk nor an effect", r.Tool)
@@ -95,7 +116,8 @@ func (r *Rule) compile() error {
 }
 
 func (r *Rule) matches(tool, input string) bool {
-	if r.Tool != tool {
+	if r.Tool != tool || r.Command != nil {
+		// a command rule is matched against parsed commands only
 		return false
 	}
 	return r.re == nil || r.re.MatchString(input)
@@ -191,6 +213,55 @@ func (p *Policy) first(effect Effect, tool, canonicalInput string) (Rule, bool) 
 		}
 	}
 	return Rule{}, false
+}
+
+// AdmitsCommands reports whether a command rule allows each of cmds.
+func (p *Policy) AdmitsCommands(cmds []action.Command) bool {
+	if len(cmds) == 0 {
+		return false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for _, c := range cmds {
+		if !p.admitsLocked(c.Canonical()) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Policy) admitsLocked(canon string) bool {
+	return slices.ContainsFunc(p.rules, func(r Rule) bool {
+		return r.Command != nil && r.Command.Canonical() == canon
+	})
+}
+
+// RememberCommands writes back an operator approval of a shell command line:
+// a command rule for each of its commands not already allowed, persisted
+// before it takes effect.
+func (p *Policy) RememberCommands(cmds []action.Command) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var add []Rule
+	seen := map[string]bool{}
+	for _, c := range cmds {
+		canon := c.Canonical()
+		if seen[canon] || p.admitsLocked(canon) {
+			continue
+		}
+		seen[canon] = true
+		c := c
+		add = append(add, Rule{Tool: action.ShellTool, Command: &c, Effect: EffectAllow, Source: "operator"})
+	}
+	if len(add) == 0 {
+		return nil
+	}
+	if err := p.persist(append(p.storedLocked(), add...)); err != nil {
+		return err
+	}
+	n := len(p.rules) - p.builtin
+	p.rules = append(p.rules[:n:n], append(add, p.rules[n:]...)...)
+	return nil
 }
 
 // Remember writes back an operator approval: a rule that allows exactly this

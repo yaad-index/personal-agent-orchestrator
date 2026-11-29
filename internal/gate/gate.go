@@ -20,6 +20,9 @@ type Request struct {
 	Tool  string `json:"tool"`
 	// Input is the tool's arguments as the backend gave them (JSON).
 	Input json.RawMessage `json:"input"`
+	// Note is what pao adds for the operator to read beside the action, such
+	// as why a command line was not resolved. It never comes from the agent.
+	Note string `json:"-"`
 }
 
 // Verdict is a judge's answer.
@@ -133,10 +136,11 @@ func DefaultAutoAllow() map[Risk]bool { return map[Risk]bool{RiskRead: true} }
 // of an error: a malformed request, a policy or judge failure, an operator who
 // cannot be reached and an unanswered question are all denials.
 func (g *Gate) Decide(ctx context.Context, req Request) Decision {
-	canon, err := action.Canonical(req.Input)
+	act, err := action.Of(req.Tool, req.Input)
 	if err != nil {
 		return closed("the action's input could not be read: " + err.Error())
 	}
+	canon := act.Input
 
 	if _, denied := g.Policy.Denies(req.Tool, canon); denied {
 		return Decision{Via: "rule", Reason: "denied by policy"}
@@ -144,7 +148,7 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	// An ask rule puts the action to the operator ahead of everything that
 	// would let it run unasked, a task's standing authorization included.
 	if _, ask := g.Policy.Asks(req.Tool, canon); ask {
-		return g.ask(ctx, req, canon, false)
+		return g.ask(ctx, req, canon, nil)
 	}
 	if g.Standing != nil {
 		switch c, why := g.Standing.Covers(ctx, req.Agent, req.Tool); c {
@@ -154,6 +158,10 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 			return Decision{Via: "standing", Reason: orDefault(why, "its task's standing authorization no longer holds")}
 		}
 	}
+	if req.Tool == action.ShellTool {
+		return g.shell(ctx, req, act)
+	}
+	remember := func() error { return g.Policy.Remember(req.Tool, canon) }
 	if rule, ok := g.Policy.Lookup(req.Tool, canon); ok {
 		switch {
 		case rule.Effect == EffectAllow:
@@ -163,10 +171,14 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 		}
 		// A known but higher-risk action asks the operator directly: the policy
 		// has already classified it, so there is nothing fuzzy for a judge.
-		return g.ask(ctx, req, canon, true)
+		return g.ask(ctx, req, canon, remember)
 	}
+	return g.escalate(ctx, req, canon, remember)
+}
 
-	// Uncovered: a judge first, if there is one.
+// escalate takes an action no rule covers to a judge first, if there is one,
+// then to the operator.
+func (g *Gate) escalate(ctx context.Context, req Request, canon string, remember func() error) Decision {
 	if g.Judge != nil {
 		v, reason, err := g.judge(ctx, req)
 		switch {
@@ -178,7 +190,28 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 			return Decision{Via: "judge", Reason: orDefault(reason, "denied by the judge")}
 		}
 	}
-	return g.ask(ctx, req, canon, true)
+	return g.ask(ctx, req, canon, remember)
+}
+
+// shell decides a shell command line (ADR-0063 point 10). Only command rules
+// admit it, each command on its own: a regular expression or a risk level
+// never does, though a deny or ask rule still fences it. A line pao could not
+// resolve is never let through unasked; it goes to the operator with the
+// reason, and an unanswered question refuses it (point 4, ADR-0004 point 3).
+// An "always" remembers each command, never the line as a pattern.
+func (g *Gate) shell(ctx context.Context, req Request, act action.Action) Decision {
+	if r := act.Refused; r != nil {
+		req.Note = "pao could not resolve the line, so no rule can allow it: " + r.Error()
+		d := g.ask(ctx, req, act.Input, nil)
+		if !d.Allow && d.Via == "closed" {
+			d.Reason += "; " + req.Note
+		}
+		return d
+	}
+	if g.Policy.AdmitsCommands(act.Commands) {
+		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
+	}
+	return g.escalate(ctx, req, act.Input, func() error { return g.Policy.RememberCommands(act.Commands) })
 }
 
 // judge asks the judge with its own time limit.
@@ -209,11 +242,12 @@ func (g *Gate) judge(ctx context.Context, req Request) (Verdict, string, error) 
 	}
 }
 
-// ask puts the action to the operator. remember says whether an "always"
-// answer is written back: not for an action an ask rule matched, since the ask
-// rule comes before any allow and would ask again, so an allow written back
-// would only look like it holds.
-func (g *Gate) ask(ctx context.Context, req Request, canon string, remember bool) Decision {
+// ask puts the action to the operator. remember writes an "always" answer
+// back; nil means none is: not for an action an ask rule matched, since the
+// ask rule comes before any allow and would ask again, so an allow written
+// back would only look like it holds, and not for a line pao could not
+// resolve, which no rule can allow.
+func (g *Gate) ask(ctx context.Context, req Request, canon string, remember func() error) Decision {
 	if g.Asker == nil {
 		return closed("no operator is configured to approve this action")
 	}
@@ -234,11 +268,11 @@ func (g *Gate) ask(ctx context.Context, req Request, canon string, remember bool
 	if !ans.Allow {
 		return Decision{Via: "operator", Reason: orDefault(ans.Reason, "denied by the operator")}
 	}
-	if ans.Remember && !remember {
-		return Decision{Allow: true, Via: "operator", Reason: "approved by the operator for this once: a rule asks about it every time"}
+	if ans.Remember && remember == nil {
+		return Decision{Allow: true, Via: "operator", Reason: "approved by the operator for this once: no rule can allow it unasked"}
 	}
 	if ans.Remember {
-		if err := g.Policy.Remember(req.Tool, canon); err != nil {
+		if err := remember(); err != nil {
 			// The action is approved for this once; only the write-back failed.
 			return Decision{Allow: true, Via: "operator", Reason: "approved by the operator (not remembered: " + err.Error() + ")"}
 		}
