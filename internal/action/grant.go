@@ -3,6 +3,7 @@ package action
 import (
 	"errors"
 	"fmt"
+	"net"
 	"path"
 	"regexp"
 	"slices"
@@ -76,8 +77,9 @@ type Deny struct {
 	Binary string `yaml:"binary"`
 	// Subcommands refuses the command when any argument is one of them.
 	Subcommands []string `yaml:"subcommands"`
-	// Flags refuses it when any argument is one of them, or one of them with
-	// a value after '='.
+	// Flags refuses it when any argument gives one of them: as written, a
+	// long one with a value after '=' or abbreviated, a short one inside a
+	// cluster.
 	Flags []string `yaml:"flags"`
 	// Args refuses it when any argument matches one of these patterns.
 	Args []string `yaml:"args"`
@@ -91,11 +93,33 @@ var (
 	wrapperNames     = set("timeout", "nice", "nohup")
 )
 
+// numericHost reports whether host is made only of numbers, decimal or 0x
+// hex, which a resolver may read as an address in a form other than a dotted
+// quad: 2130706433 and 0x7f000001 are both 127.0.0.1.
+func numericHost(host string) bool {
+	for _, p := range strings.Split(host, ".") {
+		hex := strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X")
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(p, "0x"), "0X"), "0123456789abcdefABCDEF")
+		if p == "" || digits != "" || (!hex && strings.ContainsAny(p, "abcdefABCDEF")) {
+			return false
+		}
+	}
+	return true
+}
+
+// dottedQuad reports whether host is an IPv4 address written as four decimal
+// numbers, the one numeric form a grant accepts: ParseIP reads IPv4 in no
+// other form, and the host pattern keeps out IPv6.
+func dottedQuad(host string) bool {
+	ip := net.ParseIP(host)
+	return ip != nil && ip.To4() != nil
+}
+
 // Validate reports whether g is a whole grant, and normalizes its defaults.
 func (g *Grant) Validate() error {
 	var errs []error
-	if !hostPattern.MatchString(g.Host) {
-		errs = append(errs, fmt.Errorf("host %q is not a host name", g.Host))
+	if !hostPattern.MatchString(g.Host) || (numericHost(g.Host) && !dottedQuad(g.Host)) {
+		errs = append(errs, fmt.Errorf("host %q is not a host name or a dotted IPv4 address", g.Host))
 	}
 	if !grantUserPattern.MatchString(g.User) {
 		errs = append(errs, fmt.Errorf("user %q is not a login user name", g.User))
@@ -310,11 +334,10 @@ func (g Grant) denies(c Command) (string, bool) {
 			return c.Binary, true
 		}
 		for _, a := range args {
-			name, _, _ := strings.Cut(a, "=")
 			switch {
 			case slices.Contains(d.Subcommands, a):
 				return c.Binary + " " + a, true
-			case slices.Contains(d.Flags, a) || (strings.HasPrefix(a, "--") && slices.Contains(d.Flags, name)):
+			case d.flagged(a):
 				return c.Binary + " " + a, true
 			case slices.ContainsFunc(d.Args, func(p string) bool { return globMatch(p, a) }):
 				return c.Binary + " " + a, true
@@ -322,6 +345,31 @@ func (g Grant) denies(c Command) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// flagged reports whether arg gives one of the denied flags in any form a
+// program reads it: as written, a long one with a value after '=' or cut short
+// to a prefix (getopt takes an unambiguous one), or a short one inside a
+// cluster (-rf gives -f).
+func (d Deny) flagged(arg string) bool {
+	if len(arg) < 2 || arg[0] != '-' {
+		return false
+	}
+	if slices.Contains(d.Flags, arg) {
+		return true
+	}
+	if strings.HasPrefix(arg, "--") {
+		name, _, _ := strings.Cut(arg, "=")
+		return len(name) > 2 && slices.ContainsFunc(d.Flags, func(f string) bool {
+			return strings.HasPrefix(f, "--") && strings.HasPrefix(f, name)
+		})
+	}
+	for _, r := range arg[1:] {
+		if slices.Contains(d.Flags, "-"+string(r)) {
+			return true
+		}
+	}
+	return false
 }
 
 func sudoUser(c Command) string {

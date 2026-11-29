@@ -232,3 +232,36 @@ func TestAnOptionsValueIsConsumedNotReadAsAnArgument(t *testing.T) {
 	o := check(t, "journalctl -n 50 extra", g)
 	assert.Equal(t, "extra", o.Reason.Component, "the rule admits no argument")
 }
+
+func TestADeniedFlagIsCaughtInAClusterOrCutShort(t *testing.T) {
+	g := Grant{Host: LocalHost, User: "ops",
+		Allow: []Allow{{Binary: "rm", Flags: []string{"-r", "-f", "-v", "--recursive", "--verbose"}, Args: []string{"*"}}},
+		Deny:  []Deny{{Binary: "rm", Flags: []string{"-f", "--recursive"}}}}
+	for line, component := range map[string]string{
+		"rm -rf /x":         "rm -rf",
+		"rm -vf /x":         "rm -vf",
+		"rm --recur /x":     "rm --recur",
+		"rm --recursive /x": "rm --recursive",
+		"rm --rec=1 /x":     "rm --rec=1",
+	} {
+		o := check(t, line, g)
+		assert.Equal(t, Denied, o.Effect, line)
+		assert.Equal(t, component, o.Reason.Component, line)
+	}
+	for _, line := range []string{"rm -rv /x", "rm --verbose /x"} {
+		assert.NotEqual(t, Denied, check(t, line, g).Effect, line)
+	}
+	assert.Equal(t, Denied, check(t, "rm -- -f", g).Effect, "a deny errs towards refusing: it reads every argument, even past --")
+	assert.False(t, Deny{Flags: []string{"--recursive"}}.flagged("--"), "a bare -- is no prefix of anything")
+}
+
+func TestANumericHostMustBeADottedQuad(t *testing.T) {
+	for _, host := range []string{"0", "127.1", "2130706433", "0x7f000001", "0x7f.1", "010.0.0.1", "::1", "[::1]", "1.2.3.4.5"} {
+		g := Grant{Host: host, User: "u"}
+		assert.ErrorContains(t, g.Validate(), "dotted IPv4", host)
+	}
+	for _, host := range []string{"10.0.0.1", "0.0.0.0", "deadbeef", "web1", "1e100.net"} {
+		g := Grant{Host: host, User: "u"}
+		assert.NoError(t, g.Validate(), host)
+	}
+}

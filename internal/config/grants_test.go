@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"path/filepath"
 	"testing"
 
@@ -48,8 +49,8 @@ func TestCommandGrantsAreReadByTag(t *testing.T) {
 
 func TestABadGrantIsRefusedAtLoad(t *testing.T) {
 	for name, c := range map[string]struct{ yaml, want string }{
-		"tag":     {"command_grants: {Bad: {host: h, user: u}}\n", `tag "Bad"`},
-		"host":    {"command_grants: {t: {host: 'a b', user: u}}\n", "t: host"},
+		"tag":  {"command_grants: {Bad: {host: h, user: u}}\n", `tag "Bad"`},
+		"host": {"command_grants: {t: {host: 'a b', user: u}}\n", "t: host"},
 	} {
 		_, err := loadNode(t, c.yaml)
 		require.Error(t, err, name)
@@ -61,11 +62,11 @@ func TestABadGrantIsRefusedAtLoad(t *testing.T) {
 }
 
 func TestAGrantToThisNodeAsPaosOwnUserIsRefused(t *testing.T) {
-	self := node{user: "pao", names: []string{action.LocalHost, "box.lan", "box"}}
+	self := node{user: "pao", names: []string{action.LocalHost, "box.lan", "box", "192.168.7.7"}}
 	grant := func(host, user string) map[string]action.Grant {
 		return map[string]action.Grant{"t": {Host: host, User: user}}
 	}
-	for _, host := range []string{"localhost", "LOCALHOST", "box", "box.lan", "127.0.0.1", "127.1.2.3", "a.localhost"} {
+	for _, host := range []string{"localhost", "LOCALHOST", "localhost.", "box", "box.lan", "box.lan.", "127.0.0.1", "127.1.2.3", "a.localhost", "0.0.0.0", "192.168.7.7"} {
 		err := validateGrants(grant(host, "pao"), self)
 		assert.ErrorContains(t, err, "would reach pao's own secrets", host)
 		assert.NoError(t, validateGrants(grant(host, "ops"), self), "another user on this node is the host's own fence")
@@ -73,8 +74,19 @@ func TestAGrantToThisNodeAsPaosOwnUserIsRefused(t *testing.T) {
 	assert.NoError(t, validateGrants(grant("web1", "pao"), self), "the same name on another host is another account")
 	assert.ErrorContains(t, validateGrants(grant("localhost", "ops"), node{names: []string{action.LocalHost}}), "needs pao's own user known")
 
-	// the real node: pao's own user is refused
+	for _, host := range []string{"::1", "0", "2130706433", "0x7f000001", "127.1"} {
+		assert.ErrorContains(t, validateGrants(grant(host, "pao"), self), "dotted IPv4", "%s: another spelling of this node is no host at all", host)
+	}
+
+	// the real node: pao's own user is refused, by name and by its own address
 	me := thisNode()
 	require.NotEmpty(t, me.user)
 	assert.Error(t, validateGrants(grant(action.LocalHost, me.user), me))
+	addrs, err := net.InterfaceAddrs()
+	require.NoError(t, err)
+	for _, a := range addrs {
+		if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil {
+			assert.ErrorContains(t, validateGrants(grant(ipn.IP.String(), me.user), me), "own secrets", ipn.IP.String())
+		}
+	}
 }

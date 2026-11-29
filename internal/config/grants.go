@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"os/user"
 	"slices"
@@ -29,15 +30,27 @@ func thisNode() node {
 		short, _, _ := strings.Cut(h, ".")
 		n.names = append(n.names, h, short)
 	}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok {
+				n.names = append(n.names, ipn.IP.String())
+			}
+		}
+	}
 	return n
 }
 
-// local reports whether host names the node itself: one of its names, or a
-// loopback address.
+// local reports whether host names the node itself: one of its names or
+// addresses, a loopback address, or the unspecified one (0.0.0.0 reaches this
+// node). A grant's host is a name or a dotted IPv4 address (action.Grant
+// refuses any other numeric form), so these are the forms to catch.
 func (n node) local(host string) bool {
-	h := strings.ToLower(host)
+	h := strings.TrimSuffix(strings.ToLower(host), ".")
+	if ip := net.ParseIP(h); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return true
+	}
 	return slices.ContainsFunc(n.names, func(name string) bool { return strings.ToLower(name) == h }) ||
-		strings.HasPrefix(h, "127.") || strings.HasSuffix(h, ".localhost")
+		h == action.LocalHost || strings.HasSuffix(h, ".localhost")
 }
 
 // validateGrants checks each grant, keyed by the tag that confers it. A grant
