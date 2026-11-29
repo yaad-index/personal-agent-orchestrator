@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,13 +14,31 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
+// lockedBuffer is a log the node's goroutines write while the test reads it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // TestAFailedRestartSaysWhichStepFailedAndIsLogged restarts an agent whose
 // second start exits at once: the answer says it was stopped and starting it
 // again failed, and the node's log has it too (#285).
 func TestAFailedRestartSaysWhichStepFailedAndIsLogged(t *testing.T) {
-	var logs bytes.Buffer
+	logs := &lockedBuffer{}
 	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
 
 	var marker string
