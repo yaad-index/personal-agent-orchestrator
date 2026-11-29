@@ -7,13 +7,17 @@ import (
 	"slices"
 	"strings"
 
+	"context"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
+	"sort"
 )
 
 // nodeInfo is what the node is and the agents it holds, for the management
@@ -186,4 +190,74 @@ func channelsOf(providers []config.Provider, chans []config.Channel) []local.Cha
 		out = append(out, ch)
 	}
 	return out
+}
+
+// bundlesOf lists the tags as bundles for the Tags page (ADR-0065): every tag
+// the registry defines or something here carries, each with its tools and
+// rules as configured, and the local agents, recipes and open tasks carrying
+// it, read afresh.
+func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
+	return func(ctx context.Context) ([]local.BundleJSON, error) {
+		by := map[string]*local.BundleJSON{}
+		get := func(name string) *local.BundleJSON {
+			b, ok := by[name]
+			if !ok {
+				b = &local.BundleJSON{Name: name, Tools: []string{}, Rules: []local.RuleJSON{}, Agents: []string{}, Recipes: []string{}, Tasks: []local.TaskRefJSON{}}
+				by[name] = b
+			}
+			return b
+		}
+		for name, def := range o.Tags {
+			b := get(name)
+			b.Declared = true
+			b.Tools = append(b.Tools, def.Tools...)
+			for _, r := range def.Policy {
+				b.Rules = append(b.Rules, local.RuleJSON{Tool: r.Tool, Match: r.Match, Effect: string(r.Effect)})
+			}
+		}
+		for g := range o.CommandGrants {
+			b := get(g)
+			b.Declared = true
+			b.Tools = append(b.Tools, action.ExecTool(g))
+		}
+		for _, a := range reg.All() {
+			if a.Profile.Node != "" {
+				continue
+			}
+			for _, t := range a.Profile.Tags {
+				get(t).Agents = append(get(t).Agents, a.Profile.Name)
+			}
+		}
+		recipes, err := recipesOf(m)()
+		if err != nil {
+			slog.Warn("tags: the recipes could not be read, so what they carry is not shown", "error", err)
+		}
+		for _, r := range recipes {
+			for _, t := range r.Tags {
+				get(t).Recipes = append(get(t).Recipes, r.Name)
+			}
+		}
+		if tasks != nil {
+			es, err := tasks(ctx)
+			if err != nil {
+				slog.Warn("tags: some tasks could not be read", "error", err)
+			}
+			for _, e := range es {
+				if e.Folder != task.FolderOpen {
+					continue
+				}
+				for _, t := range e.Task.Tags {
+					get(t).Tasks = append(get(t).Tasks, local.TaskRefJSON{ID: e.Task.ID, Title: e.Task.Title})
+				}
+			}
+		}
+		out := make([]local.BundleJSON, 0, len(by))
+		for _, b := range by {
+			sort.Strings(b.Agents)
+			sort.Strings(b.Recipes)
+			out = append(out, *b)
+		}
+		slices.SortFunc(out, func(a, b local.BundleJSON) int { return strings.Compare(a.Name, b.Name) })
+		return out, nil
+	}
 }

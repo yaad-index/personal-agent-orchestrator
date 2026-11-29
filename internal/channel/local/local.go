@@ -81,6 +81,7 @@ type Server struct {
 	questions func() []QuestionJSON
 	recipes   func() ([]RecipeJSON, error)
 	tags      func() ([]TagJSON, error)
+	bundles   func(ctx context.Context) ([]BundleJSON, error)
 	channels  []ChannelJSON
 	// channelConfig is the channel configuration's view and change.
 	channelConfig ChannelConfigAPI
