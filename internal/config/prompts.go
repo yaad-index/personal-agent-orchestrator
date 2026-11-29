@@ -15,8 +15,15 @@ var promptKeys = []string{"Enter", "Escape", "Tab", "Space", "Up", "Down", "Left
 
 var promptChar = regexp.MustCompile(`^[A-Za-z0-9]$`)
 
-// checkPrompts checks a template's start-up prompts (ADR-0065 point 15).
-func checkPrompts(ps []core.StartPrompt) error {
+// checkPrompts checks a template's start-up prompts (ADR-0065 point 15) and
+// how its backend's menus look (ADR-0067 point 2).
+func checkPrompts(p core.Profile) error {
+	if p.Blocking != "" {
+		if _, err := regexp.Compile(p.Blocking); err != nil {
+			return fmt.Errorf("blocking: %w", err)
+		}
+	}
+	ps := p.Prompts
 	for i, q := range ps {
 		at := fmt.Sprintf("prompts[%d]", i)
 		switch {

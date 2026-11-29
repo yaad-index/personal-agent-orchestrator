@@ -272,6 +272,16 @@ prompts:
 
 `match` is a regular expression over the agent's screen. `keys` are what answer it, in order: named keys (`Enter`, `Escape`, `Tab`, `Space`, the arrows, `Home`, `End`, `PageUp`, `PageDown`) or single letters and digits, never a line of text. A question is answered only for an agent the operator configured or one spawned from a recipe, and only while it starts.
 
+A menu no prompt answers is put to you instead, if the template says how its backend's menus look:
+
+```yaml
+blocking: '(?m)^\s*❯ '   # Claude Code marks the highlighted option with ❯
+```
+
+While the agent starts, a screen that matches `blocking`, isn't ready and matches no prompt is sent to you on the agent's channels and listed at `GET /v1/prompts`. You see the foot of the screen, quoted as it is, and pao's reading of the menu: each option with the keys that would choose it, worked out from where it sits relative to the highlighted one (`sends: Down Down Enter`), never from what the screen says. Answer with `/pao choose <question> <number>`, `leave` (send nothing; the agent stays not ready) or `stop` (end the agent), or with the buttons. Before sending, pao looks at the screen again: if the menu has changed or its highlight moved, nothing is sent and you're told, and the menu on screen now is asked about next. A question nobody answers expires when the agent's ready timeout runs out.
+
+The screen is the agent's own output and can be made to look like a menu. That's why pao only shows it and never answers it by itself, and why the keys it sends are only arrows and Enter.
+
 A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Convert such files once with `pao config migrate /path/to/pao.yaml`. It splits each one into a template, named after the agent, and an agent file, keeping every setting and its comments, and leaves the original beside it as `<file>.pre-0065`. Templates that came out alike can be merged by hand afterwards.
 
 ### Recipes

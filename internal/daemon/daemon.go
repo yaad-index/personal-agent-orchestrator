@@ -46,6 +46,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/transport"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
@@ -233,6 +234,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		auth = governorScoped{inner: auth, governor: g, serving: governorServing}
 	}
 
+	// prompts holds the menu questions put to the operator; it is made with
+	// the gate's notifier once the channel layer exists.
+	var prompts *prompt.Pending
 	var ctlOpts []control.Option
 	if opts.PromptSettle > 0 {
 		ctlOpts = append(ctlOpts, control.WithSettle(opts.PromptSettle))
@@ -314,6 +318,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// whose workdir is the operator's own, and for a temporary agent, whose
 		// workdir's settings its adapter shuts out (ADR-0033). Any other agent's
 		// question is left for a person.
+		// A menu no prompt answers is put to the operator (ADR-0067 point 3),
+		// through the registry made with the gate's notifier below.
+		control.WithAsk(func(ctx context.Context, q prompt.Question) error { return prompts.Ask(ctx, q) }),
 		control.WithPrompts(func(p core.Profile) []control.Prompt {
 			if !configured(p.Name) && !p.Provisioned {
 				return nil
@@ -353,6 +360,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	hook := &launchHook{plane: plane}
 	router := route.New(reg, hook, plane)
 	layer := comm.New(store, router)
+	// made before any agent is launched, so the plane's ask always finds it
+	prompts = prompt.NewPending(gateNotifier{layer: layer})
 	// The agents' log channels, as their profiles name them now.
 	logChannels := logChannelsOf(reg, cfg.Orchestrator.Channels)
 	layer.SetLogChannels(logChannels)
@@ -517,6 +526,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		meshNode.SetSink(dir)
 		layer.SetNode(id.NodeID, meshNode.Knows)
 		pending.SetNode(id.NodeID)
+		prompts.SetNode(id.NodeID)
 		meshNode.SetNodeServer(meshNodeServer{
 			layer: layer, life: life, mgr: mgr, harvest: harvests, streams: streams,
 			watcher: watch, pending: pending,
@@ -553,7 +563,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// request's delivery starts it again.
 		layer.SetGovernorReset(func(ctx context.Context) error { return life.Stop(ctx, g) })
 	}
-	layer.SetCommands(chatCommands{streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer})
+	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -608,7 +618,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	uiSessions := webui.NewSessions()
-	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithRecipes(recipesOf(mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, auth, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, auth, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	localOpts = append(localOpts, local.WithRestart(func() {
 		select {

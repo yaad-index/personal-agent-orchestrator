@@ -17,7 +17,7 @@ var ReservedNames = []string{"pao", "operator"}
 // must not carry one as its name: "/pao <name> <message>" addresses an agent, so an
 // agent named like a command could never be reached that way. The command table
 // is checked against this list.
-var CommandWords = []string{"agent", "agents", "allow", "always", "bind", "bindings", "deny", "file", "help", "kill", "log", "spawn", "stream", "tag", "unbind", "view"}
+var CommandWords = []string{"agent", "agents", "allow", "always", "bind", "bindings", "choose", "deny", "file", "help", "kill", "log", "spawn", "stream", "tag", "unbind", "view"}
 
 // Profile is the agent-intrinsic configuration of one agent (ADR-0001 point 4).
 // Only the fields the built milestones consume are present; later milestones
@@ -60,6 +60,10 @@ type Profile struct {
 	// the keys that answer it (ADR-0065 point 15): what this template knows of
 	// its backend's menus, answered after its adapter's own.
 	Prompts []StartPrompt `yaml:"prompts"`
+	// Blocking is a regular expression over the pane that matches while the
+	// backend waits on a menu of any kind (ADR-0067 point 2). A menu it
+	// matches that no prompt answers is put to the operator.
+	Blocking string `yaml:"blocking"`
 	// Account names the account the agent draws on (ADR-0015 point 3), one of
 	// the node's configured accounts. The account's credential stays in the
 	// orchestrator config, never here (ADR-0015 point 4).

@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 )
 
 // Terminal is the terminal driver the control plane runs agents through. The
@@ -76,6 +79,8 @@ type Plane struct {
 	prompts func(core.Profile) []Prompt
 	// settle is how long a question must be shown before it is answered.
 	settle time.Duration
+	// ask puts a menu no prompt answers to the operator; nil leaves it.
+	ask func(ctx context.Context, q prompt.Question) error
 	// clock tells the time start-up questions are timed by.
 	clock func() time.Time
 	// prefix is the node's message prefix, for an agent whose profile sets
@@ -86,6 +91,13 @@ type Plane struct {
 // WithSettle sets how long a start-up question must have been shown before it
 // is answered, and before an answer that did not take is sent again.
 func WithSettle(d time.Duration) Option { return func(p *Plane) { p.settle = d } }
+
+// WithAsk sets how a menu no start-up prompt answers is put to the operator
+// (ADR-0067 point 3): ask returns once the question is answered, with the
+// answer's error, or once ctx ends.
+func WithAsk(ask func(ctx context.Context, q prompt.Question) error) Option {
+	return func(p *Plane) { p.ask = ask }
+}
 
 // WithPrompts sets the start-up questions the plane answers for an agent while
 // waiting for it to be ready. Each is answered at most once per start: one that
@@ -146,6 +158,12 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 	if err != nil {
 		return fmt.Errorf("startup.ready_pattern: %w", err)
 	}
+	var blocking *regexp.Regexp
+	if prof.Blocking != "" && p.ask != nil {
+		if blocking, err = regexp.Compile(prof.Blocking); err != nil {
+			return fmt.Errorf("blocking: %w", err)
+		}
+	}
 
 	exists, err := p.term.HasSession(ctx, prof.Name)
 	if err != nil {
@@ -179,9 +197,40 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 	shown := make([]time.Time, len(prompts))
 	last := make([]time.Time, len(prompts))
 	deadline := time.Now().Add(prof.Startup.ReadyTimeout)
+
+	// A menu no prompt answers, asked of the operator: one question at a time,
+	// and the same menu not asked again unless its answer found it gone. The
+	// question expires when Launch returns.
+	askCtx, cancelAsk := context.WithCancel(ctx)
+	defer cancelAsk()
+	answers := make(chan error, 1)
+	var (
+		asking       bool
+		asked        *prompt.Menu
+		askedParsed  bool
+		blockedSince time.Time
+		stopped      atomic.Bool
+	)
+	// once the operator chose to stop it, Launch returns only after the stop
+	// is done, which the question's return tells
+	stoppedErr := func() error {
+		if asking {
+			select {
+			case <-answers:
+			case <-ctx.Done():
+			}
+		}
+		return fmt.Errorf("agent %q: the operator stopped it while it waited on a menu", prof.Name)
+	}
 	for {
+		if stopped.Load() {
+			return stoppedErr()
+		}
 		pane, err := p.term.Capture(ctx, prof.Name)
 		if err != nil {
+			if stopped.Load() {
+				return stoppedErr()
+			}
 			return err
 		}
 		if ready.MatchString(pane) {
@@ -208,6 +257,35 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 			slog.Info("answering a start-up question", "agent", prof.Name, "question", q.About, "try", answered[i])
 			if err := p.term.SendKeys(ctx, prof.Name, q.Keys...); err != nil {
 				return fmt.Errorf("agent %q: answering %q: %w", prof.Name, q.About, err)
+			}
+		}
+		if blocking != nil {
+			known := false
+			for _, q := range prompts {
+				known = known || q.Pattern.MatchString(pane)
+			}
+			if !known && blocking.MatchString(pane) {
+				if blockedSince.IsZero() {
+					blockedSince = now
+				}
+				m, parsed := prompt.Parse(pane)
+				fresh := asked == nil || askedParsed != parsed || !asked.Same(m)
+				if !asking && fresh && now.Sub(blockedSince) >= p.settle {
+					asking, asked, askedParsed = true, &m, parsed
+					q := prompt.Question{Agent: prof.Name, Excerpt: excerpt(pane), Menu: m, Parsed: parsed, Apply: p.applier(prof, blocking, m, &stopped)}
+					slog.Info("asking the operator about a menu no prompt answers", "agent", prof.Name, "options", len(m.Options))
+					go func() { answers <- p.ask(askCtx, q) }()
+				}
+			} else {
+				blockedSince = time.Time{}
+			}
+			select {
+			case err := <-answers:
+				asking = false
+				if errors.Is(err, prompt.ErrChanged) {
+					asked = nil
+				}
+			default:
 			}
 		}
 		if !time.Now().Before(deadline) {
@@ -273,4 +351,42 @@ func AsReadinessError(err error) (*ReadinessError, bool) {
 		return re, true
 	}
 	return nil, false
+}
+
+// applier carries out the operator's answer to menu m: an option's keys only
+// if the pane still shows m with its cursor in place (ADR-0067 point 6).
+func (p *Plane) applier(prof core.Profile, blocking *regexp.Regexp, m prompt.Menu, stopped *atomic.Bool) func(context.Context, prompt.Choice) error {
+	return func(ctx context.Context, c prompt.Choice) error {
+		switch {
+		case c.Leave:
+			return nil
+		case c.Stop:
+			stopped.Store(true)
+			return p.Kill(ctx, prof)
+		}
+		pane, err := p.term.Capture(ctx, prof.Name)
+		if err != nil {
+			return err
+		}
+		now, ok := prompt.Parse(pane)
+		if !blocking.MatchString(pane) || !ok || !now.Same(m) {
+			return prompt.ErrChanged
+		}
+		keys := m.Keys(c.Option)
+		slog.Info("answering a menu as the operator chose", "agent", prof.Name, "option", m.Options[c.Option], "keys", keys)
+		return p.term.SendKeys(ctx, prof.Name, keys...)
+	}
+}
+
+// excerptLines is how much of the pane's foot a menu question shows.
+const excerptLines = 24
+
+// excerpt is the foot of the pane, where a menu is, without trailing blank
+// lines.
+func excerpt(pane string) string {
+	lines := strings.Split(strings.TrimRight(pane, " \n"), "\n")
+	if len(lines) > excerptLines {
+		lines = lines[len(lines)-excerptLines:]
+	}
+	return strings.Join(lines, "\n")
 }

@@ -19,6 +19,15 @@ func TestATemplateCarriesTheBackendsStartUpPrompts(t *testing.T) {
 	assert.NoError(t, err, "named keys, a digit")
 }
 
+func TestATemplateSaysHowItsBackendsMenusLook(t *testing.T) {
+	p, err := ParseTemplate([]byte("backend: claude-code\nblocking: '(?m)^\\s*❯ '\n"))
+	require.NoError(t, err)
+	assert.Equal(t, `(?m)^\s*❯ `, p.Blocking)
+	_, err = ParseTemplate([]byte("backend: x\nblocking: '('\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "blocking:")
+}
+
 func TestATemplatesPromptIsRefused(t *testing.T) {
 	for name, c := range map[string]struct{ prompt, want string }{
 		"no about":     {"  - match: x\n    keys: [Enter]\n", "about"},

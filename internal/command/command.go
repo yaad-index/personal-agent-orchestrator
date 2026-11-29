@@ -31,6 +31,9 @@ type Ops interface {
 	Log(ctx context.Context, agent, action string) error
 	// Decide answers a gate question: decision is "allow", "always" or "deny".
 	Decide(ctx context.Context, id, decision, reason string) error
+	// Choose answers a menu an agent waits on (ADR-0067 point 3): choice is an
+	// option's number, "leave" or "stop".
+	Choose(ctx context.Context, id, choice string) error
 	// Agents lists the agents the operator may reach under the access matrix,
 	// as the node's agent list shows them: an agent out of reach is left out, as
 	// if it did not exist (ADR-0012 point 4).
@@ -150,6 +153,7 @@ var table = []spec{
 	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", operator: true, run: decide("allow")},
 	{word: "always", args: "<question>", about: "allow what a gate question asks, and remember it", operator: true, run: decide("always")},
 	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", operator: true, run: decide("deny")},
+	{word: "choose", args: "<question> <option>|leave|stop", about: "answer a menu an agent waits on: send the keys of an option by its number, send nothing, or stop the agent", operator: true, run: runChoose},
 }
 
 // Words returns the command words, in table order.
@@ -354,6 +358,16 @@ func runLog(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Re
 	return Result{Reply: fmt.Sprintf("%s's log channel is resumed", args[0])}, true
 }
 
+func runChoose(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+	if len(args) != 2 {
+		return Result{}, false
+	}
+	if err := ops.Choose(ctx, args[0], args[1]); err != nil {
+		return Result{Reply: err.Error()}, true
+	}
+	return Result{Reply: fmt.Sprintf("%s: %s", args[0], args[1])}, true
+}
+
 func decide(decision string) func(context.Context, Ops, Caller, []string, string) (Result, bool) {
 	return func(ctx context.Context, ops Ops, _ Caller, args []string, rest string) (Result, bool) {
 		if len(args) == 0 || (decision != "deny" && len(args) != 1) {
@@ -546,7 +560,7 @@ func isNumber(s string) bool {
 // notProposable are the command words a governor may not propose (ADR-0030):
 // help answers nothing to run, and a gate question is answered by the operator
 // alone.
-var notProposable = map[string]bool{"help": true, "allow": true, "always": true, "deny": true}
+var notProposable = map[string]bool{"help": true, "allow": true, "always": true, "deny": true, "choose": true}
 
 // Proposal is one command a governor may propose, as its instructions list it.
 type Proposal struct {

@@ -60,6 +60,11 @@ func (c *cmdOps) File(_ context.Context, agent, path string) (command.File, erro
 	return command.File{Name: path, Data: []byte(agent)}, nil
 }
 
+func (c *cmdOps) Choose(_ context.Context, id, choice string) error {
+	c.calls = append(c.calls, "choose "+id+" "+choice)
+	return nil
+}
+
 func (c *cmdOps) Decide(_ context.Context, id, decision, _ string) error {
 	c.calls = append(c.calls, decision+" "+id)
 	return nil
