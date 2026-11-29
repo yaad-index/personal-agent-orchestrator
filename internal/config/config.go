@@ -139,6 +139,9 @@ type Orchestrator struct {
 	// point 4): an OpenAI-compatible transcription endpoint. Unset, voice is
 	// refused with a reason and audio never leaves the node.
 	Speech *Speech `yaml:"speech"`
+	// InboxDays is how long media kept for agents stays in the inbox
+	// (ADR-0066 point 2). Default 30.
+	InboxDays int `yaml:"inbox_days"`
 }
 
 // Secret is one secret a task may name. Its value is in the daemon's
@@ -1042,6 +1045,12 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}
 	if err := checkSpeech(o); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	switch {
+	case o.InboxDays < 0:
+		return nil, fmt.Errorf("%s: inbox_days must be positive", path)
+	case o.InboxDays == 0:
+		o.InboxDays = DefaultInboxDays
 	}
 	if err := checkUpstreamSecrets(path, o.MCPUpstreams, o.Secrets); err != nil {
 		return nil, err

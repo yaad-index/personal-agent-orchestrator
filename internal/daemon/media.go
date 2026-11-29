@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -188,4 +189,66 @@ func humanSize(n int64) string {
 		return fmt.Sprintf("%.0f KB", float64(n)/(1<<10))
 	}
 	return fmt.Sprintf("%d bytes", n)
+}
+
+// sweep removes media kept longer than keep from every agent's inbox, and an
+// agent's inbox left empty. It reports how many files it removed; a file it
+// cannot remove is logged and left for the next sweep.
+func (b *inbox) sweep(keep time.Duration) int {
+	agents, err := os.ReadDir(b.dir)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("inbox: could not be read for its sweep", "error", err)
+		}
+		return 0
+	}
+	cutoff := b.now().Add(-keep)
+	removed := 0
+	for _, a := range agents {
+		if !a.IsDir() {
+			continue
+		}
+		dir := filepath.Join(b.dir, a.Name())
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			slog.Warn("inbox: an agent's inbox could not be read for its sweep", "agent", a.Name(), "error", err)
+			continue
+		}
+		left := len(files)
+		for _, f := range files {
+			info, err := f.Info()
+			if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(dir, f.Name())); err != nil {
+				slog.Warn("inbox: kept media could not be removed", "agent", a.Name(), "error", err)
+				continue
+			}
+			removed++
+			left--
+		}
+		if left == 0 {
+			_ = os.Remove(dir)
+		}
+	}
+	return removed
+}
+
+// sweepEvery sweeps at once and then every interval, until ctx ends.
+func (b *inbox) sweepEvery(ctx context.Context, keep, interval time.Duration) {
+	if n := b.sweep(keep); n > 0 {
+		slog.Info("inbox: media past its retention removed", "files", n)
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n := b.sweep(keep); n > 0 {
+				slog.Info("inbox: media past its retention removed", "files", n)
+			}
+		}
+	}
 }

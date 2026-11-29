@@ -140,6 +140,8 @@ The agent then reads what was said, and where the recording is kept:
 
 Without `speech`, a voice note or an audio file is refused, and the recording goes nowhere. A recording the endpoint can't transcribe is refused with why, and nothing is kept. Choose the endpoint knowing a person's voice goes there: one on your own network keeps it there.
 
+Kept media lasts `inbox_days`, 30 by default, and is removed at start and daily after that. The management UI never serves it.
+
 Media is taken only for a configured agent of this node, up to 20 MB, and only from someone the channel admits. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: voice without `speech`, a recording longer than `max_seconds`, a sticker or a location, media for a temporary agent, or one too large.
 
 ## The file pao manages

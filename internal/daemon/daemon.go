@@ -676,6 +676,12 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		box.speech, box.maxSeconds = c, sp.MaxSeconds
 	}
 	layer.SetMedia(box)
+	// Kept media lasts inbox_days, swept now and then daily (ADR-0066 point 2).
+	days := cfg.Orchestrator.InboxDays
+	if days <= 0 {
+		days = config.DefaultInboxDays
+	}
+	go box.sweepEvery(ctx, time.Duration(days)*24*time.Hour, 24*time.Hour)
 	// Every channel is known now: the bindings kept from before can be applied.
 	streams.restore()
 	adaptersCtx, stopAdapters := context.WithCancel(ctx)
