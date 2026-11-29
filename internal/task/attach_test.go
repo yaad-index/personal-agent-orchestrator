@@ -139,11 +139,13 @@ func TestAOneOffIsStartedForAProxiedToolItsTasksTagsCarry(t *testing.T) {
 	d.Tools = toolReach{"search__query": {"#r"}}
 	n := newTask("r")
 	n.Attachments.Tools = []string{"search__query"}
-	_, err := s.Create(context.Background(), access.Operator, n)
+	tk, err := s.Create(context.Background(), access.Operator, n)
 	require.NoError(t, err)
-	d.Pass(context.Background())
-	require.Eventually(t, func() bool { spawned, _ := o.snapshot(); return len(spawned) == 1 }, 5*time.Second, 10*time.Millisecond,
-		"the one-off carries r, which carries the tool (ADR-0065 point 8)")
+	// Wait for the assignment, the spawn's last write: returning at the spawn
+	// left it racing the test's cleanup of the task directory.
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	spawned, _ := o.snapshot()
+	assert.Len(t, spawned, 1, "the one-off carries r, which carries the tool (ADR-0065 point 8)")
 }
 
 func TestATaskWithASecretAndAProxiedToolIsRefusedAtCreate(t *testing.T) {
