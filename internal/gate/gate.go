@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 )
 
 func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
@@ -131,7 +133,7 @@ func DefaultAutoAllow() map[Risk]bool { return map[Risk]bool{RiskRead: true} }
 // of an error: a malformed request, a policy or judge failure, an operator who
 // cannot be reached and an unanswered question are all denials.
 func (g *Gate) Decide(ctx context.Context, req Request) Decision {
-	canon, err := canonical(req.Input)
+	canon, err := action.Canonical(req.Input)
 	if err != nil {
 		return closed("the action's input could not be read: " + err.Error())
 	}
@@ -249,7 +251,7 @@ func (g *Gate) ask(ctx context.Context, req Request, canon string, remember bool
 // but a deny binds them as it binds an agent (ADR-0062 point 5). An input that
 // cannot be read is refused, as Decide refuses it.
 func (g *Gate) Denied(tool string, input json.RawMessage) (string, bool) {
-	canon, err := canonical(input)
+	canon, err := action.Canonical(input)
 	if err != nil {
 		return "the action's input could not be read: " + err.Error(), true
 	}
@@ -268,26 +270,4 @@ func orDefault(s, d string) string {
 		return d
 	}
 	return s
-}
-
-// canonical re-encodes JSON with sorted keys and no insignificant whitespace,
-// so a rule matches the same action however the backend ordered its arguments.
-func canonical(raw json.RawMessage) (string, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return "{}", nil
-	}
-	var v any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber() // keep numbers exactly as written; float64 would reshape them
-	if err := dec.Decode(&v); err != nil {
-		return "", err
-	}
-	if dec.More() {
-		return "", errors.New("trailing data after the input")
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
 }
