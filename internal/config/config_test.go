@@ -17,6 +17,20 @@ import (
 
 func write(t *testing.T, path, body string) {
 	t.Helper()
+	// A profile written the old way, agent and template in one, goes in as the
+	// node now reads it: split by the same code as `pao config migrate`.
+	if filepath.Base(filepath.Dir(path)) == "profiles" && strings.HasSuffix(path, ".yaml") {
+		if name, tmpl, agent, err := SplitLegacy([]byte(body)); err == nil {
+			writeRaw(t, filepath.Join(filepath.Dir(path), name+".yaml"), string(tmpl))
+			writeRaw(t, filepath.Join(filepath.Dir(filepath.Dir(path)), "agents", filepath.Base(path)), string(agent))
+			return
+		}
+	}
+	writeRaw(t, path, body)
+}
+
+func writeRaw(t *testing.T, path, body string) {
+	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
@@ -894,7 +908,7 @@ func TestAProfileWithAnotherUsersLogChannelDoesNotLoad(t *testing.T) {
 	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\nuser: alice\nlog_channel: logs\n"+startup)
 	_, err := Load(filepath.Join(dir, "pao.yaml"))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), filepath.Join(dir, "profiles", "a.yaml"))
+	assert.Contains(t, err.Error(), filepath.Join(dir, "agents", "a.yaml"), "named by the agent's file, where log_channel lives")
 	assert.Contains(t, err.Error(), `log_channel "logs" is bob's`)
 }
 
