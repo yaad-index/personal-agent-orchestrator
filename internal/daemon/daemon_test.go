@@ -597,3 +597,14 @@ func TestWithTheNodesDefaultPrefixTheAgentReadsTheTextAloneAndAProfileMaySayOthe
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human@local]: hello b", n.next(t).Text, "its own setting, naming the channel it came in on")
 }
+
+func TestTheGateHookAnswersBeforeTheBackendStopsWaitingForIt(t *testing.T) {
+	l, err := backendLaunch(15 * time.Minute)
+	require.NoError(t, err)
+	_, within, ok := strings.Cut(l.Hook, " hook --within=")
+	require.True(t, ok, l.Hook)
+	d, err := time.ParseDuration(within)
+	require.NoError(t, err)
+	assert.Greater(t, d, 15*time.Minute, "it outlasts the operator's time to answer")
+	assert.Less(t, d, l.HookTimeout, "and answers before the backend gives up on it, which would let the call through")
+}

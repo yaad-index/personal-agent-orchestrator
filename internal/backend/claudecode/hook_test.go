@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -54,4 +55,26 @@ func TestHookOutput(t *testing.T) {
 		assert.Equal(t, tc.want, got.Out.Decision)
 		assert.Equal(t, "because", got.Out.Reason)
 	}
+}
+
+func TestAHookThatCannotRunBlocksTheCallInsteadOfLettingItThrough(t *testing.T) {
+	// Claude Code blocks a call only when its hook exits 2; any other failure
+	// lets the call through. A hook whose program is gone must block.
+	cmd := hooks("'/nonexistent/pao' hook", 60)["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	err := exec.Command("sh", "-c", cmd).Run()
+	var ee *exec.ExitError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, 2, ee.ExitCode())
+
+	// a hook that runs and answers passes its answer through untouched
+	cmd = hooks(`printf '{"ok":1}'`, 60)["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	out, err := exec.Command("sh", "-c", cmd).Output()
+	require.NoError(t, err)
+	assert.Equal(t, `{"ok":1}`, string(out))
+
+	// a hook that fails after it ran blocks too
+	cmd = hooks("false", 60)["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	err = exec.Command("sh", "-c", cmd).Run()
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, 2, ee.ExitCode())
 }

@@ -55,13 +55,19 @@ func HookOutput(allow bool, reason string) []byte {
 // every tool. timeoutSeconds is how long the backend waits for the hook: it has
 // to outlast the operator's time to answer, or the backend gives up on the hook
 // first.
+//
+// Claude Code lets a call through when its hook fails in any way but one: an
+// exit status of 2 blocks it. So a hook that cannot run at all, its program
+// gone or broken, would leave every call ungated; the command is run so that
+// any failure of it exits 2, and the call is blocked. (A hook that outlasts
+// timeoutSeconds is let through too, which is why pao's hook answers first.)
 func hooks(command string, timeoutSeconds int) map[string]any {
 	return map[string]any{
 		"PreToolUse": []any{map[string]any{
 			"matcher": "*",
 			"hooks": []any{map[string]any{
 				"type":    "command",
-				"command": command,
+				"command": command + " || exit 2",
 				"timeout": timeoutSeconds,
 			}},
 		}},

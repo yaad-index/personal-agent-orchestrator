@@ -882,8 +882,11 @@ func backendLaunch(askTimeout time.Duration) (backend.Launch, error) {
 		return backend.Launch{}, fmt.Errorf("finding the home directory: %w", err)
 	}
 	return backend.Launch{
-		MCPServer:   mcpsrv.DefaultServerName,
-		Hook:        "'" + strings.ReplaceAll(exe, "'", `'\''`) + "' hook",
+		MCPServer: mcpsrv.DefaultServerName,
+		// The hook answers, with a denial if need be, well before the backend
+		// stops waiting for it: a hook the backend gives up on lets the call
+		// through.
+		Hook:        "'" + strings.ReplaceAll(exe, "'", `'\''`) + "' hook --within=" + (askTimeout + hookMargin/2).String(),
 		HookTimeout: askTimeout + hookMargin,
 		Home:        home,
 	}, nil
