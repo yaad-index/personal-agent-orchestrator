@@ -24,6 +24,9 @@ const (
 	ReplyRegistered = "registered."
 	ReplyRefused    = "not accepted."
 	ReplyNoAccess   = "no access."
+	// ReplyNoPreprocessor refuses an admitted inbound of a kind pao cannot yet
+	// turn into something an agent reads; %s is the kind.
+	ReplyNoPreprocessor = "pao cannot take a %s here yet, so it was not passed on; send it as text."
 )
 
 // ReplyNotACommand answers an operator's press whose payload is not a pao command.
@@ -103,6 +106,13 @@ type ChannelInbound struct {
 	ReplyQuote string
 	// Raw is the platform payload, kept only in the record of a rejection.
 	Raw string
+	// Media is the kind of a non-text inbound, such as a voice note or a photo,
+	// as the adapter names it; empty for text. Text is then its caption, if it
+	// has one. Such an inbound is preprocessed by its kind before an agent sees
+	// it, and one of a kind pao has no preprocessor for is refused, never
+	// delivered (ADR-0045 point 5); none is preprocessed for a sender who is not
+	// admitted.
+	Media string
 	// Press marks a button press (ADR-0027 point 4): Text is the command the
 	// button carries, and Sender the platform's authenticated sender of the press.
 	// A press is only ever a command; one that is not is refused and never routed.
@@ -391,6 +401,12 @@ func (l *Layer) receiveFromGroup(ctx context.Context, in ChannelInbound) (Channe
 // receiveAsOperator acts on an inbound from a subject routed as the operator, in a
 // private conversation or an admitted group alike (ADR-0028 point 4).
 func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subject string) (ChannelResult, error) {
+	// No kind of media has a preprocessor yet, so an admitted one is refused
+	// with the reason, never delivered raw and never dropped unseen (ADR-0045
+	// point 5). Its caption goes with it.
+	if in.Media != "" {
+		return ChannelResult{Reply: fmt.Sprintf(ReplyNoPreprocessor, in.Media)}, l.reject(in, RecordMessage, "no preprocessor for a "+in.Media, in.Raw)
+	}
 	if in.Press && !command.Is(in.Text) {
 		return ChannelResult{Reply: ReplyNotACommand}, l.reject(in, RecordMessage, "press not a command", in.Raw)
 	}
