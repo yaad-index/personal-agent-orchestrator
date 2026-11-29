@@ -27,6 +27,9 @@ type Speech struct {
 // DefaultSpeechSeconds is the longest recording transcribed by default.
 const DefaultSpeechSeconds = 600
 
+// DefaultInboxDays is how long kept media stays, by default.
+const DefaultInboxDays = 30
+
 // checkSpeech checks the transcription endpoint, and fills in its defaults.
 func checkSpeech(o Orchestrator) error {
 	s := o.Speech

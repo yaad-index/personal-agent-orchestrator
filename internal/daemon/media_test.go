@@ -14,6 +14,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
@@ -192,4 +193,48 @@ func TestAFailedTranscriptionKeepsNothing(t *testing.T) {
 	assert.EqualError(t, err, "the transcription failed: the transcription endpoint answered 500: boom")
 	entries, _ := os.ReadDir(filepath.Join(state, "inbox", "a"))
 	assert.Empty(t, entries, "the recording is not kept when nothing is handed over")
+}
+
+func TestTheSweepRemovesMediaPastItsDaysAndEmptyInboxes(t *testing.T) {
+	b, _, state := inboxSetup(t)
+	now := time.Date(2026, 11, 29, 18, 0, 0, 0, time.UTC)
+	b.now = func() time.Time { return now }
+	put := func(agent, name string, age time.Duration) string {
+		dir := filepath.Join(state, "inbox", agent)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o600))
+		require.NoError(t, os.Chtimes(p, now.Add(-age), now.Add(-age)))
+		return p
+	}
+	old := put("a", "old.jpg", 31*24*time.Hour)
+	fresh := put("a", "fresh.jpg", 29*24*time.Hour)
+	gone := put("b", "only-old.ogg", 40*24*time.Hour)
+
+	assert.Equal(t, 2, b.sweep(30*24*time.Hour))
+	for _, p := range []string{old, gone} {
+		_, err := os.Stat(p)
+		assert.True(t, os.IsNotExist(err), p)
+	}
+	_, err := os.Stat(fresh)
+	assert.NoError(t, err, "younger than its days, kept")
+	_, err = os.Stat(filepath.Join(state, "inbox", "b"))
+	assert.True(t, os.IsNotExist(err), "an inbox left empty goes too")
+
+	empty, _, _ := inboxSetup(t)
+	assert.Zero(t, empty.sweep(time.Hour), "no inbox yet is nothing to sweep")
+}
+
+func TestKeptMediaIsSweptWhenTheNodeStarts(t *testing.T) {
+	var old string
+	startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+		dir := filepath.Join(cfg.Orchestrator.StateDir, "inbox", "bee")
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		old = filepath.Join(dir, "old.jpg")
+		require.NoError(t, os.WriteFile(old, []byte("x"), 0o600))
+		long := time.Now().Add(-40 * 24 * time.Hour)
+		require.NoError(t, os.Chtimes(old, long, long))
+	})
+	require.Eventually(t, func() bool { _, err := os.Stat(old); return os.IsNotExist(err) }, 5*time.Second, 20*time.Millisecond,
+		"past the default 30 days, removed at start")
 }

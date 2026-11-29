@@ -39,3 +39,14 @@ func TestASpeechEndpointIsRefused(t *testing.T) {
 		assert.Contains(t, err.Error(), c.want, name)
 	}
 }
+
+func TestInboxDaysDefaultsAndMustBePositive(t *testing.T) {
+	cfg, err := loadNode(t, "")
+	require.NoError(t, err)
+	assert.Equal(t, DefaultInboxDays, cfg.Orchestrator.InboxDays)
+	cfg, err = loadNode(t, "inbox_days: 7\n")
+	require.NoError(t, err)
+	assert.Equal(t, 7, cfg.Orchestrator.InboxDays)
+	_, err = loadNode(t, "inbox_days: -1\n")
+	assert.ErrorContains(t, err, "inbox_days must be positive")
+}
