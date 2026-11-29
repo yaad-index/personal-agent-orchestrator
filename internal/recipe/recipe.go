@@ -11,7 +11,6 @@ package recipe
 import (
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -243,27 +242,12 @@ func (s *Set) Path(name string) string { return s.paths[name] }
 // ambiguous recipe is never silently dropped.
 func LoadDir(dir string) (*Set, error) {
 	s := &Set{byName: make(map[string]Recipe), paths: make(map[string]string)}
-	entries, err := os.ReadDir(dir)
+	// The same walk migration converts, so the two never disagree on what a
+	// recipe file is.
+	files, err := config.RecipeFiles(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return s, nil
-		}
 		return nil, err
 	}
-	var files []string
-	for _, e := range entries {
-		switch {
-		case e.IsDir() && !strings.HasPrefix(e.Name(), "."):
-			sub, err := filepath.Glob(filepath.Join(dir, e.Name(), "*.yaml"))
-			if err != nil {
-				return nil, err
-			}
-			files = append(files, sub...)
-		case !e.IsDir() && strings.HasSuffix(e.Name(), ".yaml"):
-			files = append(files, filepath.Join(dir, e.Name()))
-		}
-	}
-	sort.Strings(files)
 	for _, f := range files {
 		r, err := Parse(f)
 		if err != nil {
