@@ -163,6 +163,18 @@ func (r *Registry) Remove(name string) error {
 	return nil
 }
 
+// LastActive is the latest activity on the named agent: a message delivered to
+// it or output it produced.
+func (r *Registry) LastActive(name string) (time.Time, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.agents[name]
+	if !ok {
+		return time.Time{}, false
+	}
+	return e.lastActive, true
+}
+
 // Touch records activity on the named agent at time at: a message delivered to
 // it (inbound) or output it produced. Touching an agent that is not
 // registered, such as one just removed, is a no-op.

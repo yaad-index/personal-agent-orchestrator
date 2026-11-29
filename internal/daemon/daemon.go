@@ -79,6 +79,10 @@ type Options struct {
 	// PromptSettle is how long a start-up question must be shown before it is
 	// answered; zero is control.DefaultSettle.
 	PromptSettle time.Duration
+	// MenuWatch is how often a running agent's pane is looked at for a menu,
+	// and MenuStall how long the agent must have been quiet first (ADR-0067
+	// point 4). Zero means DefaultMenuWatch and DefaultMenuStall.
+	MenuWatch, MenuStall time.Duration
 	// DispatchEvery is how often open tasks are dispatched; zero is every 5s.
 	DispatchEvery time.Duration
 	// TriggerEvery is how often the triggers' schedules are checked; zero is
@@ -389,6 +393,25 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		profiles = newProfileFiles(cfg.Orchestrator.AgentsDir, cfg.Orchestrator.ProfilesDir, cfg.Orchestrator, reg, savedProfileCheck(reg, cfg.Orchestrator.Channels, ids))
 	}
 	life := lifecycle{router: router, plane: plane, reg: reg, follow: hook.follow, profiles: profiles}
+	// A running agent that has gone quiet is watched for a menu (ADR-0067
+	// point 4), for as long as it is followed.
+	menuWatch, menuStall := opts.MenuWatch, opts.MenuStall
+	if menuWatch <= 0 {
+		menuWatch = DefaultMenuWatch
+	}
+	if menuStall <= 0 {
+		menuStall = DefaultMenuStall
+	}
+	hook.follow.watch = func(ctx context.Context, p core.Profile) {
+		stalled := func() bool {
+			if _, state, ok := reg.Lookup(p.Name); !ok || state != core.Running {
+				return false
+			}
+			at, ok := reg.LastActive(p.Name)
+			return ok && time.Since(at) >= menuStall
+		}
+		plane.WatchMenus(ctx, p, menuWatch, stalled, func(ctx context.Context) error { return life.stop(ctx, p) })
+	}
 	saved, err := loadSavedStreams(filepath.Join(cfg.Orchestrator.StateDir, "streams.json"))
 	if err != nil {
 		return err
@@ -867,10 +890,19 @@ type followers struct {
 	// views holds how each agent's output is shown: its level, and a pause.
 	views *views
 
+	// watch, when set, runs beside each follower for as long as it lives.
+	watch func(ctx context.Context, p core.Profile)
+
 	mu   sync.Mutex
 	seen map[string]context.CancelFunc
 	wg   sync.WaitGroup
 }
+
+// The defaults for Options.MenuWatch and Options.MenuStall.
+const (
+	DefaultMenuWatch = 5 * time.Second
+	DefaultMenuStall = 30 * time.Second
+)
 
 // Stop ends the follower of the named agent, so a name that is spawned again
 // later is followed afresh. Stopping one that is not followed does nothing.
@@ -916,6 +948,13 @@ func (f *followers) start(p core.Profile) {
 			slog.Error("transcript follower stopped", "agent", p.Name, "error", err)
 		}
 	}()
+	if f.watch != nil {
+		f.wg.Add(1)
+		go func() {
+			defer f.wg.Done()
+			f.watch(ctx, p)
+		}()
+	}
 }
 
 func (f *followers) wait() { f.wg.Wait() }
