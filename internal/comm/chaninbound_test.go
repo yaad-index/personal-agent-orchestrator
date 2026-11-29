@@ -3,6 +3,7 @@ package comm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -381,4 +382,30 @@ func TestTheOperatorsChannelMessagesAreBoundedByWhatTheOperatorMayReach(t *testi
 	_, err = l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "op", Text: "hi", Target: byName("a")})
 	require.NoError(t, err)
 	assert.Equal(t, [][]string{{"a"}}, r.to)
+}
+
+func TestAnAdmittedMediaInboundIsRefusedWithTheReasonAndNeverRouted(t *testing.T) {
+	l, r, _, rc := chanSetup(t)
+	ops := &cmdOps{}
+	l.SetCommands(ops)
+	res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "op", Media: "voice note", Text: "/pao agents", Raw: "[voice note] /pao agents", Target: byName("a")})
+	require.NoError(t, err)
+	assert.Equal(t, fmt.Sprintf(ReplyNoPreprocessor, "voice note"), res.Reply, "told, not dropped unseen")
+	assert.Nil(t, res.Delivery)
+	assert.Empty(t, r.routed, "never delivered raw")
+	assert.Empty(t, ops.calls, "a caption is never run as a command")
+	assert.Equal(t, []rec{{"chat", "op", RecordMessage, "no preprocessor for a voice note", "[voice note] /pao agents"}}, rc.got)
+}
+
+func TestAMediaInboundFromSomeoneNotAdmittedIsOnlyRecorded(t *testing.T) {
+	l, r, _, rc := chanSetup(t)
+	for _, sender := range []string{"stranger", "plain"} {
+		res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: sender, Media: "photo", Raw: "[photo] ", Target: byName("a")})
+		require.NoError(t, err)
+		assert.Empty(t, r.routed, sender)
+		assert.NotContains(t, res.Reply, "cannot take", "%s: refused for who they are, not for the media", sender)
+	}
+	require.Len(t, rc.got, 2)
+	assert.Equal(t, "no subject", rc.got[0].reason)
+	assert.Equal(t, "not the channel's owner", rc.got[1].reason)
 }

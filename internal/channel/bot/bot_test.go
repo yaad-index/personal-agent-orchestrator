@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -64,6 +65,14 @@ type message struct {
 		Type string `json:"type"`
 	} `json:"chat"`
 	Text    string `json:"text"`
+	Caption string `json:"caption,omitempty"`
+	Voice   *struct {
+		FileID   string `json:"file_id"`
+		Duration int    `json:"duration"`
+	} `json:"voice,omitempty"`
+	Photo []struct {
+		FileID string `json:"file_id"`
+	} `json:"photo,omitempty"`
 	ReplyTo *struct {
 		ID int64 `json:"message_id"`
 	} `json:"reply_to_message,omitempty"`
@@ -1046,4 +1055,44 @@ func TestTheBotsOwnIdIsReadFromItsCredential(t *testing.T) {
 	for _, c := range []string{"TOK", "abc:TOK", ":TOK", ""} {
 		assert.Zero(t, selfID(c), c)
 	}
+}
+
+func TestAVoiceNoteOrPhotoReachesTheLayerAsMediaWithItsCaptionNeverItsContent(t *testing.T) {
+	s, h := newServer(t), &handler{}
+	voice := priv(1, 60, 900, "")
+	voice.Message.Voice = &struct {
+		FileID   string `json:"file_id"`
+		Duration int    `json:"duration"`
+	}{FileID: "secret-file-id", Duration: 7}
+	voice.Message.Caption = "/register SEC"
+	photo := priv(2, 61, 900, "")
+	photo.Message.Photo = []struct {
+		FileID string `json:"file_id"`
+	}{{FileID: "p1"}}
+	empty := priv(3, 62, 900, "")
+	s.queue(voice)
+	s.queue(empty)
+	s.queue(photo)
+	start(t, s, h, nil)
+	waitFor(t, func() bool { return len(h.inbound()) == 2 }, "inbound")
+	time.Sleep(50 * time.Millisecond)
+	got := h.inbound()
+	require.Len(t, got, 2, "a message with neither text nor media is not a message to a bot")
+	assert.Equal(t, comm.ChannelInbound{Provider: "chat", Sender: "900", Native: "900:60", Media: "voice note", Text: "/register SEC", Raw: "[voice note] /register SEC"}, got[0],
+		"its kind and caption go to the layer, never its file, and a caption is never a registration")
+	assert.Equal(t, "photo", got[1].Media)
+	assert.NotContains(t, got[0].Raw+got[1].Raw, "file", "the file id stays with the service")
+}
+
+func TestMediaOfNamesEachKind(t *testing.T) {
+	for want, m := range map[string]*models.Message{
+		"voice note": {Voice: &models.Voice{}}, "audio file": {Audio: &models.Audio{}}, "photo": {Photo: []models.PhotoSize{{}}},
+		"video": {Video: &models.Video{}}, "video note": {VideoNote: &models.VideoNote{}}, "animation": {Animation: &models.Animation{}},
+		"file": {Document: &models.Document{}}, "sticker": {Sticker: &models.Sticker{}}, "location": {Location: &models.Location{}},
+		"contact": {Contact: &models.Contact{}}, "poll": {Poll: &models.Poll{}}, "dice": {Dice: &models.Dice{}}, "story": {Story: &models.Story{}},
+		"": {Text: "hi"},
+	} {
+		assert.Equal(t, want, mediaOf(m), want)
+	}
+	assert.Equal(t, "location", mediaOf(&models.Message{Venue: &models.Venue{}}))
 }

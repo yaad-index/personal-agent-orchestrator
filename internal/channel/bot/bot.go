@@ -470,7 +470,11 @@ func (b *Bot) handle(ctx context.Context, u *models.Update) {
 	if group && b.notice(ctx, m) {
 		return
 	}
-	if m.From == nil || m.From.IsBot || m.From.ID == 0 || m.Text == "" {
+	if m.From == nil || m.From.IsBot || m.From.ID == 0 {
+		return
+	}
+	media := mediaOf(m)
+	if m.Text == "" && media == "" {
 		return
 	}
 	sender := strconv.FormatInt(m.From.ID, 10)
@@ -481,6 +485,16 @@ func (b *Bot) handle(ctx context.Context, u *models.Update) {
 	}
 	if m.ReplyToMessage != nil {
 		in.ReplyNative = native(m.Chat.ID, m.ReplyToMessage.ID)
+	}
+
+	if media != "" {
+		// What it is, and its caption, but never its content: the layer decides
+		// whether it is admitted before anything is done with it (ADR-0045
+		// point 5). A caption is never read as a command or a registration.
+		in.Media, in.Text = media, m.Caption
+		in.Raw = truncate("["+media+"] "+m.Caption, 4096)
+		b.deliver(ctx, at, group, m.From.ID, sender, in)
+		return
 	}
 
 	if rest, ok := cutCommand(m.Text, "/register"); ok {
@@ -500,7 +514,11 @@ func (b *Bot) handle(ctx context.Context, u *models.Update) {
 			b.mu.Unlock()
 		}
 	}
+	b.deliver(ctx, at, group, m.From.ID, sender, in)
+}
 
+// deliver hands an inbound to the layer and answers as the layer says.
+func (b *Bot) deliver(ctx context.Context, at addr, group bool, from int64, sender string, in comm.ChannelInbound) {
 	res, err := b.h.ReceiveFromChannel(ctx, in)
 	switch {
 	case errors.Is(err, comm.ErrRecord):
@@ -516,7 +534,7 @@ func (b *Bot) handle(ctx context.Context, u *models.Update) {
 			b.mu.Unlock()
 		}
 		if res.File != nil {
-			b.deliverFile(ctx, at, group, m.From.ID, res)
+			b.deliverFile(ctx, at, group, from, res)
 			return
 		}
 		if res.Reply != "" {
@@ -573,6 +591,40 @@ func (b *Bot) notice(ctx context.Context, m *models.Message) bool {
 		}
 	}
 	return true
+}
+
+// mediaOf names the kind of a message that carries something other than
+// text, or "" for one that carries only text, or nothing a person sent.
+func mediaOf(m *models.Message) string {
+	switch {
+	case m.Voice != nil:
+		return "voice note"
+	case m.Audio != nil:
+		return "audio file"
+	case len(m.Photo) > 0:
+		return "photo"
+	case m.Video != nil:
+		return "video"
+	case m.VideoNote != nil:
+		return "video note"
+	case m.Animation != nil:
+		return "animation"
+	case m.Document != nil:
+		return "file"
+	case m.Sticker != nil:
+		return "sticker"
+	case m.Location != nil || m.Venue != nil:
+		return "location"
+	case m.Contact != nil:
+		return "contact"
+	case m.Poll != nil:
+		return "poll"
+	case m.Dice != nil:
+		return "dice"
+	case m.Story != nil:
+		return "story"
+	}
+	return ""
 }
 
 // cutCommand reports whether text is the command, alone or followed by a space and
