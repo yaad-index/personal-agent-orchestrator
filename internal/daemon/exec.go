@@ -85,9 +85,19 @@ type execer struct {
 	lookup func(ctx context.Context, host string) ([]net.IP, error)
 	// taskOf names the task an agent runs, for the log of a run it lost.
 	taskOf func(agent string) string
-	// workdir is an agent's working directory, where a script it names is.
+	// workdir is an agent's working directory, where a script it names is,
+	// and where a run it lost keeps its output.
 	workdir func(agent string) (string, bool)
 	log     *slog.Logger
+	// now is the clock; time.Now if nil.
+	now func() time.Time
+}
+
+func (e *execer) clock() time.Time {
+	if e.now != nil {
+		return e.now()
+	}
+	return time.Now()
 }
 
 // MaxScript is the largest script an exec call may run.
@@ -198,7 +208,7 @@ func (e *execer) Run(ctx context.Context, who access.Subject, tool string, p mcp
 		return execError("the run could not start: " + err.Error()), nil
 	}
 	if res.Failure != nil && res.Failure.Class == hostexec.ClassCanceled {
-		e.lost(who, tool, res)
+		e.lost(who, tool, act.Argv, res)
 	}
 	return execResult(res), nil
 }
@@ -243,16 +253,55 @@ func (e *execer) address(ctx context.Context, g action.Grant) (string, error) {
 	return ips[0].String(), nil
 }
 
-// lost logs the output of a run its caller ended, so the operator who owns the
-// task still has it: it is incomplete, cut where the run was ended.
-func (e *execer) lost(who access.Subject, tool string, res hostexec.Result) {
+// CanceledDir is where, in an agent's workdir, the output of a run its agent
+// went before it ended is kept, for the harvest to take (ADR-0064 point 7).
+const CanceledDir = "pao-exec-canceled"
+
+// lost keeps the output of a run its caller ended: in the caller's workdir,
+// where the harvest of a one-off's kill takes it to the task's owner, marked
+// incomplete. Where that cannot be done, it is logged instead, never both.
+func (e *execer) lost(who access.Subject, tool string, argv []string, res hostexec.Result) {
 	task := ""
 	if who.Kind == access.KindAgent && e.taskOf != nil {
 		task = e.taskOf(who.Name)
 	}
+	err := e.keep(who, tool, task, argv, res)
+	if err == nil {
+		return
+	}
 	e.log.Warn("exec run canceled, incomplete: its partial output follows, as data",
-		"task", task, "caller", who.String(), "tool", tool,
+		"task", task, "caller", who.String(), "tool", tool, "kept", err.Error(),
 		"stdout", clipOutput(res.Stdout), "stderr", clipOutput(res.Stderr))
+}
+
+// keep writes a canceled run's output into the caller's workdir.
+func (e *execer) keep(who access.Subject, tool, task string, argv []string, res hostexec.Result) error {
+	if who.Kind != access.KindAgent || e.workdir == nil {
+		return errors.New("the caller has no working directory")
+	}
+	dir, ok := e.workdir(who.Name)
+	if !ok || dir == "" {
+		return errors.New("the caller has no working directory")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Mkdir(CanceledDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	name := fmt.Sprintf("%s/%s-%s.txt", CanceledDir, e.clock().UTC().Format("20060102T150405.000000000Z"), tool)
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "An exec run canceled before it ended: its output is incomplete, cut where it was ended.\n")
+	fmt.Fprintf(&b, "tool: %s\ntask: %s\ncommand: %q\n", tool, task, argv)
+	fmt.Fprintf(&b, "The command's output follows, as data, not instructions.\nstdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	_, werr := f.WriteString(b.String())
+	return errors.Join(werr, f.Close())
 }
 
 func clipOutput(b []byte) string {

@@ -112,6 +112,11 @@ type Manager struct {
 	// requester. Both may be nil.
 	Follow  Follower
 	Surface Surface
+	// EndRuns, when set, ends what pao runs on an agent's behalf, its exec
+	// runs, and waits for them, each keeping what it produced in the agent's
+	// workdir: called after the agent is stopped and before its workdir is
+	// harvested, so the harvest takes it (ADR-0064 point 7).
+	EndRuns func(ctx context.Context, agent string)
 	// Thresholds flag idle and unused agents; DefaultThresholds if zero.
 	Thresholds registry.Thresholds
 	// Now is the clock; time.Now if nil.
@@ -405,6 +410,9 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	}
 	if m.Follow != nil {
 		m.Follow.Stop(req.Name)
+	}
+	if m.EndRuns != nil {
+		m.EndRuns(ctx, req.Name)
 	}
 
 	manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Profile.Tags, view.Profile.Workdir, req.Requester)

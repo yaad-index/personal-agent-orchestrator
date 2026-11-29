@@ -104,6 +104,9 @@ type Options struct {
 	// which a restart starts with again. It tells the UI whether a channel's
 	// credential would resolve (ADR-0057 point 4). Nil reads the current one.
 	StartEnv func(string) (string, bool)
+	// ExecSSH is the ssh binary a command grant's runs use (ADR-0064). Empty
+	// means ssh on PATH.
+	ExecSSH string
 }
 
 // Run serves the node until ctx is done. token is the local channel's bearer
@@ -374,6 +377,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// A run's key and host keys live in a directory of its own for the run
 	// alone; at start no run is under way, so whatever is left is swept.
 	runner := &hostexec.Runner{
+		SSH: opts.ExecSSH,
 		Dir: filepath.Join(cfg.Orchestrator.StateDir, "exec"), Resolve: grantKeys(cfg.Orchestrator, secretValues),
 		Timeout: cfg.Orchestrator.Gate.Exec.Timeout, MaxOutput: cfg.Orchestrator.Gate.Exec.MaxOutput, Concurrent: cfg.Orchestrator.Gate.Exec.Concurrent,
 	}
@@ -410,7 +414,16 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		Harvests: harvests, Auth: auth,
 		Recipes: func() (*recipe.Set, error) { return recipe.LoadDir(cfg.Orchestrator.RecipesDir) },
 		Locate:  locate, Check: check, Gate: gt, Follow: hook.follow,
-		Surface:    surface(layer, router),
+		Surface: surface(layer, router),
+		// A one-off's exec runs end before its workdir is harvested, each
+		// keeping its output there (ADR-0064 point 7).
+		EndRuns: func(ctx context.Context, agent string) {
+			if s := mcpServers.Load(); s != nil {
+				ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				s.EndRuns(ctx, access.Agent(agent))
+			}
+		},
 		Thresholds: registry.Thresholds{UnusedAfter: cfg.Orchestrator.Temp.UnusedAfter, IdleAfter: cfg.Orchestrator.Temp.IdleAfter},
 	}
 

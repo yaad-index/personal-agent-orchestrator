@@ -879,3 +879,22 @@ func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
 	e.spawn(t, "allowed")
 	assert.Len(t, e.reg.Temps(), 1, "a spawn no deny matches goes through unasked, as before")
 }
+
+func TestAKillEndsTheAgentsRunsAfterItStopsAndBeforeTheHarvestTakesTheirOutput(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	p := e.spawn(t, "tmp-a")
+	stopped := false
+	e.plane.atKill = func(core.Profile) { stopped = true }
+	var ended []string
+	e.m.EndRuns = func(_ context.Context, agent string) {
+		ended = append(ended, agent)
+		assert.True(t, stopped, "after the agent is stopped, so it starts no more")
+		require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "run-output.txt"), []byte("half of it"), 0o600))
+	}
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tmp-a"}, ended)
+	got, err := e.store.Read(access.Operator, res.Harvest.ID, "run-output.txt")
+	require.NoError(t, err)
+	assert.Equal(t, "half of it", string(got), "what the ended run kept is harvested")
+}

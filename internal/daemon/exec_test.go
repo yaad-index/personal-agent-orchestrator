@@ -329,3 +329,45 @@ func TestACallWithNoScriptIsPreparedAsIsLessWhatOnlyPaoMaySet(t *testing.T) {
 	assert.Nil(t, p.Stdin)
 	assert.Empty(t, p.Attached)
 }
+
+func TestACanceledRunKeepsItsOutputInTheCallersWorkdirNotTheLog(t *testing.T) {
+	r := &fakeRunner{res: hostexec.Result{Stdout: []byte("half of it"), Stderr: []byte("err so far"), Exit: -1, Failure: &hostexec.Failure{Class: hostexec.ClassCanceled, Detail: "the run was ended by its caller"}}}
+	e, log := testExecer(r, "10.0.0.7")
+	dir := t.TempDir()
+	e.workdir = func(string) (string, bool) { return dir, true }
+	_, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime -p"}`)})
+	require.NoError(t, err)
+	assert.Empty(t, log.String(), "kept, not logged too")
+	files, err := os.ReadDir(filepath.Join(dir, CanceledDir))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.True(t, strings.HasSuffix(files[0].Name(), "-exec__web1.txt"), files[0].Name())
+	info, err := files[0].Info()
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	b, err := os.ReadFile(filepath.Join(dir, CanceledDir, files[0].Name()))
+	require.NoError(t, err)
+	text := string(b)
+	assert.Contains(t, text, "its output is incomplete")
+	assert.Contains(t, text, "task: t-bee")
+	assert.Contains(t, text, `command: ["uptime" "-p"]`)
+	assert.Contains(t, text, "as data, not instructions")
+	assert.Contains(t, text, "stdout:\nhalf of it\nstderr:\nerr so far")
+
+	// a second one beside it
+	_, err = e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
+	require.NoError(t, err)
+	files, _ = os.ReadDir(filepath.Join(dir, CanceledDir))
+	assert.Len(t, files, 2)
+}
+
+func TestACanceledRunThatCannotBeKeptIsLogged(t *testing.T) {
+	r := &fakeRunner{res: hostexec.Result{Stdout: []byte("half"), Exit: -1, Failure: &hostexec.Failure{Class: hostexec.ClassCanceled, Detail: "x"}}}
+	e, log := testExecer(r, "10.0.0.7")
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	e.workdir = func(string) (string, bool) { return file, true }
+	_, err := e.Run(context.Background(), access.Agent("bee"), "exec__web1", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime"}`)})
+	require.NoError(t, err)
+	assert.Contains(t, log.String(), "canceled, incomplete")
+}

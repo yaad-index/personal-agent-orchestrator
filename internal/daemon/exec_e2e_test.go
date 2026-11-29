@@ -123,3 +123,55 @@ func TestAnAgentRunsACommandThroughItsGrantsExecToolAsTheGateDecides(t *testing.
 	require.NoError(t, err)
 	assert.Empty(t, left, "the run's key is gone")
 }
+
+func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	require.NoError(t, os.WriteFile(keyFile, []byte("not a real key\n"), 0o600))
+	// an ssh that starts, says so, and waits to be ended
+	ssh := filepath.Join(t.TempDir(), "ssh")
+	require.NoError(t, os.WriteFile(ssh, []byte("#!/bin/sh\necho started half of it\nsleep 60\n"), 0o700))
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "lab-key", File: keyFile})
+		cfg.Orchestrator.CommandGrants = map[string]action.Grant{"lab": {
+			Host: "10.0.0.7", User: "deploy", Key: "lab-key", KnownHosts: "10.0.0.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA",
+			Allow: []action.Allow{{Binary: "uptime"}},
+		}}
+	}, func(o *Options) { o.ExecSSH = ssh })
+	ctx := context.Background()
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	require.NoError(t, err)
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Tag: "lab"})
+	require.NoError(t, err)
+	agent := mcpSession(t, n, agentToken(t, n, "tmp-a"))
+
+	go func() {
+		_, _ = agent.CallTool(ctx, &mcp.CallToolParams{Name: "exec__lab", Arguments: map[string]any{"command": "uptime"}})
+	}()
+	id := nextQuestion(t, n)
+	require.NoError(t, n.client.Decide(ctx, id, "allow", ""))
+	require.Eventually(t, func() bool {
+		left, _ := os.ReadDir(filepath.Join(n.stateDir, "exec"))
+		return len(left) == 1
+	}, 10*time.Second, 20*time.Millisecond, "the run is under way")
+
+	res, err := n.client.Kill(ctx, "tmp-a")
+	require.NoError(t, err)
+	var kept string
+	for _, f := range res.Harvest.Files {
+		if strings.HasPrefix(f.Path, CanceledDir+"/") {
+			kept = f.Path
+		}
+	}
+	require.NotEmpty(t, kept, "the ended run's output is in the harvest: %+v", res.Harvest.Files)
+	b, err := n.client.HarvestFile(ctx, res.Harvest.ID, kept)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), "its output is incomplete")
+	assert.Contains(t, string(b), "started half of it")
+	left, err := os.ReadDir(filepath.Join(n.stateDir, "exec"))
+	require.NoError(t, err)
+	assert.Empty(t, left, "the run's key is gone with it")
+}

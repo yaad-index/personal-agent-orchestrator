@@ -121,8 +121,9 @@ type Server struct {
 	runsMu sync.Mutex
 	runSeq int
 	// runs are the exec runs under way, by subject, to end when the subject
-	// goes (ADR-0064 point 7).
-	runs map[access.Subject]map[int]context.CancelFunc
+	// goes (ADR-0064 point 7); running counts them, to wait on.
+	runs    map[access.Subject]map[int]context.CancelFunc
+	running map[access.Subject]*sync.WaitGroup
 }
 
 // Exec is the command grants' exec tools (ADR-0064): one per grant, offered
@@ -435,10 +436,16 @@ func (s *Server) track(ctx context.Context, who access.Subject) (context.Context
 	defer s.runsMu.Unlock()
 	if s.runs == nil {
 		s.runs = map[access.Subject]map[int]context.CancelFunc{}
+		s.running = map[access.Subject]*sync.WaitGroup{}
 	}
 	if s.runs[who] == nil {
 		s.runs[who] = map[int]context.CancelFunc{}
 	}
+	if s.running[who] == nil {
+		s.running[who] = &sync.WaitGroup{}
+	}
+	wg := s.running[who]
+	wg.Add(1)
 	s.runSeq++
 	id := s.runSeq
 	s.runs[who][id] = cancel
@@ -448,8 +455,28 @@ func (s *Server) track(ctx context.Context, who access.Subject) (context.Context
 		delete(s.runs[who], id)
 		if len(s.runs[who]) == 0 {
 			delete(s.runs, who)
+			delete(s.running, who) // one waiting holds it still
 		}
 		s.runsMu.Unlock()
+		wg.Done()
+	}
+}
+
+// EndRuns ends every run of who's under way and waits until each has
+// returned, so what a run kept of its output is in place, or until ctx ends.
+func (s *Server) EndRuns(ctx context.Context, who access.Subject) {
+	s.endRuns(who)
+	s.runsMu.Lock()
+	wg := s.running[who]
+	s.runsMu.Unlock()
+	if wg == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }
 
