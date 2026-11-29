@@ -201,9 +201,14 @@ func TestAGrantIsValidated(t *testing.T) {
 		"via":          {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Via: []string{"sudo"}}}},
 		"sudo":         {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Sudo: "a b"}}},
 		"deny binary":  {Host: "h", User: "u", Deny: []Deny{{Subcommands: []string{"x"}}}},
-		"port":         {Host: "h", User: "u", Port: "22x", Key: "k", KnownHosts: "h k"},
-		"no key":       {Host: "h", User: "u", KnownHosts: "h k"},
+		"port":         {Host: "h", User: "u", Port: "22x", Key: "k", KnownHosts: "h ssh-ed25519 AAAA"},
+		"no key":       {Host: "h", User: "u", KnownHosts: "h ssh-ed25519 AAAA"},
 		"no known":     {Host: "h", User: "u", Key: "k", KnownHosts: " \n"},
+		"other host":   {Host: "h", User: "u", Key: "k", KnownHosts: "g ssh-ed25519 AAAA"},
+		"with port":    {Host: "h", User: "u", Key: "k", KnownHosts: "[h]:2222 ssh-ed25519 AAAA"},
+		"ca":           {Host: "h", User: "u", Key: "k", KnownHosts: "@cert-authority h ssh-ed25519 AAAA"},
+		"hashed":       {Host: "h", User: "u", Key: "k", KnownHosts: "|1|abc|def ssh-ed25519 AAAA"},
+		"short":        {Host: "h", User: "u", Key: "k", KnownHosts: "h ssh-ed25519"},
 	} {
 		assert.Error(t, bad.Validate(), name)
 	}
@@ -266,5 +271,21 @@ func TestANumericHostMustBeADottedQuad(t *testing.T) {
 	for _, host := range []string{"10.0.0.1", "0.0.0.0", "deadbeef", "web1", "1e100.net"} {
 		g := Grant{Host: host, User: "u", Key: "k", KnownHosts: host + " ssh-ed25519 AAAA"}
 		assert.NoError(t, g.Validate(), host)
+	}
+}
+
+func TestKnownHostsMayListSeveralHostsAndKeys(t *testing.T) {
+	g := Grant{Host: "web1", User: "u", Key: "k", KnownHosts: "# web1's keys\nweb1.lan,WEB1 ssh-ed25519 AAAA\n\nweb1 ecdsa-sha2-nistp256 BBBB"}
+	assert.NoError(t, g.Validate())
+}
+
+func TestAMarkerOrHashedLineIsRefusedEvenBesideAPinnedKey(t *testing.T) {
+	for name, extra := range map[string]string{
+		"ca":      "@cert-authority * ssh-ed25519 CCCC",
+		"revoked": "@revoked web1 ssh-ed25519 DDDD",
+		"hashed":  "|1|abc|def ssh-ed25519 EEEE",
+	} {
+		g := Grant{Host: "web1", User: "u", Key: "k", KnownHosts: "web1 ssh-ed25519 AAAA\n" + extra}
+		assert.Error(t, g.Validate(), name)
 	}
 }

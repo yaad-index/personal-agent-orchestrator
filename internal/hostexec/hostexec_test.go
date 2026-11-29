@@ -67,6 +67,7 @@ func TestSshIsRunPinnedWithNothingOfPaosEnvironment(t *testing.T) {
 		"ControlMaster": "no", "ControlPath": "none", "PermitLocalCommand": "no", "ForwardAgent": "no",
 		"ClearAllForwardings": "yes", "RequestTTY": "no", "User": "deploy", "Port": "22",
 		"CertificateFile": "none", "ForwardX11": "no", "Tunnel": "no", "ConnectTimeout": "15", "LogLevel": "ERROR",
+		"HostKeyAlias": "web1",
 	} {
 		assert.Equal(t, want, optionValue(args, key), key)
 	}
@@ -303,7 +304,7 @@ func startSSHD(t *testing.T) sshd {
 		b, err := os.ReadFile(filepath.Join(dir, name+".pub"))
 		require.NoError(t, err)
 		f := strings.Fields(string(b))
-		return fmt.Sprintf("[127.0.0.1]:%s %s %s", port, f[0], f[1])
+		return fmt.Sprintf("web1 %s %s", f[0], f[1])
 	}
 	key, err := os.ReadFile(filepath.Join(dir, "client"))
 	require.NoError(t, err)
@@ -320,7 +321,7 @@ func me(t *testing.T) string {
 func TestARealConnectionRunsExactlyTheCheckedArgv(t *testing.T) {
 	d := startSSHD(t)
 	r := &Runner{Dir: filepath.Join(t.TempDir(), "exec"), Resolve: func(string) ([]byte, error) { return []byte(d.clientKey), nil }}
-	tgt := Target{Host: "127.0.0.1", User: me(t), Port: d.port, KnownHosts: d.hostLine, Key: "k"}
+	tgt := Target{Host: "web1", Address: "127.0.0.1", User: me(t), Port: d.port, KnownHosts: d.hostLine, Key: "k"}
 	argv := []string{"printf", `%s|`, "a b", "it's", `$HOME`, "`id`", "*", "x;y", `\`}
 	res, err := r.Run(context.Background(), Run{Target: tgt, Argv: argv})
 	require.NoError(t, err)
@@ -339,7 +340,7 @@ func TestARealConnectionRunsExactlyTheCheckedArgv(t *testing.T) {
 func TestARealConnectionToAHostWhoseKeyIsNotPinnedFails(t *testing.T) {
 	d := startSSHD(t)
 	r := &Runner{Dir: filepath.Join(t.TempDir(), "exec"), Resolve: func(string) ([]byte, error) { return []byte(d.clientKey), nil }}
-	res, err := r.Run(context.Background(), Run{Target: Target{Host: "127.0.0.1", User: me(t), Port: d.port, KnownHosts: d.wrongHostLine, Key: "k"}, Argv: []string{"touch", "/tmp/should-not-run"}})
+	res, err := r.Run(context.Background(), Run{Target: Target{Host: "web1", Address: "127.0.0.1", User: me(t), Port: d.port, KnownHosts: d.wrongHostLine, Key: "k"}, Argv: []string{"touch", "/tmp/should-not-run"}})
 	require.NoError(t, err, "the run started; ssh refused the host")
 	assert.Equal(t, 255, res.Exit)
 	assert.Contains(t, string(res.Stderr), "Host key verification failed")
@@ -372,4 +373,29 @@ func TestAGivenPortIsUsed(t *testing.T) {
 	res, err := runner(t, ssh).Run(context.Background(), Run{Target: tgt, Argv: []string{"x"}})
 	require.NoError(t, err)
 	assert.Equal(t, "2222", optionValue(strings.Split(string(res.Stdout), "\n"), "Port"))
+}
+
+func TestARunConnectsToTheCheckedAddressAndChecksTheKeyUnderTheName(t *testing.T) {
+	ssh := fakeSSH(t, `for a in "$@"; do printf '%s\n' "$a"; done`)
+	tgt := target()
+	tgt.Address = "10.0.0.7"
+	res, err := runner(t, ssh).Run(context.Background(), Run{Target: tgt, Argv: []string{"x"}})
+	require.NoError(t, err)
+	args := strings.Split(strings.TrimSuffix(string(res.Stdout), "\n"), "\n")
+	assert.Equal(t, []string{"-T", "--", "10.0.0.7", "'x'"}, args[len(args)-4:])
+	assert.Equal(t, "web1", optionValue(args, "HostKeyAlias"))
+
+	tgt.Address = "web1.example"
+	_, err = runner(t, ssh).Run(context.Background(), Run{Target: tgt, Argv: []string{"x"}})
+	assert.ErrorContains(t, err, "not an IP address", "a name could resolve again elsewhere")
+}
+
+func TestARealConnectionChecksTheKeyUnderTheHostsNameWhateverTheAddress(t *testing.T) {
+	d := startSSHD(t)
+	r := &Runner{Dir: filepath.Join(t.TempDir(), "exec"), Resolve: func(string) ([]byte, error) { return []byte(d.clientKey), nil }}
+	tgt := Target{Host: "web2", Address: "127.0.0.1", User: me(t), Port: d.port, KnownHosts: d.hostLine, Key: "k"}
+	res, err := r.Run(context.Background(), Run{Target: tgt, Argv: []string{"true"}})
+	require.NoError(t, err)
+	assert.Equal(t, 255, res.Exit, "the key is pinned for web1, not web2, though the address is the same")
+	assert.Contains(t, string(res.Stderr), "Host key verification failed")
 }

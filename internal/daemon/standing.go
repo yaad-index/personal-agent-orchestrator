@@ -8,6 +8,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -32,6 +33,18 @@ type standing struct {
 	// toolTags are the tags of each of pao's proxied tools, by the action name
 	// the gate judges its call under.
 	toolTags map[string][]string
+}
+
+// standingFor is the node's standing authorization: over every tool pao
+// offers by tag, an upstream server's and a command grant's exec tool alike.
+func standingFor(o config.Orchestrator, runs standingRuns, pause func(ctx context.Context, id, tag string)) *standing {
+	return newStanding(runs, pause, o.UnattendedTags, offeredTools(o))
+}
+
+// offeredTools are the tools pao offers by tag: the upstream servers' and the
+// command grants' exec tools.
+func offeredTools(o config.Orchestrator) []upstream.Tool {
+	return append(upstream.Offered(o.MCPUpstreams), execTools(o.CommandGrants)...)
 }
 
 func newStanding(runs standingRuns, pause func(ctx context.Context, id, tag string), unattended []string, proxied []upstream.Tool) *standing {

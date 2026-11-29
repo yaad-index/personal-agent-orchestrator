@@ -31,7 +31,8 @@ type Grant struct {
 	// point 4).
 	Key string `yaml:"key"`
 	// KnownHosts are the host key lines pao trusts for Host, in known_hosts
-	// form. pao never trusts the first key a host offers.
+	// form under Host's bare name, whatever the port. pao never trusts the
+	// first key a host offers.
 	KnownHosts string `yaml:"known_hosts"`
 	// Allow are the commands it admits. A command no rule admits in full is
 	// not admitted.
@@ -139,8 +140,8 @@ func (g *Grant) Validate() error {
 	if g.Key == "" {
 		errs = append(errs, errors.New("no key is named"))
 	}
-	if strings.TrimSpace(g.KnownHosts) == "" {
-		errs = append(errs, errors.New("no known_hosts: pao never trusts the first key a host offers"))
+	if err := g.knownHosts(); err != nil {
+		errs = append(errs, err)
 	}
 	switch g.Shell {
 	case "":
@@ -160,6 +161,36 @@ func (g *Grant) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// knownHosts checks the pinned host key lines: at least one, each a plain
+// line naming hosts in the clear (no marker such as @cert-authority, no hashed
+// name), and one of them naming Host. pao checks the key under Host's name
+// alone, whatever the port or address it connects to.
+func (g Grant) knownHosts() error {
+	named := false
+	for _, line := range strings.Split(g.KnownHosts, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Fields(line)
+		switch {
+		case strings.HasPrefix(f[0], "@"):
+			return fmt.Errorf("known_hosts: a %s line; pin the host's own key", f[0])
+		case strings.HasPrefix(f[0], "|"):
+			return errors.New("known_hosts: a hashed host name; write the host's name in the clear")
+		case len(f) < 3:
+			return fmt.Errorf("known_hosts: %q is not a host, a key type and a key", line)
+		}
+		if slices.ContainsFunc(strings.Split(f[0], ","), func(h string) bool { return strings.EqualFold(h, g.Host) }) {
+			named = true
+		}
+	}
+	if !named {
+		return fmt.Errorf("known_hosts: no key is pinned for %s (write it under the bare name, with no port): pao never trusts the first key a host offers", g.Host)
+	}
+	return nil
 }
 
 func (a Allow) validate() error {

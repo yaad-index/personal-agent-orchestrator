@@ -13,16 +13,17 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 )
 
-// node is who and where pao runs, as a grant is checked against it.
-type node struct {
+// Node is who and where pao runs, as a grant is checked against it.
+type Node struct {
 	// user is the login name pao runs as; empty when it cannot be told.
 	user string
 	// names are the names the node itself goes by.
 	names []string
 }
 
-func thisNode() node {
-	n := node{names: []string{action.LocalHost}}
+// ThisNode is the node pao runs on, as it is now.
+func ThisNode() Node {
+	n := Node{names: []string{action.LocalHost}}
 	if u, err := user.Current(); err == nil {
 		n.user = u.Username
 	}
@@ -40,11 +41,20 @@ func thisNode() node {
 	return n
 }
 
+// User is the login name pao runs as; empty when it cannot be told.
+func (n Node) User() string { return n.user }
+
+// LocalIP reports whether ip reaches the node itself: a loopback address, the
+// unspecified one, or one of the node's own.
+func (n Node) LocalIP(ip net.IP) bool {
+	return n.local(ip.String())
+}
+
 // local reports whether host names the node itself: one of its names or
 // addresses, a loopback address, or the unspecified one (0.0.0.0 reaches this
 // node). A grant's host is a name or a dotted IPv4 address (action.Grant
 // refuses any other numeric form), so these are the forms to catch.
-func (n node) local(host string) bool {
+func (n Node) local(host string) bool {
 	h := strings.TrimSuffix(strings.ToLower(host), ".")
 	if ip := net.ParseIP(h); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
 		return true
@@ -58,7 +68,7 @@ func (n node) local(host string) bool {
 // could read the node's secrets and state, which a grant never reaches
 // (ADR-0064 point 1). The names checked are the ones the config writes; the
 // executor checks the host again once its pinned configuration resolves it.
-func validateGrants(grants map[string]action.Grant, self node, o Orchestrator) error {
+func validateGrants(grants map[string]action.Grant, self Node, o Orchestrator) error {
 	var errs []error
 	for _, tag := range slices.Sorted(maps.Keys(grants)) {
 		g := grants[tag]
