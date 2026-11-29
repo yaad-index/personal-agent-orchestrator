@@ -139,6 +139,48 @@ func (f *profileFiles) Get(file string) (local.ProfileFileJSON, error) {
 	return local.ProfileFileJSON{ProfileJSON: f.view(file, b), Text: string(b)}, nil
 }
 
+// Templates lists the templates, each read on its own, so one that would not
+// load is shown with why rather than hiding the others.
+func (f *profileFiles) Templates() ([]local.TemplateJSON, error) {
+	files, err := filepath.Glob(filepath.Join(f.templates, "*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	out := make([]local.TemplateJSON, 0, len(files))
+	for _, file := range files {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, templateView(strings.TrimSuffix(filepath.Base(file), ".yaml"), b))
+	}
+	return out, nil
+}
+
+// Template reads one template with its text.
+func (f *profileFiles) Template(name string) (local.TemplateFileJSON, error) {
+	if err := fileName(name + ".yaml"); err != nil {
+		return local.TemplateFileJSON{}, err
+	}
+	b, err := os.ReadFile(filepath.Join(f.templates, name+".yaml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return local.TemplateFileJSON{}, fmt.Errorf("%w: template %q", local.ErrNotFound, name)
+	}
+	if err != nil {
+		return local.TemplateFileJSON{}, err
+	}
+	return local.TemplateFileJSON{TemplateJSON: templateView(name, b), Text: string(b)}, nil
+}
+
+func templateView(name string, b []byte) local.TemplateJSON {
+	t, err := config.ParseTemplate(b)
+	if err != nil {
+		return local.TemplateJSON{Name: name, Error: err.Error()}
+	}
+	return local.TemplateJSON{Name: name, Backend: t.Backend}
+}
+
 func (f *profileFiles) Create(text string) (local.ProfileJSON, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

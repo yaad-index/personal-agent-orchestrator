@@ -68,12 +68,13 @@
 <section>
   <p><a href="#/profiles">← Profiles</a></p>
   <div class="heading">
-    <h1>{file ? saved?.name || file : "New profile"}</h1>
+    <h1>{file ? saved?.name || file : "New agent"}</h1>
     {#if saved}<span class="badge" class:warn={saved.status !== "loaded"}>{statusLabel(saved.status)}</span>{/if}
   </div>
   {#if saved && statusHelp(saved.status)}<p class="muted">{statusHelp(saved.status)}</p>{/if}
   {#if saved?.error}<p class="error">{saved.error}</p>{/if}
-  <label for="profile-text">{file ? file : "Profile"}</label>
+  {#if saved?.template}<p class="muted">Runs on template <a href={"#/templates/" + encodeURIComponent(saved.template)}>{saved.template}</a>.</p>{/if}
+  <label for="profile-text">{file ? file : "Agent file"}</label>
   <textarea id="profile-text" class="code" spellcheck="false" rows="22" bind:value={text}></textarea>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if notice}<p class="ok" role="status">{notice}</p>{/if}

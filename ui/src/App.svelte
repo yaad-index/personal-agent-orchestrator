@@ -6,6 +6,7 @@
   import Profiles from "./pages/Profiles.svelte";
   import ProfileEdit from "./pages/ProfileEdit.svelte";
   import NewProfile from "./pages/NewProfile.svelte";
+  import TemplateView from "./pages/TemplateView.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
   import Triggers from "./pages/Triggers.svelte";
@@ -72,7 +73,7 @@
       <a href="#/channels" class:active={page === "channels"}>Channels</a>
       <a href="#/harvests" class:active={page.startsWith("harvests")}>Harvests</a>
       <a href="#/rejected" class:active={page === "rejected"}>Rejected</a>
-      <a href="#/profiles" class:active={page.startsWith("profiles")}>Profiles</a>
+      <a href="#/profiles" class:active={page.startsWith("profiles") || page.startsWith("templates")}>Profiles</a>
     </nav>
     <button class="link" onclick={signOut}>Sign out</button>
   </header>
@@ -121,6 +122,8 @@
       {/if}
     {:else if page.startsWith("profiles/")}
       {#key page}<ProfileEdit file={decodeURIComponent(page.slice("profiles/".length))} onLost={lost} />{/key}
+    {:else if page.startsWith("templates/")}
+      {#key page}<TemplateView name={decodeURIComponent(page.slice("templates/".length))} onLost={lost} />{/key}
     {:else}
       <p class="muted">No such page.</p>
     {/if}

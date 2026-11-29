@@ -190,6 +190,13 @@ func TestAProfileCreatedOnTheNodeRunsAndAnEditAppliesAtItsRestart(t *testing.T) 
 	created, err := n.client.CreateProfile(ctx, text)
 	require.NoError(t, err)
 	assert.Equal(t, local.ProfileLoaded, created.Status)
+	assert.Equal(t, "echo", created.Template)
+	tmpls, err := n.client.Templates(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []local.TemplateJSON{{Name: "echo", Backend: "claude-code"}}, tmpls, "served at /v1/templates")
+	echo, err := n.client.Template(ctx, "echo")
+	require.NoError(t, err)
+	assert.Contains(t, echo.Text, "ready_pattern: READY>")
 
 	_, err = n.client.Post(ctx, "human", "hi", "name", "b")
 	require.NoError(t, err, "the new agent is addressable without restarting pao")
@@ -283,4 +290,24 @@ func TestADraftIsRefusedWithoutAClaudeCodeTemplateToRunOn(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(f.templates, "cc.yaml")))
 	_, err = f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x"})
 	assert.ErrorContains(t, err, "no Claude Code template", "the other backend's template is not picked instead")
+}
+
+func TestTemplatesAreListedEachOnItsOwnAndReadNotWritten(t *testing.T) {
+	f, _, _ := profileSetup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "old.yaml"), []byte("name: old\n"+ccTemplate), 0o600))
+	got, err := f.Templates()
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, local.TemplateJSON{Name: "cc", Backend: "claude-code"}, got[0])
+	assert.Equal(t, "old", got[1].Name)
+	assert.Contains(t, got[1].Error, "pao config migrate", "an old profile is shown with why, not hiding the others")
+
+	one, err := f.Template("cc")
+	require.NoError(t, err)
+	assert.Equal(t, ccTemplate, one.Text)
+	assert.Equal(t, "claude-code", one.Backend)
+	for _, bad := range []string{"absent", "../cc", ".hidden", "a/b"} {
+		_, err := f.Template(bad)
+		assert.ErrorIs(t, err, local.ErrNotFound, bad)
+	}
 }
