@@ -7,6 +7,7 @@
   import ProfileEdit from "./pages/ProfileEdit.svelte";
   import NewProfile from "./pages/NewProfile.svelte";
   import TemplateView from "./pages/TemplateView.svelte";
+  import Tags from "./pages/Tags.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
   import Triggers from "./pages/Triggers.svelte";
@@ -74,6 +75,7 @@
       <a href="#/harvests" class:active={page.startsWith("harvests")}>Harvests</a>
       <a href="#/rejected" class:active={page === "rejected"}>Rejected</a>
       <a href="#/profiles" class:active={page.startsWith("profiles") || page.startsWith("templates")}>Profiles</a>
+      <a href="#/tags" class:active={page === "tags"}>Tags</a>
     </nav>
     <button class="link" onclick={signOut}>Sign out</button>
   </header>
@@ -112,6 +114,8 @@
       <NewTask onLost={lost} />
     {:else if page.startsWith("tasks/")}
       {#key page}<TaskView id={decodeURIComponent(page.slice("tasks/".length))} onLost={lost} />{/key}
+    {:else if page === "tags"}
+      <Tags onLost={lost} />
     {:else if page === "profiles"}
       <Profiles onLost={lost} />
     {:else if page === "profiles/new"}

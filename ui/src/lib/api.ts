@@ -128,6 +128,7 @@ export const createProfile = (text: string) => call<Profile>("POST", "/v1/profil
 export const saveProfile = (file: string, text: string) => call<Profile>("PUT", `/v1/profiles/${encodeURIComponent(file)}`, { text });
 export const draftProfile = (d: ProfileDraft) => call<{ text: string }>("POST", "/v1/profiles/draft", d);
 export const templates = () => call<Template[]>("GET", "/v1/templates");
+export const bundles = () => call<Bundle[]>("GET", "/v1/bundles");
 export const template = (name: string) => call<TemplateFile>("GET", `/v1/templates/${encodeURIComponent(name)}`);
 export const restartNode = () => call<void>("POST", "/v1/node/restart");
 export const restartAgent = (name: string) => call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/restart`);
@@ -152,6 +153,31 @@ export interface Tag {
   name: string;
   held: boolean;
   carried: boolean;
+}
+
+// Bundle is a tag as a capability bundle: what it carries, and what here
+// carries it (ADR-0065).
+export interface Bundle {
+  name: string;
+  // declared says the tag is defined in the configuration; one that is not
+  // carries nothing.
+  declared: boolean;
+  tools: string[];
+  rules: Rule[];
+  agents: string[];
+  recipes: string[];
+  tasks: TaskRef[];
+}
+
+export interface Rule {
+  tool: string;
+  match?: string;
+  effect: string;
+}
+
+export interface TaskRef {
+  id: string;
+  title: string;
 }
 
 export interface Spawned {

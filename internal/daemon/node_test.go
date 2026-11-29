@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
 func TestAWaitingQuestionIsListedUntilTheOperatorAnswersIt(t *testing.T) {
@@ -120,4 +121,33 @@ func TestARecipeThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
 	got, err := n.client.Tags(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []local.TagJSON{{Name: "alice", Held: false, Carried: true}, {Name: "team", Held: true, Carried: true}, {Name: "temp", Held: true, Carried: false}}, got)
+}
+
+func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{Name: "ha", URL: "https://ha.example/mcp", Tools: map[string]config.UpstreamTool{"TurnOff": {Tags: []string{"ha"}}}}}
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"ha": {Tools: []string{"ha__TurnOff"}, Policy: []config.BundleRule{{Tool: "ha__TurnOff", Match: "fridge", Effect: gate.EffectDeny}}}}
+		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "ha")
+	})
+	ctx := context.Background()
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Switch off", Description: "d", Done: "d", Tags: []string{"temp"}})
+	require.NoError(t, err)
+
+	got, err := n.client.Bundles(ctx)
+	require.NoError(t, err)
+	by := map[string]local.BundleJSON{}
+	for _, b := range got {
+		by[b.Name] = b
+	}
+	assert.Equal(t, local.BundleJSON{Name: "ha", Declared: true, Tools: []string{"ha__TurnOff"},
+		Rules:  []local.RuleJSON{{Tool: "ha__TurnOff", Match: "fridge", Effect: "deny"}},
+		Agents: []string{"a"}, Recipes: []string{}, Tasks: []local.TaskRefJSON{}}, by["ha"])
+	assert.False(t, by["alice"].Declared, "an owner tag defined nowhere is listed, empty")
+	assert.Equal(t, []string{"a"}, by["alice"].Agents)
+	assert.Equal(t, []string{"fake"}, by["temp"].Recipes)
+	assert.Equal(t, []local.TaskRefJSON{{ID: created.ID, Title: "Switch off"}}, by["temp"].Tasks, "an open task needing it")
 }

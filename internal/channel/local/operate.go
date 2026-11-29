@@ -35,6 +35,34 @@ type TagJSON struct {
 	Carried bool `json:"carried"`
 }
 
+// BundleJSON is a tag as a capability bundle (ADR-0065): the tools it
+// carries and their rules, and what here carries it. A tag nothing defines is
+// listed too, with no tools: it is empty.
+type BundleJSON struct {
+	Name string `json:"name"`
+	// Declared says the tag is defined in the configuration's tag registry.
+	Declared bool       `json:"declared"`
+	Tools    []string   `json:"tools"`
+	Rules    []RuleJSON `json:"rules"`
+	// Agents and Recipes carry the tag; Tasks are the open tasks that require it.
+	Agents  []string      `json:"agents"`
+	Recipes []string      `json:"recipes"`
+	Tasks   []TaskRefJSON `json:"tasks"`
+}
+
+// RuleJSON is one of a bundle's deny or ask rules.
+type RuleJSON struct {
+	Tool   string `json:"tool"`
+	Match  string `json:"match,omitempty"`
+	Effect string `json:"effect"`
+}
+
+// TaskRefJSON names a task.
+type TaskRefJSON struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
 // ChannelJSON is one of the node's channels, by name and kind, with the
 // groups and named topics it serves by name: what a destination or a default
 // names, as group:<name>. It never
@@ -65,6 +93,12 @@ func WithTags(list func() ([]TagJSON, error)) Option {
 	return func(s *Server) { s.tags = list }
 }
 
+// WithBundles serves the tags as bundles at GET /v1/bundles, for the UI's
+// Tags page.
+func WithBundles(list func(ctx context.Context) ([]BundleJSON, error)) Option {
+	return func(s *Server) { s.bundles = list }
+}
+
 func (s *Server) registerOperate(mux *http.ServeMux) {
 	if s.questions != nil {
 		mux.HandleFunc("GET /v1/questions", s.auth(func(w http.ResponseWriter, _ *http.Request) {
@@ -89,6 +123,16 @@ func (s *Server) registerOperate(mux *http.ServeMux) {
 	if s.tags != nil {
 		mux.HandleFunc("GET /v1/tags", s.auth(func(w http.ResponseWriter, _ *http.Request) {
 			list, err := s.tags()
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, list)
+		}))
+	}
+	if s.bundles != nil {
+		mux.HandleFunc("GET /v1/bundles", s.auth(func(w http.ResponseWriter, r *http.Request) {
+			list, err := s.bundles(r.Context())
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
@@ -123,5 +167,12 @@ func (c *Client) Recipes(ctx context.Context) ([]RecipeJSON, error) {
 func (c *Client) Channels(ctx context.Context) ([]ChannelJSON, error) {
 	var out []ChannelJSON
 	err := c.do(ctx, http.MethodGet, "/v1/channels", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// Bundles lists the tags as bundles.
+func (c *Client) Bundles(ctx context.Context) ([]BundleJSON, error) {
+	var out []BundleJSON
+	err := c.do(ctx, http.MethodGet, "/v1/bundles", nil, http.StatusOK, &out)
 	return out, err
 }
