@@ -17,6 +17,7 @@ import (
 type fakeAsker struct {
 	mu    sync.Mutex
 	calls []string
+	notes []string
 	ans   Answer
 	err   error
 	block bool
@@ -25,6 +26,7 @@ type fakeAsker struct {
 func (f *fakeAsker) Ask(ctx context.Context, req Request, canon string) (Answer, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, req.Tool+" "+canon)
+	f.notes = append(f.notes, req.Note)
 	f.mu.Unlock()
 	if f.block {
 		<-ctx.Done()
@@ -241,12 +243,12 @@ func TestAJudgeErrorNeverAllows(t *testing.T) {
 }
 
 func TestHigherRiskRuleAsksTheOperatorNotTheJudge(t *testing.T) {
-	stored := `[{"tool":"Bash","match":"push","risk":"shared","source":"config"}]`
+	stored := `[{"tool":"Run","match":"push","risk":"shared","source":"config"}]`
 	asker := &fakeAsker{ans: Answer{Allow: true}}
 	judge := &fakeJudge{v: VerdictAllow}
 	g, _ := newGate(t, stored, judge, asker)
 
-	d := g.Decide(context.Background(), req("Bash", `{"command":"git push"}`))
+	d := g.Decide(context.Background(), req("Run", `{"command":"git push"}`))
 	assert.True(t, d.Allow)
 	assert.Equal(t, "operator", d.Via)
 	assert.Zero(t, judge.calls, "the policy already classified it; nothing fuzzy for a judge")
@@ -280,10 +282,10 @@ func TestExplicitDenyBeatsALaterAllow(t *testing.T) {
 }
 
 func TestRuleMatchesTheSameActionWhateverTheKeyOrder(t *testing.T) {
-	stored := `[{"tool":"Bash","match":"^\\{\"command\":\"ls\",\"timeout\":5\\}$","effect":"allow"}]`
+	stored := `[{"tool":"Run","match":"^\\{\"command\":\"ls\",\"timeout\":5\\}$","effect":"allow"}]`
 	g, _ := newGate(t, stored, nil, nil)
 
-	d := g.Decide(context.Background(), req("Bash", `{"timeout": 5, "command": "ls"}`))
+	d := g.Decide(context.Background(), req("Run", `{"timeout": 5, "command": "ls"}`))
 	assert.True(t, d.Allow, "canonical form sorts keys, so the order the backend used does not matter")
 }
 
@@ -296,7 +298,7 @@ func TestRuleToolMustMatchExactly(t *testing.T) {
 func TestApprovalWrittenBackCoversTheSameActionNextTime(t *testing.T) {
 	asker := &fakeAsker{ans: Answer{Allow: true, Remember: true}}
 	g, path := newGate(t, "", nil, asker)
-	action := req("Bash", `{"command":"make test"}`)
+	action := req("Run", `{"command":"make test"}`)
 
 	first := g.Decide(context.Background(), action)
 	assert.Equal(t, "operator", first.Via)
@@ -306,12 +308,12 @@ func TestApprovalWrittenBackCoversTheSameActionNextTime(t *testing.T) {
 	assert.Equal(t, "rule", second.Via, "covered without the operator the second time")
 	assert.Len(t, asker.asked(), 1)
 
-	other := g.Decide(context.Background(), req("Bash", `{"command":"make test; rm -rf /"}`))
+	other := g.Decide(context.Background(), req("Run", `{"command":"make test; rm -rf /"}`))
 	assert.Equal(t, "operator", other.Via, "the write-back covers exactly that action, not a prefix of it")
 
 	reloaded, err := LoadPolicy(path)
 	require.NoError(t, err)
-	_, ok := reloaded.Lookup("Bash", `{"command":"make test"}`)
+	_, ok := reloaded.Lookup("Run", `{"command":"make test"}`)
 	assert.True(t, ok, "the approval survives a restart")
 }
 
@@ -407,24 +409,24 @@ func TestParseAnswer(t *testing.T) {
 func TestADenyOverridesAnAllowPlacedBeforeIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "policy.json")
 	require.NoError(t, os.WriteFile(path, []byte(`[
-		{"tool":"Bash","match":"rm","effect":"allow","source":"operator"},
-		{"tool":"Bash","match":"rm -rf","effect":"deny","source":"config"}
+		{"tool":"Run","match":"rm","effect":"allow","source":"operator"},
+		{"tool":"Run","match":"rm -rf","effect":"deny","source":"config"}
 	]`), 0o600))
 	pol, err := LoadPolicy(path)
 	require.NoError(t, err)
 	g := &Gate{Policy: pol}
 
-	d := g.Decide(context.Background(), Request{Agent: "a", Tool: "Bash", Input: json.RawMessage(`{"command":"rm -rf /"}`)})
+	d := g.Decide(context.Background(), Request{Agent: "a", Tool: "Run", Input: json.RawMessage(`{"command":"rm -rf /"}`)})
 	assert.False(t, d.Allow, "a deny wins wherever it stands")
 	assert.Equal(t, "rule", d.Via)
-	d = g.Decide(context.Background(), Request{Agent: "a", Tool: "Bash", Input: json.RawMessage(`{"command":"rm x"}`)})
+	d = g.Decide(context.Background(), Request{Agent: "a", Tool: "Run", Input: json.RawMessage(`{"command":"rm x"}`)})
 	assert.True(t, d.Allow, "the allow still holds where no deny matches")
 
-	reason, denied := g.Denied("Bash", json.RawMessage(`{"command":"rm -rf /"}`))
+	reason, denied := g.Denied("Run", json.RawMessage(`{"command":"rm -rf /"}`))
 	assert.True(t, denied)
 	assert.Equal(t, "denied by policy", reason)
-	_, denied = g.Denied("Bash", json.RawMessage(`{"command":"rm x"}`))
+	_, denied = g.Denied("Run", json.RawMessage(`{"command":"rm x"}`))
 	assert.False(t, denied)
-	_, denied = g.Denied("Bash", json.RawMessage(`{not json`))
+	_, denied = g.Denied("Run", json.RawMessage(`{not json`))
 	assert.True(t, denied, "an input that cannot be read is refused")
 }

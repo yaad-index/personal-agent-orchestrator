@@ -59,7 +59,7 @@ func TestAnOperatorsOptedInRunCoversItsOwnScopeAlone(t *testing.T) {
 		"pao.mail__send":     gate.NotCovered, // a proxied tool another tag grants
 		"Write":              gate.Covered,    // a backend tool it declares
 		"Edit":               gate.NotCovered, // one it does not
-		"Bash":               gate.NotCovered, // no script declared
+		"Bash":               gate.NotCovered, // the shell, never
 		"pao.create_task":    gate.NotCovered, // pao's own action, declared or not
 		"mcp__other__tool":   gate.NotCovered, // another server's tool, declared or not
 	} {
@@ -74,15 +74,15 @@ func TestAnOperatorsOptedInRunCoversItsOwnScopeAlone(t *testing.T) {
 	assert.Empty(t, p)
 }
 
-func TestADeclaredScriptGrantsTheShell(t *testing.T) {
+func TestTheShellIsNeverInScopeDeclaredOrImplied(t *testing.T) {
 	run := haRun()
-	run.Attachments = task.Attachments{Scripts: []string{"sweep.sh"}}
+	run.Attachments = task.Attachments{Tools: []string{"Bash", "Write"}, Scripts: []string{"sweep.sh"}}
 	var p pauses
 	s := newStanding(&fakeRuns{run: run, has: true}, p.pause, []string{"ha"}, haTools)
 	got, _ := s.Covers(context.Background(), "writer-a", "Bash")
-	assert.Equal(t, gate.Covered, got)
-	got, _ = s.Covers(context.Background(), "writer-a", "Edit")
-	assert.Equal(t, gate.NotCovered, got, "a script grants the shell, not every tool")
+	assert.Equal(t, gate.NotCovered, got, "a command runs through a grant, so the shell call goes to the gate")
+	got, _ = s.Covers(context.Background(), "writer-a", "Write")
+	assert.Equal(t, gate.Covered, got, "the other declared tools still are")
 }
 
 func TestOnlyAnOperatorsRunWhoseEveryTagIsOptedInIsCovered(t *testing.T) {
