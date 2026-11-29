@@ -258,9 +258,10 @@ func SplitLegacyRecipe(b []byte) (out []byte, changed bool, err error) {
 	return out, true, nil
 }
 
-// recipeFiles are the recipe files under dir, as the node loads them: *.yaml
-// in it, and in each directory in it not starting with '.'.
-func recipeFiles(dir string) ([]string, error) {
+// RecipeFiles are the recipe files under dir, as the node loads them: *.yaml
+// in it, and in each directory in it (a set pulled from git) not starting with
+// '.', sorted. A directory that does not exist holds none.
+func RecipeFiles(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -288,7 +289,7 @@ func recipeFiles(dir string) ([]string, error) {
 // migrateRecipes converts each old recipe under dir in place, keeping the
 // original beside it with the suffix .pre-0065.
 func migrateRecipes(dir string) ([]Migration, error) {
-	files, err := recipeFiles(dir)
+	files, err := RecipeFiles(dir)
 	if err != nil {
 		return nil, err
 	}
