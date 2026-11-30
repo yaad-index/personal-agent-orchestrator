@@ -193,6 +193,9 @@ func (c *Compactor) run(ctx context.Context, p core.Profile, trigger Trigger, u 
 		}
 		rec.Prepped = true
 		last, err := c.prepared(ctx, p.Name, seen, trigger)
+		if ctx.Err() != nil {
+			return 0, false
+		}
 		if err != nil {
 			// An ok-zone compaction whose prep turn did not end in time is
 			// tried again the next time the agent is idle in the zone.
@@ -211,6 +214,11 @@ func (c *Compactor) run(ctx context.Context, p core.Profile, trigger Trigger, u 
 	release := c.Env.Hold(p.Name)
 	after, done, err := c.compacted(ctx, p, seen)
 	release()
+	// The node stopping, or the agent, is not a compaction that failed: no
+	// record and no one told.
+	if ctx.Err() != nil {
+		return 0, false
+	}
 	if err != nil {
 		slog.Warn("could not send an agent its compact command", "agent", p.Name, "error", err)
 		c.tell(p.Name, fmt.Sprintf("%s could not be sent its compact command at %.1f%% of its context; it is not tried again until its usage moves.", p.Name, rec.Before))

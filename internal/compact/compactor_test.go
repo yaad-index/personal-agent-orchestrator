@@ -391,3 +391,24 @@ func TestTheBackendsOwnRecordShowsTheCompactionDoneAboveTheThreshold(t *testing.
 	assert.True(t, s.recs[0].Done)
 	assert.InDelta(t, 60.0, s.recs[0].After, 1e-9)
 }
+
+func TestStoppingMidCompactionIsNotAFailedCompaction(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &env{onSend: func(*env) { cancel() }}
+	e.read(core.ContextReading{Tokens: 90})
+	s := &sink{}
+	_, stuck := compactor(e, s).run(ctx, profile(""), Due, e.u)
+	assert.False(t, stuck)
+	assert.Equal(t, []string{"hold", "send: /compact (held)", "release"}, e.got(), "held deliveries still go")
+	assert.Empty(t, s.recs, "no record of a compaction that was not waited out")
+	assert.Empty(t, s.tells, "no one is told of a failure that was a stop")
+
+	ctx, cancel = context.WithCancel(context.Background())
+	e = &env{onNotice: func(*env) { cancel() }}
+	e.read(core.ContextReading{Tokens: 90})
+	_, stuck = compactor(e, s).run(ctx, profile("notes"), Due, e.u)
+	assert.False(t, stuck)
+	assert.Equal(t, []string{"notice: notes"}, e.got(), "a must-limit compaction does not go on past a stop during its prep turn")
+	assert.Empty(t, s.recs)
+	assert.Empty(t, s.tells)
+}
