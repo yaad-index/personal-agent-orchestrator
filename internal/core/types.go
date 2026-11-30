@@ -81,6 +81,13 @@ type Profile struct {
 	MessagePrefix string `yaml:"message_prefix"`
 	// Budget is how the agent's headroom is judged from its account's figure.
 	Budget BudgetRule `yaml:"budget"`
+	// Compact is how the backend is compacted and its context usage read
+	// (ADR-0069 point 1): the template's.
+	Compact CompactHowTo `yaml:"compact"`
+	// CompactPolicy is when the agent is compacted and what it is asked to do
+	// first (ADR-0069 point 2): the agent's own. None, the default, never
+	// compacts it.
+	CompactPolicy CompactPolicy `yaml:"compact_policy"`
 }
 
 // The windows of an account's figure a budget rule may weigh.

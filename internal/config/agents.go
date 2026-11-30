@@ -45,6 +45,9 @@ type Instance struct {
 	MessagePrefix string          `yaml:"message_prefix"`
 	Levels        core.Levels     `yaml:"levels"`
 	Budget        core.BudgetRule `yaml:"budget"`
+	// CompactPolicy is when the agent is compacted (ADR-0069 point 2); none
+	// never compacts it.
+	CompactPolicy core.CompactPolicy `yaml:"compact_policy"`
 }
 
 // ErrLegacyProfile is a profile that still holds an agent's identity, from
@@ -70,6 +73,7 @@ func instanceFields(p core.Profile) []string {
 	add(p.MessagePrefix != "", "message_prefix")
 	add(len(p.Levels) > 0, "levels")
 	add(!reflect.DeepEqual(p.Budget, core.BudgetRule{}), "budget")
+	add(p.CompactPolicy.Set(), "compact_policy")
 	return out
 }
 
@@ -86,6 +90,9 @@ func ParseTemplate(b []byte) (core.Profile, error) {
 		return core.Profile{}, err
 	}
 	if err := checkPrompts(p); err != nil {
+		return core.Profile{}, err
+	}
+	if err := checkCompactHowTo(p); err != nil {
 		return core.Profile{}, err
 	}
 	return p, nil
@@ -121,6 +128,7 @@ func (in Instance) Resolve(t core.Profile) core.Profile {
 	p.Name, p.Tags, p.Workdir, p.User = in.Name, in.Tags, in.Workdir, in.User
 	p.Transcript.Path = in.Transcript.Path
 	p.LogChannel, p.MessagePrefix, p.Levels, p.Budget = in.LogChannel, in.MessagePrefix, in.Levels, in.Budget
+	p.CompactPolicy = in.CompactPolicy
 	if in.Account != "" {
 		p.Account = in.Account
 	}

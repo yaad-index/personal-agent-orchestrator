@@ -11,3 +11,9 @@ import (
 func Table() backend.Table {
 	return backend.Table{claudecode.Name: claudecode.Adapter{}}
 }
+
+// ContextReaders maps each context reader this build has (ADR-0069 point 1) to
+// the transcript format it reads usage from.
+func ContextReaders() map[string]string {
+	return map[string]string{claudecode.Format: claudecode.Format}
+}
