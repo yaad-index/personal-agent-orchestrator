@@ -43,7 +43,7 @@
           {#each s.skills as k (k.name)}
             <li>
               <code>{k.name}</code> <span class="muted">{k.description}</span>
-              <br /><span class="muted small">{k.file} · carried by {#if k.tags.length}{#each k.tags as t, i (t)}{#if i > 0}, {/if}<a href="#/tags">{t}</a>{/each}{:else}no tag{/if}</span>
+              <br /><span class="muted small">{k.file} · carried by {#if k.tags.length}{#each k.tags as t, i (t)}{#if i > 0}{", "}{/if}<a href="#/tags">{t}</a>{/each}{:else}no tag{/if}</span>
             </li>
           {/each}
         </ul>

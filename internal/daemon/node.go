@@ -100,7 +100,7 @@ func recipesOf(m *temp.Manager) func() ([]local.RecipeJSON, error) {
 			if tags == nil {
 				tags = []string{}
 			}
-			out = append(out, local.RecipeJSON{Name: n, Description: r.Description, Tags: tags})
+			out = append(out, local.RecipeJSON{Name: n, Description: r.Description, Backend: r.Profile.Backend, Tags: tags})
 		}
 		return out, nil
 	}

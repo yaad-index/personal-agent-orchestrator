@@ -20,6 +20,7 @@ type QuestionJSON struct {
 type RecipeJSON struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
+	Backend     string   `json:"backend"`
 	Tags        []string `json:"tags"`
 }
 
