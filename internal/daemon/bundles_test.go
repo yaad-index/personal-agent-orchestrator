@@ -1,0 +1,112 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+)
+
+type people struct {
+	subs []identity.Subject
+	err  error
+}
+
+func (p people) Subjects() ([]identity.Subject, error) { return p.subs, p.err }
+
+func bundlesByName(t *testing.T, o config.Orchestrator, gs *grants.Store, ids subjectLister) map[string]local.BundleJSON {
+	t.Helper()
+	list, err := bundlesOf(o, registry.New(), nil, gs, ids, nil)(context.Background())
+	require.NoError(t, err)
+	by := map[string]local.BundleJSON{}
+	for _, b := range list {
+		by[b.Name] = b
+	}
+	return by
+}
+
+func TestATagSaysWhereEachOfItsToolsComesFromAndHowItIsRead(t *testing.T) {
+	o := config.Orchestrator{
+		MCPUpstreams: []config.MCPUpstream{{Name: "books", Tools: map[string]config.UpstreamTool{
+			"search": {Risk: gate.RiskRead},
+			"mark":   {},
+		}}},
+		CommandGrants: map[string]action.Grant{"lab": {}},
+		Tags: map[string]config.Bundle{
+			"books": {Tools: []string{"books__search", "books__mark"}},
+			"ops":   {Tools: []string{action.ExecTool("lab")}},
+		},
+	}
+	by := bundlesByName(t, o, nil, nil)
+	assert.Equal(t, []local.ToolInfoJSON{
+		{Name: "books__search", Server: "books", Risk: "read"},
+		{Name: "books__mark", Server: "books"},
+	}, by["books"].ToolInfo, "in the order of its tools; unclassified has no risk")
+	assert.Equal(t, []local.ToolInfoJSON{{Name: action.ExecTool("lab"), Command: true}}, by["ops"].ToolInfo)
+	assert.Equal(t, []local.ToolInfoJSON{{Name: action.ExecTool("lab"), Command: true}}, by["lab"].ToolInfo, "a grant's own tag carries its exec tool")
+}
+
+func TestATagListsItsSkillsAsTheNodesSourceDescribesThem(t *testing.T) {
+	o := config.Orchestrator{
+		Skills: skillDir(t, "shelve"),
+		Tags:   map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}, "plain": {}},
+	}
+	by := bundlesByName(t, o, nil, nil)
+	assert.Equal(t, []local.SkillRefJSON{{Name: "shelve", Description: "about shelve"}, {Name: "lights", Missing: true}}, by["books"].Skills)
+	assert.Empty(t, by["books"].SkillsError)
+	assert.Equal(t, []local.SkillRefJSON{}, by["plain"].Skills)
+	assert.Empty(t, by["plain"].SkillsError, "a tag with no skills is not told the source's state")
+
+	broken := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(broken, "index.yaml"), []byte("skills: [{name: Bad}]\n"), 0o600))
+	o.Skills = broken
+	by = bundlesByName(t, o, nil, nil)
+	assert.Equal(t, []local.SkillRefJSON{{Name: "shelve"}, {Name: "lights"}}, by["books"].Skills, "with the index unread, no name is called missing")
+	assert.Contains(t, by["books"].SkillsError, broken)
+
+	o.Skills = ""
+	by = bundlesByName(t, o, nil, nil)
+	assert.Equal(t, []local.SkillRefJSON{{Name: "shelve", Missing: true}, {Name: "lights", Missing: true}}, by["books"].Skills)
+	assert.Contains(t, by["books"].SkillsError, "keeps no skills source")
+}
+
+func TestATagSaysWhoReachesItWhoCarriesItAndWhetherItRunsUnattended(t *testing.T) {
+	gs, err := grants.Open(filepath.Join(t.TempDir(), "grants.json"))
+	require.NoError(t, err)
+	for _, g := range []access.Grant{
+		{Subject: access.Operator, Kind: access.ResourceAgent, Tag: "books"},
+		{Subject: access.Agent("scout"), Kind: access.ResourceAgent, Tag: "books"},
+		{Subject: access.Agent("bot"), Kind: access.ResourceAgent, Tag: "books"},
+		{Subject: access.Agent("helper"), Kind: access.ResourceAgent, Name: "scout"},
+	} {
+		_, err := gs.Add(g)
+		require.NoError(t, err)
+	}
+	ids := people{subs: []identity.Subject{{Name: "bob", Tags: []string{"books"}}, {Name: "alice", Tags: []string{"books", "home"}}}}
+	o := config.Orchestrator{UnattendedTags: []string{"books"}, Tags: map[string]config.Bundle{"books": {}, "home": {}}}
+
+	by := bundlesByName(t, o, gs, ids)
+	assert.Equal(t, []local.TagGrantJSON{{Subject: "agent:bot", Kind: "agent"}, {Subject: "agent:scout", Kind: "agent"}}, by["books"].Granted, "by subject; the operator's own grants are not listed: it holds every tag")
+	assert.Equal(t, []string{"alice", "bob"}, by["books"].Users)
+	assert.Equal(t, []string{"alice"}, by["home"].Users)
+	assert.True(t, by["books"].Unattended)
+	assert.False(t, by["home"].Unattended)
+	assert.Equal(t, []local.TagGrantJSON{}, by["home"].Granted)
+
+	by = bundlesByName(t, o, gs, people{err: errors.New("no store")})
+	assert.Equal(t, []string{}, by["books"].Users, "people that cannot be read leave the rest shown")
+	assert.Len(t, by["books"].Granted, 2)
+}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { bundles, type Bundle } from "../lib/api";
+  import { bundles, type Bundle, type Rule, type ToolInfo, type TagGrant } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let list: Bundle[] | null = $state(null);
@@ -14,40 +14,84 @@
       error = err instanceof Error ? err.message : "Could not load the tags.";
     }
   });
+
+  function source(t: ToolInfo): string {
+    return t.command ? "command grant" : (t.server ?? "");
+  }
+
+  // rulesFor are the tag's rules on one of its tools, shown with it.
+  function rulesFor(b: Bundle, tool: string): Rule[] {
+    return b.rules.filter((r) => r.tool === tool);
+  }
+
+  // grantedTo groups a tag's grants by subject: "agent:scout (agents)".
+  function grantedTo(gs: TagGrant[]): string[] {
+    const by = new Map<string, string[]>();
+    for (const g of gs) by.set(g.subject, [...(by.get(g.subject) ?? []), g.kind + "s"]);
+    return [...by].map(([s, kinds]) => `${s} (${kinds.join(", ")})`);
+  }
 </script>
 
 <section>
   <h1>Tags</h1>
   <p class="muted">
-    A tag is a bundle: the tools it carries and the rules on them. An agent carrying a tag has its tools; a task carrying one needs an agent that
-    carries it. Tags are defined under <code>tags:</code> in the configuration, and a tag defined nowhere carries nothing.
+    A tag is a bundle: the tools it carries, the rules on them and the skills that go with them. An agent carrying a tag has its tools and
+    skills; a task carrying one needs an agent that carries it. Tags are defined under <code>tags:</code> in the configuration, and a tag
+    defined nowhere carries nothing. The operator holds every tag.
   </p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if list && list.length === 0}
     <p class="muted">No tags yet.</p>
   {:else if list}
     {#each list as b (b.name)}
-      <article class="card">
+      <article class="card" id={"tag-" + b.name}>
         <div class="heading">
           <h2>{b.name}</h2>
           {#if !b.declared}<span class="badge">empty</span>{/if}
+          {#if b.unattended}<span class="badge" title="A task carrying only such tags may run under standing authorization">unattended</span>{/if}
         </div>
-        {#if b.tools.length}
-          <p><span class="muted">Tools:</span> {b.tools.join(", ")}</p>
+
+        {#if b.tool_info.length}
+          <h3>Tools</h3>
+          <ul class="tools">
+            {#each b.tool_info as t (t.name)}
+              <li>
+                <code>{t.name}</code>
+                <span class="muted">from {source(t)}</span>
+                {#if t.risk}<span class="badge" title="How the gate reads a call of it">{t.risk}</span>{:else}<span class="badge" title="No risk class: each call is asked unless an answer was remembered">unclassified</span>{/if}
+                {#each rulesFor(b, t.name) as r, i (i)}
+                  <span class="badge" class:warn={r.effect === "deny"} title="A rule of this tag">{r.effect === "deny" ? "denied" : "always asked"}{#if r.match}{" "}where <code>{r.match}</code>{/if}</span>
+                {/each}
+              </li>
+            {/each}
+          </ul>
         {:else}
           <p class="muted">Carries no tools.</p>
         {/if}
-        {#if b.rules.length}
-          <ul class="rules">
-            {#each b.rules as r, i (i)}
-              <li><span class="badge" class:warn={r.effect === "deny"}>{r.effect}</span> {r.tool}{#if r.match}{" "}<span class="muted">where</span>{" "}<code>{r.match}</code>{/if}</li>
+        {#if b.skills.length}
+          <h3>Skills</h3>
+          {#if b.skills_error}<p class="error" role="alert">{b.skills_error}</p>{/if}
+          <ul class="skills">
+            {#each b.skills as s (s.name)}
+              <li>
+                <code>{s.name}</code>
+                {#if s.missing}
+                  <span class="badge warn" title="The node's skills source does not list it; a user's own source may">not in the node's source</span>
+                {:else if s.description}
+                  <span class="muted">{s.description}</span>
+                {/if}
+              </li>
             {/each}
           </ul>
         {/if}
+
+        <h3>Who has it</h3>
         <p>
           <span class="muted">Agents:</span>
           {#if b.agents.length}{b.agents.join(", ")}{:else}<span class="muted">none</span>{/if}
           {#if b.recipes.length}<br /><span class="muted">Recipes:</span> {b.recipes.join(", ")}{/if}
+          {#if b.users.length}<br /><span class="muted">People:</span> {b.users.join(", ")}{/if}
+          {#if b.granted.length}<br /><span class="muted">Granted to:</span> {grantedTo(b.granted).join("; ")}{/if}
         </p>
         {#if b.tasks.length}
           <p>
@@ -72,8 +116,25 @@
     margin: 0;
     font-size: 1.05rem;
   }
-  .rules {
+  .card h3 {
+    margin: 0.75rem 0 0.25rem;
+    font-size: 0.9rem;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .heading {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .tools,
+  .skills {
     margin: 0.25rem 0;
     padding-left: 1.1rem;
+  }
+  .tools li > * + *,
+  .skills li > * + * {
+    margin-left: 0.4rem;
   }
 </style>
