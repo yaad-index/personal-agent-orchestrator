@@ -96,6 +96,22 @@ func (r *Registry) Replace(p core.Profile) error {
 	return nil
 }
 
+// SetTags changes the tags the named agent carries, configured or temporary,
+// running or not, and returns the tags it carried before. What it carries is
+// read afresh at each call, so the change applies from the agent's next call
+// on (ADR-0068 point 7).
+func (r *Registry) SetTags(name string, tags []string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.agents[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrNotFound, name)
+	}
+	before := e.profile.Tags
+	e.profile.Tags = slices.Clone(tags)
+	return slices.Clone(before), nil
+}
+
 // Lookup returns the profile and state of the named agent.
 func (r *Registry) Lookup(name string) (core.Profile, core.State, bool) {
 	r.mu.RLock()

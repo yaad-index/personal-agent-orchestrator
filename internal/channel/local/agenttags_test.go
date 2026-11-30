@@ -1,0 +1,43 @@
+package local
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeTagger struct {
+	name   string
+	change TagChangeJSON
+	err    error
+}
+
+func (f *fakeTagger) ChangeAgentTags(_ context.Context, name string, c TagChangeJSON) ([]string, error) {
+	f.name, f.change = name, c
+	return []string{"team", "night"}, f.err
+}
+
+func TestAnAgentsTagsChangeOnlyWithTheOperatorsToken(t *testing.T) {
+	f := &fakeTagger{}
+	_, ts := newServer(t, &fakeLayer{}, WithAgentTags(f))
+	for _, auth := range []string{"", "Bearer wrong"} {
+		resp := do(t, ts, http.MethodPatch, "/v1/agents/b/tags", `{"add":["x"]}`, auth)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, auth)
+	}
+	assert.Empty(t, f.name, "nothing reached the tagger")
+
+	c := &Client{URL: ts.URL, Token: token}
+	tags, err := c.ChangeAgentTags(context.Background(), "b", TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"team", "night"}, tags)
+	assert.Equal(t, "b", f.name)
+	assert.Equal(t, TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}}, f.change)
+
+	f.err = errors.Join(ErrNotFound, errors.New("no agent \"b\""))
+	_, err = c.ChangeAgentTags(context.Background(), "b", TagChangeJSON{Add: []string{"x"}})
+	assert.ErrorContains(t, err, "404")
+}

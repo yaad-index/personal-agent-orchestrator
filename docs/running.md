@@ -184,7 +184,12 @@ tags:
   - a one-off: its task's tags only. Its recipe's tags only matched it to the task, and before it has a task it carries nothing;
   - an agent on another node: nothing here.
 
-  A configured agent's tags are read at start, so a change to its file applies when it is restarted.
+  A configured agent's tags are read at start, so an edit to its file applies when it is restarted. To change the tags of an agent while it runs, configured or temporary, use `pao agent tags <name> --add <tag> --remove <tag>` (ADR-0068). The change applies from the agent's next call, without a restart:
+  - for a configured agent, it is written to the agent's file, held to the same checks as a save from the UI, so a restart keeps it;
+  - a task the agent is working that needs a tag it lost is paused, and the operator and the task's owner are told; a configured agent is told to stop and the task is taken back from it, ready for `pao tasks resume`;
+  - only the operator's command line and API change tags, and no agent changes its own.
+
+  A person carries tags too, kept on their record and changed the same way: `pao identity tags <user> --add <tag> --remove <tag>`.
 - **Who may put a tag on an agent** is the same for every tag, an owner tag such as `alice` as much as one that carries tools, since a tag on an agent decides which tasks it is given and which grants reach it:
   - the operator, in an agent file or a recipe;
   - a spawner, which may give an agent only tags it *holds*, the recipe's as well as the ones it adds, each on its own (ADR-0068). The operator holds every tag. An agent holds a tag only when it both carries the tag and has a grant of its own reaching agents that carry it. Carrying alone never counts, so an agent tagged `alice` cannot start a child tagged `alice` without such a grant. A grant alone never counts either, so an agent gives only tags it has;

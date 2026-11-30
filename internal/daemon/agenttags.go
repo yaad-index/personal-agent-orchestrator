@@ -1,0 +1,86 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+)
+
+// agentTagger changes the tags an agent carries while it runs, from the
+// operator's surface alone (ADR-0068 point 7). A configured agent's file is
+// rewritten, so a restart neither undoes a removal nor drops an addition; a
+// temporary agent has no file and does not outlive the node, so its record
+// here is all there is. Either way what the agent carries is read afresh at
+// each call, so the change applies from its next one.
+type agentTagger struct {
+	reg *registry.Registry
+	// profiles rewrites a configured agent's file; nil where the node has no
+	// agents directory.
+	profiles *profileFiles
+	// pause pauses the runs that need a tag the agent no longer carries.
+	pause func(ctx context.Context, agent string, lost []string)
+	// changed tells the MCP sessions that what an agent reaches changed; nil
+	// tells no one.
+	changed func(context.Context)
+}
+
+func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) ([]string, error) {
+	for _, t := range append(slices.Clone(c.Add), c.Remove...) {
+		if err := config.CheckTagName(t); err != nil {
+			return nil, translated{local.ErrBadRequest, err}
+		}
+		if slices.Contains(c.Add, t) && slices.Contains(c.Remove, t) {
+			return nil, translated{local.ErrBadRequest, fmt.Errorf("tag %q is both added and removed", t)}
+		}
+	}
+	p, _, ok := a.reg.Lookup(name)
+	if !ok {
+		return nil, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
+	}
+	if p.Node != "" {
+		return nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q runs on node %s; change its tags there", name, p.Node)}
+	}
+	var after []string
+	if _, temp := a.reg.TempOf(name); temp {
+		after = slices.DeleteFunc(slices.Clone(p.Tags), func(t string) bool { return slices.Contains(c.Remove, t) })
+		for _, t := range c.Add {
+			if !slices.Contains(after, t) {
+				after = append(after, t)
+			}
+		}
+	} else {
+		if a.profiles == nil {
+			return nil, translated{local.ErrBadRequest, errors.New("this node has no agents directory to write the change to")}
+		}
+		np, err := a.profiles.ChangeTags(name, c.Add, c.Remove)
+		if err != nil {
+			if errors.Is(err, local.ErrNotFound) {
+				return nil, translated{local.ErrNotFound, err}
+			}
+			return nil, translated{local.ErrBadRequest, err}
+		}
+		after = np.Tags
+	}
+	before, err := a.reg.SetTags(name, after)
+	if err != nil {
+		return nil, translated{local.ErrNotFound, err}
+	}
+	if a.changed != nil {
+		a.changed(ctx)
+	}
+	var lost []string
+	for _, t := range before {
+		if !slices.Contains(after, t) {
+			lost = append(lost, t)
+		}
+	}
+	if len(lost) > 0 && a.pause != nil {
+		a.pause(ctx, name, lost)
+	}
+	return after, nil
+}

@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 )
 
 func TestAgentCommandsPostTheirAction(t *testing.T) {
@@ -32,4 +34,16 @@ func TestAnAgentActionThatIsRefusedIsReportedWithItsStatus(t *testing.T) {
 	err := agentAction(s.flags(t), &bytes.Buffer{}, "tmp", "stop")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "409")
+}
+
+func TestAgentTagsChangesAnAgentsTagsInOneCall(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, local.TagsJSON{Tags: []string{"team", "night"}})
+	})
+	var out bytes.Buffer
+	require.NoError(t, AgentTagsCmd{NodeFlags: s.flags(t), Name: "b", Add: []string{"night"}, Remove: []string{"old"}}.run(&out))
+	assert.Equal(t, "agent b carries: team,night\n", out.String())
+	assert.Equal(t, "PATCH /v1/agents/b/tags", s.path)
+	assert.JSONEq(t, `{"add":["night"],"remove":["old"]}`, s.body)
+	assert.ErrorContains(t, AgentTagsCmd{NodeFlags: s.flags(t), Name: "b"}.run(&out), "give --add or --remove")
 }

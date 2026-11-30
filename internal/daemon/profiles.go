@@ -247,6 +247,49 @@ func (f *profileFiles) Save(file, text string) (local.ProfileJSON, error) {
 	return f.view(file, []byte(text)), nil
 }
 
+// ChangeTags rewrites the tags in agent name's file, keeping the rest of it,
+// held to the same checks as a save from the UI, and returns the agent as the
+// file now defines it (ADR-0068 point 7). A profile saved while the agent ran
+// and still waiting for it to stop is what the file holds, so it takes the
+// change too. Putting the tags on the running agent is the caller's.
+func (f *profileFiles) ChangeTags(name string, add, remove []string) (core.Profile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	files, err := filepath.Glob(filepath.Join(f.dir, "*.yaml"))
+	if err != nil {
+		return core.Profile{}, err
+	}
+	for _, path := range files {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return core.Profile{}, err
+		}
+		if in, err := config.ParseInstance(b); err != nil || in.Name != name {
+			continue
+		}
+		nb, err := config.ChangeAgentTags(b, add, remove)
+		if err != nil {
+			return core.Profile{}, fmt.Errorf("%w: %s: %v", local.ErrInvalid, filepath.Base(path), err)
+		}
+		p, err := f.parse(nb)
+		if err != nil {
+			return core.Profile{}, err
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return core.Profile{}, err
+		}
+		if err := writeFile(path, nb, info.Mode().Perm()); err != nil {
+			return core.Profile{}, err
+		}
+		if _, ok := f.pending[name]; ok {
+			f.pending[name] = p
+		}
+		return p, nil
+	}
+	return core.Profile{}, fmt.Errorf("%w: no agent file defines %q", local.ErrNotFound, name)
+}
+
 // nameFree refuses a name another profile file, or an agent the node runs,
 // already has; except names the file being saved.
 func (f *profileFiles) nameFree(name, except string) error {

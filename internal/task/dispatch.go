@@ -223,6 +223,31 @@ func (d *Dispatcher) PauseRun(ctx context.Context, id, tag string) {
 	}
 }
 
+// PauseRunsOn pauses the tasks agent is working that carry a tag it no
+// longer carries, and tells the operator, each task's owner, and a configured
+// agent to stop (ADR-0068 point 7). A one-off is removed on the next pass.
+func (d *Dispatcher) PauseRunsOn(ctx context.Context, agent string, lost []string) {
+	runs, err := d.Svc.PauseRunsOn(agent, lost)
+	if err != nil {
+		slog.Warn("dispatch: could not pause the runs of an agent that lost a tag", "agent", agent, "error", err)
+	}
+	for _, r := range runs {
+		t := r.Task
+		warn := fmt.Sprintf("Task %s (%s) is paused: its agent %s no longer carries tag %q. Resume it (pao tasks resume %s) to dispatch it again, or cancel it.", t.ID, t.Title, agent, r.Tag, t.ID)
+		d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s is paused: the agent working it, %s, no longer carries tag %q, which the task needs. Only the operator can resume it.", head(t), agent, r.Tag))
+		if !t.OneOff && d.Svc.Tell != nil {
+			if err := d.Svc.Tell(ctx, agent, fmt.Sprintf("Task %s (%s) is paused: you no longer carry tag %q. Stop working on it.", t.ID, t.Title, r.Tag)); err != nil {
+				slog.Warn("dispatch: could not tell an agent to stop a paused task", "agent", agent, "task", t.ID, "error", err)
+			}
+		}
+		if d.Warn != nil {
+			d.Warn(warn)
+		} else {
+			slog.Warn("task paused: its agent no longer carries a tag it carries", "task", t.ID, "agent", agent, "tag", r.Tag)
+		}
+	}
+}
+
 // tellPaused tells the operator and the owner that t is paused.
 func (d *Dispatcher) tellPaused(ctx context.Context, t Task, tag string) {
 	// The operator holds every tag (ADR-0068 point 4), so the owner of a

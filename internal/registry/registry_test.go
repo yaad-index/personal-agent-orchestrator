@@ -236,3 +236,32 @@ func TestAStoppedConfiguredAgentsProfileIsReplaced(t *testing.T) {
 	require.NoError(t, r.AddTemp(core.Profile{Name: "t"}, TempInfo{}))
 	assert.Error(t, r.Replace(core.Profile{Name: "t"}), "a temporary agent's profile is its recipe's")
 }
+
+func TestSetTagsChangesARunningOrTemporaryAgentAtOnce(t *testing.T) {
+	r := New()
+	require.NoError(t, r.Add(core.Profile{Name: "a", Tags: []string{"x", "y"}}))
+	require.NoError(t, r.SetState("a", core.Running))
+	before, err := r.SetTags("a", []string{"y", "z"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"x", "y"}, before)
+	p, st, _ := r.Lookup("a")
+	assert.Equal(t, []string{"y", "z"}, p.Tags, "a running agent's tags change without a restart")
+	assert.Equal(t, core.Running, st)
+
+	require.NoError(t, r.AddTemp(core.Profile{Name: "t", Tags: []string{"temp"}}, TempInfo{Created: time.Now()}))
+	_, err = r.SetTags("t", []string{"temp", "night"})
+	require.NoError(t, err)
+	v, ok := r.TempOf("t")
+	require.True(t, ok)
+	assert.Equal(t, []string{"temp", "night"}, v.Profile.Tags)
+
+	_, err = r.SetTags("ghost", nil)
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	tags := []string{"q"}
+	_, err = r.SetTags("a", tags)
+	require.NoError(t, err)
+	tags[0] = "changed"
+	p, _, _ = r.Lookup("a")
+	assert.Equal(t, []string{"q"}, p.Tags, "the registry keeps its own copy")
+}
