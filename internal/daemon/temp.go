@@ -10,10 +10,12 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/directory"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
@@ -45,6 +47,37 @@ func checkProfile(p core.Profile) error {
 		return fmt.Errorf("unknown transcript format %q", p.Transcript.Format)
 	}
 	return nil
+}
+
+// tempProfileCheck is how a temporary agent's profile is checked at spawn. It
+// comes from a recipe, which may name an account this node does not have or
+// ask its backend for what it cannot do; it is refused then as a profile file
+// is refused at load.
+func tempProfileCheck(o config.Orchestrator) func(core.Profile) error {
+	return func(p core.Profile) error {
+		if err := checkProfile(p); err != nil {
+			return err
+		}
+		if err := config.CheckBackend(p, o); err != nil {
+			return err
+		}
+		return o.CheckAccount(p.Account)
+	}
+}
+
+// loadRecipes loads the node's recipes, holding each to its backend with the
+// node's default tools applied: one that asks its backend for what it cannot
+// do fails the load, as a broken recipe does, so it is shown and nothing
+// spawns from the set until it is fixed.
+func loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
+	set, err := recipe.LoadDir(o.RecipesDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := set.CheckWith(func(p core.Profile) error { return config.CheckBackend(p, o) }); err != nil {
+		return nil, err
+	}
+	return set, nil
 }
 
 // tempAPI is the operator's view of the Manager and the harvest store, in the

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -1143,6 +1144,13 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		seen[p.Name] = f
 		cfg.Profiles = append(cfg.Profiles, p)
 	}
+	// A template no agent runs on is still held to its backend, so it is refused
+	// when it is loaded, not when an agent first starts from it.
+	for _, name := range slices.Sorted(maps.Keys(templates)) {
+		if err := CheckBackend(templates[name], o); err != nil {
+			return nil, fmt.Errorf("%s: template %q: %w", path, name, err)
+		}
+	}
 	// A tag is never an agent's name, so a capability is never taken for an
 	// address (ADR-0065 point 12).
 	for name := range cfg.Orchestrator.Tags {
@@ -1548,10 +1556,18 @@ func checkProfile(p core.Profile, o Orchestrator) error {
 	if err := validate(p); err != nil {
 		return err
 	}
-	// The node's default tools apply at launch: a backend that cannot turn them
-	// off is refused here, not when the agent first starts.
+	if err := CheckBackend(p, o); err != nil {
+		return err
+	}
+	return o.CheckAccount(p.Account)
+}
+
+// CheckBackend checks p against its backend as the node launches it, with the
+// node's default tools applied: a backend that cannot turn them off is refused
+// when p is accepted, not when an agent first starts from it.
+func CheckBackend(p core.Profile, o Orchestrator) error {
 	if err := builtin.Table().Check(p.WithToolDefaults(o.ProfileDefaults.Tools)); err != nil {
 		return fmt.Errorf("with profile_defaults: %w", err)
 	}
-	return o.CheckAccount(p.Account)
+	return nil
 }

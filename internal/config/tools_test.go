@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,4 +84,26 @@ func TestADefaultABackendCannotKeepIsRefusedAtLoad(t *testing.T) {
 	path = withDefaults(t, "profile_defaults:\n  tools:\n    disable: [AskUserQuestion]\n", map[string]string{"o.yaml": other + "tools:\n  disable: []\n"})
 	_, err = Load(path)
 	assert.NoError(t, err, "its own empty list asks nothing of it")
+}
+
+func TestATemplateNoAgentRunsIsStillRefusedAtLoad(t *testing.T) {
+	load := func(pao, tmpl string) error {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "pao.yaml")
+		writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+pao)
+		writeRaw(t, filepath.Join(dir, "profiles", "o.yaml"), tmpl)
+		_, err := Load(path)
+		return err
+	}
+	other := "backend: other\ninherit: [instructions, mcp, skills, settings, memory]\nstartup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\n"
+	require.NoError(t, load("", other), "a template its backend can run loads, with no agent on it")
+
+	err := load("profile_defaults:\n  tools:\n    disable: [AskUserQuestion]\n", other)
+	require.Error(t, err, "the node's default tools apply to a template before any agent runs on it")
+	assert.Contains(t, err.Error(), `template "o"`)
+	assert.Contains(t, err.Error(), "cannot turn its tools off")
+
+	err = load("", other+"tools:\n  disable: [Bash]\n")
+	require.Error(t, err, "a template's own tools.disable is held to its backend at load")
+	assert.Contains(t, err.Error(), `template "o"`)
 }

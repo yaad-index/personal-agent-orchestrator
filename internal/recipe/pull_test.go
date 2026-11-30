@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // makeRepo makes a git repository holding files on main, and one more commit
@@ -253,4 +256,24 @@ func TestReplacingASetThatIsNotInstalledJustInstalls(t *testing.T) {
 	_, err := pull(t, dir, v1, func(o *PullOptions) { o.Set = "team"; o.Replace = true })
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(dir, "team", "researcher.yaml"))
+}
+
+func TestPullRefusesARecipeTheNodesCheckRefuses(t *testing.T) {
+	repo := makeRepo(t, map[string]string{"researcher.yaml": validRecipe, "writer.yaml": named("writer")}, nil)
+	dir := t.TempDir()
+	var seen []core.Profile
+	refuse := func(p core.Profile) error {
+		seen = append(seen, p)
+		return errors.New("the backend cannot turn its tools off")
+	}
+	_, err := pull(t, dir, repo, func(o *PullOptions) { o.Set = "team"; o.Check = refuse })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "researcher.yaml", "the refusal names the recipe's file")
+	assert.Contains(t, err.Error(), "cannot turn its tools off")
+	require.Len(t, seen, 1, "the first refusal stops the pull")
+	assert.Equal(t, []string{"research"}, seen[0].Tags, "the check sees the recipe's instantiated profile")
+	assert.NoDirExists(t, filepath.Join(dir, "team"), "a refused set is not installed")
+
+	_, err = pull(t, dir, repo, func(o *PullOptions) { o.Set = "team"; o.Check = func(core.Profile) error { return nil } })
+	require.NoError(t, err, "a set the check passes installs")
 }
