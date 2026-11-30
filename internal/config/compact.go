@@ -21,7 +21,7 @@ func checkCompactHowTo(p core.Profile) error {
 	if !p.Compact.Set() {
 		return nil
 	}
-	if f := readers[p.Compact.Reader]; p.Transcript.Format != f {
+	if f := readers[p.Compact.Reader].Format(); p.Transcript.Format != f {
 		return fmt.Errorf("compact: reader %q reads a %q transcript, but transcript.format is %q", p.Compact.Reader, f, p.Transcript.Format)
 	}
 	return nil

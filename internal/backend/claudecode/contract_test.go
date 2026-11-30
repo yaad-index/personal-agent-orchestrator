@@ -68,4 +68,19 @@ func TestContract(t *testing.T) {
 	}
 	assert.True(t, sawPrompt, "the prompt did not come back as a user message entry")
 	assert.True(t, sawAnswer, "the answer did not come back as an assistant message entry")
+
+	// The context reader (ADR-0069 point 1) reads the same transcript: the
+	// answer's turn is a reading that ends the turn.
+	file, err := mirror.Locate(dir)
+	require.NoError(t, err)
+	raw, err := os.ReadFile(file)
+	require.NoError(t, err)
+	var last core.ContextReading
+	for _, line := range strings.Split(string(raw), "\n") {
+		if r, ok := (ContextReader{}).Read([]byte(line)); ok {
+			last = r
+		}
+	}
+	assert.Positive(t, last.Tokens, "no usage read from the real transcript")
+	assert.True(t, last.TurnEnded, "the answer's turn was not read as ending the turn")
 }

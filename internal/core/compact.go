@@ -98,3 +98,26 @@ func (c CompactPolicy) Validate() error {
 	}
 	return nil
 }
+
+// ContextReading is what one line of a backend's source says of the context
+// in use (ADR-0069 point 1).
+type ContextReading struct {
+	// Tokens is the context in use, in tokens. After a compaction the backend
+	// does not size, it is 0.
+	Tokens int
+	// Compacted is set when the line records the backend's own compaction.
+	Compacted bool
+	// TurnEnded is set when the line ends an assistant turn, rather than
+	// stopping it for a tool call.
+	TurnEnded bool
+}
+
+// ContextReader reads an agent's context usage from the lines of its
+// transcript (ADR-0069 point 1).
+type ContextReader interface {
+	// Format is the transcript format the reader reads.
+	Format() string
+	// Read returns what line says of the context in use; ok is false for a
+	// line that says nothing of it.
+	Read(line []byte) (r ContextReading, ok bool)
+}
