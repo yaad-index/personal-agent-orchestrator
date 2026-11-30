@@ -65,6 +65,9 @@ type ProfileDraftJSON struct {
 type TemplateJSON struct {
 	Name    string `json:"name"`
 	Backend string `json:"backend,omitempty"`
+	// Account is the account the template's agents draw on unless their own
+	// file names another.
+	Account string `json:"account,omitempty"`
 	// Error is why the file is no template the node would load.
 	Error string `json:"error,omitempty"`
 }
