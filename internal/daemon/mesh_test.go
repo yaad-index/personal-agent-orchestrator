@@ -89,11 +89,18 @@ func TestTwoNodesFindEachOtherAndAgreeWhoIsMaster(t *testing.T) {
 	assert.Equal(t, "master", sa.Role)
 	assert.Equal(t, "n-a", sa.Master)
 	assert.Equal(t, "secondary", sa.Peers[0].Role)
+	assert.Equal(t, f.lns["n-a"].Addr().String(), sa.Addr, "its own address, as the mesh document lists it")
+	assert.Equal(t, f.ids["n-a"].Fingerprint, sa.Fingerprint, "its own key, as the mesh document lists it")
+	assert.Equal(t, f.ids["n-b"].Fingerprint, sa.Peers[0].Fingerprint, "the key that is the peer")
+	assert.NotEqual(t, sa.Fingerprint, sa.Peers[0].Fingerprint)
 	sb, err := b.client.Mesh(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "secondary", sb.Role)
 	assert.Equal(t, "n-a", sb.Master, "the secondary agrees who the master is")
 	assert.Equal(t, "n-b", sb.Node)
+	assert.Equal(t, f.ids["n-b"].Fingerprint, sb.Fingerprint)
+	assert.Equal(t, f.lns["n-b"].Addr().String(), sb.Addr)
+	assert.Equal(t, f.ids["n-a"].Fingerprint, sb.Peers[0].Fingerprint)
 }
 
 func TestANodeThatIsNotInAMeshHasNoMeshRoute(t *testing.T) {

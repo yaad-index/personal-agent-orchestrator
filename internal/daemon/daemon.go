@@ -624,7 +624,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			}
 			return nil
 		}
-		localOpts = append(localOpts, local.WithMesh(meshStatusWith(meshNode, dir)))
+		localOpts = append(localOpts, local.WithMesh(meshStatusWith(meshNode, dir, cfg.Mesh)))
 	}
 
 	layer.SetGovernor(cfg.Orchestrator.Governor.Agent, cfg.Orchestrator.Governor.Prefix)
