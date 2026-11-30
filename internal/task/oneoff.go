@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,7 +30,8 @@ type OneOffs interface {
 	// Spawn starts an agent from recipe and returns its name, and where its
 	// backend keeps its transcript, once it is ready. A secret, when named, is
 	// materialized for that agent's run alone.
-	Spawn(ctx context.Context, owner access.Subject, recipe, secret string) (name, transcript string, err error)
+	// The agent carries the recipe's tags and tags (ADR-0068 point 6).
+	Spawn(ctx context.Context, owner access.Subject, recipe, secret string, tags []string) (name, transcript string, err error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.
 	Kill(ctx context.Context, owner access.Subject, agent string) (harvest string, gone bool, err error)
@@ -51,32 +53,99 @@ const (
 	retrySpawn   = 5 * time.Minute
 )
 
-// pickRecipe chooses the recipe to spawn a one-off from for t, or says why
-// there is none.
-func (d *Dispatcher) pickRecipe(t Task) (string, string) {
-	for _, tool := range t.Attachments.Tools {
-		if d.Tools != nil && d.Tools.Proxied(tool) && !d.Tools.Carried(t.Tags, tool) {
-			// A one-off carries its task's tags and nothing else, so it reaches
-			// only a tool one of them carries.
-			return "", fmt.Sprintf("a one-off, which carries the task's tags, could not reach the attached tool %s: none of them carries it", tool)
-		}
+// pickRecipe chooses the recipe to start a one-off from for t, or says why
+// there is none (ADR-0068 point 6): why for the task's log, which its owner
+// reads, and detail for the operator alone, since which recipes exist is not
+// an agent's to learn. Any recipe may start one: the one-off
+// carries the recipe's tags and t's, so a recipe need not already carry t's.
+// Only a recipe whose every such tag t's owner holds, and that reaches t's
+// attached tools, is a candidate. Among those it prefers the one carrying the
+// most of t's tags, so a selection tag on t picks the recipe that carries it,
+// then the one carrying the fewest tags t does not ask for, then the first by
+// name; the first of them with budget headroom is chosen.
+func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
+	owner, err := access.ParseSubject(t.Owner)
+	if err != nil {
+		return "", "its owner is not a subject", ""
 	}
-	var carriers []Recipe
+	holder := access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}
+	type fit struct {
+		Recipe
+		covered, extra int
+	}
+	var fits []fit
+	var unheld []string
+	var noTool string
 	for _, r := range d.OneOffs.Recipes() {
-		if carries(r.Tags, t.Tags) {
-			carriers = append(carriers, r)
+		carried := oneOffTags(r.Tags, t.Tags)
+		if tag, missing := holder.Unheld(owner, access.Spawn, carried); missing {
+			unheld = append(unheld, fmt.Sprintf("%s (%s)", r.Name, tag))
+			continue
+		}
+		if tool := d.unreached(carried, t); tool != "" {
+			noTool = tool
+			continue
+		}
+		f := fit{Recipe: r}
+		for _, tag := range r.Tags {
+			if slices.Contains(t.Tags, tag) {
+				f.covered++
+			} else {
+				f.extra++
+			}
+		}
+		fits = append(fits, f)
+	}
+	sort.Slice(fits, func(i, j int) bool {
+		a, b := fits[i], fits[j]
+		if a.covered != b.covered {
+			return a.covered > b.covered
+		}
+		if a.extra != b.extra {
+			return a.extra < b.extra
+		}
+		return a.Name < b.Name
+	})
+	for _, f := range fits {
+		if d.Budget != nil && d.Budget.Headroom(f.Account, f.Budget) {
+			return f.Name, "", ""
 		}
 	}
-	if len(carriers) == 0 {
-		return "", "no recipe carries every tag"
+	switch {
+	case len(fits) > 0:
+		return "", "no recipe a one-off could start from has budget headroom", ""
+	case noTool != "":
+		return "", fmt.Sprintf("no recipe a one-off could start from carries a tag that reaches the attached tool %s", noTool), ""
+	case len(unheld) > 0:
+		return "", "its owner does not hold every tag of any recipe a one-off could start from", " (" + strings.Join(unheld, ", ") + ")"
 	}
-	sort.Slice(carriers, func(i, j int) bool { return carriers[i].Name < carriers[j].Name })
-	for _, r := range carriers {
-		if d.Budget != nil && d.Budget.Headroom(r.Account, r.Budget) {
-			return r.Name, ""
+	return "", "no recipe to start a one-off from", ""
+}
+
+// unreached returns an attached proxied tool of t that an agent carrying tags
+// would not reach, or "".
+func (d *Dispatcher) unreached(tags []string, t Task) string {
+	if d.Tools == nil {
+		return ""
+	}
+	for _, tool := range t.Attachments.Tools {
+		if d.Tools.Proxied(tool) && !d.Tools.Carried(tags, tool) {
+			return tool
 		}
 	}
-	return "", "no recipe that carries every tag has budget headroom"
+	return ""
+}
+
+// oneOffTags are the tags a one-off from a recipe carrying recipe carries for
+// a task carrying task: the recipe's, then the task's it lacks.
+func oneOffTags(recipe, task []string) []string {
+	out := slices.Clone(recipe)
+	for _, tag := range task {
+		if !slices.Contains(out, tag) {
+			out = append(out, tag)
+		}
+	}
+	return out
 }
 
 // begin marks id as having work in flight; it reports false if some already is.
@@ -105,12 +174,12 @@ func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 // spawnFor starts a one-off agent from recipe for the task and assigns the task
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
-func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe, secret string, owner access.Subject) {
+func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe, secret string, tags []string, owner access.Subject) {
 	defer func() {
 		d.end(d.spawning, id)
 		d.Kick()
 	}()
-	name, transcript, err := d.OneOffs.Spawn(ctx, owner, recipe, secret)
+	name, transcript, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, tags)
 	if err != nil {
 		d.mu.Lock()
 		d.spawnAt[id] = d.Svc.now().Add(retrySpawn)
@@ -120,6 +189,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe, secret string, ow
 	}
 	d.mu.Lock()
 	delete(d.spawnAt, id)
+	delete(d.told, id)
 	d.mu.Unlock()
 	d.Svc.mu.Lock()
 	t, _, err := d.Svc.Store.Get(id)

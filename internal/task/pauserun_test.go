@@ -68,13 +68,15 @@ func TestOnlyARunningOneOffsRunIsPaused(t *testing.T) {
 	d.Warn = func(text string) { warned = append(warned, text) }
 
 	onAgent := create(t, s, access.Operator, "configured")
-	open := create(t, s, access.Operator, "nowhere")
 	done := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool {
 		return get(t, s, onAgent.ID).Assignee == "bee" && get(t, s, done.ID).Assignee != ""
 	})
 	_, err := s.Report(ctx, access.Agent("writer-a"), done.ID, Report{Status: Done})
 	require.NoError(t, err)
+	// Made after the passes, so it is still open: any recipe could start a
+	// one-off for it (ADR-0068 point 6).
+	open := create(t, s, access.Operator, "nowhere")
 
 	for _, id := range []string{onAgent.ID, open.ID, done.ID} {
 		before := get(t, s, id)

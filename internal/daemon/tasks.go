@@ -140,8 +140,8 @@ func (o taskOneOffs) Recipes() []task.Recipe {
 	return out
 }
 
-func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret string) (agent, transcript string, err error) {
-	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: "local", OneOff: true}
+func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret string, tags []string) (agent, transcript string, err error) {
+	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: "local", OneOff: true, Tags: tags}
 	// The agent's name is chosen first, so its egress and its secret are in
 	// place before it starts: its environment is made once, at launch.
 	name, err := oneOffName(recipe)

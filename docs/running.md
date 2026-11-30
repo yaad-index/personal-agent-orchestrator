@@ -181,14 +181,14 @@ tags:
 - **An agent reaches a tool by carrying a tag** whose bundle lists it, by the tool's pao-side name `<server>__<tool>`, or `exec__<grant>` for a command grant. No grant gives an agent a tool; `pao access grant agent:… --tool-tag …` is refused, and says which tag to put on the agent instead. What an agent carries depends on the agent:
   - a configured agent: the tags in its file;
   - a temporary agent: its recipe's tags and its spawn's extra tags;
-  - a one-off: its task's tags only. Its recipe's tags only matched it to the task, and before it has a task it carries nothing;
+  - a one-off: while it works its task, its recipe's tags and its task's, every one of which the task's owner held when it was started (ADR-0068). Before it has a task, and once the task is no longer its, it carries nothing;
   - an agent on another node: nothing here.
 
   A configured agent's tags are read at start, so a change to its file applies when it is restarted.
 - **Who may put a tag on an agent** is the same for every tag, an owner tag such as `alice` as much as one that carries tools, since a tag on an agent decides which tasks it is given and which grants reach it:
   - the operator, in an agent file or a recipe;
   - a spawner, which may give an agent only tags it *holds*, the recipe's as well as the ones it adds, each on its own (ADR-0068). The operator holds every tag. An agent holds a tag only when it both carries the tag and has a grant of its own reaching agents that carry it. Carrying alone never counts, so an agent tagged `alice` cannot start a child tagged `alice` without such a grant. A grant alone never counts either, so an agent gives only tags it has;
-  - a one-off takes its task's tags, each of which the task's owner holds.
+  - a one-off takes its recipe's tags and its task's, each of which the task's owner holds.
 
   No one else may, and never the agent itself.
 - **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries. pao's own tools that no tag carries, such as the governor's `propose_command`, are still reached by a grant naming the tool.
