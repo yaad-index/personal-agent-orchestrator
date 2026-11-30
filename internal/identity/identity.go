@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -66,6 +67,10 @@ type Subject struct {
 	// Tags are the tags the subject carries (ADR-0068 point 2), which bound
 	// what it may give. Only the operator surface changes them.
 	Tags []string
+	// Skills is the subject's own skills source (ADR-0070 point 1), looked up
+	// before the node's for the subject's agents; empty for none. Only the
+	// operator surface sets it.
+	Skills string
 }
 
 // record is what is stored for a subject.
@@ -74,6 +79,7 @@ type record struct {
 	Operator   bool      `json:"operator,omitempty"`
 	Permission string    `json:"permission,omitempty"`
 	Tags       []string  `json:"tags,omitempty"`
+	Skills     string    `json:"skills,omitempty"`
 }
 
 func (r record) bytes() []byte {
@@ -159,7 +165,7 @@ func (s *Store) Subjects() ([]Subject, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		return tx.Bucket(subjects).ForEach(func(k, v []byte) error {
 			r := parseRecord(v)
-			out = append(out, Subject{Name: string(k), Created: r.Created, Operator: r.Operator, Permission: r.Permission, Tags: r.Tags})
+			out = append(out, Subject{Name: string(k), Created: r.Created, Operator: r.Operator, Permission: r.Permission, Tags: r.Tags, Skills: r.Skills})
 			return nil
 		})
 	})
@@ -328,6 +334,25 @@ func (s *Store) SetPermission(name, channel string) error {
 		}
 		r := parseRecord(v)
 		r.Permission = channel
+		return b.Put([]byte(name), r.bytes())
+	})
+}
+
+// SetSkills sets the subject's own skills source, or with "" removes it
+// (ADR-0070 point 1). It is reached from the operator's surface alone. The
+// path must be absolute; whether a source is there is the caller's to check.
+func (s *Store) SetSkills(name, dir string) error {
+	if dir != "" && (!filepath.IsAbs(dir) || filepath.Clean(dir) != dir) {
+		return fmt.Errorf("%w: skills source %q is not a clean absolute path", ErrInvalid, dir)
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(subjects)
+		v := b.Get([]byte(name))
+		if v == nil {
+			return ErrNoSubject
+		}
+		r := parseRecord(v)
+		r.Skills = dir
 		return b.Put([]byte(name), r.bytes())
 	})
 }

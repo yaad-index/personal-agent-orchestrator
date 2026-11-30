@@ -9,6 +9,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
 // A tag is a capability bundle, defined once in configuration (ADR-0065 point
@@ -24,6 +25,9 @@ type Bundle struct {
 	// Policy are rules on the bundle's tools. Each binds its tool for every
 	// caller, whichever tag gave it the tool (point 4).
 	Policy []BundleRule `yaml:"policy"`
+	// Skills are the names of the skills the tag carries, each looked up in
+	// the skills sources of the agent carrying it (ADR-0070 point 2).
+	Skills []string `yaml:"skills"`
 }
 
 // BundleRule is a deny or an ask on one of the bundle's tools. A bundle never
@@ -70,6 +74,16 @@ func checkBundles(o Orchestrator) error {
 				return fmt.Errorf("%s: tool %q is listed twice", at, t)
 			}
 			carried[t] = true
+		}
+		named := map[string]bool{}
+		for _, s := range b.Skills {
+			if !skills.ValidName(s) {
+				return fmt.Errorf("%s: skill %q must be lowercase letters, digits and hyphens, at most 64", at, s)
+			}
+			if named[s] {
+				return fmt.Errorf("%s: skill %q is listed twice", at, s)
+			}
+			named[s] = true
 		}
 		for i, r := range b.Policy {
 			switch {

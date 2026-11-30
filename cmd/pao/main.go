@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
 // CLI is the root command tree.
@@ -102,6 +103,9 @@ func (c ConfigCheckCmd) Run() error {
 	if err := builtin.CheckChannels(c.Path, cfg.Orchestrator); err != nil {
 		return err
 	}
+	if err := checkSkills(cfg); err != nil {
+		return err
+	}
 	if _, err := fmt.Fprintf(os.Stdout, "ok: node %q, %d agent profile(s)\n", cfg.Orchestrator.Node, len(cfg.Profiles)); err != nil {
 		return err
 	}
@@ -116,6 +120,28 @@ func (c ConfigCheckCmd) Run() error {
 		_, err = fmt.Fprintf(os.Stdout, "managed by pao: %s, %d channel(s)\n", m, n)
 	}
 	return err
+}
+
+// checkSkills checks the skills the agents' tags carry against the node's
+// source (ADR-0070 point 3). A user's own source is on the subject record,
+// which the node holds while it runs, so an agent with a user is checked as
+// far as the node's source goes: that it reads as valid.
+func checkSkills(cfg *config.Config) error {
+	o := cfg.Orchestrator
+	for _, p := range cfg.Profiles {
+		if p.User == "" {
+			if err := o.CheckSkillNames(p, ""); err != nil {
+				return err
+			}
+			continue
+		}
+		if o.Skills != "" && len(o.SkillsOf(p.Tags)) > 0 {
+			if _, err := skills.Load(o.Skills); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // VersionCmd prints the build's version, commit and build time.

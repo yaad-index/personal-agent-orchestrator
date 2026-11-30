@@ -92,6 +92,9 @@ func ParseTemplate(b []byte) (core.Profile, error) {
 	if err := checkPrompts(p); err != nil {
 		return core.Profile{}, err
 	}
+	if err := checkInstructions(p); err != nil {
+		return core.Profile{}, err
+	}
 	if err := checkCompactHowTo(p); err != nil {
 		return core.Profile{}, err
 	}

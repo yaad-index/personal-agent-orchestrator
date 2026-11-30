@@ -40,7 +40,7 @@ func TestTheLogChannelsAreTheProfilesAsTheyAreNow(t *testing.T) {
 func TestAProfileSavedWhileTheNodeRunsHasItsLogChannelChecked(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(logProfile("a", "logs")))
-	check := savedProfileCheck(reg, logChs, subjects{"alice", "bob"})
+	check := savedProfileCheck(reg, config.Orchestrator{Channels: logChs}, subjects{"alice", "bob"})
 	require.NoError(t, check(logProfile("a", "logs")), "its own, saved again")
 	require.NoError(t, check(logProfile("b", "more")))
 	assert.ErrorContains(t, check(logProfile("b", "logs")), `already agent "a"'s`)

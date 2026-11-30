@@ -24,7 +24,13 @@ type fakeIdentity struct {
 
 	gotName, gotChannel, gotSender, gotSubject string
 	gotPermission                              string
+	gotSkills                                  string
 	gotBind                                    BindingJSON
+}
+
+func (f *fakeIdentity) SetSkills(_ context.Context, n, dir string) error {
+	f.gotName, f.gotSkills = n, dir
+	return f.err
 }
 
 func (f *fakeIdentity) AddSubject(_ context.Context, n string) error { f.gotName = n; return f.err }
@@ -116,6 +122,10 @@ func TestTheClientReachesEachIdentityOperation(t *testing.T) {
 	assert.Equal(t, [2]string{"bob", "bob-team"}, [2]string{f.gotName, f.gotPermission})
 	require.NoError(t, c.SetPermission(ctx, "bob", ""))
 	assert.Empty(t, f.gotPermission, "empty: the private conversation")
+	require.NoError(t, c.SetSubjectSkills(ctx, "bob", "/srv/skills/bob"))
+	assert.Equal(t, [2]string{"bob", "/srv/skills/bob"}, [2]string{f.gotName, f.gotSkills})
+	require.NoError(t, c.SetSubjectSkills(ctx, "bob", ""))
+	assert.Empty(t, f.gotSkills, "empty: no source of their own")
 	tags, err := c.ChangeSubjectTags(ctx, "bob", TagChangeJSON{Add: []string{"opus"}, Remove: []string{"ha"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"kept", "opus"}, tags)

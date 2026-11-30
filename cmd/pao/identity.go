@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ type IdentityCmd struct {
 	Operator   OperatorCmd      `cmd:"" help:"Flag a subject as acting as the operator, or clear the flag."`
 	Permission PermissionCmd    `cmd:"" help:"Set the channel where pao asks about a subject's agents, or go back to their private conversation."`
 	Tags       SubjectTagsCmd   `cmd:"" help:"Add or remove tags a subject carries, which bound what it may give (ADR-0068)."`
+	Skills     SubjectSkillsCmd `cmd:"" help:"Set a subject's own skills source, looked up before the node's for their agents, or remove it (ADR-0070)."`
 	Remove     SubjectRemoveCmd `cmd:"" help:"Delete a subject and every binding that resolves to it."`
 	Bindings   BindingsCmd      `cmd:"" help:"List the bindings, of one subject or of all."`
 	Bind       BindCmd          `cmd:"" help:"Tie a provider's sender id to a subject."`
@@ -50,7 +52,11 @@ func (c SubjectsCmd) run(w io.Writer) error {
 		if perm == "" {
 			perm = "private"
 		}
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.Name, s.Created.UTC().Format("2006-01-02T15:04:05Z"), flagWord(s.Operator), perm, tagList(s.Tags)); err != nil {
+		src := s.Skills
+		if src == "" {
+			src = "-"
+		}
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, s.Created.UTC().Format("2006-01-02T15:04:05Z"), flagWord(s.Operator), perm, tagList(s.Tags), src); err != nil {
 			return err
 		}
 	}
@@ -328,6 +334,42 @@ func (c SubjectTagsCmd) run(w io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintf(w, "subject %s carries: %s\n", c.Name, tagList(tags))
+	return err
+}
+
+// SubjectSkillsCmd sets a subject's own skills source (ADR-0070 point 1).
+type SubjectSkillsCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"Subject."`
+	Dir  string `arg:"" optional:"" help:"The source: a directory on the node with an index.yaml. Left out, the subject's source is removed and their agents use the node's alone."`
+}
+
+// Run implements identity skills.
+func (c SubjectSkillsCmd) Run() error { return c.run(os.Stdout) }
+
+func (c SubjectSkillsCmd) run(w io.Writer) error {
+	dir := c.Dir
+	if dir != "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		dir = abs
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	if err := cl.SetSubjectSkills(ctx, c.Name, dir); err != nil {
+		return err
+	}
+	if dir == "" {
+		_, err = fmt.Fprintf(w, "%s keeps no skills source: their agents use the node's alone\n", c.Name)
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s's skills come from %s, then the node's\n", c.Name, dir)
 	return err
 }
 

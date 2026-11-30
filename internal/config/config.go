@@ -94,6 +94,11 @@ type Orchestrator struct {
 	// Tags are the capability bundles, by tag (ADR-0065 point 1). A tag
 	// defined nowhere is an empty bundle.
 	Tags map[string]Bundle `yaml:"tags"`
+	// Skills is the global skills source (ADR-0070 point 1): a directory with
+	// an index, the base every agent's skills are looked up in. A relative
+	// path is resolved against the directory of the orchestrator config.
+	// Empty means the node keeps none.
+	Skills string `yaml:"skills"`
 	// MeshFile is the mesh document: the list of nodes in the mesh, the same on
 	// every node (ADR-0017 point 9). Empty means this node is not part of a mesh.
 	// A relative path is resolved against the directory of the orchestrator config.
@@ -1008,6 +1013,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	} else if !filepath.IsAbs(o.RecipesDir) {
 		o.RecipesDir = filepath.Join(filepath.Dir(path), o.RecipesDir)
 	}
+	if o.Skills != "" && !filepath.IsAbs(o.Skills) {
+		o.Skills = filepath.Join(filepath.Dir(path), o.Skills)
+	}
 	if o.MeshKey == "" {
 		o.MeshKey = filepath.Join(o.StateDir, "mesh.key")
 	} else if !filepath.IsAbs(o.MeshKey) {
@@ -1416,6 +1424,9 @@ func validate(p core.Profile) error {
 	if err := checkCompact(p); err != nil {
 		return err
 	}
+	if err := checkInstructions(p); err != nil {
+		return err
+	}
 	return builtin.Table().Check(p)
 }
 
@@ -1569,6 +1580,9 @@ func checkProfile(p core.Profile, o Orchestrator) error {
 		return err
 	}
 	if err := CheckBackend(p, o); err != nil {
+		return err
+	}
+	if err := o.CheckSkillsDelivered(p); err != nil {
 		return err
 	}
 	return o.CheckAccount(p.Account)

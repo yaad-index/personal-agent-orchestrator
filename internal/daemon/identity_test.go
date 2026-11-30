@@ -141,3 +141,35 @@ func TestAPersonIsNotAddedWhileARecipeCannotBeRead(t *testing.T) {
 	require.Error(t, err, "the unread recipe might carry the name")
 	assert.Contains(t, err.Error(), "recipes could not be read")
 }
+
+func TestASubjectsSkillsSourceIsSetOnlyOnceItReadsAsValid(t *testing.T) {
+	ids, err := identity.Open(filepath.Join(t.TempDir(), "identity.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ids.Close() })
+	require.NoError(t, ids.AddSubject("alice"))
+	a := identityAPI{s: ids}
+	ctx := context.Background()
+
+	src := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(src, "a.md"), []byte("# a\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills:\n  - {name: a, file: a.md, description: about a}\n"), 0o600))
+	require.NoError(t, a.SetSkills(ctx, "alice", src))
+	subs, err := a.Subjects(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, src, subs[0].Skills)
+
+	broken := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(broken, "index.yaml"), []byte("skills:\n  - {name: a, file: gone.md, description: d}\n"), 0o600))
+	for _, dir := range []string{broken, t.TempDir(), filepath.Join(src, "absent"), "relative"} {
+		assert.ErrorIs(t, a.SetSkills(ctx, "alice", dir), local.ErrBadRequest, dir)
+	}
+	assert.ErrorIs(t, a.SetSkills(ctx, "ghost", src), local.ErrNotFound)
+	subs, err = a.Subjects(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, src, subs[0].Skills, "nothing refused was kept")
+
+	require.NoError(t, a.SetSkills(ctx, "alice", ""), "removing needs no source")
+	subs, err = a.Subjects(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, subs[0].Skills)
+}

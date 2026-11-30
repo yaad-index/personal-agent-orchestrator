@@ -336,3 +336,11 @@ func TestARecipeCarriesACompactPolicyForItsSpawns(t *testing.T) {
 	_, err = parse(t, strings.Replace(compactRecipe, "%s", "", 1))
 	assert.ErrorContains(t, err, "the template cannot be compacted", "refused when the recipe is accepted")
 }
+
+func TestARecipesInstructionsFileIsInsideItsWorkdir(t *testing.T) {
+	r, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  instructions: CLAUDE.md\n", 1))
+	require.NoError(t, err)
+	assert.Equal(t, "CLAUDE.md", r.Profile.Instructions)
+	_, err = parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  instructions: ../CLAUDE.md\n", 1))
+	assert.ErrorContains(t, err, "must be a file inside the working directory")
+}

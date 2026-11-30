@@ -88,6 +88,11 @@ type Profile struct {
 	// first (ADR-0069 point 2): the agent's own. None, the default, never
 	// compacts it.
 	CompactPolicy CompactPolicy `yaml:"compact_policy"`
+	// Instructions is the file, relative to the working directory, that the
+	// backend reads as its instructions at the start of a session (ADR-0070
+	// point 3): the template's. pao lists an agent's skills there. None: an
+	// agent of the template can carry no skills.
+	Instructions string `yaml:"instructions"`
 }
 
 // The windows of an account's figure a budget rule may weigh.

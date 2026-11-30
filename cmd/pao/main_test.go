@@ -178,3 +178,32 @@ func TestEveryRunnableCommandIsInTheTree(t *testing.T) {
 		assert.True(t, reachable[name], "%s has a Run method but is not in the command tree", name)
 	}
 }
+
+func TestConfigCheckLooksUpSkillsInTheNodesSource(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "skills")
+	require.NoError(t, os.MkdirAll(src, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "shelve.md"), []byte("# shelve\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: d}\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pao.yaml"), []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nskills: skills\n"+
+		"tags:\n  books:\n    skills: [shelve]\n  lights:\n    skills: [lights]\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\ninstructions: CLAUDE.md\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
+	agent := func(tags, user string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\ntags: ["+tags+"]\nuser: "+user+"\ntranscript:\n  path: /tmp/t\n"), 0o600))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
+	path := filepath.Join(dir, "pao.yaml")
+
+	agent("books", "''")
+	assert.NoError(t, ConfigCheckCmd{Path: path}.Run())
+	agent("lights", "''")
+	assert.ErrorContains(t, ConfigCheckCmd{Path: path}.Run(), `skill "lights"`, "no user: the node's source is all it looks in")
+	agent("alice, lights", "alice")
+	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "a user's own source is on the record the node holds, so it may have it")
+
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills: [oops"), 0o600))
+	assert.ErrorContains(t, ConfigCheckCmd{Path: path}.Run(), "index.yaml", "the node's source must read as valid, user or not")
+	agent("alice", "alice")
+	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "unless no agent carries a skill")
+}

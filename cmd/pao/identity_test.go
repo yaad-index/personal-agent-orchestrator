@@ -29,6 +29,10 @@ func TestIdentityCommandsCallTheirRoutes(t *testing.T) {
 			return PermissionCmd{NodeFlags: f, Name: "alice", Channel: "alice-team"}.run(b)
 		}, "PUT /v1/identity/subjects/alice/permission", "pao asks about alice's agents in alice-team"},
 		{func(b *bytes.Buffer) error { return PermissionCmd{NodeFlags: f, Name: "alice"}.run(b) }, "PUT /v1/identity/subjects/alice/permission", "in their private conversation"},
+		{func(b *bytes.Buffer) error {
+			return SubjectSkillsCmd{NodeFlags: f, Name: "alice", Dir: "/srv/skills/alice"}.run(b)
+		}, "PUT /v1/identity/subjects/alice/skills", "alice's skills come from /srv/skills/alice, then the node's"},
+		{func(b *bytes.Buffer) error { return SubjectSkillsCmd{NodeFlags: f, Name: "alice"}.run(b) }, "PUT /v1/identity/subjects/alice/skills", "their agents use the node's alone"},
 		{func(b *bytes.Buffer) error { return RevokeCmd{NodeFlags: f, Channel: "chat", Sender: "7"}.run(b) }, "DELETE /v1/identity/bindings?channel=chat&sender=7", "chat 7 unbound"},
 	} {
 		var out bytes.Buffer
@@ -44,7 +48,7 @@ func TestIdentityListsPrintOneRowEach(t *testing.T) {
 		if r.URL.Path == "/v1/identity/subjects" {
 			writeJSON(w, 200, []local.SubjectJSON{
 				{Name: "alice", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Operator: true},
-				{Name: "bob", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Permission: "bob-team", Tags: []string{"opus", "ha"}},
+				{Name: "bob", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Permission: "bob-team", Tags: []string{"opus", "ha"}, Skills: "/srv/skills/bob"},
 			})
 			return
 		}
@@ -52,7 +56,7 @@ func TestIdentityListsPrintOneRowEach(t *testing.T) {
 	})
 	var out bytes.Buffer
 	require.NoError(t, SubjectsCmd{NodeFlags: s.flags(t)}.run(&out))
-	assert.Equal(t, "alice\t2026-11-16T01:02:03Z\toperator\tprivate\t-\nbob\t2026-11-16T01:02:03Z\t-\tbob-team\topus,ha\n", out.String())
+	assert.Equal(t, "alice\t2026-11-16T01:02:03Z\toperator\tprivate\t-\t-\nbob\t2026-11-16T01:02:03Z\t-\tbob-team\topus,ha\t/srv/skills/bob\n", out.String())
 
 	out.Reset()
 	require.NoError(t, BindingsCmd{NodeFlags: s.flags(t), Subject: "alice"}.run(&out))
