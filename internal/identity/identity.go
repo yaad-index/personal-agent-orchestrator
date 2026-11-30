@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,7 @@ var (
 	bindings = []byte("bindings") // channel NUL sender -> subject name
 
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	tagRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 )
 
@@ -61,6 +63,9 @@ type Subject struct {
 	// tells of them (ADR-0058 point 6); empty means the subject's private
 	// conversation.
 	Permission string
+	// Tags are the tags the subject carries (ADR-0068 point 2), which bound
+	// what it may give. Only the operator surface changes them.
+	Tags []string
 }
 
 // record is what is stored for a subject.
@@ -68,6 +73,7 @@ type record struct {
 	Created    time.Time `json:"created"`
 	Operator   bool      `json:"operator,omitempty"`
 	Permission string    `json:"permission,omitempty"`
+	Tags       []string  `json:"tags,omitempty"`
 }
 
 func (r record) bytes() []byte {
@@ -153,7 +159,7 @@ func (s *Store) Subjects() ([]Subject, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		return tx.Bucket(subjects).ForEach(func(k, v []byte) error {
 			r := parseRecord(v)
-			out = append(out, Subject{Name: string(k), Created: r.Created, Operator: r.Operator, Permission: r.Permission})
+			out = append(out, Subject{Name: string(k), Created: r.Created, Operator: r.Operator, Permission: r.Permission, Tags: r.Tags})
 			return nil
 		})
 	})
@@ -268,6 +274,42 @@ func (s *Store) SetOperator(name string, on bool) error {
 		r.Operator = on
 		return b.Put([]byte(name), r.bytes())
 	})
+}
+
+// ChangeTags removes remove from the tags the subject carries and adds add,
+// in one change, and returns the tags it then carries (ADR-0068 point 7). It
+// is reached from the operator's surface alone. Adding a tag it carries, or
+// removing one it does not, changes nothing; a tag in both lists, or one that
+// is not a tag name, is refused.
+func (s *Store) ChangeTags(name string, add, remove []string) ([]string, error) {
+	for _, t := range append(slices.Clone(add), remove...) {
+		if !tagRE.MatchString(t) {
+			return nil, fmt.Errorf("%w: tag %q", ErrInvalid, t)
+		}
+	}
+	for _, t := range add {
+		if slices.Contains(remove, t) {
+			return nil, fmt.Errorf("%w: tag %q is both added and removed", ErrInvalid, t)
+		}
+	}
+	var out []string
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(subjects)
+		v := b.Get([]byte(name))
+		if v == nil {
+			return ErrNoSubject
+		}
+		r := parseRecord(v)
+		r.Tags = slices.DeleteFunc(r.Tags, func(t string) bool { return slices.Contains(remove, t) })
+		for _, t := range add {
+			if !slices.Contains(r.Tags, t) {
+				r.Tags = append(r.Tags, t)
+			}
+		}
+		out = slices.Clone(r.Tags)
+		return b.Put([]byte(name), r.bytes())
+	})
+	return out, err
 }
 
 // SetPermission sets the subject's permission channel, by name, or with ""

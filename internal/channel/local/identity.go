@@ -16,6 +16,19 @@ type SubjectJSON struct {
 	// Permission is the subject's permission channel (ADR-0058 point 6),
 	// empty for its private conversation.
 	Permission string `json:"permission,omitempty"`
+	// Tags are the tags the subject carries (ADR-0068 point 2).
+	Tags []string `json:"tags,omitempty"`
+}
+
+// TagChangeJSON adds and removes tags in one change (ADR-0068 point 7).
+type TagChangeJSON struct {
+	Add    []string `json:"add,omitempty"`
+	Remove []string `json:"remove,omitempty"`
+}
+
+// TagsJSON is the tags a subject or an agent carries after a change.
+type TagsJSON struct {
+	Tags []string `json:"tags"`
 }
 
 type operatorRequest struct {
@@ -63,6 +76,9 @@ type IdentityAPI interface {
 	// SetPermission sets the subject's permission channel, one of its own
 	// channels, or with "" its private conversation (ADR-0058 point 6).
 	SetPermission(ctx context.Context, name, channel string) error
+	// ChangeTags changes the tags a subject carries and returns them
+	// (ADR-0068 point 7). Only this surface changes them.
+	ChangeTags(ctx context.Context, name string, change TagChangeJSON) ([]string, error)
 	Subjects(ctx context.Context) ([]SubjectJSON, error)
 	Bind(ctx context.Context, b BindingJSON) error
 	Revoke(ctx context.Context, channel, sender string) error
@@ -86,6 +102,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/identity/subjects/{name}", s.auth(s.removeSubject))
 	mux.HandleFunc("PUT /v1/identity/subjects/{name}/operator", s.auth(s.setOperator))
 	mux.HandleFunc("PUT /v1/identity/subjects/{name}/permission", s.auth(s.setPermission))
+	mux.HandleFunc("PATCH /v1/identity/subjects/{name}/tags", s.auth(s.changeSubjectTags))
 	mux.HandleFunc("GET /v1/identity/bindings", s.auth(s.listBindings))
 	mux.HandleFunc("POST /v1/identity/bindings", s.auth(s.bind))
 	// The sender id is opaque and may hold a slash, so it travels in the query.
@@ -152,6 +169,23 @@ func (s *Server) setPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) changeSubjectTags(w http.ResponseWriter, r *http.Request) {
+	var req TagChangeJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad request body")
+		return
+	}
+	tags, err := s.identity.ChangeTags(r.Context(), r.PathValue("name"), req)
+	if err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	if tags == nil {
+		tags = []string{}
+	}
+	writeJSON(w, http.StatusOK, TagsJSON{Tags: tags})
 }
 
 func (s *Server) listBindings(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +282,13 @@ func (c *Client) SetOperator(ctx context.Context, name string, on bool) error {
 // conversation.
 func (c *Client) SetPermission(ctx context.Context, name, channel string) error {
 	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/permission", permissionRequest{Channel: channel}, http.StatusNoContent, nil)
+}
+
+// ChangeSubjectTags changes the tags a subject carries and returns them.
+func (c *Client) ChangeSubjectTags(ctx context.Context, name string, change TagChangeJSON) ([]string, error) {
+	var out TagsJSON
+	err := c.do(ctx, http.MethodPatch, "/v1/identity/subjects/"+url.PathEscape(name)+"/tags", change, http.StatusOK, &out)
+	return out.Tags, err
 }
 
 // Bindings lists the bindings, of one subject when subject is not empty.
