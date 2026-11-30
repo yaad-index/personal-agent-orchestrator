@@ -1,6 +1,6 @@
 # ADR 0069: An agent is prepared and compacted by a policy, through its template's backend how-to
 
-**Status:** Proposed
+**Status:** Accepted (2026-11-30)
 
 **Builds on:** 0007 points 3, 4 and 6 (a context watch runs a compaction flow at a threshold; health is read from the backend's own source; the control plane drives its periodic checks), 0065 (templates and instances), 0067 points 2, 3, 4 and 6 (a backend's menus, the operator's menu question, the quiet reading of a running agent, the re-check before sending), 0004 (the gate's questions), 0061 point 3 (an automated notice carries a label), 0002 (the terminal driver and the transcript pao follows). **Amends:** nothing. **Supersedes:** nothing.
 
