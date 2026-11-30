@@ -28,6 +28,53 @@ type skillDeliverer struct {
 	ids subjectLister
 }
 
+// resolution is what an agent's skills resolve to: each skill it gets, from
+// which source, and the names in none. problem is set, and the rest empty,
+// when they could not be looked up.
+type resolution struct {
+	ds      []skills.Delivery
+	user    map[string]bool
+	missing []string
+	problem string
+}
+
+// resolve looks p's skills up: the skills its tags carry, each in its user's
+// own source and else the node's (point 2).
+func (d skillDeliverer) resolve(p core.Profile) resolution {
+	names := d.o.SkillsOf(p.Tags)
+	src, err := userSkills(d.ids, p.User)
+	if err != nil {
+		return resolution{problem: fmt.Sprintf("agent %q: its skills were left as they were: %v", p.Name, err)}
+	}
+	var layers []skills.Index
+	var own skills.Index
+	if len(names) > 0 {
+		for i, dir := range []string{src, d.o.Skills} {
+			if dir == "" {
+				continue
+			}
+			x, err := skills.Load(dir)
+			if err != nil {
+				// which layer any name is in is unknown while an index does
+				// not read, so nothing is changed (point 7)
+				return resolution{problem: fmt.Sprintf("agent %q: its skills were left as they were, since a source it looks in does not read: %v", p.Name, err)}
+			}
+			if i == 0 {
+				own = x
+			}
+			layers = append(layers, x)
+		}
+	}
+	ds, missing := skills.Resolve(names, layers...)
+	user := map[string]bool{}
+	for _, dl := range ds {
+		if _, ok := own.Get(dl.Skill.Name); ok {
+			user[dl.Skill.Name] = true
+		}
+	}
+	return resolution{ds: ds, user: user, missing: missing}
+}
+
 // deliver delivers p's skills. sums identify what it delivered, by name; nil
 // when nothing was changed, because the skills could not be looked up. The
 // problems are what the operator should hear of, each about p.
@@ -37,31 +84,14 @@ func (d skillDeliverer) deliver(p core.Profile) (sums map[string]string, problem
 		// when it was loaded
 		return nil, nil
 	}
-	names := d.o.SkillsOf(p.Tags)
-	src, err := userSkills(d.ids, p.User)
-	if err != nil {
-		return nil, []string{fmt.Sprintf("agent %q: its skills were left as they were: %v", p.Name, err)}
+	r := d.resolve(p)
+	if r.problem != "" {
+		return nil, []string{r.problem}
 	}
-	var layers []skills.Index
-	if len(names) > 0 {
-		for _, dir := range []string{src, d.o.Skills} {
-			if dir == "" {
-				continue
-			}
-			x, err := skills.Load(dir)
-			if err != nil {
-				// which layer any name is in is unknown while an index does
-				// not read, so nothing is changed (point 7)
-				return nil, []string{fmt.Sprintf("agent %q: its skills were left as they were, since a source it looks in does not read: %v", p.Name, err)}
-			}
-			layers = append(layers, x)
-		}
+	if len(r.missing) > 0 {
+		problems = append(problems, fmt.Sprintf("agent %q: its tags carry skills in no source it looks in, so they were not delivered: %s", p.Name, strings.Join(r.missing, ", ")))
 	}
-	ds, missing := skills.Resolve(names, layers...)
-	if len(missing) > 0 {
-		problems = append(problems, fmt.Sprintf("agent %q: its tags carry skills in no source it looks in, so they were not delivered: %s", p.Name, strings.Join(missing, ", ")))
-	}
-	res, err := skills.Deliver(p.Workdir, p.Instructions, ds)
+	res, err := skills.Deliver(p.Workdir, p.Instructions, r.ds)
 	if err != nil {
 		return nil, append(problems, fmt.Sprintf("agent %q: its skills could not be delivered: %v", p.Name, err))
 	}
@@ -69,7 +99,7 @@ func (d skillDeliverer) deliver(p core.Profile) (sums map[string]string, problem
 		problems = append(problems, fmt.Sprintf("agent %q: its skills were copied to %s, but %s was left as it was, so they are not listed there: %v", p.Name, skills.Dir, p.Instructions, res.Block))
 	}
 	if res.Changed {
-		slog.Info("skills delivered", "agent", p.Name, "skills", len(ds))
+		slog.Info("skills delivered", "agent", p.Name, "skills", len(r.ds))
 	}
 	return res.Sums, problems
 }
@@ -197,4 +227,19 @@ func skillChanges(before, after map[string]string, instructions string) string {
 		return ""
 	}
 	return fmt.Sprintf("Your skills changed (%s). The list in %s is current; read a skill's file again before you use it.", strings.Join(parts, "; "), instructions)
+}
+
+// state is what was last delivered to the agent named, as delivery's sums
+// by name, and what the operator was last told of its skills; delivered is
+// nil when nothing was delivered to it since pao started or it stopped.
+func (r *skillRefresher) state(name string) (delivered map[string]string, told string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if sums, ok := r.last[name]; ok {
+		delivered = maps.Clone(sums)
+		if delivered == nil {
+			delivered = map[string]string{}
+		}
+	}
+	return delivered, r.told[name]
 }

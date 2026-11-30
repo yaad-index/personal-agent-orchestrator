@@ -129,6 +129,7 @@ export const saveProfile = (file: string, text: string) => call<Profile>("PUT", 
 export const draftProfile = (d: ProfileDraft) => call<{ text: string }>("POST", "/v1/profiles/draft", d);
 export const templates = () => call<Template[]>("GET", "/v1/templates");
 export const bundles = () => call<Bundle[]>("GET", "/v1/bundles");
+export const skillsView = () => call<Skills>("GET", "/v1/skills");
 export const template = (name: string) => call<TemplateFile>("GET", `/v1/templates/${encodeURIComponent(name)}`);
 export const restartNode = () => call<void>("POST", "/v1/node/restart");
 export const restartAgent = (name: string) => call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/restart`);
@@ -514,3 +515,46 @@ export const putChannel = (c: ChannelConfig) => call<void>("PUT", `/v1/config/ch
 export const identifyChannel = (c: ChannelConfig) =>
   call<IdentifyResult>("POST", `/v1/config/channels/${encodeURIComponent(c.name)}/identify`, c);
 export const deleteChannel = (name: string) => call<void>("DELETE", `/v1/config/channels/${encodeURIComponent(name)}`);
+
+// Skills is the node's skills (ADR-0070): its own source, each person's, and
+// what each local agent resolves to.
+export interface Skills {
+  node: SkillSource;
+  users: SkillSource[];
+  agents: AgentSkills[];
+}
+
+// SkillSource is one source; owner is the person keeping it, none for the
+// node's. dir is empty when there is none; error is why it does not read.
+export interface SkillSource {
+  owner?: string;
+  dir: string;
+  skills: Skill[];
+  error?: string;
+}
+
+export interface Skill {
+  name: string;
+  file: string;
+  description: string;
+  tags: string[];
+}
+
+// AgentSkills is what an agent resolves to: each skill from its user's own
+// source ("user") or the node's ("node"), the names in neither, what was last
+// delivered while it ran (null for nothing since start), whether an update is
+// pending, and what the operator was last told.
+export interface AgentSkills {
+  agent: string;
+  user?: string;
+  instructions?: string;
+  running: boolean;
+  skills: { name: string; description: string; from: "user" | "node" }[];
+  missing: string[];
+  error?: string;
+  delivered: string[] | null;
+  // pending says what it resolves to now differs from what was last
+  // delivered: a skill added, removed, or changed in its description or file.
+  pending: boolean;
+  problems: string[];
+}

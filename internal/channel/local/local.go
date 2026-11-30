@@ -84,6 +84,7 @@ type Server struct {
 	recipes   func() ([]RecipeJSON, error)
 	tags      func() ([]TagJSON, error)
 	bundles   func(ctx context.Context) ([]BundleJSON, error)
+	skills    func(ctx context.Context) (SkillsJSON, error)
 	channels  []ChannelJSON
 	// channelConfig is the channel configuration's view and change.
 	channelConfig ChannelConfigAPI
@@ -189,6 +190,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerTasks(mux)
 	s.registerProfiles(mux)
 	s.registerOperate(mux)
+	s.registerSkills(mux)
 	s.registerPrompts(mux)
 	s.registerChannelConfig(mux)
 	s.registerLogs(mux)

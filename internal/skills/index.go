@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -59,6 +61,15 @@ type Index struct {
 func (x Index) Get(name string) (Skill, bool) {
 	s, ok := x.skills[name]
 	return s, ok
+}
+
+// Skills are the index's skills, in order of name.
+func (x Index) Skills() []Skill {
+	out := make([]Skill, 0, len(x.skills))
+	for _, n := range slices.Sorted(maps.Keys(x.skills)) {
+		out = append(out, x.skills[n])
+	}
+	return out
 }
 
 // Path is where a skill's file is.
