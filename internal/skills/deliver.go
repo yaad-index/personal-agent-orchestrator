@@ -57,11 +57,7 @@ func Deliver(workdir, instructions string, ds []Delivery) (Delivered, error) {
 		}
 		name := d.Skill.Name + path.Ext(d.Skill.File)
 		want[name] = b
-		h := sha256.New()
-		h.Write([]byte(d.Skill.Description))
-		h.Write([]byte{0})
-		h.Write(b)
-		out.Sums[d.Skill.Name] = hex.EncodeToString(h.Sum(nil))
+		out.Sums[d.Skill.Name] = sum(d.Skill, b)
 		entries = append(entries, Entry{Name: d.Skill.Name, Description: d.Skill.Description, Path: Dir + "/" + name})
 	}
 	changed, err := syncDir(workdir, want)
@@ -73,6 +69,30 @@ func Deliver(workdir, instructions string, ds []Delivery) (Delivered, error) {
 	out.Changed = out.Changed || wrote
 	if err != nil {
 		out.Block = err
+	}
+	return out, nil
+}
+
+// sum identifies a skill as delivered: a digest of its description and its
+// file, so a later delivery can tell it changed.
+func sum(s Skill, b []byte) string {
+	h := sha256.New()
+	h.Write([]byte(s.Description))
+	h.Write([]byte{0})
+	h.Write(b)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Sums are what delivering ds would record, by name, as Deliver's Sums,
+// read from their sources without writing anything.
+func Sums(ds []Delivery) (map[string]string, error) {
+	out := make(map[string]string, len(ds))
+	for _, d := range ds {
+		b, err := readRegular(d.From, MaxFile)
+		if err != nil {
+			return nil, fmt.Errorf("skill %q: %w", d.Skill.Name, err)
+		}
+		out[d.Skill.Name] = sum(d.Skill, b)
 	}
 	return out, nil
 }

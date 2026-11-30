@@ -229,14 +229,17 @@ func skillChanges(before, after map[string]string, instructions string) string {
 	return fmt.Sprintf("Your skills changed (%s). The list in %s is current; read a skill's file again before you use it.", strings.Join(parts, "; "), instructions)
 }
 
-// state is what was last delivered to the agent named, by name, and what the
-// operator was last told of its skills; delivered is nil when nothing was
-// delivered to it since pao started or it stopped.
-func (r *skillRefresher) state(name string) (delivered []string, told string) {
+// state is what was last delivered to the agent named, as delivery's sums
+// by name, and what the operator was last told of its skills; delivered is
+// nil when nothing was delivered to it since pao started or it stopped.
+func (r *skillRefresher) state(name string) (delivered map[string]string, told string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if sums, ok := r.last[name]; ok {
-		delivered = slices.Sorted(maps.Keys(sums))
+		delivered = maps.Clone(sums)
+		if delivered == nil {
+			delivered = map[string]string{}
+		}
 	}
 	return delivered, r.told[name]
 }

@@ -542,8 +542,8 @@ export interface Skill {
 
 // AgentSkills is what an agent resolves to: each skill from its user's own
 // source ("user") or the node's ("node"), the names in neither, what was last
-// delivered while it ran (null for nothing since start), and what the
-// operator was last told.
+// delivered while it ran (null for nothing since start), whether an update is
+// pending, and what the operator was last told.
 export interface AgentSkills {
   agent: string;
   user?: string;
@@ -553,5 +553,8 @@ export interface AgentSkills {
   missing: string[];
   error?: string;
   delivered: string[] | null;
+  // pending says what it resolves to now differs from what was last
+  // delivered: a skill added, removed, or changed in its description or file.
+  pending: boolean;
   problems: string[];
 }

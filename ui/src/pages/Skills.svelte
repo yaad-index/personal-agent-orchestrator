@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { skillsView, type Skills, type SkillSource, type AgentSkills } from "../lib/api";
+  import { skillsView, type Skills, type SkillSource } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let v: Skills | null = $state(null);
@@ -23,14 +23,6 @@
   }
 
   onMount(load);
-
-  // stale says the last delivery to a running agent differs from what it
-  // resolves to now: pao brings it up to date within a minute.
-  function stale(a: AgentSkills): boolean {
-    if (!a.running || a.delivered === null || a.error) return false;
-    const now = a.skills.map((s) => s.name).sort();
-    return now.length !== a.delivered.length || now.some((n, i) => n !== a.delivered![i]);
-  }
 </script>
 
 {#snippet source(s: SkillSource, title: string)}
@@ -113,7 +105,7 @@
             {:else}
               {a.delivered.join(", ")}
             {/if}
-            {#if stale(a)}<span class="badge" title="pao brings a running agent up to date within a minute">update pending</span>{/if}
+            {#if a.pending}<span class="badge" title="pao brings a running agent up to date within a minute">update pending</span>{/if}
           </p>
         {/if}
         {#each a.problems as p, i (i)}

@@ -47,6 +47,10 @@ type AgentSkillsJSON struct {
 	// Delivered are the skills last delivered to it while it ran, by name;
 	// nil when none were delivered since pao started or since it stopped.
 	Delivered []string `json:"delivered"`
+	// Pending says what it resolves to now differs from what was last
+	// delivered to it while it runs: a skill added, removed, or changed in
+	// its description or file. pao delivers again within a minute.
+	Pending bool `json:"pending"`
 	// Problems are what the operator was last told of its skills, if anything.
 	Problems []string `json:"problems"`
 }

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -86,7 +87,16 @@ func agentSkillsView(p core.Profile, running bool, ref *skillRefresher) local.Ag
 		v.Missing = append(v.Missing, r.missing...)
 	}
 	delivered, told := ref.state(p.Name)
-	v.Delivered = delivered
+	if delivered != nil {
+		v.Delivered = slices.Sorted(maps.Keys(delivered))
+		if running && r.problem == "" {
+			// a file that does not read now is a problem the next delivery
+			// tells; it is not shown as pending
+			if now, err := skills.Sums(r.ds); err == nil {
+				v.Pending = !maps.Equal(now, delivered)
+			}
+		}
+	}
 	if told != "" {
 		v.Problems = strings.Split(told, "\n")
 	}
