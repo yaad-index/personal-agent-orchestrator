@@ -31,6 +31,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -386,6 +387,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		poll:  opts.MirrorPoll,
 		seen:  make(map[string]context.CancelFunc),
 		views: newViews(),
+		gauge: &compact.Gauge{},
 	}
 	// The node's profiles, read and written from the management UI (ADR-0047
 	// point 2); a profile saved while its agent runs is applied when it stops.
@@ -886,6 +888,9 @@ type followers struct {
 
 	// watch, when set, runs beside each follower for as long as it lives.
 	watch func(ctx context.Context, p core.Profile)
+	// gauge, when set, takes the context usage of each agent whose template
+	// says how to read it, as its transcript is followed (ADR-0069 point 3).
+	gauge *compact.Gauge
 
 	mu   sync.Mutex
 	seen map[string]context.CancelFunc
@@ -907,6 +912,9 @@ func (f *followers) Stop(name string) {
 		cancel()
 		delete(f.seen, name)
 	}
+	if f.gauge != nil {
+		f.gauge.Forget(name)
+	}
 }
 
 func (f *followers) start(p core.Profile) {
@@ -918,13 +926,13 @@ func (f *followers) start(p core.Profile) {
 	ctx, cancel := context.WithCancel(f.ctx)
 	f.seen[p.Name] = cancel
 
+	levels := p.EffectiveLevels()
+	path := expandPath(p.Transcript.Path)
 	m := &mirror.Mirror{
-		Reader:  readers[p.Transcript.Format],
+		Reader:  f.reader(p, path),
 		Poll:    f.poll,
 		OnError: func(err error) { slog.Warn("transcript line skipped", "agent", p.Name, "error", err) },
 	}
-	levels := p.EffectiveLevels()
-	path := expandPath(p.Transcript.Path)
 
 	f.wg.Add(1)
 	go func() {
@@ -952,6 +960,25 @@ func (f *followers) start(p core.Profile) {
 }
 
 func (f *followers) wait() { f.wg.Wait() }
+
+// reader is how p's transcript at path is read: by its format's reader, and,
+// when p's template says how its context is read and the node keeps a gauge,
+// through a tap that takes each reading. The gauge starts from the last
+// reading already in the transcript, since following starts at its end.
+func (f *followers) reader(p core.Profile, path string) core.TranscriptReader {
+	rd := readers[p.Transcript.Format]
+	cr, ok := backends.ContextReaders()[p.Compact.Reader]
+	if f.gauge == nil || !ok {
+		return rd
+	}
+	window := p.Compact.Window
+	if r, ok, err := compact.Last(path, cr); err != nil {
+		slog.Warn("could not read an agent's context usage from its transcript", "agent", p.Name, "error", err)
+	} else if ok {
+		f.gauge.Record(p.Name, window, r)
+	}
+	return compact.Tap(rd, cr, func(r core.ContextReading) { f.gauge.Record(p.Name, window, r) })
+}
 
 // expandPath resolves a leading ~/ and environment variables in a profile path.
 func expandPath(p string) string {

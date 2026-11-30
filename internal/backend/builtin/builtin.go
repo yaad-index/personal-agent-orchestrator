@@ -5,6 +5,7 @@ package builtin
 import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // Table returns the adapters this build contains.
@@ -12,8 +13,8 @@ func Table() backend.Table {
 	return backend.Table{claudecode.Name: claudecode.Adapter{}}
 }
 
-// ContextReaders maps each context reader this build has (ADR-0069 point 1) to
-// the transcript format it reads usage from.
-func ContextReaders() map[string]string {
-	return map[string]string{claudecode.Format: claudecode.Format}
+// ContextReaders are the context readers this build has (ADR-0069 point 1), by
+// the name a template's compact.reader gives.
+func ContextReaders() map[string]core.ContextReader {
+	return map[string]core.ContextReader{claudecode.Format: claudecode.ContextReader{}}
 }
