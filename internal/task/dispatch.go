@@ -145,6 +145,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		case t.Assignee != "" && !t.stopped():
 			busy[t.Assignee] = true
 			d.watch(t)
+			d.recheckOneOff(ctx, t)
 		case t.Assignee != "" && t.OneOff && !t.Removed:
 			d.startRemoval(ctx, t.ID)
 		case e.Folder == FolderOpen && t.Status == Open && t.Assignee == "":
@@ -197,6 +198,26 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
+	}
+}
+
+// recheckOneOff pauses the run of t's one-off once its owner no longer holds
+// a tag the one-off carries, its recipe's as well as its task's, read afresh
+// at each pass (ADR-0068 point 6, ADR-0060 point 3). The one-off confers every
+// tag it carries while it works, so each stays bounded by its owner for the
+// whole run, not only at its launch. The run is paused, and the one-off
+// removed, as a run whose owner lost a tag is (ADR-0062 point 4).
+func (d *Dispatcher) recheckOneOff(ctx context.Context, t Task) {
+	if !t.OneOff || d.Svc.Carries == nil {
+		return
+	}
+	owner, err := access.ParseSubject(t.Owner)
+	if err != nil {
+		return
+	}
+	carried := d.Svc.Carries(t.Assignee)
+	if tag, missing := (access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}).Unheld(owner, access.Spawn, carried); missing {
+		d.PauseRun(ctx, t.ID, tag)
 	}
 }
 

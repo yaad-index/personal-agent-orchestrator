@@ -33,7 +33,7 @@ Among the candidates, pao picks:
 - then the recipe carrying the fewest tags the task does not ask for;
 - then the first by name.
 
-The recipe chosen is the first in that order whose account has headroom. The one-off is killed when the task is over, and what it made is harvested. If neither an agent nor a one-off is possible, the task waits. Its log says why, and the operator is told once.
+The recipe chosen is the first in that order whose account has headroom. While the one-off works, its owner must still hold every tag it carries, the recipe's as well as the task's. pao checks this at each dispatch pass, and a run whose owner lost one is paused and its one-off removed. The one-off is killed when the task is over, and what it made is harvested. If neither an agent nor a one-off is possible, the task waits. Its log says why, and the operator is told once.
 
 Before it is given to any agent, a task's tags are checked again against what its owner holds now: an agent that owns a task must still carry each tag and be granted it. The operator holds every tag, so the operator's tasks are never paused this way. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
 

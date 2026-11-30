@@ -490,3 +490,34 @@ func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recip
 }
 
 func (c *countingOneOffs) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.spawns }
+
+// TestARunningOneOffIsPausedWhenItsOwnerLosesOneOfItsRecipesTags pins
+// ADR-0068 point 6 for the whole run: a one-off confers its recipe's tags as
+// well as its task's, so each is checked against its owner at every pass, not
+// only at its launch.
+func TestARunningOneOffIsPausedWhenItsOwnerLosesOneOfItsRecipesTags(t *testing.T) {
+	g := grants{"agent:boss": {tagGrant("agent:boss", "r"), tagGrant("agent:boss", "ha")}, "operator": {tagGrant("operator", "r")}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-ha", Tags: []string{"r", "ha"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, g, &fakeFleet{}, headroomOf{"sub": true}, o)
+	s.Carries = func(agent string) []string {
+		switch agent {
+		case "boss", "a-ha-a":
+			return []string{"r", "ha"}
+		}
+		return nil
+	}
+	var warned []string
+	d.Warn = func(text string) { warned = append(warned, text) }
+	tk := create(t, s, access.Agent("boss"), "r")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee == "a-ha-a" })
+	d.Pass(context.Background())
+	assert.Equal(t, Assigned, get(t, s, tk.ID).Status, "its owner holds every tag it carries")
+
+	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")} // ha, the recipe's, taken away
+	d.Pass(context.Background())
+	got := get(t, s, tk.ID)
+	assert.Equal(t, Paused, got.Status, "the task asks only for r, but its one-off carries ha")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, `no longer holds tag "ha"; its one-off is stopped`)
+	require.Len(t, warned, 1)
+	passUntil(t, d, func() bool { _, killed := o.snapshot(); return len(killed) == 1 })
+}
