@@ -291,6 +291,44 @@ The same holds once the agent is running. An agent that has gone quiet, with no 
 
 The screen is the agent's own output and can be made to look like a menu. That's why pao only shows it and never answers it by itself, and why the keys it sends are only arrows and Enter.
 
+### Compacting an agent
+
+An agent's context fills until its backend compacts it on its own, at the moment the window is full, perhaps mid-work and with nothing written down first. pao can do it earlier, when the agent is idle, after asking it to write out what it will need (ADR-0069). The template says how its backend is compacted and how its context is read:
+
+```yaml
+# in a template
+compact:
+  reader: claude-code   # reads the transcript pao already follows
+  window: 200000        # the context size in tokens, for the model and tier this template runs
+  command: /compact     # what pao types into the session
+```
+
+The window is not read from the backend, so set it to what the template's model and account really have. A wrong window misreads the usage by the same factor. The reader takes the most recent assistant turn's input, cache-creation and cache-read tokens as the context in use.
+
+Each agent that should be compacted carries its own policy:
+
+```yaml
+# in an agent, or at a recipe's top level
+compact_policy:
+  ok: 60      # % of the window: from here, compacting an idle agent is welcome
+  must: 85    # % of the window: compacting is due, idle or not
+  prep: Write what you are doing and what you need next to NOTES.md.
+```
+
+`ok` must be below `must`, and `must` at most 100. `prep` is optional. An agent with no policy is never compacted by pao. A policy on an agent whose template has no `compact` is refused when it is loaded or saved.
+
+pao reads the usage at each assistant turn. From `ok` up, it compacts the agent once it is idle: its last turn has ended and nothing has reached it or come from it for a minute. At `must`, it compacts whether or not the agent is idle. Either way it waits while a gate question or a menu question about the agent is open, or its screen matches `blocking`, since what it typed would land there.
+
+A compaction goes in a fixed order:
+1. If there is a `prep`, pao sends it as its own labelled notice, as it sends a task notice, and waits up to 10 minutes for that turn to end. If the turn hasn't ended by then, an ok-zone compaction is dropped until the next idle moment, and a must-limit one goes on.
+2. pao types `command`. Until the backend records its compaction, or the usage falls below `ok`, messages to the agent are held and delivered afterwards, in order.
+
+Before each thing it sends, pao checks again for open questions and a blocked screen, and sends nothing if either is there.
+
+Each compaction is a line in the node's log and in the agent's output at the log level, with what started it, whether a prep turn ran, and the usage before and after. A compaction not seen within 5 minutes is told to you once, and the agent is not tried again until its usage moves, so a backend that doesn't compact is not sent the command over and over.
+
+Set `must` below the point where the backend compacts on its own, or it never fires. The command and the prompt only ever come from these files, never from the agent or its screen.
+
 A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Convert such files once with `pao config migrate /path/to/pao.yaml`. It splits each one into a template, named after the agent, and an agent file, keeping every setting and its comments, and leaves the original beside it as `<file>.pre-0065`. Templates that came out alike can be merged by hand afterwards.
 
 ### Recipes
@@ -316,7 +354,7 @@ workdir:
 tools: [Read, Grep]
 ```
 
-Besides `tags`, the top level takes `levels`, `budget`, `message_prefix`, `transcript.path` (which may use `{name}`, `{workdir}` and `{tools}`), and an `account` that overrides the template's. A recipe that still sets one of these inside `profile:` is refused at start. `pao config migrate` moves them up, recipe by recipe, keeping comments, and leaves each original beside it as `<file>.pre-0065`. For a set pulled from git, change the set's repository too, or the next pull brings the old form back.
+Besides `tags`, the top level takes `levels`, `budget`, `message_prefix`, `compact_policy`, `transcript.path` (which may use `{name}`, `{workdir}` and `{tools}`), and an `account` that overrides the template's. A recipe that still sets one of these inside `profile:` is refused at start. `pao config migrate` moves them up, recipe by recipe, keeping comments, and leaves each original beside it as `<file>.pre-0065`. For a set pulled from git, change the set's repository too, or the next pull brings the old form back.
 
 ### Agents in the UI
 

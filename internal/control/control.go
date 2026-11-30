@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -86,6 +87,17 @@ type Plane struct {
 	// prefix is the node's message prefix, for an agent whose profile sets
 	// none (ADR-0058 point 10).
 	prefix string
+
+	// held are the agents whose deliveries are held while they compact
+	// (ADR-0069 point 4), each with what was delivered meanwhile, in order.
+	heldMu sync.Mutex
+	held   map[string][]heldMessage
+}
+
+// heldMessage is a delivery made while its agent was held.
+type heldMessage struct {
+	prof core.Profile
+	m    core.Message
 }
 
 // WithSettle sets how long a start-up question must have been shown before it
@@ -303,13 +315,81 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 }
 
 // Deliver pastes the message into the agent's terminal, with its sender before
-// it as the agent's profile, or else the node, sets (ADR-0058 point 10).
+// it as the agent's profile, or else the node, sets (ADR-0058 point 10). While
+// the agent is held, the message is kept and pasted, in the order it came,
+// once the hold is released.
 func (p *Plane) Deliver(ctx context.Context, prof core.Profile, m core.Message) error {
+	p.heldMu.Lock()
+	if q, ok := p.held[prof.Name]; ok {
+		p.held[prof.Name] = append(q, heldMessage{prof: prof, m: m})
+		p.heldMu.Unlock()
+		return nil
+	}
+	p.heldMu.Unlock()
+	return p.paste(ctx, prof, m)
+}
+
+func (p *Plane) paste(ctx context.Context, prof core.Profile, m core.Message) error {
 	prefix := prof.MessagePrefix
 	if prefix == "" {
 		prefix = p.prefix
 	}
 	return p.term.Paste(ctx, prof.Name, m.LineWith(prefix))
+}
+
+// Hold holds every delivery to agent, so nothing is typed into a session that
+// is compacting (ADR-0069 point 4), until release is called. Messages
+// delivered meanwhile are pasted on release, in the order they came, and the
+// hold lasts until they all are, so none overtakes another. A hold on an agent
+// already held is not taken again; its release does nothing.
+func (p *Plane) Hold(agent string) (release func()) {
+	p.heldMu.Lock()
+	defer p.heldMu.Unlock()
+	if _, ok := p.held[agent]; ok {
+		return func() {}
+	}
+	if p.held == nil {
+		p.held = make(map[string][]heldMessage)
+	}
+	p.held[agent] = []heldMessage{}
+	var once sync.Once
+	return func() { once.Do(func() { p.flush(agent) }) }
+}
+
+// heldPasteTimeout bounds each paste of a held message, which has no caller
+// left to bound it.
+const heldPasteTimeout = 30 * time.Second
+
+// flush pastes what was held for agent, one at a time, then lifts the hold.
+func (p *Plane) flush(agent string) {
+	for {
+		p.heldMu.Lock()
+		q := p.held[agent]
+		if len(q) == 0 {
+			delete(p.held, agent)
+			p.heldMu.Unlock()
+			return
+		}
+		next := q[0]
+		p.held[agent] = q[1:]
+		p.heldMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), heldPasteTimeout)
+		if err := p.paste(ctx, next.prof, next.m); err != nil {
+			slog.Warn("could not deliver a message held while its agent compacted", "agent", agent, "error", err)
+		}
+		cancel()
+	}
+}
+
+// Type pastes text into agent's session and submits it, past any hold: it is
+// how pao sends its own command into a session it holds (ADR-0069 point 4).
+func (p *Plane) Type(ctx context.Context, agent, text string) error {
+	return p.term.Paste(ctx, agent, text)
+}
+
+// Pane returns what agent's terminal shows now.
+func (p *Plane) Pane(ctx context.Context, agent string) (string, error) {
+	return p.term.Capture(ctx, agent)
 }
 
 // Kill ends the agent's session. It is an explicit act, never automatic
