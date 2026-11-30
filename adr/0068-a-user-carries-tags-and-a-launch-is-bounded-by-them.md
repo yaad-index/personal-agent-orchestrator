@@ -2,13 +2,13 @@
 
 **Status:** Proposed
 
-**Builds on:** 0065 (templates, instances and tags as bundles), 0006 (temporary agents and their recipes), 0036 point 3 and 0037 (a task dispatched by its tags, to a running agent or a one-off), 0041 (task-agents are instances of templates), 0060 points 3 and 4 (a task no stronger than its owner, checked afresh, paused and shown), 0012 (humans as subjects; grants), 0022 (operator subjects), 0004 (the gate). **Amends:** 0065 points 2, 3, 8, 9 and 10; 0036 point 3; 0041 point 2. **Supersedes:** nothing.
+**Builds on:** 0065 (templates, instances and tags as bundles), 0006 (temporary agents and their recipes), 0036 point 3 and 0037 (a task dispatched by its tags, to a running agent or a one-off), 0041 (task-agents are instances of templates), 0060 points 3 and 4 (a task no stronger than its owner, checked afresh, paused and shown), 0012 (humans as subjects; grants), 0022 (operator subjects), 0004 (the gate). **Amends:** 0065 points 2, 3, 8 (a one-off's tags), 9 (replaced for users; for agents it adds a carry bound) and 10; 0036 point 3; 0041 point 2. **Supersedes:** nothing.
 
 ## Context
 
 0065 made a tag one primitive, a bundle that may hold tools and their rules or nothing, carried by agents and required by tasks. It kept people out of it: a person never carries a tag, and "a person holds a tag" was defined as a reach grant (0065 points 3 and 9). Three problems follow from the model and from the code built on it.
 
-- **Holding is borrowed from reaching.** Whether a user may give a tag, launch an agent with it, or own a task that needs it is decided by whether their grants reach agents carrying it. Reach and the right to confer are two different questions, and a single grant answers both.
+- **Holding is borrowed from reaching.** Whether a user may give a tag, launch an agent with it, or own a task that needs it is decided by whether their grants reach agents carrying it. Reach and the right to confer are two different questions, and for a user a single grant answers both.
 - **A one-off is not scoped by its task.** A task no running agent can take runs on a one-off started from a recipe whose tags include every tag of the task (0036 point 3). The one-off carries the recipe's tags, which may be more than the task's. The check at spawn passes when the owner holds any one of the recipe's tags, not each of them. And a task that no recipe covers waits, even where a template could run it with the task's tags added.
 - **An agent's tags are fixed until a restart.** 0065 point 10 reads an instance's own tags at node start only, so a tag cannot be taken from a running agent without restarting the node.
 
@@ -20,7 +20,9 @@ Separately, a template asking a backend to turn off tools it cannot turn off is 
 
 2. **Templates, agents and users all carry tags.** A template may carry any tags, including ones that resolve to capability. An agent carries tags (0065 point 5). A user, a human subject (0012, 0022), now carries tags too, held on the user's record and set the way an agent's are (point 7). This amends 0065 point 3: a human's reach to agents and tools is still by grant, but a human now carries tags.
 
-3. **A subject's tags are its ceiling; it can give only what it holds.** A subject *holds* a tag when it carries it. This replaces 0065 point 9's definition by reach, and it holds for every subject: a user, and an agent acting as a launcher or task owner. A subject may launch an agent, create a task or trigger, or put a tag on anything, only with tags it holds, so nothing it makes is stronger than itself. A user without `opus` cannot launch from a template that carries `opus`; a user without `ha` cannot launch an agent with `ha`. Each tag is checked on its own: holding one tag of a set never stands in for the others.
+3. **A subject's tags are its ceiling; it can give only what it holds.** A subject may launch an agent, create a task or trigger, or put a tag on anything, only with tags it holds, so nothing it makes is stronger than itself. Each tag is checked on its own: holding one tag of a set never stands in for the others. What holding means differs between users and agents:
+   - **A user holds a tag when it carries it.** This replaces 0065 point 9's definition by reach, for users. A user without `opus` cannot launch from a template that carries `opus`; a user without `ha` cannot launch an agent with `ha`.
+   - **An agent holds a tag only when it both carries it and is granted it.** The grant is the one that decides the act today: a spawn grant on the tag to launch with it, a route grant on the tag to own a task that needs it (0065 point 9). Carrying a tag lets an agent use it, never by itself give it, so the use-versus-give line 0065 point 8 drew for agents stays. Adding the carry bound means an agent never gives a tag it does not have, even when a grant would allow it. So an agent's power to give is never wider than it is today, and never wider than its own tags.
 
 4. **The operator holds every tag.** The operator, and a human subject flagged as the operator (0022), holds every tag for the purpose of point 3 and passes every ceiling check. Holding is about what a subject may give, not what it may reach. 0012 point 2 stands: the operator still reaches only what it is granted, and its own tool calls still go through its grants (0065 point 3).
 
@@ -50,7 +52,7 @@ Separately, a template asking a backend to turn off tools it cannot turn off is 
 
 ## Consequences
 
-- A user's power to give is one list on the user, and reading it answers what they may launch, own or give.
+- A user's power to give is one list on the user, and reading it answers what they may launch, own or give. An agent's is the overlap of its tags and its grants, so a capability an agent carries for its own use is not one it can pass to a child or an owned task unless it is also granted that tag.
 - A one-off carries its task's tags and the least template floor available. It no longer carries a recipe's extra tags without its owner holding each one, and a task no longer waits only because no recipe already carries its tags.
 - Runtime tag changes make revocation immediate, without a restart.
 - Only the operator changes tags at runtime, so no user or agent can widen another's tags, or its own, after launch. Delegating that right to anyone else would be a later ADR.
