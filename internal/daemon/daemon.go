@@ -84,6 +84,13 @@ type Options struct {
 	// and MenuStall how long the agent must have been quiet first (ADR-0067
 	// point 4). Zero means DefaultMenuWatch and DefaultMenuStall.
 	MenuWatch, MenuStall time.Duration
+	// CompactEvery is how often an agent with a compact policy has its usage
+	// looked at, CompactQuiet how long it must have been quiet to be idle, and
+	// CompactPrep and CompactWait how long its prep turn and its compaction
+	// are waited for (ADR-0069). Zero means compact.DefaultEvery,
+	// DefaultCompactQuiet, compact.DefaultPrepTimeout and
+	// compact.DefaultCompactTimeout.
+	CompactEvery, CompactQuiet, CompactPrep, CompactWait time.Duration
 	// DispatchEvery is how often open tasks are dispatched; zero is every 5s.
 	DispatchEvery time.Duration
 	// TriggerEvery is how often the triggers' schedules are checked; zero is
@@ -448,6 +455,23 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
 	decider := &gateDecider{pending: pending}
+	// An agent with a compact policy is watched beside its menus, and
+	// prepared and compacted at its policy's moments (ADR-0069).
+	compactor := &compact.Compactor{
+		Env: compactEnv{
+			gauge: hook.follow.gauge, reg: reg, gates: pending, menus: prompts, plane: plane, router: router,
+			label: cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel),
+			quiet: cmp.Or(opts.CompactQuiet, DefaultCompactQuiet), now: time.Now,
+		},
+		Log: compactLog(ctx, layer, hook.follow.views, cfg.Orchestrator.Level),
+		Tell: func(agent, text string) {
+			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+				slog.Warn("could not tell the operator a compaction did not complete", "agent", agent, "error", err)
+			}
+		},
+		Every: opts.CompactEvery, PrepTimeout: opts.CompactPrep, CompactTimeout: opts.CompactWait,
+	}
+	hook.follow.watch = alongside(hook.follow.watch, compactor.Watch)
 	autoAllow := make(map[gate.Risk]bool)
 	for _, r := range cfg.Orchestrator.Gate.AutoAllow {
 		autoAllow[gate.Risk(r)] = true
