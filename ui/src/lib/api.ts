@@ -123,6 +123,34 @@ export const login = (token: string) => call<void>("POST", "/ui/api/login", { to
 export const logout = () => call<void>("POST", "/ui/api/logout");
 export const session = () => call<void>("GET", "/ui/api/session");
 export const node = () => call<NodeInfo>("GET", "/v1/node");
+
+// MeshPeer is what this node knows of another node in the mesh.
+export interface MeshPeer {
+  id: string;
+  addr: string;
+  fingerprint: string;
+  up: boolean;
+  last_beat: string;
+  role: string;
+  epoch: number;
+  master: string;
+  // agents is how many of its agents the master's directory holds.
+  agents: number;
+}
+
+// Mesh is this node's view of the mesh; the node answers 404 when it is in none.
+export interface Mesh {
+  node: string;
+  addr: string;
+  fingerprint: string;
+  role: string;
+  epoch: number;
+  master: string;
+  peers: MeshPeer[];
+  conflicts: { name: string; node: string; held_by: string }[];
+}
+
+export const mesh = () => call<Mesh>("GET", "/v1/mesh");
 export const budget = () => call<Budget[]>("GET", "/v1/budget");
 export const profiles = () => call<Profile[]>("GET", "/v1/profiles");
 export const profile = (file: string) => call<ProfileFile>("GET", `/v1/profiles/${encodeURIComponent(file)}`);

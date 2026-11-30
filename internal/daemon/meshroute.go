@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/directory"
 	pb "github.com/yaad-index/personal-agent-orchestrator/internal/mesh/meshpb"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/transport"
@@ -129,17 +130,23 @@ func (s registrySource) Snapshot() []*pb.AgentInfo {
 }
 
 // meshStatusWith is the node's view of the mesh in the shape the local channel
-// serves, with what the master's directory holds for each peer.
-func meshStatusWith(n *transport.Node, dir *directory.Directory) func() local.MeshJSON {
+// serves, with what the master's directory holds for each peer, and each
+// node's address and key fingerprint as the mesh document lists them.
+func meshStatusWith(n *transport.Node, dir *directory.Directory, doc *mesh.Document) func() local.MeshJSON {
+	listed := map[string]mesh.NodeEntry{}
+	for _, e := range doc.Nodes {
+		listed[e.ID] = e
+	}
 	return func() local.MeshJSON {
 		st := n.Status()
+		self := listed[st.Node]
 		out := local.MeshJSON{
-			Node: st.Node, Role: st.Role, Epoch: st.Epoch, Master: st.Master,
+			Node: st.Node, Addr: self.Addr, Fingerprint: self.Fingerprint, Role: st.Role, Epoch: st.Epoch, Master: st.Master,
 			Peers: []local.MeshPeerJSON{}, Conflicts: []local.MeshConflictJSON{},
 		}
 		for _, p := range st.Peers {
 			out.Peers = append(out.Peers, local.MeshPeerJSON{
-				ID: p.ID, Addr: p.Addr, Up: p.Up, LastBeat: p.LastBeat, Role: p.Role, Epoch: p.Epoch, Master: p.Master,
+				ID: p.ID, Addr: p.Addr, Fingerprint: listed[p.ID].Fingerprint, Up: p.Up, LastBeat: p.LastBeat, Role: p.Role, Epoch: p.Epoch, Master: p.Master,
 				Agents: dir.Count(p.ID),
 			})
 		}

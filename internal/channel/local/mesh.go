@@ -8,13 +8,16 @@ import (
 
 // MeshPeerJSON is what a node knows about one peer.
 type MeshPeerJSON struct {
-	ID       string    `json:"id"`
-	Addr     string    `json:"addr"`
-	Up       bool      `json:"up"`
-	LastBeat time.Time `json:"last_beat"`
-	Role     string    `json:"role"`
-	Epoch    uint64    `json:"epoch"`
-	Master   string    `json:"master"`
+	ID   string `json:"id"`
+	Addr string `json:"addr"`
+	// Fingerprint is the peer's key fingerprint as the mesh document lists
+	// it: whoever holds that key is the peer.
+	Fingerprint string    `json:"fingerprint"`
+	Up          bool      `json:"up"`
+	LastBeat    time.Time `json:"last_beat"`
+	Role        string    `json:"role"`
+	Epoch       uint64    `json:"epoch"`
+	Master      string    `json:"master"`
 	// Agents is how many of the peer's agents the master has in its directory.
 	Agents int `json:"agents"`
 }
@@ -29,11 +32,15 @@ type MeshConflictJSON struct {
 
 // MeshJSON is a node's view of the mesh.
 type MeshJSON struct {
-	Node   string         `json:"node"`
-	Role   string         `json:"role"`
-	Epoch  uint64         `json:"epoch"`
-	Master string         `json:"master"`
-	Peers  []MeshPeerJSON `json:"peers"`
+	Node string `json:"node"`
+	// Addr and Fingerprint are this node's own, as the mesh document lists
+	// them.
+	Addr        string         `json:"addr"`
+	Fingerprint string         `json:"fingerprint"`
+	Role        string         `json:"role"`
+	Epoch       uint64         `json:"epoch"`
+	Master      string         `json:"master"`
+	Peers       []MeshPeerJSON `json:"peers"`
 	// Conflicts lists agents the master left out of its directory, with who holds
 	// the name.
 	Conflicts []MeshConflictJSON `json:"conflicts"`
