@@ -89,6 +89,8 @@ type Dispatcher struct {
 	retryAt  map[string]time.Time
 	// spawnAt is when a task whose one-off failed to start may be tried again.
 	spawnAt map[string]time.Time
+	// told are the tasks the operator was told no one-off can start for.
+	told map[string]bool
 }
 
 // Pao is the name pao's own log entries are made under.
@@ -126,7 +128,7 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 // NewDispatcher returns a dispatcher whose Kick wakes its Run.
 func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
 	return &Dispatcher{Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
-		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}}
+		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}}
 }
 
 // Pass dispatches the open tasks once, the oldest first.
@@ -143,6 +145,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		case t.Assignee != "" && !t.stopped():
 			busy[t.Assignee] = true
 			d.watch(t)
+			d.recheckOneOff(ctx, t)
 		case t.Assignee != "" && t.OneOff && !t.Removed:
 			d.startRemoval(ctx, t.ID)
 		case e.Folder == FolderOpen && t.Status == Open && t.Assignee == "":
@@ -172,7 +175,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		}
 		agent, why := d.pick(t, candidates, busy)
 		if agent == "" && d.OneOffs != nil {
-			recipe, rwhy := d.pickRecipe(t)
+			recipe, rwhy, detail := d.pickRecipe(t)
 			if recipe != "" && d.spawnHeld(t.ID) {
 				// Its last one-off failed to start: it waits out the retry,
 				// so a refused spawn is not asked about on every pass.
@@ -180,11 +183,12 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			}
 			if recipe != "" {
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
-					go d.spawnFor(ctx, t.ID, recipe, t.Attachments.Secret, owner)
+					go d.spawnFor(ctx, t.ID, recipe, t.Attachments.Secret, t.Tags, owner)
 				}
 				continue
 			}
 			why += "; " + rwhy
+			d.noOneOff(t, rwhy+detail)
 		}
 		if agent == "" {
 			d.wait(t.ID, why)
@@ -192,8 +196,44 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		}
 		if d.assign(ctx, t.ID, agent) {
 			busy[agent] = true
+			d.end(d.told, t.ID)
 		}
 	}
+}
+
+// recheckOneOff pauses the run of t's one-off once its owner no longer holds
+// a tag the one-off carries, its recipe's as well as its task's, read afresh
+// at each pass (ADR-0068 point 6, ADR-0060 point 3). The one-off confers every
+// tag it carries while it works, so each stays bounded by its owner for the
+// whole run, not only at its launch. The run is paused, and the one-off
+// removed, as a run whose owner lost a tag is (ADR-0062 point 4).
+func (d *Dispatcher) recheckOneOff(ctx context.Context, t Task) {
+	if !t.OneOff || d.Svc.Carries == nil {
+		return
+	}
+	owner, err := access.ParseSubject(t.Owner)
+	if err != nil {
+		return
+	}
+	carried := d.Svc.Carries(t.Assignee)
+	if tag, missing := (access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}).Unheld(owner, access.Spawn, carried); missing {
+		d.PauseRun(ctx, t.ID, tag)
+	}
+}
+
+// noOneOff tells the operator, once for t, that no one-off can be started for
+// it, so a task no agent can take is not left waiting unseen (ADR-0068 point
+// 6). Its log says why on every change of reason.
+func (d *Dispatcher) noOneOff(t Task, why string) {
+	if !d.begin(d.told, t.ID) {
+		return
+	}
+	text := fmt.Sprintf("Task %s (%s) waits: no running agent can take it, and no one-off can be started for it: %s.", t.ID, t.Title, why)
+	if d.Warn != nil {
+		d.Warn(text)
+		return
+	}
+	slog.Warn("task waits: no one-off can be started for it", "task", t.ID, "why", why)
 }
 
 // pause pauses t, whose owner no longer holds tag, and tells the operator and

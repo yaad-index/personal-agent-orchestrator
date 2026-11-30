@@ -22,22 +22,23 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
-// TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs pins ADR-0065 point 8 at
-// the call: a one-off carries its task's tags and never its recipe's, which
-// only matched it to the task.
+// TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs pins ADR-0065 point 8,
+// as ADR-0068 point 6 amends it, at the call: a one-off carries its recipe's
+// tags and its task's, which it was started with, and only while it works the
+// task.
 func TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "boss", Tags: []string{"ha", "alice"}}))
 	require.NoError(t, reg.Add(core.Profile{Name: "far", Tags: []string{"ha"}, Node: "n2"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-a", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake"}))
-	require.NoError(t, reg.AddTemp(core.Profile{Name: "one", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake", OneOff: true}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "one", Tags: []string{"temp", "ha", "reports"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake", OneOff: true}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "fresh", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake", OneOff: true}))
 	runs := map[string]task.Task{"one": {Tags: []string{"reports"}}}
 	carries := carriedTags(reg, func(a string) (task.Task, bool) { t, ok := runs[a]; return t, ok })
 
 	assert.Equal(t, []string{"ha", "alice"}, carries("boss"), "a configured agent: its file's tags")
 	assert.Equal(t, []string{"temp", "ha"}, carries("tmp-a"), "a spawned agent: its recipe's and its spawn's")
-	assert.Equal(t, []string{"reports"}, carries("one"), "a one-off: its task's, not its recipe's")
+	assert.Equal(t, []string{"temp", "ha", "reports"}, carries("one"), "a one-off at work: its recipe's and its task's, as it was started")
 	assert.Empty(t, carries("fresh"), "a one-off before its task: nothing")
 	assert.Empty(t, carries("far"), "an agent on another node: nothing here")
 	assert.Empty(t, carries("ghost"))
@@ -45,7 +46,7 @@ func TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs(t *testing.T) {
 	m := access.Matrix{Grants: grantsOf{"operator": {{Subject: access.Operator, Kind: access.ResourceTool, Tag: "ha"}}}, Carries: carries}
 	haTool := access.ToolResource("ha__TurnOn", []string{"ha"})
 	assert.True(t, m.Allow(access.Agent("boss"), access.CallTool, haTool))
-	assert.False(t, m.Allow(access.Agent("one"), access.CallTool, haTool), "the recipe's ha never reaches a one-off")
+	assert.True(t, m.Allow(access.Agent("one"), access.CallTool, haTool), "the recipe's ha, which its owner held to start it")
 	assert.False(t, m.Allow(access.Agent("fresh"), access.CallTool, haTool))
 	assert.True(t, m.Allow(access.Agent("tmp-a"), access.CallTool, haTool))
 	assert.True(t, m.Allow(access.Operator, access.CallTool, haTool), "a person still reaches a tool by grant")
@@ -110,16 +111,22 @@ func TestTheGovernorStillReachesItsProposeToolByGrant(t *testing.T) {
 // TestAOneOffReachesOnlyWhatItsTasksTagsCarry runs ADR-0065 point 8 on a real
 // node: one-offs from a recipe that carries ha are given the tools of ha only
 // when their task carries ha, never because their recipe does.
-func TestAOneOffReachesOnlyWhatItsTasksTagsCarry(t *testing.T) {
+// TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry pins ADR-0068 point 6
+// through the node: a one-off carries its recipe's tags and its task's, and
+// the recipe carrying the least beside the task is the one chosen, so a task
+// that does not ask for ha runs without it.
+func TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, ha]\n", 1)
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
+		for name, tags := range map[string]string{"bare": "[temp]", "fake": "[temp, ha, opus]"} {
+			body := strings.Replace(goodRecipe(name), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+			body = strings.Replace(body, "tags: [temp]\n", "tags: "+tags+"\n", 1)
+			require.NoError(t, os.WriteFile(filepath.Join(rdir, name+".yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
+		}
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
@@ -132,7 +139,7 @@ func TestAOneOffReachesOnlyWhatItsTasksTagsCarry(t *testing.T) {
 	_, err := n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "ha"})
 	require.NoError(t, err)
 
-	oneOffFor := func(tags ...string) string {
+	oneOffFor := func(recipe string, tags ...string) string {
 		created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: tags})
 		require.NoError(t, err)
 		var got local.TaskJSON
@@ -140,13 +147,21 @@ func TestAOneOffReachesOnlyWhatItsTasksTagsCarry(t *testing.T) {
 			got, err = n.client.Task(ctx, created.ID)
 			return err == nil && got.Assignee != ""
 		}, 15*time.Second, 50*time.Millisecond)
-		require.True(t, strings.HasPrefix(got.Assignee, "fake-"), got.Assignee)
+		require.True(t, strings.HasPrefix(got.Assignee, recipe+"-"), got.Assignee)
 		return got.Assignee
 	}
-	plain := oneOffFor("temp")
-	assert.NotContains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, plain))), "search__query", "its recipe carries ha; its task does not")
-	withHA := oneOffFor("temp", "ha")
-	assert.Contains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, withHA))), "search__query", "its task carries ha")
+	plain := oneOffFor("bare", "temp")
+	assert.NotContains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, plain))), "search__query", "bare carries temp and nothing beside it, so it is chosen, and reaches no ha tool")
+	opus := oneOffFor("fake", "temp", "opus")
+	assert.Contains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, opus))), "search__query", "opus picks fake, whose own ha the one-off carries, though its task does not ask for ha")
+	night := oneOffFor("bare", "temp", "night")
+	var tags []string
+	for _, a := range mcpCall[struct{ Agents []mcpsrv.AgentInfo }](t, mcpSession(t, n, token), "list_agents", nil).Agents {
+		if a.Name == night {
+			tags = a.Tags
+		}
+	}
+	assert.Equal(t, []string{"temp", "night"}, tags, "bare's temp, and its task's night beside it")
 }
 
 func TestANodeWithUnconvertedConferralDoesNotStart(t *testing.T) {

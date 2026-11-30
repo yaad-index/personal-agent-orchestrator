@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,10 +26,11 @@ type fakeOneOffs struct {
 	forgetErr error
 	block     chan struct{}
 	n         int
+	tags      map[string][]string // name -> the tags it was started with beside its recipe's
 }
 
 func (f *fakeOneOffs) Recipes() []Recipe { return f.recipes }
-func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret string) (string, string, error) {
+func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret string, tags []string) (string, string, error) {
 	if f.block != nil {
 		<-f.block
 	}
@@ -44,6 +46,10 @@ func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, sec
 		entry += " with " + secret
 	}
 	f.spawned = append(f.spawned, entry)
+	if f.tags == nil {
+		f.tags = map[string][]string{}
+	}
+	f.tags[name] = tags
 	return name, "/transcripts/" + name, nil
 }
 
@@ -110,22 +116,94 @@ func TestAnExistingAgentIsPreferredToAOneOff(t *testing.T) {
 	assert.Empty(t, spawned)
 }
 
-func TestARecipeMustCarryEveryTagAndHaveHeadroom(t *testing.T) {
+// TestAOneOffNeedNotStartFromARecipeCarryingEveryTag pins ADR-0068 point 6:
+// any recipe may start a one-off, which carries the recipe's tags and its
+// task's, and one with budget headroom is chosen.
+func TestAOneOffNeedNotStartFromARecipeCarryingEveryTag(t *testing.T) {
 	fleet := &fakeFleet{}
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "half", Tags: []string{"r"}, Account: "sub"}, {Name: "broke", Tags: []string{"r", "x"}, Account: "spent"}}}
 	d, s := oneOffDispatcher(t, opGrants("r", "x"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r", "x")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	spawned, _ := o.snapshot()
+	assert.Equal(t, []string{"operator half -> half-a"}, spawned, "broke carries more of the task's tags, but has no headroom")
+	assert.Equal(t, []string{"r", "x"}, o.tags["half-a"], "started with the task's tags beside the recipe's")
+}
+
+func TestWithNoRecipeWithHeadroomTheTaskWaitsAndTheOperatorIsToldOnce(t *testing.T) {
+	fleet := &fakeFleet{}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "broke", Tags: []string{"r"}, Account: "spent"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	var warned []string
+	d.Warn = func(text string) { warned = append(warned, text) }
+	tk := create(t, s, access.Operator, "r", "x")
+	d.Pass(context.Background())
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "; no recipe that carries every tag has budget headroom")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "; no recipe a one-off could start from has budget headroom")
+	require.Len(t, warned, 1, "told once, not on every pass")
+	assert.Contains(t, warned[0], "Task "+tk.ID+" (Weekly report) waits: no running agent can take it, and no one-off can be started for it: no recipe a one-off could start from has budget headroom")
 
-	o.recipes = o.recipes[:1]
+	o.recipes = nil
 	d.Pass(context.Background())
-	got = get(t, s, tk.ID)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "; no recipe carries every tag")
+	assert.Contains(t, get(t, s, tk.ID).Log[len(get(t, s, tk.ID).Log)-1].Text, "; no recipe to start a one-off from", "the log follows the reason")
+	assert.Len(t, warned, 1)
 	spawned, _ := o.snapshot()
 	assert.Empty(t, spawned)
+}
+
+// TestTheRecipeCarryingMostOfTheTaskAndLeastBesideItIsChosen pins ADR-0068
+// point 6's order: the most of the task's tags, then the fewest the task does
+// not ask for, then the name.
+func TestTheRecipeCarryingMostOfTheTaskAndLeastBesideItIsChosen(t *testing.T) {
+	recipes := []Recipe{
+		{Name: "a-none", Tags: []string{"temp"}, Account: "sub"},
+		{Name: "b-wide", Tags: []string{"r", "extra1", "extra2"}, Account: "sub"},
+		{Name: "c-opus", Tags: []string{"r", "opus"}, Account: "sub"},
+		{Name: "d-bare", Tags: []string{"r"}, Account: "sub"},
+		{Name: "e-bare", Tags: []string{"r"}, Account: "sub"},
+	}
+	for tags, want := range map[string]string{
+		"r":      "d-bare", // c-opus and b-wide carry r too, with more beside it; e-bare ties and loses on name
+		"r opus": "c-opus", // the selection tag picks the recipe carrying it
+		"x":      "a-none", // none carries x: a-none, d-bare and e-bare each carry one beside it, so the name
+	} {
+		t.Run(tags, func(t *testing.T) {
+			o := &fakeOneOffs{recipes: recipes}
+			d, s := oneOffDispatcher(t, opGrants(), &fakeFleet{}, headroomOf{"sub": true}, o)
+			tk := create(t, s, access.Operator, strings.Fields(tags)...)
+			passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+			spawned, _ := o.snapshot()
+			require.Len(t, spawned, 1)
+			assert.Equal(t, "operator "+want+" -> "+want+"-a", spawned[0])
+		})
+	}
+}
+
+// TestAnAgentOwnersOneOffStartsOnlyFromARecipeWhoseTagsItHolds pins ADR-0068
+// point 6: the owner holds every tag the one-off will carry, the recipe's
+// included, read afresh at each pass.
+func TestAnAgentOwnersOneOffStartsOnlyFromARecipeWhoseTagsItHolds(t *testing.T) {
+	g := grants{"agent:boss": {tagGrant("agent:boss", "r")}, "operator": {tagGrant("operator", "r")}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-ha", Tags: []string{"r", "ha"}, Account: "sub"}, {Name: "b-plain", Tags: []string{"temp"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, g, &fakeFleet{}, headroomOf{"sub": true}, o)
+	var warned []string
+	d.Warn = func(text string) { warned = append(warned, text) }
+	tk := create(t, s, access.Agent("boss"), "r")
+	d.Pass(context.Background())
+	got := get(t, s, tk.ID)
+	assert.Equal(t, Open, got.Status)
+	last := got.Log[len(got.Log)-1].Text
+	assert.Contains(t, last, "its owner does not hold every tag of any recipe a one-off could start from")
+	assert.NotContains(t, last, "a-ha", "which recipes exist is not for the owner's log")
+	require.Len(t, warned, 1)
+	assert.Contains(t, warned[0], "(a-ha (ha), b-plain (temp))", "the operator is told which, and the recipe's own tag is held too, not only the task's")
+
+	g["agent:boss"] = append(g["agent:boss"], tagGrant("agent:boss", "ha"))
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	spawned, _ := o.snapshot()
+	assert.Equal(t, []string{"agent:boss a-ha -> a-ha-a"}, spawned, "once it holds ha, read afresh")
 }
 
 func TestAFailedSpawnIsNotedAndTheTaskStaysOpen(t *testing.T) {
@@ -404,11 +482,42 @@ type countingOneOffs struct {
 	spawns int
 }
 
-func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret string) (string, string, error) {
+func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret string, tags []string) (string, string, error) {
 	c.mu.Lock()
 	c.spawns++
 	c.mu.Unlock()
-	return c.fakeOneOffs.Spawn(ctx, owner, recipe, secret)
+	return c.fakeOneOffs.Spawn(ctx, owner, recipe, secret, tags)
 }
 
 func (c *countingOneOffs) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.spawns }
+
+// TestARunningOneOffIsPausedWhenItsOwnerLosesOneOfItsRecipesTags pins
+// ADR-0068 point 6 for the whole run: a one-off confers its recipe's tags as
+// well as its task's, so each is checked against its owner at every pass, not
+// only at its launch.
+func TestARunningOneOffIsPausedWhenItsOwnerLosesOneOfItsRecipesTags(t *testing.T) {
+	g := grants{"agent:boss": {tagGrant("agent:boss", "r"), tagGrant("agent:boss", "ha")}, "operator": {tagGrant("operator", "r")}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-ha", Tags: []string{"r", "ha"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, g, &fakeFleet{}, headroomOf{"sub": true}, o)
+	s.Carries = func(agent string) []string {
+		switch agent {
+		case "boss", "a-ha-a":
+			return []string{"r", "ha"}
+		}
+		return nil
+	}
+	var warned []string
+	d.Warn = func(text string) { warned = append(warned, text) }
+	tk := create(t, s, access.Agent("boss"), "r")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee == "a-ha-a" })
+	d.Pass(context.Background())
+	assert.Equal(t, Assigned, get(t, s, tk.ID).Status, "its owner holds every tag it carries")
+
+	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")} // ha, the recipe's, taken away
+	d.Pass(context.Background())
+	got := get(t, s, tk.ID)
+	assert.Equal(t, Paused, got.Status, "the task asks only for r, but its one-off carries ha")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, `no longer holds tag "ha"; its one-off is stopped`)
+	require.Len(t, warned, 1)
+	passUntil(t, d, func() bool { _, killed := o.snapshot(); return len(killed) == 1 })
+}

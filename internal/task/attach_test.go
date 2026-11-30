@@ -127,7 +127,7 @@ func TestAProxiedToolNoAgentReachesKeepsTheTaskWaitingAndOffOneOffs(t *testing.T
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "a one-off, which carries the task's tags, could not reach the attached tool search__query")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "no recipe a one-off could start from carries a tag that reaches the attached tool search__query")
 	spawned, _ := o.snapshot()
 	assert.Empty(t, spawned)
 }
@@ -146,6 +146,22 @@ func TestAOneOffIsStartedForAProxiedToolItsTasksTagsCarry(t *testing.T) {
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
 	spawned, _ := o.snapshot()
 	assert.Len(t, spawned, 1, "the one-off carries r, which carries the tool (ADR-0065 point 8)")
+}
+
+// TestAOneOffReachesAToolItsRecipesTagCarries pins ADR-0068 point 6: a one-off
+// carries its recipe's tags as well as its task's, so a recipe whose own tag
+// carries the attached tool may start it.
+func TestAOneOffReachesAToolItsRecipesTagCarries(t *testing.T) {
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-plain", Tags: []string{"r"}, Account: "sub"}, {Name: "b-search", Tags: []string{"search"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
+	d.Tools = toolReach{"search__query": {"#search"}}
+	n := newTask("r")
+	n.Attachments.Tools = []string{"search__query"}
+	tk, err := s.Create(context.Background(), access.Operator, n)
+	require.NoError(t, err)
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	spawned, _ := o.snapshot()
+	assert.Equal(t, []string{"operator b-search -> b-search-a"}, spawned, "a-plain covers more of the task but reaches no search tool")
 }
 
 func TestATaskWithASecretAndAProxiedToolIsRefusedAtCreate(t *testing.T) {
