@@ -387,6 +387,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
 	})
 	hook.layer = layer
+	hook.skills = skillDeliverer{o: cfg.Orchestrator, ids: ids, tell: func(ctx context.Context, text string) {
+		if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+			slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)
+		}
+	}}.deliver
 	hook.follow = &followers{
 		ctx:   ctx,
 		layer: layer,
@@ -860,6 +865,9 @@ type launchHook struct {
 	plane  *control.Plane
 	layer  *comm.Layer
 	follow *followers
+	// skills, when set, delivers the agent's skills into its working
+	// directory before its backend starts (ADR-0070 point 6).
+	skills func(ctx context.Context, p core.Profile)
 }
 
 func (h *launchHook) Launch(ctx context.Context, p core.Profile) error {
@@ -870,6 +878,9 @@ func (h *launchHook) Launch(ctx context.Context, p core.Profile) error {
 	// whole (a file that appears after following began is read from its start),
 	// instead of losing whatever the agent wrote before the follower caught up.
 	h.follow.start(p)
+	if h.skills != nil {
+		h.skills(ctx, p)
+	}
 	err := h.plane.Launch(ctx, p)
 	if err == nil {
 		return nil

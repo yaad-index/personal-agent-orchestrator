@@ -374,7 +374,27 @@ instructions: CLAUDE.md
 
 An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. So is a skill in neither source it looks in, when the agent is saved in the UI, a recipe is loaded for a spawn, or `pao config check` runs. `pao config check` looks only in the node's source, since a person's source is on their record in the running node, so it checks agents with a user only as far as the node's source reading as valid. A node starting doesn't refuse an agent for a missing skill or a broken index: it logs each one and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down.
 
-Delivering the skills into the agent's working directory is not built yet; these settings are checked, and nothing is written.
+Each time an agent starts, before its backend does, pao delivers its skills into its working directory:
+
+- it copies each skill's file to `.pao/skills/<name>` (keeping the file's extension). pao owns that directory: anything else put there is removed, and a copy edited by hand is put back;
+- it lists them, in order of name, in a block of the instructions file between two lines it alone writes:
+
+```markdown
+<!-- pao:skills:begin -->
+<!-- Written by pao from this agent's tags. Edits inside this block are replaced. -->
+
+You have these skills. When a skill's description fits the work at hand, read its file before you start.
+
+- `lights` (.pao/skills/lights.md): Turning lights on and off; read before any light call.
+
+<!-- pao:skills:end -->
+```
+
+The rest of the file is never changed. The first time, the block is added at the end after a blank line, and the file is created if there is none. After that it is replaced where it is, and written only when it would change. An agent whose tags carry no skills has the block, the blank line before it and `.pao/skills/` taken away. If the file holds the two lines in any other arrangement (one without the other, two of either, the closing one first), pao leaves the file alone, still updates `.pao/skills/`, and tells you. A link where `.pao`, `.pao/skills` or the instructions file would be is never followed. pao tells you, and doesn't write there.
+
+A skill in neither source is left out and you're told. A source whose index doesn't read leaves the agent's skills exactly as they were, since pao can't tell which source each name is now in, and you're told. Neither keeps the agent from starting.
+
+A working directory under version control shows the block and `.pao/` as changes. Ignore `.pao/` there if you like, or name an instructions file the repository ignores. pao doesn't edit ignore files.
 
 ### Recipes
 

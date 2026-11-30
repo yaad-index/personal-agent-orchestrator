@@ -185,3 +185,23 @@ func readRegular(p string, max int64) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// Resolve looks each name up in layers, in order, and takes it from the first
+// that has it (ADR-0070 point 2): a user's source over the node's. Names in no
+// layer are missing.
+func Resolve(names []string, layers ...Index) (ds []Delivery, missing []string) {
+	for _, n := range names {
+		found := false
+		for _, x := range layers {
+			if s, ok := x.Get(n); ok {
+				ds = append(ds, Delivery{Skill: s, From: x.Path(s)})
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, n)
+		}
+	}
+	return ds, missing
+}
