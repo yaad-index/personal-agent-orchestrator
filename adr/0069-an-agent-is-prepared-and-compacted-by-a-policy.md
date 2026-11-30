@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 
-**Builds on:** 0007 points 3, 4 and 6 (a context watch runs a compaction flow at a threshold; health is read from the backend's own source; the control plane drives its periodic checks), 0065 (templates and instances), 0067 point 4 (an agent's stall read from its pane and transcript), 0061 point 3 (an automated notice carries a label), 0002 (the terminal driver and the transcript pao follows). **Amends:** nothing. **Supersedes:** nothing.
+**Builds on:** 0007 points 3, 4 and 6 (a context watch runs a compaction flow at a threshold; health is read from the backend's own source; the control plane drives its periodic checks), 0065 (templates and instances), 0067 points 2, 3, 4 and 6 (a backend's menus, the operator's menu question, the quiet reading of a running agent, the re-check before sending), 0004 (the gate's questions), 0061 point 3 (an automated notice carries a label), 0002 (the terminal driver and the transcript pao follows). **Amends:** nothing. **Supersedes:** nothing.
 
 ## Context
 
@@ -31,13 +31,19 @@ A reader for Claude Code's context usage already exists outside pao and works. I
    A recipe may carry a policy for the agents spawned from it, as it carries their other instance settings (0065 point 7). An agent with no policy is never compacted by pao, and its backend behaves as it does today. A policy on an agent whose template cannot be compacted (point 1) is refused when it is loaded or saved, not when it would first apply.
 
 3. **pao watches each agent with a policy, and starts a compaction at one of two moments.** The control plane reads the agent's context usage as it already follows the agent (0007 point 6), at each assistant turn, so a reading is never older than the agent's last turn. It starts a compaction:
-   - **when the agent is idle and its usage is in the ok zone.** Idle means its last turn has ended and nothing has reached it or come from it for a quiet interval, the same stall reading 0067 point 4 uses. An agent waiting on a gate question or an operator's menu answer is not idle. An idle compaction never interrupts work;
-   - **when its usage reaches the must-compact limit, whether or not it is idle.** Here a compaction is due before the backend's own, so the limit should sit below the point where the backend compacts on its own.
+   - **when the agent is idle and its usage is in the ok zone.** An idle compaction never interrupts work. Idle takes all of these, each checked on its own:
+     - its last turn has ended, and nothing has reached it or come from it for a quiet interval. This is the quiet reading 0067 point 4 starts from, and on its own it is not enough: an agent stopped at an unanswered menu, or waiting on a gate question, is quiet by construction;
+     - no gate question about the agent is pending (0004);
+     - no menu question about the agent is pending (0067 points 3 and 4);
+     - its pane does not match its template's `blocking` (0067 point 2).
+   - **when its usage reaches the must-compact limit, whether or not it is idle.** Here a compaction is due before the backend's own, so the limit should sit below the point where the backend compacts on its own. It still waits while a gate or menu question about the agent is pending, or its pane matches `blocking`, since what pao sends would land on that prompt instead of in the session.
 
 4. **A compaction is a fixed sequence, one at a time per agent.**
    - **Prepare:** when the policy has a prep prompt, pao sends it to the agent as an automated notice carrying the notice label (0061 point 3), the same path a cancel or a task notice takes into a running session. pao then waits until the agent's turn in answer has ended, bounded by a timeout. At the must-limit, the timeout passing does not stop the compaction, since one is due regardless. In the ok zone, the agent becoming busy with other work stops the compaction, to be tried again the next time the agent is idle in the zone.
    - **Compact:** pao sends the template's compact command. Until the backend's compaction is seen to be done, pao holds other deliveries to the agent, so nothing is typed into a session that is compacting. The compaction is done when the reader reports usage below the ok threshold, or when the backend records its own compaction where the reader can see it.
    - **After:** if the compaction is not seen within a timeout, pao lets deliveries go again, tells the operator once, and does not try that agent again until its usage has moved, so a backend that does not compact is not sent the command over and over.
+
+   Immediately before it sends the prep prompt, and again before the compact command, pao re-checks that no gate or menu question about the agent is pending and that its pane does not match `blocking`, as 0067 point 6 re-checks a pane before sending keys. If either check fails, it sends nothing: an ok-zone compaction stops, to be tried at the next idle moment, and a must-limit one waits.
 
    The compact command and the prep prompt come only from configuration, the template's and the instance's. Nothing an agent writes, and nothing on its screen, chooses what pao sends.
 
