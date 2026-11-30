@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -8,14 +9,17 @@ import (
 	"strings"
 
 	"context"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 	"sort"
 )
 
@@ -194,31 +198,84 @@ func channelsOf(providers []config.Provider, chans []config.Channel) []local.Cha
 
 // bundlesOf lists the tags as bundles for the Tags page (ADR-0065): every tag
 // the registry defines or something here carries, each with its tools and
-// rules as configured, and the local agents, recipes and open tasks carrying
-// it, read afresh.
-func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
+// rules as configured, where each tool comes from, the skills it carries, who
+// holds it, and the local agents, recipes and open tasks carrying it, read
+// afresh.
+func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, gs *grants.Store, ids subjectLister, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
 	return func(ctx context.Context) ([]local.BundleJSON, error) {
 		by := map[string]*local.BundleJSON{}
 		get := func(name string) *local.BundleJSON {
 			b, ok := by[name]
 			if !ok {
-				b = &local.BundleJSON{Name: name, Tools: []string{}, Rules: []local.RuleJSON{}, Agents: []string{}, Recipes: []string{}, Tasks: []local.TaskRefJSON{}}
+				b = &local.BundleJSON{Name: name, Tools: []string{}, Rules: []local.RuleJSON{}, Agents: []string{}, Recipes: []string{}, Tasks: []local.TaskRefJSON{},
+					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
 			return b
+		}
+		offered := toolInfo(o)
+		var index skills.Index
+		var indexErr error
+		if o.Skills != "" {
+			index, indexErr = skills.Load(o.Skills)
 		}
 		for name, def := range o.Tags {
 			b := get(name)
 			b.Declared = true
 			b.Tools = append(b.Tools, def.Tools...)
+			for _, t := range def.Tools {
+				// a configuration naming a tool nothing offers is refused at load
+				b.ToolInfo = append(b.ToolInfo, offered[t])
+			}
 			for _, r := range def.Policy {
 				b.Rules = append(b.Rules, local.RuleJSON{Tool: r.Tool, Match: r.Match, Effect: string(r.Effect)})
+			}
+			for _, n := range def.Skills {
+				ref := local.SkillRefJSON{Name: n}
+				switch {
+				case o.Skills == "":
+					ref.Missing = true
+				case indexErr == nil:
+					if s, ok := index.Get(n); ok {
+						ref.Description = s.Description
+					} else {
+						ref.Missing = true
+					}
+				}
+				b.Skills = append(b.Skills, ref)
+			}
+			if len(def.Skills) > 0 {
+				switch {
+				case o.Skills == "":
+					b.SkillsError = "the node keeps no skills source (skills: in the configuration)"
+				case indexErr != nil:
+					b.SkillsError = indexErr.Error()
+				}
 			}
 		}
 		for g := range o.CommandGrants {
 			b := get(g)
 			b.Declared = true
 			b.Tools = append(b.Tools, action.ExecTool(g))
+			b.ToolInfo = append(b.ToolInfo, local.ToolInfoJSON{Name: action.ExecTool(g), Command: true})
+		}
+		if gs != nil {
+			for _, e := range gs.Document().Grants {
+				if e.Tag != "" && e.Subject != access.Operator.String() {
+					get(e.Tag).Granted = append(get(e.Tag).Granted, local.TagGrantJSON{Subject: e.Subject, Kind: e.Kind})
+				}
+			}
+		}
+		if ids != nil {
+			subs, err := ids.Subjects()
+			if err != nil {
+				slog.Warn("tags: the people could not be read, so the tags they hold are not shown", "error", err)
+			}
+			for _, sub := range subs {
+				for _, t := range sub.Tags {
+					get(t).Users = append(get(t).Users, sub.Name)
+				}
+			}
 		}
 		for _, a := range reg.All() {
 			if a.Profile.Node != "" {
@@ -255,9 +312,27 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, t
 		for _, b := range by {
 			sort.Strings(b.Agents)
 			sort.Strings(b.Recipes)
+			sort.Strings(b.Users)
+			slices.SortFunc(b.Granted, func(x, y local.TagGrantJSON) int {
+				return cmp.Or(strings.Compare(x.Subject, y.Subject), strings.Compare(x.Kind, y.Kind))
+			})
 			out = append(out, *b)
 		}
 		slices.SortFunc(out, func(a, b local.BundleJSON) int { return strings.Compare(a.Name, b.Name) })
 		return out, nil
 	}
+}
+
+// toolInfo is where each tool pao offers here comes from, by pao-side name:
+// an MCP server's, with the risk its configuration gives it, or a command
+// grant's exec tool.
+func toolInfo(o config.Orchestrator) map[string]local.ToolInfoJSON {
+	out := map[string]local.ToolInfoJSON{}
+	for _, t := range upstream.Offered(o.MCPUpstreams) {
+		out[t.Name] = local.ToolInfoJSON{Name: t.Name, Server: t.Upstream, Risk: string(t.Risk)}
+	}
+	for g := range o.CommandGrants {
+		out[action.ExecTool(g)] = local.ToolInfoJSON{Name: action.ExecTool(g), Command: true}
+	}
+	return out
 }

@@ -48,6 +48,48 @@ type BundleJSON struct {
 	Agents  []string      `json:"agents"`
 	Recipes []string      `json:"recipes"`
 	Tasks   []TaskRefJSON `json:"tasks"`
+	// ToolInfo says where each of Tools comes from and how the gate reads a
+	// call of it, in the same order.
+	ToolInfo []ToolInfoJSON `json:"tool_info"`
+	// Skills are the skills the tag carries (ADR-0070), as the node's source
+	// describes them. SkillsError is why that source could not be read, when
+	// it could not.
+	Skills      []SkillRefJSON `json:"skills"`
+	SkillsError string         `json:"skills_error,omitempty"`
+	// Unattended says a task carrying only such tags may run under standing
+	// authorization (unattended_tags).
+	Unattended bool `json:"unattended"`
+	// Granted are the access grants that name the tag, besides the
+	// operator's: each lets its subject reach what of a kind carries it.
+	Granted []TagGrantJSON `json:"granted"`
+	// Users are the people who carry the tag (ADR-0068 point 2), so may give
+	// it. The operator holds every tag.
+	Users []string `json:"users"`
+}
+
+// TagGrantJSON is a grant naming a tag: its subject reaches the agents or
+// tools (Kind) that carry the tag.
+type TagGrantJSON struct {
+	Subject string `json:"subject"`
+	Kind    string `json:"kind"`
+}
+
+// ToolInfoJSON is one tool of a bundle: the MCP server it comes from, or that
+// it is a command grant's exec tool, and the risk the gate reads a call of it
+// at ("" for unclassified, so asked).
+type ToolInfoJSON struct {
+	Name    string `json:"name"`
+	Server  string `json:"server,omitempty"`
+	Command bool   `json:"command,omitempty"`
+	Risk    string `json:"risk,omitempty"`
+}
+
+// SkillRefJSON is a skill a tag carries. Missing says the node's source does
+// not list it; a user's own source may still.
+type SkillRefJSON struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Missing     bool   `json:"missing,omitempty"`
 }
 
 // RuleJSON is one of a bundle's deny or ask rules.

@@ -167,6 +167,38 @@ export interface Bundle {
   agents: string[];
   recipes: string[];
   tasks: TaskRef[];
+  // tool_info says where each tool comes from and how a call of it is read,
+  // in the order of tools.
+  tool_info: ToolInfo[];
+  // skills are the skills the tag carries (ADR-0070); skills_error is why the
+  // node's skills source could not be read.
+  skills: SkillRef[];
+  skills_error?: string;
+  // unattended says a task carrying it may run under standing authorization.
+  unattended: boolean;
+  // granted are the access grants naming the tag, besides the operator's;
+  // users are the people who carry it.
+  granted: TagGrant[];
+  users: string[];
+}
+
+export interface ToolInfo {
+  name: string;
+  server?: string;
+  command?: boolean;
+  // risk is how the gate reads a call; none means unclassified, so asked.
+  risk?: string;
+}
+
+export interface SkillRef {
+  name: string;
+  description?: string;
+  missing?: boolean;
+}
+
+export interface TagGrant {
+  subject: string;
+  kind: string;
 }
 
 export interface Rule {
