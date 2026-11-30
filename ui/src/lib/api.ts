@@ -109,6 +109,8 @@ export interface ProfileDraft {
 export interface Template {
   name: string;
   backend?: string;
+  // account is the account its agents draw on unless their own names another.
+  account?: string;
   // error is why the file is no template the node would load.
   error?: string;
 }
@@ -130,6 +132,7 @@ export const draftProfile = (d: ProfileDraft) => call<{ text: string }>("POST", 
 export const templates = () => call<Template[]>("GET", "/v1/templates");
 export const bundles = () => call<Bundle[]>("GET", "/v1/bundles");
 export const skillsView = () => call<Skills>("GET", "/v1/skills");
+export const backends = () => call<Backend[]>("GET", "/v1/backends");
 export const template = (name: string) => call<TemplateFile>("GET", `/v1/templates/${encodeURIComponent(name)}`);
 export const restartNode = () => call<void>("POST", "/v1/node/restart");
 export const restartAgent = (name: string) => call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/restart`);
@@ -557,4 +560,26 @@ export interface AgentSkills {
   // delivered: a skill added, removed, or changed in its description or file.
   pending: boolean;
   problems: string[];
+}
+
+// Backend is a backend in use: the templates that run it, the agents on it
+// and the recipes that spawn onto it.
+export interface Backend {
+  name: string;
+  templates: { name: string; account?: string }[];
+  agents: BackendAgent[];
+  recipes: string[];
+}
+
+// BackendAgent is an agent on a backend: its template (a configured agent
+// here), the account it draws on, its node when not this one, and for a
+// temporary agent, its recipe.
+export interface BackendAgent {
+  name: string;
+  template?: string;
+  account?: string;
+  node?: string;
+  temporary: boolean;
+  recipe?: string;
+  state: string;
 }

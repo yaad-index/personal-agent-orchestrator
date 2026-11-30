@@ -139,6 +139,29 @@ func (f *profileFiles) Get(file string) (local.ProfileFileJSON, error) {
 	return local.ProfileFileJSON{ProfileJSON: f.view(file, b), Text: string(b)}, nil
 }
 
+// AgentTemplates are the template each agent file names, by agent: read
+// from the file alone, so an agent whose file would not be saved as it is now
+// still shows the template it runs on.
+func (f *profileFiles) AgentTemplates() (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	files, err := filepath.Glob(filepath.Join(f.dir, "*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, path := range files {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if in, err := config.ParseInstance(b); err == nil && in.Name != "" {
+			out[in.Name] = in.Profile
+		}
+	}
+	return out, nil
+}
+
 // Templates lists the templates, each read on its own, so one that would not
 // load is shown with why rather than hiding the others.
 func (f *profileFiles) Templates() ([]local.TemplateJSON, error) {
@@ -178,7 +201,7 @@ func templateView(name string, b []byte) local.TemplateJSON {
 	if err != nil {
 		return local.TemplateJSON{Name: name, Error: err.Error()}
 	}
-	return local.TemplateJSON{Name: name, Backend: t.Backend}
+	return local.TemplateJSON{Name: name, Backend: t.Backend, Account: t.Account}
 }
 
 func (f *profileFiles) Create(text string) (local.ProfileJSON, error) {

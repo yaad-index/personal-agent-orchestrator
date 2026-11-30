@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { node, budget, restartNode, type NodeInfo, type Budget } from "../lib/api";
+  import { node, budget, backends, restartNode, type NodeInfo, type Budget, type Backend, type BackendAgent } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let info: NodeInfo | null = $state(null);
   let accounts: Budget[] = $state([]);
+  let inUse: Backend[] = $state([]);
   let error = $state("");
   let loading = $state(false);
 
@@ -12,7 +13,7 @@
     loading = true;
     error = "";
     try {
-      [info, accounts] = await Promise.all([node(), budget()]);
+      [info, accounts, inUse] = await Promise.all([node(), budget(), backends()]);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the node.";
@@ -37,6 +38,14 @@
       onLost(err);
       error = err instanceof Error ? err.message : "Could not restart pao.";
     }
+  }
+
+  // from says where an agent on a backend comes from: its template, its
+  // recipe, or the node hosting it.
+  function from(a: BackendAgent): string {
+    if (a.node) return `on ${a.node}`;
+    if (a.temporary) return a.recipe ? `recipe ${a.recipe}` : "temporary";
+    return a.template ? `template ${a.template}` : "";
   }
 
   // left reads a window's share left; a window the node did not send, or a
@@ -79,6 +88,42 @@
     </table>
   {/if}
 
+  <h2>Backends</h2>
+  {#if info && inUse.length === 0}
+    <p class="muted">No backend is in use.</p>
+  {/if}
+  {#each inUse as b (b.name)}
+    <article class="card">
+      <h3>{b.name}</h3>
+      <p>
+        <span class="muted">Templates:</span>
+        {#if b.templates.length}
+          {#each b.templates as t, i (t.name)}{#if i > 0}, {/if}<a href={"#/templates/" + encodeURIComponent(t.name)}>{t.name}</a>{#if t.account}{" "}<span class="muted">(account {t.account})</span>{/if}{/each}
+        {:else}<span class="muted">none</span>{/if}
+        {#if b.recipes.length}<br /><span class="muted">Recipes:</span> {b.recipes.join(", ")}{/if}
+      </p>
+      {#if b.agents.length}
+        <table class="trim">
+          <thead>
+            <tr><th>Agent</th><th>State</th><th>From</th><th>Account</th></tr>
+          </thead>
+          <tbody>
+            {#each b.agents as a (a.name)}
+              <tr>
+                <td>{a.name}</td>
+                <td><span class="state" class:running={a.state === "running"}>{a.state}</span></td>
+                <td>{from(a) || "—"}</td>
+                <td>{a.account || "—"}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {:else}
+        <p class="muted">No agents on it.</p>
+      {/if}
+    </article>
+  {/each}
+
   <h2>Node</h2>
   <p class="muted">A restart applies configuration pao reads at start, such as a new channel. Agents keep running.</p>
   <button class="secondary" onclick={restart} disabled={restarting}>Restart pao</button>
@@ -104,3 +149,20 @@
     </table>
   {/if}
 </section>
+
+<style>
+  .card {
+    border: 1px solid var(--line, #ddd);
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    margin: 0 0 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .card h3 {
+    margin: 0 0 0.35rem;
+    font-size: 1.05rem;
+  }
+  .card p {
+    margin: 0 0 0.5rem;
+  }
+</style>
