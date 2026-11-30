@@ -131,21 +131,21 @@ func TestAnAgentMustCarryEveryTagAndBeReachableByTheOwner(t *testing.T) {
 
 func TestATaskWhoseOwnerLostATagIsPausedShownAndNotRunUntilResumed(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
-	g := opGrants("r", "x")
+	g := grants{"agent:boss": {tagGrant("agent:boss", "r"), tagGrant("agent:boss", "x")}, "operator": {tagGrant("operator", "r")}}
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }
-	tk := create(t, s, access.Operator, "r", "x")
+	tk := create(t, s, access.Agent("boss"), "r", "x")
 
-	g["operator"] = []access.Grant{tagGrant("operator", "r")} // x taken away after creation
+	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")} // x taken away after creation
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Paused, got.Status)
 	assert.Empty(t, got.Assignee)
 	assert.Empty(t, fleet.sent("bee"), "never run with a tag its owner lost")
-	assert.Equal(t, LogEntry{At: at, By: Pao, Kind: EntryStatus, Status: Paused, Text: `paused: its owner operator no longer holds tag "x"`}, got.Log[len(got.Log)-1])
+	assert.Equal(t, LogEntry{At: at, By: Pao, Kind: EntryStatus, Status: Paused, Text: `paused: its owner agent:boss no longer holds tag "x"`}, got.Log[len(got.Log)-1])
 	require.Len(t, warned, 1)
-	assert.Contains(t, warned[0], `Task `+tk.ID+` (Weekly report) is paused: its owner operator no longer holds tag "x"`)
+	assert.Contains(t, warned[0], `Task `+tk.ID+` (Weekly report) is paused: its owner agent:boss no longer holds tag "x"`)
 	assert.Contains(t, warned[0], "pao tasks resume "+tk.ID)
 
 	d.Pass(context.Background())
@@ -158,7 +158,7 @@ func TestATaskWhoseOwnerLostATagIsPausedShownAndNotRunUntilResumed(t *testing.T)
 	_, err = s.Resume(context.Background(), access.Agent("bee"), tk.ID)
 	assert.ErrorIs(t, err, ErrDenied, "the operator's act alone")
 
-	g["operator"] = []access.Grant{tagGrant("operator", "r"), tagGrant("operator", "x")}
+	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r"), tagGrant("agent:boss", "x")}
 	resumed, err := s.Resume(context.Background(), access.Operator, tk.ID)
 	require.NoError(t, err)
 	assert.Equal(t, Open, resumed.Status)
@@ -169,15 +169,37 @@ func TestATaskWhoseOwnerLostATagIsPausedShownAndNotRunUntilResumed(t *testing.T)
 }
 
 func TestAPausedTaskCanBeCanceled(t *testing.T) {
-	g := opGrants("r")
+	g := grants{"agent:boss": {tagGrant("agent:boss", "r")}, "operator": {tagGrant("operator", "r")}}
 	d, s := dispatcher(t, g, &fakeFleet{}, nil)
-	tk := create(t, s, access.Operator, "r")
-	g["operator"] = nil
+	tk := create(t, s, access.Agent("boss"), "r")
+	g["agent:boss"] = nil
 	d.Pass(context.Background())
 	require.Equal(t, Paused, get(t, s, tk.ID).Status)
 	got, err := s.Cancel(context.Background(), access.Operator, tk.ID, "retired")
 	require.NoError(t, err)
 	assert.Equal(t, Canceled, got.Status)
+}
+
+// TestATaskTheOperatorOwnsIsNeverPausedForATag pins ADR-0068 point 4: the
+// operator holds every tag, so its task is never paused for one, granted or
+// not; whether it runs is still a matter of which agents the operator reaches.
+func TestATaskTheOperatorOwnsIsNeverPausedForATag(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
+	g := opGrants("r")
+	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
+	var warned []string
+	d.Warn = func(text string) { warned = append(warned, text) }
+	tk := create(t, s, access.Operator, "r", "x")
+	g["operator"] = nil
+	d.Pass(context.Background())
+	got := get(t, s, tk.ID)
+	assert.Equal(t, Open, got.Status, "not paused")
+	assert.Empty(t, warned)
+	assert.Empty(t, got.Assignee, "and not run on an agent it no longer reaches")
+
+	g["operator"] = []access.Grant{tagGrant("operator", "x")}
+	d.Pass(context.Background())
+	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "runs once it reaches an agent carrying its tags")
 }
 
 func TestAnAgentHoldsOneTaskAtATime(t *testing.T) {

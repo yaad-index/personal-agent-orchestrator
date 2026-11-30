@@ -136,7 +136,11 @@ func (a *askCount) Ask(context.Context, gate.Request, string) (gate.Answer, erro
 	return gate.Answer{Reason: "no one is here"}, nil
 }
 
-func TestARunsCallIsUnaskedUntilItsOwnerLosesTheTagThenTheRunStops(t *testing.T) {
+// TestARunsCallIsUnaskedAndStaysSoWhenTheOperatorLosesAGrant pins ADR-0068
+// point 4 against ADR-0062 point 4: the operator holds every tag, so taking a
+// grant from it does not stop its run. A lost tag still stops a run
+// (TestALostTagRefusesTheCallAndPausesTheRun, through a fake).
+func TestARunsCallIsUnaskedAndStaysSoWhenTheOperatorLosesAGrant(t *testing.T) {
 	ctx := context.Background()
 	gs := grantsOf{"operator": {{Subject: access.Operator, Kind: access.ResourceAgent, Tag: "ha"}}}
 	svc := &task.Service{Store: &task.Store{Root: t.TempDir()}, Auth: access.Matrix{Grants: gs}}
@@ -158,15 +162,12 @@ func TestARunsCallIsUnaskedUntilItsOwnerLosesTheTagThenTheRunStops(t *testing.T)
 
 	gs["operator"] = nil
 	dec = g.Decide(ctx, call)
-	assert.False(t, dec.Allow)
+	assert.True(t, dec.Allow)
 	assert.Equal(t, "standing", dec.Via)
+	assert.Zero(t, asker.n)
 	got, _, err := svc.Store.Get(tk.ID)
 	require.NoError(t, err)
-	assert.Equal(t, task.Paused, got.Status, "the run is paused, its one-off to be removed")
-
-	dec = g.Decide(ctx, call)
-	assert.False(t, dec.Allow)
-	assert.Equal(t, 1, asker.n, "a paused run's agent has no standing authorization left: the gate asks, and no one answers")
+	assert.Equal(t, task.Running, got.Status, "the run goes on")
 }
 
 func TestTheNodeRunsAnOptedInRunsDeclaredCallUnasked(t *testing.T) {

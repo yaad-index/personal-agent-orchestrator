@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -396,6 +397,7 @@ func TestAnAgentCannotSpawnByDefault(t *testing.T) {
 func TestAnAgentSpawnPassesAccessThenTheGate(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
+	e.m.Carries = carrying("boss", "research")
 
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.NoError(t, err)
@@ -409,6 +411,7 @@ func TestAnAgentSpawnPassesAccessThenTheGate(t *testing.T) {
 func TestAGateDenialStopsAnAgentSpawn(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Auth = allowAgents{}
+	e.m.Carries = carrying("boss", "research")
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrDenied)
 	assert.Contains(t, err.Error(), "no thanks")
@@ -419,6 +422,7 @@ func TestAGateDenialStopsAnAgentSpawn(t *testing.T) {
 func TestNoGateMeansNoAgentRequestGoesThrough(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Auth = allowAgents{}
+	e.m.Carries = carrying("boss", "research")
 	e.m.Gate = nil
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrDenied)
@@ -810,6 +814,7 @@ func TestAnExtraTagMustBeOneTheRequesterHoldsByTag(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 			e.m.Auth = access.Matrix{Grants: grants}
+			e.m.Carries = carrying("boss", "research", "night")
 			_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: boss})
 			require.ErrorIs(t, err, ErrNotFound, "refused as an agent that does not exist")
 			assert.Empty(t, e.gate.got, "and the gate is not asked")
@@ -823,6 +828,7 @@ func TestAnExtraTagIsAskedOfTheGateWithTheSpawn(t *testing.T) {
 	boss := access.Agent("boss")
 	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}}
+	e.m.Carries = carrying("boss", "research", "night")
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night", "research"}, Requester: boss})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"research", "night"}, p.Tags)
@@ -838,12 +844,14 @@ func TestTheRecipesOwnTagNeedsNoMoreThanTheSpawnDoes(t *testing.T) {
 	assert.Equal(t, []string{"research"}, p.Tags)
 }
 
-func TestTheOperatorAddsOnlyTagsItHolds(t *testing.T) {
+// TestTheOperatorHoldsEveryTagItLaunchesWith pins ADR-0068 point 4: holding
+// is about giving, and the operator holds every tag, granted or not.
+func TestTheOperatorHoldsEveryTagItLaunchesWith(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research")}}
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator})
-	require.ErrorIs(t, err, ErrNotFound)
-	assert.Empty(t, e.reg.Temps())
+	e.m.Auth = access.Matrix{Grants: grantsOf{}}
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator})
+	require.NoError(t, err, "no grant on research or night, and the operator still launches with both")
+	assert.Equal(t, []string{"research", "night"}, p.Tags)
 }
 
 func TestAMalformedTagIsABadRequest(t *testing.T) {
@@ -899,10 +907,11 @@ func TestAKillEndsTheAgentsRunsAfterItStopsAndBeforeTheHarvestTakesTheirOutput(t
 	assert.Equal(t, "half of it", string(got), "what the ended run kept is harvested")
 }
 
-// TestCarryingATagNeverLetsAnAgentPutItOnAnother pins ADR-0065 points 8 and
-// 9: an agent that carries alice, alice's agent, does not thereby hold alice,
-// so it cannot spawn a child tagged alice that would receive alice's tasks;
-// only a grant reaching agents tagged alice lets it.
+// TestCarryingATagNeverLetsAnAgentPutItOnAnother pins ADR-0065 point 8 and
+// ADR-0068 point 3: an agent that carries alice, alice's agent, does not
+// thereby hold alice, so it cannot spawn a child tagged alice that would
+// receive alice's tasks; only a spawn grant on alice, with carrying it, lets
+// it.
 func TestCarryingATagNeverLetsAnAgentPutItOnAnother(t *testing.T) {
 	boss := access.Agent("boss")
 	carries := func(agent string) []string {
@@ -913,6 +922,7 @@ func TestCarryingATagNeverLetsAnAgentPutItOnAnother(t *testing.T) {
 	}
 	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research")}, Carries: carries}
+	e.m.Carries = carries
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
 	require.ErrorIs(t, err, ErrNotFound, "carrying alice is not holding it")
 	assert.Empty(t, e.reg.Temps())
@@ -921,4 +931,61 @@ func TestCarryingATagNeverLetsAnAgentPutItOnAnother(t *testing.T) {
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
 	require.NoError(t, err, "a grant reaching agents tagged alice is holding it")
 	assert.Equal(t, []string{"research", "alice"}, p.Tags)
+}
+
+// TestAnAgentLaunchesOnlyWithTagsItCarriesAndIsGranted pins ADR-0068 points 3
+// and 5: every tag the child will carry, the recipe's included, is held by the
+// launcher on its own, carried and granted; a grant on a tag the launcher does
+// not carry gives it nothing, and one held tag never stands in for another.
+func TestAnAgentLaunchesOnlyWithTagsItCarriesAndIsGranted(t *testing.T) {
+	boss := access.Agent("boss")
+	for name, c := range map[string]struct {
+		grants  grantsOf
+		carries []string
+		extra   []string
+	}{
+		"granted, not carried":                   {grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}, []string{"research"}, []string{"night"}},
+		"the recipe's tag carried, not granted":  {grantsOf{agentTag(boss, "night")}, []string{"research", "night"}, []string{"night"}},
+		"the recipe's tag granted, not carried":  {grantsOf{agentTag(boss, "research")}, nil, nil},
+		"one held tag for a recipe with another": {grantsOf{agentTag(boss, "night")}, []string{"night"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+			e.m.Auth = access.Matrix{Grants: c.grants}
+			e.m.Carries = carrying("boss", c.carries...)
+			_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: c.extra, Requester: boss})
+			require.ErrorIs(t, err, ErrNotFound)
+			assert.Empty(t, e.gate.got, "refused before the gate is asked")
+			assert.Empty(t, e.reg.Temps())
+		})
+	}
+}
+
+// carrying is an agent's carried tags as the node reads them.
+func carrying(agent string, tags ...string) func(string) []string {
+	return func(name string) []string {
+		if name == agent {
+			return tags
+		}
+		return nil
+	}
+}
+
+// TestOneHeldRecipeTagNeverStandsInForTheOthers pins ADR-0068 point 3 against
+// a recipe of two tags: holding one of them once let the whole recipe through.
+func TestOneHeldRecipeTagNeverStandsInForTheOthers(t *testing.T) {
+	boss := access.Agent("boss")
+	two := strings.Replace(recipeYAML, "tags: [research]", "tags: [research, night]", 1)
+	require.NotEqual(t, recipeYAML, two)
+	e := newEnv(t, map[string]string{"researcher": two}, func(e *env) { e.gate.allow = true })
+	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research")}}
+	e.m.Carries = carrying("boss", "research", "night")
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: boss})
+	require.ErrorIs(t, err, ErrNotFound, "night is the recipe's, and boss is not granted it")
+	assert.Empty(t, e.reg.Temps())
+
+	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}}
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: boss})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"research", "night"}, p.Tags)
 }

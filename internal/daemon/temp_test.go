@@ -298,15 +298,11 @@ func TestATempAgentSpeaksOnTheChannelItWasBoundTo(t *testing.T) {
 	assert.Equal(t, "tmp-a", got.Sender, "on the channel it was bound to")
 }
 
-func TestAnOperatorSpawnCarriesExtraTagsItHoldsAndNoOthers(t *testing.T) {
+func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 
-	_, err := n.client.Spawn(ctx, "fake", "tmp-n", "", "", "night")
-	assert.ErrorContains(t, err, "404", "a tag the operator does not hold is refused as not found")
-	assert.False(t, tmuxHasSession(t, n, "tmp-n"))
-
-	_, err = n.client.Spawn(ctx, "fake", "tmp-t", "", "", "team")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-t", "", "", "team")
 	require.NoError(t, err)
 	var tags []string
 	for _, a := range mcpCall[struct{ Agents []mcpsrv.AgentInfo }](t, mcpSession(t, n, token), "list_agents", nil).Agents {

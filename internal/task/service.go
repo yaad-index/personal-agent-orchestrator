@@ -43,8 +43,12 @@ type Gate interface {
 type Service struct {
 	Store *Store
 	Auth  access.Authorizer
-	Gate  Gate
-	Now   func() time.Time
+	// Carries are the tags an agent carries, read afresh: an agent holds a tag
+	// only when it carries it and is granted it (ADR-0068 point 3). Nil
+	// carries nothing, so no agent holds a tag.
+	Carries func(agent string) []string
+	Gate    Gate
+	Now     func() time.Time
 	// Changed is called after a task is created, reported on or canceled, so
 	// dispatch can look again. It may be nil.
 	Changed func()
@@ -377,16 +381,11 @@ func (s *Service) cancel(ctx context.Context, who access.Subject, id, reason str
 }
 
 // unheld returns a tag of tags that who does not hold now, read afresh: one
-// who may not send work to every agent carrying (ADR-0060 point 3). By tag
-// alone: a grant of one agent's name says nothing of the work that may be sent
-// to every agent carrying a tag.
+// it may not give a task (ADR-0060 point 3, ADR-0068 point 3). The operator
+// holds every tag; an agent holds one it both carries and is granted by tag,
+// to route to every agent carrying it. Each tag is decided on its own.
 func (s *Service) unheld(who access.Subject, tags []string) (string, bool) {
-	for _, tag := range tags {
-		if !access.Allowed(s.Auth, who, access.Route, access.Resource{Kind: access.ResourceAgent, Tags: []string{tag}}) {
-			return tag, true
-		}
-	}
-	return "", false
+	return access.Holder{Auth: s.Auth, Carries: s.Carries}.Unheld(who, access.Route, tags)
 }
 
 // Unauthorized reports a tag of t its owner no longer holds, read afresh, and

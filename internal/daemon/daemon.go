@@ -221,14 +221,15 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	// runOf finds the task a one-off works, once the tasks exist.
 	var runOf atomic.Pointer[func(agent string) (task.Task, bool)]
+	carried := carriedTags(reg, func(agent string) (task.Task, bool) {
+		if f := runOf.Load(); f != nil {
+			return (*f)(agent)
+		}
+		return task.Task{}, false
+	})
 	auth := opts.Authorizer
 	if auth == nil {
-		auth = access.Matrix{Grants: grantStore, Granted: func(tool string) bool { return slices.Contains(config.GrantedTools, tool) }, Carries: carriedTags(reg, func(agent string) (task.Task, bool) {
-			if f := runOf.Load(); f != nil {
-				return (*f)(agent)
-			}
-			return task.Task{}, false
-		})}
+		auth = access.Matrix{Grants: grantStore, Granted: func(tool string) bool { return slices.Contains(config.GrantedTools, tool) }, Carries: carried}
 	}
 	// governorServes says whether the governor is serving a request, set once
 	// the layer exists.
@@ -462,7 +463,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	mgr := &temp.Manager{
 		Registry: reg, Plane: plane, Starter: router, Channels: bindings{layer, hook.follow.views, saved},
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
-		Harvests: harvests, Auth: auth,
+		Harvests: harvests, Auth: auth, Carries: carried,
 		Recipes: func() (*recipe.Set, error) { return loadRecipes(cfg.Orchestrator) },
 		Locate:  locate, Check: check, Gate: gt, Follow: hook.follow,
 		Surface: surface(layer, router),
@@ -501,7 +502,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			return plane.Alive(ctx, agent)
 		}},
 	}
-	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Gate: gt,
+	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
 		HasSecret: taskHasSecret(cfg.Orchestrator)}
 	execs := &execer{grants: cfg.Orchestrator.CommandGrants, bundlesOf: cfg.Orchestrator.BundlesOf, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
 		workdir: func(agent string) (string, bool) {
@@ -633,7 +634,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	uiSessions := webui.NewSessions()
-	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, auth, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	localOpts = append(localOpts, local.WithRestart(func() {
 		select {

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"context"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -136,7 +135,7 @@ func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string 
 // access is now; Carried says whether something here would run a task tagged
 // with it alone, as dispatch picks: a local agent other than the governor, or
 // a recipe (ADR-0036 point 3).
-func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store, auth access.Authorizer, governor string) func() ([]local.TagJSON, error) {
+func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store, governor string) func() ([]local.TagJSON, error) {
 	return func() ([]local.TagJSON, error) {
 		carried := map[string]bool{}
 		known := map[string]bool{}
@@ -171,8 +170,9 @@ func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store, auth acce
 		}
 		out := make([]local.TagJSON, 0, len(known))
 		for t := range known {
-			held := access.Allowed(auth, access.Operator, access.Route, access.Resource{Kind: access.ResourceAgent, Tags: []string{t}})
-			out = append(out, local.TagJSON{Name: t, Held: held, Carried: carried[t]})
+			// The operator holds every tag (ADR-0068 point 4): it may give any
+			// of them, whatever it reaches.
+			out = append(out, local.TagJSON{Name: t, Held: true, Carried: carried[t]})
 		}
 		slices.SortFunc(out, func(a, b local.TagJSON) int { return strings.Compare(a.Name, b.Name) })
 		return out, nil
