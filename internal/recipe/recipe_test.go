@@ -301,3 +301,38 @@ func TestASpawnTakesTheRecipesOwnSettingsOverItsTemplate(t *testing.T) {
 	_, err = parse(t, validRecipe+"transcript:\n  path: \"{nope}\"\n")
 	assert.ErrorContains(t, err, "unknown placeholder {nope}")
 }
+
+const compactRecipe = `name: researcher
+tags: [research]
+profile:
+  backend: claude-code
+  startup:
+    command: "run-agent --dir {workdir}"
+    ready_pattern: "READY>"
+    ready_timeout: 30s
+  transcript:
+    format: claude-code
+  %s
+workdir:
+  files:
+    README.md: hello
+transcript:
+  path: /t/{name}
+compact_policy:
+  ok: 60
+  must: 85
+  prep: write your notes
+`
+
+func TestARecipeCarriesACompactPolicyForItsSpawns(t *testing.T) {
+	how := "compact:\n    reader: claude-code\n    window: 200000\n    command: /compact"
+	r, err := parse(t, strings.Replace(compactRecipe, "%s", how, 1))
+	require.NoError(t, err)
+	p, err := r.Instantiate("r-1", "/w", nil)
+	require.NoError(t, err)
+	assert.Equal(t, core.CompactPolicy{OK: 60, Must: 85, Prep: "write your notes"}, p.CompactPolicy)
+	assert.Equal(t, 200000, p.Compact.Window)
+
+	_, err = parse(t, strings.Replace(compactRecipe, "%s", "", 1))
+	assert.ErrorContains(t, err, "the template cannot be compacted", "refused when the recipe is accepted")
+}

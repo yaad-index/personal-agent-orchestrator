@@ -1413,6 +1413,9 @@ func validate(p core.Profile) error {
 			return fmt.Errorf("egress.pass: %w", err)
 		}
 	}
+	if err := checkCompact(p); err != nil {
+		return err
+	}
 	return builtin.Table().Check(p)
 }
 

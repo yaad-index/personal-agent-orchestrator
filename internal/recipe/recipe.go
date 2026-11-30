@@ -61,6 +61,9 @@ type Recipe struct {
 	Levels        core.Levels     `yaml:"levels"`
 	Budget        core.BudgetRule `yaml:"budget"`
 	MessagePrefix string          `yaml:"message_prefix"`
+	// CompactPolicy is when each agent spawned from the recipe is compacted
+	// (ADR-0069 point 2); none never compacts it.
+	CompactPolicy core.CompactPolicy `yaml:"compact_policy"`
 	// Account overrides the template's account, when set.
 	Account string `yaml:"account"`
 	// Workdir says where the agent's isolated workdir comes from.
@@ -124,7 +127,7 @@ func (r Recipe) Instantiate(name, workdir string, locate Locator) (core.Profile,
 	p.Levels = maps.Clone(r.Levels)
 	p.Inherit = slices.Clone(r.Profile.Inherit)
 	p.Transcript.Path = r.Transcript.Path
-	p.Budget, p.MessagePrefix = r.Budget, r.MessagePrefix
+	p.Budget, p.MessagePrefix, p.CompactPolicy = r.Budget, r.MessagePrefix, r.CompactPolicy
 	p.Account = r.AccountName()
 	p.Name = name
 	p.Workdir = workdir
