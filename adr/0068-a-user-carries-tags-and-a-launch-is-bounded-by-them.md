@@ -1,6 +1,6 @@
 # ADR 0068: A user carries tags, a launch is bounded by them, and a template's tags are a floor
 
-**Status:** Proposed
+**Status:** Accepted (2026-11-30)
 
 **Builds on:** 0065 (templates, instances and tags as bundles), 0006 (temporary agents and their recipes), 0036 point 3 and 0037 (a task dispatched by its tags, to a running agent or a one-off), 0041 (task-agents are instances of templates), 0060 points 3 and 4 (a task no stronger than its owner, checked afresh, paused and shown), 0012 (humans as subjects; grants), 0022 (operator subjects), 0004 (the gate). **Amends:** 0065 points 2, 3, 8 (a one-off's tags), 9 (replaced for users; for agents it adds a carry bound) and 10; 0036 point 3; 0041 point 2. **Supersedes:** nothing.
 
