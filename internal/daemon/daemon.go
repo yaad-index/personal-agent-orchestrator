@@ -422,6 +422,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		seen:  make(map[string]context.CancelFunc),
 		views: newViews(),
 		gauge: &compact.Gauge{},
+		// A stopped or killed agent's skills state goes, so one-offs do not
+		// pile up; its next start delivers afresh.
+		forget: skillsRef.forget,
 	}
 	// The node's profiles, read and written from the management UI (ADR-0047
 	// point 2); a profile saved while its agent runs is applied when it stops.
@@ -949,6 +952,9 @@ type followers struct {
 	// gauge, when set, takes the context usage of each agent whose template
 	// says how to read it, as its transcript is followed (ADR-0069 point 3).
 	gauge *compact.Gauge
+	// forget, when set, drops what is kept of an agent as it stops: the
+	// skills last delivered to it and the problems told of them (ADR-0070).
+	forget func(name string)
 
 	mu   sync.Mutex
 	seen map[string]context.CancelFunc
@@ -972,6 +978,9 @@ func (f *followers) Stop(name string) {
 	}
 	if f.gauge != nil {
 		f.gauge.Forget(name)
+	}
+	if f.forget != nil {
+		f.forget(name)
 	}
 }
 

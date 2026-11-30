@@ -104,15 +104,28 @@ func (r *skillRefresher) atStart(ctx context.Context, p core.Profile) {
 	r.apply(ctx, p, false)
 }
 
-// refresh delivers the skills of the agent named, when it runs here.
+// refresh delivers the skills of the agent named, when it runs here. It looks
+// the agent up under the lock forget takes, and an agent is marked stopped
+// before it is forgotten, so a refresh never keeps state for an agent just
+// forgotten.
 func (r *skillRefresher) refresh(ctx context.Context, name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	p, state, ok := r.reg.Lookup(name)
 	if !ok || state != core.Running || p.Node != "" {
 		return
 	}
+	r.apply(ctx, p, true)
+}
+
+// forget drops what is kept of the agent named: the skills last delivered to
+// it and the problems told of them. Its next start delivers afresh, and tells
+// a problem that is still there again.
+func (r *skillRefresher) forget(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.apply(ctx, p, true)
+	delete(r.last, name)
+	delete(r.told, name)
 }
 
 // run refreshes every running agent at each interval, until ctx ends.

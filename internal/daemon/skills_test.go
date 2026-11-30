@@ -344,9 +344,13 @@ func TestAProblemIsToldOnceUntilItChanges(t *testing.T) {
 
 	r.atStart(ctx, p)
 	r.refresh(ctx, "a")
-	r.atStart(ctx, p)
-	require.Len(t, *said, 1, "the same problem, at a refresh or a restart, is told once")
+	r.refresh(ctx, "a")
+	require.Len(t, *said, 1, "the same problem, refresh after refresh, is told once")
 	assert.Contains(t, (*said)[0], "not delivered: lights")
+	r.forget("a")
+	r.atStart(ctx, p)
+	require.Len(t, *said, 2, "an agent stopped and started again is told it again")
+	*said = (*said)[:1]
 
 	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills: [oops"), 0o600))
 	r.refresh(ctx, "a")
@@ -517,4 +521,47 @@ func TestAnAgentStartingAgainIsSentNoNoticeOfWhatChangedWhileItWasStopped(t *tes
 	assert.Equal(t, "# new\n", readFile(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md")))
 	r.refresh(context.Background(), "a")
 	assert.Empty(t, *sent, "and what it started with is not news later")
+}
+
+func TestAStoppedAgentsSkillsStateIsForgotten(t *testing.T) {
+	src := skillDir(t, "shelve")
+	o := config.Orchestrator{Skills: src, Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}}}
+	p := skilled("a", "", "books")
+	p.Workdir = t.TempDir()
+	r, _, _ := refresher(o, sourced{}, running(t, p))
+	r.atStart(context.Background(), p)
+	require.Contains(t, r.last, "a")
+	require.Contains(t, r.told, "a")
+
+	f := &followers{seen: map[string]context.CancelFunc{}, forget: r.forget}
+	f.Stop("a")
+	assert.NotContains(t, r.last, "a", "nothing kept of a stopped or killed agent")
+	assert.NotContains(t, r.told, "a")
+}
+
+// TestAProblemIsToldAgainAfterTheAgentIsStoppedAndStarted pins the node's
+// wiring of forget: a stopped agent's told-once state is dropped, so the same
+// problem at its next start is told again.
+func TestAProblemIsToldAgainAfterTheAgentIsStoppedAndStarted(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Skills = skillDir(t, "shelve")
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {Skills: []string{"shelve", "lights"}}}
+		cfg.Profiles[0].Workdir = filepath.Join(dir, "bee-wd")
+		require.NoError(t, os.MkdirAll(cfg.Profiles[0].Workdir, 0o755))
+		cfg.Profiles[0].Instructions = "CLAUDE.md"
+	}, func(o *Options) { o.SkillsEvery = time.Hour })
+	ctx := context.Background()
+	toldOfLights := func() {
+		t.Helper()
+		for {
+			if m := n.next(t); strings.Contains(m.Text, "not delivered: lights") {
+				return
+			}
+		}
+	}
+	require.NoError(t, n.client.AgentAction(ctx, "bee", "start"))
+	toldOfLights()
+	require.NoError(t, n.client.AgentAction(ctx, "bee", "stop"))
+	require.NoError(t, n.client.AgentAction(ctx, "bee", "start"))
+	toldOfLights()
 }

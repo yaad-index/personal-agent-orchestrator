@@ -400,7 +400,7 @@ While an agent runs, pao delivers its skills again every minute, and at once whe
 Your skills changed (added: water; updated: shelve). The list in CLAUDE.md is current; read a skill's file again before you use it.
 ```
 
-A skill's file or description changing counts as updated. Nothing is sent when nothing changed, and an agent starting gets no notice, since its session reads the list fresh. Each problem is told to you once, and again only if it changes or comes back after it was gone. A removed skill's file and line are gone, so the agent can't open it again, but what it already read stays in its context until it compacts or restarts.
+A skill's file or description changing counts as updated. Nothing is sent when nothing changed, and an agent starting gets no notice, since its session reads the list fresh. Each problem is told to you once while the agent runs, and again only if it changes, comes back after it was gone, or the agent is started again. A removed skill's file and line are gone, so the agent can't open it again, but what it already read stays in its context until it compacts or restarts.
 
 A working directory under version control shows the block and `.pao/` as changes. Ignore `.pao/` there if you like, or name an instructions file the repository ignores. pao doesn't edit ignore files.
 
