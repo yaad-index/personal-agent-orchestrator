@@ -394,6 +394,14 @@ The rest of the file is never changed. The first time, the block is added at the
 
 A skill in neither source is left out and you're told. A source whose index doesn't read leaves the agent's skills exactly as they were, since pao can't tell which source each name is now in, and you're told. Neither keeps the agent from starting.
 
+While an agent runs, pao delivers its skills again every minute, and at once when its tags are changed, so an edit to a source or a tag change reaches it without a restart. A skill that leaves your source but is in the node's switches to the node's. When what a running agent has changes, it gets one notice from pao, such as:
+
+```
+Your skills changed (added: water; updated: shelve). The list in CLAUDE.md is current; read a skill's file again before you use it.
+```
+
+A skill's file or description changing counts as updated. Nothing is sent when nothing changed, and an agent starting gets no notice, since its session reads the list fresh. Each problem is told to you once, and again only if it changes or comes back after it was gone. A removed skill's file and line are gone, so the agent can't open it again, but what it already read stays in its context until it compacts or restarts.
+
 A working directory under version control shows the block and `.pao/` as changes. Ignore `.pao/` there if you like, or name an instructions file the repository ignores. pao doesn't edit ignore files.
 
 ### Recipes

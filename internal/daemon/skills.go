@@ -4,35 +4,43 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
+// DefaultSkillsEvery is how often the skills of the running agents are
+// delivered again, so a change to a source reaches them (ADR-0070 point 6).
+const DefaultSkillsEvery = time.Minute
+
 // skillDeliverer delivers an agent's skills into its working directory
 // (ADR-0070 point 4): the skills its tags carry, each from its user's own
-// source or else the node's (point 2). What cannot be delivered is told to
-// the operator; it never keeps the agent from starting.
+// source or else the node's (point 2).
 type skillDeliverer struct {
 	o   config.Orchestrator
 	ids subjectLister
-	// tell tells the operator.
-	tell func(ctx context.Context, text string)
 }
 
-func (d skillDeliverer) deliver(ctx context.Context, p core.Profile) {
+// deliver delivers p's skills. sums identify what it delivered, by name; nil
+// when nothing was changed, because the skills could not be looked up. The
+// problems are what the operator should hear of, each about p.
+func (d skillDeliverer) deliver(p core.Profile) (sums map[string]string, problems []string) {
 	if p.Instructions == "" || p.Workdir == "" {
 		// nowhere to list skills; such an agent carrying any was refused
 		// when it was loaded
-		return
+		return nil, nil
 	}
 	names := d.o.SkillsOf(p.Tags)
 	src, err := userSkills(d.ids, p.User)
 	if err != nil {
-		d.tell(ctx, fmt.Sprintf("agent %q: its skills were left as they were: %v", p.Name, err))
-		return
+		return nil, []string{fmt.Sprintf("agent %q: its skills were left as they were: %v", p.Name, err)}
 	}
 	var layers []skills.Index
 	if len(names) > 0 {
@@ -44,25 +52,136 @@ func (d skillDeliverer) deliver(ctx context.Context, p core.Profile) {
 			if err != nil {
 				// which layer any name is in is unknown while an index does
 				// not read, so nothing is changed (point 7)
-				d.tell(ctx, fmt.Sprintf("agent %q: its skills were left as they were, since a source it looks in does not read: %v", p.Name, err))
-				return
+				return nil, []string{fmt.Sprintf("agent %q: its skills were left as they were, since a source it looks in does not read: %v", p.Name, err)}
 			}
 			layers = append(layers, x)
 		}
 	}
 	ds, missing := skills.Resolve(names, layers...)
 	if len(missing) > 0 {
-		d.tell(ctx, fmt.Sprintf("agent %q: its tags carry skills in no source it looks in, so they were not delivered: %s", p.Name, strings.Join(missing, ", ")))
+		problems = append(problems, fmt.Sprintf("agent %q: its tags carry skills in no source it looks in, so they were not delivered: %s", p.Name, strings.Join(missing, ", ")))
 	}
 	res, err := skills.Deliver(p.Workdir, p.Instructions, ds)
 	if err != nil {
-		d.tell(ctx, fmt.Sprintf("agent %q: its skills could not be delivered: %v", p.Name, err))
-		return
+		return nil, append(problems, fmt.Sprintf("agent %q: its skills could not be delivered: %v", p.Name, err))
 	}
 	if res.Block != nil {
-		d.tell(ctx, fmt.Sprintf("agent %q: its skills were copied to %s, but %s was left as it was, so they are not listed there: %v", p.Name, skills.Dir, p.Instructions, res.Block))
+		problems = append(problems, fmt.Sprintf("agent %q: its skills were copied to %s, but %s was left as it was, so they are not listed there: %v", p.Name, skills.Dir, p.Instructions, res.Block))
 	}
 	if res.Changed {
 		slog.Info("skills delivered", "agent", p.Name, "skills", len(ds))
 	}
+	return res.Sums, problems
+}
+
+// skillRefresher keeps each agent's delivered skills current (ADR-0070 points
+// 6 and 7): at its start, after a change to its tags, and at an interval for
+// a change to a source. A running agent whose skills changed is sent one
+// notice. A problem is told to the operator once, until it changes.
+type skillRefresher struct {
+	d   skillDeliverer
+	reg *registry.Registry
+	// tell tells the operator.
+	tell func(ctx context.Context, text string)
+	// notice sends a running agent pao's labelled notice.
+	notice func(ctx context.Context, agent, text string) error
+	every  time.Duration
+
+	mu   sync.Mutex
+	last map[string]map[string]string
+	told map[string]string
+}
+
+func newSkillRefresher(d skillDeliverer, reg *registry.Registry, every time.Duration, tell func(context.Context, string), notice func(context.Context, string, string) error) *skillRefresher {
+	return &skillRefresher{d: d, reg: reg, tell: tell, notice: notice, every: every, last: map[string]map[string]string{}, told: map[string]string{}}
+}
+
+// atStart delivers p's skills as it starts. Its session reads them fresh, so
+// it is sent no notice.
+func (r *skillRefresher) atStart(ctx context.Context, p core.Profile) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.apply(ctx, p, false)
+}
+
+// refresh delivers the skills of the agent named, when it runs here.
+func (r *skillRefresher) refresh(ctx context.Context, name string) {
+	p, state, ok := r.reg.Lookup(name)
+	if !ok || state != core.Running || p.Node != "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.apply(ctx, p, true)
+}
+
+// run refreshes every running agent at each interval, until ctx ends.
+func (r *skillRefresher) run(ctx context.Context) {
+	t := time.NewTicker(r.every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		for _, a := range r.reg.All() {
+			r.refresh(ctx, a.Profile.Name)
+		}
+	}
+}
+
+func (r *skillRefresher) apply(ctx context.Context, p core.Profile, running bool) {
+	sums, problems := r.d.deliver(p)
+	if said := strings.Join(problems, "\n"); said != r.told[p.Name] {
+		if said != "" {
+			r.tell(ctx, said)
+		}
+		r.told[p.Name] = said
+	}
+	if sums == nil && len(problems) > 0 {
+		// nothing was changed, so what was delivered stands
+		return
+	}
+	before, seen := r.last[p.Name]
+	r.last[p.Name] = sums
+	if !running || !seen {
+		return
+	}
+	if text := skillChanges(before, sums, p.Instructions); text != "" {
+		if err := r.notice(ctx, p.Name, text); err != nil {
+			slog.Warn("could not tell an agent its skills changed", "agent", p.Name, "error", err)
+		}
+	}
+}
+
+// skillChanges says what changed between two deliveries, "" for nothing.
+func skillChanges(before, after map[string]string, instructions string) string {
+	var added, removed, updated []string
+	for _, n := range slices.Sorted(maps.Keys(after)) {
+		switch b, ok := before[n]; {
+		case !ok:
+			added = append(added, n)
+		case b != after[n]:
+			updated = append(updated, n)
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(before)) {
+		if _, ok := after[n]; !ok {
+			removed = append(removed, n)
+		}
+	}
+	var parts []string
+	for _, c := range []struct {
+		what  string
+		names []string
+	}{{"added", added}, {"updated", updated}, {"removed", removed}} {
+		if len(c.names) > 0 {
+			parts = append(parts, c.what+": "+strings.Join(c.names, ", "))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Your skills changed (%s). The list in %s is current; read a skill's file again before you use it.", strings.Join(parts, "; "), instructions)
 }

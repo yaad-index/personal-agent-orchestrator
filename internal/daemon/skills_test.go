@@ -9,12 +9,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
@@ -127,9 +129,18 @@ type told []string
 
 func (t *told) tell(_ context.Context, text string) { *t = append(*t, text) }
 
-func deliverer(o config.Orchestrator, ids subjectLister) (skillDeliverer, *told) {
+// noticed collects the notices sent to agents, as "agent: text".
+type noticed []string
+
+func (n *noticed) notice(_ context.Context, agent, text string) error {
+	*n = append(*n, agent+": "+text)
+	return nil
+}
+
+func deliverer(o config.Orchestrator, ids subjectLister) (*skillRefresher, *told) {
 	var t told
-	return skillDeliverer{o: o, ids: ids, tell: t.tell}, &t
+	var n noticed
+	return newSkillRefresher(skillDeliverer{o: o, ids: ids}, registry.New(), time.Hour, t.tell, n.notice), &t
 }
 
 func readFile(t *testing.T, p string) string {
@@ -148,14 +159,14 @@ func TestAnAgentsSkillsAreDeliveredFromItsUsersSourceThenTheNodes(t *testing.T) 
 	p := skilled("a", "alice", "alice", "books")
 	p.Workdir = wd
 
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	assert.Empty(t, *said)
 	assert.Equal(t, "# alice's lights\n", readFile(t, filepath.Join(wd, ".pao", "skills", "lights.md")), "alice's own over the node's")
 	assert.Equal(t, "# shelve\n", readFile(t, filepath.Join(wd, ".pao", "skills", "shelve.md")))
 	assert.Contains(t, readFile(t, filepath.Join(wd, "CLAUDE.md")), "`shelve` (.pao/skills/shelve.md): about shelve")
 
 	p.User, p.Tags = "bob", []string{"bob", "books"}
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	assert.Equal(t, "# lights\n", readFile(t, filepath.Join(wd, ".pao", "skills", "lights.md")), "bob keeps none: the node's")
 }
 
@@ -164,7 +175,7 @@ func TestASkillInNoSourceIsToldAndTheRestDelivered(t *testing.T) {
 	d, said := deliverer(o, sourced{})
 	p := skilled("a", "", "books")
 	p.Workdir = t.TempDir()
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	require.Len(t, *said, 1)
 	assert.Contains(t, (*said)[0], `agent "a": its tags carry skills in no source it looks in, so they were not delivered: lights`)
 	assert.FileExists(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md"))
@@ -177,12 +188,12 @@ func TestABrokenSourceLeavesAnAgentsSkillsAsTheyWere(t *testing.T) {
 	d, said := deliverer(o, sourced{"alice": user})
 	p := skilled("a", "alice", "alice", "books")
 	p.Workdir = t.TempDir()
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	before := readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
 	require.Empty(t, *said)
 
 	require.NoError(t, os.WriteFile(filepath.Join(user, "index.yaml"), []byte("skills: [oops"), 0o600))
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	require.Len(t, *said, 1)
 	assert.Contains(t, (*said)[0], "left as they were")
 	assert.Equal(t, before, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), "not emptied, not switched to the node's")
@@ -195,12 +206,12 @@ func TestAnAgentWhoseTagsCarryNoSkillsHasThemTakenAway(t *testing.T) {
 	p := skilled("a", "", "books")
 	p.Workdir = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "CLAUDE.md"), []byte("# Mine\n"), 0o600))
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	require.FileExists(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md"))
 
 	p.Tags = []string{"none"}
 	require.NoError(t, os.WriteFile(filepath.Join(o.Skills, "index.yaml"), []byte("skills: [oops"), 0o600))
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	assert.Empty(t, *said, "an agent with no skills reads no index, broken or not")
 	assert.Equal(t, "# Mine\n", readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")))
 	assert.NoDirExists(t, filepath.Join(p.Workdir, ".pao"))
@@ -213,7 +224,7 @@ func TestAnInstructionsFilePaoDidNotDelimitIsToldAndLeft(t *testing.T) {
 	p.Workdir = t.TempDir()
 	broken := "# Mine\n<!-- pao:skills:begin -->\n"
 	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "CLAUDE.md"), []byte(broken), 0o600))
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	require.Len(t, *said, 1)
 	assert.Contains(t, (*said)[0], "CLAUDE.md was left as it was")
 	assert.Equal(t, broken, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")))
@@ -222,7 +233,7 @@ func TestAnInstructionsFilePaoDidNotDelimitIsToldAndLeft(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(p.Workdir, ".pao")))
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(p.Workdir, ".pao")))
 	*said = nil
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	require.Len(t, *said, 1)
 	assert.Contains(t, (*said)[0], "could not be delivered")
 }
@@ -233,7 +244,7 @@ func TestAnAgentWithNowhereToListSkillsIsLeftAlone(t *testing.T) {
 	p := skilled("a", "", "books")
 	p.Workdir = t.TempDir()
 	p.Instructions = ""
-	d.deliver(context.Background(), p)
+	d.atStart(context.Background(), p)
 	assert.Empty(t, *said)
 	assert.NoDirExists(t, filepath.Join(p.Workdir, ".pao"))
 }
@@ -269,4 +280,241 @@ func TestAnAgentsSkillsAreThereBeforeItsBackendStarts(t *testing.T) {
 	assert.True(t, strings.HasPrefix(seen, "# Bee\n\n<!-- pao:skills:begin -->"), "its own text, then the block")
 	assert.Contains(t, seen, "`shelve` (.pao/skills/shelve.md): about shelve")
 	assert.Equal(t, "# shelve\n", readFile(t, filepath.Join(wd, ".pao", "skills", "shelve.md")))
+}
+
+// running is a registry holding p, running.
+func running(t *testing.T, p core.Profile) *registry.Registry {
+	t.Helper()
+	reg := registry.New()
+	require.NoError(t, reg.Add(p))
+	require.NoError(t, reg.SetState(p.Name, core.Running))
+	return reg
+}
+
+func refresher(o config.Orchestrator, ids subjectLister, reg *registry.Registry) (*skillRefresher, *told, *noticed) {
+	var t told
+	var n noticed
+	return newSkillRefresher(skillDeliverer{o: o, ids: ids}, reg, time.Hour, t.tell, n.notice), &t, &n
+}
+
+func TestARunningAgentIsToldOnceWhatChangedInItsSkills(t *testing.T) {
+	src := skillDir(t, "shelve", "lights", "water")
+	o := config.Orchestrator{Skills: src, Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}, "garden": {Skills: []string{"water"}}}}
+	p := skilled("a", "", "books")
+	p.Workdir = t.TempDir()
+	reg := running(t, p)
+	r, said, sent := refresher(o, sourced{}, reg)
+	ctx := context.Background()
+
+	r.atStart(ctx, p)
+	r.refresh(ctx, "a")
+	assert.Empty(t, *sent, "nothing changed: no notice, and none at start")
+
+	require.NoError(t, os.WriteFile(filepath.Join(src, "shelve.md"), []byte("# shelve, revised\n"), 0o600))
+	r.refresh(ctx, "a")
+	require.Len(t, *sent, 1)
+	assert.Equal(t, "a: Your skills changed (updated: shelve). The list in CLAUDE.md is current; read a skill's file again before you use it.", (*sent)[0])
+	assert.Equal(t, "# shelve, revised\n", readFile(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md")))
+	r.refresh(ctx, "a")
+	assert.Len(t, *sent, 1, "told once")
+
+	_, err := reg.SetTags("a", []string{"garden", "books"})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: about shelve}\n  - {name: water, file: water.md, description: about water}\n  - {name: lights, file: lights.md, description: now about lamps}\n"), 0o600))
+	r.refresh(ctx, "a")
+	require.Len(t, *sent, 2)
+	assert.Contains(t, (*sent)[1], "(added: water; updated: lights)", "a description changed is an update too")
+
+	_, err = reg.SetTags("a", []string{"garden"})
+	require.NoError(t, err)
+	r.refresh(ctx, "a")
+	require.Len(t, *sent, 3)
+	assert.Contains(t, (*sent)[2], "(removed: lights, shelve)")
+	assert.NoFileExists(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md"))
+	assert.Empty(t, *said)
+}
+
+func TestAProblemIsToldOnceUntilItChanges(t *testing.T) {
+	src := skillDir(t, "shelve")
+	o := config.Orchestrator{Skills: src, Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}}}
+	p := skilled("a", "", "books")
+	p.Workdir = t.TempDir()
+	r, said, sent := refresher(o, sourced{}, running(t, p))
+	ctx := context.Background()
+
+	r.atStart(ctx, p)
+	r.refresh(ctx, "a")
+	r.atStart(ctx, p)
+	require.Len(t, *said, 1, "the same problem, at a refresh or a restart, is told once")
+	assert.Contains(t, (*said)[0], "not delivered: lights")
+
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills: [oops"), 0o600))
+	r.refresh(ctx, "a")
+	require.Len(t, *said, 2, "a different problem is told")
+	assert.Contains(t, (*said)[1], "left as they were")
+	assert.Empty(t, *sent, "a frozen agent is sent nothing")
+	assert.FileExists(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md"), "and keeps what it had")
+
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: about shelve}\n  - {name: lights, file: shelve.md, description: about lights}\n"), 0o600))
+	r.refresh(ctx, "a")
+	assert.Len(t, *said, 2, "nothing wrong now: nothing told")
+	require.Len(t, *sent, 1)
+	assert.Contains(t, (*sent)[0], "(added: lights)", "what the freeze held back arrives once the index reads")
+
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: about shelve}\n"), 0o600))
+	r.refresh(ctx, "a")
+	require.Len(t, *said, 3, "the first problem again, after it was gone, is told again")
+	assert.Contains(t, (*said)[2], "not delivered: lights")
+}
+
+func TestOnlyARunningAgentOfThisNodeIsRefreshed(t *testing.T) {
+	o := config.Orchestrator{Skills: skillDir(t, "shelve"), Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
+	p := skilled("a", "", "books")
+	p.Workdir = t.TempDir()
+	reg := registry.New()
+	require.NoError(t, reg.Add(p))
+	r, _, _ := refresher(o, sourced{}, reg)
+	r.refresh(context.Background(), "a")
+	assert.NoDirExists(t, filepath.Join(p.Workdir, ".pao"), "stopped: its next start delivers")
+	r.refresh(context.Background(), "nobody")
+
+	remote := skilled("b", "", "books")
+	remote.Workdir, remote.Node = t.TempDir(), "n2"
+	require.NoError(t, reg.Add(remote))
+	require.NoError(t, reg.SetState("b", core.Running))
+	r.refresh(context.Background(), "b")
+	assert.NoDirExists(t, filepath.Join(remote.Workdir, ".pao"), "another node's agent is its node's to deliver to")
+}
+
+func TestATagChangeDeliversTheAgentsSkillsAtOnce(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "t", Tags: []string{"books"}}, registry.TempInfo{}))
+	var got []string
+	a := agentTagger{reg: reg, skills: func(_ context.Context, name string) { got = append(got, name) }}
+	_, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"garden"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"t"}, got)
+}
+
+func TestTheRunningAgentsAreRefreshedAtEachInterval(t *testing.T) {
+	src := skillDir(t, "shelve")
+	o := config.Orchestrator{Skills: src, Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
+	p := skilled("a", "", "books")
+	p.Workdir = t.TempDir()
+	var n noticed
+	var mu sync.Mutex
+	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}}, running(t, p), 5*time.Millisecond, func(context.Context, string) {}, func(ctx context.Context, agent, text string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return n.notice(ctx, agent, text)
+	})
+	r.atStart(context.Background(), p)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.run(ctx); close(done) }()
+	require.NoError(t, os.WriteFile(filepath.Join(src, "shelve.md"), []byte("# new\n"), 0o600))
+	assert.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(n) == 1
+	}, 5*time.Second, 5*time.Millisecond)
+	cancel()
+	<-done
+}
+
+func TestSkillChangesNamesEachKind(t *testing.T) {
+	assert.Empty(t, skillChanges(map[string]string{"a": "1"}, map[string]string{"a": "1"}, "CLAUDE.md"))
+	assert.Equal(t, "Your skills changed (added: c; updated: b; removed: a, d). The list in AGENTS.md is current; read a skill's file again before you use it.",
+		skillChanges(map[string]string{"a": "1", "b": "1", "d": "1"}, map[string]string{"b": "2", "c": "1"}, "AGENTS.md"))
+}
+
+// TestARunningAgentHearsOfAChangeToASource changes a source under a running
+// agent: its copy is updated and it is sent pao's notice, as its backend
+// reads it (ADR-0070 point 6).
+func TestARunningAgentHearsOfAChangeToASource(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not installed")
+	}
+	var wd, src string
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+		wd = filepath.Join(dir, "bee-wd")
+		require.NoError(t, os.MkdirAll(wd, 0o755))
+		script := filepath.Join(dir, "listens.sh")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/bash\necho \"READY>\"\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$WD/heard\"; done\n"), 0o700))
+		src = skillDir(t, "shelve")
+		cfg.Orchestrator.Skills = src
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {Skills: []string{"shelve"}}}
+		cfg.Profiles[0].Workdir = wd
+		cfg.Profiles[0].Instructions = "CLAUDE.md"
+		cfg.Profiles[0].Startup.Command = fmt.Sprintf("env WD=%s bash %s", wd, script)
+		cfg.Profiles[0].Startup.ReadyTimeout = 10 * time.Second
+	}, func(o *Options) { o.SkillsEvery = 20 * time.Millisecond })
+	require.NoError(t, n.client.AgentAction(context.Background(), "bee", "start"))
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(wd, ".pao", "skills", "shelve.md"))
+		return err == nil
+	}, 15*time.Second, 20*time.Millisecond)
+
+	require.NoError(t, os.WriteFile(filepath.Join(src, "shelve.md"), []byte("# shelve, revised\n"), 0o600))
+	require.Eventually(t, func() bool {
+		b, err := os.ReadFile(filepath.Join(wd, "heard"))
+		return err == nil && strings.Contains(string(b), "Your skills changed (updated: shelve)")
+	}, 15*time.Second, 20*time.Millisecond)
+	heard := readFile(t, filepath.Join(wd, "heard"))
+	assert.Equal(t, "[pao]: "+config.DefaultNotifyLabel+" Your skills changed (updated: shelve). The list in CLAUDE.md is current; read a skill's file again before you use it.\n", heard, "one notice, labelled, from pao")
+	assert.Equal(t, "# shelve, revised\n", readFile(t, filepath.Join(wd, ".pao", "skills", "shelve.md")))
+}
+
+// TestATagAddedToARunningAgentBringsItsSkillsAtOnce adds a tag through the
+// operator's surface with the interval an hour away: the skill, and the
+// notice, can only have come from the change itself.
+func TestATagAddedToARunningAgentBringsItsSkillsAtOnce(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not installed")
+	}
+	no := false
+	var wd string
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+		wd = filepath.Join(dir, "b-wd")
+		require.NoError(t, os.MkdirAll(wd, 0o755))
+		script := filepath.Join(dir, "listens.sh")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/bash\necho \"READY>\"\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$WD/heard\"; done\n"), 0o700))
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
+		cfg.Orchestrator.ProfilesDir = filepath.Join(dir, "profiles")
+		cfg.Orchestrator.AgentsDir = filepath.Join(dir, "agents")
+		cfg.Orchestrator.Skills = skillDir(t, "shelve", "water")
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {Skills: []string{"shelve"}}, "garden": {Skills: []string{"water"}}}
+		require.NoError(t, os.MkdirAll(cfg.Orchestrator.ProfilesDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "listen.yaml"), []byte("backend: claude-code\naccount: local\ninstructions: CLAUDE.md\n"+
+			"startup:\n  command: \"env WD="+wd+" bash "+script+"\"\n"+
+			"  ready_pattern: READY>\n  ready_timeout: 10s\ntranscript:\n  format: claude-code\n"), 0o600))
+	}, func(o *Options) { o.SkillsEvery = time.Hour })
+	ctx := context.Background()
+	_, err := n.client.CreateProfile(ctx, "name: b\nprofile: listen\ntags: [team]\nworkdir: "+wd+"\ntranscript:\n  path: "+filepath.Join(n.dir, "transcripts", "b.jsonl")+"\n")
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "b", "start"))
+	require.FileExists(t, filepath.Join(wd, ".pao", "skills", "shelve.md"))
+
+	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"garden"}})
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(wd, ".pao", "skills", "water.md"), "delivered as the change is made")
+	require.Eventually(t, func() bool {
+		b, err := os.ReadFile(filepath.Join(wd, "heard"))
+		return err == nil && strings.Contains(string(b), "Your skills changed (added: water)")
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
+func TestAnAgentStartingAgainIsSentNoNoticeOfWhatChangedWhileItWasStopped(t *testing.T) {
+	src := skillDir(t, "shelve")
+	o := config.Orchestrator{Skills: src, Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
+	p := skilled("a", "", "books")
+	p.Workdir = t.TempDir()
+	r, _, sent := refresher(o, sourced{}, running(t, p))
+	r.atStart(context.Background(), p)
+	require.NoError(t, os.WriteFile(filepath.Join(src, "shelve.md"), []byte("# new\n"), 0o600))
+	r.atStart(context.Background(), p)
+	assert.Empty(t, *sent, "its new session reads the list fresh")
+	assert.Equal(t, "# new\n", readFile(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md")))
+	r.refresh(context.Background(), "a")
+	assert.Empty(t, *sent, "and what it started with is not news later")
 }

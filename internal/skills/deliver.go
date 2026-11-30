@@ -2,6 +2,8 @@ package skills
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -28,6 +30,9 @@ type Delivery struct {
 type Delivered struct {
 	// Changed is set when a file was written or removed.
 	Changed bool
+	// Sums identify each skill delivered, by name: a digest of its
+	// description and its file, so a later delivery can tell what changed.
+	Sums map[string]string
 	// Block is why the instructions file was left as it was, when it was:
 	// ErrDelimiters, or the file not being one pao may write. The skills
 	// directory was brought up to date regardless.
@@ -42,7 +47,7 @@ type Delivered struct {
 func Deliver(workdir, instructions string, ds []Delivery) (Delivered, error) {
 	ds = slices.Clone(ds)
 	slices.SortFunc(ds, func(a, b Delivery) int { return strings.Compare(a.Skill.Name, b.Skill.Name) })
-	var out Delivered
+	out := Delivered{Sums: make(map[string]string, len(ds))}
 	entries := make([]Entry, 0, len(ds))
 	want := map[string][]byte{}
 	for _, d := range ds {
@@ -52,6 +57,11 @@ func Deliver(workdir, instructions string, ds []Delivery) (Delivered, error) {
 		}
 		name := d.Skill.Name + path.Ext(d.Skill.File)
 		want[name] = b
+		h := sha256.New()
+		h.Write([]byte(d.Skill.Description))
+		h.Write([]byte{0})
+		h.Write(b)
+		out.Sums[d.Skill.Name] = hex.EncodeToString(h.Sum(nil))
 		entries = append(entries, Entry{Name: d.Skill.Name, Description: d.Skill.Description, Path: Dir + "/" + name})
 	}
 	changed, err := syncDir(workdir, want)

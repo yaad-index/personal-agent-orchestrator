@@ -27,6 +27,9 @@ type agentTagger struct {
 	// changed tells the MCP sessions that what an agent reaches changed; nil
 	// tells no one.
 	changed func(context.Context)
+	// skills delivers the agent's skills again, for its new tags (ADR-0070
+	// point 6); nil delivers none.
+	skills func(ctx context.Context, agent string)
 }
 
 func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) ([]string, error) {
@@ -72,6 +75,9 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 	}
 	if a.changed != nil {
 		a.changed(ctx)
+	}
+	if a.skills != nil {
+		a.skills(ctx, name)
 	}
 	var lost []string
 	for _, t := range before {

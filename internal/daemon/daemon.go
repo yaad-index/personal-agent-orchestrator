@@ -91,6 +91,10 @@ type Options struct {
 	// DefaultCompactQuiet, compact.DefaultPrepTimeout and
 	// compact.DefaultCompactTimeout.
 	CompactEvery, CompactQuiet, CompactPrep, CompactWait time.Duration
+	// SkillsEvery is how often the running agents' skills are delivered
+	// again, so a change to a source reaches them (ADR-0070 point 6). Zero
+	// means DefaultSkillsEvery.
+	SkillsEvery time.Duration
 	// DispatchEvery is how often open tasks are dispatched; zero is every 5s.
 	DispatchEvery time.Duration
 	// TriggerEvery is how often the triggers' schedules are checked; zero is
@@ -387,11 +391,28 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
 	})
 	hook.layer = layer
-	hook.skills = skillDeliverer{o: cfg.Orchestrator, ids: ids, tell: func(ctx context.Context, text string) {
-		if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
-			slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)
-		}
-	}}.deliver
+	// An agent's skills are delivered as it starts and kept current while it
+	// runs (ADR-0070 points 4 to 7).
+	skillLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
+	skillsRef := newSkillRefresher(skillDeliverer{o: cfg.Orchestrator, ids: ids}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
+		func(ctx context.Context, text string) {
+			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+				slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)
+			}
+		},
+		func(ctx context.Context, agent, text string) error {
+			p, state, ok := reg.Lookup(agent)
+			if !ok || state != core.Running {
+				return fmt.Errorf("agent %q is not running", agent)
+			}
+			for _, r := range router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: "pao", Text: skillLabel + " " + text}) {
+				if r.Err != nil {
+					return r.Err
+				}
+			}
+			return nil
+		})
+	hook.skills = skillsRef.atStart
 	hook.follow = &followers{
 		ctx:   ctx,
 		layer: layer,
@@ -677,7 +698,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if profiles != nil {
 		localOpts = append(localOpts, local.WithProfiles(profiles))
 	}
-	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh}))
+	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh}))
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{tasks}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr)}),
 		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}),
 		local.WithMount("/mcp", mcpHandler),
@@ -810,6 +831,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		triggerEvery = time.Minute
 	}
 	go triggers.Run(budgetCtx, triggerEvery)
+	go skillsRef.run(budgetCtx)
 	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(cfg.Profiles))
 
 	restarting := false
