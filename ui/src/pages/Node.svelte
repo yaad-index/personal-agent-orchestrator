@@ -98,9 +98,9 @@
       <p>
         <span class="muted">Templates:</span>
         {#if b.templates.length}
-          {#each b.templates as t, i (t.name)}{#if i > 0}, {/if}<a href={"#/templates/" + encodeURIComponent(t.name)}>{t.name}</a>{#if t.account}{" "}<span class="muted">(account {t.account})</span>{/if}{/each}
+          {#each b.templates as t, i (t.name)}{#if i > 0}{", "}{/if}<a href={"#/templates/" + encodeURIComponent(t.name)}>{t.name}</a>{#if t.account}{" "}<span class="muted">(account {t.account})</span>{/if}{/each}
         {:else}<span class="muted">none</span>{/if}
-        {#if b.recipes.length}<br /><span class="muted">Recipes:</span> {b.recipes.join(", ")}{/if}
+        {#if b.recipes.length}<br /><span class="muted">Recipes:</span> {#each b.recipes as r, i (r)}{#if i > 0}{", "}{/if}<a href={"#/recipes/" + encodeURIComponent(r)}>{r}</a>{/each}{/if}
       </p>
       {#if b.agents.length}
         <table class="trim">

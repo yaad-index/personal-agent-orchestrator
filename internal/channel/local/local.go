@@ -82,6 +82,7 @@ type Server struct {
 	questions func() []QuestionJSON
 	prompts   PromptsAPI
 	recipes   func() ([]RecipeJSON, error)
+	recipe    func(name string) (RecipeDetailJSON, error)
 	tags      func() ([]TagJSON, error)
 	bundles   func(ctx context.Context) ([]BundleJSON, error)
 	skills    func(ctx context.Context) (SkillsJSON, error)
@@ -193,6 +194,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerOperate(mux)
 	s.registerSkills(mux)
 	s.registerBackends(mux)
+	s.registerRecipe(mux)
 	s.registerPrompts(mux)
 	s.registerChannelConfig(mux)
 	s.registerLogs(mux)

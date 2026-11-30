@@ -89,14 +89,14 @@
         <p>
           <span class="muted">Agents:</span>
           {#if b.agents.length}{b.agents.join(", ")}{:else}<span class="muted">none</span>{/if}
-          {#if b.recipes.length}<br /><span class="muted">Recipes:</span> {b.recipes.join(", ")}{/if}
+          {#if b.recipes.length}<br /><span class="muted">Recipes:</span> {#each b.recipes as r, i (r)}{#if i > 0}{", "}{/if}<a href={"#/recipes/" + encodeURIComponent(r)}>{r}</a>{/each}{/if}
           {#if b.users.length}<br /><span class="muted">People:</span> {b.users.join(", ")}{/if}
           {#if b.granted.length}<br /><span class="muted">Granted to:</span> {grantedTo(b.granted).join("; ")}{/if}
         </p>
         {#if b.tasks.length}
           <p>
             <span class="muted">Open tasks:</span>
-            {#each b.tasks as t, i (t.id)}{#if i > 0}, {/if}<a href={"#/tasks/" + encodeURIComponent(t.id)}>{t.title}</a>{/each}
+            {#each b.tasks as t, i (t.id)}{#if i > 0}{", "}{/if}<a href={"#/tasks/" + encodeURIComponent(t.id)}>{t.title}</a>{/each}
           </p>
         {/if}
       </article>

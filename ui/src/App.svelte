@@ -9,6 +9,8 @@
   import TemplateView from "./pages/TemplateView.svelte";
   import Tags from "./pages/Tags.svelte";
   import Skills from "./pages/Skills.svelte";
+  import Recipes from "./pages/Recipes.svelte";
+  import RecipeView from "./pages/RecipeView.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
   import Triggers from "./pages/Triggers.svelte";
@@ -78,6 +80,7 @@
       <a href="#/profiles" class:active={page.startsWith("profiles") || page.startsWith("templates")}>Profiles</a>
       <a href="#/tags" class:active={page === "tags"}>Tags</a>
       <a href="#/skills" class:active={page === "skills"}>Skills</a>
+      <a href="#/recipes" class:active={page.startsWith("recipes")}>Recipes</a>
     </nav>
     <button class="link" onclick={signOut}>Sign out</button>
   </header>
@@ -120,6 +123,10 @@
       <Tags onLost={lost} />
     {:else if page === "skills"}
       <Skills onLost={lost} />
+    {:else if page === "recipes"}
+      <Recipes onLost={lost} />
+    {:else if page.startsWith("recipes/")}
+      {#key page}<RecipeView name={decodeURIComponent(page.slice("recipes/".length))} onLost={lost} />{/key}
     {:else if page === "profiles"}
       <Profiles onLost={lost} />
     {:else if page === "profiles/new"}

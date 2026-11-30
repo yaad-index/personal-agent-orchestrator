@@ -148,7 +148,24 @@ export interface Question {
 export interface Recipe {
   name: string;
   description: string;
+  backend: string;
   tags: string[];
+}
+
+// RecipeDetail is one recipe: what a spawn from it runs on, carries and starts in.
+export interface RecipeDetail {
+  name: string;
+  description: string;
+  file: string;
+  backend: string;
+  account?: string;
+  command: string;
+  format: string;
+  transcript?: string;
+  tools: string[];
+  tags: { name: string; bundle: boolean; tools: string[]; skills: string[] }[];
+  workdir: { git?: { url: string; ref?: string }; files: string[] };
+  agents: string[];
 }
 
 // A tag the node knows: held, the operator may give it to a task or trigger;
@@ -229,6 +246,7 @@ export const questions = () => call<Question[]>("GET", "/v1/questions");
 export const decide = (id: string, decision: "allow" | "always" | "deny", reason = "") =>
   call<void>("POST", "/v1/decisions", { id, decision, reason });
 export const recipes = () => call<Recipe[]>("GET", "/v1/recipes");
+export const recipe = (name: string) => call<RecipeDetail>("GET", `/v1/recipes/${encodeURIComponent(name)}`);
 export const tags = () => call<Tag[]>("GET", "/v1/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart") =>
   call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}`);
