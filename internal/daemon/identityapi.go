@@ -83,11 +83,18 @@ func (a identityAPI) SetPermission(_ context.Context, name, channel string) erro
 	return identityErr(a.s.SetPermission(name, channel))
 }
 
+// ChangeTags changes the tags a subject carries (ADR-0068 point 7). The
+// operator's surface is the only caller.
+func (a identityAPI) ChangeTags(_ context.Context, name string, c local.TagChangeJSON) ([]string, error) {
+	tags, err := a.s.ChangeTags(name, c.Add, c.Remove)
+	return tags, identityErr(err)
+}
+
 func (a identityAPI) Subjects(context.Context) ([]local.SubjectJSON, error) {
 	subs, err := a.s.Subjects()
 	out := make([]local.SubjectJSON, 0, len(subs))
 	for _, s := range subs {
-		out = append(out, local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission})
+		out = append(out, local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, Tags: s.Tags})
 	}
 	return out, identityErr(err)
 }

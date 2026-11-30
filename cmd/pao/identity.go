@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
@@ -16,6 +18,7 @@ type IdentityCmd struct {
 	Add        SubjectAddCmd    `cmd:"" help:"Create a human subject."`
 	Operator   OperatorCmd      `cmd:"" help:"Flag a subject as acting as the operator, or clear the flag."`
 	Permission PermissionCmd    `cmd:"" help:"Set the channel where pao asks about a subject's agents, or go back to their private conversation."`
+	Tags       SubjectTagsCmd   `cmd:"" help:"Add or remove tags a subject carries, which bound what it may give (ADR-0068)."`
 	Remove     SubjectRemoveCmd `cmd:"" help:"Delete a subject and every binding that resolves to it."`
 	Bindings   BindingsCmd      `cmd:"" help:"List the bindings, of one subject or of all."`
 	Bind       BindCmd          `cmd:"" help:"Tie a provider's sender id to a subject."`
@@ -47,7 +50,7 @@ func (c SubjectsCmd) run(w io.Writer) error {
 		if perm == "" {
 			perm = "private"
 		}
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Name, s.Created.UTC().Format("2006-01-02T15:04:05Z"), flagWord(s.Operator), perm); err != nil {
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.Name, s.Created.UTC().Format("2006-01-02T15:04:05Z"), flagWord(s.Operator), perm, tagList(s.Tags)); err != nil {
 			return err
 		}
 	}
@@ -297,6 +300,43 @@ func flagWord(op bool) string {
 		return "operator"
 	}
 	return "-"
+}
+
+// SubjectTagsCmd changes the tags a subject carries (ADR-0068 point 7).
+type SubjectTagsCmd struct {
+	NodeFlags
+	Name   string   `arg:"" help:"Subject whose tags to change."`
+	Add    []string `help:"A tag to add (repeatable)."`
+	Remove []string `help:"A tag to remove (repeatable)."`
+}
+
+// Run implements identity tags.
+func (c SubjectTagsCmd) Run() error { return c.run(os.Stdout) }
+
+func (c SubjectTagsCmd) run(w io.Writer) error {
+	if len(c.Add) == 0 && len(c.Remove) == 0 {
+		return errors.New("give --add or --remove")
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	tags, err := cl.ChangeSubjectTags(ctx, c.Name, local.TagChangeJSON{Add: c.Add, Remove: c.Remove})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "subject %s carries: %s\n", c.Name, tagList(tags))
+	return err
+}
+
+// tagList is tags as one column: comma-separated, or "-" for none.
+func tagList(tags []string) string {
+	if len(tags) == 0 {
+		return "-"
+	}
+	return strings.Join(tags, ",")
 }
 
 // OperatorCmd flags or unflags an operator subject.

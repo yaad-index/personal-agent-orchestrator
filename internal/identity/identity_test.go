@@ -318,3 +318,34 @@ func TestRekeyOntoANameThatIsItselfMovedChangesNothing(t *testing.T) {
 	_, err = os.Stat(backup)
 	assert.True(t, os.IsNotExist(err), "and no copy was written")
 }
+
+func TestASubjectsTagsChangeInOneStepAndOnlyAsAsked(t *testing.T) {
+	s := open(t)
+	require.NoError(t, s.AddSubject("bob"))
+
+	tags, err := s.ChangeTags("bob", []string{"opus", "ha"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"opus", "ha"}, tags)
+	tags, err = s.ChangeTags("bob", []string{"ha", "lab"}, []string{"opus", "never"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ha", "lab"}, tags, "adding one it carries and removing one it does not change nothing")
+
+	subs, err := s.Subjects()
+	require.NoError(t, err)
+	require.Len(t, subs, 1)
+	assert.Equal(t, []string{"ha", "lab"}, subs[0].Tags, "kept on the subject's record")
+
+	for name, c := range map[string][2][]string{
+		"both added and removed": {{"x"}, {"x"}},
+		"not a tag name":         {{"Bad Tag"}, nil},
+		"an empty tag":           {nil, {""}},
+	} {
+		_, err := s.ChangeTags("bob", c[0], c[1])
+		assert.ErrorIs(t, err, ErrInvalid, name)
+	}
+	_, err = s.ChangeTags("nobody", []string{"x"}, nil)
+	assert.ErrorIs(t, err, ErrNoSubject)
+	subs, err = s.Subjects()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ha", "lab"}, subs[0].Tags, "a refused change changes nothing")
+}

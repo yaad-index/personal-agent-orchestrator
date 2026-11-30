@@ -465,6 +465,55 @@ func (s *Service) PauseRun(id, tag string) (Task, bool, error) {
 	return t, true, nil
 }
 
+// LostRun is a task paused because its agent no longer carries Tag.
+type LostRun struct {
+	Task Task
+	Tag  string
+}
+
+// PauseRunsOn pauses each task agent is working, not yet over, that carries
+// one of lost, a tag agent no longer carries (ADR-0068 point 7, ADR-0060
+// point 4). A one-off's run keeps its assignee until the dispatcher removes
+// the one-off, as PauseRun leaves it; a configured agent's task is taken back
+// from it, since nothing removes a configured agent, and is dispatched again
+// only once the operator resumes it.
+func (s *Service) PauseRunsOn(agent string, lost []string) ([]LostRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.Store.In(FolderOpen)
+	if err != nil {
+		return nil, err
+	}
+	var out []LostRun
+	for _, e := range all {
+		t := e.Task
+		if t.Assignee != agent || t.stopped() {
+			continue
+		}
+		i := slices.IndexFunc(t.Tags, func(tag string) bool { return slices.Contains(lost, tag) })
+		if i < 0 {
+			continue
+		}
+		tag := t.Tags[i]
+		t.Status = Paused
+		text := fmt.Sprintf("paused: its agent %s no longer carries tag %q", agent, tag)
+		if t.OneOff {
+			text += "; its one-off is stopped"
+		} else {
+			t.Assignee = ""
+		}
+		t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: text})
+		if err := s.Store.Put(FolderOpen, t); err != nil {
+			return out, err
+		}
+		out = append(out, LostRun{Task: t, Tag: tag})
+	}
+	if len(out) > 0 {
+		s.changed()
+	}
+	return out, nil
+}
+
 // Resume makes a paused task open again, the operator's act alone, and only
 // once its owner holds every tag it carries again (ADR-0060 point 4).
 func (s *Service) Resume(ctx context.Context, who access.Subject, id string) (Task, error) {

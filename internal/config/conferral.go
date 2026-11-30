@@ -204,7 +204,7 @@ func convertConferral(path string, confirmed []string) ([]Migration, error) {
 		if len(add) == 0 {
 			continue
 		}
-		nb, err := addTags(b, add)
+		nb, err := ChangeAgentTags(b, add, nil)
 		if err != nil {
 			return out, fmt.Errorf("%s: %w", f, err)
 		}
@@ -253,8 +253,9 @@ func convertConferral(path string, confirmed []string) ([]Migration, error) {
 	return out, nil
 }
 
-// addTags adds tags to an agent file's tags, keeping everything else.
-func addTags(b []byte, add []string) ([]byte, error) {
+// ChangeAgentTags removes remove from an agent file's tags and adds add, each
+// once, keeping everything else in the file, its comments included.
+func ChangeAgentTags(b []byte, add, remove []string) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		return nil, err
@@ -272,8 +273,11 @@ func addTags(b []byte, add []string) ([]byte, error) {
 		at := min(4, len(top.Content))
 		top.Content = append(top.Content[:at], append([]*yaml.Node{{Kind: yaml.ScalarNode, Value: "tags"}, seq}, top.Content[at:]...)...)
 	}
+	seq.Content = slices.DeleteFunc(seq.Content, func(n *yaml.Node) bool { return slices.Contains(remove, n.Value) })
 	for _, t := range add {
-		seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: t})
+		if !slices.ContainsFunc(seq.Content, func(n *yaml.Node) bool { return n.Value == t }) {
+			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: t})
+		}
 	}
 	return encode(top)
 }

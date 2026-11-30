@@ -44,7 +44,7 @@ func TestIdentityListsPrintOneRowEach(t *testing.T) {
 		if r.URL.Path == "/v1/identity/subjects" {
 			writeJSON(w, 200, []local.SubjectJSON{
 				{Name: "alice", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Operator: true},
-				{Name: "bob", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Permission: "bob-team"},
+				{Name: "bob", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Permission: "bob-team", Tags: []string{"opus", "ha"}},
 			})
 			return
 		}
@@ -52,7 +52,7 @@ func TestIdentityListsPrintOneRowEach(t *testing.T) {
 	})
 	var out bytes.Buffer
 	require.NoError(t, SubjectsCmd{NodeFlags: s.flags(t)}.run(&out))
-	assert.Equal(t, "alice\t2026-11-16T01:02:03Z\toperator\tprivate\nbob\t2026-11-16T01:02:03Z\t-\tbob-team\n", out.String())
+	assert.Equal(t, "alice\t2026-11-16T01:02:03Z\toperator\tprivate\t-\nbob\t2026-11-16T01:02:03Z\t-\tbob-team\topus,ha\n", out.String())
 
 	out.Reset()
 	require.NoError(t, BindingsCmd{NodeFlags: s.flags(t), Subject: "alice"}.run(&out))
@@ -106,4 +106,18 @@ func TestOperatorFlagsAndClears(t *testing.T) {
 	require.NoError(t, OperatorCmd{NodeFlags: s.flags(t), Name: "alice", Off: true}.run(&out))
 	assert.JSONEq(t, `{"operator":false}`, s.body)
 	assert.Contains(t, out.String(), "alice is no longer an operator")
+}
+
+func TestIdentityTagsChangesASubjectsTagsInOneCall(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, local.TagsJSON{Tags: []string{"opus", "ha"}})
+	})
+	var out bytes.Buffer
+	require.NoError(t, SubjectTagsCmd{NodeFlags: s.flags(t), Name: "bob", Add: []string{"opus", "ha"}, Remove: []string{"old"}}.run(&out))
+	assert.Equal(t, "subject bob carries: opus,ha\n", out.String())
+	assert.Equal(t, "PATCH /v1/identity/subjects/bob/tags", s.path)
+	assert.JSONEq(t, `{"add":["opus","ha"],"remove":["old"]}`, s.body)
+
+	err := SubjectTagsCmd{NodeFlags: s.flags(t), Name: "bob"}.run(&out)
+	assert.ErrorContains(t, err, "give --add or --remove")
 }

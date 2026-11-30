@@ -893,6 +893,15 @@ type Config struct {
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
+// CheckTagName refuses what is not a tag's name: lowercase letters, digits,
+// '-' or '_', as a configured tag is.
+func CheckTagName(t string) error {
+	if !namePattern.MatchString(t) {
+		return fmt.Errorf("tag %q must be lowercase letters, digits, '-' or '_'", t)
+	}
+	return nil
+}
+
 // Load reads the orchestrator config at path and every profile in its
 // profiles directory.
 func Load(path string) (*Config, error) { return load(path, true, nil) }

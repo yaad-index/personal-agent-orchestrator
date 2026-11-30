@@ -16,6 +16,7 @@ type fakeIdentity struct {
 	gotTTL      time.Duration
 	gotID       string
 	gotOp       bool
+	gotTags     TagChangeJSON
 
 	subjects []SubjectJSON
 	bindings []BindingJSON
@@ -45,6 +46,10 @@ func (f *fakeIdentity) Bindings(_ context.Context, s string) ([]BindingJSON, err
 func (f *fakeIdentity) SetOperator(_ context.Context, n string, on bool) error {
 	f.gotName, f.gotOp = n, on
 	return f.err
+}
+func (f *fakeIdentity) ChangeTags(_ context.Context, n string, c TagChangeJSON) ([]string, error) {
+	f.gotName, f.gotTags = n, c
+	return append([]string{"kept"}, c.Add...), f.err
 }
 func (f *fakeIdentity) SetPermission(_ context.Context, n, ch string) error {
 	f.gotName, f.gotPermission = n, ch
@@ -81,7 +86,7 @@ func TestIdentityRoutesNeedTheBearerToken(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{}, WithIdentity(f))
 	for _, c := range [][2]string{
 		{"GET", "/v1/identity/subjects"}, {"POST", "/v1/identity/subjects"}, {"DELETE", "/v1/identity/subjects/a"}, {"PUT", "/v1/identity/subjects/a/permission"},
-		{"GET", "/v1/identity/bindings"}, {"POST", "/v1/identity/bindings"}, {"DELETE", "/v1/identity/bindings?channel=c&sender=s"},
+		{"PATCH", "/v1/identity/subjects/a/tags"}, {"GET", "/v1/identity/bindings"}, {"POST", "/v1/identity/bindings"}, {"DELETE", "/v1/identity/bindings?channel=c&sender=s"},
 	} {
 		for _, auth := range []string{"", "Bearer wrong"} {
 			resp := do(t, ts, c[0], c[1], `{"name":"a"}`, auth)
@@ -111,6 +116,11 @@ func TestTheClientReachesEachIdentityOperation(t *testing.T) {
 	assert.Equal(t, [2]string{"bob", "bob-team"}, [2]string{f.gotName, f.gotPermission})
 	require.NoError(t, c.SetPermission(ctx, "bob", ""))
 	assert.Empty(t, f.gotPermission, "empty: the private conversation")
+	tags, err := c.ChangeSubjectTags(ctx, "bob", TagChangeJSON{Add: []string{"opus"}, Remove: []string{"ha"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"kept", "opus"}, tags)
+	assert.Equal(t, "bob", f.gotName)
+	assert.Equal(t, TagChangeJSON{Add: []string{"opus"}, Remove: []string{"ha"}}, f.gotTags)
 
 	bs, err := c.Bindings(ctx, "alice")
 	require.NoError(t, err)
