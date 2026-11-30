@@ -101,6 +101,10 @@ type Manager struct {
 	Locate recipe.Locator
 	// Auth is the access seam; nil means operator-only.
 	Auth access.Authorizer
+	// Carries are the tags an agent carries, read afresh: an agent launches an
+	// agent only with tags it carries and is granted (ADR-0068 point 3). Nil
+	// carries nothing, so no agent holds a tag.
+	Carries func(agent string) []string
 	// Gate decides an agent's request after access allows it. A nil Gate denies
 	// every agent request.
 	Gate Gate
@@ -212,17 +216,7 @@ func (m *Manager) authorize(ctx context.Context, who access.Subject, action acce
 		if !access.Allowed(m.Auth, who, action, res) {
 			return ErrNotFound
 		}
-		if m.Gate == nil {
-			return nil
-		}
-		input, err := json.Marshal(detail)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrDenied, err)
-		}
-		if reason, denied := m.Gate.Denied("pao."+string(action), input); denied {
-			return fmt.Errorf("%w: %s", ErrDenied, reason)
-		}
-		return nil
+		return m.denied("pao."+string(action), detail)
 	}
 	if who.Kind != access.KindAgent || !access.Allowed(m.Auth, who, action, res) {
 		return ErrNotFound
@@ -237,6 +231,22 @@ func (m *Manager) authorize(ctx context.Context, who access.Subject, action acce
 	d := m.Gate.Decide(ctx, gate.Request{Agent: who.Name, Tool: "pao." + string(action), Input: input})
 	if !d.Allow {
 		return fmt.Errorf("%w: %s", ErrDenied, d.Reason)
+	}
+	return nil
+}
+
+// denied refuses the operator's own act only where a deny rule refuses it
+// (ADR-0062 point 5): the operator is not asked.
+func (m *Manager) denied(tool string, detail map[string]string) error {
+	if m.Gate == nil {
+		return nil
+	}
+	input, err := json.Marshal(detail)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrDenied, err)
+	}
+	if reason, denied := m.Gate.Denied(tool, input); denied {
+		return fmt.Errorf("%w: %s", ErrDenied, reason)
 	}
 	return nil
 }
@@ -281,18 +291,25 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		return core.Profile{}, err
 	}
 	if !req.Authorized {
-		for _, tag := range extra {
-			// By tag scope only: a grant of one agent's name says nothing about
-			// which tags it may be given.
-			if !access.Allowed(m.Auth, req.Requester, access.Spawn, access.Resource{Kind: access.ResourceAgent, Tags: []string{tag}}) {
-				return core.Profile{}, ErrNotFound
-			}
+		// The launcher holds every tag the agent will carry, the recipe's
+		// included, each on its own (ADR-0068 points 3 and 5): a recipe is not
+		// a way to a tag the launcher lacks. By tag only: a grant of one
+		// agent's name says nothing about which tags it may be given.
+		carried := append(slices.Clone(rec.Tags), extra...)
+		if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, carried); missing {
+			return core.Profile{}, ErrNotFound
 		}
 		detail := map[string]string{"recipe": rec.Name, "agent": name}
 		if len(extra) > 0 {
 			detail["tags"] = strings.Join(extra, ",")
 		}
-		if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, rec.Tags), detail); err != nil {
+		if req.Requester.Kind == access.KindOperator {
+			// The operator holds every tag (ADR-0068 point 4); only a deny
+			// rule refuses its launch.
+			if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
+				return core.Profile{}, err
+			}
+		} else if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, rec.Tags), detail); err != nil {
 			return core.Profile{}, err
 		}
 	}

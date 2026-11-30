@@ -73,7 +73,7 @@ func TestTheChannelsListedForTheUIHoldNothingButNames(t *testing.T) {
 	}
 }
 
-func TestTheTagsOfferedAreThoseKnownHereWithWhatTheOperatorHoldsAndWhatRunsThem(t *testing.T) {
+func TestTheTagsOfferedAreThoseKnownHereWithWhatRunsThem(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": "", "gov": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
@@ -94,19 +94,13 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatTheOperatorHoldsAndWhatRunsThem(
 	got, err := n.client.Tags(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []local.TagJSON{
-		{Name: "alice", Held: false, Carried: true},
-		{Name: "orphan", Held: false, Carried: false},
-		{Name: "solo", Held: false, Carried: true},
-		{Name: "steer", Held: false, Carried: false},
+		{Name: "alice", Held: true, Carried: true},
+		{Name: "orphan", Held: true, Carried: false},
+		{Name: "solo", Held: true, Carried: true},
+		{Name: "steer", Held: true, Carried: false},
 		{Name: "team", Held: true, Carried: true},
 		{Name: "temp", Held: true, Carried: true},
-	}, got, "known from agents, recipes and grants; the governor runs no task")
-
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "solo"})
-	require.NoError(t, err)
-	got, err = n.client.Tags(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, local.TagJSON{Name: "solo", Held: true, Carried: true}, got[2], "held is read afresh")
+	}, got, "known from agents, recipes and grants; the governor runs no task; the operator holds every tag, granted or not (ADR-0068 point 4)")
 }
 
 func TestARecipeThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
@@ -120,7 +114,7 @@ func TestARecipeThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
 	require.Error(t, err, "the recipes page shows the fault")
 	got, err := n.client.Tags(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, []local.TagJSON{{Name: "alice", Held: false, Carried: true}, {Name: "team", Held: true, Carried: true}, {Name: "temp", Held: true, Carried: false}}, got)
+	assert.Equal(t, []local.TagJSON{{Name: "alice", Held: true, Carried: true}, {Name: "team", Held: true, Carried: true}, {Name: "temp", Held: true, Carried: false}}, got)
 }
 
 func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {

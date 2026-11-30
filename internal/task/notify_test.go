@@ -177,25 +177,3 @@ func TestAPauseTellsTheOwnerAndTheOperatorOnceEach(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "agent:boss: Task "+agents.ID+" (Weekly report): resumed by operator, to be dispatched again.", n.all()[1])
 }
-
-func TestForATaskTheOperatorOwnsThePauseWarningIsTheNotice(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
-	g := opGrants("r")
-	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
-	n := &notices{}
-	s.Notify = n.notify
-	var warned []string
-	d.Warn = func(text string) { warned = append(warned, text) }
-	tk := create(t, s, access.Operator, "r")
-	g["operator"] = nil
-	d.Pass(context.Background())
-	assert.Empty(t, warned, "not a second message beside the notice")
-	require.Len(t, n.all(), 1)
-	assert.Contains(t, n.all()[0], "operator: Task "+tk.ID+" (Weekly report) is paused: its owner operator no longer holds tag \"r\"")
-	assert.Contains(t, n.all()[0], "pao tasks resume "+tk.ID)
-
-	g["operator"] = []access.Grant{tagGrant("operator", "r")}
-	_, err := s.Resume(context.Background(), access.Operator, tk.ID)
-	require.NoError(t, err)
-	assert.Len(t, n.all(), 1, "the operator resuming its own task is not told of it")
-}

@@ -28,7 +28,7 @@ type RecipeJSON struct {
 type TagJSON struct {
 	Name string `json:"name"`
 	// Held is whether the operator holds it: a task or trigger the operator
-	// owns may carry it.
+	// owns may carry it. The operator holds every tag (ADR-0068 point 4).
 	Held bool `json:"held"`
 	// Carried is whether an agent or recipe here carries it, so a task tagged
 	// with it alone has something to run it.

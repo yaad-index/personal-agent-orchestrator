@@ -18,6 +18,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 )
 
 // agentsMayDoAnything is a stand-in for the access matrix that lets every agent
@@ -316,4 +317,47 @@ func TestAnAgentsMCPSessionsEndWithItsSession(t *testing.T) {
 	other := mcpOpen(t, n.url, tokB)
 	require.NoError(t, n.client.AgentAction(ctx, "a", "restart"))
 	assert.Equal(t, http.StatusOK, mcpInSession(t, n.url, tokB, other))
+}
+
+// TestAnAgentGivesATaskOnlyTagsItCarries pins ADR-0068 point 3 through the
+// node: with every grant allowed, what an agent carries is what bounds the
+// tags it may give a task.
+func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"),
+			[]byte(`[{"tool":"pao.route","effect":"allow"},{"tool":"pao.create_task","effect":"allow"},{"tool":"pao.spawn","effect":"allow"}]`), 0o600))
+	}, withAgentsAllowed)
+	_, err := n.client.Spawn(context.Background(), "fake", "tmp-a", "", "")
+	require.NoError(t, err)
+	a := mcpSession(t, n, agentToken(t, n, "tmp-a"))
+	create := func(tags ...string) *mcp.CallToolResult {
+		res, err := a.CallTool(context.Background(), &mcp.CallToolParams{Name: mcpsrv.ToolCreateTask, Arguments: map[string]any{
+			"title": "Report", "description": "Write it.", "done": "Written.", "tags": tags}})
+		require.NoError(t, err)
+		return res
+	}
+
+	assert.True(t, create("team").IsError, "granted team, but tmp-a does not carry it")
+	assert.True(t, create("temp", "team").IsError, "one carried tag never stands in for another")
+	res := create("temp")
+	require.False(t, res.IsError, "tmp-a carries temp, its recipe's tag")
+	list, err := n.client.Tasks(context.Background())
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "agent:tmp-a", list[0].Owner)
+	assert.Equal(t, []string{"temp"}, list[0].Tags)
+
+	spawn := func(name string, tags ...string) *mcp.CallToolResult {
+		res, err := a.CallTool(context.Background(), &mcp.CallToolParams{Name: "spawn_agent", Arguments: map[string]any{"recipe": "fake", "name": name, "tags": tags}})
+		require.NoError(t, err)
+		return res
+	}
+	assert.True(t, spawn("tmp-c", "team").IsError, "nor launch an agent with a tag it does not carry")
+	require.False(t, spawn("tmp-d").IsError, "it launches with the recipe's temp, which it carries")
+	_, ok := agentByName(t, n, "tmp-c")
+	assert.False(t, ok)
 }

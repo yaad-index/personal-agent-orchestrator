@@ -225,13 +225,9 @@ func (d *Dispatcher) PauseRun(ctx context.Context, id, tag string) {
 
 // tellPaused tells the operator and the owner that t is paused.
 func (d *Dispatcher) tellPaused(ctx context.Context, t Task, tag string) {
+	// The operator holds every tag (ADR-0068 point 4), so the owner of a
+	// paused task is never the operator.
 	warn := fmt.Sprintf("Task %s (%s) is paused: its owner %s no longer holds tag %q. Grant the tag again and resume it (pao tasks resume %s), or cancel it.", t.ID, t.Title, t.Owner, tag, t.ID)
-	// For a task the operator owns, the warning is the owner's notice
-	// (ADR-0061 point 4), not a second one beside it.
-	if t.Owner == access.Operator.String() && d.Svc.Notify != nil {
-		d.Svc.notify(ctx, t, Pao, warn)
-		return
-	}
 	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s is paused: you no longer hold tag %q, which it carries. Only the operator can resume it.", head(t), tag))
 	if d.Warn != nil {
 		d.Warn(warn)

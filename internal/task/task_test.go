@@ -46,8 +46,20 @@ var at = time.Date(2026, 11, 21, 18, 30, 0, 0, time.UTC)
 func service(t *testing.T, g grants) (*Service, *fakeGate) {
 	t.Helper()
 	fg := &fakeGate{}
-	return &Service{Store: &Store{Root: filepath.Join(t.TempDir(), "tasks")}, Auth: access.Matrix{Grants: g}, Gate: fg, Now: func() time.Time { return at },
+	return &Service{Store: &Store{Root: filepath.Join(t.TempDir(), "tasks")}, Auth: access.Matrix{Grants: g}, Carries: g.carried, Gate: fg, Now: func() time.Time { return at },
 		HasSecret: func(name string) bool { return name == "report-api" }}, fg
+}
+
+// carried is what an agent carries in these tests unless one says otherwise:
+// every tag it is granted, so holding is decided by the grants.
+func (g grants) carried(agent string) []string {
+	var out []string
+	for _, gr := range g[access.Agent(agent).String()] {
+		if gr.Tag != "" {
+			out = append(out, gr.Tag)
+		}
+	}
+	return out
 }
 
 func newTask(tags ...string) New {
@@ -96,8 +108,6 @@ func TestATaskNeedsTagsItsCreatorMaySendWorkTo(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound, "one tag out of reach refuses the task, as not found")
 	_, err = s.Create(ctx, access.Agent("wasp"), newTask("reports"))
 	assert.ErrorIs(t, err, ErrNotFound)
-	_, err = s.Create(ctx, access.Operator, newTask("reports"))
-	assert.ErrorIs(t, err, ErrNotFound, "the operator too is held to its grants")
 	assert.Empty(t, fg.asked, "nothing out of reach reaches the gate")
 	all, err := s.Store.List()
 	require.NoError(t, err)
@@ -341,4 +351,38 @@ func TestATaskNamingASecretTheConfigDoesNotHoldIsRefused(t *testing.T) {
 	n.Attachments.Secret = "report-api"
 	_, err = s.Create(context.Background(), access.Operator, n)
 	assert.ErrorIs(t, err, ErrBadRequest, "a node with no secrets holds none")
+}
+
+// TestAnAgentGivesATaskOnlyTagsItCarriesAndIsGranted pins ADR-0068 point 3:
+// an agent holds a tag only when it carries it and is granted it, each tag on
+// its own, so it owns a task needing only such tags.
+func TestAnAgentGivesATaskOnlyTagsItCarriesAndIsGranted(t *testing.T) {
+	s, fg := service(t, grants{"agent:bee": {tagGrant("agent:bee", "reports"), tagGrant("agent:bee", "deploy")}})
+	s.Carries = func(agent string) []string {
+		if agent == "bee" {
+			return []string{"reports", "notes"}
+		}
+		return nil
+	}
+	ctx := context.Background()
+	_, err := s.Create(ctx, access.Agent("bee"), newTask("reports", "deploy"))
+	assert.ErrorIs(t, err, ErrNotFound, "granted deploy but does not carry it: never wider than its own tags")
+	_, err = s.Create(ctx, access.Agent("bee"), newTask("notes"))
+	assert.ErrorIs(t, err, ErrNotFound, "carries notes but is not granted it: it may use it, not give it")
+	assert.Empty(t, fg.asked, "refused before the gate is asked")
+
+	got, err := s.Create(ctx, access.Agent("bee"), newTask("reports"))
+	require.NoError(t, err, "carried and granted")
+	assert.Equal(t, []string{"reports"}, got.Tags)
+}
+
+// TestTheOperatorGivesATaskAnyTag pins ADR-0068 point 4: the operator holds
+// every tag, granted or not.
+func TestTheOperatorGivesATaskAnyTag(t *testing.T) {
+	s, _ := service(t, grants{})
+	got, err := s.Create(context.Background(), access.Operator, newTask("reports", "deploy"))
+	require.NoError(t, err)
+	assert.Equal(t, "operator", got.Owner)
+	_, missing := s.Unauthorized(got)
+	assert.False(t, missing, "and still holds them at every dispatch")
 }

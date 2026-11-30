@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,10 +23,6 @@ func manualTrigger(name string, tags ...string) trigger.Trigger {
 func TestTheOperatorMakesAndFiresATriggerWhichMakesAnOrdinaryTask(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-
-	_, err := n.client.SetTrigger(ctx, manualTrigger("queue", "team", "admin"))
-	assert.ErrorContains(t, err, "400")
-	assert.ErrorContains(t, err, `does not hold tag "admin"`)
 
 	set, err := n.client.SetTrigger(ctx, manualTrigger("queue", "team"))
 	require.NoError(t, err)
@@ -66,32 +61,23 @@ func TestTheOperatorMakesAndFiresATriggerWhichMakesAnOrdinaryTask(t *testing.T) 
 	assert.ErrorContains(t, n.client.RemoveTrigger(ctx, "queue"), "404")
 }
 
-func TestAFiringWhoseOwnerLostTheTagPausesTheTriggerUntilResumed(t *testing.T) {
+// TestTheOperatorsTriggerNeedsNoGrantOnItsTags pins ADR-0068 point 4: the
+// operator holds every tag, so its trigger is made with any tag and is not
+// paused at a firing when a grant on one is taken away.
+func TestTheOperatorsTriggerNeedsNoGrantOnItsTags(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	_, err := n.client.SetTrigger(ctx, manualTrigger("queue", "temp"))
-	require.NoError(t, err)
+	_, err := n.client.SetTrigger(ctx, manualTrigger("queue", "temp", "admin"))
+	require.NoError(t, err, "admin is granted to no one")
 	_, err = n.client.RemoveGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"})
 	require.NoError(t, err)
 
-	_, err = n.client.FireTrigger(ctx, "queue", "")
-	assert.ErrorContains(t, err, "409")
+	made, err := n.client.FireTrigger(ctx, "queue", "")
+	require.NoError(t, err)
+	assert.Equal(t, "operator", made.Owner)
 	got, err := n.client.Trigger(ctx, "queue")
 	require.NoError(t, err)
-	assert.Equal(t, trigger.Paused, got.State)
-	tasks, err := n.client.Tasks(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, tasks, "no task was made")
-
-	_, err = n.client.ResumeTrigger(ctx, "queue")
-	assert.ErrorContains(t, err, `still does not hold tag "temp"`)
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"})
-	require.NoError(t, err)
-	resumed, err := n.client.ResumeTrigger(ctx, "queue")
-	require.NoError(t, err)
-	assert.Equal(t, trigger.Active, resumed.State)
-	_, err = n.client.FireTrigger(ctx, "queue", "")
-	require.NoError(t, err)
+	assert.Equal(t, trigger.Active, got.State)
 }
 
 func signal(t *testing.T, n *node, name, auth, body string) (int, string) {
@@ -172,17 +158,4 @@ func TestAReminderReachesTheOperatorAndMakesNoTask(t *testing.T) {
 	tasks, err := n.client.Tasks(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, tasks)
-}
-
-func TestAPausedTaskTellsItsOperatorOwnerOnceLabelled(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": ""}, nil, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
-	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}})
-	require.NoError(t, err)
-	_, err = n.client.RemoveGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"})
-	require.NoError(t, err)
-	got := n.next(t)
-	assert.Equal(t, "pao", got.Sender)
-	assert.True(t, strings.HasPrefix(got.Text, "[automated-notification] Task "+created.ID+" (x) is paused"), got.Text)
-	quiet(t, n, 300*time.Millisecond, "the warning is the notice, not a second message")
 }

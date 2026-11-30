@@ -44,8 +44,6 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 	assert.Equal(t, task.FolderOpen, created.Folder)
 	assert.FileExists(t, filepath.Join(n.stateDir, "tasks", "open", created.ID+".yaml"), "a task is a file in the node's state")
 
-	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"night"}})
-	assert.ErrorContains(t, err, "404", "a tag the operator does not hold is refused as not found")
 	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z"})
 	assert.ErrorContains(t, err, "400")
 	assert.ErrorContains(t, err, "at least one tag")

@@ -26,7 +26,7 @@ pao gives an open task to an agent that:
 
 With no such agent, pao starts a one-off from a recipe whose tags cover the task's and whose account has headroom. The one-off is killed when the task is over, and what it made is harvested. If neither is possible, the task waits, and its log says why.
 
-Before it is given to any agent, a task's tags are checked again against its owner's access as it is now. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
+Before it is given to any agent, a task's tags are checked again against what its owner holds now: an agent that owns a task must still carry each tag and be granted it. The operator holds every tag, so the operator's tasks are never paused this way. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
 
 ## Running unattended
 
