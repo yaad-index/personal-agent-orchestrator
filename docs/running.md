@@ -237,6 +237,8 @@ The **Tags** page lists every tag: those defined under `tags:` and those defined
 
 The **Harvests** page lists what killed temporary agents left behind, shows a harvest's files and what was not copied, downloads a file, and deletes a harvest. A harvested file is the agent's own content, so the node serves it only as a download, never as a page. The **Rejected** page is the record of inbound messages pao did not act on, most recent first. It is read-only, and a payload is a stranger's text, shown as text.
 
+The **Skills** page shows each local agent's skills: the ones its tags carry, each marked as coming from its user's own source or the node's, those in neither, what was last delivered to it while it runs, and what you were last told about its skills. A running agent whose last delivery differs from what it resolves to now is marked as having an update pending. pao delivers again within a minute. Right after pao starts, a running agent it took back shows nothing delivered until that first refresh. The page also lists the node's skills source and each person's, with every skill's file, its description and the tags that carry it, or why the source does not read. It reads the sources when it loads, and **Read again** reads them afresh. It is read-only.
+
 The UI acts as the operator, so keep it on localhost. To reach it from another machine, forward the port over SSH (`ssh -L 7744:127.0.0.1:7744 <host>`) rather than binding `listen` to a public address.
 
 ### Templates and agents
