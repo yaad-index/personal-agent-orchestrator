@@ -159,3 +159,22 @@ func TestTooMuchIsRefused(t *testing.T) {
 	_, err = Load(dir)
 	assert.ErrorContains(t, err, "more than")
 }
+
+func TestASkillIsTakenFromTheFirstLayerThatHasIt(t *testing.T) {
+	user, err := Load(source(t, "skills:\n  - {name: lights, file: lights.md, description: mine}\n"))
+	require.NoError(t, err)
+	global, err := Load(source(t, good))
+	require.NoError(t, err)
+
+	ds, missing := Resolve([]string{"lights", "shelve-books", "water"}, user, global)
+	require.Len(t, ds, 2)
+	assert.Equal(t, "mine", ds[0].Skill.Description, "the user's own over the node's")
+	assert.Equal(t, filepath.Join(user.Dir, "lights.md"), ds[0].From)
+	assert.Equal(t, "shelve-books", ds[1].Skill.Name)
+	assert.Equal(t, filepath.Join(global.Dir, "books", "shelve.md"), ds[1].From, "the rest from the node's")
+	assert.Equal(t, []string{"water"}, missing)
+
+	ds, missing = Resolve([]string{"lights"})
+	assert.Empty(t, ds)
+	assert.Equal(t, []string{"lights"}, missing, "no layers, nothing found")
+}
