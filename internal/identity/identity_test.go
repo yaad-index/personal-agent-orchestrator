@@ -349,3 +349,32 @@ func TestASubjectsTagsChangeInOneStepAndOnlyAsAsked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ha", "lab"}, subs[0].Tags, "a refused change changes nothing")
 }
+
+func TestASubjectsSkillsSourceIsAnAbsolutePathOrNone(t *testing.T) {
+	s := open(t)
+	require.NoError(t, s.AddSubject("bob"))
+
+	require.NoError(t, s.SetSkills("bob", "/srv/skills/bob"))
+	subs, err := s.Subjects()
+	require.NoError(t, err)
+	assert.Equal(t, "/srv/skills/bob", subs[0].Skills, "kept on the subject's record")
+
+	for _, bad := range []string{"skills/bob", "/srv/../bob", "/srv/skills/bob/"} {
+		assert.ErrorIs(t, s.SetSkills("bob", bad), ErrInvalid, bad)
+	}
+	assert.ErrorIs(t, s.SetSkills("nobody", "/srv/x"), ErrNoSubject)
+	subs, err = s.Subjects()
+	require.NoError(t, err)
+	assert.Equal(t, "/srv/skills/bob", subs[0].Skills, "a refused change changes nothing")
+
+	_, err = s.ChangeTags("bob", []string{"ha"}, nil)
+	require.NoError(t, err)
+	subs, err = s.Subjects()
+	require.NoError(t, err)
+	assert.Equal(t, "/srv/skills/bob", subs[0].Skills, "kept across other changes to the record")
+
+	require.NoError(t, s.SetSkills("bob", ""))
+	subs, err = s.Subjects()
+	require.NoError(t, err)
+	assert.Empty(t, subs[0].Skills)
+}

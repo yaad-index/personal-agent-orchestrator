@@ -10,6 +10,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
 // identityAPI is the operator's view of subjects and bindings
@@ -90,11 +91,23 @@ func (a identityAPI) ChangeTags(_ context.Context, name string, c local.TagChang
 	return tags, identityErr(err)
 }
 
+// SetSkills sets a subject's own skills source (ADR-0070 point 1), once its
+// index reads as valid, so a source pao could not use is refused when it is
+// set rather than found broken later. "" removes it.
+func (a identityAPI) SetSkills(_ context.Context, name, dir string) error {
+	if dir != "" {
+		if _, err := skills.Load(dir); err != nil {
+			return translated{local.ErrBadRequest, err}
+		}
+	}
+	return identityErr(a.s.SetSkills(name, dir))
+}
+
 func (a identityAPI) Subjects(context.Context) ([]local.SubjectJSON, error) {
 	subs, err := a.s.Subjects()
 	out := make([]local.SubjectJSON, 0, len(subs))
 	for _, s := range subs {
-		out = append(out, local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, Tags: s.Tags})
+		out = append(out, local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, Tags: s.Tags, Skills: s.Skills})
 	}
 	return out, identityErr(err)
 }

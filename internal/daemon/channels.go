@@ -101,8 +101,10 @@ func logChannelsOf(reg *registry.Registry, chs []config.Channel) func() map[stri
 
 // savedProfileCheck is what a profile saved while the node runs must pass, as
 // one loaded at start does: a transcript format it can read, and a log channel,
-// if it names one, among the node's channels and no other agent's.
-func savedProfileCheck(reg *registry.Registry, chs []config.Channel, ids subjectLister) func(core.Profile) error {
+// if it names one, among the node's channels and no other agent's. Each skill
+// its tags carry must be in a source it looks in, read as valid (ADR-0070
+// point 3), which a node starting only warns of.
+func savedProfileCheck(reg *registry.Registry, o config.Orchestrator, ids subjectLister) func(core.Profile) error {
 	return func(p core.Profile) error {
 		if err := checkProfile(p); err != nil {
 			return err
@@ -110,11 +112,54 @@ func savedProfileCheck(reg *registry.Registry, chs []config.Channel, ids subject
 		if err := checkOwnerTags(ids, []core.Profile{p}); err != nil {
 			return err
 		}
+		src, err := userSkills(ids, p.User)
+		if err != nil {
+			return err
+		}
+		if err := o.CheckSkillNames(p, src); err != nil {
+			return err
+		}
 		var others []core.Profile
 		for _, a := range reg.All() {
 			others = append(others, a.Profile)
 		}
-		return config.CheckLogChannel(p, chs, others)
+		return config.CheckLogChannel(p, o.Channels, others)
+	}
+}
+
+// userSkills is user's own skills source, "" where the user keeps none or the
+// agent has no user (ADR-0070 point 1).
+func userSkills(ids subjectLister, user string) (string, error) {
+	if user == "" {
+		return "", nil
+	}
+	subs, err := ids.Subjects()
+	if err != nil {
+		return "", fmt.Errorf("listing the subjects to find %s's skills source: %w", user, err)
+	}
+	for _, s := range subs {
+		if s.Name == user {
+			return s.Skills, nil
+		}
+	}
+	return "", nil
+}
+
+// warnSkillProblems logs what stands between each agent and its skills. A
+// node starting does not refuse an agent for it (ADR-0070 point 3): its
+// sources are directories edited outside pao, and a skill gone from them, or
+// an index broken, while the node was down is narrowed as at runtime, not made
+// an outage.
+func warnSkillProblems(ids subjectLister, o config.Orchestrator, ps []core.Profile) {
+	for _, p := range ps {
+		src, err := userSkills(ids, p.User)
+		if err != nil {
+			slog.Warn("could not find an agent's skills source", "agent", p.Name, "error", err)
+			continue
+		}
+		for _, e := range o.SkillProblems(p, src) {
+			slog.Warn("an agent's skills cannot all be delivered", "agent", p.Name, "error", e)
+		}
 	}
 }
 

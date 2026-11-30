@@ -18,6 +18,9 @@ type SubjectJSON struct {
 	Permission string `json:"permission,omitempty"`
 	// Tags are the tags the subject carries (ADR-0068 point 2).
 	Tags []string `json:"tags,omitempty"`
+	// Skills is the subject's own skills source (ADR-0070 point 1), empty
+	// for none.
+	Skills string `json:"skills,omitempty"`
 }
 
 // TagChangeJSON adds and removes tags in one change (ADR-0068 point 7).
@@ -37,6 +40,11 @@ type operatorRequest struct {
 
 type permissionRequest struct {
 	Channel string `json:"channel"`
+}
+
+// SkillsSourceJSON is a subject's own skills source, "" for none.
+type SkillsSourceJSON struct {
+	Skills string `json:"skills"`
 }
 
 // BindingJSON ties one (provider, per-sender id) pair to a subject. A sender
@@ -79,6 +87,9 @@ type IdentityAPI interface {
 	// ChangeTags changes the tags a subject carries and returns them
 	// (ADR-0068 point 7). Only this surface changes them.
 	ChangeTags(ctx context.Context, name string, change TagChangeJSON) ([]string, error)
+	// SetSkills sets the subject's own skills source, or with "" removes it
+	// (ADR-0070 point 1). Only this surface sets it.
+	SetSkills(ctx context.Context, name, dir string) error
 	Subjects(ctx context.Context) ([]SubjectJSON, error)
 	Bind(ctx context.Context, b BindingJSON) error
 	Revoke(ctx context.Context, channel, sender string) error
@@ -103,6 +114,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/identity/subjects/{name}/operator", s.auth(s.setOperator))
 	mux.HandleFunc("PUT /v1/identity/subjects/{name}/permission", s.auth(s.setPermission))
 	mux.HandleFunc("PATCH /v1/identity/subjects/{name}/tags", s.auth(s.changeSubjectTags))
+	mux.HandleFunc("PUT /v1/identity/subjects/{name}/skills", s.auth(s.setSkills))
 	mux.HandleFunc("GET /v1/identity/bindings", s.auth(s.listBindings))
 	mux.HandleFunc("POST /v1/identity/bindings", s.auth(s.bind))
 	// The sender id is opaque and may hold a slash, so it travels in the query.
@@ -165,6 +177,19 @@ func (s *Server) setPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.identity.SetPermission(r.Context(), r.PathValue("name"), req.Channel); err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) setSkills(w http.ResponseWriter, r *http.Request) {
+	var req SkillsSourceJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad request body")
+		return
+	}
+	if err := s.identity.SetSkills(r.Context(), r.PathValue("name"), req.Skills); err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
 	}
@@ -282,6 +307,11 @@ func (c *Client) SetOperator(ctx context.Context, name string, on bool) error {
 // conversation.
 func (c *Client) SetPermission(ctx context.Context, name, channel string) error {
 	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/permission", permissionRequest{Channel: channel}, http.StatusNoContent, nil)
+}
+
+// SetSubjectSkills sets a subject's own skills source, or with "" removes it.
+func (c *Client) SetSubjectSkills(ctx context.Context, name, dir string) error {
+	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/skills", SkillsSourceJSON{Skills: dir}, http.StatusNoContent, nil)
 }
 
 // ChangeSubjectTags changes the tags a subject carries and returns them.

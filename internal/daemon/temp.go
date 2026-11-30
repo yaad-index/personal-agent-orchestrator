@@ -61,6 +61,9 @@ func tempProfileCheck(o config.Orchestrator) func(core.Profile) error {
 		if err := config.CheckBackend(p, o); err != nil {
 			return err
 		}
+		if err := o.CheckSkillsDelivered(p); err != nil {
+			return err
+		}
 		return o.CheckAccount(p.Account)
 	}
 }
@@ -74,7 +77,16 @@ func loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := set.CheckWith(func(p core.Profile) error { return config.CheckBackend(p, o) }); err != nil {
+	if err := set.CheckWith(func(p core.Profile) error {
+		if err := config.CheckBackend(p, o); err != nil {
+			return err
+		}
+		if err := o.CheckSkillsDelivered(p); err != nil {
+			return err
+		}
+		// a recipe's agents have no user of their own: the node's source
+		return o.CheckSkillNames(p, "")
+	}); err != nil {
 		return nil, err
 	}
 	return set, nil

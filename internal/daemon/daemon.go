@@ -216,6 +216,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if err := checkOwnerTags(ids, cfg.Profiles); err != nil {
 		return err
 	}
+	warnSkillProblems(ids, cfg.Orchestrator, cfg.Profiles)
 	defaults, err := defaultagent.Open(filepath.Join(cfg.Orchestrator.StateDir, defaultsFile))
 	if err != nil {
 		return err
@@ -400,7 +401,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// point 2); a profile saved while its agent runs is applied when it stops.
 	var profiles *profileFiles
 	if cfg.Orchestrator.ProfilesDir != "" {
-		profiles = newProfileFiles(cfg.Orchestrator.AgentsDir, cfg.Orchestrator.ProfilesDir, cfg.Orchestrator, reg, savedProfileCheck(reg, cfg.Orchestrator.Channels, ids))
+		profiles = newProfileFiles(cfg.Orchestrator.AgentsDir, cfg.Orchestrator.ProfilesDir, cfg.Orchestrator, reg, savedProfileCheck(reg, cfg.Orchestrator, ids))
 	}
 	life := lifecycle{router: router, plane: plane, reg: reg, follow: hook.follow, profiles: profiles}
 	// A running agent that has gone quiet is watched for a menu (ADR-0067

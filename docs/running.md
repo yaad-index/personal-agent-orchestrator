@@ -331,6 +331,51 @@ Set `must` below the point where the backend compacts on its own, or it never fi
 
 A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Convert such files once with `pao config migrate /path/to/pao.yaml`. It splits each one into a template, named after the agent, and an agent file, keeping every setting and its comments, and leaves the original beside it as `<file>.pre-0065`. Templates that came out alike can be merged by hand afterwards.
 
+### Skills
+
+A tag can carry skills: instruction files written for the tools it carries, which its agents read when the work calls for them (ADR-0070). Skills live in a source, a directory on the node with an `index.yaml` at its root:
+
+```yaml
+# /srv/skills/index.yaml
+skills:
+  - name: lights            # lowercase letters, digits and hyphens
+    file: lights.md         # inside the source, a regular file, never a link
+    description: Turning lights on and off; read before any light call.
+```
+
+A description is one line, at most 300 bytes, with no `<!--` or `-->`. An index that breaks any rule is refused whole.
+
+There are two layers of source. The node's own is the base:
+
+```yaml
+# pao.yaml
+skills: /srv/skills          # relative paths are resolved against this file
+tags:
+  ha:
+    tools: [ha__HassTurnOn, ha__HassTurnOff]
+    skills: [lights]
+```
+
+A person may also keep their own, which is looked up first for their agents:
+
+```sh
+pao identity skills alice /home/alice/skills   # set it; refused unless its index reads as valid
+pao identity skills alice                      # remove it: alice's agents use the node's alone
+```
+
+Each skill name a tag carries is looked up for the agent carrying it: in its user's source, and where it isn't there, in the node's. An agent with no `user:`, or whose user keeps no source, uses the node's alone. So a person overrides one of the node's skills by keeping one of the same name, and inherits the rest.
+
+The template names the file its backend reads as instructions at the start of a session, where an agent's skills are listed:
+
+```yaml
+# in a template
+instructions: CLAUDE.md
+```
+
+An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. So is a skill in neither source it looks in, when the agent is saved in the UI, a recipe is loaded for a spawn, or `pao config check` runs. `pao config check` looks only in the node's source, since a person's source is on their record in the running node, so it checks agents with a user only as far as the node's source reading as valid. A node starting doesn't refuse an agent for a missing skill or a broken index: it logs each one and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down.
+
+Delivering the skills into the agent's working directory is not built yet; these settings are checked, and nothing is written.
+
 ### Recipes
 
 A recipe, which temporary agents and one-offs are spawned from, is a template that also says where a spawned agent's working directory comes from (ADR-0065 point 7). It stays one file, so a set of recipes pulled from git carries everything it needs. Its `profile:` is a template, held to the same rules: nothing of any one agent's own. What each spawned agent carries goes at the recipe's top level:
