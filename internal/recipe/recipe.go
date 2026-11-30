@@ -179,6 +179,16 @@ func (r Recipe) Check() error {
 	return err
 }
 
+// CheckWith holds the recipe's profile, instantiated against stand-ins, to
+// check: the node's own checks, which a recipe file alone cannot know.
+func (r Recipe) CheckWith(check func(core.Profile) error) error {
+	p, err := r.Instantiate("check", "/check", func(string, string) (string, bool) { return "/check/transcript", true })
+	if err != nil {
+		return err
+	}
+	return check(p)
+}
+
 func substitute(s string, vars map[string]string) string {
 	var b strings.Builder
 	last := 0
@@ -234,6 +244,17 @@ func (s *Set) Names() []string {
 
 // Path returns the file a recipe was loaded from.
 func (s *Set) Path(name string) string { return s.paths[name] }
+
+// CheckWith holds every recipe in the set to check, naming the file of the
+// first that fails.
+func (s *Set) CheckWith(check func(core.Profile) error) error {
+	for _, n := range s.Names() {
+		if err := s.byName[n].CheckWith(check); err != nil {
+			return fmt.Errorf("%s: %w", s.paths[n], err)
+		}
+	}
+	return nil
+}
 
 // LoadDir loads every recipe in dir: *.yaml files directly in it, and in each
 // directory in it (a set pulled from git). Directories whose name starts with

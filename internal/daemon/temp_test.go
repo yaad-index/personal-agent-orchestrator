@@ -16,6 +16,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 )
 
@@ -364,4 +365,33 @@ func TestASpawnWhoseRecipeNamesAnAccountTheNodeLacksIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	_, ok = agentByName(t, n, "tmp-k")
 	assert.True(t, ok)
+}
+
+func TestARecipeItsBackendCannotRunFailsTheLoad(t *testing.T) {
+	dir := t.TempDir()
+	recipe := "name: r\ntags: [r]\nprofile:\n  backend: other\n  inherit: [instructions, mcp, skills, settings, memory]\n" +
+		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(recipe), 0o600))
+	o := config.Orchestrator{RecipesDir: dir}
+	set, err := loadRecipes(o)
+	require.NoError(t, err, "a recipe its backend can run loads")
+	assert.Equal(t, []string{"r"}, set.Names())
+
+	o.ProfileDefaults.Tools.Disable = &[]string{"AskUserQuestion"}
+	_, err = loadRecipes(o)
+	require.Error(t, err, "the node's default tools apply to a recipe before any agent spawns from it")
+	assert.Contains(t, err.Error(), "r.yaml")
+	assert.Contains(t, err.Error(), "cannot turn its tools off")
+}
+
+func TestATemporaryAgentsBackendIsCheckedWithTheNodesDefaults(t *testing.T) {
+	p := core.Profile{Name: "t", Backend: "other", Inherit: []string{"instructions", "mcp", "skills", "settings", "memory"},
+		Transcript: core.Transcript{Format: "claude-code"}}
+	o := config.Orchestrator{}
+	require.NoError(t, tempProfileCheck(o)(p))
+
+	o.ProfileDefaults.Tools.Disable = &[]string{"AskUserQuestion"}
+	err := tempProfileCheck(o)(p)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "with profile_defaults")
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 )
 
@@ -72,6 +73,7 @@ func (c RecipesPullCmd) run(w io.Writer) error {
 	defer cancel()
 	names, err := recipe.Pull(ctx, recipe.PullOptions{
 		Dir: cfg.Orchestrator.RecipesDir, URL: c.URL, Ref: c.Ref, Set: c.Name, Replace: c.Replace, AllowLocal: c.AllowLocal,
+		Check: func(p core.Profile) error { return config.CheckBackend(p, cfg.Orchestrator) },
 	})
 	if errors.Is(err, recipe.ErrSetExists) {
 		return fmt.Errorf("%w (use --replace to overwrite it)", err)

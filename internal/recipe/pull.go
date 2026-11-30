@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
@@ -29,6 +30,9 @@ type PullOptions struct {
 	Replace bool
 	// AllowLocal permits a repository on this machine.
 	AllowLocal bool
+	// Check, when set, holds each pulled recipe to the node's own checks, so a
+	// recipe the node would refuse at spawn is refused before it is installed.
+	Check func(core.Profile) error
 }
 
 var nonName = regexp.MustCompile(`[^a-z0-9_-]+`)
@@ -88,6 +92,11 @@ func Pull(ctx context.Context, opts PullOptions) ([]string, error) {
 	}
 	if len(fresh.byName) == 0 {
 		return nil, fmt.Errorf("no recipes (*.yaml) at the top of %s", opts.URL)
+	}
+	if opts.Check != nil {
+		if err := fresh.CheckWith(opts.Check); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkAgainstInstalled(opts.Dir, set, fresh); err != nil {
 		return nil, err
