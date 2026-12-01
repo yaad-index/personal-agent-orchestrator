@@ -10,11 +10,36 @@ pao tasks list
 pao tasks show <id>
 pao tasks cancel <id> --reason "not needed"
 pao tasks resume <id>
+pao tasks comment <id> "use the staging bucket"
+pao tasks edit <id> --description "Write it twice."
+pao tasks release <id> --reason "stuck"
+pao tasks accept <id>
 ```
 
-Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`. Every tag a task carries must be one its creator's own access reaches.
+Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`. Every tag a task carries must be one its creator's own access reaches.
 
 In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; one no agent or recipe here carries is marked, since nothing would run it. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
+
+## Commenting on, editing and releasing a task
+
+Whoever may cancel a task may also comment on it, edit it or release it while it is not over: its owner, you, and an agent with a task-admin tag for a task in its view (ADR-0072).
+
+- **Comment.** The comment goes into the task's log and, if the task has an assignee, to that agent's session as a labelled notice, starting the agent if it is stopped. This is how you answer a question an agent asked on a blocked task. The status stays the agent's to change: it reports running again when it goes on. A task with no assignee keeps the comment in its log only, and the next agent given it is briefed on its text, not its log, so put what it must know in an edit.
+- **Edit.** An edit changes the title, the description, the definition of done or the how, and nothing else: not the tags, attachments, still-ask setting, owner or parent. The edited task is checked as a new one is and refused whole if any field fails. The log keeps each changed field's earlier text. The assignee is told the new text.
+- **Release.** A release takes a task that has an assignee and is not paused back from its agent, which is told to stop. The task is open again and dispatched afresh. A one-off working it is removed first, as when a run ends, and the task is not handed out until it is gone. pao may give it to the same agent again.
+
+The task's owner is told of each act someone else makes. An agent's comment, edit and release go to the gate as `pao.comment_task`, `pao.edit_task` and `pao.release_task`, with the task's id, title and owner and what is said or changed. Your own are not asked, but deny rules still apply.
+
+### Standing authorization after someone else's text
+
+A comment or edit on one of your tasks by anyone but you turns its standing authorization off (see "Running unattended" below): from then on every run of it goes to the gate, as if it still asked, including the run after a release. Your own comment or edit does not turn it back on, since an edit may leave someone else's text in a field you did not touch. Read the task, then accept it as it stands, its text and its comments:
+
+```
+pao tasks show <id>
+pao tasks accept <id>
+```
+
+`pao tasks show` marks a task waiting to be accepted. Turning it off and accepting are both in the task's log.
 
 ## An agent that looks after tasks
 
@@ -29,11 +54,12 @@ tags:
 An agent carrying it:
 - lists and reads every task you may see, open or archived: your own, and those whose tags your grants reach, as well as the tasks it would see anyway. It sees no further: a task whose tags your grants do not reach stays out of its sight;
 - may cancel any of those tasks that is not over. The cancel goes to the gate with the task's title and owner, is logged under the agent's name, and the task's owner and its assignee are told, as for any cancel;
-- does nothing else to a task it does not own: it does not report on one, resume one, or create one for someone else.
+- may comment on, edit and release any of them, as above;
+- does nothing else to a task it does not own: it does not report on one, resume one, accept one, or create one for someone else.
 
 Your grants and the tags the agent carries are read on each call, so revoking a grant or removing the tag (`pao agent tags <name> --remove taskmaster`) narrows its view from its next call. The bundle itself is read at start, like every bundle, so marking a tag or removing the mark applies when pao restarts.
 
-A task, and a trigger's task, may not carry a task-admin tag; pao refuses one that does. Whether an agent may list, read or cancel without asking is your gate policy's to say, for `pao.list_tasks`, `pao.read_task` and `pao.cancel_task`.
+A task, and a trigger's task, may not carry a task-admin tag; pao refuses one that does. Whether an agent may list, read or cancel without asking is your gate policy's to say, for `pao.list_tasks`, `pao.read_task`, `pao.cancel_task`, `pao.comment_task`, `pao.edit_task` and `pao.release_task`.
 
 ## Where it runs
 
@@ -64,6 +90,7 @@ A task can instead run under its own standing authorization. Its in-scope calls 
 - the operator owns it (a trigger the operator owns counts);
 - it runs on a one-off started for it, not on a configured agent;
 - every one of its tags is listed in `unattended_tags` in `pao.yaml`. The list is empty by default, so no task runs this way until a tag is listed.
+- no one but you has commented on it or edited it since you last accepted it (see "Standing authorization after someone else's text" above).
 
 In scope are:
 - pao's tools from MCP servers that carry one of the task's own tags. The tags of the one-off's recipe do not count.

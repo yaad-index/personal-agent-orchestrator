@@ -18,6 +18,9 @@ type Tasks interface {
 	Get(ctx context.Context, who access.Subject, id string) (task.Entry, error)
 	Report(ctx context.Context, who access.Subject, id string, r task.Report) (task.Task, error)
 	Cancel(ctx context.Context, who access.Subject, id, reason string) (task.Task, error)
+	Comment(ctx context.Context, who access.Subject, id, text string) (task.Task, error)
+	EditTask(ctx context.Context, who access.Subject, id string, e task.Edit) (task.Task, error)
+	Release(ctx context.Context, who access.Subject, id, reason string) (task.Task, error)
 }
 
 // WithTasks offers the task tools to every subject but the governor, which
@@ -26,15 +29,18 @@ func WithTasks(t Tasks) Option { return func(s *Server) { s.tasks = t } }
 
 // The task tools.
 const (
-	ToolCreateTask = "create_task"
-	ToolListTasks  = "list_tasks"
-	ToolGetTask    = "get_task"
-	ToolReportTask = "report_task"
-	ToolCancelTask = "cancel_task"
+	ToolCreateTask  = "create_task"
+	ToolListTasks   = "list_tasks"
+	ToolGetTask     = "get_task"
+	ToolReportTask  = "report_task"
+	ToolCancelTask  = "cancel_task"
+	ToolCommentTask = "comment_task"
+	ToolEditTask    = "edit_task"
+	ToolReleaseTask = "release_task"
 )
 
 // TaskTools are the names of the task tools.
-var TaskTools = []string{ToolCreateTask, ToolListTasks, ToolGetTask, ToolReportTask, ToolCancelTask}
+var TaskTools = []string{ToolCreateTask, ToolListTasks, ToolGetTask, ToolReportTask, ToolCancelTask, ToolCommentTask, ToolEditTask, ToolReleaseTask}
 
 // TaskInfo is a task as a tool reports it.
 type TaskInfo struct {
@@ -78,6 +84,24 @@ type cancelTaskInput struct {
 	Reason string `json:"reason,omitempty" jsonschema:"why it is canceled"`
 }
 
+type commentTaskInput struct {
+	ID      string `json:"id" jsonschema:"the task's id"`
+	Comment string `json:"comment" jsonschema:"the comment, such as the answer to a question the agent working it asked"`
+}
+
+type editTaskInput struct {
+	ID          string  `json:"id" jsonschema:"the task's id"`
+	Title       *string `json:"title,omitempty" jsonschema:"the new title, if it changes"`
+	Description *string `json:"description,omitempty" jsonschema:"the new description, if it changes"`
+	Done        *string `json:"done,omitempty" jsonschema:"the new definition of done, if it changes"`
+	How         *string `json:"how,omitempty" jsonschema:"the new how, if it changes"`
+}
+
+type releaseTaskInput struct {
+	ID     string `json:"id" jsonschema:"the task's id"`
+	Reason string `json:"reason,omitempty" jsonschema:"why it is released"`
+}
+
 func (s *Server) addTaskTools(srv *mcp.Server) {
 	notDestructive := false
 	mcp.AddTool(srv, &mcp.Tool{
@@ -106,6 +130,54 @@ func (s *Server) addTaskTools(srv *mcp.Server) {
 		Description: "Cancel a task you own that is not over, or, if you carry a task-admin tag, any task you may see that is not over. It goes to the archive with the reason, and its owner and assignee are told. Canceling is gated: you may be asked to wait for the operator.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive},
 	}, s.cancelTask)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        ToolCommentTask,
+		Description: "Comment on a task you may cancel that is not over: one you own, or, if you carry a task-admin tag, any task you may see. The comment goes into its log and to the agent working it, so it is how a blocked agent's question is answered; its status is left to that agent. Its owner is told. Commenting is gated: you may be asked to wait for the operator. The agent working a task reports with report_task instead.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
+	}, s.commentTask)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        ToolEditTask,
+		Description: "Edit the text of a task you may cancel that is not over: its title, description, definition of done or how. Nothing else of it changes. The earlier text is kept in its log, the agent working it is told the new text, and its owner is told. Editing is gated: you may be asked to wait for the operator.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
+	}, s.editTask)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        ToolReleaseTask,
+		Description: "Release a task you may cancel from the agent working it, to be dispatched afresh: it must have an assignee and not be paused. The agent is told to stop, and its owner is told. Releasing is gated: you may be asked to wait for the operator.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive},
+	}, s.releaseTask)
+}
+
+func (s *Server) commentTask(ctx context.Context, req *mcp.CallToolRequest, in commentTaskInput) (*mcp.CallToolResult, taskOutput, error) {
+	if in.ID == "" {
+		return nil, taskOutput{}, errors.New("an id is required")
+	}
+	t, err := s.tasks.Comment(ctx, subject(req), in.ID, in.Comment)
+	if err != nil {
+		return nil, taskOutput{}, taskError(err)
+	}
+	return nil, taskOutput{Task: TaskInfo{Task: t, Folder: folderOf(t)}}, nil
+}
+
+func (s *Server) editTask(ctx context.Context, req *mcp.CallToolRequest, in editTaskInput) (*mcp.CallToolResult, taskOutput, error) {
+	if in.ID == "" {
+		return nil, taskOutput{}, errors.New("an id is required")
+	}
+	t, err := s.tasks.EditTask(ctx, subject(req), in.ID, task.Edit{Title: in.Title, Description: in.Description, Done: in.Done, How: in.How})
+	if err != nil {
+		return nil, taskOutput{}, taskError(err)
+	}
+	return nil, taskOutput{Task: TaskInfo{Task: t, Folder: folderOf(t)}}, nil
+}
+
+func (s *Server) releaseTask(ctx context.Context, req *mcp.CallToolRequest, in releaseTaskInput) (*mcp.CallToolResult, taskOutput, error) {
+	if in.ID == "" {
+		return nil, taskOutput{}, errors.New("an id is required")
+	}
+	t, err := s.tasks.Release(ctx, subject(req), in.ID, in.Reason)
+	if err != nil {
+		return nil, taskOutput{}, taskError(err)
+	}
+	return nil, taskOutput{Task: TaskInfo{Task: t, Folder: folderOf(t)}}, nil
 }
 
 func (s *Server) reportTask(ctx context.Context, req *mcp.CallToolRequest, in reportTaskInput) (*mcp.CallToolResult, taskOutput, error) {

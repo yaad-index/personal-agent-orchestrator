@@ -74,6 +74,30 @@ func (a taskAPI) Resume(ctx context.Context, id string) (local.TaskJSON, error) 
 	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
+func (a taskAPI) Comment(ctx context.Context, id, text string) (local.TaskJSON, error) {
+	return entry(a.svc.Comment(ctx, access.Operator, id, text))
+}
+
+func (a taskAPI) Edit(ctx context.Context, id string, e local.EditTaskJSON) (local.TaskJSON, error) {
+	return entry(a.svc.EditTask(ctx, access.Operator, id, task.Edit{Title: e.Title, Description: e.Description, Done: e.Done, How: e.How}))
+}
+
+func (a taskAPI) Release(ctx context.Context, id, reason string) (local.TaskJSON, error) {
+	return entry(a.svc.Release(ctx, access.Operator, id, reason))
+}
+
+func (a taskAPI) Accept(ctx context.Context, id string) (local.TaskJSON, error) {
+	return entry(a.svc.Accept(ctx, access.Operator, id))
+}
+
+// entry is a task that is not over, as the local channel serves it.
+func entry(t task.Task, err error) (local.TaskJSON, error) {
+	if err != nil {
+		return local.TaskJSON{}, err
+	}
+	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
+}
+
 // taskFleet is the node's agents as dispatch sees them: this node's agents, but
 // never the governor, which translates commands and runs no work.
 type taskFleet struct {

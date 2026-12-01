@@ -14,11 +14,90 @@ import (
 
 // TasksCmd groups the commands on tasks, the units of work pao dispatches.
 type TasksCmd struct {
-	List   TasksListCmd   `cmd:"" help:"List the tasks, newest first."`
-	Show   TasksShowCmd   `cmd:"" help:"Show one task."`
-	Create TasksCreateCmd `cmd:"" help:"Create a task, owned by the operator."`
-	Cancel TasksCancelCmd `cmd:"" help:"Cancel a task that is not over."`
-	Resume TasksResumeCmd `cmd:"" help:"Make a paused task open again, once its owner holds its tags."`
+	List    TasksListCmd    `cmd:"" help:"List the tasks, newest first."`
+	Show    TasksShowCmd    `cmd:"" help:"Show one task."`
+	Create  TasksCreateCmd  `cmd:"" help:"Create a task, owned by the operator."`
+	Cancel  TasksCancelCmd  `cmd:"" help:"Cancel a task that is not over."`
+	Resume  TasksResumeCmd  `cmd:"" help:"Make a paused task open again, once its owner holds its tags."`
+	Comment TasksCommentCmd `cmd:"" help:"Comment on a task that is not over; its assignee is told."`
+	Edit    TasksEditCmd    `cmd:"" help:"Edit a task's title, description, definition of done or how."`
+	Release TasksReleaseCmd `cmd:"" help:"Take a task back from its assignee, to be dispatched afresh."`
+	Accept  TasksAcceptCmd  `cmd:"" help:"Accept a task as it stands, its text and comments, so its runs are under standing authorization again."`
+}
+
+// TasksCommentCmd comments on a task as the operator.
+type TasksCommentCmd struct {
+	NodeFlags
+	ID      string `arg:"" help:"The task's id."`
+	Comment string `arg:"" help:"The comment."`
+}
+
+// Run implements tasks comment.
+func (c TasksCommentCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksCommentCmd) run(w io.Writer) error {
+	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
+		ctx, cancel := opCtx()
+		defer cancel()
+		return cl.CommentTask(ctx, c.ID, c.Comment)
+	})
+}
+
+// TasksEditCmd edits a task's text as the operator: each flag given replaces
+// that field.
+type TasksEditCmd struct {
+	NodeFlags
+	ID          string  `arg:"" help:"The task's id."`
+	Title       *string `help:"The new title."`
+	Description *string `help:"The new description."`
+	Done        *string `help:"The new definition of done."`
+	How         *string `help:"The new how."`
+}
+
+// Run implements tasks edit.
+func (c TasksEditCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksEditCmd) run(w io.Writer) error {
+	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
+		ctx, cancel := opCtx()
+		defer cancel()
+		return cl.EditTask(ctx, c.ID, local.EditTaskJSON{Title: c.Title, Description: c.Description, Done: c.Done, How: c.How})
+	})
+}
+
+// TasksReleaseCmd releases a task from its assignee as the operator.
+type TasksReleaseCmd struct {
+	NodeFlags
+	ID     string `arg:"" help:"The task's id."`
+	Reason string `help:"Why it is released."`
+}
+
+// Run implements tasks release.
+func (c TasksReleaseCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksReleaseCmd) run(w io.Writer) error {
+	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
+		ctx, cancel := opCtx()
+		defer cancel()
+		return cl.ReleaseTask(ctx, c.ID, c.Reason)
+	})
+}
+
+// TasksAcceptCmd accepts a task as it stands, as the operator.
+type TasksAcceptCmd struct {
+	NodeFlags
+	ID string `arg:"" help:"The task's id."`
+}
+
+// Run implements tasks accept.
+func (c TasksAcceptCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksAcceptCmd) run(w io.Writer) error {
+	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
+		ctx, cancel := opCtx()
+		defer cancel()
+		return cl.AcceptTask(ctx, c.ID)
+	})
 }
 
 // TasksResumeCmd resumes a paused task as the operator.
@@ -149,6 +228,12 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 	if t.StillAsk {
 		line("still ask", "yes, every call goes to the gate")
 	}
+	if t.Unaccepted {
+		line("unaccepted", fmt.Sprintf("someone else commented on or edited it; its runs go to the gate until you accept it (pao tasks accept %s)", t.ID))
+	}
+	if t.Released {
+		line("released", "yes, open again once its one-off is removed")
+	}
 	line("created", t.Created.Format(time.RFC3339))
 	line("updated", t.Updated.Format(time.RFC3339))
 	fmt.Fprintf(&b, "\n%s\n\ndone when: %s\n", t.Description, t.Done)
@@ -159,8 +244,11 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 		}
 		for _, e := range t.Log {
 			what := e.Kind
-			if e.Kind == task.EntryStatus {
+			switch e.Kind {
+			case task.EntryStatus:
 				what = "status " + string(e.Status)
+			case task.EntryEdit:
+				what = "edited " + e.Field + ", which was"
 			}
 			fmt.Fprintf(&b, "  %s  %s  %s", e.At.Format(time.RFC3339), e.By, what)
 			if e.Text != "" {
@@ -206,5 +294,19 @@ func (c TasksCreateCmd) run(w io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintln(w, t.ID)
+	return err
+}
+
+// taskAct runs an act on one task as the operator and prints its id and status.
+func (f NodeFlags) taskAct(w io.Writer, do func(*local.Client) (local.TaskJSON, error)) error {
+	cl, err := f.client()
+	if err != nil {
+		return err
+	}
+	t, err := do(cl)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s %s\n", t.ID, t.Status)
 	return err
 }

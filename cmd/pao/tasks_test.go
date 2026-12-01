@@ -104,3 +104,48 @@ func TestTasksShowSaysATaskStillAsks(t *testing.T) {
 	require.NoError(t, TasksShowCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
 	assert.Contains(t, out.String(), "still ask:   yes, every call goes to the gate")
 }
+
+// TestTheTaskActsOfADR0072SendWhatTheyWereGiven: comment, edit, release and
+// accept each reach their route with their body, an edit only the fields set.
+func TestTheTaskActsOfADR0072SendWhatTheyWereGiven(t *testing.T) {
+	desc, how := "Write it again.", ""
+	for name, c := range map[string]struct {
+		run        func(NodeFlags, *bytes.Buffer) error
+		path, body string
+	}{
+		"comment": {func(f NodeFlags, w *bytes.Buffer) error {
+			return TasksCommentCmd{NodeFlags: f, ID: sampleTask.ID, Comment: "use the staging bucket"}.run(w)
+		}, "POST /v1/tasks/" + sampleTask.ID + "/comment", `{"comment":"use the staging bucket"}`},
+		"edit": {func(f NodeFlags, w *bytes.Buffer) error {
+			return TasksEditCmd{NodeFlags: f, ID: sampleTask.ID, Description: &desc, How: &how}.run(w)
+		}, "PATCH /v1/tasks/" + sampleTask.ID, `{"description":"Write it again.","how":""}`},
+		"release": {func(f NodeFlags, w *bytes.Buffer) error {
+			return TasksReleaseCmd{NodeFlags: f, ID: sampleTask.ID, Reason: "stuck"}.run(w)
+		}, "POST /v1/tasks/" + sampleTask.ID + "/release", `{"reason":"stuck"}`},
+		"accept": {func(f NodeFlags, w *bytes.Buffer) error {
+			return TasksAcceptCmd{NodeFlags: f, ID: sampleTask.ID}.run(w)
+		}, "POST /v1/tasks/" + sampleTask.ID + "/accept", ``},
+	} {
+		s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, sampleTask) })
+		var out bytes.Buffer
+		require.NoError(t, c.run(s.flags(t), &out), name)
+		assert.Equal(t, c.path, s.path, name)
+		if c.body == "" {
+			assert.Empty(t, s.body, name)
+		} else {
+			assert.JSONEq(t, c.body, s.body, name)
+		}
+		assert.Equal(t, sampleTask.ID+" open\n", out.String(), name)
+	}
+}
+
+func TestTasksShowSaysATaskIsUnacceptedAndWhatAnEditReplaced(t *testing.T) {
+	edited := sampleTask
+	edited.Unaccepted = true
+	edited.Log = []task.LogEntry{{At: sampleTask.Created, By: "agent:boss", Kind: task.EntryEdit, Field: task.FieldDescription, Text: "Write it."}}
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, edited) })
+	var out bytes.Buffer
+	require.NoError(t, TasksShowCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
+	assert.Contains(t, out.String(), "pao tasks accept "+sampleTask.ID)
+	assert.Contains(t, out.String(), "agent:boss  edited description, which was: Write it.")
+}

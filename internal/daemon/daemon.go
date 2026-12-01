@@ -672,6 +672,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
+	tasks.Deliver = func(ctx context.Context, agent, text string) error {
+		return fleet.Deliver(ctx, agent, notifyLabel+" "+text)
+	}
 	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)))
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {

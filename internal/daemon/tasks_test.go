@@ -132,6 +132,57 @@ func TestAnOpenTaskIsDispatchedToAnAgentWithHeadroomAndTheAgentIsTold(t *testing
 	}
 }
 
+// TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask runs ADR-0072's
+// acts over the operator's surface: the comment and the edit reach the agent
+// working the task as labelled notices, and a release hands it back.
+func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
+	no := false
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
+		cfg.Profiles[0].Account = "local"
+	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
+	ctx := context.Background()
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		got, err := n.client.Task(ctx, created.ID)
+		return err == nil && got.Assignee == "a"
+	}, 10*time.Second, 20*time.Millisecond)
+	heard := func(want string) {
+		t.Helper()
+		for {
+			if m := n.next(t); m.Sender == "a" && strings.Contains(m.Text, want) {
+				return
+			}
+		}
+	}
+	heard("You are assigned task " + created.ID)
+
+	got, err := n.client.CommentTask(ctx, created.ID, "use the staging bucket")
+	require.NoError(t, err)
+	assert.Equal(t, task.EntryComment, got.Log[len(got.Log)-1].Kind)
+	heard(config.DefaultNotifyLabel + " Task " + created.ID + " (Weekly report): operator commented on it.")
+
+	desc := "Write it twice."
+	got, err = n.client.EditTask(ctx, created.ID, local.EditTaskJSON{Description: &desc})
+	require.NoError(t, err)
+	assert.Equal(t, "Write it twice.", got.Description)
+	heard(config.DefaultNotifyLabel + " Task " + created.ID + " (Weekly report): operator edited it.")
+	_, err = n.client.EditTask(ctx, created.ID, local.EditTaskJSON{})
+	assert.ErrorContains(t, err, "400", "an edit that changes nothing")
+
+	_, err = n.client.AcceptTask(ctx, created.ID)
+	assert.ErrorContains(t, err, "400", "the operator's own text leaves nothing to accept")
+
+	got, err = n.client.ReleaseTask(ctx, created.ID, "stuck")
+	require.NoError(t, err)
+	assert.Equal(t, "released from a: stuck", got.Log[len(got.Log)-1].Text)
+	heard("You are assigned task " + created.ID)
+
+	_, err = n.client.CommentTask(ctx, "t-20991231-000000-000000", "x")
+	assert.ErrorContains(t, err, "404")
+}
+
 func TestTheFleetLeavesOutTheGovernorAndRemoteAgents(t *testing.T) {
 	reg := registry.New()
 	for _, p := range []core.Profile{{Name: "a", Tags: []string{"team"}, Account: "x"}, {Name: "gov", Tags: []string{"team"}}, {Name: "far", Tags: []string{"team"}, Node: "n2"}} {
