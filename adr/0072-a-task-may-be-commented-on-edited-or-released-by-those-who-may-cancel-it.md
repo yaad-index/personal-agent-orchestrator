@@ -1,6 +1,6 @@
 # ADR 0072: A task may be commented on, edited or released by those who may cancel it
 
-**Status:** Proposed
+**Status:** Accepted (2026-12-01)
 
 **Builds on:** 0036 (tasks; the agent working a task reports on it; a task's file never holds a secret's value), 0071 (a task-admin agent sees the tasks the operator may see and may cancel them), 0060 (a task is no stronger than its owner, read afresh), 0061 (a task change reaches its owner, as a labelled notice), 0062 (standing authorization), 0068 (who may give a task its tags), 0004 (the gate). **Amends:** 0071 point 3, which allowed a task-admin agent only to cancel: it may now also comment on, edit and release a task in its view, as this ADR sets out; and 0062 point 1, which arms standing authorization on the task's owner being the operator: it now also needs the task's text to be the operator's, as point 6 sets out. **Supersedes:** nothing.
 
