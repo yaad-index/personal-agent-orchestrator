@@ -1,6 +1,6 @@
 # ADR 0071: A tag may give an agent the operator's view of tasks, and the right to cancel them
 
-**Status:** Proposed
+**Status:** Accepted (2026-12-01)
 
 **Builds on:** 0012 (humans and agents as subjects; access only by grant; tags as access scopes), 0036 (tasks; the agent reports on its own assignment), 0044 (the tag as the one capability primitive), 0060 (a trigger fires a task, no stronger than its owner), 0061 (a task change reaches its owner), 0062 (standing authorization), 0065 point 1 (a tag's definition is a bundle), 0068 (who carries a tag, who may give it, and changing tags through the operator's surface only), 0070 point 2 (a tag's skills mean nothing on a human), 0004 (the gate). **Amends:** 0012 point 2, for tasks only and narrowly: an agent carrying a task-admin tag sees tasks through the operator's grants as well as its own, never past them, so no blanket access follows. **Supersedes:** nothing.
 
