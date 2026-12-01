@@ -31,10 +31,10 @@ Each of these is an act on a task that is not over, done by someone who could al
 6. **Text the operator did not write ends a task's standing authorization until the operator accepts it.** Standing authorization (0062) lets a one-off run a task's in-scope calls without the gate asking, on the strength of a task the operator owns and wrote. Once anyone other than the operator may change the task's text, ownership alone no longer says the operator wrote it. So a comment on a task or an edit to it by anyone other than the operator turns standing authorization off for the task, not only for the run then working it:
    - From then on every run of the task, the current one and any after it, sends its calls to the gate, as if the task still asked.
    - A release (point 4) does not turn it back on. The run dispatched after a release is gated as the run before it was.
-   - It is on again only when nothing the operator has not accepted stands on the task: no text and no comment from anyone else. An edit by the operator saves the task's text as the operator's, which clears an earlier edit by someone else but not a comment, since a run can still read the comment in the task's log. A comment by someone else keeps standing authorization off until the operator accepts the task as it stands, comments included. Accepting also clears an edit by someone else. It applies again from the run's next call.
+   - It is turned back on only when the operator accepts the task as it stands: its whole text and every comment on it. An edit by the operator changes the text but does not by itself turn standing authorization back on, since an edit may leave another's text in a field it did not touch. It applies again from the run's next call.
    - Turning it off, and turning it back on, are each recorded in the task's log.
 
-   A comment by the operator neither turns it off nor turns it back on.
+   A comment or edit by the operator neither turns it off nor turns it back on.
 
 ## What this ADR deliberately does NOT decide
 
