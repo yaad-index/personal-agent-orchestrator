@@ -27,6 +27,8 @@ type Tasks interface {
 	Get(ctx context.Context, who access.Subject, id string) (task.Entry, error)
 	// Unauthorized reports a tag of t its owner no longer holds, read afresh.
 	Unauthorized(t task.Task) (string, bool)
+	// AdminTag returns a task-admin tag among tags, one a task may not carry.
+	AdminTag(tags []string) (string, bool)
 }
 
 // Engine fires triggers: their schedules on each pass, and a manual signal when
@@ -283,6 +285,9 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 	t.Owner = who.String()
 	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
 		return Trigger{}, "", fmt.Errorf("%w: %s does not hold tag %q", ErrForbidden, t.Owner, tag)
+	}
+	if tag, ok := e.Tasks.AdminTag(t.Task.Tags); ok {
+		return Trigger{}, "", fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a trigger's task may not carry (ADR-0071 point 5)", ErrInvalid, tag)
 	}
 	now := e.now()
 	// A key's hash is pao's alone to set: never one the request carries.

@@ -28,6 +28,16 @@ func TestAToolsTagsAreTheBundlesThatListIt(t *testing.T) {
 	assert.Contains(t, cfg.Orchestrator.Tags, "alice", "an empty bundle is a valid tag")
 }
 
+func TestATagsBundleMayMarkItATaskAdminTag(t *testing.T) {
+	path, err := channelsConfig(t, upstreamsConf+"tags:\n  taskmaster:\n    task_admin: true\n  ha:\n    tools: [ha__TurnOn]\n")
+	require.NoError(t, err)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.True(t, cfg.Orchestrator.TaskAdmin("taskmaster"))
+	assert.False(t, cfg.Orchestrator.TaskAdmin("ha"), "a bundle without the mark")
+	assert.False(t, cfg.Orchestrator.TaskAdmin("alice"), "a tag nothing defines")
+}
+
 func TestTheTagRegistryRejects(t *testing.T) {
 	for name, c := range map[string]struct{ body, want string }{
 		"unknown tool":    {"tags:\n  ha:\n    tools: [ha__Nope]\n", `tool "ha__Nope" is no tool this node offers`},

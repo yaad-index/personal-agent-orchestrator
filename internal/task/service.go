@@ -64,6 +64,9 @@ type Service struct {
 	HasSecret func(name string) bool
 	// Proxied says whether a tool is one of pao's proxied tools. It may be nil.
 	Proxied func(tool string) bool
+	// TaskAdmin says whether a tag's bundle marks it a task-admin tag, read
+	// afresh (ADR-0071 point 1). Nil marks none.
+	TaskAdmin func(tag string) bool
 
 	// mu serialises read-modify-write of one task file.
 	mu sync.Mutex
@@ -120,6 +123,9 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	if _, ok := s.unheld(who, t.Tags); ok {
 		return Task{}, ErrNotFound
+	}
+	if tag, ok := s.AdminTag(t.Tags); ok {
+		return Task{}, fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a task may not carry", ErrBadRequest, tag)
 	}
 	if t.Parent != "" {
 		p, _, err := s.Store.Get(t.Parent)
@@ -203,11 +209,36 @@ func (s *Service) visible(who access.Subject, t Task) bool {
 	return false
 }
 
-// readable reports whether who may list and read t: whoever may see it, and
-// the agent it is assigned to, since the task is that agent's own assignment
-// (ADR-0036 point 4).
+// readable reports whether who may list and read t: whoever may see it, the
+// agent it is assigned to, since the task is that agent's own assignment
+// (ADR-0036 point 4), and an agent carrying a task-admin tag where the
+// operator may see it, through the operator's grants read afresh (ADR-0071
+// point 2).
 func (s *Service) readable(who access.Subject, t Task) bool {
-	return s.visible(who, t) || assigned(who, t)
+	return s.visible(who, t) || assigned(who, t) || (s.admin(who) && s.visible(access.Operator, t))
+}
+
+// admin reports whether who is an agent carrying a task-admin tag now.
+func (s *Service) admin(who access.Subject) bool {
+	if who.Kind != access.KindAgent || s.Carries == nil {
+		return false
+	}
+	_, ok := s.AdminTag(s.Carries(who.Name))
+	return ok
+}
+
+// AdminTag returns a task-admin tag among tags, and whether there is one: a
+// tag a task, or a trigger's task, may not carry (ADR-0071 point 5).
+func (s *Service) AdminTag(tags []string) (string, bool) {
+	if s.TaskAdmin == nil {
+		return "", false
+	}
+	for _, tag := range tags {
+		if s.TaskAdmin(tag) {
+			return tag, true
+		}
+	}
+	return "", false
 }
 
 // approve asks the gate about an agent's request. The operator is not asked,
@@ -332,8 +363,9 @@ func (s *Service) report(ctx context.Context, who access.Subject, id string, r R
 	return t, reportNotice(t, by, was, r.Comment), nil
 }
 
-// Cancel ends a task that is not over: its owner may, and the operator may for
-// a task it can see. It goes to the archive, with the reason in its log.
+// Cancel ends a task that is not over: its owner may, the operator may for a
+// task it can see, and an agent carrying a task-admin tag may for a task it can
+// read (ADR-0071 point 3). It goes to the archive, with the reason in its log.
 func (s *Service) Cancel(ctx context.Context, who access.Subject, id, reason string) (Task, error) {
 	t, err := s.cancel(ctx, who, id, reason)
 	if err != nil {
@@ -369,13 +401,14 @@ func (s *Service) cancel(ctx context.Context, who access.Subject, id, reason str
 	if !s.readable(who, t) {
 		return Task{}, ErrNotFound
 	}
-	if who.String() != t.Owner && who.Kind != access.KindOperator {
-		return Task{}, fmt.Errorf("%w: only the task's owner or the operator cancels it", ErrDenied)
+	if who.String() != t.Owner && who.Kind != access.KindOperator && !s.admin(who) {
+		return Task{}, fmt.Errorf("%w: only the task's owner, the operator or an agent with a task-admin tag cancels it", ErrDenied)
 	}
 	if t.Status.Terminal() {
 		return Task{}, fmt.Errorf("%w: task %s is already %s", ErrBadRequest, t.ID, t.Status)
 	}
-	if err := s.approve(ctx, who, ActionCancel, map[string]string{"id": id}); err != nil {
+	// Whoever answers the gate sees what is being dropped, and whose it is.
+	if err := s.approve(ctx, who, ActionCancel, map[string]string{"id": id, "title": t.Title, "owner": t.Owner}); err != nil {
 		return Task{}, err
 	}
 	t.Status = Canceled

@@ -16,6 +16,25 @@ Agents create, read and report on tasks over pao's MCP tools: `create_task`, `li
 
 In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; one no agent or recipe here carries is marked, since nothing would run it. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
 
+## An agent that looks after tasks
+
+An agent you talk to about your work can be given your view of tasks with a task-admin tag (ADR-0071). Mark a tag's bundle in `pao.yaml`, and put the tag on the agent's file or recipe:
+
+```yaml
+tags:
+  taskmaster:
+    task_admin: true
+```
+
+An agent carrying it:
+- lists and reads every task you may see, open or archived: your own, and those whose tags your grants reach, as well as the tasks it would see anyway. It sees no further: a task whose tags your grants do not reach stays out of its sight;
+- may cancel any of those tasks that is not over. The cancel goes to the gate with the task's title and owner, is logged under the agent's name, and the task's owner and its assignee are told, as for any cancel;
+- does nothing else to a task it does not own: it does not report on one, resume one, or create one for someone else.
+
+Your grants and the tags the agent carries are read on each call, so revoking a grant or removing the tag (`pao agent tags <name> --remove taskmaster`) narrows its view from its next call. The bundle itself is read at start, like every bundle, so marking a tag or removing the mark applies when pao restarts.
+
+A task, and a trigger's task, may not carry a task-admin tag; pao refuses one that does. Whether an agent may list, read or cancel without asking is your gate policy's to say, for `pao.list_tasks`, `pao.read_task` and `pao.cancel_task`.
+
 ## Where it runs
 
 pao gives an open task to an agent that:
