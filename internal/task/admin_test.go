@@ -74,7 +74,10 @@ func TestATaskAdminAgentSeesWhatTheOperatorSeesAndNoMore(t *testing.T) {
 }
 
 // TestATaskAdminAgentsViewIsReadAfresh pins ADR-0071 points 2 and 6: the
-// operator's grants, the agent's tags and the tag's mark are read on each call.
+// operator's grants and the agent's tags are read on each call. The service
+// also asks TaskAdmin on each call, but the node builds TaskAdmin from its
+// configuration at start, so a change to the tag's mark applies only after a
+// node restart (point 6); the last case checks the service honours the answer.
 func TestATaskAdminAgentsViewIsReadAfresh(t *testing.T) {
 	ctx := context.Background()
 	boss := access.Agent("boss")
