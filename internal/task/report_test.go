@@ -224,3 +224,30 @@ func TestABrokenFileIsNotFoundToAnAgentReportingOrCanceling(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrNotFound, "the operator is told the file is broken")
 }
+
+func TestTheAssigneeListsAndReadsItsTaskWithoutAGrantOnItsTags(t *testing.T) {
+	s, _ := service(t, grants{"operator": {tagGrant("operator", "r")}})
+	tk := assignedTask(t, s, "bee")
+	other, err := s.Create(context.Background(), access.Operator, newTask("r"))
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	got, err := s.List(ctx, access.Agent("bee"))
+	require.NoError(t, err)
+	require.Len(t, got, 1, "its own task, not the unassigned one")
+	assert.Equal(t, tk.ID, got[0].Task.ID)
+	e, err := s.Get(ctx, access.Agent("bee"), tk.ID)
+	require.NoError(t, err)
+	assert.Equal(t, tk.ID, e.Task.ID)
+	_, err = s.Get(ctx, access.Agent("bee"), other.ID)
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	got, err = s.List(ctx, access.Agent("wasp"))
+	require.NoError(t, err)
+	assert.Empty(t, got, "another agent still sees nothing")
+	_, err = s.Get(ctx, access.Agent("wasp"), tk.ID)
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	_, err = s.Cancel(ctx, access.Agent("bee"), tk.ID, "")
+	assert.ErrorIs(t, err, ErrDenied, "the assignee reads its task but does not cancel it")
+}

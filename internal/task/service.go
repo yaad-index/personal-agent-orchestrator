@@ -143,12 +143,12 @@ func (s *Service) changed() {
 	}
 }
 
-// List returns the tasks who may see, the newest first, with their folders.
+// List returns the tasks who may read, the newest first, with their folders.
 func (s *Service) List(ctx context.Context, who access.Subject) ([]Entry, error) {
 	all, err := s.Store.List()
 	var out []Entry
 	for _, e := range all {
-		if s.visible(who, e.Task) {
+		if s.readable(who, e.Task) {
 			out = append(out, e)
 		}
 	}
@@ -163,14 +163,14 @@ func (s *Service) List(ctx context.Context, who access.Subject) ([]Entry, error)
 	return out, err
 }
 
-// Get returns the task of that id if who may see it. One who may not is told
+// Get returns the task of that id if who may read it. One who may not is told
 // it is not found, as if it did not exist.
 func (s *Service) Get(ctx context.Context, who access.Subject, id string) (Entry, error) {
 	t, folder, err := s.Store.Get(id)
 	if err != nil {
 		return Entry{}, s.storeError(who, err)
 	}
-	if !s.visible(who, t) {
+	if !s.readable(who, t) {
 		return Entry{}, ErrNotFound
 	}
 	if err := s.approve(ctx, who, ActionRead, map[string]string{"id": id}); err != nil {
@@ -201,6 +201,13 @@ func (s *Service) visible(who access.Subject, t Task) bool {
 		}
 	}
 	return false
+}
+
+// readable reports whether who may list and read t: whoever may see it, and
+// the agent it is assigned to, since the task is that agent's own assignment
+// (ADR-0036 point 4).
+func (s *Service) readable(who access.Subject, t Task) bool {
+	return s.visible(who, t) || assigned(who, t)
 }
 
 // approve asks the gate about an agent's request. The operator is not asked,
@@ -359,7 +366,7 @@ func (s *Service) cancel(ctx context.Context, who access.Subject, id, reason str
 	if err != nil {
 		return Task{}, s.storeError(who, err)
 	}
-	if !s.visible(who, t) {
+	if !s.readable(who, t) {
 		return Task{}, ErrNotFound
 	}
 	if who.String() != t.Owner && who.Kind != access.KindOperator {
