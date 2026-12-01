@@ -32,7 +32,7 @@ That fits an agent that works tasks. It does not fit an agent a person uses to l
    - A task may not carry a task-admin tag. Creating a task, or a trigger whose task would carry one (0060), is refused, so a one-off launched for a task never carries it through the task's tags (0068 point 6).
    - On a user it means nothing for that user's own view, as 0070 point 2 holds for a skill on a human. A user holding it only bounds what the user may give (0068 point 3).
 
-6. **Marking a tag task-admin, or removing the mark, takes effect at the agent's next call.** A tag definition change is read afresh, as grants and bundles are (0065 point 10). An agent that loses the tag, or whose tag loses the flag, sees only the tasks its own grants and assignments show again from its next call.
+6. **Marking a tag task-admin, or removing the mark, takes effect when the node restarts; giving or taking the tag takes effect at the agent's next call.** The mark is part of the tag's definition in the node's configuration, which the node reads when it starts, so a change to it applies from the next restart, as any change to a tag's definition does today. Which tags an agent carries, and the operator's grants, are still read on each call (point 2). An agent given a task-admin tag at runtime gains the view at its next call. An agent that loses the tag sees only the tasks its own grants and assignments show from its next call.
 
 ## What this ADR deliberately does NOT decide
 
