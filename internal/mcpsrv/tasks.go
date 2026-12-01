@@ -87,7 +87,7 @@ func (s *Server) addTaskTools(srv *mcp.Server) {
 	}, s.createTask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolListTasks,
-		Description: "List the tasks you may see, newest first: those you own, and those whose tags your access reaches.",
+		Description: "List the tasks you may see, newest first: those you own, those assigned to you, and those whose tags your access reaches.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.listTasks)
 	mcp.AddTool(srv, &mcp.Tool{
