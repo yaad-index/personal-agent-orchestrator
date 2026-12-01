@@ -28,6 +28,10 @@ type Bundle struct {
 	// Skills are the names of the skills the tag carries, each looked up in
 	// the skills sources of the agent carrying it (ADR-0070 point 2).
 	Skills []string `yaml:"skills"`
+	// TaskAdmin makes the tag a task-admin tag (ADR-0071): an agent carrying
+	// it lists and reads the tasks the operator may see, and may cancel one
+	// that is not over. A task may not carry it.
+	TaskAdmin bool `yaml:"task_admin"`
 }
 
 // BundleRule is a deny or an ask on one of the bundle's tools. A bundle never
@@ -100,6 +104,10 @@ func checkBundles(o Orchestrator) error {
 	}
 	return nil
 }
+
+// TaskAdmin reports whether the tag's bundle marks it a task-admin tag
+// (ADR-0071 point 1). A tag nothing defines is not one.
+func (o Orchestrator) TaskAdmin(tag string) bool { return o.Tags[tag].TaskAdmin }
 
 // BundlesOf are the tags whose bundles carry the tool, sorted.
 func (o Orchestrator) BundlesOf(tool string) []string {

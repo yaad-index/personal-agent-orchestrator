@@ -199,6 +199,7 @@ tags:
 - **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries. pao's own tools that no tag carries, such as the governor's `propose_command`, are still reached by a grant naming the tool.
 - **A command grant** is already the tag of its own name, carrying its `exec__` tool. Another tag may list that tool too.
 - **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.
+- **A task-admin tag** has `task_admin: true` in its bundle (ADR-0071). An agent carrying it sees the tasks you may see and may cancel them; see [tasks.md](tasks.md#an-agent-that-looks-after-tasks).
 - **A tag no bundle defines** is empty: it carries nothing. Owner tags such as `alice`, and `main`, need no entry. An empty one may still be written (`alice: {}`) to document it.
 - **Names:** a tag may not reuse an agent's name.
 - **Upgrading:** an agent used to reach a tool only by a grant, so carrying a tag starts to give its bundle's tools when you upgrade. pao converts once, and won't start until it has. `pao config migrate` turns each `agent:X → tool-tag B` grant into the tag `B` on agent X's file and removes the grant: X keeps exactly the tools it had. It refuses, listing each:

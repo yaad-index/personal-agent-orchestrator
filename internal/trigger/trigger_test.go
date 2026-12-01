@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,17 @@ type fakeTasks struct {
 	// getErr, when set, is what reading a task answers; askedAs who read it
 	getErr  error
 	askedAs []access.Subject
+	// admin are the task-admin tags
+	admin []string
+}
+
+func (f *fakeTasks) AdminTag(tags []string) (string, bool) {
+	for _, tag := range tags {
+		if slices.Contains(f.admin, tag) {
+			return tag, true
+		}
+	}
+	return "", false
 }
 
 func (f *fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (task.Task, error) {
@@ -159,6 +171,22 @@ func TestAFiringMakesATaskOwnedByTheTriggersOwnerAndLinkedToIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ft.made[0].ID, got.LastTask)
 	assert.Equal(t, "fired by a time signal", got.Log[len(got.Log)-1].Text)
+}
+
+func TestATriggerWhoseTaskWouldCarryATaskAdminTagIsRefused(t *testing.T) {
+	e, ft, _, _ := engine(t)
+	ft.held["operator"] = []string{"reports", "taskmaster"}
+	ft.admin = []string{"taskmaster"}
+	tr := report("weekly", Signal{Kind: SignalTime, Every: "1h"})
+	tr.Task.Tags = []string{"reports", "taskmaster"}
+	_, _, err := e.Set(access.Operator, tr)
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.ErrorContains(t, err, `"taskmaster"`)
+	_, err = e.Store.Get("weekly")
+	assert.Error(t, err, "nothing is stored")
+
+	_, _, err = e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Every: "1h"}))
+	assert.NoError(t, err, "a trigger without it is made as before")
 }
 
 func TestATriggerWhoseLastTaskIsOpenSkipsAndSaysSo(t *testing.T) {

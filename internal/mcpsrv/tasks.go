@@ -87,7 +87,7 @@ func (s *Server) addTaskTools(srv *mcp.Server) {
 	}, s.createTask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolListTasks,
-		Description: "List the tasks you may see, newest first: those you own, those assigned to you, and those whose tags your access reaches.",
+		Description: "List the tasks you may see, newest first: those you own, those assigned to you, and those whose tags your access reaches. An agent carrying a task-admin tag also sees every task the operator may see.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.listTasks)
 	mcp.AddTool(srv, &mcp.Tool{
@@ -103,7 +103,7 @@ func (s *Server) addTaskTools(srv *mcp.Server) {
 	destructive := true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolCancelTask,
-		Description: "Cancel a task you own that is not over. It goes to the archive with the reason. Canceling is gated: you may be asked to wait for the operator.",
+		Description: "Cancel a task you own that is not over, or, if you carry a task-admin tag, any task you may see that is not over. It goes to the archive with the reason, and its owner and assignee are told. Canceling is gated: you may be asked to wait for the operator.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive},
 	}, s.cancelTask)
 }

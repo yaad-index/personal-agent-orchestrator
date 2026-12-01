@@ -559,7 +559,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		}},
 	}
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
-		HasSecret: taskHasSecret(cfg.Orchestrator)}
+		HasSecret: taskHasSecret(cfg.Orchestrator), TaskAdmin: cfg.Orchestrator.TaskAdmin}
 	execs := &execer{grants: cfg.Orchestrator.CommandGrants, bundlesOf: cfg.Orchestrator.BundlesOf, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
 		workdir: func(agent string) (string, bool) {
 			p, _, ok := reg.Lookup(agent)
