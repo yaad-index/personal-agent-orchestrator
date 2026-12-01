@@ -96,6 +96,15 @@ type Task struct {
 	// for a task with a secret so it can be removed with the agent (ADR-0037
 	// point 3). It names a path, not anything in it.
 	Transcript string `yaml:"transcript,omitempty" json:"transcript,omitempty"`
+	// Released says the task was taken back from its one-off to be dispatched
+	// afresh (ADR-0072 point 4): it is open, but not handed out until the
+	// one-off is removed.
+	Released bool `yaml:"released,omitempty" json:"released,omitempty"`
+	// Unaccepted says someone other than the operator commented on or edited
+	// the operator's task since the operator last accepted it as it stands:
+	// none of its runs is under standing authorization until the operator
+	// accepts it again (ADR-0072 point 6).
+	Unaccepted bool `yaml:"unaccepted,omitempty" json:"unaccepted,omitempty"`
 	// Created and Updated are when it was made and last changed.
 	Created time.Time `yaml:"created" json:"created"`
 	Updated time.Time `yaml:"updated" json:"updated"`
@@ -111,6 +120,9 @@ const (
 	EntryComment = "comment"
 	EntryStatus  = "status"
 	EntryLog     = "log"
+	// EntryEdit records a change to a field of the task's text, with the text
+	// it replaced (ADR-0072 point 3).
+	EntryEdit = "edit"
 )
 
 // LogEntry is one thing reported on a task.
@@ -121,7 +133,10 @@ type LogEntry struct {
 	Kind string `yaml:"kind" json:"kind"`
 	// Status is the status set, on a status entry.
 	Status Status `yaml:"status,omitempty" json:"status,omitempty"`
-	Text   string `yaml:"text,omitempty" json:"text,omitempty"`
+	// Field is the field changed, on an edit entry, whose Text is the text
+	// that field held before.
+	Field string `yaml:"field,omitempty" json:"field,omitempty"`
+	Text  string `yaml:"text,omitempty" json:"text,omitempty"`
 }
 
 // The bounds on a task's log.
@@ -135,8 +150,8 @@ const (
 func (s Status) Terminal() bool { return s == Done || s == Failed || s == Canceled }
 
 // stopped reports whether the task's agent has no more work on it: the task
-// is over, or paused.
-func (t Task) stopped() bool { return t.Status.Terminal() || t.Status == Paused }
+// is over, paused, or released from it.
+func (t Task) stopped() bool { return t.Status.Terminal() || t.Status == Paused || t.Released }
 
 // add appends e to the log, letting the oldest entries go past MaxLog.
 func (t *Task) add(e LogEntry) {
@@ -223,13 +238,19 @@ func (t Task) Validate() error {
 	}
 	for i, e := range t.Log {
 		switch {
-		case e.Kind != EntryComment && e.Kind != EntryStatus && e.Kind != EntryLog:
-			return fmt.Errorf("log[%d]: kind %q is not comment, status or log", i, e.Kind)
+		case e.Kind != EntryComment && e.Kind != EntryStatus && e.Kind != EntryLog && e.Kind != EntryEdit:
+			return fmt.Errorf("log[%d]: kind %q is not comment, status, log or edit", i, e.Kind)
+		case e.Kind == EntryEdit && !slices.Contains(EditFields, e.Field):
+			return fmt.Errorf("log[%d]: an edit names a field of title, description, done or how, not %q", i, e.Field)
+		case e.Kind != EntryEdit && e.Field != "":
+			return fmt.Errorf("log[%d]: only an edit entry names a field", i)
+		case e.Kind == EntryEdit && len(e.Text) > MaxText:
+			return fmt.Errorf("log[%d]: text must be at most %d bytes", i, MaxText)
 		case e.Kind == EntryStatus && !e.Status.Valid():
 			return fmt.Errorf("log[%d]: status %q is not a task status", i, e.Status)
 		case e.Kind != EntryStatus && e.Status != "":
 			return fmt.Errorf("log[%d]: only a status entry sets a status", i)
-		case len(e.Text) > MaxEntry:
+		case e.Kind != EntryEdit && len(e.Text) > MaxEntry:
 			return fmt.Errorf("log[%d]: text must be at most %d bytes", i, MaxEntry)
 		case e.By == "":
 			return fmt.Errorf("log[%d]: by is required", i)

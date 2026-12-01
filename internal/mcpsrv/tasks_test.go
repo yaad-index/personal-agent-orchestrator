@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,6 +58,29 @@ func (f fakeTasks) Cancel(_ context.Context, who access.Subject, id, reason stri
 		return task.Task{}, f.err
 	}
 	return task.Task{ID: id, Status: task.Canceled}, nil
+}
+
+func (f fakeTasks) Comment(_ context.Context, who access.Subject, id, text string) (task.Task, error) {
+	*f.calls = append(*f.calls, "comment "+who.String()+" "+id+" "+text)
+	return task.Task{ID: id, Status: task.Blocked}, f.err
+}
+
+func (f fakeTasks) EditTask(_ context.Context, who access.Subject, id string, e task.Edit) (task.Task, error) {
+	var set []string
+	for _, p := range []*string{e.Title, e.Description, e.Done, e.How} {
+		if p == nil {
+			set = append(set, "-")
+			continue
+		}
+		set = append(set, *p)
+	}
+	*f.calls = append(*f.calls, "edit "+who.String()+" "+id+" "+strings.Join(set, "|"))
+	return task.Task{ID: id, Status: task.Running}, f.err
+}
+
+func (f fakeTasks) Release(_ context.Context, who access.Subject, id, reason string) (task.Task, error) {
+	*f.calls = append(*f.calls, "release "+who.String()+" "+id+" "+reason)
+	return task.Task{ID: id, Status: task.Open}, f.err
 }
 
 func newFakeTasks() fakeTasks { return fakeTasks{calls: &[]string{}, news: &[]task.New{}} }
@@ -149,6 +173,43 @@ func TestReportAndCancelCallTheServiceAndSayWhereTheTaskIsKept(t *testing.T) {
 		isErr, text := toolText(t, cs, tool, map[string]any{"id": ""})
 		assert.True(t, isErr, tool)
 		assert.Contains(t, text, "an id is required", tool)
+	}
+}
+
+// TestCommentEditAndReleaseCallTheServiceAsTheResolvedSubject: each passes
+// what it was given, an edit only the fields set (ADR-0072).
+func TestCommentEditAndReleaseCallTheServiceAsTheResolvedSubject(t *testing.T) {
+	ft := newFakeTasks()
+	url := serve(t, sampleOps, staticResolver{"b": access.Agent("boss")}, WithTasks(ft))
+	cs := connect(t, url, "b")
+	id := "t-20261121-183000-abcdef"
+
+	got := structured[taskOutput](t, cs, ToolCommentTask, map[string]any{"id": id, "comment": "use the staging bucket"})
+	assert.Equal(t, task.FolderOpen, got.Task.Folder)
+	structured[taskOutput](t, cs, ToolEditTask, map[string]any{"id": id, "description": "new", "how": ""})
+	structured[taskOutput](t, cs, ToolReleaseTask, map[string]any{"id": id, "reason": "stuck"})
+	assert.Equal(t, []string{
+		"comment agent:boss " + id + " use the staging bucket",
+		"edit agent:boss " + id + " -|new|-|",
+		"release agent:boss " + id + " stuck",
+	}, *ft.calls)
+
+	for tool, args := range map[string]map[string]any{
+		ToolCommentTask: {"id": "", "comment": "x"},
+		ToolEditTask:    {"id": ""},
+		ToolReleaseTask: {"id": ""},
+	} {
+		isErr, text := toolText(t, cs, tool, args)
+		assert.True(t, isErr, tool)
+		assert.Contains(t, text, "an id is required", tool)
+	}
+}
+
+func TestCommentEditAndReleaseAreAsked(t *testing.T) {
+	for _, r := range GateRules(DefaultServerName) {
+		for _, action := range []string{task.ActionComment, task.ActionEdit, task.ActionRelease, task.ActionAccept} {
+			assert.NotEqual(t, action, r.Tool, "not classified, so it is asked")
+		}
 	}
 }
 

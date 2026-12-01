@@ -75,6 +75,24 @@ func TestAnOperatorsOptedInRunCoversItsOwnScopeAlone(t *testing.T) {
 	assert.Empty(t, p)
 }
 
+// TestARunOfATaskSomeoneElseWroteIntoIsNotCovered pins ADR-0072 point 6: a
+// task the operator has not accepted since another commented on or edited it
+// runs under the gate, whichever run it is.
+func TestARunOfATaskSomeoneElseWroteIntoIsNotCovered(t *testing.T) {
+	run := haRun()
+	run.Unaccepted = true
+	var p pauses
+	s := newStanding(&fakeRuns{run: run, has: true}, p.pause, []string{"ha"}, haTools)
+	for _, tool := range []string{"pao.ha__HassTurnOn", "Write"} {
+		got, _ := s.Covers(context.Background(), "writer-a", tool)
+		assert.Equal(t, gate.NotCovered, got, tool)
+	}
+	run.Unaccepted = false
+	s = newStanding(&fakeRuns{run: run, has: true}, p.pause, []string{"ha"}, haTools)
+	got, _ := s.Covers(context.Background(), "writer-a", "Write")
+	assert.Equal(t, gate.Covered, got, "accepted, it is covered again")
+}
+
 func TestTheShellIsNeverInScopeDeclaredOrImplied(t *testing.T) {
 	run := haRun()
 	run.Attachments = task.Attachments{Tools: []string{"Bash", "Write"}, Scripts: []string{"sweep.sh"}}

@@ -55,6 +55,10 @@ type Service struct {
 	// Tell hands text to an agent as a message from pao: a canceled task's
 	// assignee is told to stop. It may be nil.
 	Tell func(ctx context.Context, agent, text string) error
+	// Deliver hands a labelled notice to an agent's session, starting it if
+	// it is stopped: a comment on or an edit to a task reaches its assignee
+	// this way (ADR-0072 points 2 and 3). It may be nil.
+	Deliver func(ctx context.Context, agent, text string) error
 	// Notify tells a task's owner, as grants name it, of a change to the task
 	// (ADR-0061). It delivers and logs what it could not deliver; it may be
 	// nil.
@@ -334,6 +338,9 @@ func (s *Service) report(ctx context.Context, who access.Subject, id string, r R
 		return Task{}, "", ErrNotAssignee
 	}
 	if t.stopped() {
+		if t.Released {
+			return Task{}, "", fmt.Errorf("%w: task %s was released from you and takes no more reports from you", ErrBadRequest, t.ID)
+		}
 		return Task{}, "", fmt.Errorf("%w: task %s is %s and takes no more reports", ErrBadRequest, t.ID, t.Status)
 	}
 	if err := s.approve(ctx, who, ActionReport, map[string]string{"id": id, "status": string(r.Status)}); err != nil {

@@ -37,6 +37,29 @@ type TasksAPI interface {
 	Cancel(ctx context.Context, id, reason string) (TaskJSON, error)
 	// Resume makes a paused task open again, once its owner holds its tags.
 	Resume(ctx context.Context, id string) (TaskJSON, error)
+	// Comment adds the operator's comment to a task and delivers it to its
+	// assignee (ADR-0072 point 2).
+	Comment(ctx context.Context, id, text string) (TaskJSON, error)
+	// Edit changes a task's text (ADR-0072 point 3).
+	Edit(ctx context.Context, id string, e EditTaskJSON) (TaskJSON, error)
+	// Release takes a task back from its assignee (ADR-0072 point 4).
+	Release(ctx context.Context, id, reason string) (TaskJSON, error)
+	// Accept accepts a task as it stands, turning its standing authorization
+	// back on (ADR-0072 point 6).
+	Accept(ctx context.Context, id string) (TaskJSON, error)
+}
+
+// CommentTaskJSON is a comment on a task.
+type CommentTaskJSON struct {
+	Comment string `json:"comment"`
+}
+
+// EditTaskJSON is an edit to a task's text: each field present replaces it.
+type EditTaskJSON struct {
+	Title       *string `json:"title,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Done        *string `json:"done,omitempty"`
+	How         *string `json:"how,omitempty"`
 }
 
 // WithTasks serves the task routes.
@@ -51,6 +74,52 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/tasks/{id}", s.auth(s.getTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/cancel", s.auth(s.cancelTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/resume", s.auth(s.resumeTask))
+	mux.HandleFunc("POST /v1/tasks/{id}/comment", s.auth(s.commentTask))
+	mux.HandleFunc("PATCH /v1/tasks/{id}", s.auth(s.editTask))
+	mux.HandleFunc("POST /v1/tasks/{id}/release", s.auth(s.releaseTask))
+	mux.HandleFunc("POST /v1/tasks/{id}/accept", s.auth(s.acceptTask))
+}
+
+func (s *Server) commentTask(w http.ResponseWriter, r *http.Request) {
+	var req CommentTaskJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "a comment is a JSON object")
+		return
+	}
+	s.taskReply(w)(s.tasks.Comment(r.Context(), r.PathValue("id"), req.Comment))
+}
+
+func (s *Server) editTask(w http.ResponseWriter, r *http.Request) {
+	var req EditTaskJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "an edit is a JSON object")
+		return
+	}
+	s.taskReply(w)(s.tasks.Edit(r.Context(), r.PathValue("id"), req))
+}
+
+func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
+	var req CancelTaskJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "a release request is a JSON object")
+		return
+	}
+	s.taskReply(w)(s.tasks.Release(r.Context(), r.PathValue("id"), req.Reason))
+}
+
+func (s *Server) acceptTask(w http.ResponseWriter, r *http.Request) {
+	s.taskReply(w)(s.tasks.Accept(r.Context(), r.PathValue("id")))
+}
+
+// taskReply writes a task, or the error that stopped the act on it.
+func (s *Server) taskReply(w http.ResponseWriter) func(TaskJSON, error) {
+	return func(t TaskJSON, err error) {
+		if err != nil {
+			writeError(w, taskStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	}
 }
 
 func (s *Server) resumeTask(w http.ResponseWriter, r *http.Request) {
@@ -159,6 +228,34 @@ func (c *Client) ResumeTask(ctx context.Context, id string) (TaskJSON, error) {
 func (c *Client) CancelTask(ctx context.Context, id, reason string) (TaskJSON, error) {
 	var out TaskJSON
 	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/cancel", CancelTaskJSON{Reason: reason}, http.StatusOK, &out)
+	return out, err
+}
+
+// CommentTask comments on a task as the operator.
+func (c *Client) CommentTask(ctx context.Context, id, text string) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/comment", CommentTaskJSON{Comment: text}, http.StatusOK, &out)
+	return out, err
+}
+
+// EditTask edits a task's text as the operator.
+func (c *Client) EditTask(ctx context.Context, id string, e EditTaskJSON) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPatch, "/v1/tasks/"+url.PathEscape(id), e, http.StatusOK, &out)
+	return out, err
+}
+
+// ReleaseTask releases a task from its assignee as the operator.
+func (c *Client) ReleaseTask(ctx context.Context, id, reason string) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/release", CancelTaskJSON{Reason: reason}, http.StatusOK, &out)
+	return out, err
+}
+
+// AcceptTask accepts a task as it stands, as the operator.
+func (c *Client) AcceptTask(ctx context.Context, id string) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/accept", nil, http.StatusOK, &out)
 	return out, err
 }
 

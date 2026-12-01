@@ -290,6 +290,13 @@ func (d *Dispatcher) remove(ctx context.Context, id string) {
 	}
 	t.Removed = true
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryLog, Text: text})
+	if t.Released && !t.Status.Terminal() {
+		// A released task is dispatched afresh once its one-off is gone, as if
+		// never handed out (ADR-0072 point 4).
+		t.Assignee, t.OneOff, t.Removed, t.Transcript, t.Released = "", false, false, "", false
+		t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryLog, Text: "open to be dispatched afresh"})
+		defer d.Svc.changed()
+	}
 	if err := d.Svc.Store.Put(folder, t); err != nil {
 		slog.Warn("dispatch: could not note a removed one-off", "task", id, "error", err)
 	}
