@@ -52,6 +52,90 @@ type service struct {
 	dmStatus int  // answer a private conversation's opening with this status
 	// closeWith, when set, closes the gateway with this code instead of ready.
 	closeWith int
+	// edits are the messages the bot changed; answers what it said to presses
+	// (acknowledgements, answers, follow-ups and take-backs), in order.
+	edits    []call
+	answers  []call
+	failEdit bool
+	// botPresser makes the next press a bot's.
+	botPresser bool
+}
+
+// call is one request to the fake: its method, path and body.
+type call struct {
+	Method, Path string
+	Body         map[string]any
+}
+
+func (c call) content() string { s, _ := c.Body["content"].(string); return s }
+
+// interaction answers the requests about a press, which carry the press's own
+// token in the path and no credential.
+func (s *service) interaction(w http.ResponseWriter, r *http.Request, path string) {
+	if r.Header.Get("Authorization") != "" {
+		http.Error(w, "unexpected credential", http.StatusBadRequest)
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	var in map[string]any
+	_ = json.Unmarshal(body, &in)
+	s.mu.Lock()
+	s.answers = append(s.answers, call{Method: r.Method, Path: path, Body: in})
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method {
+	case http.MethodPost:
+		if strings.HasSuffix(path, "/callback") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"2","channel_id":"1","type":0,"content":"","author":{"id":"`+selfID+`","username":"bot"}}`)
+	case http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		_, _ = io.WriteString(w, `{"id":"3","channel_id":"1","type":0,"content":"","author":{"id":"`+selfID+`","username":"bot"}}`)
+	}
+}
+
+func (s *service) said() []call {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]call(nil), s.answers...)
+}
+
+func (s *service) changed() []call {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]call(nil), s.edits...)
+}
+
+// pushPress sends the bot a press of the button carrying command, under message
+// msgID in channel, by presser; in a group when guild is set.
+func (s *service) pushPress(presser, channel, msgID, command string, guild bool) {
+	s.t.Helper()
+	who := map[string]any{"id": presser, "username": "u" + presser, "global_name": "Person " + presser}
+	s.mu.Lock()
+	who["bot"] = s.botPresser
+	s.mu.Unlock()
+	m := msg(msgID, channel, selfID, "question")
+	ch := map[string]any{"id": channel, "type": 1}
+	d := map[string]any{
+		"id": "800", "application_id": selfID, "type": 3, "token": "PRESS-TOKEN", "version": 1,
+		"data": map[string]any{"custom_id": command, "component_type": 2}, "message": m, "channel": ch,
+		"entitlements": []any{}, "authorizing_integration_owners": map[string]any{}, "context": 0,
+	}
+	if guild {
+		ch["type"], ch["guild_id"] = 0, guildID
+		d["guild_id"] = guildID
+		d["member"] = map[string]any{"user": who, "roles": []any{}, "joined_at": "2026-01-01T00:00:00Z", "permissions": "0"}
+	} else {
+		d["user"] = who
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	require.NotNil(s.t, s.conn, "the gateway is not open")
+	s.seq++
+	require.NoError(s.t, s.conn.WriteJSON(map[string]any{"op": 0, "t": "INTERACTION_CREATE", "s": s.seq, "d": d}))
 }
 
 // post is one message the bot posted.
@@ -75,6 +159,10 @@ func (s *service) gateway() string { return "ws" + strings.TrimPrefix(s.ts.URL, 
 func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/gw" {
 		s.gw(w, r)
+		return
+	}
+	if path := strings.TrimPrefix(r.URL.Path, "/api/v10"); strings.HasPrefix(path, "/interactions/") || strings.HasPrefix(path, "/webhooks/") {
+		s.interaction(w, r, path)
 		return
 	}
 	if r.Header.Get("Authorization") != "Bot "+tok {
@@ -103,6 +191,14 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = io.WriteString(w, `{"id":"7`+who+`","type":1,"recipients":[{"id":"`+who+`","username":"p"}]}`)
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/channels/") && strings.Contains(path, "/messages/"):
+		s.edits = append(s.edits, call{Method: r.Method, Path: path, Body: in})
+		if s.failEdit {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"code":50005,"message":"Cannot edit a message authored by another user"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"1","channel_id":"1","type":0,"content":"","author":{"id":"`+selfID+`","username":"bot"}}`)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/channels/") && strings.HasSuffix(path, "/messages"):
 		ch := strings.TrimSuffix(strings.TrimPrefix(path, "/channels/"), "/messages")
 		content, _ := in["content"].(string)
