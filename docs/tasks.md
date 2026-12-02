@@ -150,7 +150,7 @@ A trigger fires a task (ADR-0060): on a schedule, or by hand. Each firing makes 
 name: weekly-report
 signal:
   kind: time        # or manual, or call
-  daily: "07:30"    # node local time; or every: 6h (at least 1m)
+  daily: "07:30"    # node local time; or weekly: "Sun 07:30", or every: 6h (at least 1m)
 task:
   title: Weekly report
   description: Write the weekly report.
@@ -167,6 +167,7 @@ pao triggers resume weekly-report
 pao triggers remove weekly-report
 ```
 
+- A schedule is one of `daily`, `weekly` or `every`. `daily` and `weekly` follow the node's clock, so a firing stays at its time of day across a change to or from summer time. `weekly` names a day by its first three letters, in any case. `every` counts from the last firing.
 - pao checks schedules about once a minute, so a firing may come a minute or two late. Exact-time work belongs to the system's own scheduler. A trigger whose times were missed while pao was down fires once at start, for the latest of them.
 - A trigger does not fire while the last task it made is not over. The skipped firing is recorded in its log, and firing it by hand is refused until that task is done, failed or canceled.
 - The owner must hold every tag of the task when the trigger is set, and again each time it fires. If the owner has lost one, the trigger is paused, it makes no task, and the operator is told. `pao triggers resume` makes it active again once the tag is held; the times it missed while paused are not fired.

@@ -54,6 +54,9 @@ type Signal struct {
 	// Daily fires a time signal once a day at this time, "HH:MM", in the
 	// node's local time.
 	Daily string `yaml:"daily,omitempty" json:"daily,omitempty"`
+	// Weekly fires a time signal once a week on this day at this time,
+	// "Mon 07:30", in the node's local time.
+	Weekly string `yaml:"weekly,omitempty" json:"weekly,omitempty"`
 }
 
 // Spec is the task a trigger fires, defined inline (ADR-0060 point 1).
@@ -146,27 +149,59 @@ func (s Spec) isZero() bool {
 func (s Signal) validate() error {
 	switch s.Kind {
 	case SignalManual, SignalCall:
-		if s.Every != "" || s.Daily != "" {
+		if s.Every != "" || s.Daily != "" || s.Weekly != "" {
 			return fmt.Errorf("a %s signal has no schedule", s.Kind)
 		}
 		return nil
 	case SignalTime:
-		if (s.Every == "") == (s.Daily == "") {
-			return errors.New("a time signal has one of every or daily")
+		set := 0
+		for _, v := range []string{s.Every, s.Daily, s.Weekly} {
+			if v != "" {
+				set++
+			}
 		}
-		if s.Every != "" {
+		if set != 1 {
+			return errors.New("a time signal has one of every, daily or weekly")
+		}
+		switch {
+		case s.Every != "":
 			d, err := time.ParseDuration(s.Every)
 			if err != nil || d < MinEvery {
 				return fmt.Errorf("every %q must be a duration of at least %s", s.Every, MinEvery)
 			}
-			return nil
-		}
-		if _, _, err := clock(s.Daily); err != nil {
-			return err
+		case s.Daily != "":
+			if _, _, err := clock(s.Daily); err != nil {
+				return err
+			}
+		default:
+			if _, _, _, err := week(s.Weekly); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
 	return fmt.Errorf("signal kind %q is not %s, %s or %s", s.Kind, SignalTime, SignalManual, SignalCall)
+}
+
+// weekdays are the days a weekly signal names, as it writes them.
+var weekdays = map[string]time.Weekday{
+	"mon": time.Monday, "tue": time.Tuesday, "wed": time.Wednesday, "thu": time.Thursday,
+	"fri": time.Friday, "sat": time.Saturday, "sun": time.Sunday,
+}
+
+// week reads a weekly signal, "Mon 07:30": a day's first three letters, in
+// any case, and a time of day.
+func week(s string) (time.Weekday, int, int, error) {
+	day, at, _ := strings.Cut(s, " ")
+	d, known := weekdays[strings.ToLower(day)]
+	if !known {
+		return 0, 0, 0, fmt.Errorf("weekly %q must be a day and a time of day, such as \"Mon 07:30\"", s)
+	}
+	h, m, err := clock(at)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("weekly %q must be a day and a time of day, such as \"Mon 07:30\"", s)
+	}
+	return d, h, m, nil
 }
 
 func clock(s string) (int, int, error) {
@@ -201,7 +236,7 @@ func (t Trigger) Due(now time.Time) (time.Time, bool) {
 		}
 		// the latest step at or before now
 		at = at.Add(now.Sub(at) / every * every)
-	} else {
+	} else if t.Signal.Daily != "" {
 		h, m, err := clock(t.Signal.Daily)
 		if err != nil {
 			return time.Time{}, false
@@ -210,6 +245,19 @@ func (t Trigger) Due(now time.Time) (time.Time, bool) {
 		at = time.Date(local.Year(), local.Month(), local.Day(), h, m, 0, 0, time.Local)
 		if at.After(now) {
 			at = at.AddDate(0, 0, -1)
+		}
+	} else {
+		d, h, m, err := week(t.Signal.Weekly)
+		if err != nil {
+			return time.Time{}, false
+		}
+		// the day's time this week, moved back to the named day, and a week
+		// further back if that is still to come
+		local := now.In(time.Local)
+		back := (int(local.Weekday()) - int(d) + 7) % 7
+		at = time.Date(local.Year(), local.Month(), local.Day()-back, h, m, 0, 0, time.Local)
+		if at.After(now) {
+			at = at.AddDate(0, 0, -7)
 		}
 	}
 	if !at.After(since) {

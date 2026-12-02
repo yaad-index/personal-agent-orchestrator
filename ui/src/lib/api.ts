@@ -349,6 +349,8 @@ export interface Signal {
   kind: SignalKind;
   every?: string;
   daily?: string;
+  // "Mon 07:30": a day and a time of day, in the node's time zone
+  weekly?: string;
 }
 
 export interface TriggerTask {

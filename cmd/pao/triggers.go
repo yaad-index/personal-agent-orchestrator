@@ -54,6 +54,8 @@ func signalText(s trigger.Signal) string {
 		return "every " + s.Every
 	case s.Daily != "":
 		return "daily " + s.Daily
+	case s.Weekly != "":
+		return "weekly " + s.Weekly
 	}
 	return s.Kind
 }

@@ -137,15 +137,18 @@ func TestATriggerIsWhole(t *testing.T) {
 	good.State, good.Owner = Active, "operator"
 	require.NoError(t, good.Validate())
 	for want, edit := range map[string]func(*Trigger){
-		"name":                   func(t *Trigger) { t.Name = "Not Valid" },
-		"state":                  func(t *Trigger) { t.State = "on" },
-		"signal kind":            func(t *Trigger) { t.Signal = Signal{Kind: "event"} },
-		"one of every or daily":  func(t *Trigger) { t.Signal = Signal{Kind: SignalTime} },
-		"at least 1m0s":          func(t *Trigger) { t.Signal.Every = "30s" },
-		"HH:MM":                  func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Daily: "7am"} },
-		"a manual signal has no": func(t *Trigger) { t.Signal = Signal{Kind: SignalManual, Every: "1h"} },
-		"at least one tag":       func(t *Trigger) { t.Task.Tags = nil },
-		"title must be one line": func(t *Trigger) { t.Task.Title = "" },
+		"name":                          func(t *Trigger) { t.Name = "Not Valid" },
+		"state":                         func(t *Trigger) { t.State = "on" },
+		"signal kind":                   func(t *Trigger) { t.Signal = Signal{Kind: "event"} },
+		"one of every, daily or weekly": func(t *Trigger) { t.Signal = Signal{Kind: SignalTime} },
+		"weekly \"Sunday 03:00\"":       func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Weekly: "Sunday 03:00"} },
+		"weekly \"Sun\"":                func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Weekly: "Sun"} },
+		"weekly \"Sun 3am\"":            func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Weekly: "Sun 3am"} },
+		"a manual signal has no":        func(t *Trigger) { t.Signal = Signal{Kind: SignalManual, Weekly: "Sun 03:00"} },
+		"at least 1m0s":                 func(t *Trigger) { t.Signal.Every = "30s" },
+		"HH:MM":                         func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Daily: "7am"} },
+		"at least one tag":              func(t *Trigger) { t.Task.Tags = nil },
+		"title must be one line":        func(t *Trigger) { t.Task.Title = "" },
 	} {
 		bad := good
 		bad.Task.Tags = append([]string(nil), good.Task.Tags...)
@@ -519,4 +522,60 @@ func TestATriggerThatStillAsksFiresTasksThatStillAsk(t *testing.T) {
 
 	reminder := Trigger{Name: "x", Signal: Signal{Kind: SignalManual}, State: Active, Owner: "operator", Notify: "hi", Task: Spec{StillAsk: true}}
 	assert.ErrorContains(t, reminder.Validate(), "a task or a notify, not both", "still_ask is part of a task")
+}
+
+func TestATimeSignalHasOneSchedule(t *testing.T) {
+	both := Signal{Kind: SignalTime, Daily: "07:30", Weekly: "Sun 07:30"}
+	require.Error(t, both.validate())
+	assert.Equal(t, "a time signal has one of every, daily or weekly", both.validate().Error())
+	for _, s := range []Signal{{Kind: SignalManual, Every: "1h"}, {Kind: SignalCall, Daily: "07:30"}, {Kind: SignalManual, Weekly: "Sun 03:00"}} {
+		require.Error(t, s.validate())
+		assert.Contains(t, s.validate().Error(), "signal has no schedule")
+	}
+}
+
+func TestAWeeklyTriggerIsDueOnItsDayAtItsTime(t *testing.T) {
+	for _, w := range []string{"Sun 03:00", "sun 03:00", "SUN 03:00"} {
+		ok := Signal{Kind: SignalTime, Weekly: w}
+		assert.NoError(t, ok.validate(), w)
+	}
+	// 2030-01-02 is a Wednesday
+	tr := Trigger{Signal: Signal{Kind: SignalTime, Weekly: "Sun 03:00"}, State: Active, Created: time.Date(2030, 1, 2, 12, 0, 0, 0, time.Local)}
+	_, due := tr.Due(time.Date(2030, 1, 6, 2, 59, 0, 0, time.Local))
+	assert.False(t, due, "not before its day's time")
+	at, due := tr.Due(time.Date(2030, 1, 6, 3, 1, 0, 0, time.Local))
+	require.True(t, due)
+	assert.Equal(t, time.Date(2030, 1, 6, 3, 0, 0, 0, time.Local), at)
+	tr.Checked = at
+	_, due = tr.Due(time.Date(2030, 1, 12, 23, 0, 0, 0, time.Local))
+	assert.False(t, due, "not again in the same week")
+	at, due = tr.Due(time.Date(2030, 1, 29, 10, 0, 0, 0, time.Local))
+	require.True(t, due)
+	assert.Equal(t, time.Date(2030, 1, 27, 3, 0, 0, 0, time.Local), at, "weeks missed: the latest")
+
+	tr.Checked = time.Date(2030, 1, 27, 3, 0, 0, 0, time.Local)
+	_, due = tr.Due(time.Date(2030, 2, 3, 2, 59, 0, 0, time.Local))
+	assert.False(t, due, "on its day before its time: the last one was a week ago, and it was fired")
+
+	same := Trigger{Signal: Signal{Kind: SignalTime, Weekly: "Wed 13:00"}, State: Active, Created: time.Date(2030, 1, 2, 12, 0, 0, 0, time.Local)}
+	at, due = same.Due(time.Date(2030, 1, 2, 13, 0, 0, 0, time.Local))
+	require.True(t, due, "made earlier on its day: due later that day")
+	assert.Equal(t, time.Date(2030, 1, 2, 13, 0, 0, 0, time.Local), at)
+}
+
+func TestAWeeklyTriggerKeepsItsClockTimeAcrossASummerTimeChange(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip("no time zone database")
+	}
+	old := time.Local
+	time.Local = berlin
+	t.Cleanup(func() { time.Local = old })
+	// summer time began on Sunday 2030-03-31; the Sunday before is 03-24
+	tr := Trigger{Signal: Signal{Kind: SignalTime, Weekly: "Sun 09:00"}, State: Active,
+		Created: time.Date(2030, 3, 24, 9, 0, 0, 0, berlin), Checked: time.Date(2030, 3, 24, 9, 0, 0, 0, berlin)}
+	at, due := tr.Due(time.Date(2030, 3, 31, 9, 5, 0, 0, berlin))
+	require.True(t, due)
+	assert.Equal(t, time.Date(2030, 3, 31, 9, 0, 0, 0, berlin), at, "09:00 on the clock, not 168 hours on")
+	assert.Equal(t, 167*time.Hour, at.Sub(tr.Checked))
 }

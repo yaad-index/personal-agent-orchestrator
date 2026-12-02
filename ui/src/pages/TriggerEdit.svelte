@@ -7,9 +7,13 @@
   let { name = "", onLost }: { name?: string; onLost: (err: unknown) => void } = $props();
   let tname = $state("");
   let kind = $state<SignalKind>("time");
-  let schedule = $state<"every" | "daily">("daily");
+  let schedule = $state<"every" | "daily" | "weekly">("daily");
   let every = $state("24h");
   let daily = $state("09:00");
+  // a weekly schedule is a day and a time of day
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  let weekday = $state("Mon");
+  let weektime = $state("09:00");
   let fires = $state<"task" | "reminder">("task");
   let title = $state("");
   let description = $state("");
@@ -29,9 +33,14 @@
       const t = await getTrigger(name);
       tname = t.name;
       kind = t.signal.kind;
-      schedule = t.signal.every ? "every" : "daily";
+      schedule = t.signal.every ? "every" : t.signal.weekly ? "weekly" : "daily";
       every = t.signal.every || "24h";
       daily = t.signal.daily || "09:00";
+      if (t.signal.weekly) {
+        const [d, at] = t.signal.weekly.split(" ");
+        weekday = days.find((x) => x.toLowerCase() === d.toLowerCase()) ?? "Mon";
+        weektime = at ?? "09:00";
+      }
       fires = t.notify ? "reminder" : "task";
       notify = t.notify ?? "";
       title = t.task?.title ?? "";
@@ -48,9 +57,15 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
+    const timed =
+      schedule === "every"
+        ? { kind, every: every.trim() }
+        : schedule === "weekly"
+          ? { kind, weekly: `${weekday} ${weektime.trim()}` }
+          : { kind, daily: daily.trim() };
     const t: Trigger = {
       name: (name || tname).trim(),
-      signal: kind === "time" ? (schedule === "every" ? { kind, every: every.trim() } : { kind, daily: daily.trim() }) : { kind },
+      signal: kind === "time" ? timed : { kind },
     };
     if (fires === "reminder") t.notify = notify.trim();
     else t.task = { title: title.trim(), description: description.trim(), done: done.trim(), tags, how: how.trim() || undefined, still_ask: stillAsk || undefined };
@@ -92,10 +107,16 @@
           <div class="group-row">
             <select aria-label="Schedule" bind:value={schedule}>
               <option value="daily">daily at</option>
+              <option value="weekly">weekly on</option>
               <option value="every">every</option>
             </select>
             {#if schedule === "daily"}
               <input aria-label="Time of day" bind:value={daily} placeholder="HH:MM" required />
+            {:else if schedule === "weekly"}
+              <select aria-label="Day of the week" bind:value={weekday}>
+                {#each days as d (d)}<option value={d}>{d}</option>{/each}
+              </select>
+              <input aria-label="Time of day" bind:value={weektime} placeholder="HH:MM" required />
             {:else}
               <input aria-label="Interval" bind:value={every} placeholder="e.g. 6h, 30m" required />
             {/if}
