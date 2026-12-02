@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -59,12 +61,49 @@ type service struct {
 	failEdit bool
 	// botPresser makes the next press a bot's.
 	botPresser bool
+	// content is what the fake's file host serves, by path; downloads are the
+	// credentials each download carried.
+	content   map[string]string
+	downloads []string
+}
+
+// cdn serves an attachment's content by its path, and records who asked.
+func (s *service) cdn(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.downloads = append(s.downloads, r.Header.Get("Authorization"))
+	data, ok := s.content[r.URL.Path]
+	s.mu.Unlock()
+	if r.URL.Query().Get("endless") != "" {
+		// a body that never ends, until the reader goes away
+		for {
+			if _, err := io.WriteString(w, strings.Repeat("x", 1024)); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			default:
+			}
+		}
+	}
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Query().Get("nolength") == "" {
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	} else {
+		w.(http.Flusher).Flush() // the length is not said: the body is chunked
+	}
+	_, _ = io.WriteString(w, data)
 }
 
 // call is one request to the fake: its method, path and body.
 type call struct {
 	Method, Path string
 	Body         map[string]any
+	Files        []upload
 }
 
 func (c call) content() string { s, _ := c.Body["content"].(string); return s }
@@ -76,11 +115,9 @@ func (s *service) interaction(w http.ResponseWriter, r *http.Request, path strin
 		http.Error(w, "unexpected credential", http.StatusBadRequest)
 		return
 	}
-	body, _ := io.ReadAll(r.Body)
-	var in map[string]any
-	_ = json.Unmarshal(body, &in)
+	in, files := readBody(r)
 	s.mu.Lock()
-	s.answers = append(s.answers, call{Method: r.Method, Path: path, Body: in})
+	s.answers = append(s.answers, call{Method: r.Method, Path: path, Body: in, Files: files})
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method {
@@ -142,12 +179,42 @@ func (s *service) pushPress(presser, channel, msgID, command string, guild bool)
 type post struct {
 	Channel string
 	Body    map[string]any
+	Files   []upload
+}
+
+// upload is a file sent with a message: its name and content.
+type upload struct{ Name, Data string }
+
+// readBody reads a request's JSON, or, for one that uploads files, its JSON
+// part and its files.
+func readBody(r *http.Request) (map[string]any, []upload) {
+	var in map[string]any
+	mt, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mt != "multipart/form-data" {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &in)
+		return in, nil
+	}
+	var files []upload
+	mr := multipart.NewReader(r.Body, params["boundary"])
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			return in, files
+		}
+		data, _ := io.ReadAll(part)
+		if part.FormName() == "payload_json" {
+			_ = json.Unmarshal(data, &in)
+			continue
+		}
+		files = append(files, upload{Name: part.FileName(), Data: string(data)})
+	}
 }
 
 func (p post) content() string { s, _ := p.Body["content"].(string); return s }
 
 func newService(t *testing.T) *service {
-	s := &service{t: t, people: map[string]bool{}, nextID: 1000, ready: make(chan struct{}, 8)}
+	s := &service{t: t, people: map[string]bool{}, nextID: 1000, ready: make(chan struct{}, 8), content: map[string]string{}}
 	s.ts = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.ts.Close)
 	return s
@@ -161,6 +228,10 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 		s.gw(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/cdn/") {
+		s.cdn(w, r)
+		return
+	}
 	if path := strings.TrimPrefix(r.URL.Path, "/api/v10"); strings.HasPrefix(path, "/interactions/") || strings.HasPrefix(path, "/webhooks/") {
 		s.interaction(w, r, path)
 		return
@@ -169,9 +240,7 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"code":0,"message":"401: Unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
-	body, _ := io.ReadAll(r.Body)
-	var in map[string]any
-	_ = json.Unmarshal(body, &in)
+	in, files := readBody(r)
 	path := strings.TrimPrefix(r.URL.Path, "/api/v10")
 	w.Header().Set("Content-Type", "application/json")
 	s.mu.Lock()
@@ -212,7 +281,7 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"code":50035,"message":"Invalid Form Body"}`)
 			return
 		}
-		s.posts = append(s.posts, post{Channel: ch, Body: in})
+		s.posts = append(s.posts, post{Channel: ch, Body: in, Files: files})
 		s.nextID++
 		_, _ = io.WriteString(w, `{"id":"`+strconv.Itoa(s.nextID)+`","channel_id":"`+ch+`","type":0,"content":"","author":{"id":"`+selfID+`","username":"bot"}}`)
 	default:

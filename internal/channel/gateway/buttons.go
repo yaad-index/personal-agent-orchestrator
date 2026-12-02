@@ -131,8 +131,12 @@ func (a *Adapter) press(ctx context.Context, ci model.ComponentInteraction) {
 	}, rest.WithCtx(ctx)); err != nil {
 		slog.Warn("channel could not acknowledge a press", "provider", a.name, "error", a.describe(err))
 	}
-	answer := ""
-	defer func() { a.answer(ctx, ci, answer) }()
+	answer, answered := "", false
+	defer func() {
+		if !answered {
+			a.answer(ctx, ci, answer)
+		}
+	}()
 
 	who := ci.User()
 	command := ci.Data.CustomID()
@@ -161,8 +165,14 @@ func (a *Adapter) press(ctx context.Context, ci model.ComponentInteraction) {
 	case err != nil:
 		answer = err.Error()
 	case res.File != nil:
-		// Files are not carried here yet (ADR-0052 point 5).
-		answer = comm.ReplyNoFiles
+		// A file goes to the presser alone, whoever else saw the button
+		// (ADR-0052 point 4), in the answer only they see.
+		if err := a.answerFile(ctx, ci, res.File, res.Reply); err != nil {
+			slog.Warn("channel could not send a file", "provider", a.name, "error", err)
+			answer = "the file could not be sent: " + err.Error()
+		} else {
+			answered = true
+		}
 	default:
 		answer = res.Reply
 	}
