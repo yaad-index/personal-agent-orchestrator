@@ -26,9 +26,17 @@ func (noHandler) NativeOf(string, string) (string, bool)       { return "", fals
 func (noHandler) DefaultAgent(string) (string, bool)           { return "", false }
 func (noHandler) DefaultAgentIn(string, string) (string, bool) { return "", false }
 
+func TestTheBuildContainsTheGatewayAdapterAndCanBuildOne(t *testing.T) {
+	as, err := Table().Build([]adapter.Spec{{Name: "gw", Kind: "gateway", Credential: "x", Options: map[string]any{"api": "https://api.example/v10", "gateway": "wss://gw.example"}, Channels: []string{"chat"}}}, noHandler{})
+	require.NoError(t, err)
+	require.Len(t, as, 1)
+	require.Len(t, as[0].Channels(), 1)
+	assert.Equal(t, "chat", as[0].Channels()[0].Name())
+}
+
 func TestTheBuildContainsTheBotAdapterAndCanBuildOne(t *testing.T) {
 	tb := Table()
-	assert.Equal(t, []string{"bot"}, tb.Kinds())
+	assert.Equal(t, []string{"bot", "gateway"}, tb.Kinds())
 	as, err := tb.Build([]adapter.Spec{{Name: "tg", Kind: "bot", Credential: "x", Options: map[string]any{"endpoint": "https://api.example/bot{token}/{method}"}, Channels: []string{"chat", "team"}}}, noHandler{})
 	require.NoError(t, err)
 	require.Len(t, as, 1)
