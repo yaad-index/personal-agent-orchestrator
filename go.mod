@@ -10,13 +10,13 @@ require (
 require (
 	github.com/disgoorg/disgo v0.20.1-0.20261116223422-05fe0f6826ff
 	github.com/disgoorg/snowflake/v2 v2.0.3
-	github.com/go-telegram/bot v1.28.0
+	github.com/go-telegram/bot v1.31.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/yuin/goldmark v1.8.7
 	go.etcd.io/bbolt v1.5.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/sys v0.48.0
+	golang.org/x/sys v0.50.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 	mvdan.cc/sh/v3 v3.14.1
