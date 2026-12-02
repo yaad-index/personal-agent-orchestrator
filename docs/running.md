@@ -86,6 +86,23 @@ A channel whose target is a group lists that group, and only that group, under `
 
 A provider is the connection a channel is carried on: its `kind`, its credential and the adapter's `options`. It is defined in `pao.yaml` only, never from the UI or in the file pao manages. Its credential follows the same rules a channel's did: it is named, as a variable or one of the node's secrets, never written in the file, and where it is read from is that provider's alone. A provider is one connection to its platform, with one bot, and carries every channel put on it: one bot can serve the owner's private conversation and a group's topics as separate channels. On one provider a conversation is one channel's, and an owner has at most one private channel.
 
+A provider of kind `gateway` is a bot that receives over a websocket gateway and sends through an HTTP API. It takes three options:
+
+```yaml
+providers:
+  - name: gw1
+    kind: gateway
+    credential_env: PAO_GATEWAY_BOT_TOKEN
+    options:
+      api: "https://<service>/api/v10"   # the HTTP API, with its version
+      gateway: "wss://<gateway host>"    # the gateway, without a query
+      message_limit: 2000                # optional: the longest message sent; 100 to 2000
+```
+
+Its channel's target is `private`, a group channel's id, or a thread's id. The bot is asked for messages in group channels and in private conversations, and for their text. The service makes the bot's owner turn on that last one, its message content intent, in the bot's settings. Without it the service closes the gateway, and pao logs that the intent is to be turned on and tries again every minute. A credential the service refuses is logged the same way. A person can write to the bot privately only where they share a group with it.
+
+The bot reads every group channel it is let into, and every message there that is not its channel's owner's is recorded as rejected. Let it into the channels it serves. A message from another bot, or one posted through a webhook, is recorded and never answered. Nothing pao sends there mentions anyone, whatever the text names, and a link in it shows no preview. Its buttons, photos, files and voice notes are not carried yet: a question's actions stay typed commands, a file asked for is answered `this channel can't carry files.`, and an attachment sent to it is refused as one pao cannot take.
+
 A person is bound on a provider, not on a channel: the sender id the platform gives is the connection's, whichever of its channels the person writes in, so `pao identity bind` takes the provider's name. pao places each message in the channel of the conversation it was written in, or for a private message, in the private channel of the person it comes from. A message that belongs to no channel is recorded as rejected under the provider's name. A node upgraded from a version that bound people on channels moves those bindings onto each channel's provider at its first start, after keeping a copy of the identity store beside it (`identity.db.pre-provider-<time>`); a person bound to two different subjects on one provider stops the start, naming both, with nothing changed. To get past it, put those channels on providers of their own again, start, revoke one of the two bindings, and put them back on one provider.
 
 A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none. An agent belongs to a user, named in its profile:

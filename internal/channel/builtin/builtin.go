@@ -5,12 +5,16 @@ package builtin
 import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/bot"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/gateway"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
 // Table returns the adapters this build contains.
 func Table() adapter.Table {
-	return adapter.Table{"bot": {New: bot.New, Check: bot.CheckOptions}}
+	return adapter.Table{
+		"bot":     {New: bot.New, Check: bot.CheckOptions},
+		"gateway": {New: gateway.New, Check: gateway.CheckOptions},
+	}
 }
 
 // CheckChannels checks every configured channel's kind and options against the
