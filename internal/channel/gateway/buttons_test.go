@@ -158,7 +158,7 @@ func TestAPressByABotDecidesNothing(t *testing.T) {
 	assert.Empty(t, h.inbound(), "never handed to the layer")
 }
 
-func TestARefusedOrFileAnsweringPressSaysSoToThePresser(t *testing.T) {
+func TestARefusedPressSaysWhyAndAFilePressSendsTheFileToThePresserAlone(t *testing.T) {
 	t.Parallel()
 	s, h := newService(t), newHandler()
 	start(t, s, h)
@@ -170,7 +170,14 @@ func TestARefusedOrFileAnsweringPressSaysSoToThePresser(t *testing.T) {
 	require.Eventually(t, func() bool { return len(s.said()) >= 4 }, 5e9, 1e7)
 	said := s.said()
 	assert.Equal(t, "only an operator answers", said[1].content())
-	assert.Equal(t, escape([]rune(comm.ReplyNoFiles)), said[3].content())
+	assert.Equal(t, "PATCH", said[3].Method, "the file is written into the answer only the presser sees")
+	assert.Equal(t, []upload{{Name: "a", Data: "x"}}, said[3].Files)
+
+	h.set(comm.ChannelResult{File: &command.File{Name: "big", Data: make([]byte, maxDocument+1)}}, nil)
+	s.pushPress("42", "71", "50", "/pao file notes big", false)
+	require.Eventually(t, func() bool { return len(s.said()) >= 6 }, 5e9, 1e7)
+	assert.Equal(t, "the file could not be sent: "+errFileTooLarge.Error(), s.said()[5].content())
+	assert.Empty(t, s.said()[5].Files)
 }
 
 func TestALongAnswerToAPressGoesOnInMoreMessagesOnlyThePresserSees(t *testing.T) {

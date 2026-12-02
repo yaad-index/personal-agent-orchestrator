@@ -61,6 +61,7 @@ type Adapter struct {
 	h        adapter.Handler
 	limit    int
 	api      rest.Rest
+	files    *http.Client // reads attachments, which the service serves without the credential
 	gate     gw.Gateway
 	// openRetry is how long Run waits before opening again; retryOpen but in tests.
 	openRetry time.Duration
@@ -72,8 +73,11 @@ type Adapter struct {
 	channel  map[string]bool         // ids known to be group channels or threads, not people
 	runCtx   context.Context         // the context Run was given, nil before Run
 	shown    map[string][]shown      // the copies with buttons, by pao message id
-	order    []string                // the keys of shown, oldest first
-	shutdown chan error              // the gateway closed for good, with why
+	refs     map[string]string       // attachments' addresses, by the reference handed to the layer
+	refOrder []string                // the keys of refs, oldest first
+	nextRef  uint64
+	order    []string   // the keys of shown, oldest first
+	shutdown chan error // the gateway closed for good, with why
 }
 
 // New builds the adapter from its spec. The options are: api (required), the
@@ -155,6 +159,7 @@ func newAdapter(spec adapter.Spec, h adapter.Handler) (*Adapter, error) {
 		name: spec.Name, channels: spec.Channels, token: spec.Credential, h: h, limit: set.limit,
 		openRetry: retryOpen, last: map[string]core.Target{}, private: map[string]snowflake.ID{},
 		channel: map[string]bool{}, shutdown: make(chan error, 1), shown: map[string][]shown{},
+		refs: map[string]string{}, files: &http.Client{Timeout: fetchTimeout},
 	}
 	quiet := slog.New(&libraryLog{provider: spec.Name, token: spec.Credential})
 	client := &http.Client{Timeout: requestTimeout, Transport: capped{next: http.DefaultTransport, max: maxResponse}}
@@ -184,6 +189,8 @@ func (a *Adapter) Channels() []comm.Channel {
 var (
 	_ comm.NativeSender  = (*Face)(nil)
 	_ comm.ActionChannel = (*Face)(nil)
+	_ adapter.Fetcher    = (*Adapter)(nil)
+	_ adapter.Announcer  = (*Adapter)(nil)
 )
 
 // Face is one channel the provider carries (ADR-0058 point 1): it sends the
@@ -357,8 +364,7 @@ func (a *Adapter) handle(ctx context.Context, m model.Message) {
 	}
 	a.mu.Unlock()
 
-	media := mediaOf(m)
-	if m.Content == "" && media == "" {
+	if m.Content == "" && len(m.Attachments) == 0 && len(m.StickerItems) == 0 {
 		return
 	}
 	in := comm.ChannelInbound{
@@ -378,13 +384,11 @@ func (a *Adapter) handle(ctx context.Context, m model.Message) {
 	}
 	automated := m.Author.Bot || m.Author.System || m.WebhookID != nil
 
+	if len(m.Attachments) > 0 || len(m.StickerItems) > 0 {
+		a.media(ctx, m, conv, sender, automated, in)
+		return
+	}
 	switch rest, isRegister := cutCommand(m.Content, "/register"); {
-	case media != "":
-		// What it is, and its caption, but never its content: the layer decides
-		// whether it is admitted before anything is done with it (ADR-0045
-		// point 5). A caption is never read as a command or a registration.
-		in.Media, in.Text = media, m.Content
-		in.Raw = truncate("["+media+"] "+m.Content, 4096)
 	case isRegister && !automated:
 		in.Registration, in.Text = true, strings.TrimSpace(rest)
 		if group {
@@ -434,11 +438,29 @@ func (a *Adapter) deliver(ctx context.Context, conv, sender string, automated bo
 		}
 		switch {
 		case res.File != nil:
-			// Files are not carried here yet (ADR-0052 point 5).
-			a.reply(ctx, reply, comm.ReplyNoFiles)
+			a.deliverFile(ctx, reply, sender, in.Group, res)
 		case res.Reply != "":
 			a.reply(ctx, reply, res.Reply)
 		}
+	}
+}
+
+// deliverFile sends a command's file to the sender alone (ADR-0052 point 1): in
+// their private conversation with the bot, also when the command was written in
+// a group channel. Nothing is said in a group channel but a failure, which
+// names no file.
+func (a *Adapter) deliverFile(ctx context.Context, reply, sender string, group bool, res comm.ChannelResult) {
+	to := reply
+	if group {
+		to = sender
+	}
+	if err := a.sendFile(ctx, to, res.File, res.Reply); err != nil {
+		slog.Warn("channel could not send a file", "provider", a.name, "error", err)
+		if group {
+			a.reply(ctx, reply, fileNotSentPrivately)
+			return
+		}
+		a.reply(ctx, reply, "the file could not be sent: "+err.Error())
 	}
 }
 
@@ -448,32 +470,29 @@ func (a *Adapter) reply(ctx context.Context, conversation, text string) {
 	}
 }
 
-// mediaOf names the kind of a message that carries something other than text,
-// by its first attachment, or "" for one that carries only text. The names are
-// those pao's media handling knows (ADR-0045 point 5).
-func mediaOf(m model.Message) string {
+// media hands the layer what a message carries other than text: each
+// attachment as its own inbound, by its kind, with the message's text as the
+// first one's caption, or a sticker, which carries nothing pao can take. Never
+// its content: the layer decides whether it is admitted before anything is
+// fetched (ADR-0045 point 5). A caption is never read as a command or a
+// registration.
+func (a *Adapter) media(ctx context.Context, m model.Message, conv, sender string, automated bool, in comm.ChannelInbound) {
 	if len(m.Attachments) == 0 {
-		if len(m.StickerItems) > 0 {
-			return "sticker"
+		in.Media, in.Text = "sticker", m.Content
+		in.Raw = truncate("[sticker] "+m.Content, 4096)
+		a.deliver(ctx, conv, sender, automated, in)
+		return
+	}
+	for i, at := range m.Attachments {
+		one := in
+		one.Media = kindOf(m, at)
+		if i == 0 {
+			one.Text = m.Content
 		}
-		return ""
+		one.Attachment, one.Size, one.Seconds = a.attachmentOf(at)
+		one.Raw = truncate("["+one.Media+"] "+one.Text, 4096)
+		a.deliver(ctx, conv, sender, automated, one)
 	}
-	if m.Flags.Has(model.MessageFlagIsVoiceMessage) {
-		return "voice note"
-	}
-	ct := ""
-	if t := m.Attachments[0].ContentType; t != nil {
-		ct = *t
-	}
-	switch {
-	case strings.HasPrefix(ct, "image/"):
-		return "photo"
-	case strings.HasPrefix(ct, "video/"):
-		return "video"
-	case strings.HasPrefix(ct, "audio/"):
-		return "audio file"
-	}
-	return "file"
 }
 
 // cutCommand reports whether text is the command, alone or followed by a space
