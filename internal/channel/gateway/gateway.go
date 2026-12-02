@@ -71,6 +71,8 @@ type Adapter struct {
 	private  map[string]snowflake.ID // each person's private conversation, by their sender id
 	channel  map[string]bool         // ids known to be group channels or threads, not people
 	runCtx   context.Context         // the context Run was given, nil before Run
+	shown    map[string][]shown      // the copies with buttons, by pao message id
+	order    []string                // the keys of shown, oldest first
 	shutdown chan error              // the gateway closed for good, with why
 }
 
@@ -152,7 +154,7 @@ func newAdapter(spec adapter.Spec, h adapter.Handler) (*Adapter, error) {
 	a := &Adapter{
 		name: spec.Name, channels: spec.Channels, token: spec.Credential, h: h, limit: set.limit,
 		openRetry: retryOpen, last: map[string]core.Target{}, private: map[string]snowflake.ID{},
-		channel: map[string]bool{}, shutdown: make(chan error, 1),
+		channel: map[string]bool{}, shutdown: make(chan error, 1), shown: map[string][]shown{},
 	}
 	quiet := slog.New(&libraryLog{provider: spec.Name, token: spec.Credential})
 	client := &http.Client{Timeout: requestTimeout, Transport: capped{next: http.DefaultTransport, max: maxResponse}}
@@ -179,6 +181,11 @@ func (a *Adapter) Channels() []comm.Channel {
 	return out
 }
 
+var (
+	_ comm.NativeSender  = (*Face)(nil)
+	_ comm.ActionChannel = (*Face)(nil)
+)
+
 // Face is one channel the provider carries (ADR-0058 point 1): it sends the
 // channel's messages through the provider's one connection.
 type Face struct {
@@ -201,12 +208,18 @@ func (f *Face) SendNative(ctx context.Context, m core.Message) ([]string, error)
 	return f.a.sendNative(ctx, f.name, m)
 }
 
+// CloseActions removes the buttons from every copy of message id the provider
+// showed, on any of its channels; a second call for the same id does nothing.
+func (f *Face) CloseActions(ctx context.Context, id, outcome string) error {
+	return f.a.CloseActions(ctx, id, outcome)
+}
+
 // Announce sends text to one conversation, by the id the layer knows it by: a
 // person's private conversation by their sender id, a group channel or a thread
 // by its own id.
 func (a *Adapter) Announce(ctx context.Context, conversation, text string) error {
 	for _, p := range pieces(markdownless(text), a.limit) {
-		if _, _, err := a.send(ctx, conversation, p); err != nil {
+		if _, _, err := a.send(ctx, conversation, p, nil); err != nil {
 			return err
 		}
 	}
@@ -296,14 +309,22 @@ func (a *Adapter) event(_ gw.Gateway, _ gw.EventType, _ int, e gw.EventData) {
 		a.self = ev.User.ID
 		a.mu.Unlock()
 	case gw.EventMessageCreate:
-		a.mu.Lock()
-		ctx := a.runCtx
-		a.mu.Unlock()
-		if ctx == nil {
-			ctx = context.Background()
+		a.handle(a.context(), ev.Message)
+	case gw.EventInteractionCreate:
+		if ci, ok := ev.Interaction.(model.ComponentInteraction); ok {
+			a.press(a.context(), ci)
 		}
-		a.handle(ctx, ev.Message)
 	}
+}
+
+// context is the context Run was given, or the background before Run.
+func (a *Adapter) context() context.Context {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.runCtx == nil {
+		return context.Background()
+	}
+	return a.runCtx
 }
 
 const usage = "address an agent: /pao agent <name> <message>, or see /pao help."
@@ -501,19 +522,29 @@ func truncate(s string, n int) string {
 }
 
 // sendNative sends a channel's message to the conversations the layer names for
-// it, returning the native id of the first piece sent to each.
+// it, returning the native id of the first piece sent to each. The message's
+// actions are buttons under its last piece (ADR-0027 point 2).
 func (a *Adapter) sendNative(ctx context.Context, channel string, m core.Message) ([]string, error) {
 	var natives []string
 	var errs []error
+	keys := buttons(m.Actions)
 	for _, to := range a.h.Destinations(channel, m) {
-		for i, p := range pieces(a.compose(channel, m, to), a.limit) {
-			ch, id, err := a.send(ctx, to, p)
+		ps := pieces(a.compose(channel, m, to), a.limit)
+		for i, p := range ps {
+			var under []model.LayoutComponent
+			if i == len(ps)-1 {
+				under = keys
+			}
+			ch, id, err := a.send(ctx, to, p, under)
 			if err != nil {
 				errs = append(errs, err)
 				break
 			}
 			if i == 0 {
 				natives = append(natives, native(ch, id))
+			}
+			if under != nil {
+				a.remember(m.ID, shown{channel: ch, id: id, piece: p})
 			}
 		}
 	}
@@ -537,15 +568,15 @@ var noMentions = &model.AllowedMentions{Parse: []model.AllowedMentionType{}}
 // send posts one piece to a conversation and returns where it went and the
 // service's id for it. If the service refuses the formatted text as a bad
 // request, the same words are sent again as plain text, so a message is never
-// lost to its formatting (ADR-0050).
-func (a *Adapter) send(ctx context.Context, conversation string, p piece) (snowflake.ID, snowflake.ID, error) {
+// lost to its formatting (ADR-0050). Buttons, when there are any, go under it.
+func (a *Adapter) send(ctx context.Context, conversation string, p piece, under []model.LayoutComponent) (snowflake.ID, snowflake.ID, error) {
 	ch, err := a.resolve(ctx, conversation)
 	if err != nil {
 		return 0, 0, err
 	}
 	post := func(text string) (*model.Message, error) {
 		return a.api.CreateMessage(ch, model.MessageCreate{
-			Content: text, AllowedMentions: noMentions, Flags: model.MessageFlagSuppressEmbeds,
+			Content: text, AllowedMentions: noMentions, Flags: model.MessageFlagSuppressEmbeds, Components: under,
 		}, rest.WithCtx(ctx))
 	}
 	m, err := post(p.text)
