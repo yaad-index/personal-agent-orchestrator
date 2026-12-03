@@ -467,8 +467,10 @@ func (p *Plane) question(prof core.Profile, blocking *regexp.Regexp, pane string
 // pattern with one menu read from it, that menu is put to the operator. A menu
 // is asked once while it stays shown; if it goes and comes back it is asked
 // again. Unlike at start, a pane no menu can be read from is not asked about:
-// a running agent's own input line is the likelier match. stop is how the
-// operator's stop is carried out.
+// a running agent's own input line is the likelier match. Nor is a menu with
+// the agent's ready pattern below it: the agent went on past it, so it is an
+// answered menu still on screen. stop is how the operator's stop is carried
+// out.
 func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time.Duration, stalled func() bool, stop func(context.Context) error) {
 	if prof.Blocking == "" || p.ask == nil {
 		return
@@ -477,6 +479,13 @@ func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time
 	if err != nil {
 		slog.Warn("a template's blocking pattern does not compile, so its menus are not watched", "agent", prof.Name, "error", err)
 		return
+	}
+	var ready *regexp.Regexp
+	if prof.Startup.ReadyPattern != "" {
+		if ready, err = regexp.Compile(prof.Startup.ReadyPattern); err != nil {
+			slog.Warn("a template's ready pattern does not compile, so its menus are not watched", "agent", prof.Name, "error", err)
+			return
+		}
 	}
 	answers := make(chan error, 1)
 	var (
@@ -504,7 +513,7 @@ func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time
 		if err != nil {
 			continue
 		}
-		if !blocking.MatchString(pane) {
+		if !blocking.MatchString(pane) || readyBelow(pane, blocking, ready) {
 			asked = nil
 			continue
 		}
@@ -517,6 +526,20 @@ func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time
 		slog.Info("asking the operator about a menu a running agent waits on", "agent", prof.Name, "options", len(m.Options))
 		go func() { answers <- p.ask(ctx, q) }()
 	}
+}
+
+// readyBelow reports whether ready matches below the last line blocking
+// matches: the agent drew its ready screen after the menu.
+func readyBelow(pane string, blocking, ready *regexp.Regexp) bool {
+	if ready == nil {
+		return false
+	}
+	at := blocking.FindAllStringIndex(pane, -1)
+	if len(at) == 0 {
+		return false
+	}
+	_, below, ok := strings.Cut(pane[at[len(at)-1][1]:], "\n")
+	return ok && ready.MatchString(below)
 }
 
 // excerptLines is how much of the pane's foot a menu question shows.
