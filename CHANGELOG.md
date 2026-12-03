@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.3.0...pao-v0.3.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **control:** do not ask about an answered menu still on screen ([#336](https://github.com/yaad-index/personal-agent-orchestrator/issues/336)) ([dd681b9](https://github.com/yaad-index/personal-agent-orchestrator/commit/dd681b9c839f83bfe96da66bd49d1eb432011944))
+* **ui:** say what a task or trigger still needs instead of a dead Save ([#334](https://github.com/yaad-index/personal-agent-orchestrator/issues/334)) ([9968e5f](https://github.com/yaad-index/personal-agent-orchestrator/commit/9968e5fab33c832ad6bb363d509eaf8c74d433e5))
+
 ## [0.3.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.2.0...pao-v0.3.0) (2026-12-03)
 
 
