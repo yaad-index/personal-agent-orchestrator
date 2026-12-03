@@ -14,6 +14,9 @@ import (
 // and the gate, what who may create and see: this package never decides for them.
 type Tasks interface {
 	Create(ctx context.Context, who access.Subject, n task.New) (task.Task, error)
+	// CreateForOperator makes a task the operator owns, at a task-admin
+	// agent's asking (ADR-0073).
+	CreateForOperator(ctx context.Context, who access.Subject, n task.New) (task.Task, error)
 	List(ctx context.Context, who access.Subject) ([]task.Entry, error)
 	Get(ctx context.Context, who access.Subject, id string) (task.Entry, error)
 	Report(ctx context.Context, who access.Subject, id string, r task.Report) (task.Task, error)
@@ -37,10 +40,13 @@ const (
 	ToolCommentTask = "comment_task"
 	ToolEditTask    = "edit_task"
 	ToolReleaseTask = "release_task"
+	// ToolCreateOperatorTask is a task-admin agent's asking to create a task
+	// the operator owns (ADR-0073).
+	ToolCreateOperatorTask = "create_operator_task"
 )
 
 // TaskTools are the names of the task tools.
-var TaskTools = []string{ToolCreateTask, ToolListTasks, ToolGetTask, ToolReportTask, ToolCancelTask, ToolCommentTask, ToolEditTask, ToolReleaseTask}
+var TaskTools = []string{ToolCreateTask, ToolListTasks, ToolGetTask, ToolReportTask, ToolCancelTask, ToolCommentTask, ToolEditTask, ToolReleaseTask, ToolCreateOperatorTask}
 
 // TaskInfo is a task as a tool reports it.
 type TaskInfo struct {
@@ -58,6 +64,18 @@ type createTaskInput struct {
 	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses; for a task an agent owns they are still bound by the running agent's own access and the gate"`
 	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
 	Secret      string   `json:"secret,omitempty" jsonschema:"the NAME of a secret the run needs, never its value"`
+}
+
+type createOperatorTaskInput struct {
+	Title       string   `json:"title" jsonschema:"a short one-line name for the task"`
+	Description string   `json:"description" jsonschema:"what to do"`
+	Done        string   `json:"done" jsonschema:"the definition of done: what the agent working it reports as met"`
+	How         string   `json:"how,omitempty" jsonschema:"the skill, tool or template it is done with"`
+	Tags        []string `json:"tags" jsonschema:"the tags of the agents that may run it; you need not hold them, but none may be a task-admin tag"`
+	Parent      string   `json:"parent,omitempty" jsonschema:"the id of a task you may see that this one is created from"`
+	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses"`
+	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
+	StillAsk    bool     `json:"still_ask,omitempty" jsonschema:"keep every call of its run going to the gate, even where it would run unattended"`
 }
 
 type taskOutput struct {
@@ -109,6 +127,11 @@ func (s *Server) addTaskTools(srv *mcp.Server) {
 		Description: "Create a task: a unit of work pao dispatches to an agent carrying its tags. It is created open and owned by you. Each tag must be one your own access reaches. Attach a secret by its name only, never its value. Creating is gated: you may be asked to wait for the operator.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.createTask)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        ToolCreateOperatorTask,
+		Description: "Only for an agent carrying a task-admin tag: ask to create a task the operator owns, as the operator's own work. It is checked as the operator's task, so you need not hold its tags, but it may carry no task-admin tag and no secret. Every such create goes to the gate with the whole task, and you may be asked to wait for the operator; an unanswered question refuses it. If a rule allowed it without asking, the task starts unaccepted: its runs go to the gate until the operator accepts it. Use create_task for a task of your own.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
+	}, s.createOperatorTask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolListTasks,
 		Description: "List the tasks you may see, newest first: those you own, those assigned to you, and those whose tags your access reaches. An agent carrying a task-admin tag also sees every task the operator may see.",
@@ -214,6 +237,17 @@ func (s *Server) createTask(ctx context.Context, req *mcp.CallToolRequest, in cr
 	t, err := s.tasks.Create(ctx, subject(req), task.New{
 		Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags, Parent: in.Parent,
 		Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts, Secret: in.Secret},
+	})
+	if err != nil {
+		return nil, taskOutput{}, taskError(err)
+	}
+	return nil, taskOutput{Task: TaskInfo{Task: t, Folder: task.FolderOpen}}, nil
+}
+
+func (s *Server) createOperatorTask(ctx context.Context, req *mcp.CallToolRequest, in createOperatorTaskInput) (*mcp.CallToolResult, taskOutput, error) {
+	t, err := s.tasks.CreateForOperator(ctx, subject(req), task.New{
+		Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags, Parent: in.Parent,
+		Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk,
 	})
 	if err != nil {
 		return nil, taskOutput{}, taskError(err)

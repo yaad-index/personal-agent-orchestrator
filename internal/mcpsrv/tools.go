@@ -151,6 +151,7 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 	}
 	names = append(names, ToolPropose, ToolListChannels)
 	names = append(names, TaskTools...)
+	names = append(names, TriggerTools...)
 	for _, t := range names {
 		rules = append(rules, gate.Rule{Tool: "mcp__" + server + "__" + t, Effect: gate.EffectAllow})
 	}

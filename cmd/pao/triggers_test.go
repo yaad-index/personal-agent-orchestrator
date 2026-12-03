@@ -70,3 +70,23 @@ func TestANewCallTriggersKeyIsPrintedOnce(t *testing.T) {
 	assert.Contains(t, out.String(), "key: pt_rotated")
 	assert.Equal(t, "POST /v1/triggers/alert/key", s.path)
 }
+
+func TestTriggersAcceptAndShowSayWhoMadeItAndWhetherItIsAccepted(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
+		tr := trigger.Trigger{Name: "sweep", State: trigger.Active, Owner: "operator", Signal: trigger.Signal{Kind: trigger.SignalManual}, Maker: "agent:clerk"}
+		if r.Method == http.MethodGet {
+			tr.Unaccepted = true
+		}
+		writeJSON(w, 200, tr)
+	})
+	var out bytes.Buffer
+	require.NoError(t, TriggersShowCmd{NodeFlags: s.flags(t), Name: "sweep"}.run(&out))
+	assert.Contains(t, out.String(), "made by:   agent:clerk\n")
+	assert.Contains(t, out.String(), "unaccepted: an agent set it without your answer")
+	assert.Contains(t, out.String(), "pao triggers accept sweep")
+
+	out.Reset()
+	require.NoError(t, TriggersAcceptCmd{NodeFlags: s.flags(t), Name: "sweep"}.run(&out))
+	assert.Equal(t, "POST /v1/triggers/sweep/accept", s.path)
+	assert.Equal(t, "sweep accepted\n", out.String())
+}

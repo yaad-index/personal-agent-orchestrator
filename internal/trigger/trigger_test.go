@@ -29,8 +29,13 @@ type fakeTasks struct {
 	// getErr, when set, is what reading a task answers; askedAs who read it
 	getErr  error
 	askedAs []access.Subject
-	// admin are the task-admin tags
-	admin []string
+	// admin are the task-admin tags, and admins the agents carrying one
+	admin  []string
+	admins []string
+}
+
+func (f *fakeTasks) IsTaskAdmin(who access.Subject) bool {
+	return who.Kind == access.KindAgent && slices.Contains(f.admins, who.Name)
 }
 
 func (f *fakeTasks) AdminTag(tags []string) (string, bool) {
@@ -46,7 +51,7 @@ func (f *fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (t
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.n++
-	t := task.Task{ID: fmt.Sprintf("t-20300101-000000-%06x", f.n), Title: n.Title, Description: n.Description, Done: n.Done, Tags: n.Tags, Owner: who.String(), Trigger: n.Trigger, StillAsk: n.StillAsk, Status: task.Open}
+	t := task.Task{ID: fmt.Sprintf("t-20300101-000000-%06x", f.n), Title: n.Title, Description: n.Description, Done: n.Done, Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Trigger: n.Trigger, StillAsk: n.StillAsk, Unaccepted: n.Unaccepted, Status: task.Open}
 	f.made = append(f.made, t)
 	f.state[t.ID] = task.Open
 	return t, nil

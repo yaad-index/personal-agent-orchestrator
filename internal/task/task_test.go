@@ -29,6 +29,8 @@ func tagGrant(subject, tag string) access.Grant {
 type fakeGate struct {
 	asked []gate.Request
 	deny  bool
+	// via is how an allow was decided: "operator" for an operator's answer
+	via string
 }
 
 func (g *fakeGate) Decide(_ context.Context, r gate.Request) gate.Decision {
@@ -36,7 +38,7 @@ func (g *fakeGate) Decide(_ context.Context, r gate.Request) gate.Decision {
 	if g.deny {
 		return gate.Decision{Allow: false, Reason: "operator said no"}
 	}
-	return gate.Decision{Allow: true}
+	return gate.Decision{Allow: true, Via: g.via, Reason: "allowed"}
 }
 
 func (g *fakeGate) Denied(string, json.RawMessage) (string, bool) { return "", false }

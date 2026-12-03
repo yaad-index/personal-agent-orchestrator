@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,6 +30,10 @@ type Tasks interface {
 	Unauthorized(t task.Task) (string, bool)
 	// AdminTag returns a task-admin tag among tags, one a task may not carry.
 	AdminTag(tags []string) (string, bool)
+	// IsTaskAdmin reports whether who is an agent carrying a task-admin tag
+	// now, the one that may ask to set and fire the operator's triggers
+	// (ADR-0073 point 1).
+	IsTaskAdmin(who access.Subject) bool
 }
 
 // Engine fires triggers: their schedules on each pass, and a manual signal when
@@ -45,6 +50,9 @@ type Engine struct {
 	Tell func(ctx context.Context, owner access.Subject, text string) error
 	// Now tells the time; nil is the clock.
 	Now func() time.Time
+	// Gate judges an agent's asking to set or fire the operator's trigger
+	// (ADR-0073 point 4). Nil refuses every such asking.
+	Gate Gate
 
 	mu sync.Mutex
 }
@@ -119,7 +127,7 @@ func (e *Engine) fire(ctx context.Context, name, kind, payload string, scheduled
 	if err != nil {
 		return task.Task{}, err
 	}
-	return e.fireLocked(ctx, t, kind, payload, scheduled)
+	return e.fireLocked(ctx, t, firing{kind: kind, payload: payload, scheduled: scheduled})
 }
 
 // FireCall fires a call trigger by an HTTP call that carries its key (ADR-0060
@@ -139,11 +147,23 @@ func (e *Engine) FireCall(ctx context.Context, name, key, payload string) (task.
 	if !keyMatches(hash, key) || hash == noKey {
 		return task.Task{}, ErrBadKey
 	}
-	return e.fireLocked(ctx, t, SignalCall, payload, time.Time{})
+	return e.fireLocked(ctx, t, firing{kind: SignalCall, payload: payload})
+}
+
+// firing is one signal a trigger is fired by.
+type firing struct {
+	kind    string
+	payload string
+	// scheduled is the time a time signal was due for; zero for any other.
+	scheduled time.Time
+	// maker is the agent whose asking fired it, and how is how the gate let
+	// that through, where an agent's asking did (ADR-0073 point 6).
+	maker, how string
 }
 
 // fireLocked is fire with e.mu held.
-func (e *Engine) fireLocked(ctx context.Context, t Trigger, kind, payload string, scheduled time.Time) (task.Task, error) {
+func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task, error) {
+	kind, payload, scheduled := f.kind, f.payload, f.scheduled
 	now := e.now()
 	if !scheduled.IsZero() {
 		t.Checked = scheduled
@@ -156,7 +176,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, kind, payload string
 		return task.Task{}, e.skip(t, now, fmt.Errorf("owner %q is not a subject", t.Owner), "")
 	}
 	if t.Notify != "" {
-		return task.Task{}, e.remind(ctx, t, owner, kind, payload, now)
+		return task.Task{}, e.remind(ctx, t, owner, f, now)
 	}
 	if t.LastTask != "" {
 		// Read as its owner, whose task it is. Only a task that is gone lets
@@ -183,23 +203,35 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, kind, payload string
 	n := task.New{
 		Title: t.Task.Title, Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
 		Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk,
+		// A task is as accepted as the trigger that fired it (ADR-0073 point 5).
+		Maker: f.maker, Unaccepted: t.Unaccepted,
 	}
 	made, err := e.Tasks.Create(ctx, owner, n)
 	if err != nil {
 		return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 	}
 	t.Fired, t.LastTask = now, made.ID
-	t.add(Entry{At: now, Text: "fired by a " + kind + " signal", Task: made.ID})
+	t.add(Entry{At: now, Text: "fired by a " + kind + " signal" + f.from(), Task: made.ID})
 	if err := e.Store.Put(t); err != nil {
 		return made, fmt.Errorf("task %s was created, but the trigger could not record it: %w", made.ID, err)
 	}
 	return made, nil
 }
 
+// from names the agent whose asking fired a trigger, and how the gate let it
+// through, for its log; "" where no agent's did.
+func (f firing) from() string {
+	if f.maker == "" {
+		return ""
+	}
+	return " asked for by " + f.maker + ", " + f.how
+}
+
 // remind sends a reminder trigger's message to its owner. It reaches its
 // owner alone and runs nothing, so it has no tags to check and no task to wait
 // on (ADR-0060 point 6).
-func (e *Engine) remind(ctx context.Context, t Trigger, owner access.Subject, kind, payload string, now time.Time) error {
+func (e *Engine) remind(ctx context.Context, t Trigger, owner access.Subject, f firing, now time.Time) error {
+	kind, payload := f.kind, f.payload
 	if e.Tell == nil {
 		return e.skip(t, now, errors.New("reminders are not sent on this node"), "")
 	}
@@ -211,7 +243,7 @@ func (e *Engine) remind(ctx context.Context, t Trigger, owner access.Subject, ki
 		return e.skip(t, now, err, fmt.Sprintf("a %s firing could not send its reminder: %v", kind, err))
 	}
 	t.Fired = now
-	t.add(Entry{At: now, Text: "reminded its owner, by a " + kind + " signal"})
+	t.add(Entry{At: now, Text: "reminded its owner, by a " + kind + " signal" + f.from()})
 	return e.Store.Put(t)
 }
 
@@ -275,26 +307,61 @@ func (e *Engine) Resume(name string) (Trigger, error) {
 }
 
 // Set makes or replaces a trigger owned by who, who must hold every tag its
-// task carries (ADR-0060 point 3). A replaced trigger keeps its history; a new
-// one starts active, its schedule counting from now. A call trigger that has
-// no key yet is given one, returned here, the one time it is shown; one that
-// has a key keeps it.
+// task carries (ADR-0060 point 3). A replaced trigger keeps its history, and
+// its log keeps its earlier definition; a new one starts active, its schedule
+// counting from now. A call trigger that has no key yet is given one, returned
+// here, the one time it is shown; one that has a key keeps it. A trigger set
+// whole this way is its owner's own: made by no agent, and accepted (ADR-0073
+// point 5).
 func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t.Owner = who.String()
+	if err := e.checkTags(t); err != nil {
+		return Trigger{}, "", err
+	}
+	old, found, err := e.current(t.Name)
+	if err != nil {
+		return Trigger{}, "", err
+	}
+	t.Maker, t.Unaccepted = "", false
+	return e.write(t, old, found, "changed", "made")
+}
+
+// checkTags refuses a trigger whose task carries a tag its owner does not hold,
+// read afresh, or a task-admin tag (ADR-0060 point 3, ADR-0071 point 5).
+func (e *Engine) checkTags(t Trigger) error {
 	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
-		return Trigger{}, "", fmt.Errorf("%w: %s does not hold tag %q", ErrForbidden, t.Owner, tag)
+		return fmt.Errorf("%w: %s does not hold tag %q", ErrForbidden, t.Owner, tag)
 	}
 	if tag, ok := e.Tasks.AdminTag(t.Task.Tags); ok {
-		return Trigger{}, "", fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a trigger's task may not carry (ADR-0071 point 5)", ErrInvalid, tag)
+		return fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a trigger's task may not carry (ADR-0071 point 5)", ErrInvalid, tag)
 	}
+	return nil
+}
+
+// current reads the trigger of that name, and whether there is one.
+func (e *Engine) current(name string) (Trigger, bool, error) {
+	old, err := e.Store.Get(name)
+	switch {
+	case err == nil:
+		return old, true, nil
+	case errors.Is(err, ErrNotFound):
+		return Trigger{}, false, nil
+	default:
+		return Trigger{}, false, err
+	}
+}
+
+// write stores t in place of old, if found, with e.mu held: a replaced
+// trigger keeps its history and logs its earlier definition under changed; a
+// new one logs made. It returns a new call trigger's key, the one time it is
+// shown.
+func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made string) (Trigger, string, error) {
 	now := e.now()
 	// A key's hash is pao's alone to set: never one the request carries.
 	t.KeyHash = ""
-	old, err := e.Store.Get(t.Name)
-	switch {
-	case err == nil:
+	if found {
 		t.Created, t.Fired, t.LastTask, t.Checked, t.Log = old.Created, old.Fired, old.LastTask, old.Checked, old.Log
 		if t.Signal.Kind == SignalCall {
 			t.KeyHash = old.KeyHash
@@ -302,25 +369,24 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 		if t.State == "" {
 			t.State = old.State
 		}
-		t.add(Entry{At: now, Text: "changed"})
-	case errors.Is(err, ErrNotFound):
+		if t.State == Active && old.State == Paused {
+			// resuming goes through Resume, which checks again
+			t.State = Paused
+		}
+		t.add(Entry{At: now, Text: changed + "; it was: " + describe(old)})
+	} else {
 		t.Created, t.Fired, t.LastTask, t.Checked, t.Log = now, time.Time{}, "", time.Time{}, nil
 		if t.State == "" {
 			t.State = Active
 		}
-		t.add(Entry{At: now, Text: "made"})
-	default:
-		return Trigger{}, "", err
-	}
-	if t.State == Active && old.State == Paused && err == nil {
-		// resuming goes through Resume, which checks again
-		t.State = Paused
+		t.add(Entry{At: now, Text: made})
 	}
 	if err := t.Validate(); err != nil {
 		return Trigger{}, "", fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	var key string
 	if t.Signal.Kind == SignalCall && t.KeyHash == "" {
+		var err error
 		if key, t.KeyHash, err = newKey(); err != nil {
 			return Trigger{}, "", err
 		}
@@ -329,6 +395,15 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 		return Trigger{}, "", err
 	}
 	return t, key, nil
+}
+
+// describe is a trigger's definition as its log keeps it.
+func describe(t Trigger) string {
+	b, err := json.Marshal(t.definition())
+	if err != nil {
+		return "(could not be written: " + err.Error() + ")"
+	}
+	return string(b)
 }
 
 // RotateKey gives a call trigger a new key, which it returns, the one time it

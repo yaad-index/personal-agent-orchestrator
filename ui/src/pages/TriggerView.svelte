@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getTrigger, fireTrigger, resumeTrigger, removeTrigger, rotateTriggerKey, type Trigger } from "../lib/api";
+  import { getTrigger, fireTrigger, resumeTrigger, acceptTrigger, removeTrigger, rotateTriggerKey, type Trigger } from "../lib/api";
   import { signalText } from "../lib/triggers";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
@@ -45,6 +45,7 @@
       notice = made.id ? `It made task ${made.id}.` : "The reminder was sent.";
     });
   const resume = () => act("resume it", async () => void (await resumeTrigger(name)));
+  const accept = () => act("accept it", async () => void (await acceptTrigger(name)));
   const rotate = () => {
     if (!confirm(`Give ${name} a new key? The old key fires nothing from then on.`)) return;
     return act("make a new key", async () => {
@@ -80,6 +81,7 @@
       <dt>State</dt><dd><span class="badge" class:warn={t.state === "paused"}>{t.state}</span></dd>
       <dt>Fires</dt><dd>{signalText(t.signal)}</dd>
       <dt>Owner</dt><dd>{t.owner}</dd>
+      {#if t.maker}<dt>Made by</dt><dd>{t.maker}</dd>{/if}
       {#if t.last_task}<dt>Last task</dt><dd><a href={"#/tasks/" + encodeURIComponent(t.last_task)}>{t.last_task}</a></dd>{/if}
     </dl>
     {#if t.notify}
@@ -93,6 +95,12 @@
       </dl>
       <pre class="wrap">{t.task.description}</pre>
       <p class="muted small">Done when: {t.task.done}</p>
+    {/if}
+
+    {#if t.unaccepted}
+      <h2>Not accepted</h2>
+      <p class="muted">{t.maker || "An agent"} set it without your answer, so no one has read it. Each task it fires goes to the gate until you accept it as it stands.</p>
+      <div class="actions"><button disabled={busy} onclick={accept}>{busy ? "Accepting…" : "Accept"}</button></div>
     {/if}
 
     {#if t.state === "paused"}

@@ -31,6 +31,9 @@ type TriggersAPI interface {
 	// read, and returns the task it made.
 	Fire(ctx context.Context, name, payload string) (task.Task, error)
 	Resume(ctx context.Context, name string) (trigger.Trigger, error)
+	// Accept accepts a trigger an agent set unseen, as it stands, so the
+	// tasks it fires start accepted (ADR-0073 point 5).
+	Accept(ctx context.Context, name string) (trigger.Trigger, error)
 }
 
 // SetTriggerJSON is a trigger as set, and the key a new call trigger was
@@ -161,6 +164,14 @@ func (s *Server) registerTriggers(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, t)
 	}))
+	mux.HandleFunc("POST /v1/triggers/{name}/accept", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		t, err := s.triggers.Accept(r.Context(), r.PathValue("name"))
+		if err != nil {
+			writeError(w, triggerStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	}))
 }
 
 func triggerStatus(err error) int {
@@ -221,5 +232,12 @@ func (c *Client) FireTrigger(ctx context.Context, name, payload string) (task.Ta
 func (c *Client) ResumeTrigger(ctx context.Context, name string) (trigger.Trigger, error) {
 	var out trigger.Trigger
 	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/resume", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// AcceptTrigger accepts a trigger an agent set unseen, as it stands.
+func (c *Client) AcceptTrigger(ctx context.Context, name string) (trigger.Trigger, error) {
+	var out trigger.Trigger
+	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/accept", nil, http.StatusOK, &out)
 	return out, err
 }

@@ -571,8 +571,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			}
 			return ""
 		}}
+	// Its Warn and Tell are set below, before any surface serves.
+	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
 	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy), mcpsrv.WithGovernor(cfg.Orchestrator.Governor.Agent),
-		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithExec(execs))
+		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs))
 	mcpServers.Store(mcpServer)
 	mcpHandler := mcpServer.Handler()
 
@@ -656,7 +658,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	dispatcher.OneOffs = taskOneOffs{mgr: mgr, secrets: secrets, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
 	dispatcher.SecretPath = secrets.Path
-	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Warn: warnOperators, Tell: remindOwner(layer, notifyLabel)}
+	triggers.Warn, triggers.Tell = warnOperators, remindOwner(layer, notifyLabel)
 	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
 	dispatcher.Injected = func(secret string) (string, []string, bool) {
 		r := injectRule(cfg.Orchestrator, secret)

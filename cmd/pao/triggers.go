@@ -21,6 +21,7 @@ type TriggersCmd struct {
 	Fire   TriggersFireCmd   `cmd:"" help:"Fire a trigger now, by hand."`
 	Resume TriggersResumeCmd `cmd:"" help:"Make a paused trigger active again, once its owner holds its task's tags."`
 	Key    TriggersKeyCmd    `cmd:"" help:"Give a call trigger a new key; the old one fires nothing from then on."`
+	Accept TriggersAcceptCmd `cmd:"" help:"Accept a trigger an agent set without your answer, as it stands, so the tasks it fires start accepted."`
 }
 
 // TriggersListCmd lists the triggers.
@@ -82,6 +83,12 @@ func (c TriggersShowCmd) run(w io.Writer) error {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "name:      %s\nstate:     %s\nsignal:    %s\nowner:     %s\ntask:      %s\ntags:      %s\n", t.Name, t.State, signalText(t.Signal), t.Owner, t.Task.Title, strings.Join(t.Task.Tags, ", "))
+	if t.Maker != "" {
+		fmt.Fprintf(&b, "made by:   %s\n", t.Maker)
+	}
+	if t.Unaccepted {
+		fmt.Fprintf(&b, "unaccepted: an agent set it without your answer; each task it fires goes to the gate until you accept it (pao triggers accept %s)\n", t.Name)
+	}
 	if t.LastTask != "" {
 		fmt.Fprintf(&b, "last task: %s (%s)\n", t.LastTask, t.Fired.Format(time.RFC3339))
 	}
@@ -237,5 +244,29 @@ func (c TriggersResumeCmd) run(w io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintf(w, "%s %s\n", t.Name, t.State)
+	return err
+}
+
+// TriggersAcceptCmd accepts a trigger as it stands, as the operator.
+type TriggersAcceptCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"The trigger's name."`
+}
+
+// Run implements triggers accept.
+func (c TriggersAcceptCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TriggersAcceptCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	t, err := cl.AcceptTrigger(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s accepted\n", t.Name)
 	return err
 }

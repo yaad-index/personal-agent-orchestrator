@@ -307,6 +307,8 @@ export interface Task {
   how?: string;
   tags: string[];
   owner: string;
+  // the agent that made the operator's task, where one did
+  maker?: string;
   parent?: string;
   // the trigger whose firing made it
   trigger?: string;
@@ -317,6 +319,8 @@ export interface Task {
   assignee?: string;
   one_off?: boolean;
   removed?: boolean;
+  // it holds text the operator has not accepted: its runs go to the gate
+  unaccepted?: boolean;
   created: string;
   updated: string;
   log?: TaskLogEntry[];
@@ -339,6 +343,7 @@ export const tasks = () => call<Task[]>("GET", "/v1/tasks");
 export const getTask = (id: string) => call<Task>("GET", `/v1/tasks/${encodeURIComponent(id)}`);
 export const createTask = (t: NewTask) => call<Task>("POST", "/v1/tasks", t);
 export const resumeTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/resume`);
+export const acceptTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/accept`);
 export const cancelTask = (id: string, reason: string) =>
   call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/cancel`, { reason });
 
@@ -379,6 +384,10 @@ export interface Trigger {
   fired?: string;
   last_task?: string;
   log?: TriggerEntry[];
+  // the agent that set the operator's trigger, where one did
+  maker?: string;
+  // an agent set it without the operator's answer: the tasks it fires go to the gate
+  unaccepted?: boolean;
 }
 
 export interface SetTrigger {
@@ -394,6 +403,7 @@ export const removeTrigger = (name: string) => call<void>("DELETE", `/v1/trigger
 export const fireTrigger = (name: string, payload: string) =>
   call<Task>("POST", `/v1/triggers/${encodeURIComponent(name)}/fire`, { payload });
 export const resumeTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/resume`);
+export const acceptTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/accept`);
 export const rotateTriggerKey = (name: string) => call<{ key: string }>("POST", `/v1/triggers/${encodeURIComponent(name)}/key`);
 
 export interface Channel {

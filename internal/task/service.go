@@ -89,6 +89,12 @@ type New struct {
 	Attachments Attachments
 	// StillAsk keeps the run's every call going to the gate.
 	StillAsk bool
+	// Maker is the agent whose act made the operator's task, where one did
+	// (ADR-0073 point 6): a manual firing it asked for.
+	Maker string
+	// Unaccepted starts the task unaccepted: one fired by a trigger the
+	// operator has not accepted (ADR-0073 point 5).
+	Unaccepted bool
 }
 
 // Create makes an open task owned by who. Each of its tags must be one who may
@@ -107,8 +113,8 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	t := Task{
 		ID: id, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How,
-		Tags: n.Tags, Owner: who.String(), Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
-		Status: Open, Created: at, Updated: at,
+		Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
+		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, Status: Open, Created: at, Updated: at,
 	}
 	if err := t.Validate(); err != nil {
 		return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
@@ -139,6 +145,9 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	if err := s.approve(ctx, who, ActionCreate, map[string]string{"title": t.Title, "tags": strings.Join(t.Tags, ",")}); err != nil {
 		return Task{}, err
+	}
+	if t.Unaccepted {
+		t.add(LogEntry{At: at, By: Pao, Kind: EntryLog, Text: fmt.Sprintf("standing authorization off: trigger %s, which fired it, is not accepted; every run of it goes to the gate until the operator accepts the task as it stands", t.Trigger)})
 	}
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err
@@ -249,34 +258,42 @@ func (s *Service) AdminTag(tags []string) (string, bool) {
 // since the gate judges what agents do (ADR-0004), but a deny rule still
 // refuses the operator's request (ADR-0062 point 5).
 func (s *Service) approve(ctx context.Context, who access.Subject, action string, detail any) error {
+	_, err := s.decide(ctx, who, action, detail)
+	return err
+}
+
+// decide is approve, with the gate's decision on an agent's request, so a
+// caller can tell an act the operator answered for from one a rule allowed.
+// The operator's own act has no decision but an empty one.
+func (s *Service) decide(ctx context.Context, who access.Subject, action string, detail any) (gate.Decision, error) {
 	if who.Kind == access.KindOperator {
 		if s.Gate == nil {
-			return nil
+			return gate.Decision{}, nil
 		}
 		input, err := json.Marshal(detail)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrDenied, err)
+			return gate.Decision{}, fmt.Errorf("%w: %v", ErrDenied, err)
 		}
 		if reason, denied := s.Gate.Denied(action, input); denied {
-			return fmt.Errorf("%w: %s", ErrDenied, reason)
+			return gate.Decision{}, fmt.Errorf("%w: %s", ErrDenied, reason)
 		}
-		return nil
+		return gate.Decision{}, nil
 	}
 	if who.Kind != access.KindAgent {
-		return ErrNotFound
+		return gate.Decision{}, ErrNotFound
 	}
 	if s.Gate == nil {
-		return fmt.Errorf("%w: no approval gate is configured", ErrDenied)
+		return gate.Decision{}, fmt.Errorf("%w: no approval gate is configured", ErrDenied)
 	}
 	input, err := json.Marshal(detail)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrDenied, err)
+		return gate.Decision{}, fmt.Errorf("%w: %v", ErrDenied, err)
 	}
 	d := s.Gate.Decide(ctx, gate.Request{Agent: who.Name, Tool: action, Input: input})
 	if !d.Allow {
-		return fmt.Errorf("%w: %s", ErrDenied, d.Reason)
+		return d, fmt.Errorf("%w: %s", ErrDenied, d.Reason)
 	}
-	return nil
+	return d, nil
 }
 
 // ErrNotAssignee is a report from anyone but the agent working the task.
