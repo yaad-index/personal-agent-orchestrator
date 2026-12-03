@@ -3,6 +3,7 @@
   import { getTask, getTrigger, setTrigger, type SignalKind, type Trigger } from "../lib/api";
   import { list } from "../lib/tasks";
   import { copyName, triggerName } from "../lib/route";
+  import { lacking, showFirst, stillNeeded } from "../lib/forms";
   import TagPicker from "../components/TagPicker.svelte";
 
   // name is the trigger changed; empty for a new one. A new one may be filled
@@ -37,6 +38,29 @@
   let error = $state("");
   // a new call trigger's key, shown this once
   let key = $state("");
+  // set once the operator tries to save it with something still missing
+  let tried = $state(false);
+  const timeLacks = $derived(
+    kind !== "time"
+      ? false
+      : schedule === "every"
+        ? !every.trim()
+        : schedule === "weekly"
+          ? !weektime.trim()
+          : !daily.trim(),
+  );
+  const task = $derived(fires === "task");
+  const lacks = $derived(
+    lacking([
+      [!name && !tname.trim(), { name: "a name", id: "g-name" }],
+      [timeLacks, { name: "when it fires", id: "g-when" }],
+      [!task && !notify.trim(), { name: "the message", id: "g-notify" }],
+      [task && !title.trim(), { name: "a title", id: "g-title" }],
+      [task && !description.trim(), { name: "what to do", id: "g-desc" }],
+      [task && !done.trim(), { name: "when it is done", id: "g-done" }],
+      [task && tags.length === 0, { name: "a tag", id: "g-tags" }],
+    ]),
+  );
 
   onMount(async () => {
     if (fromTask) return fillFromTask();
@@ -95,6 +119,11 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
+    if (lacks.length) {
+      tried = true;
+      showFirst(lacks);
+      return;
+    }
     const timed =
       schedule === "every"
         ? { kind, every: every.trim() }
@@ -150,7 +179,7 @@
       <a class="button" href={"#/triggers/" + encodeURIComponent(tname)}>Done</a>
     </div>
   {:else}
-    <form class="stack" onsubmit={save}>
+    <form class="stack" novalidate onsubmit={save}>
       <label for="g-name">Name</label>
       <input id="g-name" bind:value={tname} required disabled={!!name} placeholder="lowercase letters, digits, - or _" />
 
@@ -165,14 +194,14 @@
               <option value="every">every</option>
             </select>
             {#if schedule === "daily"}
-              <input aria-label="Time of day" bind:value={daily} placeholder="HH:MM" required />
+              <input id="g-when" aria-label="Time of day" bind:value={daily} placeholder="HH:MM" required />
             {:else if schedule === "weekly"}
               <select aria-label="Day of the week" bind:value={weekday}>
                 {#each days as d (d)}<option value={d}>{d}</option>{/each}
               </select>
-              <input aria-label="Time of day" bind:value={weektime} placeholder="HH:MM" required />
+              <input id="g-when" aria-label="Time of day" bind:value={weektime} placeholder="HH:MM" required />
             {:else}
-              <input aria-label="Interval" bind:value={every} placeholder="e.g. 6h, 30m" required />
+              <input id="g-when" aria-label="Interval" bind:value={every} placeholder="e.g. 6h, 30m" required />
             {/if}
           </div>
           <p class="muted small">Checked about once a minute, in the node's time zone: a firing may come a minute or two late.</p>
@@ -195,7 +224,7 @@
           <textarea id="g-desc" class="code" rows="5" bind:value={description} required></textarea>
           <label for="g-done">Done when</label>
           <textarea id="g-done" class="code" rows="3" bind:value={done} required></textarea>
-          <TagPicker bind:value={tags} mode="held" legend="Tags of the agents that may run it: only tags you hold" {onLost} />
+          <TagPicker bind:value={tags} id="g-tags" mode="held" legend="Tags of the agents that may run it: only tags you hold" {onLost} />
           <label for="g-how">How (optional)</label>
           <input id="g-how" bind:value={how} />
           <label for="g-tools">Tools it uses (optional, comma-separated)</label>
@@ -208,7 +237,10 @@
         {/if}
       </fieldset>
 
-      <button type="submit" disabled={busy || (fires === "task" && tags.length === 0)}>{busy ? "Saving…" : "Save"}</button>
+      <div class="submit-row">
+        <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+        {#if lacks.length}<p class={tried ? "error" : "muted small"} role="status">{stillNeeded(lacks)}</p>{/if}
+      </div>
     </form>
   {/if}
 </section>

@@ -7,8 +7,9 @@
     value = $bindable([]),
     mode,
     legend,
+    id = undefined,
     onLost,
-  }: { value?: string[]; mode: TagMode; legend: string; onLost: (err: unknown) => void } = $props();
+  }: { value?: string[]; mode: TagMode; legend: string; id?: string; onLost: (err: unknown) => void } = $props();
 
   let known = $state.raw<Tag[]>([]);
   let loaded = $state(false);
@@ -56,13 +57,16 @@
   }
 </script>
 
-<fieldset class="tags">
+<fieldset class="tags" {id}>
   <legend>{legend}</legend>
   {#if error}
     <p class="error" role="alert">{error}</p>
   {:else if loaded && listed.length === 0}
     <p class="muted small">
-      {#if mode === "held"}You hold no tags yet. Grant yourself one (pao grants add) and come back.{:else}No tags are known here yet; add one below.{/if}
+      {#if mode === "held"}
+        No agent or recipe here carries a tag yet, so nothing could run it. Give an agent a tag on its <a href="#/profiles">profile</a>, then
+        come back.
+      {:else}No tags are known here yet; add one below.{/if}
     </p>
   {/if}
   <div class="tag-list">
