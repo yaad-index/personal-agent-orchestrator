@@ -108,6 +108,26 @@ type Trigger struct {
 	// KeyHash is the hash of a call trigger's key; the key itself is shown
 	// once, when it is issued, and never kept (ADR-0060 point 2).
 	KeyHash string `yaml:"key_hash,omitempty" json:"key_hash,omitempty"`
+	// Maker is the agent that last set the operator's trigger, as grants name
+	// it, where an agent did (ADR-0073 point 6); empty where its owner did.
+	Maker string `yaml:"maker,omitempty" json:"maker,omitempty"`
+	// Unaccepted says an agent set it and no operator answered for it: each
+	// task it fires starts unaccepted until the operator accepts it as it
+	// stands (ADR-0073 point 5).
+	Unaccepted bool `yaml:"unaccepted,omitempty" json:"unaccepted,omitempty"`
+}
+
+// definition is what a trigger does, apart from its state and history: what
+// an operator approved and what must still stand when the act is done.
+type definition struct {
+	Owner  string `json:"owner"`
+	Signal Signal `json:"signal"`
+	Task   Spec   `json:"task,omitzero"`
+	Notify string `json:"notify,omitempty"`
+}
+
+func (t Trigger) definition() definition {
+	return definition{Owner: t.Owner, Signal: t.Signal, Task: t.Task, Notify: t.Notify}
 }
 
 // Validate reports whether t is a whole trigger.
@@ -115,6 +135,9 @@ func (t Trigger) Validate() error {
 	var errs []error
 	if !namePattern.MatchString(t.Name) {
 		errs = append(errs, fmt.Errorf("name %q must be lowercase letters, digits, '-' or '_', at most 64", t.Name))
+	}
+	if t.Maker != "" && !strings.HasPrefix(t.Maker, "agent:") {
+		errs = append(errs, fmt.Errorf("maker %q is not an agent", t.Maker))
 	}
 	switch t.State {
 	case Active, Paused:

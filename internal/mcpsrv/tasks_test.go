@@ -31,6 +31,15 @@ func (f fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (ta
 	return task.Task{ID: "t-20261121-183000-abcdef", Title: n.Title, Tags: n.Tags, Owner: who.String(), Status: task.Open}, nil
 }
 
+func (f fakeTasks) CreateForOperator(_ context.Context, who access.Subject, n task.New) (task.Task, error) {
+	*f.calls = append(*f.calls, "create for the operator "+who.String())
+	*f.news = append(*f.news, n)
+	if f.err != nil {
+		return task.Task{}, f.err
+	}
+	return task.Task{ID: "t-20261121-183000-abcdef", Title: n.Title, Tags: n.Tags, Owner: "operator", Maker: who.String(), Status: task.Open}, nil
+}
+
 func (f fakeTasks) List(_ context.Context, who access.Subject) ([]task.Entry, error) {
 	*f.calls = append(*f.calls, "list "+who.String())
 	return []task.Entry{{Task: task.Task{ID: "t-20261121-183000-abcdef", Title: "x"}, Folder: task.FolderArchive}}, f.err
@@ -218,5 +227,32 @@ func TestAReportNeedsNoQuestionButACancelIsAsked(t *testing.T) {
 	assert.Contains(t, rules, gate.Rule{Tool: task.ActionReport, Effect: gate.EffectAllow})
 	for _, r := range rules {
 		assert.NotEqual(t, task.ActionCancel, r.Tool, "canceling is not classified, so it is asked")
+	}
+}
+
+// TestCreateOperatorTaskCallsTheServiceAsTheResolvedSubject: it passes what
+// it was given and has no secret to pass (ADR-0073 point 3).
+func TestCreateOperatorTaskCallsTheServiceAsTheResolvedSubject(t *testing.T) {
+	ft := newFakeTasks()
+	url := serve(t, sampleOps, staticResolver{"b": access.Agent("boss")}, WithTasks(ft))
+	cs := connect(t, url, "b")
+	out := structured[taskOutput](t, cs, ToolCreateOperatorTask, map[string]any{
+		"title": "Renew the insurance", "description": "Renew it.", "done": "Renewed.", "tags": []string{"home"},
+		"how": "skill: home", "parent": "t-20261121-000000-000000", "tools": []string{"Read"}, "scripts": []string{"s.sh"}, "still_ask": true,
+	})
+	assert.Equal(t, "operator", out.Task.Owner)
+	assert.Equal(t, "agent:boss", out.Task.Maker)
+	assert.Equal(t, task.FolderOpen, out.Task.Folder)
+	assert.Equal(t, []string{"create for the operator agent:boss"}, *ft.calls)
+	assert.Equal(t, []task.New{{Title: "Renew the insurance", Description: "Renew it.", Done: "Renewed.", How: "skill: home", Tags: []string{"home"}, Parent: "t-20261121-000000-000000",
+		Attachments: task.Attachments{Tools: []string{"Read"}, Scripts: []string{"s.sh"}}, StillAsk: true}}, *ft.news)
+
+	isErr, _ := toolText(t, cs, ToolCreateOperatorTask, map[string]any{"title": "x", "description": "y", "done": "z", "tags": []string{"r"}, "secret": "bank"})
+	assert.True(t, isErr, "the tool takes no secret")
+}
+
+func TestTheOperatorsCreatesAreAsked(t *testing.T) {
+	for _, r := range GateRules(DefaultServerName) {
+		assert.NotEqual(t, task.ActionCreateForOperator, r.Tool, "not classified, so it is asked")
 	}
 }

@@ -295,7 +295,7 @@ func (s *Service) Accept(ctx context.Context, who access.Subject, id string) (Ta
 		return Task{}, fmt.Errorf("%w: task %s is already %s", ErrBadRequest, t.ID, t.Status)
 	}
 	if !t.Unaccepted {
-		return Task{}, fmt.Errorf("%w: task %s has nothing to accept: no one but the operator has commented on or edited it", ErrBadRequest, t.ID)
+		return Task{}, fmt.Errorf("%w: task %s has nothing to accept: nothing in it is text the operator has not accepted", ErrBadRequest, t.ID)
 	}
 	if err := s.approve(ctx, who, ActionAccept, map[string]string{"id": id, "title": t.Title, "owner": t.Owner}); err != nil {
 		return Task{}, err

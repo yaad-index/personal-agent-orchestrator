@@ -73,6 +73,9 @@ type Task struct {
 	// Owner is the subject the task belongs to, as grants name it: "operator"
 	// or "agent:<name>".
 	Owner string `yaml:"owner" json:"owner"`
+	// Maker is the agent that made the operator's task, as grants name it,
+	// where an agent made it (ADR-0073 point 6); empty where its owner did.
+	Maker string `yaml:"maker,omitempty" json:"maker,omitempty"`
 	// Parent is the task this one was created from, if any (ADR-0036 point 5).
 	Parent string `yaml:"parent,omitempty" json:"parent,omitempty"`
 	// Trigger is the trigger whose firing created it, if any (ADR-0060 point 1).
@@ -101,9 +104,10 @@ type Task struct {
 	// one-off is removed.
 	Released bool `yaml:"released,omitempty" json:"released,omitempty"`
 	// Unaccepted says someone other than the operator commented on or edited
-	// the operator's task since the operator last accepted it as it stands:
-	// none of its runs is under standing authorization until the operator
-	// accepts it again (ADR-0072 point 6).
+	// the operator's task since the operator last accepted it as it stands, or
+	// that an agent made it and no operator answered for it (ADR-0073 point
+	// 5): none of its runs is under standing authorization until the operator
+	// accepts it (ADR-0072 point 6).
 	Unaccepted bool `yaml:"unaccepted,omitempty" json:"unaccepted,omitempty"`
 	// Created and Updated are when it was made and last changed.
 	Created time.Time `yaml:"created" json:"created"`
@@ -214,6 +218,9 @@ func (t Task) Validate() error {
 	}
 	if t.Owner == "" {
 		return errors.New("owner is required")
+	}
+	if t.Maker != "" && !strings.HasPrefix(t.Maker, "agent:") {
+		return fmt.Errorf("maker %q is not an agent", t.Maker)
 	}
 	if t.Parent != "" && !ValidID(t.Parent) {
 		return fmt.Errorf("parent %q is not a task id", t.Parent)

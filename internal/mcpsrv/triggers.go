@@ -1,0 +1,117 @@
+package mcpsrv
+
+import (
+	"context"
+	"errors"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
+)
+
+// Triggers is the operator's triggers as a task-admin agent may ask to set and
+// fire them (ADR-0073). They decide, under the gate, what who may do: this
+// package never decides for them.
+type Triggers interface {
+	SetForOperator(ctx context.Context, who access.Subject, t trigger.Trigger) (trigger.Trigger, error)
+	FireForOperator(ctx context.Context, who access.Subject, name, payload string) (task.Task, error)
+}
+
+// WithTriggers offers the trigger tools to every subject but the governor.
+func WithTriggers(t Triggers) Option { return func(s *Server) { s.triggers = t } }
+
+// The trigger tools.
+const (
+	ToolSetOperatorTrigger = "set_operator_trigger"
+	ToolFireTrigger        = "fire_trigger"
+)
+
+// TriggerTools are the names of the trigger tools.
+var TriggerTools = []string{ToolSetOperatorTrigger, ToolFireTrigger}
+
+type setTriggerInput struct {
+	Name        string   `json:"name" jsonschema:"the trigger's name: lowercase letters, digits, '-' or '_'; a trigger of this name is replaced"`
+	Signal      string   `json:"signal" jsonschema:"time, fired on a schedule, or manual, fired on demand"`
+	Every       string   `json:"every,omitempty" jsonschema:"for a time signal: repeat at this interval, such as 6h, at least 1m"`
+	Daily       string   `json:"daily,omitempty" jsonschema:"for a time signal: once a day at this time, HH:MM, in the node's local time"`
+	Weekly      string   `json:"weekly,omitempty" jsonschema:"for a time signal: once a week on this day at this time, such as Sun 03:00"`
+	Notify      string   `json:"notify,omitempty" jsonschema:"a reminder to send the operator in place of a task; leave the task fields out"`
+	Title       string   `json:"title,omitempty" jsonschema:"the title of the task each firing makes"`
+	Description string   `json:"description,omitempty" jsonschema:"what the task is to do"`
+	Done        string   `json:"done,omitempty" jsonschema:"the task's definition of done"`
+	How         string   `json:"how,omitempty" jsonschema:"the skill, tool or template it is done with"`
+	Tags        []string `json:"tags,omitempty" jsonschema:"the tags of the agents that may run the task; none may be a task-admin tag"`
+	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses"`
+	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
+	StillAsk    bool     `json:"still_ask,omitempty" jsonschema:"keep every call of each run going to the gate, even where it would run unattended"`
+}
+
+type triggerOutput struct {
+	Trigger trigger.Trigger `json:"trigger"`
+}
+
+type fireTriggerInput struct {
+	Name    string `json:"name" jsonschema:"the name of the operator's manual trigger"`
+	Payload string `json:"payload,omitempty" jsonschema:"text for the task to read, as data after its description; it changes nothing else of the task"`
+}
+
+type fireTriggerOutput struct {
+	// Task is the task the firing made; none for a reminder.
+	Task *TaskInfo `json:"task,omitempty"`
+}
+
+func (s *Server) addTriggerTools(srv *mcp.Server) {
+	notDestructive := false
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        ToolSetOperatorTrigger,
+		Description: "Only for an agent carrying a task-admin tag: ask to make, or replace by its name, a trigger the operator owns: a schedule (time) or an on-demand (manual) signal, and the task each firing makes or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin tag and no secret. You cannot make a call trigger or replace one, nor resume, remove or rename a trigger. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted: the tasks it fires go to the gate until the operator accepts it.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
+	}, s.setOperatorTrigger)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        ToolFireTrigger,
+		Description: "Only for an agent carrying a task-admin tag: ask to fire the operator's manual trigger now, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A trigger whose last task is not over skips the firing. Every firing goes to the gate; an unanswered question refuses it.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
+	}, s.fireTrigger)
+}
+
+func (s *Server) setOperatorTrigger(ctx context.Context, req *mcp.CallToolRequest, in setTriggerInput) (*mcp.CallToolResult, triggerOutput, error) {
+	t := trigger.Trigger{
+		Name:   in.Name,
+		Signal: trigger.Signal{Kind: in.Signal, Every: in.Every, Daily: in.Daily, Weekly: in.Weekly},
+		Notify: in.Notify,
+		Task: trigger.Spec{
+			Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags,
+			Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk,
+		},
+	}
+	got, err := s.triggers.SetForOperator(ctx, subject(req), t)
+	if err != nil {
+		return nil, triggerOutput{}, triggerError(err)
+	}
+	got.KeyHash = ""
+	return nil, triggerOutput{Trigger: got}, nil
+}
+
+func (s *Server) fireTrigger(ctx context.Context, req *mcp.CallToolRequest, in fireTriggerInput) (*mcp.CallToolResult, fireTriggerOutput, error) {
+	if in.Name == "" {
+		return nil, fireTriggerOutput{}, errors.New("a name is required")
+	}
+	t, err := s.triggers.FireForOperator(ctx, subject(req), in.Name, in.Payload)
+	if err != nil {
+		return nil, fireTriggerOutput{}, triggerError(err)
+	}
+	if t.ID == "" {
+		return nil, fireTriggerOutput{}, nil
+	}
+	return nil, fireTriggerOutput{Task: &TaskInfo{Task: t, Folder: task.FolderOpen}}, nil
+}
+
+// triggerError keeps a gate denial recognisable as this package's own.
+func triggerError(err error) error {
+	if errors.Is(err, trigger.ErrDenied) {
+		return errors.Join(ErrDenied, err)
+	}
+	return taskError(err)
+}

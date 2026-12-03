@@ -16,7 +16,7 @@ pao tasks release <id> --reason "stuck"
 pao tasks accept <id>
 ```
 
-Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`. Every tag a task carries must be one its creator's own access reaches.
+Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`. Every tag a task carries must be one its creator's own access reaches. An agent with a task-admin tag can also ask to make your tasks and triggers (see "An agent that makes your tasks and triggers" below).
 
 In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; one no agent or recipe here carries is marked, since nothing would run it. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
 
@@ -55,11 +55,39 @@ An agent carrying it:
 - lists and reads every task you may see, open or archived: your own, and those whose tags your grants reach, as well as the tasks it would see anyway. It sees no further: a task whose tags your grants do not reach stays out of its sight;
 - may cancel any of those tasks that is not over. The cancel goes to the gate with the task's title and owner, is logged under the agent's name, and the task's owner and its assignee are told, as for any cancel;
 - may comment on, edit and release any of them, as above;
-- does nothing else to a task it does not own: it does not report on one, resume one, accept one, or create one for someone else.
+- may ask to create your tasks and set and fire your triggers, as below;
+- does nothing else to a task it does not own: it does not report on one, resume one or accept one.
 
 Your grants and the tags the agent carries are read on each call, so revoking a grant or removing the tag (`pao agent tags <name> --remove taskmaster`) narrows its view from its next call. The bundle itself is read at start, like every bundle, so marking a tag or removing the mark applies when pao restarts.
 
 A task, and a trigger's task, may not carry a task-admin tag; pao refuses one that does. Whether an agent may list, read or cancel without asking is your gate policy's to say, for `pao.list_tasks`, `pao.read_task`, `pao.cancel_task`, `pao.comment_task`, `pao.edit_task` and `pao.release_task`.
+
+### An agent that makes your tasks and triggers
+
+An agent with a task-admin tag can ask to make work that is yours, not its own (ADR-0073). Each of these is its own act at the gate, apart from an agent creating its own task, so an answer or rule for one never covers another:
+
+- **Create one of your tasks**, over `create_operator_task`, judged as `pao.create_operator_task`.
+- **Set one of your triggers**, over `set_operator_trigger`, judged as `pao.set_operator_trigger`: a new one, or a replace of one by its name. A replace keeps the trigger's history and does not resume a paused one.
+- **Fire one of your manual triggers**, over `fire_trigger`, judged as `pao.fire_trigger`, with an optional payload.
+
+What it makes is yours and checked as yours: you hold every tag, so the agent need not, but the task may not carry a task-admin tag, and a parent must be a task in the agent's view. Some things are refused whole, before the gate is asked:
+- a secret, which you attach yourself;
+- a call trigger, whose key would be shown to the agent;
+- a replace of a call trigger, which would end its key and every caller using it;
+- a replace of a trigger you do not own.
+
+The agent cannot resume, remove or rename a trigger, nor give a call trigger a new key, nor fire a trigger that is not manual.
+
+Every such act goes to the gate, and the request carries the whole of what is made: every field of a task; the name, signal and task or reminder of a trigger, and for a replace each part that changes with its earlier value; and for a firing, the trigger's name, owner, task title and tags, and the payload. An unanswered question refuses it. If the trigger changed while you were asked, the act is refused and the agent is told to ask again.
+
+**Your answer accepts it.** If you answered the question, you read the whole of it, so what it made starts accepted, like a task you wrote. If a rule, an earlier "always" or a judge let it through, no one read it:
+- such a task starts unaccepted: its runs go to the gate until you accept it (`pao tasks accept <id>`, or "Accept task" on its page);
+- such a trigger is unaccepted, and every task it fires starts unaccepted, until you accept the trigger (`pao triggers accept <name>`, or "Accept" on its page). Setting the trigger whole yourself also accepts it;
+- a manual trigger the agent fires makes a task as accepted as the trigger is.
+
+You are told of anything made without your answer. A task or trigger made this way records the agent that made it (`made by` in `pao tasks show` and `pao triggers show`), and its log says whether you approved it or what allowed it. A replaced trigger's log keeps its earlier definition.
+
+A gate rule that allows these acts without asking lets the agent create tasks and schedules with every tag you hold, which run on whatever agents carry those tags. They still never run unattended until you accept them.
 
 ## Where it runs
 
@@ -90,7 +118,7 @@ A task can instead run under its own standing authorization. Its in-scope calls 
 - the operator owns it (a trigger the operator owns counts);
 - it runs on a one-off started for it, not on a configured agent;
 - every one of its tags is listed in `unattended_tags` in `pao.yaml`. The list is empty by default, so no task runs this way until a tag is listed.
-- no one but you has commented on it or edited it since you last accepted it (see "Standing authorization after someone else's text" above).
+- no one but you has commented on it or edited it since you last accepted it (see "Standing authorization after someone else's text" above), and it was not made unseen by an agent, nor fired by a trigger you have not accepted (see "An agent that makes your tasks and triggers" above).
 
 In scope are:
 - pao's tools from MCP servers that carry one of the task's own tags. The tags of the one-off's recipe do not count.
@@ -164,6 +192,7 @@ pao triggers list
 pao triggers show weekly-report
 pao triggers fire weekly-report --payload "anything the task should read"
 pao triggers resume weekly-report
+pao triggers accept weekly-report
 pao triggers remove weekly-report
 ```
 

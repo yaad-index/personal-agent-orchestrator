@@ -219,6 +219,7 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 	line("folder", t.Folder)
 	line("tags", strings.Join(t.Tags, ", "))
 	line("owner", t.Owner)
+	line("made by", t.Maker)
 	line("assignee", t.Assignee)
 	line("parent", t.Parent)
 	line("how", t.How)
@@ -229,7 +230,7 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 		line("still ask", "yes, every call goes to the gate")
 	}
 	if t.Unaccepted {
-		line("unaccepted", fmt.Sprintf("someone else commented on or edited it; its runs go to the gate until you accept it (pao tasks accept %s)", t.ID))
+		line("unaccepted", fmt.Sprintf("it holds text you have not accepted; its runs go to the gate until you accept it (pao tasks accept %s)", t.ID))
 	}
 	if t.Released {
 		line("released", "yes, open again once its one-off is removed")

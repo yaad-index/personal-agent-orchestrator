@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getTask, cancelTask, resumeTask, type Task } from "../lib/api";
+  import { getTask, cancelTask, resumeTask, acceptTask, type Task } from "../lib/api";
   import { terminal, warns } from "../lib/tasks";
 
   let { id, onLost }: { id: string; onLost: (err: unknown) => void } = $props();
@@ -33,6 +33,19 @@
     }
   }
 
+  async function accept() {
+    busy = true;
+    error = "";
+    try {
+      t = await acceptTask(id);
+    } catch (err) {
+      onLost(err);
+      error = err instanceof Error ? err.message : "Could not accept the task.";
+    } finally {
+      busy = false;
+    }
+  }
+
   async function cancel() {
     if (!t || !confirm(`Cancel "${t.title}"? A one-off agent started for it is harvested and removed.`)) return;
     busy = true;
@@ -58,7 +71,7 @@
       <span class="badge" class:warn={warns(t.status)}>{t.status}</span>
     </div>
     <p class="muted">
-      {t.id} · owner {t.owner}{t.parent ? ` · from ${t.parent}` : ""}{#if t.trigger}{" · made by trigger "}<a
+      {t.id} · owner {t.owner}{t.maker ? ` · made by ${t.maker}` : ""}{t.parent ? ` · from ${t.parent}` : ""}{#if t.trigger}{" · made by trigger "}<a
           href={"#/triggers/" + encodeURIComponent(t.trigger)}>{t.trigger}</a
         >{/if}
     </p>
@@ -96,6 +109,16 @@
           </li>
         {/each}
       </ol>
+    {/if}
+
+    {#if t.unaccepted && !terminal(t.status)}
+      <h2>Not accepted</h2>
+      <p class="muted">
+        It holds text you have not accepted: someone else made, edited or commented on it, or the trigger that fired it is not accepted. Every run of it goes to the gate until you accept it as it stands.
+      </p>
+      <div class="actions">
+        <button disabled={busy} onclick={accept}>{busy ? "Accepting…" : "Accept task"}</button>
+      </div>
     {/if}
 
     {#if t.status === "paused"}

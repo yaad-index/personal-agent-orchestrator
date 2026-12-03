@@ -99,7 +99,10 @@ func (c Chain) Resolve(token string) (access.Subject, bool) {
 
 // Server is pao's MCP server.
 type Server struct {
-	tasks    Tasks
+	tasks Tasks
+	// triggers are the operator's triggers as a task-admin agent may ask to
+	// set and fire them (ADR-0073); nil offers no trigger tools.
+	triggers Triggers
 	resolver Resolver
 	auth     access.Authorizer
 	gate     Gate
@@ -281,6 +284,9 @@ func (s *Server) offerFor(who access.Subject) *offer {
 		s.addTools(srv)
 		if s.tasks != nil && !s.isGovernor(who) {
 			s.addTaskTools(srv)
+		}
+		if s.triggers != nil && !s.isGovernor(who) {
+			s.addTriggerTools(srv)
 		}
 		if s.isGovernor(who) {
 			srv.RemoveTools(s.notGovernorTools()...)
