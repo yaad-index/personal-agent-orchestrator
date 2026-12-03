@@ -14,7 +14,7 @@ What the person wants is the operator's own task or trigger, written by the agen
 
 ## Decision
 
-1. **A task-admin agent may ask to create a task the operator owns, to set a trigger the operator owns, and to fire a manual trigger.** These are three acts, each its own action at the gate, apart from each other and from an agent creating its own task, so an answer or rule for one never covers another. Setting a trigger makes a new one or replaces one by its name. Nothing else about a trigger is opened to the agent: it does not resume a paused trigger, remove one, or replace a call trigger's key. Those stay the operator's acts.
+1. **A task-admin agent may ask to create a task the operator owns, to set a trigger the operator owns, and to fire a manual trigger.** These are three acts, each its own action at the gate, apart from each other and from an agent creating its own task, so an answer or rule for one never covers another. Setting a trigger makes a new one or replaces one by its name, never a call trigger (point 3). Nothing else about a trigger is opened to the agent: it does not resume a paused trigger, remove one, or replace a call trigger's key. Those stay the operator's acts.
 
 2. **What it makes is the operator's, checked as the operator's.** The task, or the trigger and each task it fires, is owned by the operator, and the checks are the ones made for a task or trigger the operator makes on its own surface:
    - the operator must hold every tag the task carries, at creation and again at every firing and dispatch, read afresh (0060 points 3 and 4);
@@ -26,6 +26,7 @@ What the person wants is the operator's own task or trigger, written by the agen
 3. **Some parts are not the agent's to write.** A task or trigger it makes:
    - carries no secret reference among its attachments, since that would let an agent's text decide where an operator's secret is used;
    - is not a call trigger, since a call trigger's key is shown once, to whoever sets it, and the operator's key must not be shown to an agent;
+   - does not replace a call trigger, since replacing one by its name with another signal would end its key and every caller using it, and ending a key stays the operator's act (point 1);
    - may set "still ask", which only makes a task stricter (0062 point 9).
 
    A request that breaks any of these is refused whole, before it reaches the gate. A trigger may carry a reminder in place of a task (0060 point 6). It reaches only the operator, and it is gated like any other trigger.
