@@ -1,6 +1,6 @@
 # ADR 0073: A task-admin agent may ask to make the operator's tasks and triggers, each act approved at the gate
 
-**Status:** Proposed
+**Status:** Accepted (2026-12-03)
 
 **Builds on:** 0060 (a trigger fires a task, no stronger than its owner, read afresh), 0071 (a task-admin agent sees the tasks the operator may see), 0072 (comment, edit, release; text the operator did not write ends standing authorization until the operator accepts it), 0062 (standing authorization), 0061 (a task change reaches its owner), 0068 (who may give a task its tags), 0036 (tasks; a task's file never holds a secret's value), 0004 (the gate). **Amends:** 0071 point 3, which says a task-admin agent does not create a task on another's behalf: it may now ask to create one the operator owns, as this ADR sets out; and 0060, whose "not decided" list leaves triggers made by agents open and whose point 2 has the manual signal fired by the operator alone: a task-admin agent may now ask to set a trigger the operator owns and to fire a manual one. **Supersedes:** nothing.
 
