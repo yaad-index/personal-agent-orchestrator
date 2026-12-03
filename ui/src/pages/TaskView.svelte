@@ -131,6 +131,13 @@
       </div>
     {/if}
 
+    <h2>Use again</h2>
+    <p class="muted">Duplicate fills in a new task from this one. Save as template makes a trigger you fire by hand to make this task again.</p>
+    <div class="actions">
+      <a class="button" href={"#/tasks/new?from=" + encodeURIComponent(t.id)}>Duplicate</a>
+      <a class="button" href={"#/triggers/new?task=" + encodeURIComponent(t.id)}>Save as template</a>
+    </div>
+
     {#if !terminal(t.status)}
       <h2>Cancel</h2>
       <div class="actions">

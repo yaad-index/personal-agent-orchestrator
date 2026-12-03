@@ -26,6 +26,7 @@
   import Approvals from "./pages/Approvals.svelte";
   import Watch from "./pages/Watch.svelte";
   import Channels from "./pages/Channels.svelte";
+  import { route } from "./lib/route";
 
   // checking: asking whether the cookie is still good; out: the login form;
   // in: the pages.
@@ -33,6 +34,8 @@
   let page = $state(location.hash.replace(/^#\//, "") || "node");
   // draft is a new profile's text, from the new-profile form to the editor.
   let draft = $state("");
+  // the page without its query, and the query
+  let at = $derived(route(page));
 
   onMount(() => {
     const onHash = () => {
@@ -107,18 +110,18 @@
       <Channels onLost={lost} />
     {:else if page === "bindings"}
       <Bindings onLost={lost} />
-    {:else if page === "triggers"}
-      <Triggers onLost={lost} />
-    {:else if page === "triggers/new"}
-      <TriggerEdit onLost={lost} />
+    {:else if at.path === "triggers"}
+      {#key page}<Triggers view={at.params.get("view") ?? ""} onLost={lost} />{/key}
+    {:else if at.path === "triggers/new"}
+      {#key page}<TriggerEdit fromTask={at.params.get("task") ?? ""} copy={at.params.get("copy") ?? ""} onLost={lost} />{/key}
     {:else if page.startsWith("triggers/") && page.endsWith("/edit")}
       {#key page}<TriggerEdit name={decodeURIComponent(page.slice("triggers/".length, -"/edit".length))} onLost={lost} />{/key}
     {:else if page.startsWith("triggers/")}
       {#key page}<TriggerView name={decodeURIComponent(page.slice("triggers/".length))} onLost={lost} />{/key}
     {:else if page === "tasks"}
       <Tasks onLost={lost} />
-    {:else if page === "tasks/new"}
-      <NewTask onLost={lost} />
+    {:else if at.path === "tasks/new"}
+      {#key page}<NewTask from={at.params.get("from") ?? ""} onLost={lost} />{/key}
     {:else if page.startsWith("tasks/")}
       {#key page}<TaskView id={decodeURIComponent(page.slice("tasks/".length))} onLost={lost} />{/key}
     {:else if page === "tags"}

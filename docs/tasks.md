@@ -203,6 +203,10 @@ pao triggers remove weekly-report
 - A payload given when firing is put in the task's description, as text to read. It changes nothing else about the task.
 - Removing a trigger leaves the tasks it made as they are.
 
+### Templates
+
+A template is a trigger fired by hand that makes a task. In the UI, "Save as template" on a task's page opens a new trigger filled in from that task, fired by hand, and the Templates tab of the Triggers page lists every such trigger, each with a payload box and Fire, Edit and Duplicate. "Duplicate" on a task's page fills in a new task from it, and on a trigger's page fills in a new trigger named after it with `-copy`. Nothing is created or saved until you create or save it.
+
 ### Reminders
 
 A trigger may carry a message instead of a task: a reminder. Firing it sends the message to its owner, with no agent and no task. The operator is told in each operator's private conversation; an agent's reminder would go where pao tells of that agent, its user's permission channel.

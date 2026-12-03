@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { createTask } from "../lib/api";
+  import { onMount } from "svelte";
+  import { createTask, getTask } from "../lib/api";
   import { list } from "../lib/tasks";
   import TagPicker from "../components/TagPicker.svelte";
 
-  let { onLost }: { onLost: (err: unknown) => void } = $props();
+  // from is the task a duplicate is filled in from; empty for a blank one
+  let { from = "", onLost }: { from?: string; onLost: (err: unknown) => void } = $props();
   let title = $state("");
   let description = $state("");
   let done = $state("");
@@ -16,6 +18,26 @@
   let stillAsk = $state(false);
   let busy = $state(false);
   let error = $state("");
+
+  onMount(async () => {
+    if (!from) return;
+    try {
+      const t = await getTask(from);
+      title = t.title;
+      description = t.description;
+      done = t.done;
+      tags = [...t.tags];
+      how = t.how ?? "";
+      parent = t.parent ?? "";
+      tools = (t.attachments?.tools ?? []).join(", ");
+      scripts = (t.attachments?.scripts ?? []).join(", ");
+      secret = t.attachments?.secret ?? "";
+      stillAsk = t.still_ask ?? false;
+    } catch (err) {
+      onLost(err);
+      error = err instanceof Error ? err.message : "Could not load the task to copy.";
+    }
+  });
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -45,6 +67,7 @@
 <section>
   <p><a href="#/tasks">← Tasks</a></p>
   <h1>New task</h1>
+  {#if from}<p class="muted">Filled in from task <a href={"#/tasks/" + encodeURIComponent(from)}>{from}</a>: nothing is created until you create it.</p>{/if}
   <p class="muted">An agent whose tags match picks it up. Its calls go through the gate, unless every tag it carries is listed in <code>unattended_tags</code> and it runs on a one-off: then the tools its tags grant, and the tools and scripts named here, run without asking.</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <form class="stack" onsubmit={submit}>
