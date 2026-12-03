@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.2.0...pao-v0.3.0) (2026-12-03)
+
+
+### Features
+
+* **ui:** save a task as a template, a Templates tab to fire them, and Duplicate ([#332](https://github.com/yaad-index/personal-agent-orchestrator/issues/332)) ([bc4763c](https://github.com/yaad-index/personal-agent-orchestrator/commit/bc4763c3e3bd66266b2ba4907381e89922f03a47))
+
 ## [0.2.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.1.0...pao-v0.2.0) (2026-12-03)
 
 
