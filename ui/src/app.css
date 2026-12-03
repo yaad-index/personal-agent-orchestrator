@@ -65,6 +65,8 @@ button.secondary { background: none; color: var(--accent); border: 1px solid var
 textarea.code { width: 100%; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9rem; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); resize: vertical; }
 .actions { display: flex; gap: 12px; margin-top: 12px; }
 .stack { display: flex; flex-direction: column; gap: 8px; max-width: 480px; }
+.submit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.submit-row p { margin: 0; }
 select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
 .row-actions { text-align: right; white-space: nowrap; }
 .row-actions > * + * { margin-left: 12px; }
