@@ -75,7 +75,10 @@
   {#if t}
     <div class="heading">
       <h1>{t.name}</h1>
-      <a class="button secondary" href={"#/triggers/" + encodeURIComponent(t.name) + "/edit"}>Edit</a>
+      <div class="actions">
+        <a class="button secondary" href={"#/triggers/" + encodeURIComponent(t.name) + "/edit"}>Edit</a>
+        <a class="button secondary" href={"#/triggers/new?copy=" + encodeURIComponent(t.name)}>Duplicate</a>
+      </div>
     </div>
     <dl class="facts">
       <dt>State</dt><dd><span class="badge" class:warn={t.state === "paused"}>{t.state}</span></dd>

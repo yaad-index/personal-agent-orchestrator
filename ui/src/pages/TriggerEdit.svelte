@@ -1,10 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getTrigger, setTrigger, type SignalKind, type Trigger } from "../lib/api";
+  import { getTask, getTrigger, setTrigger, type SignalKind, type Trigger } from "../lib/api";
+  import { list } from "../lib/tasks";
+  import { copyName, triggerName } from "../lib/route";
   import TagPicker from "../components/TagPicker.svelte";
 
-  // name is the trigger changed; empty for a new one
-  let { name = "", onLost }: { name?: string; onLost: (err: unknown) => void } = $props();
+  // name is the trigger changed; empty for a new one. A new one may be filled
+  // in from a task, saved as a template, or from a trigger it duplicates.
+  let {
+    name = "",
+    fromTask = "",
+    copy = "",
+    onLost,
+  }: { name?: string; fromTask?: string; copy?: string; onLost: (err: unknown) => void } = $props();
   let tname = $state("");
   let kind = $state<SignalKind>("time");
   let schedule = $state<"every" | "daily" | "weekly">("daily");
@@ -21,6 +29,9 @@
   let tags = $state<string[]>([]);
   let how = $state("");
   let stillAsk = $state(false);
+  let tools = $state("");
+  let scripts = $state("");
+  let secret = $state("");
   let notify = $state("");
   let busy = $state(false);
   let error = $state("");
@@ -28,10 +39,11 @@
   let key = $state("");
 
   onMount(async () => {
-    if (!name) return;
+    if (fromTask) return fillFromTask();
+    if (!name && !copy) return;
     try {
-      const t = await getTrigger(name);
-      tname = t.name;
+      const t = await getTrigger(name || copy);
+      tname = name ? t.name : copyName(t.name);
       kind = t.signal.kind;
       schedule = t.signal.every ? "every" : t.signal.weekly ? "weekly" : "daily";
       every = t.signal.every || "24h";
@@ -49,11 +61,37 @@
       tags = t.task?.tags ?? [];
       how = t.task?.how ?? "";
       stillAsk = t.task?.still_ask ?? false;
+      tools = (t.task?.attachments?.tools ?? []).join(", ");
+      scripts = (t.task?.attachments?.scripts ?? []).join(", ");
+      secret = t.task?.attachments?.secret ?? "";
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the trigger.";
     }
   });
+
+  // fillFromTask makes a template of a task: a trigger fired by hand that
+  // makes the task again each time.
+  async function fillFromTask() {
+    try {
+      const t = await getTask(fromTask);
+      tname = triggerName(t.title);
+      kind = "manual";
+      fires = "task";
+      title = t.title;
+      description = t.description;
+      done = t.done;
+      tags = [...t.tags];
+      how = t.how ?? "";
+      stillAsk = t.still_ask ?? false;
+      tools = (t.attachments?.tools ?? []).join(", ");
+      scripts = (t.attachments?.scripts ?? []).join(", ");
+      secret = t.attachments?.secret ?? "";
+    } catch (err) {
+      onLost(err);
+      error = err instanceof Error ? err.message : "Could not load the task.";
+    }
+  }
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
@@ -68,7 +106,18 @@
       signal: kind === "time" ? timed : { kind },
     };
     if (fires === "reminder") t.notify = notify.trim();
-    else t.task = { title: title.trim(), description: description.trim(), done: done.trim(), tags, how: how.trim() || undefined, still_ask: stillAsk || undefined };
+    else {
+      const attachments = { tools: list(tools), scripts: list(scripts), secret: secret.trim() || undefined };
+      t.task = {
+        title: title.trim(),
+        description: description.trim(),
+        done: done.trim(),
+        tags,
+        how: how.trim() || undefined,
+        attachments: attachments.tools.length || attachments.scripts.length || attachments.secret ? attachments : undefined,
+        still_ask: stillAsk || undefined,
+      };
+    }
     busy = true;
     error = "";
     try {
@@ -86,7 +135,12 @@
 
 <section>
   <p><a href={name ? "#/triggers/" + encodeURIComponent(name) : "#/triggers"}>← {name || "Triggers"}</a></p>
-  <h1>{name ? `Change ${name}` : "New trigger"}</h1>
+  <h1>{name ? `Change ${name}` : fromTask ? "Save as template" : "New trigger"}</h1>
+  {#if fromTask}
+    <p class="muted">A template is a trigger fired by hand: each time you fire it, it makes this task again. Filled in from task <a href={"#/tasks/" + encodeURIComponent(fromTask)}>{fromTask}</a>; nothing is saved until you save it.</p>
+  {:else if copy}
+    <p class="muted">Filled in from trigger <a href={"#/triggers/" + encodeURIComponent(copy)}>{copy}</a>; nothing is saved until you save it.</p>
+  {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if key}
     <div class="card notice">
@@ -144,6 +198,12 @@
           <TagPicker bind:value={tags} mode="held" legend="Tags of the agents that may run it: only tags you hold" {onLost} />
           <label for="g-how">How (optional)</label>
           <input id="g-how" bind:value={how} />
+          <label for="g-tools">Tools it uses (optional, comma-separated)</label>
+          <input id="g-tools" bind:value={tools} />
+          <label for="g-scripts">Scripts it runs (optional, comma-separated)</label>
+          <input id="g-scripts" bind:value={scripts} />
+          <label for="g-secret">Secret it needs (optional): its name, never its value</label>
+          <input id="g-secret" bind:value={secret} autocomplete="off" />
           <label class="check"><input type="checkbox" bind:checked={stillAsk} /> Still ask before each call of its tasks, even if they could run unattended</label>
         {/if}
       </fieldset>

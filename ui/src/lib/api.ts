@@ -364,6 +364,7 @@ export interface TriggerTask {
   done: string;
   how?: string;
   tags: string[];
+  attachments?: TaskAttachments;
   still_ask?: boolean;
 }
 
