@@ -88,6 +88,8 @@ func TestAMenuAnAgentStopsAtIsAnsweredByTheOperator(t *testing.T) {
 	pane, err := exec.Command("tmux", "-L", n.sock, "capture-pane", "-p", "-t", "=pao-bee:").Output()
 	require.NoError(t, err)
 	assert.Contains(t, string(pane), "picked blue")
+	// long enough for the watch of running agents to look many times
+	time.Sleep(500 * time.Millisecond)
 
 	qs, err = n.client.Prompts(ctx)
 	require.NoError(t, err)

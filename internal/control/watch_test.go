@@ -84,6 +84,59 @@ func TestARunningAgentsScreenWithNoMenuReadIsNotAskedAbout(t *testing.T) {
 	assert.Zero(t, a.count(), "an input line, not a menu")
 }
 
+func TestAnAnsweredMenuStillOnScreenIsNotAskedAbout(t *testing.T) {
+	a := &asker{}
+	p, lt := plane(t, a)
+	lt.set("Choose a colour\n\n❯ red\n  blue\npicked blue\nREADY>\n")
+	var stalled atomic.Bool
+	var stops atomic.Int32
+	stalled.Store(true)
+	watching(t, p, &stalled, &stops)
+	time.Sleep(50 * time.Millisecond)
+	assert.Zero(t, a.count(), "the agent is ready below the menu")
+}
+
+func TestAMenuBelowTheReadyPatternIsAskedAbout(t *testing.T) {
+	a := &asker{}
+	p, lt := plane(t, a)
+	lt.set("READY>\nAllow this?\n\n❯ no\n  yes\n")
+	var stalled atomic.Bool
+	var stops atomic.Int32
+	stalled.Store(true)
+	watching(t, p, &stalled, &stops)
+	require.Eventually(t, func() bool { return a.count() == 1 }, 2*time.Second, time.Millisecond)
+}
+
+func TestAMenuBelowTheReadyPatternIsAskedAboutPastAnOldCursorLine(t *testing.T) {
+	a := &asker{}
+	p, lt := plane(t, a)
+	lt.set("❯ red\n\nREADY>\nAllow this?\n\n❯ no\n  yes\n")
+	var stalled atomic.Bool
+	var stops atomic.Int32
+	stalled.Store(true)
+	watching(t, p, &stalled, &stops)
+	require.Eventually(t, func() bool { return a.count() == 1 }, 2*time.Second, time.Millisecond)
+}
+
+func TestWithoutAReadyPatternAMenuIsAskedAbout(t *testing.T) {
+	a := &asker{}
+	p, lt := plane(t, a)
+	lt.set(colours)
+	prof := menuProfile(time.Second)
+	prof.Startup.ReadyPattern = ""
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.WatchMenus(ctx, prof, time.Millisecond, func() bool { return true }, nil)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	require.Eventually(t, func() bool { return a.count() == 1 }, 2*time.Second, time.Millisecond)
+}
+
 func TestClaudeCodesIdleInputLineDoesNotMatchItsBlockingPattern(t *testing.T) {
 	// Claude Code 2.1.332 draws its idle input line as ❯ and a no-break space.
 	idle := "──────\n❯ \n──────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
