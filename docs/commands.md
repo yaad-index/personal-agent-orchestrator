@@ -92,7 +92,7 @@ The tool takes one command, `{"command": "sudo apt-get update -y"}`.
   1. The grant's deny set, or a deny rule in `policy.json`, refuses the call outright, with the reason.
   2. A command the grant does not admit is put to the operator, with the reason beside it. An unattended run, where no one answers, is refused.
   3. A command the grant admits runs without a question only for a task under standing authorization ([tasks.md](tasks.md), "Running unattended"): the task carries the tag, and the tag is listed in `unattended_tags`. Otherwise the operator is asked, as for any action.
-  4. Answering "always" remembers the exact command for that tool, by its components, never as a pattern.
+  4. Answering "always" remembers the exact command for that tool, by its components, never as a pattern. The UI's Approvals page lists what is remembered and takes an approval back.
 - **The output** comes back to the agent as data, with the exit status.
 
 ## Scripts

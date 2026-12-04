@@ -731,3 +731,36 @@ export const changeAgentTags = (name: string, add: string[], remove: string[]) =
 export const commentTask = (id: string, comment: string) => call<Task>("POST", `${taskPath(id)}/comment`, { comment });
 export const editTask = (id: string, edit: TaskEdit) => call<Task>("PATCH", taskPath(id), edit);
 export const releaseTask = (id: string, reason: string) => call<Task>("POST", `${taskPath(id)}/release`, { reason });
+
+// A command as the gate splits it (ADR-0063 point 3): the components a
+// remembered approval allows exactly.
+export interface Command {
+  host?: string;
+  user?: string;
+  hops?: { host: string; user?: string; port?: string }[];
+  sudo?: boolean;
+  sudo_user?: string;
+  via?: { name: string; args?: string[] }[];
+  env?: { name: string; value: string }[];
+  binary: string;
+  script?: string;
+  args?: string[];
+  redirects?: { fd?: string; op: string; target: string }[];
+}
+
+// Remembered is an approval answered "always": the tool, and the input it
+// allows (input, when match allows exactly one) or the one command.
+export interface Remembered {
+  tool: string;
+  match?: string;
+  input?: string;
+  command?: Command;
+}
+
+export const remembered = () => call<{ rules: Remembered[] }>("GET", "/v1/policy/remembered");
+export const forget = (r: Remembered) => {
+  const q = new URLSearchParams({ tool: r.tool });
+  if (r.command) q.set("command", JSON.stringify(r.command));
+  else q.set("match", r.match ?? "");
+  return call<{ changed: boolean }>("DELETE", `/v1/policy/remembered?${q}`);
+};
