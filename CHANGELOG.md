@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.3.1...pao-v0.4.0) (2026-12-04)
+
+
+### Features
+
+* **budget:** tell the operator of an unreadable account only after five failed reads ([#342](https://github.com/yaad-index/personal-agent-orchestrator/issues/342)) ([7d653a3](https://github.com/yaad-index/personal-agent-orchestrator/commit/7d653a3ba7c9b8e5d11095315d9745dbff7e02d9)), closes [#341](https://github.com/yaad-index/personal-agent-orchestrator/issues/341)
+* list the remembered approvals and take one back ([#339](https://github.com/yaad-index/personal-agent-orchestrator/issues/339)) ([47b7086](https://github.com/yaad-index/personal-agent-orchestrator/commit/47b7086eb8187a43dbd99d5ec903be242527e238))
+* **ui:** an Access page for people, senders, invitations and grants ([#337](https://github.com/yaad-index/personal-agent-orchestrator/issues/337)) ([d9c2289](https://github.com/yaad-index/personal-agent-orchestrator/commit/d9c2289ff157df9777b125fe1a3ebd531955f2e0))
+* **ui:** change an agent's tags, act on a task, spawn from a recipe's page ([#338](https://github.com/yaad-index/personal-agent-orchestrator/issues/338)) ([0894fe4](https://github.com/yaad-index/personal-agent-orchestrator/commit/0894fe4baa5d831b3dbf161a87d5afa0fe1248fa))
+
 ## [0.3.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.3.0...pao-v0.3.1) (2026-12-03)
 
 
