@@ -142,3 +142,72 @@ func TestARateLimitedReadKeepsTheFigureAndTellsNoOne(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// flakyReader fails its first reads, then reads well.
+type flakyReader struct {
+	mu    sync.Mutex
+	fails int
+	reads int
+}
+
+func (r *flakyReader) Read(context.Context) (budget.Figure, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reads++
+	if r.reads <= r.fails {
+		return budget.Figure{}, errors.New("usage endpoint refused the login's token (HTTP 401)")
+	}
+	return budget.Figure{Week: budget.Window{Left: 93}, FiveHour: budget.Window{Left: 54}}, nil
+}
+
+func (r *flakyReader) count() int { r.mu.Lock(); defer r.mu.Unlock(); return r.reads }
+
+func TestAReadThatFailsFourTimesThenReadsTellsNoOne(t *testing.T) {
+	yes := true
+	r := &flakyReader{fails: 4}
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: config.ReaderClaudeSubscription, Credentials: "/unused"}}
+		cfg.Orchestrator.Budget = config.Budget{Poll: 20 * time.Millisecond, MaxStale: time.Hour, Recheck: 20 * time.Millisecond, NotifyAfter: 5}
+	}, func(o *Options) { o.BudgetReader = func(config.Account) (budget.Reader, error) { return r, nil } })
+	require.Eventually(t, func() bool { return budgetOf(t, n, "sub").State == "readable" }, 5*time.Second, 10*time.Millisecond)
+	require.GreaterOrEqual(t, r.count(), 5, "four failed reads came first")
+	select {
+	case m := <-n.events:
+		t.Fatalf("a fault that clears within the rechecks is told to no one, got %q", m.Text)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestTheConfiguredRecheckAndCountReachTheBook(t *testing.T) {
+	yes := true
+	cfg := &config.Config{}
+	cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: config.ReaderClaudeSubscription, Credentials: "/unused"}}
+	cfg.Orchestrator.Budget = config.Budget{Poll: time.Hour, MaxStale: time.Hour, Recheck: 50 * time.Millisecond, NotifyAfter: 2}
+	inbox := operatorInbox{got: make(chan core.Message, 4)}
+	r := &switchReader{}
+	r.fail(&budget.TransientError{Err: errors.New("usage endpoint answered HTTP 503")})
+	book := newBudget(context.Background(), cfg, inbox, func(config.Account) (budget.Reader, error) { return r, nil })
+
+	before := time.Now()
+	book.Poll(context.Background())
+	assert.WithinRange(t, book.Status("sub").RetryAt, before.Add(50*time.Millisecond), time.Now().Add(50*time.Millisecond), "rechecked after budget.recheck")
+	assert.Empty(t, inbox.got, "one failed read")
+
+	time.Sleep(60 * time.Millisecond)
+	book.Poll(context.Background())
+	require.Len(t, inbox.got, 1, "told at budget.notify_after")
+	assert.Contains(t, (<-inbox.got).Text, `account "sub" cannot be read (usage endpoint answered HTTP 503)`)
+}
+
+func TestTheNodeRechecksAFailedReadWithoutWaitingForThePoll(t *testing.T) {
+	yes := true
+	r := &switchReader{}
+	// Failing from the first read: a read that succeeds is next due an hour on.
+	r.fail(errors.New("usage endpoint refused the login's token (HTTP 401)"))
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: config.ReaderClaudeSubscription, Credentials: "/unused"}}
+		cfg.Orchestrator.Budget = config.Budget{Poll: time.Hour, MaxStale: time.Hour, Recheck: 20 * time.Millisecond, NotifyAfter: 3}
+	}, func(o *Options) { o.BudgetReader = func(config.Account) (budget.Reader, error) { return r, nil } })
+	got := n.next(t)
+	assert.Contains(t, got.Text, `account "sub" cannot be read (usage endpoint refused the login's token (HTTP 401))`, "three reads failed within the hour's poll")
+}

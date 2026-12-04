@@ -89,6 +89,7 @@ func transientBook(t *testing.T, r Reader) (*Book, *notices, *clock) {
 	n := &notices{}
 	b := New([]config.Account{metered("sub")}, func(config.Account) (Reader, error) { return r, nil },
 		WithClock(c.Now), WithMaxStale(15*time.Minute),
+		WithNotifyAfter(1), // told at the first failed read: the rechecks are notify_test.go's
 		WithNotices(func(s Status) { n.faults = append(n.faults, s.Account+": "+s.Fault) }, func(s Status) { n.clears = append(n.clears, s.Account) }))
 	b.every = 5 * time.Minute
 	return b, n, c

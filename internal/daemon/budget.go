@@ -22,9 +22,10 @@ func accountReader(a config.Account) (budget.Reader, error) {
 	}
 }
 
-// newBudget returns the node's budget book. An account entering a fault, and
-// leaving one, is told to each operator privately (ADR-0035 point 3), never to
-// a group: it is the operator's to act on.
+// newBudget returns the node's budget book. An account whose fault lasts, and
+// its end, is told to each operator privately (ADR-0035 point 3), never to a
+// group: it is the operator's to act on. A read that fails and clears within
+// the rechecks is logged only.
 // operatorNotifier is all the budget may tell anyone through: each operator,
 // privately. Taking no more than this, it cannot reach a group by mistake.
 type operatorNotifier interface {
@@ -42,14 +43,15 @@ func newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, 
 			slog.Warn("could not tell the operator of a budget fault", "error", err)
 		}
 	}
-	return budget.New(cfg.Orchestrator.Accounts, reader, budget.WithMaxStale(cfg.Orchestrator.Budget.MaxStale), budget.WithNotices(
-		func(s budget.Status) {
-			tell(fmt.Sprintf("budget: account %q cannot be read (%s). No new work is dispatched to its agents until it reads again; running work is not stopped.", s.Account, s.Fault))
-		},
-		func(s budget.Status) {
-			tell(fmt.Sprintf("budget: account %q reads again: week %.0f%% left, five-hour %.0f%% left.", s.Account, s.Figure.Week.Left, s.Figure.FiveHour.Left))
-		},
-	))
+	return budget.New(cfg.Orchestrator.Accounts, reader, budget.WithMaxStale(cfg.Orchestrator.Budget.MaxStale),
+		budget.WithRecheck(cfg.Orchestrator.Budget.Recheck), budget.WithNotifyAfter(cfg.Orchestrator.Budget.NotifyAfter), budget.WithNotices(
+			func(s budget.Status) {
+				tell(fmt.Sprintf("budget: account %q cannot be read (%s). No new work is dispatched to its agents until it reads again; running work is not stopped.", s.Account, s.Fault))
+			},
+			func(s budget.Status) {
+				tell(fmt.Sprintf("budget: account %q reads again: week %.0f%% left, five-hour %.0f%% left.", s.Account, s.Figure.Week.Left, s.Figure.FiveHour.Left))
+			},
+		))
 }
 
 // budgetJSON is every account's budget in the local channel's shape. Headroom

@@ -143,7 +143,8 @@ func book(t *testing.T, readers map[string]*fakeReader, accounts ...config.Accou
 			return r, nil
 		}
 		return nil, errors.New("no reader for " + a.Name)
-	}, WithNotices(func(s Status) { n.faults = append(n.faults, s.Account+": "+s.Fault) }, func(s Status) { n.clears = append(n.clears, s.Account) }))
+	}, WithNotifyAfter(1), // told at the first failed read: the rechecks are notify_test.go's
+		WithNotices(func(s Status) { n.faults = append(n.faults, s.Account+": "+s.Fault) }, func(s Status) { n.clears = append(n.clears, s.Account) }))
 	return b, n
 }
 

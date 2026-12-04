@@ -86,6 +86,12 @@ const (
 	DefaultMaxStale = 15 * time.Minute
 	// MaxBackoff caps how long a read waits after transient failures.
 	MaxBackoff = 30 * time.Minute
+	// DefaultRecheck is how soon a failed read is tried again, until the
+	// operator is told, when no other is set.
+	DefaultRecheck = time.Minute
+	// DefaultNotifyAfter is how many reads in a row must fail before the
+	// operator is told, when no other is set.
+	DefaultNotifyAfter = 5
 )
 
 // Book holds every account's status and keeps the metered ones read.
@@ -100,11 +106,20 @@ type Book struct {
 	maxStale time.Duration
 	// every is the poll interval, the base of the back-off.
 	every time.Duration
+	// recheck is how soon a failed read is tried again while fewer than
+	// notifyAfter reads in a row have failed.
+	recheck     time.Duration
+	notifyAfter int
 
 	mu       sync.Mutex
 	statuses map[string]Status
-	failures map[string]int
-	nextRead map[string]time.Time
+	// failures counts the transient failures in a row, the back-off's;
+	// failedReads every failure in a row, the notice's.
+	failures    map[string]int
+	failedReads map[string]int
+	nextRead    map[string]time.Time
+	// told holds the accounts whose fault the operator was told of.
+	told map[string]bool
 }
 
 // Option configures a Book.
@@ -123,8 +138,29 @@ func WithMaxStale(d time.Duration) Option {
 	}
 }
 
-// WithNotices sets what is called when an account enters a fault and when it
-// leaves one.
+// WithRecheck sets how soon a failed read is tried again until the operator is
+// told. The default is DefaultRecheck.
+func WithRecheck(d time.Duration) Option {
+	return func(b *Book) {
+		if d > 0 {
+			b.recheck = d
+		}
+	}
+}
+
+// WithNotifyAfter sets how many reads in a row must fail before the operator
+// is told of the fault. The default is DefaultNotifyAfter.
+func WithNotifyAfter(n int) Option {
+	return func(b *Book) {
+		if n > 0 {
+			b.notifyAfter = n
+		}
+	}
+}
+
+// WithNotices sets what is called when the operator is told of an account's
+// fault, once its reads have failed often enough in a row, and when an
+// account whose fault was told reads again.
 func WithNotices(onFault, onClear func(Status)) Option {
 	return func(b *Book) { b.onFault, b.onClear = onFault, onClear }
 }
@@ -134,7 +170,8 @@ func WithNotices(onFault, onClear func(Status)) Option {
 // reader; an error from it leaves that account at fault for good, saying why.
 func New(accounts []config.Account, newReader func(config.Account) (Reader, error), opts ...Option) *Book {
 	b := &Book{readers: map[string]Reader{}, now: time.Now, statuses: map[string]Status{}, maxStale: DefaultMaxStale, every: time.Minute,
-		failures: map[string]int{}, nextRead: map[string]time.Time{}}
+		recheck: DefaultRecheck, notifyAfter: DefaultNotifyAfter,
+		failures: map[string]int{}, failedReads: map[string]int{}, nextRead: map[string]time.Time{}, told: map[string]bool{}}
 	for _, o := range opts {
 		o(b)
 	}
@@ -160,6 +197,10 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 // figure while it is no older than the stale limit, and puts off the next read
 // of that account; past the limit, or with no good figure, it is a fault. The
 // next read that succeeds clears either.
+//
+// A failed read is tried again after the recheck interval, and the operator is
+// told of the fault only once that many reads in a row have failed: a failure
+// that clears by then is logged only.
 func (b *Book) Poll(ctx context.Context) {
 	names := make([]string, 0, len(b.readers))
 	for n := range b.readers {
@@ -195,10 +236,22 @@ func (b *Book) record(name string, f Figure, err error) {
 	b.mu.Lock()
 	prev := b.statuses[name]
 	at := b.now()
+	if err != nil {
+		b.failedReads[name]++
+	} else {
+		delete(b.failedReads, name)
+	}
+	rechecking := err != nil && b.failedReads[name] < b.notifyAfter
 	var transient *TransientError
 	if errors.As(err, &transient) {
 		b.failures[name]++
-		b.nextRead[name] = at.Add(b.backoff(b.failures[name], transient.RetryAfter))
+		wait := max(b.recheck, transient.RetryAfter)
+		if !rechecking {
+			// The back-off starts over from the poll interval once the
+			// rechecks are spent.
+			wait = b.backoff(max(1, b.failures[name]-(b.notifyAfter-1)), transient.RetryAfter)
+		}
+		b.nextRead[name] = at.Add(wait)
 		if prev.State == Readable && at.Sub(prev.ReadAt) <= b.maxStale {
 			kept := prev
 			kept.Retrying, kept.RetryAt = err.Error(), b.nextRead[name]
@@ -210,6 +263,9 @@ func (b *Book) record(name string, f Figure, err error) {
 	} else {
 		delete(b.failures, name)
 		delete(b.nextRead, name)
+		if rechecking {
+			b.nextRead[name] = at.Add(b.recheck)
+		}
 	}
 	next := Status{Account: name, Since: prev.Since}
 	if err != nil {
@@ -224,20 +280,51 @@ func (b *Book) record(name string, f Figure, err error) {
 		next.Since = at
 	}
 	b.statuses[name] = next
+	failed := b.failedReads[name]
 	b.mu.Unlock()
 
 	switch {
-	case next.State == Fault && (prev.State != Fault || prev.Fault == "not read yet"):
-		slog.Warn("budget: account figure unreadable", "account", name, "why", next.Fault)
-		if b.onFault != nil {
-			b.onFault(next)
-		}
-	case next.State == Readable && prev.State == Fault && prev.Fault != "not read yet":
+	case next.State == Fault:
+		slog.Warn("budget: account figure unreadable", "account", name, "why", next.Fault, "failed_reads", failed, "notify_after", b.notifyAfter)
+	case prev.State == Fault && prev.Fault != "not read yet":
 		slog.Info("budget: account figure readable again", "account", name)
-		if b.onClear != nil {
-			b.onClear(next)
-		}
 	}
+	b.notice(next)
+}
+
+// notice tells the operator of an account's fault once its reads have failed
+// notifyAfter times in a row, and of its end when the fault was told: each
+// once, never once a poll.
+func (b *Book) notice(s Status) {
+	b.mu.Lock()
+	var fault, clear bool
+	switch {
+	case s.State == Fault && !b.told[s.Account] && b.failedReads[s.Account] >= b.notifyAfter:
+		b.told[s.Account], fault = true, true
+	case s.State == Readable && b.told[s.Account]:
+		delete(b.told, s.Account)
+		clear = true
+	}
+	b.mu.Unlock()
+	if fault && b.onFault != nil {
+		b.onFault(s)
+	}
+	if clear && b.onClear != nil {
+		b.onClear(s)
+	}
+}
+
+// wait is how long Run sleeps after a poll: the poll interval, or less when a
+// failed read is rechecked sooner.
+func (b *Book) wait() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	d := b.every
+	at := b.now()
+	for _, next := range b.nextRead {
+		d = min(d, max(next.Sub(at), time.Millisecond))
+	}
+	return d
 }
 
 // Run polls every interval until ctx ends, starting at once.
@@ -260,16 +347,18 @@ func (b *Book) Run(ctx context.Context, every time.Duration) {
 	}
 	b.mu.Lock()
 	b.every = every
+	b.recheck = min(b.recheck, every)
 	b.mu.Unlock()
-	t := time.NewTicker(every)
+	t := time.NewTimer(0)
 	defer t.Stop()
 	for {
-		b.Poll(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+		b.Poll(ctx)
+		t.Reset(b.wait())
 	}
 }
 
@@ -304,7 +393,8 @@ func (b *Book) aged(s Status) Status {
 }
 
 // expire makes the fault of a kept figure past the stale limit the stored
-// state, and tells of it, without waiting for the next read.
+// state, and tells of it, without waiting for the next read: reads have failed
+// for the whole stale limit, however few were tried.
 func (b *Book) expire(name string) {
 	b.mu.Lock()
 	prev := b.statuses[name]
@@ -314,6 +404,8 @@ func (b *Book) expire(name string) {
 		return
 	}
 	b.statuses[name] = next
+	// The figure was kept a moment ago, so this fault is not told yet.
+	b.told[name] = true
 	b.mu.Unlock()
 	slog.Warn("budget: account figure unreadable", "account", name, "why", next.Fault)
 	if b.onFault != nil {

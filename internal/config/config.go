@@ -214,12 +214,20 @@ type Budget struct {
 	// reason that passes (a rate limit, a server error, no connection) before
 	// the account is at fault. Default 15m; never less than Poll.
 	MaxStale time.Duration `yaml:"max_stale"`
+	// Recheck is how soon a failed read is tried again, until the operator is
+	// told. Default 1m, or Poll if that is shorter; never more than Poll.
+	Recheck time.Duration `yaml:"recheck"`
+	// NotifyAfter is how many reads in a row must fail before the operator is
+	// told the account is at fault. Default 5.
+	NotifyAfter int `yaml:"notify_after"`
 }
 
 // The budget defaults.
 const (
 	DefaultBudgetPoll     = 5 * time.Minute
 	DefaultBudgetMaxStale = 15 * time.Minute
+	DefaultBudgetRecheck  = time.Minute
+	DefaultBudgetNotify   = 5
 )
 
 // ReaderClaudeSubscription reads a subscription account of the coding-agent
@@ -1092,6 +1100,18 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}
 	if o.Budget.MaxStale < o.Budget.Poll {
 		return nil, fmt.Errorf("%s: budget.max_stale must be at least budget.poll", path)
+	}
+	if o.Budget.Recheck == 0 {
+		o.Budget.Recheck = min(DefaultBudgetRecheck, o.Budget.Poll)
+	}
+	if o.Budget.Recheck < 0 || o.Budget.Recheck > o.Budget.Poll {
+		return nil, fmt.Errorf("%s: budget.recheck must be positive and at most budget.poll", path)
+	}
+	if o.Budget.NotifyAfter == 0 {
+		o.Budget.NotifyAfter = DefaultBudgetNotify
+	}
+	if o.Budget.NotifyAfter < 0 {
+		return nil, fmt.Errorf("%s: budget.notify_after must be positive", path)
 	}
 
 	var meshDoc *mesh.Document
