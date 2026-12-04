@@ -29,7 +29,7 @@
     type Person,
     type SenderBinding,
   } from "../lib/api";
-  import { tagDiff } from "../lib/access";
+  import { tagDiff } from "../lib/tags";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
 
