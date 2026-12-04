@@ -262,7 +262,7 @@ func (p *Policy) RememberCommands(tool string, cmds []action.Command) error {
 		}
 		seen[canon] = true
 		c := c
-		add = append(add, Rule{Tool: tool, Command: &c, Effect: EffectAllow, Source: "operator"})
+		add = append(add, Rule{Tool: tool, Command: &c, Effect: EffectAllow, Source: SourceOperator})
 	}
 	if len(add) == 0 {
 		return nil
@@ -280,7 +280,7 @@ func (p *Policy) RememberCommands(tool string, cmds []action.Command) error {
 // persisted before it takes effect, so an approval is never remembered only in
 // memory.
 func (p *Policy) Remember(tool, canonicalInput string) error {
-	r := Rule{Tool: tool, Match: "^" + regexp.QuoteMeta(canonicalInput) + "$", Effect: EffectAllow, Source: "operator"}
+	r := Rule{Tool: tool, Match: "^" + regexp.QuoteMeta(canonicalInput) + "$", Effect: EffectAllow, Source: SourceOperator}
 	if err := r.compile(); err != nil {
 		return err
 	}
@@ -295,6 +295,62 @@ func (p *Policy) Remember(tool, canonicalInput string) error {
 	n := len(p.rules) - p.builtin
 	p.rules = append(p.rules[:n:n], append([]Rule{r}, p.rules[n:]...)...)
 	return nil
+}
+
+// SourceOperator marks a rule written back from an operator's approval.
+const SourceOperator = "operator"
+
+// remembered reports whether r is an approval written back by Remember or
+// RememberCommands: an allow from the operator. A rule the operator wrote into
+// the file by hand under another source, and every deny and ask, is not one.
+func (r Rule) remembered() bool {
+	return r.Source == SourceOperator && r.Effect == EffectAllow
+}
+
+// Remembered returns the approvals the operator asked to be remembered, in
+// the order they are checked.
+func (p *Policy) Remembered() []Rule {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	var out []Rule
+	for _, r := range p.rules[:len(p.rules)-p.builtin] {
+		if r.remembered() {
+			r.re = nil
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Forget takes back a remembered approval of tool: the one with exactly this
+// match, or with cmd, the command rule for exactly that command. Every copy of
+// it goes, and the file is written before the policy changes, as when it was
+// remembered. It reports whether there was one. Only a remembered approval is
+// forgotten: a deny, an ask, a rule from the configuration or a builtin one is
+// never touched here.
+func (p *Policy) Forget(tool, match string, cmd *action.Command) (bool, error) {
+	same := func(r Rule) bool {
+		if !r.remembered() || r.Tool != tool {
+			return false
+		}
+		if cmd == nil {
+			return r.Command == nil && r.Match == match
+		}
+		return r.Command != nil && r.Command.Canonical() == cmd.Canonical()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stored := p.storedLocked()
+	kept := slices.DeleteFunc(slices.Clone(stored), same)
+	if len(kept) == len(stored) {
+		return false, nil
+	}
+	if err := p.persist(kept); err != nil {
+		return false, err
+	}
+	n := len(p.rules) - p.builtin
+	p.rules = append(slices.DeleteFunc(p.rules[:n:n], same), p.rules[n:]...)
+	return true, nil
 }
 
 // storedLocked returns the rules that belong in the file: everything but the
