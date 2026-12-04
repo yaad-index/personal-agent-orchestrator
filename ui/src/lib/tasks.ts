@@ -12,3 +12,14 @@ export const list = (v: string) =>
     .split(/[,\n]/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+// editOf is the edit that takes a task's text to the draft: only the fields
+// that differ, so an edit never rewrites a field nobody changed.
+export function editOf(t: { title: string; description: string; done: string; how?: string }, d: { title: string; description: string; done: string; how: string }) {
+  const out: { title?: string; description?: string; done?: string; how?: string } = {};
+  if (d.title !== t.title) out.title = d.title;
+  if (d.description !== t.description) out.description = d.description;
+  if (d.done !== t.done) out.done = d.done;
+  if (d.how !== (t.how ?? "")) out.how = d.how;
+  return out;
+}

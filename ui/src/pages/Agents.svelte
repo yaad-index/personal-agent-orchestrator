@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { node, recipes, channels, agentAction, spawn, kill, type Agent, type Recipe } from "../lib/api";
+  import TagPicker from "../components/TagPicker.svelte";
+  import { node, recipes, channels, agentAction, spawn, kill, changeAgentTags, type Agent, type Recipe } from "../lib/api";
+  import { tagDiff } from "../lib/tags";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let agents: Agent[] = $state([]);
@@ -14,6 +16,10 @@
   let busy = $state("");
   let error = $state("");
   let notice = $state("");
+  // the agent whose tags are being changed, and its tags as they will be
+  let tagging = $state("");
+  let draftTags: string[] = $state([]);
+  const taggee = $derived(agents.find((a) => a.name === tagging));
 
   async function load() {
     try {
@@ -61,6 +67,29 @@
     });
   }
 
+  function editTags(a: Agent) {
+    if (tagging === a.name) {
+      tagging = "";
+      return;
+    }
+    tagging = a.name;
+    draftTags = [...a.tags];
+  }
+
+  function saveTags(a: Agent) {
+    const { add, remove } = tagDiff(a.tags, draftTags);
+    if (!add.length && !remove.length) {
+      notice = "No change to save.";
+      return;
+    }
+    if (remove.length && !confirm(`Take ${remove.join(", ")} from ${a.name}? A task it is running that needs a tag it no longer carries is paused.`)) return;
+    run(a.name + "tags", async () => {
+      const out = await changeAgentTags(a.name, add, remove);
+      draftTags = [...out.tags];
+      return `${a.name} carries ${out.tags.length ? out.tags.join(", ") : "no tags"}, from its next call.`;
+    });
+  }
+
   function submit(e: SubmitEvent) {
     e.preventDefault();
     run("spawn", async () => {
@@ -91,6 +120,7 @@
             <td class="wide-only">{a.temporary ? "temporary" : "configured"}</td>
             <td class="row-actions">
               <a class="link" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>
+              <button class="link" disabled={!!busy} aria-expanded={tagging === a.name} onclick={() => editTags(a)}>Tags</button>
               {#if a.temporary}
                 <button class="link danger" disabled={!!busy} onclick={() => remove(a)}>Kill</button>
               {:else if a.state === "running"}
@@ -104,6 +134,20 @@
         {/each}
       </tbody>
     </table>
+  {/if}
+
+  {#if taggee}
+    <div class="card tagger">
+      <h2>Tags of {taggee.name}</h2>
+      <p class="muted small">
+        A change applies from its next call, without a restart.{taggee.temporary ? "" : " Its agent file is rewritten, so the change stays after a restart."} A task it runs that needs a tag taken away is paused.
+      </p>
+      <TagPicker bind:value={draftTags} mode="known" legend="Tags it carries" {onLost} />
+      <div class="actions">
+        <button disabled={!!busy} onclick={() => saveTags(taggee)}>{busy === taggee.name + "tags" ? "Saving…" : "Save tags"}</button>
+        <button class="secondary" disabled={!!busy} onclick={() => (tagging = "")}>Close</button>
+      </div>
+    </div>
   {/if}
 
   <h2>Spawn a temporary agent</h2>
@@ -127,3 +171,9 @@
     </form>
   {/if}
 </section>
+
+<style>
+  .tagger { margin: 16px 0; display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+  .tagger h2 { margin: 0; }
+  .tagger p { margin: 0; }
+</style>
