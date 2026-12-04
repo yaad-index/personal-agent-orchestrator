@@ -657,7 +657,7 @@ func TestAccountsAreLoadedAndAProfileNamesOne(t *testing.T) {
 	assert.True(t, filepath.IsAbs(creds), "a relative credentials path is resolved against the config's directory")
 	assert.Equal(t, "creds.json", filepath.Base(creds))
 	assert.Equal(t, []Account{{Name: "sub", Metered: &yes, Reader: ReaderClaudeSubscription, Credentials: creds}, {Name: "local", Metered: &no}}, cfg.Orchestrator.Accounts)
-	assert.Equal(t, Budget{Poll: DefaultBudgetPoll, MaxStale: DefaultBudgetMaxStale}, cfg.Orchestrator.Budget, "budget defaults")
+	assert.Equal(t, Budget{Poll: DefaultBudgetPoll, MaxStale: DefaultBudgetMaxStale, Recheck: time.Minute, NotifyAfter: 5}, cfg.Orchestrator.Budget, "budget defaults")
 	assert.Equal(t, "sub", cfg.Profiles[0].Account)
 	a, ok := cfg.Orchestrator.Account("local")
 	require.True(t, ok)
@@ -687,6 +687,9 @@ func TestAccountsRejects(t *testing.T) {
 		"negative poll":          {"budget:\n  poll: -1s\n", "", "budget.poll must be positive"},
 		"node-wide floor":        {"budget:\n  floor: 10\n", "", "floor"},
 		"stale below poll":       {"budget:\n  poll: 10m\n  max_stale: 5m\n", "", "max_stale must be at least budget.poll"},
+		"recheck above poll":     {"budget:\n  poll: 1m\n  recheck: 2m\n", "", "recheck must be positive and at most budget.poll"},
+		"negative recheck":       {"budget:\n  recheck: -1s\n", "", "recheck must be positive"},
+		"negative notify_after":  {"budget:\n  notify_after: -1\n", "", "notify_after must be positive"},
 		"unknown account":        {"accounts:\n  - name: a\n    metered: false\n", "account: b\n", `account "b" is not a configured account`},
 		"account with none":      {"", "account: b\n", `account "b" is not a configured account`},
 	} {
@@ -719,7 +722,13 @@ func TestAProfilesBudgetRuleRejects(t *testing.T) {
 func TestALongPollRaisesTheDefaultStaleLimitWithIt(t *testing.T) {
 	cfg, err := accountsConfig(t, "budget:\n  poll: 30m\n", "")
 	require.NoError(t, err)
-	assert.Equal(t, Budget{Poll: 30 * time.Minute, MaxStale: 30 * time.Minute}, cfg.Orchestrator.Budget)
+	assert.Equal(t, Budget{Poll: 30 * time.Minute, MaxStale: 30 * time.Minute, Recheck: time.Minute, NotifyAfter: 5}, cfg.Orchestrator.Budget)
+}
+
+func TestAShortPollLowersTheDefaultRecheckWithIt(t *testing.T) {
+	cfg, err := accountsConfig(t, "budget:\n  poll: 20s\n  notify_after: 3\n", "")
+	require.NoError(t, err)
+	assert.Equal(t, Budget{Poll: 20 * time.Second, MaxStale: DefaultBudgetMaxStale, Recheck: 20 * time.Second, NotifyAfter: 3}, cfg.Orchestrator.Budget)
 }
 
 func TestSecretsAreLoadedByNameWithWhereTheirValueIs(t *testing.T) {
