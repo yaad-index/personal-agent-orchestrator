@@ -1,19 +1,55 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { recipe, type RecipeDetail } from "../lib/api";
+  import { recipe, channels, spawn, type RecipeDetail } from "../lib/api";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let r: RecipeDetail | null = $state(null);
   let error = $state("");
+  // the channel a spawned agent's output is bound to; asked only when the node
+  // has more than one, as pao then needs it named
+  let channelNames: string[] = $state([]);
+  let channel = $state("local");
+  let agentName = $state("");
+  let busy = $state(false);
+  let spawnError = $state("");
+  let spawned = $state("");
 
-  onMount(async () => {
+  async function load() {
     try {
       r = await recipe(name);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the recipe.";
     }
+  }
+
+  onMount(async () => {
+    await load();
+    try {
+      channelNames = (await channels()).map((c) => c.name);
+      if (!channelNames.includes(channel) && channelNames.length) channel = channelNames[0];
+    } catch (err) {
+      onLost(err);
+    }
   });
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    busy = true;
+    spawnError = "";
+    spawned = "";
+    try {
+      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "");
+      spawned = s.name;
+      agentName = "";
+      await load();
+    } catch (err) {
+      onLost(err);
+      spawnError = err instanceof Error ? err.message : "Could not spawn.";
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <section>
@@ -25,7 +61,7 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if r}
     {#if r.description}<p>{r.description}</p>{/if}
-    <p class="muted small">Read-only here: change it as <code>{r.file}</code> in the recipes directory. A change applies to the next spawn.</p>
+    <p class="muted small">Its file is read-only here: change it as <code>{r.file}</code> in the recipes directory. A change applies to the next spawn.</p>
 
     <h2>Runs on</h2>
     <p>
@@ -82,6 +118,22 @@
     {:else}
       <p class="muted">None on this node now.</p>
     {/if}
+
+    <h2>Spawn</h2>
+    <p class="muted small">Start a temporary agent from this recipe, with its tags. Kill it from the Agents page, which harvests it first.</p>
+    {#if spawnError}<p class="error" role="alert">{spawnError}</p>{/if}
+    {#if spawned}<p class="ok" role="status">{spawned} spawned. <a href={"#/watch/" + encodeURIComponent(spawned)}>Watch it</a>.</p>{/if}
+    <form class="stack" onsubmit={submit}>
+      {#if channelNames.length > 1}
+        <label for="rs-channel">Its output goes to</label>
+        <select id="rs-channel" bind:value={channel}>
+          {#each channelNames as c (c)}<option value={c}>{c === "local" ? "the local channel" : c}</option>{/each}
+        </select>
+      {/if}
+      <label for="rs-name">Name (optional)</label>
+      <input id="rs-name" bind:value={agentName} placeholder="made from the recipe's name" />
+      <button type="submit" disabled={busy}>{busy ? "Spawning…" : "Spawn"}</button>
+    </form>
   {/if}
 </section>
 

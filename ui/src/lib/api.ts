@@ -714,3 +714,20 @@ export const revokeGrant = (g: Grant) => {
   if (g.tag) q.set("tag", g.tag);
   return call<{ changed: boolean }>("DELETE", `/v1/access/grants?${q}`);
 };
+
+// The text of a task an edit may change (ADR-0072 point 3): each field given
+// replaces it.
+export interface TaskEdit {
+  title?: string;
+  description?: string;
+  done?: string;
+  how?: string;
+}
+
+const taskPath = (id: string) => `/v1/tasks/${encodeURIComponent(id)}`;
+
+export const changeAgentTags = (name: string, add: string[], remove: string[]) =>
+  call<{ tags: string[] }>("PATCH", `/v1/agents/${encodeURIComponent(name)}/tags`, { add, remove });
+export const commentTask = (id: string, comment: string) => call<Task>("POST", `${taskPath(id)}/comment`, { comment });
+export const editTask = (id: string, edit: TaskEdit) => call<Task>("PATCH", taskPath(id), edit);
+export const releaseTask = (id: string, reason: string) => call<Task>("POST", `${taskPath(id)}/release`, { reason });
