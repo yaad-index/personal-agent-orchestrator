@@ -26,6 +26,7 @@
   import Approvals from "./pages/Approvals.svelte";
   import Watch from "./pages/Watch.svelte";
   import Channels from "./pages/Channels.svelte";
+  import Access from "./pages/Access.svelte";
   import { route } from "./lib/route";
 
   // checking: asking whether the cookie is still good; out: the login form;
@@ -79,6 +80,7 @@
       <a href="#/triggers" class:active={page.startsWith("triggers")}>Triggers</a>
       <a href="#/bindings" class:active={page === "bindings"}>Bindings</a>
       <a href="#/channels" class:active={page === "channels"}>Channels</a>
+      <a href="#/access" class:active={page === "access"}>Access</a>
       <a href="#/harvests" class:active={page.startsWith("harvests")}>Harvests</a>
       <a href="#/rejected" class:active={page === "rejected"}>Rejected</a>
       <a href="#/profiles" class:active={page.startsWith("profiles") || page.startsWith("templates")}>Profiles</a>
@@ -108,6 +110,8 @@
       <Rejected onLost={lost} />
     {:else if page === "channels"}
       <Channels onLost={lost} />
+    {:else if page === "access"}
+      <Access onLost={lost} />
     {:else if page === "bindings"}
       <Bindings onLost={lost} />
     {:else if at.path === "triggers"}

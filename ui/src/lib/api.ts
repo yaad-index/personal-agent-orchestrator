@@ -642,3 +642,75 @@ export interface BackendAgent {
   recipe?: string;
   state: string;
 }
+
+// A person (a human subject) as the identity routes give it (ADR-0019,
+// ADR-0022, ADR-0058 point 6, ADR-0068 point 2, ADR-0070 point 1).
+export interface Person {
+  name: string;
+  created: string;
+  operator?: boolean;
+  // permission is the channel pao asks the person's questions in, empty for
+  // their private conversation
+  permission?: string;
+  tags?: string[];
+  // skills is the person's own skills source, empty for none
+  skills?: string;
+}
+
+// SenderBinding ties a sender id on a provider to a person; the field
+// "channel" holds the provider's name.
+export interface SenderBinding {
+  channel: string;
+  sender: string;
+  subject: string;
+}
+
+// Invitation is an outstanding invitation; secret is set only in the answer to
+// issuing one, the one time it is shown.
+export interface Invitation {
+  id: string;
+  subject: string;
+  expires: string;
+  secret?: string;
+}
+
+// Grant is one grant of the access matrix: "operator" or "agent:<name>" given
+// one agent or tool by name, or every one that carries a tag (ADR-0012).
+export interface Grant {
+  subject: string;
+  kind: string;
+  name?: string;
+  tag?: string;
+}
+
+export interface GrantList {
+  version: number;
+  grants: Grant[];
+}
+
+const person = (name: string) => `/v1/identity/subjects/${encodeURIComponent(name)}`;
+
+export const people = () => call<Person[]>("GET", "/v1/identity/subjects");
+export const addPerson = (name: string) => call<void>("POST", "/v1/identity/subjects", { name });
+export const removePerson = (name: string) => call<void>("DELETE", person(name));
+export const setOperator = (name: string, operator: boolean) => call<void>("PUT", `${person(name)}/operator`, { operator });
+export const setPermission = (name: string, channel: string) => call<void>("PUT", `${person(name)}/permission`, { channel });
+export const changePersonTags = (name: string, add: string[], remove: string[]) =>
+  call<{ tags: string[] }>("PATCH", `${person(name)}/tags`, { add, remove });
+export const setPersonSkills = (name: string, skills: string) => call<void>("PUT", `${person(name)}/skills`, { skills });
+export const senderBindings = () => call<SenderBinding[]>("GET", "/v1/identity/bindings");
+export const bindSender = (b: SenderBinding) => call<void>("POST", "/v1/identity/bindings", b);
+export const revokeSender = (b: SenderBinding) =>
+  call<void>("DELETE", `/v1/identity/bindings?${new URLSearchParams({ channel: b.channel, sender: b.sender })}`);
+export const invitations = () => call<Invitation[]>("GET", "/v1/identity/invitations");
+export const invite = (subject: string, ttlSeconds = 0) =>
+  call<Invitation>("POST", "/v1/identity/invitations", ttlSeconds ? { subject, ttl_seconds: ttlSeconds } : { subject });
+export const revokeInvitation = (id: string) => call<void>("DELETE", `/v1/identity/invitations/${encodeURIComponent(id)}`);
+export const grants = () => call<GrantList>("GET", "/v1/access/grants");
+export const addGrant = (g: Grant) => call<{ changed: boolean }>("POST", "/v1/access/grants", g);
+export const revokeGrant = (g: Grant) => {
+  const q = new URLSearchParams({ subject: g.subject, kind: g.kind });
+  if (g.name) q.set("name", g.name);
+  if (g.tag) q.set("tag", g.tag);
+  return call<{ changed: boolean }>("DELETE", `/v1/access/grants?${q}`);
+};
