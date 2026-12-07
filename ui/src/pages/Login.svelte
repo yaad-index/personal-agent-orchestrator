@@ -22,13 +22,17 @@
   }
 </script>
 
-<main class="center">
-  <form class="card login" onsubmit={submit}>
-    <h1>pao</h1>
-    <p class="muted">Sign in with this node's operator token.</p>
-    <label for="token">Operator token</label>
-    <input id="token" type="password" autocomplete="current-password" bind:value={token} required />
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <button type="submit" disabled={busy || !token.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
+<main class="grid min-h-screen place-items-center bg-base-200 px-4">
+  <form class="d-card d-card-border w-full max-w-sm bg-base-100 shadow-sm" onsubmit={submit}>
+    <div class="d-card-body gap-3">
+      <h1 class="text-2xl font-bold tracking-tight">pao</h1>
+      <p class="text-sm opacity-70">Sign in with this node's operator token.</p>
+      <label class="d-floating-label">
+        <span>Operator token</span>
+        <input id="token" class="d-input w-full" type="password" placeholder="Operator token" autocomplete="current-password" bind:value={token} required />
+      </label>
+      {#if error}<div class="d-alert d-alert-error d-alert-soft text-sm" role="alert">{error}</div>{/if}
+      <button class="d-btn d-btn-primary" type="submit" disabled={busy || !token.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
+    </div>
   </form>
 </main>

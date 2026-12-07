@@ -57,30 +57,31 @@
   }
 </script>
 
-<fieldset class="tags" {id}>
-  <legend>{legend}</legend>
+<fieldset class="tags d-fieldset" {id}>
+  <legend class="d-fieldset-legend">{legend}</legend>
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error text-error" role="alert">{error}</p>
   {:else if loaded && listed.length === 0}
-    <p class="muted small">
+    <p class="muted small text-sm opacity-70">
       {#if mode === "held"}
-        No agent or recipe here carries a tag yet, so nothing could run it. Give an agent a tag on its <a href="#/profiles">profile</a>, then
+        No agent or recipe here carries a tag yet, so nothing could run it. Give an agent a tag on its <a class="d-link" href="#/profiles">profile</a>, then
         come back.
       {:else}No tags are known here yet; add one below.{/if}
     </p>
   {/if}
-  <div class="tag-list">
+  <div class="tag-list flex flex-wrap gap-2">
     {#each listed as r (r.name)}
-      <label class="check tag">
-        <input type="checkbox" checked={value.includes(r.name)} onchange={(e) => toggle(r.name, e.currentTarget.checked)} />
+      <label class="check tag flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-checked:border-primary has-checked:bg-primary/10">
+        <input class="d-checkbox d-checkbox-sm d-checkbox-primary" type="checkbox" checked={value.includes(r.name)} onchange={(e) => toggle(r.name, e.currentTarget.checked)} />
         <span>{r.name}</span>
-        {#if r.note}<span class="badge" class:warn={r.warn}>{r.note}</span>{/if}
+        {#if r.note}<span class="badge d-badge d-badge-sm" class:warn={r.warn} class:d-badge-warning={r.warn}>{r.note}</span>{/if}
       </label>
     {/each}
   </div>
   {#if mode === "known"}
-    <div class="row">
+    <div class="row mt-2 flex gap-2">
       <input
+        class="d-input d-input-sm min-w-0 flex-1"
         aria-label="New tag"
         placeholder="new tag"
         bind:value={fresh}
@@ -91,8 +92,8 @@
           }
         }}
       />
-      <button type="button" onclick={add} disabled={!fresh.trim()}>Add</button>
+      <button class="d-btn d-btn-sm" type="button" onclick={add} disabled={!fresh.trim()}>Add</button>
     </div>
-    {#if freshError}<p class="error" role="alert">{freshError}</p>{/if}
+    {#if freshError}<p class="error text-error text-sm" role="alert">{freshError}</p>{/if}
   {/if}
 </fieldset>

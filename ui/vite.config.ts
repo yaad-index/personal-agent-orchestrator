@@ -1,10 +1,11 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import tailwindcss from "@tailwindcss/vite";
 
 // The build is embedded in the pao binary and served at /ui on the node's
 // localhost listener. The output is committed, so building pao needs no Node.
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [tailwindcss(), svelte()],
   base: "/ui/",
   build: {
     outDir: "../internal/webui/dist",
