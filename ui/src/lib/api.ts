@@ -159,6 +159,7 @@ export const saveProfile = (file: string, text: string) => call<Profile>("PUT", 
 export const draftProfile = (d: ProfileDraft) => call<{ text: string }>("POST", "/v1/profiles/draft", d);
 export const templates = () => call<Template[]>("GET", "/v1/templates");
 export const bundles = () => call<Bundle[]>("GET", "/v1/bundles");
+export const fences = () => call<{ rules: Fence[] }>("GET", "/v1/policy/rules").then((r) => r.rules);
 export const skillsView = () => call<Skills>("GET", "/v1/skills");
 export const backends = () => call<Backend[]>("GET", "/v1/backends");
 export const template = (name: string) => call<TemplateFile>("GET", `/v1/templates/${encodeURIComponent(name)}`);
@@ -229,6 +230,49 @@ export interface Bundle {
   // users are the people who carry it.
   granted: TagGrant[];
   users: string[];
+  // exec is the tag's exec block, when it has one: the hosts carrying it
+  // reaches with the exec tool, and the commands it admits and refuses there.
+  exec?: ExecScope;
+}
+
+export interface ExecScope {
+  hosts: string[];
+  allow: ExecAllow[];
+  deny: ExecDeny[];
+}
+
+export interface ExecAllow {
+  binary: string;
+  sudo?: string;
+  subcommands?: string[];
+  flags?: string[];
+  options?: Record<string, string[]>;
+  any_flags?: boolean;
+  args?: string[];
+  env?: string[];
+  via?: string[];
+  redirects?: string[];
+}
+
+export interface ExecDeny {
+  binary: string;
+  subcommands?: string[];
+  flags?: string[];
+  args?: string[];
+  sudo?: string;
+}
+
+// Fence is a deny or an ask rule: on the tool as the gate names it ("pao."
+// and the pao-side name for a proxied tool or exec, a built-in's own name),
+// over the call's input. source is "policy" for the node's rules file, or
+// "tag" with tag naming it.
+export interface Fence {
+  tool: string;
+  match?: string;
+  input?: string;
+  effect: "deny" | "ask";
+  source: "policy" | "tag";
+  tag?: string;
 }
 
 export interface ToolInfo {

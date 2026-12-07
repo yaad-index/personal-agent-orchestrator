@@ -27,12 +27,16 @@
   import Watch from "./pages/Watch.svelte";
   import Channels from "./pages/Channels.svelte";
   import Access from "./pages/Access.svelte";
+  import Advanced from "./pages/Advanced.svelte";
   import { route } from "./lib/route";
+  import { node, questions } from "./lib/api";
+  import { current, toggle, type Theme } from "./lib/theme";
+  import { main, advanced, section } from "./lib/nav";
 
   // checking: asking whether the cookie is still good; out: the login form;
   // in: the pages.
   let phase: "checking" | "out" | "in" = $state("checking");
-  let page = $state(location.hash.replace(/^#\//, "") || "node");
+  let page = $state(location.hash.replace(/^#\//, "") || "agents");
   // draft is a new profile's text, from the new-profile form to the editor.
   let draft = $state("");
   // the page without its query, and the query
@@ -40,15 +44,43 @@
 
   onMount(() => {
     const onHash = () => {
-      page = location.hash.replace(/^#\//, "") || "node";
+      page = location.hash.replace(/^#\//, "") || "agents";
+      menuOpen = false;
+      refreshShell();
       if (page !== "profiles/new") draft = "";
     };
     window.addEventListener("hashchange", onHash);
     session()
-      .then(() => (phase = "in"))
+      .then(() => {
+        phase = "in";
+        refreshShell();
+      })
       .catch(() => (phase = "out"));
-    return () => window.removeEventListener("hashchange", onHash);
+    // the count of waiting questions is kept fresh while the page is open
+    const every = setInterval(() => phase === "in" && refreshShell(), 15000);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      clearInterval(every);
+    };
   });
+
+  // The node's name and how many questions wait, for the header. Either may
+  // fail without the page failing: the header shows what it has.
+  let nodeName = $state("");
+  let waiting = $state(0);
+  function refreshShell() {
+    node()
+      .then((n) => (nodeName = n.node))
+      .catch(lost);
+    questions()
+      .then((q) => (waiting = q.length))
+      .catch(lost);
+  }
+
+  let theme: Theme = $state(current());
+  let menuOpen = $state(false);
+  const here = $derived(section(page));
+  const legacy = $derived(!["agents", "advanced"].includes(page));
 
   async function signOut() {
     try {
@@ -65,34 +97,82 @@
 </script>
 
 {#if phase === "checking"}
-  <main class="center"><p class="muted">Loading…</p></main>
+  <div class="grid min-h-screen place-items-center"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>
 {:else if phase === "out"}
   <Login onSignedIn={() => (phase = "in")} />
 {:else}
-  <header class="bar">
-    <span class="brand">pao</span>
-    <nav>
-      <a href="#/node" class:active={page === "node"}>Node</a>
-      <a href="#/agents" class:active={page === "agents"}>Agents</a>
-      <a href="#/approvals" class:active={page === "approvals"}>Approvals</a>
-      <a href="#/watch" class:active={page.startsWith("watch")}>Watch</a>
-      <a href="#/tasks" class:active={page.startsWith("tasks")}>Tasks</a>
-      <a href="#/triggers" class:active={page.startsWith("triggers")}>Triggers</a>
-      <a href="#/bindings" class:active={page === "bindings"}>Bindings</a>
-      <a href="#/channels" class:active={page === "channels"}>Channels</a>
-      <a href="#/access" class:active={page === "access"}>Access</a>
-      <a href="#/harvests" class:active={page.startsWith("harvests")}>Harvests</a>
-      <a href="#/rejected" class:active={page === "rejected"}>Rejected</a>
-      <a href="#/profiles" class:active={page.startsWith("profiles") || page.startsWith("templates")}>Profiles</a>
-      <a href="#/tags" class:active={page === "tags"}>Tags</a>
-      <a href="#/skills" class:active={page === "skills"}>Skills</a>
-      <a href="#/recipes" class:active={page.startsWith("recipes")}>Recipes</a>
-      <a href="#/nodes" class:active={page === "nodes"}>Nodes</a>
-    </nav>
-    <button class="link" onclick={signOut}>Sign out</button>
+  <header class="sticky top-0 z-30 border-b border-base-300 bg-base-100/90 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2 sm:px-4">
+      <button
+        class="d-btn d-btn-ghost d-btn-square lg:hidden"
+        aria-label="Menu"
+        aria-expanded={menuOpen}
+        aria-controls="menu"
+        onclick={() => (menuOpen = !menuOpen)}
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16" /></svg>
+      </button>
+      <a href="#/agents" class="flex items-baseline gap-2 px-1">
+        <span class="text-lg font-bold tracking-tight">pao</span>
+        {#if nodeName}<span class="hidden text-sm opacity-60 sm:inline">{nodeName}</span>{/if}
+      </a>
+      <nav class="ml-4 hidden flex-1 lg:block" aria-label="Main">
+        <ul class="d-menu d-menu-horizontal gap-1 p-0">
+          {#each main as item (item.href)}
+            <li>
+              <a href={item.href} class:d-menu-active={here === item.key}>
+                {item.label}
+                {#if item.key === "approvals" && waiting > 0}<span class="d-badge d-badge-sm d-badge-warning">{waiting}</span>{/if}
+              </a>
+            </li>
+          {/each}
+          <li><a href="#/advanced" class:d-menu-active={here === "advanced"}>Advanced</a></li>
+        </ul>
+      </nav>
+      <div class="ml-auto flex items-center gap-1">
+        <button class="d-btn d-btn-ghost d-btn-sm d-btn-square" aria-label={theme === "pao-dark" ? "Use the light theme" : "Use the dark theme"} onclick={() => (theme = toggle())}>
+          {#if theme === "pao-dark"}
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4" /><path stroke-linecap="round" d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
+          {:else}
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linejoin="round" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" /></svg>
+          {/if}
+        </button>
+        <button class="d-btn d-btn-ghost d-btn-sm" onclick={signOut}>Sign out</button>
+      </div>
+    </div>
+    {#if menuOpen}
+      <nav id="menu" class="border-t border-base-300 lg:hidden" aria-label="Main">
+        <ul class="d-menu w-full">
+          {#each main as item (item.href)}
+            <li>
+              <a href={item.href} class:d-menu-active={here === item.key}>
+                {item.label}
+                {#if item.key === "approvals" && waiting > 0}<span class="d-badge d-badge-sm d-badge-warning">{waiting}</span>{/if}
+              </a>
+            </li>
+          {/each}
+          <li class="d-menu-title">Advanced</li>
+          {#each advanced as item (item.href)}
+            <li><a href={item.href} class:d-menu-active={page === item.href.slice(2)}>{item.label}</a></li>
+          {/each}
+        </ul>
+      </nav>
+    {/if}
   </header>
-  <main>
-    {#if page === "node"}
+  {#if here === "advanced" && page !== "advanced"}
+    <div class="mx-auto max-w-6xl px-4 pt-3 text-sm">
+      <div class="d-breadcrumbs py-0">
+        <ul>
+          <li><a href="#/advanced">Advanced</a></li>
+          <li>{advanced.find((a) => page === a.href.slice(2) || page.startsWith(a.href.slice(2) + "/"))?.label ?? page}</li>
+        </ul>
+      </div>
+    </div>
+  {/if}
+  <main class={legacy ? "legacy" : "mx-auto max-w-6xl px-3 py-6 sm:px-4"}>
+    {#if page === "advanced"}
+      <Advanced />
+    {:else if page === "node"}
       <Node onLost={lost} />
     {:else if page === "agents"}
       <Agents onLost={lost} />
