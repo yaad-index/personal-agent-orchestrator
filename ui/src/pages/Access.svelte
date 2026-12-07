@@ -96,11 +96,13 @@
       grantList = gs.grants;
       agents = info.agents;
       tagNames = ts.map((t) => t.name);
-      loaded = true;
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load access.";
       return;
+    } finally {
+      // a failed load shows its error, never a spinner that waits forever
+      loaded = true;
     }
     // What the forms offer comes from views that may be missing; a form still
     // takes a typed value without them.
