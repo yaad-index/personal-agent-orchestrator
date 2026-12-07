@@ -36,13 +36,22 @@
   const byHand = $derived((starters ?? []).filter((t) => t.signal.kind === "manual"));
   const byThemselves = $derived((starters ?? []).filter((t) => t.signal.kind !== "manual"));
 
+  // the tasks and the triggers load on their own: one failing shows its
+  // error and leaves the other in place, never a page that waits forever
   async function load() {
-    try {
-      [all, starters] = await Promise.all([tasks(), triggers()]);
-    } catch (err) {
+    const failed = (what: string, keep: () => void) => (err: unknown) => {
       onLost(err);
-      error = err instanceof Error ? err.message : "Could not load the tasks.";
-    }
+      keep();
+      error = err instanceof Error ? `${what}: ${err.message}` : `Could not load the ${what}.`;
+    };
+    await Promise.all([
+      tasks()
+        .then((t) => (all = t))
+        .catch(failed("tasks", () => (all ??= []))),
+      triggers()
+        .then((t) => (starters = t))
+        .catch(failed("schedules", () => (starters ??= []))),
+    ]);
   }
 
   onMount(load);

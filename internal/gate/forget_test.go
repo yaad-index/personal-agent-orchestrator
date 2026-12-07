@@ -220,3 +220,36 @@ func TestFencesAreTheStoredDenyAndAskRulesInOrder(t *testing.T) {
 	require.NoError(t, p.Remember("pao.home__TurnOff", `{"name":"lamp"}`))
 	assert.Len(t, p.Fences(), 2, "an approval written back is no fence")
 }
+
+func TestTheSameApprovalAnsweredAlwaysTwiceIsRememberedOnce(t *testing.T) {
+	p, path := storedPolicy(t, nil)
+
+	require.NoError(t, p.Remember("pao.books__search", `{"q":"x"}`))
+	require.NoError(t, p.Remember("pao.books__search", `{"q":"x"}`))
+
+	assert.Len(t, p.Remembered(), 1)
+	stored := 0
+	for _, r := range fileRules(t, path) {
+		if r.remembered() && r.Tool == "pao.books__search" {
+			stored++
+		}
+	}
+	assert.Equal(t, 1, stored, "the file holds the approval once")
+}
+
+func TestAnApprovalStoredTwiceIsListedOnceAndForgottenWhole(t *testing.T) {
+	date := action.Command{Binary: "date"}
+	approvedD := Rule{Tool: action.ShellTool, Command: &date, Effect: EffectAllow, Source: SourceOperator}
+	p, path := storedPolicy(t, []Rule{approved, fridgeOff, approved, approvedC, approvedC, approvedD})
+
+	got := p.Remembered()
+
+	require.Len(t, got, 3, "each approval is listed once, however often the file holds it, and two commands are two")
+	changed, err := p.Forget(approved.Tool, approved.Match, nil)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	require.Len(t, p.Remembered(), 2)
+	for _, r := range fileRules(t, path) {
+		assert.False(t, r.remembered() && r.Command == nil, "no copy of the forgotten approval is left")
+	}
+}

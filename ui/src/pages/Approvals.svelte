@@ -24,13 +24,33 @@
     }
   }
 
+  // why a section could not load; each section loads on its own, so one
+  // failing never leaves another waiting
+  let rulesError = $state("");
+  let fixedError = $state("");
+  const why = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+
   async function loadRules() {
-    try {
-      [rules, fixed] = await Promise.all([remembered().then((r) => r.rules), fences()]);
-    } catch (err) {
-      onLost(err);
-      error = err instanceof Error ? err.message : "Could not load the remembered approvals.";
-    }
+    await Promise.all([
+      remembered()
+        .then((r) => {
+          rules = r.rules;
+          rulesError = "";
+        })
+        .catch((err) => {
+          onLost(err);
+          rulesError = why(err, "Could not load the remembered approvals.");
+        }),
+      fences()
+        .then((f) => {
+          fixed = f;
+          fixedError = "";
+        })
+        .catch((err) => {
+          onLost(err);
+          fixedError = why(err, "Could not load the rules.");
+        }),
+    ]);
   }
 
   onMount(() => {
@@ -129,13 +149,15 @@
     <div class="d-card-body gap-3 p-5">
       <h2 class="d-card-title text-lg">Allowed without asking</h2>
       <p class="text-sm opacity-70">Each "Always allow" answer, for every agent. Take one back and the next such request asks you again.</p>
-      {#if rules === null}
+      {#if rulesError}
+        <div class="d-alert d-alert-error d-alert-soft" role="alert">{rulesError}</div>
+      {:else if rules === null}
         <span class="d-loading d-loading-dots d-loading-sm opacity-60"></span>
       {:else if rules.length === 0}
         <p class="text-sm opacity-70">Nothing yet.</p>
       {:else}
         <ul class="flex flex-col gap-2">
-          {#each rules as r, i (r.tool + "\u0000" + (r.match ?? "") + "\u0000" + JSON.stringify(r.command ?? null))}
+          {#each rules as r, i (i)}
             <li class="flex flex-wrap items-start justify-between gap-2 rounded-box border border-base-300 p-3">
               <div class="min-w-0 text-sm">
                 <div class="wrap-any font-medium" title={r.tool}>{toolOf(r)}</div>
@@ -157,7 +179,9 @@
         These hold whatever was answered above, for the operator too. They are set in this node's policy and on tags, not here. Commands a tag never runs are on the
         <a class="d-link" href="#/access">People</a> page, with these.
       </p>
-      {#if fixed === null}
+      {#if fixedError}
+        <div class="d-alert d-alert-error d-alert-soft" role="alert">{fixedError}</div>
+      {:else if fixed === null}
         <span class="d-loading d-loading-dots d-loading-sm opacity-60"></span>
       {:else if fixed.length === 0}
         <p class="text-sm opacity-70">No rules.</p>
