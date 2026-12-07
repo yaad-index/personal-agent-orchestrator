@@ -86,11 +86,14 @@ type Orchestrator struct {
 	// Empty, the default, means no task does. Configure the deny rules for a
 	// tag's tools before listing it.
 	UnattendedTags []string `yaml:"unattended_tags"`
-	// CommandGrants are the command grants, by the tag that confers each
-	// (ADR-0063 points 1 and 9): the host and login user holding the tag
-	// reaches, and the commands it may run there. pao runs a granted command
-	// itself, through its exec tool (ADR-0064).
-	CommandGrants map[string]action.Grant `yaml:"command_grants"`
+	// RemovedCommandGrants is the command_grants key ADR-0074 point 5
+	// removed: a tag's exec block and the hosts map hold what it did, and a
+	// configuration still naming it is refused, never run without it.
+	RemovedCommandGrants yaml.Node `yaml:"command_grants"`
+	// Hosts are the hosts the exec tool reaches, by user@address (ADR-0074
+	// point 3): how pao connects to each. A tag's exec block names the hosts
+	// it reaches, and the commands it may run there (point 2).
+	Hosts map[string]action.Conn `yaml:"hosts"`
 	// Tags are the capability bundles, by tag (ADR-0065 point 1). A tag
 	// defined nowhere is an empty bundle.
 	Tags map[string]Bundle `yaml:"tags"`
@@ -754,9 +757,8 @@ func checkUpstreams(path string, us []MCPUpstream) error {
 		if names[u.Name] {
 			return fmt.Errorf("%s: name %q is already used", at, u.Name)
 		}
-		if u.Name == "exec" {
-			// exec__<tag> is a command grant's tool (ADR-0064 point 1)
-			return fmt.Errorf("%s: name %q is pao's own, for the command grants' tools", at, u.Name)
+		if u.Name == action.ExecTool {
+			return fmt.Errorf("%s: name %q is pao's own exec tool's", at, u.Name)
 		}
 		names[u.Name] = true
 		if err := checkUpstreamWay(u); err != nil {
@@ -858,8 +860,8 @@ type Gate struct {
 	// AskTimeout bounds how long the operator is waited for; an unanswered
 	// question is a denial. Default 5m.
 	AskTimeout time.Duration `yaml:"ask_timeout"`
-	// Exec caps the commands pao runs through a command grant's exec tool
-	// (ADR-0064 point 6).
+	// Exec caps the commands pao runs through its exec tool (ADR-0064 point
+	// 6).
 	Exec ExecCaps `yaml:"exec"`
 }
 
@@ -981,8 +983,11 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 			return nil, fmt.Errorf("%s: unattended_tags: tag %q must be lowercase letters, digits, '-' or '_'", path, t)
 		}
 	}
-	if err := validateGrants(o.CommandGrants, ThisNode(), o); err != nil {
-		return nil, fmt.Errorf("%s: command_grants: %w", path, err)
+	if !o.RemovedCommandGrants.IsZero() {
+		return nil, fmt.Errorf("%s: %w", path, ErrRemovedCommandGrants)
+	}
+	if err := validateHosts(o.Hosts, ThisNode(), o); err != nil {
+		return nil, fmt.Errorf("%s: hosts: %w", path, err)
 	}
 	if len(o.Gate.AutoAllow) == 0 {
 		o.Gate.AutoAllow = []string{"read"}
@@ -1193,11 +1198,6 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	for name := range cfg.Orchestrator.Tags {
 		if f, ok := seen[name]; ok {
 			return nil, fmt.Errorf("%s: tags.%s: %s defines an agent of that name; a tag may not reuse an agent's name", path, name, f)
-		}
-	}
-	for name := range cfg.Orchestrator.CommandGrants {
-		if f, ok := seen[name]; ok {
-			return nil, fmt.Errorf("%s: command_grants.%s: %s defines an agent of that name; a tag may not reuse an agent's name", path, name, f)
 		}
 	}
 	if err := checkGovernor(path, cfg.Orchestrator.Governor, seen); err != nil {

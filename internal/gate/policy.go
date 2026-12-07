@@ -136,6 +136,9 @@ type Policy struct {
 	rules []Rule
 	// builtin is how many rules at the end of rules are builtin: never stored.
 	builtin int
+	// Dropped are the stored rules loading took out, for exec tools that no
+	// longer exist (ADR-0074 point 5).
+	Dropped []Rule
 }
 
 // Builtin returns the rules every policy starts with: tools that only read.
@@ -167,10 +170,19 @@ func LoadPolicy(path string, extra ...Rule) (*Policy, error) {
 	default:
 		return nil, err
 	}
+	if err := p.dropLegacyExec(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	tail := append(Builtin(), extra...)
 	for i := range tail {
 		tail[i].Source = "builtin"
 	}
+	for _, r := range tail {
+		if action.LegacyExec(r.Tool) {
+			return nil, fmt.Errorf("a rule for %s, an exec tool removed for the one %s tool (ADR-0074 point 5): write it for %s, matching the host", r.Tool, action.ExecAction, action.ExecAction)
+		}
+	}
+	stored := len(p.rules)
 	p.rules = append(p.rules, tail...)
 	p.builtin = len(tail)
 	for i := range p.rules {
@@ -178,7 +190,38 @@ func LoadPolicy(path string, extra ...Rule) (*Policy, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	if len(p.Dropped) > 0 {
+		if err := p.persist(p.rules[:stored]); err != nil {
+			return nil, fmt.Errorf("%s: dropping the rules for removed exec tools: %w", path, err)
+		}
+	}
 	return p, nil
+}
+
+// dropLegacyExec takes out of the stored rules those for the per-grant exec
+// tools ADR-0074 point 5 removed. A deny or an ask for one is refused: it
+// would no longer match, so it would lapse without a word, and a lapsed deny
+// fails open. Anything else for one, a remembered "always" in either form
+// included, is dropped and kept in Dropped, for the caller to report.
+func (p *Policy) dropLegacyExec() error {
+	var errs []error
+	kept := p.rules[:0]
+	for _, r := range p.rules {
+		if !action.LegacyExec(r.Tool) {
+			kept = append(kept, r)
+			continue
+		}
+		if r.Effect == EffectDeny || r.Effect == EffectAsk {
+			errs = append(errs, fmt.Errorf("a %s rule for %s (match %q), an exec tool removed for the one %s tool (ADR-0074 point 5), would no longer match anything: rewrite it for %s, matching the host, or remove it", r.Effect, r.Tool, r.Match, action.ExecAction, action.ExecAction))
+			continue
+		}
+		p.Dropped = append(p.Dropped, r)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	p.rules = kept
+	return nil
 }
 
 // Lookup returns the first rule matching the action.
@@ -220,10 +263,9 @@ func (p *Policy) first(effect Effect, tool, canonicalInput string) (Rule, bool) 
 }
 
 // commandTool reports whether tool's calls are commands, decided by command
-// rules: the shell, and each exec tool.
+// rules: the shell, and the exec tool.
 func commandTool(tool string) bool {
-	_, exec := action.ExecTag(tool)
-	return tool == action.ShellTool || exec
+	return tool == action.ShellTool || tool == action.ExecAction
 }
 
 // AdmitsCommands reports whether a command rule for tool allows each of cmds.

@@ -153,17 +153,16 @@ func TestMigrateMovesTheToolTagsAndTheConfigThenLoads(t *testing.T) {
 	assert.Empty(t, again)
 }
 
-const grantConf = "secrets:\n  - {name: k, file: /dev/null}\ncommand_grants:\n  %s: {host: web1, user: deploy, key: k, known_hosts: \"web1 ssh-ed25519 AAAA\"}\n"
+const grantConf = "secrets:\n  - {name: k, file: /dev/null}\nhosts:\n  deploy@web1: {key: k, known_hosts: \"web1 ssh-ed25519 AAAA\"}\ntags:\n  %s:\n    exec: {hosts: [deploy@web1], allow: [{binary: uptime}]}\n"
 
-func TestACommandGrantIsTheTagOfItsNameAndATagMayCarryItsTool(t *testing.T) {
-	cfg, err := loadNode(t, fmt.Sprintf(grantConf, "web1-pkg")+"tags:\n  ops:\n    tools: [exec__web1-pkg]\n")
+func TestATagWithAnExecBlockCarriesTheExecToolAndAnotherMayListIt(t *testing.T) {
+	cfg, err := loadNode(t, fmt.Sprintf(grantConf, "web1-pkg")+"  ops:\n    tools: [exec]\n")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ops"}, cfg.Orchestrator.BundlesOf("exec__web1-pkg"))
+	assert.Equal(t, []string{"ops"}, cfg.Orchestrator.BundlesOf("exec"))
+	assert.Equal(t, []string{"ops", "web1-pkg"}, cfg.Orchestrator.ExecToolTags())
 
-	_, err = loadNode(t, fmt.Sprintf(grantConf, "web1-pkg")+"tags:\n  web1-pkg: {}\n")
-	assert.ErrorContains(t, err, `command grant "web1-pkg" is already the tag of that name`)
 	_, err = loadNode(t, fmt.Sprintf(grantConf, "a"))
-	assert.ErrorContains(t, err, "command_grants.a", "a grant is a tag, and agent a has that name")
+	assert.ErrorContains(t, err, "tags.a", "a tag may not reuse agent a's name")
 }
 
 func TestMigrateDoesNotOverwriteAnEarlierKeptConfig(t *testing.T) {

@@ -26,52 +26,135 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 )
 
-// execTools are the exec tools of the command grants, one per grant, named by
-// and carrying its tag (ADR-0064 point 1). As the tools of an upstream server,
-// a subject is offered one only when its access reaches the tag.
-//
-// A grant's tool carries the grant's own tag, and the tags whose bundles list
-// it (ADR-0065 point 13), by bundlesOf.
-func execTools(grants map[string]action.Grant, bundlesOf func(tool string) []string) []upstream.Tool {
-	if bundlesOf == nil {
-		bundlesOf = func(string) []string { return nil }
+// execTools are pao's one exec tool (ADR-0074 point 1), when a tag gives it a
+// host to reach. As an upstream server's tool, a subject is offered it only
+// when its access reaches one of the tool's tags: the tags with an exec block,
+// and those whose bundles list the tool (ADR-0065 point 13), which confer the
+// tool and no host (ADR-0074 point 7).
+func execTools(o config.Orchestrator) []upstream.Tool {
+	if len(o.ExecTags()) == 0 {
+		return nil
 	}
-	var out []upstream.Tool
-	for _, tag := range slices.Sorted(maps.Keys(grants)) {
-		g := grants[tag]
-		out = append(out, upstream.Tool{
-			Name: action.ExecTool(tag),
-			Description: fmt.Sprintf("Run one command on %s as %s, through pao's command grant %q. "+
-				"One simple command per call, with no pipes, chains or redirections; run them one at a time. "+
-				"A command the grant admits runs as you are authorized to run it; one it does not is put to the operator, "+
-				"and one it refuses is refused. The command's output comes back to you as data.", g.Host, g.User, tag),
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"command": map[string]any{"type": "string", "description": "The one command to run, as you would type it. With script, the shell to run it with (sh, bash or dash) and its arguments."},
-					"script":  map[string]any{"type": "string", "description": "A script in your working directory to run on the host: pao reads it, and runs those exact bytes."},
-				},
-				"required":             []string{"command"},
-				"additionalProperties": false,
+	return []upstream.Tool{{
+		Name: action.ExecTool,
+		Description: "Run one command on a host over ssh, as the login user the host names. " +
+			"Name the host as user@address: you reach the hosts the tags you carry name, and no other. " +
+			"This tool runs nothing here; to run a command here, use " + action.ShellTool + ". " +
+			"One simple command per call, with no pipes, chains or redirections; run them one at a time. " +
+			"A command your tags admit on that host runs as you are authorized to run it; one they do not is put to the operator, " +
+			"and one they refuse is refused. The command's output comes back to you as data.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"host":    map[string]any{"type": "string", "description": "The host to run on, as user@address."},
+				"command": map[string]any{"type": "string", "description": "The one command to run, as you would type it. With script, the shell to run it with (sh, bash or dash) and its arguments."},
+				"script":  map[string]any{"type": "string", "description": "A script in your working directory to run on the host: pao reads it, and runs those exact bytes."},
 			},
-			Tags: append([]string{tag}, bundlesOf(action.ExecTool(tag))...),
-		})
+			"required":             []string{"host", "command"},
+			"additionalProperties": false,
+		},
+		Tags: o.ExecToolTags(),
+	}}
+}
+
+// scopes decides an exec call by the exec blocks of the tags the caller
+// carries (gate.Grants). A subject carries a tag when its access reaches it,
+// read afresh at each call; a grant naming the exec tool itself reaches no
+// tag, so no host (ADR-0074 point 7).
+type scopes struct {
+	// tags are the tags with an exec block, by tag.
+	tags map[string]action.Scope
+	auth access.Authorizer
+	// unattended are the tags the node clears for standing authorization
+	// (ADR-0062 point 8).
+	unattended map[string]bool
+	// taskTags are the tags of the task agent runs, if it runs one.
+	taskTags func(agent string) ([]string, bool)
+}
+
+func newScopes(o config.Orchestrator, auth access.Authorizer, taskTags func(agent string) ([]string, bool)) *scopes {
+	s := &scopes{tags: map[string]action.Scope{}, auth: auth, unattended: map[string]bool{}, taskTags: taskTags}
+	for _, t := range o.ExecTags() {
+		s.tags[t] = *o.Tags[t].Exec
+	}
+	for _, t := range o.UnattendedTags {
+		s.unattended[t] = true
+	}
+	return s
+}
+
+// carries reports whether who carries tag: its access reaches the tag itself,
+// by a resource no grant can name.
+func (s *scopes) carries(who access.Subject, tag string) bool {
+	return access.Allowed(s.auth, who, access.CallTool, access.ToolResource("", []string{tag}))
+}
+
+// on are the grants on t of the tags who carries, sorted by tag; with
+// unattended, those the node clears for standing authorization and the task
+// agent runs carries as well.
+func (s *scopes) on(who access.Subject, t action.Target, unattended bool) []action.Grant {
+	var task []string
+	if unattended {
+		var ok bool
+		if who.Kind != access.KindAgent || s.taskTags == nil {
+			return nil
+		}
+		if task, ok = s.taskTags(who.Name); !ok {
+			return nil
+		}
+	}
+	var out []action.Grant
+	for _, tag := range slices.Sorted(maps.Keys(s.tags)) {
+		sc := s.tags[tag]
+		if !slices.Contains(sc.Hosts, t.String()) || !s.carries(who, tag) {
+			continue
+		}
+		if unattended && (!s.unattended[tag] || !slices.Contains(task, tag)) {
+			continue
+		}
+		out = append(out, sc.On(t))
 	}
 	return out
 }
 
-// grantScope checks an exec tool's commands against the one grant behind the
-// tool, as run on that grant's host and as its user, never against another
-// grant (gate.Grants).
-type grantScope map[string]action.Grant
+// Reaches implements gate.Grants.
+func (s *scopes) Reaches(who access.Subject, t action.Target) bool {
+	return len(s.on(who, t, false)) > 0
+}
 
-func (s grantScope) Scope(tool string, cmds []action.Command) action.Outcome {
-	tag, _ := action.ExecTag(tool)
-	g, ok := s[tag]
+// Scope implements gate.Grants. Each command runs on the host the call names:
+// a deny from any carried tag naming the host refuses it, and it is admitted
+// when one admits it; unattended, only a tag cleared for it admits it (ADR-0074
+// point 6).
+func (s *scopes) Scope(who access.Subject, cmds []action.Command, unattended bool) action.Outcome {
+	t, ok := oneTarget(cmds)
 	if !ok {
-		return action.Outcome{Effect: action.NotAdmitted, Reason: &action.Refusal{Class: action.ClassNoGrant, Component: tool, Detail: "no command grant stands behind this tool"}}
+		return action.Outcome{Effect: action.NotAdmitted, Reason: &action.Refusal{Class: action.ClassNoHost, Detail: "the commands do not run on one host"}}
 	}
-	return action.Check(action.At(cmds, g.Host, g.User), []action.Grant{g})
+	o := action.Check(cmds, s.on(who, t, false))
+	if o.Effect == action.Denied || !unattended {
+		return o
+	}
+	return action.Check(cmds, s.on(who, t, true))
+}
+
+// notReached is why a run on a host no carried tag names is refused.
+func notReached(t action.Target) string {
+	return fmt.Sprintf("no tag you carry reaches %s", t)
+}
+
+// oneTarget is the host cmds run on, when they all run on one.
+func oneTarget(cmds []action.Command) (action.Target, bool) {
+	if len(cmds) == 0 || cmds[0].Host == "" || cmds[0].User == "" {
+		return action.Target{}, false
+	}
+	t := action.Target{Host: cmds[0].Host, User: cmds[0].User}
+	for _, c := range cmds[1:] {
+		if c.Host != t.Host || c.User != t.User {
+			return action.Target{}, false
+		}
+	}
+	return t, true
 }
 
 // runner is what runs a command on a host (hostexec.Runner).
@@ -79,12 +162,12 @@ type runner interface {
 	Run(ctx context.Context, run hostexec.Run) (hostexec.Result, error)
 }
 
-// execer runs an exec tool's command once the gate has allowed it.
+// execer runs an exec call's command once the gate has allowed it.
 type execer struct {
-	grants map[string]action.Grant
-	// bundlesOf are the tags whose bundles carry a tool.
-	bundlesOf func(tool string) []string
-	runner    runner
+	o config.Orchestrator
+	// scopes are who reaches which host, checked again at the run.
+	scopes *scopes
+	runner runner
 	// node is who and where pao runs, read at each run so an address the
 	// node gains since start counts: a run never reaches it as pao's own
 	// user.
@@ -124,6 +207,9 @@ func (e *execer) Prepare(_ context.Context, who access.Subject, _ string, args j
 	// what pao finds in a script is pao's to say
 	delete(in, "script_sha256")
 	delete(in, "script_runs_others")
+	if h, _ := in["host"].(string); h == "" {
+		return mcpsrv.Prepared{}, errors.New(action.NoHostReason)
+	}
 	name, _ := in["script"].(string)
 	if _, named := in["script"]; !named {
 		b, err := json.Marshal(in)
@@ -186,31 +272,41 @@ func readScript(dir, name string) ([]byte, error) {
 
 var _ mcpsrv.Exec = (*execer)(nil)
 
-// Tools lists the exec tools.
-func (e *execer) Tools() []upstream.Tool { return execTools(e.grants, e.bundlesOf) }
+// Tools lists the exec tool.
+func (e *execer) Tools() []upstream.Tool { return execTools(e.o) }
 
-// Run runs a prepared call's command on the grant's host as its user, with
-// the script's held bytes on its stdin when it runs one.
+// Run runs a prepared call's command on the host it names, as that host's
+// user, with the script's held bytes on its stdin when it runs one. The gate
+// has allowed it; the host is checked again here, against the tags the caller
+// carries now, so no path past the gate reaches a host they do not name.
 func (e *execer) Run(ctx context.Context, who access.Subject, tool string, p mcpsrv.Prepared) (*mcp.CallToolResult, error) {
-	args := p.Args
-	tag, _ := action.ExecTag(mcpsrv.ProxiedAction(tool))
-	g, ok := e.grants[tag]
-	if !ok {
-		return execError("no command grant stands behind this tool"), nil
-	}
-	act, err := action.OfExec(mcpsrv.ProxiedAction(tool), args)
+	act, err := action.OfExec(mcpsrv.ProxiedAction(tool), p.Args)
 	if err != nil {
 		return execError("the call's input could not be read: " + err.Error()), nil
+	}
+	if act.Target == nil {
+		return execError(act.Refused.Error()), nil
+	}
+	t := *act.Target
+	if !e.scopes.Reaches(who, t) {
+		return execError(notReached(t)), nil
+	}
+	conn, ok := e.o.Hosts[t.String()]
+	if !ok {
+		return execError(fmt.Sprintf("the node does not say how to connect to %s", t)), nil
 	}
 	if act.Refused != nil {
 		return execError("pao runs one simple command it can resolve: " + act.Refused.Error()), nil
 	}
-	addr, err := e.address(ctx, g)
+	if o := e.scopes.Scope(who, act.Commands, false); o.Effect == action.Denied {
+		return execError(o.Reason.Error()), nil
+	}
+	addr, err := e.address(ctx, t)
 	if err != nil {
 		return execError(err.Error()), nil
 	}
 	res, err := e.runner.Run(ctx, hostexec.Run{Target: hostexec.Target{
-		Host: g.Host, Address: addr, User: g.User, Port: g.Port, KnownHosts: g.KnownHosts, Key: g.Key,
+		Host: t.Host, Address: addr, User: t.User, Port: conn.Port, KnownHosts: conn.KnownHosts, Key: conn.Key,
 	}, Argv: act.Argv, Stdin: p.Stdin})
 	if err != nil {
 		return execError("the run could not start: " + err.Error()), nil
@@ -221,11 +317,11 @@ func (e *execer) Run(ctx context.Context, who access.Subject, tool string, p mcp
 	return execResult(res), nil
 }
 
-// address resolves the grant's host once, refuses it when it reaches this
-// node and the grant's user is the one pao runs as (ADR-0064 point 1), and
-// returns the address to connect to, so the name is not resolved again
-// between the check and the connection.
-func (e *execer) address(ctx context.Context, g action.Grant) (string, error) {
+// address resolves the host once, refuses it when it reaches this node and
+// the host's user is the one pao runs as (ADR-0064 point 1), and returns the
+// address to connect to, so the name is not resolved again between the check
+// and the connection.
+func (e *execer) address(ctx context.Context, g action.Target) (string, error) {
 	var ips []net.IP
 	if ip := net.ParseIP(g.Host); ip != nil {
 		ips = []net.IP{ip}
@@ -234,11 +330,11 @@ func (e *execer) address(ctx context.Context, g action.Grant) (string, error) {
 		defer cancel()
 		var err error
 		if ips, err = e.lookup(lctx, g.Host); err != nil {
-			return "", fmt.Errorf("the grant's host %s could not be resolved: %w", g.Host, err)
+			return "", fmt.Errorf("the host %s could not be resolved: %w", g.Host, err)
 		}
 	}
 	if len(ips) == 0 {
-		return "", fmt.Errorf("the grant's host %s resolves to no address", g.Host)
+		return "", fmt.Errorf("the host %s resolves to no address", g.Host)
 	}
 	node := e.node()
 	for _, ip := range ips {
@@ -247,9 +343,9 @@ func (e *execer) address(ctx context.Context, g action.Grant) (string, error) {
 		}
 		switch me := node.User(); {
 		case me == "":
-			return "", fmt.Errorf("the grant's host %s resolves to this node, and the user pao runs as cannot be told, to refuse it", g.Host)
+			return "", fmt.Errorf("the host %s resolves to this node, and the user pao runs as cannot be told, to refuse it", g.Host)
 		case g.User == me:
-			return "", fmt.Errorf("the grant's host %s resolves to this node, and its user %s is the one pao runs as: a run never reaches pao's own secrets", g.Host, g.User)
+			return "", fmt.Errorf("the host %s resolves to this node, and its user %s is the one pao runs as: a run never reaches pao's own secrets", g.Host, g.User)
 		}
 	}
 	// prefer IPv4, as ssh would try it first on most hosts
@@ -360,13 +456,13 @@ func lookupIP(ctx context.Context, host string) ([]net.IP, error) {
 	return ips, nil
 }
 
-// grantKeys resolves the command grants' keys and nothing else, for the
-// runner alone (ADR-0064 point 4).
+// grantKeys resolves the hosts' keys and nothing else, for the runner alone
+// (ADR-0064 point 4).
 func grantKeys(o config.Orchestrator, fromEnv map[string]string) func(name string) ([]byte, error) {
 	read := readSecret(o, fromEnv)
 	return func(name string) ([]byte, error) {
 		if !o.BoundToGrant(name) {
-			return nil, fmt.Errorf("no grant key named %q is configured", name)
+			return nil, fmt.Errorf("no host key named %q is configured", name)
 		}
 		return read(name)
 	}

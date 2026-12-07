@@ -33,19 +33,21 @@ func TestAScriptRunsWithTheShellOnStdinAndIsCheckedByItsHash(t *testing.T) {
 }
 
 func TestOfExecReadsAScriptOnlyAsPaoHashedIt(t *testing.T) {
-	a, err := OfExec("pao.exec__w", json.RawMessage(`{"command":"bash","script":"m.sh"}`))
+	a, err := OfExec(ExecAction, json.RawMessage(`{"host":"deploy@web1","command":"bash","script":"m.sh"}`))
 	require.NoError(t, err)
 	require.NotNil(t, a.Refused, "a script pao has not read is refused")
 	assert.Equal(t, ClassInterpreter, a.Refused.Class)
 
-	a, err = OfExec("pao.exec__w", json.RawMessage(`{"command":"bash -x","script":"m.sh","script_sha256":"ff","script_runs_others":true}`))
+	a, err = OfExec(ExecAction, json.RawMessage(`{"host":"deploy@web1","command":"bash -x","script":"m.sh","script_sha256":"ff","script_runs_others":true}`))
 	require.NoError(t, err)
 	require.Nil(t, a.Refused)
 	assert.Equal(t, &Script{Name: "m.sh", SHA256: "ff", RunsOthers: true}, a.Script)
 	assert.Equal(t, []string{"bash", "-s", "--", "-x"}, a.Argv)
 	assert.Equal(t, "sha256:ff", a.Commands[0].Script)
+	assert.Equal(t, "web1", a.Commands[0].Host, "a script's hash is remembered on the host it ran on")
+	assert.Equal(t, "deploy", a.Commands[0].User)
 
-	a, err = OfExec("pao.exec__w", json.RawMessage(`{"command":"uptime"}`))
+	a, err = OfExec(ExecAction, json.RawMessage(`{"host":"deploy@web1","command":"uptime"}`))
 	require.NoError(t, err)
 	assert.Nil(t, a.Script)
 }

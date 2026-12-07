@@ -76,7 +76,7 @@ type TagGrantJSON struct {
 }
 
 // ToolInfoJSON is one tool of a bundle: the MCP server it comes from, or that
-// it is a command grant's exec tool, and the risk the gate reads a call of it
+// it is pao's exec tool, and the risk the gate reads a call of it
 // at ("" for unclassified, so asked).
 type ToolInfoJSON struct {
 	Name    string `json:"name"`

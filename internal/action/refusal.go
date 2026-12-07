@@ -26,6 +26,9 @@ const (
 	ClassSSH Class = "ssh"
 	// ClassNoGrant is a host, or a login user on it, that no grant reaches.
 	ClassNoGrant Class = "no-grant"
+	// ClassNoHost is an exec call that names no host, or names it in a form
+	// other than user@address (ADR-0074 point 1).
+	ClassNoHost Class = "no-host"
 	// ClassNotAdmitted is a component no rule of a grant admits.
 	ClassNotAdmitted Class = "not-admitted"
 	// ClassDenied is a command a grant's not-allowed set refuses.

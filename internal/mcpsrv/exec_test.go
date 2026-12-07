@@ -30,7 +30,7 @@ type fakeExec struct {
 }
 
 func (e *fakeExec) Tools() []upstream.Tool {
-	return []upstream.Tool{{Name: "exec__web1", Description: "Run on web1.", InputSchema: objectSchema, Tags: []string{"web1"}}}
+	return []upstream.Tool{{Name: "exec", Description: "Run on web1.", InputSchema: objectSchema, Tags: []string{"web1"}}}
 }
 
 func (e *fakeExec) Prepare(_ context.Context, _ access.Subject, _ string, args json.RawMessage) (Prepared, error) {
@@ -79,30 +79,30 @@ func execServer(t *testing.T, e Exec, grants access.Grants, g Gate) (*Server, st
 
 func TestAnExecToolIsOfferedOnlyWhereAccessReachesItsTag(t *testing.T) {
 	_, url := execServer(t, &fakeExec{}, grantList{bossWeb1}, &lockedGate{allow: true})
-	assert.Contains(t, listed(t, connect(t, url, "a")), "exec__web1")
-	assert.NotContains(t, listed(t, connect(t, url, "b")), "exec__web1")
-	assert.NotContains(t, listed(t, connect(t, url, "op")), "exec__web1", "the operator too needs the tag")
+	assert.Contains(t, listed(t, connect(t, url, "a")), "exec")
+	assert.NotContains(t, listed(t, connect(t, url, "b")), "exec")
+	assert.NotContains(t, listed(t, connect(t, url, "op")), "exec", "the operator too needs the tag")
 }
 
 func TestAnExecCallIsJudgedByTheGateThenRun(t *testing.T) {
 	e := &fakeExec{}
 	g := &lockedGate{allow: true}
 	_, url := execServer(t, e, grantList{bossWeb1}, g)
-	failed, text := toolText(t, connect(t, url, "a"), "exec__web1", map[string]any{"q": "uptime"})
+	failed, text := toolText(t, connect(t, url, "a"), "exec", map[string]any{"q": "uptime"})
 	assert.False(t, failed, text)
 	assert.Equal(t, `ran {"q":"uptime"}`, text)
 	require.Len(t, g.questions(), 1)
-	assert.Equal(t, "pao.exec__web1", g.questions()[0].Tool, "judged as pao's action, which the gate decides by the grant")
+	assert.Equal(t, "pao.exec", g.questions()[0].Tool, "judged as pao's action, which the gate decides by the grant")
 	assert.Equal(t, "the script", g.questions()[0].Attached, "what it carries is shown with it")
-	assert.Equal(t, []string{`agent:boss exec__web1 {"q":"uptime"}`}, e.made())
+	assert.Equal(t, []string{`agent:boss exec {"q":"uptime"}`}, e.made())
 
 	g.allow = false
-	failed, text = toolText(t, connect(t, url, "a"), "exec__web1", map[string]any{"q": "reboot"})
+	failed, text = toolText(t, connect(t, url, "a"), "exec", map[string]any{"q": "reboot"})
 	assert.True(t, failed)
 	assert.Contains(t, text, "denied")
 	assert.Len(t, e.made(), 1, "a denied call is never run")
 
-	_, err := connect(t, url, "b").CallTool(context.Background(), &mcp.CallToolParams{Name: "exec__web1", Arguments: map[string]any{"q": "x"}})
+	_, err := connect(t, url, "b").CallTool(context.Background(), &mcp.CallToolParams{Name: "exec", Arguments: map[string]any{"q": "x"}})
 	assert.Error(t, err, "out of reach: as a tool that does not exist")
 	assert.Len(t, e.made(), 1)
 }
@@ -114,7 +114,7 @@ func TestARunIsEndedWhenItsCallerGoes(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "exec__web1", Arguments: map[string]any{"q": "sleep"}})
+		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "exec", Arguments: map[string]any{"q": "sleep"}})
 	}()
 	require.Eventually(t, func() bool { return len(e.made()) == 1 }, 5*time.Second, 10*time.Millisecond)
 
@@ -137,7 +137,7 @@ func TestAnExecCallWhoseScriptCannotBeReadIsNeitherAskedNorRun(t *testing.T) {
 	e := &fakeExec{}
 	g := &lockedGate{allow: true}
 	_, url := execServer(t, e, grantList{bossWeb1}, g)
-	failed, text := toolText(t, connect(t, url, "a"), "exec__web1", map[string]any{"q": "unreadable"})
+	failed, text := toolText(t, connect(t, url, "a"), "exec", map[string]any{"q": "unreadable"})
 	assert.True(t, failed)
 	assert.Contains(t, text, "script could not be read")
 	assert.Empty(t, g.questions())
@@ -162,7 +162,7 @@ func TestEndRunsWaitsUntilEachRunHasKeptWhatItMade(t *testing.T) {
 	s, url := execServer(t, e, grantList{bossWeb1}, &lockedGate{allow: true})
 	cs := connect(t, url, "a")
 	go func() {
-		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "exec__web1", Arguments: map[string]any{"q": "x"}})
+		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "exec", Arguments: map[string]any{"q": "x"}})
 	}()
 	require.Eventually(t, func() bool { s.runsMu.Lock(); defer s.runsMu.Unlock(); return len(s.runs) == 1 }, 5*time.Second, 10*time.Millisecond)
 
@@ -184,7 +184,7 @@ func TestEndRunsWaitsNoLongerThanItsContext(t *testing.T) {
 	s, url := execServer(t, stuck, grantList{bossWeb1}, &lockedGate{allow: true})
 	cs := connect(t, url, "a")
 	go func() {
-		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "exec__web1", Arguments: map[string]any{"q": "x"}})
+		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "exec", Arguments: map[string]any{"q": "x"}})
 	}()
 	require.Eventually(t, func() bool { s.runsMu.Lock(); defer s.runsMu.Unlock(); return len(s.runs) == 1 }, 5*time.Second, 10*time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)

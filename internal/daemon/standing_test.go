@@ -207,14 +207,20 @@ func TestTheNodeRunsAnOptedInRunsDeclaredCallUnasked(t *testing.T) {
 	assert.Equal(t, "standing", d.Via)
 }
 
-func TestAnOperatorsRunCarryingAGrantsTagIsCoveredForItsExecTool(t *testing.T) {
+func TestAnOperatorsRunCarryingATagWithAnExecBlockIsCoveredForTheExecTool(t *testing.T) {
 	run := haRun()
 	run.Tags = []string{"lab"}
-	o := config.Orchestrator{UnattendedTags: []string{"lab"}, CommandGrants: map[string]action.Grant{"lab": {Host: "web1"}, "prod": {Host: "db1"}}}
+	o := config.Orchestrator{UnattendedTags: []string{"lab", "ha"}, Tags: map[string]config.Bundle{
+		"lab":  {Exec: &action.Scope{Hosts: []string{"deploy@web1"}}},
+		"prod": {Exec: &action.Scope{Hosts: []string{"deploy@db1"}}},
+		"ha":   {},
+	}}
 	var p pauses
 	s := standingFor(o, &fakeRuns{run: run, has: true}, p.pause)
-	got, _ := s.Covers(context.Background(), "writer-a", "pao.exec__lab")
-	assert.Equal(t, gate.Covered, got, "the tool's use; what it runs is still the grant's to admit")
-	got, _ = s.Covers(context.Background(), "writer-a", "pao.exec__prod")
-	assert.Equal(t, gate.NotCovered, got, "another grant's tool")
+	got, _ := s.Covers(context.Background(), "writer-a", action.ExecAction)
+	assert.Equal(t, gate.Covered, got, "the tool's use; what it runs, and where, is still the carried tags' to admit")
+	run.Tags = []string{"ha"}
+	s = standingFor(o, &fakeRuns{run: run, has: true}, p.pause)
+	got, _ = s.Covers(context.Background(), "writer-a", action.ExecAction)
+	assert.Equal(t, gate.NotCovered, got, "a run whose tags carry no exec block")
 }

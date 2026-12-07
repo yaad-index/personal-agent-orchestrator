@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,10 +108,11 @@ func TestGrantsThatCannotBecomeTagsAreListedAndRefused(t *testing.T) {
 	assert.NotContains(t, string(b), "tags", "nothing changed")
 }
 
-func TestACommandGrantsTagConfersItsExecTool(t *testing.T) {
-	path := conferralNode(t, "", fmt.Sprintf(grantConf, "lab"), map[string]string{"boss": "name: boss\nprofile: cc\ntags: [lab]\ntranscript:\n  path: /t/b\n"})
+func TestATagWithAnExecBlockConfersTheExecTool(t *testing.T) {
+	conf := "secrets:\n  - {name: k, file: /dev/null}\nhosts:\n  deploy@web1: {key: k, known_hosts: \"web1 ssh-ed25519 AAAA\"}\n"
+	path := conferralNode(t, "", "  lab:\n    exec: {hosts: [deploy@web1]}\n"+conf, map[string]string{"boss": "name: boss\nprofile: cc\ntags: [lab]\ntranscript:\n  path: /t/b\n"})
 	_, err := Migrate(path)
-	assert.ErrorContains(t, err, "boss:lab", "a grant's tag carries its exec tool, so carrying it is a collision too")
+	assert.ErrorContains(t, err, "boss:lab", "a tag with an exec block carries the exec tool, so carrying it is a collision too")
 }
 
 func TestTheGovernorsProposeGrantIsKeptAndATaglessAgentGetsTags(t *testing.T) {

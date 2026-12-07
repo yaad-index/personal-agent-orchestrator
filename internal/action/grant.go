@@ -13,33 +13,138 @@ import (
 // LocalHost is the host a command run on the node itself is matched as.
 const LocalHost = "localhost"
 
-// Grant is one tag's command grant (ADR-0063 point 1): holding the tag lets an
-// authorized task reach Host as User and run the commands Allow admits, less
-// those Deny refuses. It is node configuration (point 9).
+// Grant is what one carried tag admits on one host (ADR-0063 point 1,
+// ADR-0074 point 2): reaching Host as User, the commands Allow admits, less
+// those Deny refuses. It is built from a tag's Scope for each host the tag
+// names; the connection to the host is its Conn.
 type Grant struct {
-	// Host is the host it reaches, LocalHost for the node itself.
-	Host string `yaml:"host"`
+	// Host is the address it reaches.
+	Host string
 	// User is the login user on Host.
-	User string `yaml:"user"`
-	// Port is the ssh port on Host; empty for 22.
+	User string
+	// Allow are the commands it admits. A command no rule admits in full is
+	// not admitted.
+	Allow []Allow
+	// Deny is the not-allowed set (point 2): commands refused outright even
+	// where a rule admits them, the operator's own included.
+	Deny []Deny
+}
+
+// Scope is a tag's command scope (ADR-0074 point 2): the hosts it reaches,
+// each as user@address, and the one allow and deny set that applies on every
+// one of them. It is node configuration (ADR-0063 point 9).
+type Scope struct {
+	// Hosts are the hosts it reaches, each user@address, each with its
+	// connection in the node's hosts map.
+	Hosts []string `yaml:"hosts"`
+	Allow []Allow  `yaml:"allow"`
+	Deny  []Deny   `yaml:"deny"`
+}
+
+// On is the scope as a grant on one of its hosts.
+func (s Scope) On(t Target) Grant {
+	return Grant{Host: t.Host, User: t.User, Allow: s.Allow, Deny: s.Deny}
+}
+
+// Validate reports whether s is a whole scope: at least one host, each named
+// once as user@address, and well-formed rules.
+func (s Scope) Validate() error {
+	var errs []error
+	if len(s.Hosts) == 0 {
+		errs = append(errs, errors.New("hosts: names no host"))
+	}
+	seen := map[string]bool{}
+	for _, h := range s.Hosts {
+		t, err := ParseTarget(h)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("hosts: %w", err))
+		case seen[t.String()]:
+			errs = append(errs, fmt.Errorf("hosts: %s is named twice", h))
+		}
+		seen[t.String()] = true
+	}
+	for i, a := range s.Allow {
+		if err := a.validate(); err != nil {
+			errs = append(errs, fmt.Errorf("allow %d: %w", i+1, err))
+		}
+	}
+	for i, d := range s.Deny {
+		if strings.TrimSpace(d.Binary) == "" {
+			errs = append(errs, fmt.Errorf("deny %d: no binary", i+1))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Target is a host as the exec tool reaches it: a login user at an address.
+type Target struct {
+	User string
+	Host string
+}
+
+func (t Target) String() string { return t.User + "@" + t.Host }
+
+// ParseTarget reads user@address: a login user name, and a host name or a
+// dotted IPv4 address. The address is kept as written, lower-cased.
+func ParseTarget(s string) (Target, error) {
+	user, host, ok := strings.Cut(s, "@")
+	if !ok {
+		return Target{}, fmt.Errorf("%q is not user@address", s)
+	}
+	host = strings.ToLower(host)
+	var errs []error
+	if !grantUserPattern.MatchString(user) {
+		errs = append(errs, fmt.Errorf("%q: user %q is not a login user name", s, user))
+	}
+	if !hostPattern.MatchString(host) || (numericHost(host) && !dottedQuad(host)) {
+		errs = append(errs, fmt.Errorf("%q: %q is not a host name or a dotted IPv4 address", s, host))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return Target{}, err
+	}
+	return Target{User: user, Host: host}, nil
+}
+
+// Conn is how pao connects to one host (ADR-0074 point 3): the port, the
+// grammar of the login shell, the pinned host key and the key pao holds.
+type Conn struct {
+	// Port is the ssh port; empty for 22.
 	Port string `yaml:"port"`
-	// Shell is the grammar of User's login shell on Host, which parses the
-	// command pao sends: posix (the default) or bash.
+	// Shell is the grammar of the login user's shell on the host, which
+	// parses the command pao sends: posix (the default) or bash.
 	Shell string `yaml:"shell"`
 	// Key names the secret holding the private key pao connects with,
 	// resolved for each run alone and never given to an agent (ADR-0064
 	// point 4).
 	Key string `yaml:"key"`
-	// KnownHosts are the host key lines pao trusts for Host, in known_hosts
-	// form under Host's bare name, whatever the port. pao never trusts the
-	// first key a host offers.
+	// KnownHosts are the host key lines pao trusts for the host, in
+	// known_hosts form under its bare address, whatever the port. pao never
+	// trusts the first key a host offers.
 	KnownHosts string `yaml:"known_hosts"`
-	// Allow are the commands it admits. A command no rule admits in full is
-	// not admitted.
-	Allow []Allow `yaml:"allow"`
-	// Deny is the not-allowed set (point 2): commands refused outright even
-	// where a rule admits them, the operator's own included.
-	Deny []Deny `yaml:"deny"`
+}
+
+// Validate reports whether c is a whole connection to t, and normalizes its
+// defaults.
+func (c *Conn) Validate(t Target) error {
+	var errs []error
+	if c.Port != "" && !portPattern.MatchString(c.Port) {
+		errs = append(errs, fmt.Errorf("port %q is not a number", c.Port))
+	}
+	if c.Key == "" {
+		errs = append(errs, errors.New("no key is named"))
+	}
+	if err := knownHosts(c.KnownHosts, t.Host); err != nil {
+		errs = append(errs, err)
+	}
+	switch c.Shell {
+	case "":
+		c.Shell = "posix"
+	case "posix", "bash":
+	default:
+		errs = append(errs, fmt.Errorf("shell %q is not posix or bash", c.Shell))
+	}
+	return errors.Join(errs...)
 }
 
 // Allow admits one binary, with only the components it names (ADR-0063 point
@@ -125,51 +230,13 @@ func dottedQuad(host string) bool {
 	return ip != nil && ip.To4() != nil
 }
 
-// Validate reports whether g is a whole grant, and normalizes its defaults.
-func (g *Grant) Validate() error {
-	var errs []error
-	if !hostPattern.MatchString(g.Host) || (numericHost(g.Host) && !dottedQuad(g.Host)) {
-		errs = append(errs, fmt.Errorf("host %q is not a host name or a dotted IPv4 address", g.Host))
-	}
-	if !grantUserPattern.MatchString(g.User) {
-		errs = append(errs, fmt.Errorf("user %q is not a login user name", g.User))
-	}
-	if g.Port != "" && !portPattern.MatchString(g.Port) {
-		errs = append(errs, fmt.Errorf("port %q is not a number", g.Port))
-	}
-	if g.Key == "" {
-		errs = append(errs, errors.New("no key is named"))
-	}
-	if err := g.knownHosts(); err != nil {
-		errs = append(errs, err)
-	}
-	switch g.Shell {
-	case "":
-		g.Shell = "posix"
-	case "posix", "bash":
-	default:
-		errs = append(errs, fmt.Errorf("shell %q is not posix or bash", g.Shell))
-	}
-	for i, a := range g.Allow {
-		if err := a.validate(); err != nil {
-			errs = append(errs, fmt.Errorf("allow %d: %w", i+1, err))
-		}
-	}
-	for i, d := range g.Deny {
-		if strings.TrimSpace(d.Binary) == "" {
-			errs = append(errs, fmt.Errorf("deny %d: no binary", i+1))
-		}
-	}
-	return errors.Join(errs...)
-}
-
 // knownHosts checks the pinned host key lines: at least one, each a plain
 // line naming hosts in the clear (no marker such as @cert-authority, no hashed
-// name), and one of them naming Host. pao checks the key under Host's name
+// name), and one of them naming host. pao checks the key under host's name
 // alone, whatever the port or address it connects to.
-func (g Grant) knownHosts() error {
+func knownHosts(lines, host string) error {
 	named := false
-	for _, line := range strings.Split(g.KnownHosts, "\n") {
+	for _, line := range strings.Split(lines, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -183,12 +250,12 @@ func (g Grant) knownHosts() error {
 		case len(f) < 3:
 			return fmt.Errorf("known_hosts: %q is not a host, a key type and a key", line)
 		}
-		if slices.ContainsFunc(strings.Split(f[0], ","), func(h string) bool { return strings.EqualFold(h, g.Host) }) {
+		if slices.ContainsFunc(strings.Split(f[0], ","), func(h string) bool { return strings.EqualFold(h, host) }) {
 			named = true
 		}
 	}
 	if !named {
-		return fmt.Errorf("known_hosts: no key is pinned for %s (write it under the bare name, with no port): pao never trusts the first key a host offers", g.Host)
+		return fmt.Errorf("known_hosts: no key is pinned for %s (write it under the bare name, with no port): pao never trusts the first key a host offers", host)
 	}
 	return nil
 }

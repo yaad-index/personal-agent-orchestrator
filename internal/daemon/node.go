@@ -253,11 +253,11 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 				}
 			}
 		}
-		for g := range o.CommandGrants {
-			b := get(g)
-			b.Declared = true
-			b.Tools = append(b.Tools, action.ExecTool(g))
-			b.ToolInfo = append(b.ToolInfo, local.ToolInfoJSON{Name: action.ExecTool(g), Command: true})
+		for _, g := range o.ExecTags() {
+			if b := get(g); !slices.Contains(b.Tools, action.ExecTool) {
+				b.Tools = append(b.Tools, action.ExecTool)
+				b.ToolInfo = append(b.ToolInfo, local.ToolInfoJSON{Name: action.ExecTool, Command: true})
+			}
 		}
 		if gs != nil {
 			for _, e := range gs.Document().Grants {
@@ -324,15 +324,15 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 }
 
 // toolInfo is where each tool pao offers here comes from, by pao-side name:
-// an MCP server's, with the risk its configuration gives it, or a command
-// grant's exec tool.
+// an MCP server's, with the risk its configuration gives it, or the exec
+// tool.
 func toolInfo(o config.Orchestrator) map[string]local.ToolInfoJSON {
 	out := map[string]local.ToolInfoJSON{}
 	for _, t := range upstream.Offered(o.MCPUpstreams) {
 		out[t.Name] = local.ToolInfoJSON{Name: t.Name, Server: t.Upstream, Risk: string(t.Risk)}
 	}
-	for g := range o.CommandGrants {
-		out[action.ExecTool(g)] = local.ToolInfoJSON{Name: action.ExecTool(g), Command: true}
+	if len(o.ExecTags()) > 0 {
+		out[action.ExecTool] = local.ToolInfoJSON{Name: action.ExecTool, Command: true}
 	}
 	return out
 }

@@ -186,7 +186,7 @@ func TestForgetTakesBackOnlyTheNamedToolsApproval(t *testing.T) {
 	other := approved
 	other.Tool = "pao.books__mark"
 	otherC := approvedC
-	otherC.Tool = "pao.exec__probe"
+	otherC.Tool = "pao.exec"
 	p, _ := storedPolicy(t, []Rule{approved, other, approvedC, otherC})
 
 	changed, err := p.Forget(approved.Tool, approved.Match, nil)
@@ -199,5 +199,5 @@ func TestForgetTakesBackOnlyTheNamedToolsApproval(t *testing.T) {
 	got := p.Remembered()
 	require.Len(t, got, 2, "the same match or command on another tool stays")
 	assert.Equal(t, "pao.books__mark", got[0].Tool)
-	assert.Equal(t, "pao.exec__probe", got[1].Tool)
+	assert.Equal(t, "pao.exec", got[1].Tool)
 }

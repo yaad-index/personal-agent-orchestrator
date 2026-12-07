@@ -180,7 +180,7 @@ func TestTheOperatorReadsWhatAnActionCarriesQuotedAndClipped(t *testing.T) {
 	p := NewPending(NotifyFunc(func(_ context.Context, text string) error { got = text; return nil }))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _ = p.Ask(ctx, Request{Agent: "a", Tool: "pao.exec__w", Attached: "apt-get update\nrm -rf /x\n" + strings.Repeat("y", MaxAttached)}, `{}`)
+	_, _ = p.Ask(ctx, Request{Agent: "a", Tool: "pao.exec", Attached: "apt-get update\nrm -rf /x\n" + strings.Repeat("y", MaxAttached)}, `{}`)
 	assert.Contains(t, got, "it carries, quoted as data:\n> apt-get update\n> rm -rf /x\n> yyy")
 	assert.Contains(t, got, "…")
 	assert.Less(t, len(got), MaxAttached+600)

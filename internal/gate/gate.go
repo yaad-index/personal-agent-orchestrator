@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 )
 
@@ -107,11 +108,19 @@ type Standing interface {
 	Covers(ctx context.Context, agent, tool string) (Coverage, string)
 }
 
-// Grants checks the commands an exec tool would run against the command grant
-// behind it (ADR-0063): admitted, denied by its not-allowed set, or not
-// admitted, with the reason.
+// Grants are the command scopes of the tags a subject carries, which decide
+// an exec call (ADR-0063, ADR-0074).
 type Grants interface {
-	Scope(tool string, cmds []action.Command) action.Outcome
+	// Reaches reports whether a tag who carries names t among its hosts: the
+	// admission an exec call needs before anything else (ADR-0074 point 4).
+	Reaches(who access.Subject, t action.Target) bool
+	// Scope checks cmds, each on the host the call names, against the scopes
+	// of the tags who carries that name that host: admitted when one admits
+	// it, denied when one's not-allowed set refuses it, a deny winning
+	// (ADR-0074 point 6). Unattended admits only through a tag the node
+	// clears for a task's standing authorization and the task carries; a
+	// deny from any carried tag still refuses it.
+	Scope(who access.Subject, cmds []action.Command, unattended bool) action.Outcome
 }
 
 // Gate decides actions. Judge may be nil (no judge configured): an uncovered
@@ -122,7 +131,7 @@ type Gate struct {
 	// anything else: a covered call runs unasked, a refused one is denied.
 	// Nil leaves every call to the rules, the judge and the operator.
 	Standing Standing
-	// Grants, when set, decides an exec tool's commands; nil refuses every
+	// Grants, when set, decides an exec call's commands; nil refuses every
 	// exec call.
 	Grants Grants
 	Judge  Judge
@@ -165,9 +174,10 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	if _, ask := g.Policy.Asks(req.Tool, canon); ask {
 		return g.ask(ctx, req, canon, nil)
 	}
-	if _, exec := action.ExecTag(req.Tool); exec {
+	if req.Tool == action.ExecAction {
 		// Ahead of standing authorization, which only says the task may use
-		// the tool: what the tool runs is the grant's to admit.
+		// the tool: what the tool runs, and where, is the carried tags' to
+		// admit.
 		return g.exec(ctx, req)
 	}
 	if g.Standing != nil {
@@ -248,26 +258,37 @@ func unpinned(cmds []action.Command) bool {
 	return false
 }
 
-// exec decides an exec tool's call (ADR-0063, ADR-0064). The grant behind the
-// tool is always the admission: a command its not-allowed set refuses is
-// refused outright, and one it does not admit goes to the operator with the
-// reason, never through a task's standing authorization or a judge. Only a
-// command the grant admits, or one an earlier "always" remembered for this
-// tool, may run unasked, and the first only under a task's standing
-// authorization; otherwise the operator is asked, as for any action.
+// exec decides an exec call (ADR-0063, ADR-0064, ADR-0074). It names a host,
+// or it is refused, never asked: the exec tool runs nothing locally (point 1).
+// The host must be one a tag the caller carries names, or it is refused,
+// whatever an earlier "always" remembered (point 4). The carried tags' scopes
+// then decide the command: one a not-allowed set refuses is refused outright,
+// and one no scope admits goes to the operator with the reason, never through
+// a task's standing authorization or a judge. Only a command a scope admits,
+// or one an earlier "always" remembered for this host, may run unasked, and
+// the first only under a task's standing authorization, admitted again by the
+// tags cleared for it (point 6); otherwise the operator is asked, as for any
+// action.
 func (g *Gate) exec(ctx context.Context, req Request) Decision {
 	act, err := action.OfExec(req.Tool, req.Input)
 	if err != nil {
 		return closed("the action's input could not be read: " + err.Error())
 	}
-	if r := act.Refused; r != nil {
-		req.Note = "pao could not resolve the command, so no grant can admit it: " + r.Error()
-		return withNote(g.ask(ctx, req, act.Input, nil), req.Note)
+	if act.Target == nil {
+		return Decision{Via: "exec", Reason: act.Refused.Error()}
 	}
 	if g.Grants == nil {
 		return closed("no command grants are configured")
 	}
-	o := g.Grants.Scope(req.Tool, act.Commands)
+	who := access.Agent(req.Agent)
+	if !g.Grants.Reaches(who, *act.Target) {
+		return Decision{Via: "grant", Reason: notReached(*act.Target)}
+	}
+	if r := act.Refused; r != nil {
+		req.Note = "pao could not resolve the command, so no grant can admit it: " + r.Error()
+		return withNote(g.ask(ctx, req, act.Input, nil), req.Note)
+	}
+	o := g.Grants.Scope(who, act.Commands, false)
 	if o.Effect == action.Denied {
 		return Decision{Via: "grant", Reason: o.Reason.Error()}
 	}
@@ -294,12 +315,21 @@ func (g *Gate) exec(ctx context.Context, req Request) Decision {
 	if g.Standing != nil {
 		switch c, why := g.Standing.Covers(ctx, req.Agent, req.Tool); c {
 		case Covered:
-			return Decision{Allow: true, Via: "standing", Reason: orDefault(why, "in the scope of the task it runs")}
+			if g.Grants.Scope(who, act.Commands, true).Effect == action.Admitted {
+				return Decision{Allow: true, Via: "standing", Reason: orDefault(why, "in the scope of the task it runs")}
+			}
+			// Admitted only by a tag not cleared to run unattended: the
+			// operator is asked, as on an attended run.
 		case Refused:
 			return Decision{Via: "standing", Reason: orDefault(why, "its task's standing authorization no longer holds")}
 		}
 	}
 	return g.escalate(ctx, req, act.Input, remember)
+}
+
+// notReached is why an exec call to a host no carried tag names is refused.
+func notReached(t action.Target) string {
+	return fmt.Sprintf("no tag you carry reaches %s", t)
 }
 
 // withNote adds note to a decision the gate closed, so the agent is told why
@@ -389,14 +419,31 @@ func (g *Gate) Denied(tool string, input json.RawMessage) (string, bool) {
 	if _, denied := g.Policy.Denies(tool, canon); denied {
 		return "denied by policy", true
 	}
-	// An exec tool's grant refuses what its not-allowed set names, the
-	// operator's own call included (ADR-0063 point 6).
-	if _, exec := action.ExecTag(tool); exec && g.Grants != nil {
-		if act, err := action.OfExec(tool, input); err == nil && act.Refused == nil {
-			if o := g.Grants.Scope(tool, act.Commands); o.Effect == action.Denied {
-				return o.Reason.Error(), true
-			}
-		}
+	if tool == action.ExecAction {
+		return g.execDenied(tool, input)
+	}
+	return "", false
+}
+
+// execDenied is Denied for an exec call: one that names no host, or a host no
+// tag the operator carries names, is refused, as is a command a carried tag's
+// not-allowed set refuses (ADR-0063 point 6, ADR-0074 point 4).
+func (g *Gate) execDenied(tool string, input json.RawMessage) (string, bool) {
+	act, err := action.OfExec(tool, input)
+	switch {
+	case err != nil:
+		return "the action's input could not be read: " + err.Error(), true
+	case act.Target == nil:
+		return act.Refused.Error(), true
+	case g.Grants == nil:
+		return "no command grants are configured", true
+	case !g.Grants.Reaches(access.Operator, *act.Target):
+		return notReached(*act.Target), true
+	case act.Refused != nil:
+		return "", false
+	}
+	if o := g.Grants.Scope(access.Operator, act.Commands, false); o.Effect == action.Denied {
+		return o.Reason.Error(), true
 	}
 	return "", false
 }
