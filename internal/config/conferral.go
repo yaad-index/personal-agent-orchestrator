@@ -81,7 +81,7 @@ func PlanConferral(cfg *Config) (Conferral, error) {
 			return Conferral{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	confers := func(tag string) bool { return len(o.Tags[tag].Tools) > 0 || o.CommandGrants[tag].Host != "" }
+	confers := func(tag string) bool { return len(o.Tags[tag].Tools) > 0 || o.Tags[tag].Exec != nil }
 	agents := map[string][]string{}
 	for _, p := range cfg.Profiles {
 		agents[p.Name] = p.Tags

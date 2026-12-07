@@ -55,36 +55,60 @@ func TestTheExecToolRefusesAnythingButOneSimpleCommand(t *testing.T) {
 	}
 }
 
-func TestAnExecToolIsNamedByItsGrantTag(t *testing.T) {
-	assert.Equal(t, "exec__web1-pkg", ExecTool("web1-pkg"))
-	tag, ok := ExecTag("pao." + ExecTool("web1-pkg"))
-	assert.True(t, ok)
-	assert.Equal(t, "web1-pkg", tag)
-	for _, tool := range []string{"pao.exec__", "Bash", "exec__web1", "pao.ha__x"} {
-		_, ok := ExecTag(tool)
-		assert.False(t, ok, tool)
+func TestTheRemovedPerGrantToolsAreKnownByName(t *testing.T) {
+	assert.Equal(t, "pao.exec", ExecAction)
+	for _, tool := range []string{"pao.exec__web1-pkg", "exec__web1"} {
+		assert.True(t, LegacyExec(tool), tool)
+	}
+	for _, tool := range []string{"pao.exec__", "exec__", "pao.exec", "exec", "Bash", "pao.ha__x", "pao.execx__y"} {
+		assert.False(t, LegacyExec(tool), tool)
 	}
 }
 
-func TestOfExecReadsTheCommandFromTheInput(t *testing.T) {
-	a, err := OfExec("pao.exec__w", json.RawMessage(`{"command":"uptime -p"}`))
+func TestOfExecReadsTheHostAndTheCommandFromTheInput(t *testing.T) {
+	a, err := OfExec(ExecAction, json.RawMessage(`{"command":"uptime -p","host":"deploy@web1"}`))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"uptime", "-p"}, a.Argv)
 	assert.Equal(t, [][]string{{"uptime", "-p"}}, argvs(a.Commands))
+	assert.Equal(t, &Target{User: "deploy", Host: "web1"}, a.Target)
+	assert.Equal(t, "web1", a.Commands[0].Host, "the commands run on the host named")
+	assert.Equal(t, "deploy", a.Commands[0].User)
 	assert.Nil(t, a.Refused)
 
-	a, err = OfExec("pao.exec__w", json.RawMessage(`{"cmd":"uptime"}`))
+	a, err = OfExec(ExecAction, json.RawMessage(`{"cmd":"uptime","host":"deploy@web1"}`))
 	require.NoError(t, err)
 	require.NotNil(t, a.Refused)
 	assert.Equal(t, ClassSyntax, a.Refused.Class)
 
-	a, err = OfExec("pao.exec__w", json.RawMessage(`{"command":"a; b"}`))
+	a, err = OfExec(ExecAction, json.RawMessage(`{"command":"a; b","host":"deploy@web1"}`))
 	require.NoError(t, err)
 	assert.Equal(t, ClassStructure, a.Refused.Class)
 	assert.Nil(t, a.Argv)
+	assert.NotNil(t, a.Target, "the host is read even where the command is not")
 
-	_, err = OfExec("pao.exec__w", json.RawMessage(`{`))
+	_, err = OfExec(ExecAction, json.RawMessage(`{`))
 	assert.Error(t, err)
+}
+
+func TestAnExecCallThatNamesNoHostIsRefusedAndPointedAtTheShell(t *testing.T) {
+	for name, in := range map[string]string{
+		"none":          `{"command":"uptime"}`,
+		"empty":         `{"command":"uptime","host":""}`,
+		"not a string":  `{"command":"uptime","host":7}`,
+		"no user":       `{"command":"uptime","host":"web1"}`,
+		"bad host":      `{"command":"uptime","host":"u@a b"}`,
+		"not an object": `"uptime"`,
+	} {
+		a, err := OfExec(ExecAction, json.RawMessage(in))
+		require.NoError(t, err, name)
+		require.NotNil(t, a.Refused, name)
+		assert.Nil(t, a.Target, name)
+		assert.Nil(t, a.Commands, name)
+		if name == "none" || name == "empty" {
+			assert.Equal(t, ClassNoHost, a.Refused.Class, name)
+			assert.Contains(t, a.Refused.Error(), ShellTool, name)
+		}
+	}
 }
 
 func TestAtPlacesCommandsOnTheGrantsHost(t *testing.T) {

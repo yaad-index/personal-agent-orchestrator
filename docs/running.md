@@ -195,7 +195,7 @@ tags:
     tools: [ha__HassTurnOn]
 ```
 
-- **An agent reaches a tool by carrying a tag** whose bundle lists it, by the tool's pao-side name `<server>__<tool>`, or `exec__<grant>` for a command grant. No grant gives an agent a tool; `pao access grant agent:… --tool-tag …` is refused, and says which tag to put on the agent instead. What an agent carries depends on the agent:
+- **An agent reaches a tool by carrying a tag** whose bundle lists it, by the tool's pao-side name `<server>__<tool>`, or `exec` for pao's exec tool. No grant gives an agent a tool; `pao access grant agent:… --tool-tag …` is refused, and says which tag to put on the agent instead. What an agent carries depends on the agent:
   - a configured agent: the tags in its file;
   - a temporary agent: its recipe's tags and its spawn's extra tags;
   - a one-off: while it works its task, its recipe's tags and its task's, every one of which the task's owner held when it was started (ADR-0068). Before it has a task, and once the task is no longer its, it carries nothing;
@@ -214,7 +214,7 @@ tags:
 
   No one else may, and never the agent itself.
 - **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries. pao's own tools that no tag carries, such as the governor's `propose_command`, are still reached by a grant naming the tool.
-- **A command grant** is already the tag of its own name, carrying its `exec__` tool. Another tag may list that tool too.
+- **A tag with an `exec` block** carries the `exec` tool, and reaches the hosts its block names ([commands.md](commands.md)). Another tag may list `exec` too, which offers the tool and reaches no host: hosts come only from the `exec` blocks of the tags a subject carries.
 - **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.
 - **A task-admin tag** has `task_admin: true` in its bundle (ADR-0071). An agent carrying it sees the tasks you may see and may cancel them; see [tasks.md](tasks.md#an-agent-that-looks-after-tasks).
 - **A tag no bundle defines** is empty: it carries nothing. Owner tags such as `alice`, and `main`, need no entry. An empty one may still be written (`alice: {}`) to document it.
@@ -255,7 +255,7 @@ The **Access** page manages who the people are and what is reached. It adds and 
 
 The **Watch** page follows an agent's output as it comes, the recent past first, at a level you pick: 1 shows its messages, 2 adds tool calls, 3 tool results and reasoning, 4 everything, unless the agent's profile maps its output to levels of its own. It is the same view as `pao watch`. Watching changes nothing for the agent or anyone else, and stopping, or leaving the page, ends it. Each agent on the Agents page has a Watch link.
 
-The **Tags** page lists every tag: those defined under `tags:` and those defined nowhere, which carry nothing, marked empty. For each tool a tag carries it shows the MCP server it comes from, or that it is a command grant's, how the gate reads a call of it (its risk, or unclassified, so asked), and the tag's deny and ask rules on it. It lists the skills the tag carries with their descriptions from the node's skills source, marking one the source does not list and saying why when the source cannot be read. It marks a tag in `unattended_tags`. With each it lists the agents and recipes carrying it, the people who carry it, the grants that name it (the operator holds every tag, so its own are not listed), and the open tasks that need it. It is read-only; tags are defined in the configuration.
+The **Tags** page lists every tag: those defined under `tags:` and those defined nowhere, which carry nothing, marked empty. For each tool a tag carries it shows the MCP server it comes from, or that it is pao's exec tool, how the gate reads a call of it (its risk, or unclassified, so asked), and the tag's deny and ask rules on it. It lists the skills the tag carries with their descriptions from the node's skills source, marking one the source does not list and saying why when the source cannot be read. It marks a tag in `unattended_tags`. With each it lists the agents and recipes carrying it, the people who carry it, the grants that name it (the operator holds every tag, so its own are not listed), and the open tasks that need it. It is read-only; tags are defined in the configuration.
 
 The **Harvests** page lists what killed temporary agents left behind, shows a harvest's files and what was not copied, downloads a file, and deletes a harvest. A harvested file is the agent's own content, so the node serves it only as a download, never as a page. The **Rejected** page is the record of inbound messages pao did not act on, most recent first. It is read-only, and a payload is a stranger's text, shown as text.
 

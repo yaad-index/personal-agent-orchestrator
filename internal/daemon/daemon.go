@@ -123,7 +123,7 @@ type Options struct {
 	// which a restart starts with again. It tells the UI whether a channel's
 	// credential would resolve (ADR-0057 point 4). Nil reads the current one.
 	StartEnv func(string) (string, bool)
-	// ExecSSH is the ssh binary a command grant's runs use (ADR-0064). Empty
+	// ExecSSH is the ssh binary the exec tool's runs use (ADR-0064). Empty
 	// means ssh on PATH.
 	ExecSSH string
 }
@@ -464,14 +464,19 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		},
 	}
 
-	// The command grants' exec tools (ADR-0064) are pao's own tools, offered
-	// by tag as an upstream server's are.
+	// The exec tool (ADR-0074) is pao's own, offered by tag as an upstream
+	// server's tools are.
 	offered := offeredTools(cfg.Orchestrator)
 	// A tag's deny and ask rules bind their tools for every caller (ADR-0065
 	// point 4); they join the node's own rules and are never stored.
 	policy, err := gate.LoadPolicy(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), append(mcpsrv.GateRules(mcpsrv.DefaultServerName, offered...), cfg.Orchestrator.BundleRules(mcpsrv.ProxiedAction)...)...)
 	if err != nil {
 		return err
+	}
+	for _, r := range policy.Dropped {
+		// The per-grant exec tools are gone (ADR-0074 point 5): what was
+		// remembered for one is asked again, and remembered on its host.
+		slog.Warn("dropped a remembered approval for a removed exec tool", "tool", r.Tool, "match", r.Match, "command", r.Command)
 	}
 	// A run's key and host keys live in a directory of its own for the run
 	// alone; at start no run is under way, so whatever is left is swept.
@@ -506,8 +511,17 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	for _, r := range cfg.Orchestrator.Gate.AutoAllow {
 		autoAllow[gate.Risk(r)] = true
 	}
+	// The task an agent runs is known once the task service is; the scopes
+	// read it only when a call is made.
+	var taskTags func(agent string) ([]string, bool)
+	execScopes := newScopes(cfg.Orchestrator, auth, func(agent string) ([]string, bool) {
+		if taskTags == nil {
+			return nil, false
+		}
+		return taskTags(agent)
+	})
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
-		Grants: grantScope(cfg.Orchestrator.CommandGrants)}
+		Grants: execScopes}
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err
@@ -560,7 +574,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
 		HasSecret: taskHasSecret(cfg.Orchestrator), TaskAdmin: cfg.Orchestrator.TaskAdmin}
-	execs := &execer{grants: cfg.Orchestrator.CommandGrants, bundlesOf: cfg.Orchestrator.BundlesOf, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
+	taskTags = func(agent string) ([]string, bool) {
+		t, ok := tasks.RunOf(agent)
+		return t.Tags, ok
+	}
+	execs := &execer{o: cfg.Orchestrator, scopes: execScopes, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
 		workdir: func(agent string) (string, bool) {
 			p, _, ok := reg.Lookup(agent)
 			return p.Workdir, ok

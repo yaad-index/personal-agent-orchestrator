@@ -26,6 +26,9 @@ type Action struct {
 	Argv []string
 	// Script is the script an exec call runs, when it runs one.
 	Script *Script
+	// Target is the host an exec call names, when it names one it can be
+	// read as; nil for any other tool.
+	Target *Target
 	// Refused says why a shell command line has no commands pao can match:
 	// it does not fully determine what it runs. A refused line is never
 	// guessed at (ADR-0063 point 4).

@@ -115,7 +115,7 @@ type Server struct {
 	// list_channels tool.
 	channels func() []ChannelInfo
 
-	// exec is the command grants' exec tools; nil for none.
+	// exec is pao's exec tool; nil for none.
 	exec Exec
 
 	mu       sync.Mutex
@@ -129,10 +129,10 @@ type Server struct {
 	running map[access.Subject]*sync.WaitGroup
 }
 
-// Exec is the command grants' exec tools (ADR-0064): one per grant, offered
-// to the subjects whose access reaches its tag, as an upstream's tools are.
+// Exec is pao's exec tool (ADR-0064, ADR-0074): offered to the subjects
+// whose access reaches one of its tags, as an upstream's tools are.
 type Exec interface {
-	// Tools lists the exec tools, each carrying its grant's tag.
+	// Tools lists the exec tool, carrying its tags.
 	Tools() []upstream.Tool
 	// Prepare reads what a call runs before the gate judges it: a script's
 	// bytes, held so the bytes run are the bytes judged (ADR-0064 point 3).
@@ -154,8 +154,8 @@ type Prepared struct {
 	Attached string
 }
 
-// WithExec offers the exec tools. A call to one is judged by the gate as
-// ProxiedAction of its name, which decides it by the grant behind it.
+// WithExec offers the exec tool. A call to it is judged by the gate as
+// ProxiedAction of its name, which decides it by the tags the caller carries.
 func WithExec(e Exec) Option { return func(s *Server) { s.exec = e } }
 
 // offer is the server one subject's sessions share, with the proxied tools on it
@@ -412,9 +412,9 @@ func (s *Server) proxied(t upstream.Tool) mcp.ToolHandler {
 	}
 }
 
-// execCall runs an exec tool's command for the caller: the caller's access
-// reaches the tool, checked again at the call; the gate judges it by the
-// grant behind it; then pao runs it, for as long as the caller is here.
+// execCall runs an exec call's command for the caller: the caller's access
+// reaches the tool, checked again at the call; the gate judges it by the tags
+// the caller carries; then pao runs it, for as long as the caller is here.
 func (s *Server) execCall(t upstream.Tool) mcp.ToolHandler {
 	name := t.Name
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {

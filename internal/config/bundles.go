@@ -20,8 +20,13 @@ import (
 // Bundle is one tag's definition.
 type Bundle struct {
 	// Tools are the pao-side names of the tools the tag carries: an upstream
-	// server's tool as "<server>__<tool>", or a command grant's exec tool.
+	// server's tool as "<server>__<tool>", or the exec tool, which listed here
+	// reaches no host (ADR-0074 point 7).
 	Tools []string `yaml:"tools"`
+	// Exec is the tag's command scope (ADR-0074 point 2): the hosts carrying
+	// the tag reaches with the exec tool, and the commands it may run there.
+	// A tag with one carries the exec tool.
+	Exec *action.Scope `yaml:"exec"`
 	// Policy are rules on the bundle's tools. Each binds its tool for every
 	// caller, whichever tag gave it the tool (point 4).
 	Policy []BundleRule `yaml:"policy"`
@@ -57,8 +62,8 @@ func checkBundles(o Orchestrator) error {
 			known[ToolName(u.Name, t)] = true
 		}
 	}
-	for g := range o.CommandGrants {
-		known[action.ExecTool(g)] = true
+	if len(o.ExecTags()) > 0 {
+		known[action.ExecTool] = true
 	}
 	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
 		b := o.Tags[name]
@@ -66,18 +71,26 @@ func checkBundles(o Orchestrator) error {
 		if !namePattern.MatchString(name) {
 			return fmt.Errorf("%s: a tag must be lowercase letters, digits, '-' or '_'", at)
 		}
-		if _, ok := o.CommandGrants[name]; ok {
-			return fmt.Errorf("%s: command grant %q is already the tag of that name, carrying its exec tool", at, name)
-		}
-		carried := map[string]bool{}
-		for _, t := range b.Tools {
-			if !known[t] {
-				return fmt.Errorf("%s: tool %q is no tool this node offers (an upstream server's \"<server>__<tool>\", or a command grant's %s)", at, t, action.ExecTool("<grant>"))
+		carried, listed := map[string]bool{}, map[string]bool{}
+		if b.Exec != nil {
+			if err := checkExecScope(*b.Exec, o.Hosts); err != nil {
+				return fmt.Errorf("%s.exec: %w", at, err)
 			}
-			if carried[t] {
+			carried[action.ExecTool] = true
+		}
+		for _, t := range b.Tools {
+			switch {
+			case action.LegacyExec(t):
+				return fmt.Errorf("%s: tool %q was removed for the one %s tool (ADR-0074 point 5): list %s, and give a tag an exec block naming its hosts", at, t, action.ExecTool, action.ExecTool)
+			case t == action.ExecTool && !known[t]:
+				return fmt.Errorf("%s: tool %q reaches no host: no tag has an exec block naming one", at, t)
+			case !known[t]:
+				return fmt.Errorf("%s: tool %q is no tool this node offers (an upstream server's \"<server>__<tool>\", or %s)", at, t, action.ExecTool)
+			}
+			if listed[t] {
 				return fmt.Errorf("%s: tool %q is listed twice", at, t)
 			}
-			carried[t] = true
+			listed[t], carried[t] = true, true
 		}
 		named := map[string]bool{}
 		for _, s := range b.Skills {

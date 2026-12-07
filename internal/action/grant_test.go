@@ -9,7 +9,7 @@ import (
 
 // pkg admits package maintenance on web1 as deploy, and refuses a purge.
 func pkg() Grant {
-	return Grant{Host: "web1", User: "deploy", Key: "web1-key", KnownHosts: "web1 ssh-ed25519 AAAA", Allow: []Allow{{
+	return Grant{Host: "web1", User: "deploy", Allow: []Allow{{
 		Binary:      "apt-get",
 		Sudo:        "root",
 		Subcommands: []string{"update", "upgrade", "install", "purge"},
@@ -184,33 +184,60 @@ func TestNothingToCheckIsNotAdmitted(t *testing.T) {
 	assert.Equal(t, NotAdmitted, Check(nil, []Grant{pkg()}).Effect)
 }
 
-func TestAGrantIsValidated(t *testing.T) {
+func TestAScopeIsValidated(t *testing.T) {
 	g := pkg()
-	require.NoError(t, g.Validate())
-	assert.Equal(t, "posix", g.Shell, "the default shell")
+	ok := Scope{Hosts: []string{"deploy@web1", "deploy@web2"}, Allow: g.Allow, Deny: g.Deny}
+	require.NoError(t, ok.Validate())
+	assert.Equal(t, Grant{Host: "web2", User: "deploy", Allow: g.Allow, Deny: g.Deny}, ok.On(Target{User: "deploy", Host: "web2"}))
 
-	for name, bad := range map[string]Grant{
-		"host":         {Host: "a b", User: "u"},
-		"user":         {Host: "h", User: "Root!"},
-		"shell":        {Host: "h", User: "u", Shell: "zsh"},
-		"allow binary": {Host: "h", User: "u", Allow: []Allow{{}}},
-		"flag":         {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Flags: []string{"y"}}}},
-		"option":       {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Options: map[string][]string{"--": {"*"}}}}},
-		"both":         {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Flags: []string{"-t"}, Options: map[string][]string{"-t": {"*"}}}}},
-		"env":          {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Env: []string{"1X"}}}},
-		"via":          {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Via: []string{"sudo"}}}},
-		"sudo":         {Host: "h", User: "u", Allow: []Allow{{Binary: "x", Sudo: "a b"}}},
-		"deny binary":  {Host: "h", User: "u", Deny: []Deny{{Subcommands: []string{"x"}}}},
-		"port":         {Host: "h", User: "u", Port: "22x", Key: "k", KnownHosts: "h ssh-ed25519 AAAA"},
-		"no key":       {Host: "h", User: "u", KnownHosts: "h ssh-ed25519 AAAA"},
-		"no known":     {Host: "h", User: "u", Key: "k", KnownHosts: " \n"},
-		"other host":   {Host: "h", User: "u", Key: "k", KnownHosts: "g ssh-ed25519 AAAA"},
-		"with port":    {Host: "h", User: "u", Key: "k", KnownHosts: "[h]:2222 ssh-ed25519 AAAA"},
-		"ca":           {Host: "h", User: "u", Key: "k", KnownHosts: "@cert-authority h ssh-ed25519 AAAA"},
-		"hashed":       {Host: "h", User: "u", Key: "k", KnownHosts: "|1|abc|def ssh-ed25519 AAAA"},
-		"short":        {Host: "h", User: "u", Key: "k", KnownHosts: "h ssh-ed25519"},
+	h := []string{"u@h"}
+	for name, bad := range map[string]Scope{
+		"no hosts":     {},
+		"no user":      {Hosts: []string{"h"}},
+		"bad host":     {Hosts: []string{"u@a b"}},
+		"twice":        {Hosts: []string{"u@h", "u@H"}},
+		"allow binary": {Hosts: h, Allow: []Allow{{}}},
+		"flag":         {Hosts: h, Allow: []Allow{{Binary: "x", Flags: []string{"y"}}}},
+		"option":       {Hosts: h, Allow: []Allow{{Binary: "x", Options: map[string][]string{"--": {"*"}}}}},
+		"both":         {Hosts: h, Allow: []Allow{{Binary: "x", Flags: []string{"-t"}, Options: map[string][]string{"-t": {"*"}}}}},
+		"env":          {Hosts: h, Allow: []Allow{{Binary: "x", Env: []string{"1X"}}}},
+		"via":          {Hosts: h, Allow: []Allow{{Binary: "x", Via: []string{"sudo"}}}},
+		"sudo":         {Hosts: h, Allow: []Allow{{Binary: "x", Sudo: "a b"}}},
+		"deny binary":  {Hosts: h, Deny: []Deny{{Subcommands: []string{"x"}}}},
 	} {
 		assert.Error(t, bad.Validate(), name)
+	}
+}
+
+func TestATargetIsALoginUserAtAnAddress(t *testing.T) {
+	got, err := ParseTarget("deploy@Web1.lan")
+	require.NoError(t, err)
+	assert.Equal(t, Target{User: "deploy", Host: "web1.lan"}, got, "the address is lower-cased")
+	assert.Equal(t, "deploy@web1.lan", got.String())
+	for _, bad := range []string{"", "web1", "@web1", "deploy@", "Root!@web1", "u@a b", "u@h@i", "u@-h"} {
+		_, err := ParseTarget(bad)
+		assert.Error(t, err, bad)
+	}
+}
+
+func TestAConnectionIsValidated(t *testing.T) {
+	h := Target{User: "u", Host: "h"}
+	c := Conn{Key: "k", KnownHosts: "h ssh-ed25519 AAAA"}
+	require.NoError(t, c.Validate(h))
+	assert.Equal(t, "posix", c.Shell, "the default shell")
+
+	for name, bad := range map[string]Conn{
+		"shell":      {Shell: "zsh", Key: "k", KnownHosts: "h ssh-ed25519 AAAA"},
+		"port":       {Port: "22x", Key: "k", KnownHosts: "h ssh-ed25519 AAAA"},
+		"no key":     {KnownHosts: "h ssh-ed25519 AAAA"},
+		"no known":   {Key: "k", KnownHosts: " \n"},
+		"other host": {Key: "k", KnownHosts: "g ssh-ed25519 AAAA"},
+		"with port":  {Key: "k", KnownHosts: "[h]:2222 ssh-ed25519 AAAA"},
+		"ca":         {Key: "k", KnownHosts: "@cert-authority h ssh-ed25519 AAAA"},
+		"hashed":     {Key: "k", KnownHosts: "|1|abc|def ssh-ed25519 AAAA"},
+		"short":      {Key: "k", KnownHosts: "h ssh-ed25519"},
+	} {
+		assert.Error(t, bad.Validate(h), name)
 	}
 }
 
@@ -265,18 +292,20 @@ func TestADeniedFlagIsCaughtInAClusterOrCutShort(t *testing.T) {
 
 func TestANumericHostMustBeADottedQuad(t *testing.T) {
 	for _, host := range []string{"0", "127.1", "2130706433", "0x7f000001", "0x7f.1", "010.0.0.1", "::1", "[::1]", "1.2.3.4.5"} {
-		g := Grant{Host: host, User: "u"}
-		assert.ErrorContains(t, g.Validate(), "dotted IPv4", host)
+		_, err := ParseTarget("u@" + host)
+		assert.ErrorContains(t, err, "dotted IPv4", host)
 	}
 	for _, host := range []string{"10.0.0.1", "0.0.0.0", "deadbeef", "web1", "1e100.net"} {
-		g := Grant{Host: host, User: "u", Key: "k", KnownHosts: host + " ssh-ed25519 AAAA"}
-		assert.NoError(t, g.Validate(), host)
+		tg, err := ParseTarget("u@" + host)
+		require.NoError(t, err, host)
+		c := Conn{Key: "k", KnownHosts: host + " ssh-ed25519 AAAA"}
+		assert.NoError(t, c.Validate(tg), host)
 	}
 }
 
 func TestKnownHostsMayListSeveralHostsAndKeys(t *testing.T) {
-	g := Grant{Host: "web1", User: "u", Key: "k", KnownHosts: "# web1's keys\nweb1.lan,WEB1 ssh-ed25519 AAAA\n\nweb1 ecdsa-sha2-nistp256 BBBB"}
-	assert.NoError(t, g.Validate())
+	c := Conn{Key: "k", KnownHosts: "# web1's keys\nweb1.lan,WEB1 ssh-ed25519 AAAA\n\nweb1 ecdsa-sha2-nistp256 BBBB"}
+	assert.NoError(t, c.Validate(Target{User: "u", Host: "web1"}))
 }
 
 func TestAMarkerOrHashedLineIsRefusedEvenBesideAPinnedKey(t *testing.T) {
@@ -285,7 +314,7 @@ func TestAMarkerOrHashedLineIsRefusedEvenBesideAPinnedKey(t *testing.T) {
 		"revoked": "@revoked web1 ssh-ed25519 DDDD",
 		"hashed":  "|1|abc|def ssh-ed25519 EEEE",
 	} {
-		g := Grant{Host: "web1", User: "u", Key: "k", KnownHosts: "web1 ssh-ed25519 AAAA\n" + extra}
-		assert.Error(t, g.Validate(), name)
+		c := Conn{Key: "k", KnownHosts: "web1 ssh-ed25519 AAAA\n" + extra}
+		assert.Error(t, c.Validate(Target{User: "u", Host: "web1"}), name)
 	}
 }

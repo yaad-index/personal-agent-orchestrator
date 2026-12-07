@@ -36,15 +36,15 @@ type standing struct {
 }
 
 // standingFor is the node's standing authorization: over every tool pao
-// offers by tag, an upstream server's and a command grant's exec tool alike.
+// offers by tag, an upstream server's and the exec tool alike.
 func standingFor(o config.Orchestrator, runs standingRuns, pause func(ctx context.Context, id, tag string)) *standing {
 	return newStanding(runs, pause, o.UnattendedTags, offeredTools(o))
 }
 
 // offeredTools are the tools pao offers by tag: the upstream servers' and the
-// command grants' exec tools.
+// exec tool.
 func offeredTools(o config.Orchestrator) []upstream.Tool {
-	return append(upstream.Offered(o.MCPUpstreams), execTools(o.CommandGrants, o.BundlesOf)...)
+	return append(upstream.Offered(o.MCPUpstreams), execTools(o)...)
 }
 
 func newStanding(runs standingRuns, pause func(ctx context.Context, id, tag string), unattended []string, proxied []upstream.Tool) *standing {

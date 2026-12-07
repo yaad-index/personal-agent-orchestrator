@@ -44,10 +44,10 @@ func TestATagSaysWhereEachOfItsToolsComesFromAndHowItIsRead(t *testing.T) {
 			"search": {Risk: gate.RiskRead},
 			"mark":   {},
 		}}},
-		CommandGrants: map[string]action.Grant{"lab": {}},
 		Tags: map[string]config.Bundle{
 			"books": {Tools: []string{"books__search", "books__mark"}},
-			"ops":   {Tools: []string{action.ExecTool("lab")}},
+			"ops":   {Tools: []string{action.ExecTool}},
+			"lab":   {Exec: &action.Scope{Hosts: []string{"deploy@web1"}}},
 		},
 	}
 	by := bundlesByName(t, o, nil, nil)
@@ -55,8 +55,8 @@ func TestATagSaysWhereEachOfItsToolsComesFromAndHowItIsRead(t *testing.T) {
 		{Name: "books__search", Server: "books", Risk: "read"},
 		{Name: "books__mark", Server: "books"},
 	}, by["books"].ToolInfo, "in the order of its tools; unclassified has no risk")
-	assert.Equal(t, []local.ToolInfoJSON{{Name: action.ExecTool("lab"), Command: true}}, by["ops"].ToolInfo)
-	assert.Equal(t, []local.ToolInfoJSON{{Name: action.ExecTool("lab"), Command: true}}, by["lab"].ToolInfo, "a grant's own tag carries its exec tool")
+	assert.Equal(t, []local.ToolInfoJSON{{Name: action.ExecTool, Command: true}}, by["ops"].ToolInfo)
+	assert.Equal(t, []local.ToolInfoJSON{{Name: action.ExecTool, Command: true}}, by["lab"].ToolInfo, "a tag with an exec block carries the exec tool")
 }
 
 func TestATagListsItsSkillsAsTheNodesSourceDescribesThem(t *testing.T) {

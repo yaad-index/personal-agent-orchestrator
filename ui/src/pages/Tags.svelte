@@ -16,7 +16,7 @@
   });
 
   function source(t: ToolInfo): string {
-    return t.command ? "command grant" : (t.server ?? "");
+    return t.command ? "exec (ssh)" : (t.server ?? "");
   }
 
   // rulesFor are the tag's rules on one of its tools, shown with it.
