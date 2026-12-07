@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getTask, cancelTask, resumeTask, acceptTask, commentTask, editTask, releaseTask, type Task } from "../lib/api";
-  import { editOf, terminal, warns } from "../lib/tasks";
+  import { editOf, terminal, warns, statusText } from "../lib/tasks";
   import { lacking, showFirst, stillNeeded } from "../lib/forms";
 
   let { id, onLost }: { id: string; onLost: (err: unknown) => void } = $props();
@@ -88,7 +88,7 @@
     const text = comment.trim();
     if (!text) return;
     const to = t?.assignee ? ` and delivered to ${t.assignee}` : "";
-    if (await act(() => commentTask(id, text), `Comment added to the log${to}.`, "Could not add the comment.")) comment = "";
+    if (await act(() => commentTask(id, text), `Note added to the log${to}.`, "Could not add the note.")) comment = "";
   }
 
   function openEdit() {
@@ -136,129 +136,165 @@
   }
 </script>
 
-<section>
-  <p><a href="#/tasks">← Tasks</a></p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}<p class="ok" role="status">{notice}</p>{/if}
+{#snippet field(id: string, label: string)}
+  <label class="text-sm font-medium" for={id}>{label}</label>
+{/snippet}
+
+<section class="flex flex-col gap-5">
+  <a class="d-link d-link-hover text-sm opacity-80" href="#/tasks">← Tasks</a>
+  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
+  {#if notice}<div class="d-alert d-alert-success d-alert-soft" role="status">{notice}</div>{/if}
   {#if t}
-    <div class="heading">
-      <h1>{t.title}</h1>
-      <span class="badge" class:warn={warns(t.status)}>{t.status}</span>
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h1 class="wrap-any text-2xl font-bold tracking-tight">{t.title}</h1>
+        <p class="mt-1 text-sm opacity-70">
+          {#if t.trigger}Started by <a class="d-link" href={"#/triggers/" + encodeURIComponent(t.trigger)}>{t.trigger}</a>{:else if t.maker}Set up by {t.maker.replace(/^agent:/, "")}{:else}Set up by {t.owner === "operator" ? "you" : t.owner}{/if}{#if t.parent}{", from "}<a class="d-link" href={"#/tasks/" + encodeURIComponent(t.parent)}>another task</a>{/if}
+          · <span class="font-mono text-xs">{t.id}</span>
+        </p>
+      </div>
+      <span class={["d-badge", warns(t.status) ? "d-badge-warning" : terminal(t.status) ? "d-badge-ghost" : "d-badge-info d-badge-soft"]}>{statusText(t.status, t.assignee)}</span>
     </div>
-    <p class="muted">
-      {t.id} · owner {t.owner}{t.maker ? ` · made by ${t.maker}` : ""}{t.parent ? ` · from ${t.parent}` : ""}{#if t.trigger}{" · made by trigger "}<a
-          href={"#/triggers/" + encodeURIComponent(t.trigger)}>{t.trigger}</a
-        >{/if}
-    </p>
-
-    <dl class="facts">
-      <dt>What to do</dt><dd class="pre">{t.description}</dd>
-      <dt>Done when</dt><dd class="pre">{t.done}</dd>
-      {#if t.how}<dt>How</dt><dd>{t.how}</dd>{/if}
-      <dt>Tags</dt><dd>{t.tags.join(", ")}</dd>
-      <dt>Assignee</dt>
-      <dd>{t.assignee ?? "not yet assigned"}{t.one_off ? (t.removed ? " (one-off, removed)" : " (one-off)") : ""}</dd>
-      {#if t.attachments?.tools?.length}<dt>Tools</dt><dd>{t.attachments.tools.join(", ")}</dd>{/if}
-      {#if t.attachments?.scripts?.length}<dt>Scripts</dt><dd>{t.attachments.scripts.join(", ")}</dd>{/if}
-      {#if t.attachments?.secret}<dt>Secret</dt><dd>{t.attachments.secret}</dd>{/if}
-      {#if t.still_ask}<dt>Still asks</dt><dd>every call goes to the gate</dd>{/if}
-      <dt>Folder</dt><dd class="muted">{t.folder}</dd>
-      <dt>Created</dt><dd>{new Date(t.created).toLocaleString()}</dd>
-      <dt>Updated</dt><dd>{new Date(t.updated).toLocaleString()}</dd>
-    </dl>
-
-    <div class="heading">
-      <h2>Log</h2>
-      <button class="link" onclick={load}>Refresh</button>
-    </div>
-    {#if t.dropped}<p class="muted">{t.dropped} older entries were let go.</p>{/if}
-    {#if !t.log?.length}
-      <p class="muted">Nothing reported yet.</p>
-    {:else}
-      <ol class="log">
-        {#each t.log as e, i (i)}
-          <li>
-            <span class="muted small">{new Date(e.at).toLocaleString()} · {e.by} · {e.kind}</span>
-            {#if e.status}<span class="badge" class:warn={warns(e.status)}>{e.status}</span>{/if}
-            {#if e.text}<div class="pre">{e.text}</div>{/if}
-          </li>
-        {/each}
-      </ol>
-    {/if}
 
     {#if t.unaccepted && !terminal(t.status)}
-      <h2>Not accepted</h2>
-      <p class="muted">
-        It holds text you have not accepted: someone else made, edited or commented on it, or the trigger that fired it is not accepted. Every run of it goes to the gate until you accept it as it stands.
-      </p>
-      <div class="actions">
-        <button disabled={busy} onclick={accept}>{busy ? "Accepting…" : "Accept task"}</button>
+      <div class="flex flex-wrap items-center justify-between gap-3 rounded-box border-l-4 border-warning bg-warning/15 p-4">
+        <p class="max-w-3xl text-sm">
+          <strong>Not accepted yet.</strong> Someone else wrote, changed or commented on it, or what started it is not accepted. Until you accept it as it stands, every action it takes asks you first. Read it below.
+        </p>
+        <button class="d-btn d-btn-sm d-btn-warning" disabled={busy} onclick={accept}>{busy ? "Accepting…" : "Accept it"}</button>
       </div>
     {/if}
-
     {#if t.status === "paused"}
-      <h2>Paused</h2>
-      <p class="muted">
-        pao will not run this task: its owner no longer holds a tag it carries. The log says which. Grant the tag again, then resume it, or cancel it.
-      </p>
-      <div class="actions">
-        <button disabled={busy} onclick={resume}>{busy ? "Resuming…" : "Resume task"}</button>
+      <div class="flex flex-wrap items-center justify-between gap-3 rounded-box border-l-4 border-warning bg-warning/15 p-4">
+        <p class="max-w-3xl text-sm">
+          <strong>Paused.</strong> Whoever it belongs to can no longer give it something it uses; the log says what. Give that back on the People page, then resume it, or cancel it.
+        </p>
+        <button class="d-btn d-btn-sm d-btn-warning" disabled={busy} onclick={resume}>{busy ? "Resuming…" : "Resume"}</button>
       </div>
     {/if}
 
-    {#if !terminal(t.status)}
-      <h2>Comment</h2>
-      <p class="muted">A comment goes into the log{t.assignee ? `, and to ${t.assignee}` : ""}. It is how to answer a question the agent asked.</p>
-      <form class="stack" onsubmit={addComment}>
-        <textarea aria-label="Comment" rows="3" bind:value={comment}></textarea>
-        <button type="submit" disabled={busy || !comment.trim()}>Add comment</button>
-      </form>
-
-      <h2>Edit</h2>
-      {#if !draft}
-        <p class="muted">Change the title, what to do, when it is done, or how. The log keeps the earlier text{t.assignee ? `, and ${t.assignee} is told` : ""}.</p>
-        <div class="actions"><button class="secondary" disabled={busy} onclick={openEdit}>Edit text</button></div>
-      {:else}
-        <form class="stack" novalidate onsubmit={saveEdit}>
-          <label for="e-title">Title</label>
-          <input id="e-title" bind:value={draft.title} />
-          <label for="e-description">What to do</label>
-          <textarea id="e-description" rows="5" bind:value={draft.description}></textarea>
-          <label for="e-done">Done when</label>
-          <textarea id="e-done" rows="3" bind:value={draft.done}></textarea>
-          <label for="e-how">How (optional): the skill, tool or template it is done with</label>
-          <input id="e-how" bind:value={draft.how} />
-          {#if lacks.length}<p class={tried ? "error" : "muted small"} role="status">{stillNeeded(lacks)}</p>{/if}
-          <div class="actions">
-            <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
-            <button type="button" class="secondary" disabled={busy} onclick={() => (draft = null)}>Discard</button>
+    <div class="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div class="flex flex-col gap-5">
+        <div class="d-card d-card-border bg-base-100">
+          <div class="d-card-body gap-3 p-5">
+            <dl class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">
+              <dt class="opacity-70">What to do</dt><dd class="wrap-any whitespace-pre-wrap">{t.description}</dd>
+              <dt class="opacity-70">Done when</dt><dd class="wrap-any whitespace-pre-wrap">{t.done}</dd>
+              {#if t.how}<dt class="opacity-70">How</dt><dd class="wrap-any">{t.how}</dd>{/if}
+              <dt class="opacity-70">Uses</dt><dd>what {t.tags.join(", ")} allow{t.tags.length === 1 ? "s" : ""}</dd>
+              <dt class="opacity-70">Who works on it</dt>
+              <dd>{t.assignee ?? "no one yet"}{t.one_off ? (t.removed ? " (started for it, now ended)" : " (started just for it)") : ""}</dd>
+              {#if t.attachments?.tools?.length}<dt class="opacity-70">Also uses</dt><dd>{t.attachments.tools.join(", ")}</dd>{/if}
+              {#if t.attachments?.scripts?.length}<dt class="opacity-70">Runs scripts</dt><dd>{t.attachments.scripts.join(", ")}</dd>{/if}
+              {#if t.attachments?.secret}<dt class="opacity-70">Secret</dt><dd>{t.attachments.secret} (its name; the value is never shown)</dd>{/if}
+              {#if t.still_ask}<dt class="opacity-70">Asks first</dt><dd>before every action</dd>{/if}
+              <dt class="opacity-70">Kept under</dt><dd class="wrap-any font-mono text-xs opacity-80">{t.folder}</dd>
+              <dt class="opacity-70">Created</dt><dd>{new Date(t.created).toLocaleString()}</dd>
+              <dt class="opacity-70">Updated</dt><dd>{new Date(t.updated).toLocaleString()}</dd>
+            </dl>
           </div>
-        </form>
-      {/if}
-
-      {#if t.assignee && t.status !== "paused"}
-        <h2>Release</h2>
-        <p class="muted">Take it back from {t.assignee}: it is told to stop, and the task goes back to open to be handed out afresh.</p>
-        <div class="actions">
-          <input aria-label="Reason to release" placeholder="reason (optional)" bind:value={releaseReason} />
-          <button class="secondary" disabled={busy} onclick={release}>{busy ? "Releasing…" : "Release task"}</button>
         </div>
-      {/if}
-    {/if}
 
-    <h2>Use again</h2>
-    <p class="muted">Duplicate fills in a new task from this one. Save as template makes a trigger you fire by hand to make this task again.</p>
-    <div class="actions">
-      <a class="button" href={"#/tasks/new?from=" + encodeURIComponent(t.id)}>Duplicate</a>
-      <a class="button" href={"#/triggers/new?task=" + encodeURIComponent(t.id)}>Save as template</a>
-    </div>
-
-    {#if !terminal(t.status)}
-      <h2>Cancel</h2>
-      <div class="actions">
-        <input aria-label="Reason to cancel" placeholder="reason (optional)" bind:value={reason} />
-        <button class="secondary danger" disabled={busy} onclick={cancel}>{busy ? "Cancelling…" : "Cancel task"}</button>
+        <div class="d-card d-card-border bg-base-100">
+          <div class="d-card-body gap-3 p-5">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="d-card-title text-lg">What has happened</h2>
+              <button class="d-btn d-btn-xs d-btn-ghost" onclick={load}>Refresh</button>
+            </div>
+            {#if t.dropped}<p class="text-sm opacity-70">{t.dropped} older entries were let go.</p>{/if}
+            {#if !t.log?.length}
+              <p class="text-sm opacity-70">Nothing reported yet.</p>
+            {:else}
+              <ol class="flex flex-col divide-y divide-base-300">
+                {#each t.log as e, i (i)}
+                  <li class="py-2 text-sm">
+                    <div class="flex flex-wrap items-center gap-2 text-xs opacity-70">
+                      <span>{new Date(e.at).toLocaleString()}</span><span>·</span><span>{e.by.replace(/^agent:/, "")}</span><span>·</span><span>{e.kind}</span>
+                      {#if e.status}<span class={["d-badge d-badge-xs", warns(e.status) ? "d-badge-warning" : "d-badge-ghost"]}>{statusText(e.status)}</span>{/if}
+                    </div>
+                    {#if e.text}<div class="wrap-any mt-0.5 whitespace-pre-wrap">{e.text}</div>{/if}
+                  </li>
+                {/each}
+              </ol>
+            {/if}
+          </div>
+        </div>
       </div>
-    {/if}
+
+      <div class="flex flex-col gap-5">
+        {#if !terminal(t.status)}
+          <div class="d-card d-card-border bg-base-100">
+            <form class="d-card-body gap-2 p-5" onsubmit={addComment}>
+              <h2 class="d-card-title text-lg">Add a note</h2>
+              <p class="text-sm opacity-70">It goes into the log{t.assignee ? `, and to ${t.assignee}` : ""}. This is how you answer a question the agent asked.</p>
+              <textarea class="d-textarea w-full" aria-label="Note" rows="3" bind:value={comment}></textarea>
+              <button class="d-btn d-btn-sm d-btn-primary self-start" type="submit" disabled={busy || !comment.trim()}>Add</button>
+            </form>
+          </div>
+
+          <div class="d-card d-card-border bg-base-100">
+            <div class="d-card-body gap-2 p-5">
+              <h2 class="d-card-title text-lg">Change it</h2>
+              {#if !draft}
+                <p class="text-sm opacity-70">The title, what to do, when it is done, or how. The log keeps the earlier text{t.assignee ? `, and ${t.assignee} is told` : ""}.</p>
+                <button class="d-btn d-btn-sm d-btn-outline self-start" disabled={busy} onclick={openEdit}>Change the text</button>
+              {:else}
+                <form class="flex flex-col gap-2" novalidate onsubmit={saveEdit}>
+                  {@render field("e-title", "Title")}
+                  <input class="d-input w-full" id="e-title" bind:value={draft.title} />
+                  {@render field("e-description", "What to do")}
+                  <textarea class="d-textarea w-full" id="e-description" rows="5" bind:value={draft.description}></textarea>
+                  {@render field("e-done", "Done when")}
+                  <textarea class="d-textarea w-full" id="e-done" rows="3" bind:value={draft.done}></textarea>
+                  {@render field("e-how", "How (optional): the skill, tool or template it is done with")}
+                  <input class="d-input w-full" id="e-how" bind:value={draft.how} />
+                  {#if lacks.length}<p class={["text-sm", tried ? "text-error" : "opacity-70"]} role="status">{stillNeeded(lacks)}</p>{/if}
+                  <div class="flex gap-2">
+                    <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+                    <button class="d-btn d-btn-sm d-btn-ghost" type="button" disabled={busy} onclick={() => (draft = null)}>Discard</button>
+                  </div>
+                </form>
+              {/if}
+            </div>
+          </div>
+
+          {#if t.assignee && t.status !== "paused"}
+            <div class="d-card d-card-border bg-base-100">
+              <div class="d-card-body gap-2 p-5">
+                <h2 class="d-card-title text-lg">Take it back</h2>
+                <p class="text-sm opacity-70">{t.assignee} is told to stop, and the task is handed out again.</p>
+                <div class="flex flex-wrap gap-2">
+                  <input class="d-input d-input-sm min-w-40 flex-1" aria-label="Reason to take it back" placeholder="why (optional)" bind:value={releaseReason} />
+                  <button class="d-btn d-btn-sm d-btn-outline" disabled={busy} onclick={release}>{busy ? "Taking back…" : "Take back"}</button>
+                </div>
+              </div>
+            </div>
+          {/if}
+        {/if}
+
+        <div class="d-card d-card-border bg-base-100">
+          <div class="d-card-body gap-2 p-5">
+            <h2 class="d-card-title text-lg">Use it again</h2>
+            <p class="text-sm opacity-70">Duplicate fills in a new task from this one. Save as template keeps it on the Tasks page, to start by hand whenever you like.</p>
+            <div class="flex flex-wrap gap-2">
+              <a class="d-btn d-btn-sm d-btn-outline" href={"#/tasks/new?from=" + encodeURIComponent(t.id)}>Duplicate</a>
+              <a class="d-btn d-btn-sm d-btn-outline" href={"#/triggers/new?task=" + encodeURIComponent(t.id)}>Save as template</a>
+            </div>
+          </div>
+        </div>
+
+        {#if !terminal(t.status)}
+          <div class="d-card d-card-border border-error/40 bg-base-100">
+            <div class="d-card-body gap-2 p-5">
+              <h2 class="d-card-title text-lg">Cancel it</h2>
+              <div class="flex flex-wrap gap-2">
+                <input class="d-input d-input-sm min-w-40 flex-1" aria-label="Reason to cancel" placeholder="why (optional)" bind:value={reason} />
+                <button class="d-btn d-btn-sm d-btn-outline d-btn-error" disabled={busy} onclick={cancel}>{busy ? "Cancelling…" : "Cancel task"}</button>
+              </div>
+            </div>
+          </div>
+        {/if}
+      </div>
+    </div>
   {/if}
 </section>

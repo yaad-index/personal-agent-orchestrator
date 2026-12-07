@@ -34,6 +34,8 @@
   let scripts = $state("");
   let secret = $state("");
   let notify = $state("");
+  // More options starts open when a copy fills any of them in
+  let more = $state(false);
   let busy = $state(false);
   let error = $state("");
   // a new call trigger's key, shown this once
@@ -88,6 +90,7 @@
       tools = (t.task?.attachments?.tools ?? []).join(", ");
       scripts = (t.task?.attachments?.scripts ?? []).join(", ");
       secret = t.task?.attachments?.secret ?? "";
+      more = !!(how || tools || scripts || secret);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the trigger.";
@@ -111,6 +114,7 @@
       tools = (t.attachments?.tools ?? []).join(", ");
       scripts = (t.attachments?.scripts ?? []).join(", ");
       secret = t.attachments?.secret ?? "";
+      more = !!(how || tools || scripts || secret);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the task.";
@@ -162,84 +166,107 @@
   }
 </script>
 
-<section>
-  <p><a href={name ? "#/triggers/" + encodeURIComponent(name) : "#/tasks"}>← {name || "Tasks"}</a></p>
-  <h1>{name ? `Change ${name}` : fromTask ? "Save as template" : "New trigger"}</h1>
-  {#if fromTask}
-    <p class="muted">A template is a trigger fired by hand: each time you fire it, it makes this task again. Filled in from task <a href={"#/tasks/" + encodeURIComponent(fromTask)}>{fromTask}</a>; nothing is saved until you save it.</p>
-  {:else if copy}
-    <p class="muted">Filled in from trigger <a href={"#/triggers/" + encodeURIComponent(copy)}>{copy}</a>; nothing is saved until you save it.</p>
-  {/if}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#snippet field(id: string, label: string, hint = "")}
+  <label class="mt-2 flex flex-col text-sm font-medium" for={id}>{label}{#if hint}<span class="font-normal opacity-70">{hint}</span>{/if}</label>
+{/snippet}
+
+<section class="flex flex-col gap-5">
+  <a class="d-link d-link-hover text-sm opacity-80" href={name ? "#/triggers/" + encodeURIComponent(name) : "#/tasks"}>← {name || "Tasks"}</a>
+  <div>
+    <h1 class="text-2xl font-bold tracking-tight">{name ? `Change ${name}` : fromTask ? "Save as template" : "New schedule"}</h1>
+    {#if fromTask}
+      <p class="mt-1 max-w-3xl opacity-70">
+        A template waits on the Tasks page until you start it, and makes this task again each time. Filled in from <a class="d-link" href={"#/tasks/" + encodeURIComponent(fromTask)}>the task</a>; nothing is saved until you save it.
+      </p>
+    {:else if copy}
+      <p class="mt-1 opacity-70">Filled in from <a class="d-link" href={"#/triggers/" + encodeURIComponent(copy)}>{copy}</a>; nothing is saved until you save it.</p>
+    {/if}
+  </div>
+  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
   {#if key}
-    <div class="card notice">
-      <p>Saved. Its key, shown this once: pao keeps only a hash of it, so store it where the caller reads it now.</p>
-      <p><code class="wrap">{key}</code></p>
-      <p class="muted small">A call fires it with <code>POST /v1/signal/{tname}</code> and the header <code>Authorization: Bearer &lt;key&gt;</code>; the body is the payload.</p>
-      <a class="button" href={"#/triggers/" + encodeURIComponent(tname)}>Done</a>
+    <div class="flex flex-col gap-2 rounded-box border-l-4 border-info bg-info/10 p-4 text-sm">
+      <p><strong>Saved. Its key, shown this once.</strong> pao keeps only a hash of it, so store it where the calling system reads it now.</p>
+      <code class="wrap-any block rounded-field bg-base-100 p-2 font-mono">{key}</code>
+      <p class="text-xs opacity-80">The other system starts it with <code>POST /v1/signal/{tname}</code> and the header <code>Authorization: Bearer &lt;key&gt;</code>; the body is the note for the task.</p>
+      <a class="d-btn d-btn-sm d-btn-primary self-start" href={"#/triggers/" + encodeURIComponent(tname)}>Done</a>
     </div>
   {:else}
-    <form class="stack" novalidate onsubmit={save}>
-      <label for="g-name">Name</label>
-      <input id="g-name" bind:value={tname} required disabled={!!name} placeholder="lowercase letters, digits, - or _" />
-
-      <fieldset>
-        <legend>Fires</legend>
-        <label class="check"><input type="radio" bind:group={kind} value="time" /> on a schedule</label>
-        {#if kind === "time"}
-          <div class="group-row">
-            <select aria-label="Schedule" bind:value={schedule}>
-              <option value="daily">daily at</option>
-              <option value="weekly">weekly on</option>
-              <option value="every">every</option>
-            </select>
-            {#if schedule === "daily"}
-              <input id="g-when" aria-label="Time of day" bind:value={daily} placeholder="HH:MM" required />
-            {:else if schedule === "weekly"}
-              <select aria-label="Day of the week" bind:value={weekday}>
-                {#each days as d (d)}<option value={d}>{d}</option>{/each}
+    <form class="flex flex-col gap-5" novalidate onsubmit={save}>
+      <div class="d-card d-card-border bg-base-100">
+        <div class="d-card-body gap-2 p-5">
+          <h2 class="d-card-title text-lg">When</h2>
+          <label class="flex items-center gap-2 text-sm"><input class="d-radio d-radio-sm" type="radio" bind:group={kind} value="time" /> At a time</label>
+          {#if kind === "time"}
+            <div class="ml-6 flex flex-wrap items-center gap-2">
+              <select class="d-select d-select-sm w-auto" aria-label="Schedule" bind:value={schedule}>
+                <option value="daily">every day at</option>
+                <option value="weekly">every week on</option>
+                <option value="every">every</option>
               </select>
-              <input id="g-when" aria-label="Time of day" bind:value={weektime} placeholder="HH:MM" required />
-            {:else}
-              <input id="g-when" aria-label="Interval" bind:value={every} placeholder="e.g. 6h, 30m" required />
-            {/if}
+              {#if schedule === "daily"}
+                <input class="d-input d-input-sm w-28" id="g-when" aria-label="Time of day" bind:value={daily} placeholder="HH:MM" required />
+              {:else if schedule === "weekly"}
+                <select class="d-select d-select-sm w-auto" aria-label="Day of the week" bind:value={weekday}>
+                  {#each days as d (d)}<option value={d}>{d}</option>{/each}
+                </select>
+                <span class="text-sm">at</span>
+                <input class="d-input d-input-sm w-28" id="g-when" aria-label="Time of day" bind:value={weektime} placeholder="HH:MM" required />
+              {:else}
+                <input class="d-input d-input-sm w-28" id="g-when" aria-label="Interval" bind:value={every} placeholder="e.g. 6h, 30m" required />
+              {/if}
+            </div>
+            <p class="ml-6 text-xs opacity-70">In this node's time zone, looked at about once a minute: it may come a minute or two late.</p>
+          {/if}
+          <label class="flex items-center gap-2 text-sm"><input class="d-radio d-radio-sm" type="radio" bind:group={kind} value="manual" /> Only when I start it (a template)</label>
+          <label class="flex items-center gap-2 text-sm"><input class="d-radio d-radio-sm" type="radio" bind:group={kind} value="call" /> When another system calls pao with its key</label>
+        </div>
+      </div>
+
+      <div class="d-card d-card-border bg-base-100">
+        <div class="d-card-body gap-1 p-5">
+          <h2 class="d-card-title text-lg">What it does</h2>
+          <label class="flex items-center gap-2 text-sm"><input class="d-radio d-radio-sm" type="radio" bind:group={fires} value="task" /> Makes a task for an agent</label>
+          <label class="flex items-center gap-2 text-sm"><input class="d-radio d-radio-sm" type="radio" bind:group={fires} value="reminder" /> Reminds me, with no agent involved</label>
+          {#if fires === "reminder"}
+            {@render field("g-notify", "The reminder")}
+            <textarea class="d-textarea w-full" id="g-notify" rows="3" bind:value={notify} required></textarea>
+          {:else}
+            {@render field("g-title", "Title")}
+            <input class="d-input w-full" id="g-title" bind:value={title} required />
+            {@render field("g-desc", "What to do")}
+            <textarea class="d-textarea w-full font-mono" id="g-desc" rows="5" bind:value={description} required></textarea>
+            {@render field("g-done", "Done when", "What the agent reports as met when it is finished.")}
+            <textarea class="d-textarea w-full font-mono" id="g-done" rows="3" bind:value={done} required></textarea>
+            <div class="mt-2">
+              <TagPicker bind:value={tags} id="g-tags" mode="held" legend="What it may use: an agent carrying these can run it (only ones you can give)" {onLost} />
+            </div>
+            <label class="mt-3 flex items-center gap-2 text-sm"><input class="d-checkbox d-checkbox-sm" type="checkbox" bind:checked={stillAsk} /> Ask me before every action of its tasks, even where they could go ahead on their own</label>
+            <details class="d-collapse d-collapse-arrow mt-3 border border-base-300" bind:open={more}>
+              <summary class="d-collapse-title text-sm font-medium">More options</summary>
+              <div class="d-collapse-content flex flex-col gap-1">
+                {@render field("g-how", "How (optional)", "The skill, tool or template it is done with.")}
+                <input class="d-input w-full" id="g-how" bind:value={how} />
+                {@render field("g-tools", "Other tools it uses (optional)", "Comma-separated.")}
+                <input class="d-input w-full" id="g-tools" bind:value={tools} />
+                {@render field("g-scripts", "Scripts it runs (optional)", "Comma-separated.")}
+                <input class="d-input w-full" id="g-scripts" bind:value={scripts} />
+                {@render field("g-secret", "Secret it needs (optional)", "Its name only, never its value.")}
+                <input class="d-input w-full" id="g-secret" bind:value={secret} autocomplete="off" />
+              </div>
+            </details>
+          {/if}
+        </div>
+      </div>
+
+      <div class="d-card d-card-border bg-base-100">
+        <div class="d-card-body gap-1 p-5">
+          {@render field("g-name", "Its name", "Lowercase letters, digits, - or _. It is how pao and other systems refer to it.")}
+          <input class="d-input w-full" id="g-name" bind:value={tname} required disabled={!!name} placeholder="e.g. morning-report" />
+          <div class="mt-4 flex flex-wrap items-center gap-3">
+            <button class="d-btn d-btn-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+            {#if lacks.length}<p class={["text-sm", tried ? "text-error" : "opacity-70"]} role="status">{stillNeeded(lacks)}</p>{/if}
           </div>
-          <p class="muted small">Checked about once a minute, in the node's time zone: a firing may come a minute or two late.</p>
-        {/if}
-        <label class="check"><input type="radio" bind:group={kind} value="manual" /> by hand only</label>
-        <label class="check"><input type="radio" bind:group={kind} value="call" /> when another system calls pao with its key</label>
-      </fieldset>
-
-      <fieldset>
-        <legend>Does</legend>
-        <label class="check"><input type="radio" bind:group={fires} value="task" /> makes a task, which an agent with its tags runs</label>
-        <label class="check"><input type="radio" bind:group={fires} value="reminder" /> reminds you, with no agent</label>
-        {#if fires === "reminder"}
-          <label for="g-notify">Message</label>
-          <textarea id="g-notify" rows="3" bind:value={notify} required></textarea>
-        {:else}
-          <label for="g-title">Title</label>
-          <input id="g-title" bind:value={title} required />
-          <label for="g-desc">What to do</label>
-          <textarea id="g-desc" class="code" rows="5" bind:value={description} required></textarea>
-          <label for="g-done">Done when</label>
-          <textarea id="g-done" class="code" rows="3" bind:value={done} required></textarea>
-          <TagPicker bind:value={tags} id="g-tags" mode="held" legend="Tags of the agents that may run it: only tags you hold" {onLost} />
-          <label for="g-how">How (optional)</label>
-          <input id="g-how" bind:value={how} />
-          <label for="g-tools">Tools it uses (optional, comma-separated)</label>
-          <input id="g-tools" bind:value={tools} />
-          <label for="g-scripts">Scripts it runs (optional, comma-separated)</label>
-          <input id="g-scripts" bind:value={scripts} />
-          <label for="g-secret">Secret it needs (optional): its name, never its value</label>
-          <input id="g-secret" bind:value={secret} autocomplete="off" />
-          <label class="check"><input type="checkbox" bind:checked={stillAsk} /> Still ask before each call of its tasks, even if they could run unattended</label>
-        {/if}
-      </fieldset>
-
-      <div class="submit-row">
-        <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
-        {#if lacks.length}<p class={tried ? "error" : "muted small"} role="status">{stillNeeded(lacks)}</p>{/if}
+        </div>
       </div>
     </form>
   {/if}

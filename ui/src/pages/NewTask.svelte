@@ -17,6 +17,8 @@
   let scripts = $state("");
   let secret = $state("");
   let stillAsk = $state(false);
+  // More options starts open when a copied task fills any of them in
+  let more = $state(false);
   let busy = $state(false);
   let error = $state("");
   // set once the operator tries to create it with something still missing
@@ -44,6 +46,7 @@
       scripts = (t.attachments?.scripts ?? []).join(", ");
       secret = t.attachments?.secret ?? "";
       stillAsk = t.still_ask ?? false;
+      more = !!(how || parent || tools || scripts || secret);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the task to copy.";
@@ -80,34 +83,51 @@
   }
 </script>
 
-<section>
-  <p><a href="#/tasks">← Tasks</a></p>
-  <h1>New task</h1>
-  {#if from}<p class="muted">Filled in from task <a href={"#/tasks/" + encodeURIComponent(from)}>{from}</a>: nothing is created until you create it.</p>{/if}
-  <p class="muted">An agent whose tags match picks it up. Its calls go through the gate, unless every tag it carries is listed in <code>unattended_tags</code> and it runs on a one-off: then the tools its tags grant, and the tools and scripts named here, run without asking.</p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <form class="stack" novalidate onsubmit={submit}>
-    <label for="t-title">Title</label>
-    <input id="t-title" bind:value={title} required />
-    <label for="t-desc">What to do</label>
-    <textarea id="t-desc" class="code" rows="5" bind:value={description} required></textarea>
-    <label for="t-done">Done when</label>
-    <textarea id="t-done" class="code" rows="3" bind:value={done} required></textarea>
-    <TagPicker bind:value={tags} id="t-tags" mode="held" legend="Tags of the agents that may run it: only tags you hold" {onLost} />
-    <label for="t-how">How (optional): the skill, tool or template it is done with</label>
-    <input id="t-how" bind:value={how} />
-    <label for="t-parent">Created from task (optional)</label>
-    <input id="t-parent" bind:value={parent} />
-    <label for="t-tools">Tools it uses (optional, comma-separated)</label>
-    <input id="t-tools" bind:value={tools} />
-    <label for="t-scripts">Scripts it runs (optional, comma-separated)</label>
-    <input id="t-scripts" bind:value={scripts} />
-    <label for="t-secret">Secret it needs (optional): its name, never its value</label>
-    <input id="t-secret" bind:value={secret} autocomplete="off" />
-    <label class="check"><input type="checkbox" bind:checked={stillAsk} /> Still ask before each call, even if it could run unattended</label>
-    <div class="submit-row">
-      <button type="submit" disabled={busy}>{busy ? "Creating…" : "Create task"}</button>
-      {#if lacks.length}<p class={tried ? "error" : "muted small"} role="status">{stillNeeded(lacks)}</p>{/if}
+{#snippet field(id: string, label: string, hint = "")}
+  <label class="mt-2 flex flex-col text-sm font-medium" for={id}>{label}{#if hint}<span class="font-normal opacity-70">{hint}</span>{/if}</label>
+{/snippet}
+
+<section class="flex flex-col gap-5">
+  <a class="d-link d-link-hover text-sm opacity-80" href="#/tasks">← Tasks</a>
+  <div>
+    <h1 class="text-2xl font-bold tracking-tight">New task</h1>
+    {#if from}<p class="mt-1 opacity-70">Filled in from <a class="d-link" href={"#/tasks/" + encodeURIComponent(from)}>another task</a>. Nothing is created until you create it.</p>{/if}
+    <p class="mt-1 max-w-3xl text-sm opacity-70">
+      An agent that can use what it needs picks it up. It asks you before each action, unless everything it needs is cleared to run on its own and it gets an agent started just for it: then those actions, and the tools and scripts named below, go ahead without asking.
+    </p>
+  </div>
+  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
+  <form class="d-card d-card-border bg-base-100" novalidate onsubmit={submit}>
+    <div class="d-card-body gap-1 p-5">
+      {@render field("t-title", "Title")}
+      <input class="d-input w-full" id="t-title" bind:value={title} required />
+      {@render field("t-desc", "What to do")}
+      <textarea class="d-textarea w-full font-mono" id="t-desc" rows="5" bind:value={description} required></textarea>
+      {@render field("t-done", "Done when", "What the agent reports as met when it is finished.")}
+      <textarea class="d-textarea w-full font-mono" id="t-done" rows="3" bind:value={done} required></textarea>
+      <div class="mt-2">
+        <TagPicker bind:value={tags} id="t-tags" mode="held" legend="What it may use: an agent carrying these can run it (only ones you can give)" {onLost} />
+      </div>
+      <label class="mt-3 flex items-center gap-2 text-sm"><input class="d-checkbox d-checkbox-sm" type="checkbox" bind:checked={stillAsk} /> Ask me before every action, even where it could go ahead on its own</label>
+      <details class="d-collapse d-collapse-arrow mt-3 border border-base-300" bind:open={more}>
+        <summary class="d-collapse-title text-sm font-medium">More options</summary>
+        <div class="d-collapse-content flex flex-col gap-1">
+          {@render field("t-how", "How (optional)", "The skill, tool or template it is done with.")}
+          <input class="d-input w-full" id="t-how" bind:value={how} />
+          {@render field("t-parent", "Made from task (optional)", "The id of the task this one follows on from.")}
+          <input class="d-input w-full" id="t-parent" bind:value={parent} />
+          {@render field("t-tools", "Other tools it uses (optional)", "Comma-separated.")}
+          <input class="d-input w-full" id="t-tools" bind:value={tools} />
+          {@render field("t-scripts", "Scripts it runs (optional)", "Comma-separated.")}
+          <input class="d-input w-full" id="t-scripts" bind:value={scripts} />
+          {@render field("t-secret", "Secret it needs (optional)", "Its name only, never its value.")}
+          <input class="d-input w-full" id="t-secret" bind:value={secret} autocomplete="off" />
+        </div>
+      </details>
+      <div class="mt-4 flex flex-wrap items-center gap-3">
+        <button class="d-btn d-btn-primary" type="submit" disabled={busy}>{busy ? "Creating…" : "Create task"}</button>
+        {#if lacks.length}<p class={["text-sm", tried ? "text-error" : "opacity-70"]} role="status">{stillNeeded(lacks)}</p>{/if}
+      </div>
     </div>
   </form>
 </section>
