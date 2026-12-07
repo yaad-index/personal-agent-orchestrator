@@ -328,6 +328,11 @@ func (p *Policy) Remember(tool, canonicalInput string) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// The same question answered "always" twice, as when an agent asked it
+	// twice before the first answer, is remembered once.
+	if slices.ContainsFunc(p.rules, func(o Rule) bool { return o.remembered() && o.Tool == r.Tool && o.Command == nil && o.Match == r.Match }) {
+		return nil
+	}
 	stored := p.storedLocked()
 	stored = append(stored, r)
 	if err := p.persist(stored); err != nil {
@@ -371,11 +376,23 @@ func (p *Policy) Remembered() []Rule {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	var out []Rule
+	// a file may hold the same approval more than once; it is one approval,
+	// and Forget takes back every copy
+	seen := map[string]bool{}
 	for _, r := range p.rules[:len(p.rules)-p.builtin] {
-		if r.remembered() {
-			r.re = nil
-			out = append(out, r)
+		if !r.remembered() {
+			continue
 		}
+		key := r.Tool + "\x00" + r.Match
+		if r.Command != nil {
+			key += "\x00" + r.Command.Canonical()
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		r.re = nil
+		out = append(out, r)
 	}
 	return out
 }
