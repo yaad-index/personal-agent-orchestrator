@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.4.0...pao-v0.5.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **exec:** one exec tool takes the host; a tag names its hosts (ADR-0074) ([#346](https://github.com/yaad-index/personal-agent-orchestrator/issues/346))
+
+### Features
+
+* **api:** list every deny and ask rule, and a tag's exec block ([#349](https://github.com/yaad-index/personal-agent-orchestrator/issues/349)) ([24ad7e1](https://github.com/yaad-index/personal-agent-orchestrator/commit/24ad7e1a4b6930fcebb68db9cfb8933ac69bffb7))
+* **exec:** one exec tool takes the host; a tag names its hosts (ADR-0074) ([#346](https://github.com/yaad-index/personal-agent-orchestrator/issues/346)) ([7b64f9e](https://github.com/yaad-index/personal-agent-orchestrator/commit/7b64f9e75e49cec7a9d9d2f5e67134a250da6aa5))
+* **ui:** a Conversations page that says whose each one is and who answers ([#351](https://github.com/yaad-index/personal-agent-orchestrator/issues/351)) ([8d3d686](https://github.com/yaad-index/personal-agent-orchestrator/commit/8d3d6867ad419fa36ecc0bd0059890e2625b12cd))
+* **ui:** a People page that says who can do what ([#352](https://github.com/yaad-index/personal-agent-orchestrator/issues/352)) ([998036f](https://github.com/yaad-index/personal-agent-orchestrator/commit/998036f0da3de938c13aee3833876147f47d86eb))
+* **ui:** a top bar by what a user does, and an Agents page that says what each can do ([#350](https://github.com/yaad-index/personal-agent-orchestrator/issues/350)) ([d3713e4](https://github.com/yaad-index/personal-agent-orchestrator/commit/d3713e499d8e629373cbcd6552072996faaa3ca1))
+* **ui:** Tasks with what starts them, and Approvals with every rule ([#353](https://github.com/yaad-index/personal-agent-orchestrator/issues/353)) ([2cc36a7](https://github.com/yaad-index/personal-agent-orchestrator/commit/2cc36a78d3088310b4979d7922e8e5d0461659ac))
+* **ui:** the task, trigger and live pages in plain words ([#354](https://github.com/yaad-index/personal-agent-orchestrator/issues/354)) ([2c01fe3](https://github.com/yaad-index/personal-agent-orchestrator/commit/2c01fe34ea8e2262cdc3d7ac709b06021307cc5c))
+
 ## [0.4.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.3.1...pao-v0.4.0) (2026-12-04)
 
 
