@@ -1,4 +1,4 @@
-import type { Signal, Trigger } from "./api";
+import type { Signal } from "./api";
 
 // signalText says when a trigger fires, in words.
 export const signalText = (s: Signal) =>
@@ -11,10 +11,6 @@ export const signalText = (s: Signal) =>
     : s.kind === "call"
       ? "by a call"
       : "by hand";
-
-// isTemplate says whether a trigger is a template: fired by hand, and making
-// a task rather than sending a reminder.
-export const isTemplate = (t: Trigger) => t.signal.kind === "manual" && !t.notify && !!t.task;
 
 // whenText says when a trigger starts something, as a sentence's opening.
 export const whenText = (s: Signal) =>

@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { tasks, triggers, fireTrigger, resumeTrigger, type Task, type Trigger } from "../lib/api";
   import { terminal, warns, statusText } from "../lib/tasks";
-  import { whenText, isTemplate } from "../lib/triggers";
+  import { whenText } from "../lib/triggers";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let all = $state<Task[] | null>(null);
@@ -21,8 +21,9 @@
   const ended = $derived((all ?? []).filter((t) => terminal(t.status)).sort(newest));
   const asking = $derived(open.filter(needs));
   const going = $derived(open.filter((t) => !needs(t)));
-  const byHand = $derived((starters ?? []).filter(isTemplate));
-  const byThemselves = $derived((starters ?? []).filter((t) => !isTemplate(t)));
+  // every trigger only the operator starts, a template or a reminder
+  const byHand = $derived((starters ?? []).filter((t) => t.signal.kind === "manual"));
+  const byThemselves = $derived((starters ?? []).filter((t) => t.signal.kind !== "manual"));
 
   async function load() {
     try {
@@ -56,7 +57,7 @@
       const task = await fireTrigger(t.name, payloads[t.name] ?? "");
       payloads[t.name] = "";
       made = task.id ?? "";
-      return `Started ${t.task?.title ?? t.name}.`;
+      return t.notify ? "The reminder was sent." : `Started ${t.task?.title ?? t.name}.`;
     });
 
   const resume = (t: Trigger) =>
@@ -182,7 +183,7 @@
     <div class="d-card d-card-border bg-base-100">
       <div class="d-card-body gap-3 p-5">
         <h2 class="d-card-title text-lg">Ready to start by hand</h2>
-        <p class="text-sm opacity-70">Tasks saved to run again. Start one, with a note for it to read if you like. Save another from any task's page with "Save as template".</p>
+        <p class="text-sm opacity-70">Tasks saved to run again, and reminders sent only when you ask. Start one, with a note for the task to read if you like. Save another from any task's page with "Save as template".</p>
         {#if byHand.length === 0}
           <p class="text-sm opacity-70">None saved yet.</p>
         {:else}
@@ -190,7 +191,7 @@
             {#each byHand as t (t.name)}
               <li class="flex flex-col gap-2 rounded-box border border-base-300 p-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <a class="wrap-any min-w-0 font-medium hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? t.name}</a>
+                  <a class="wrap-any min-w-0 font-medium hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? (t.notify ? `Reminder: ${t.notify}` : t.name)}</a>
                   <div class="flex items-center gap-2">
                     {#if t.state === "paused"}
                       <span class="d-badge d-badge-sm d-badge-warning">paused</span>
@@ -202,7 +203,7 @@
                   </div>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <input class="d-input d-input-sm min-w-0 flex-1" aria-label={"Note for " + t.name} placeholder="a note for the task to read (optional)" bind:value={payloads[t.name]} />
+                  {#if !t.notify}<input class="d-input d-input-sm min-w-0 flex-1" aria-label={"Note for " + t.name} placeholder="a note for the task to read (optional)" bind:value={payloads[t.name]} />{/if}
                   <button class="d-btn d-btn-sm d-btn-primary" disabled={!!busy || t.state === "paused"} onclick={() => start(t)}>{busy === "fire" + t.name ? "Starting…" : "Start"}</button>
                 </div>
               </li>
