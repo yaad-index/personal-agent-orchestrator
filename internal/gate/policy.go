@@ -349,6 +349,22 @@ func (r Rule) remembered() bool {
 	return r.Source == SourceOperator && r.Effect == EffectAllow
 }
 
+// Fences returns the stored deny and ask rules, in the order they are checked:
+// the rules in the policy file that refuse an action or put it to the
+// operator. The node's own rules, which are never stored, are not among them.
+func (p *Policy) Fences() []Rule {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	var out []Rule
+	for _, r := range p.rules[:len(p.rules)-p.builtin] {
+		if r.Effect == EffectDeny || r.Effect == EffectAsk {
+			r.re = nil
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // Remembered returns the approvals the operator asked to be remembered, in
 // the order they are checked.
 func (p *Policy) Remembered() []Rule {

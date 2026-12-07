@@ -201,3 +201,22 @@ func TestForgetTakesBackOnlyTheNamedToolsApproval(t *testing.T) {
 	assert.Equal(t, "pao.books__mark", got[0].Tool)
 	assert.Equal(t, "pao.exec", got[1].Tool)
 }
+
+func TestFencesAreTheStoredDenyAndAskRulesInOrder(t *testing.T) {
+	path := writePolicy(t, `[
+		{"tool":"pao.books__search","match":"^x$","effect":"allow","source":"operator"},
+		{"tool":"pao.home__TurnOff","match":"(?i)fridge","effect":"deny","source":"config"},
+		{"tool":"Bash","command":{"binary":"uptime"},"effect":"allow","source":"operator"},
+		{"tool":"pao.home__TurnOn","match":"heater","effect":"ask"},
+		{"tool":"Write","risk":"private"}
+	]`)
+	p, err := LoadPolicy(path, Rule{Tool: "pao.lab__x", Effect: EffectDeny})
+	require.NoError(t, err)
+	got := p.Fences()
+	require.Len(t, got, 2, "approvals, risk levels and the node's own rules are not stored fences")
+	assert.Equal(t, Rule{Tool: "pao.home__TurnOff", Match: "(?i)fridge", Effect: EffectDeny, Source: "config"}, got[0])
+	assert.Equal(t, Rule{Tool: "pao.home__TurnOn", Match: "heater", Effect: EffectAsk}, got[1])
+
+	require.NoError(t, p.Remember("pao.home__TurnOff", `{"name":"lamp"}`))
+	assert.Len(t, p.Fences(), 2, "an approval written back is no fence")
+}

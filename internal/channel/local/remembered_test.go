@@ -106,3 +106,37 @@ func TestLiteralInputIsTheOneInputAMatchAllows(t *testing.T) {
 		assert.Equal(t, want, literalInput(match), match)
 	}
 }
+
+func TestEveryDenyAndAskIsListedWithWhereItComesFrom(t *testing.T) {
+	p := rememberedPolicy(t)
+	tags := []FenceJSON{{Tool: "pao.home__TurnOff", Match: "garage", Effect: "ask", Source: "tag", Tag: "home"}}
+	_, ts := newServer(t, &fakeLayer{}, WithFences(p, tags))
+	for _, auth := range []string{"", "Bearer wrong"} {
+		resp := do(t, ts, http.MethodGet, "/v1/policy/rules", "", auth)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, auth)
+	}
+	list, err := (&Client{URL: ts.URL, Token: token}).Fences(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []FenceJSON{
+		{Tool: "pao.home__TurnOff", Match: "(?i)fridge", Effect: "deny", Source: "policy"},
+		{Tool: "pao.home__TurnOff", Match: "garage", Effect: "ask", Source: "tag", Tag: "home"},
+	}, list.Rules, "the policy file's deny, then the tag's ask; the approvals are not fences")
+}
+
+func TestAFenceMatchingOneInputSaysWhichInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	require.NoError(t, os.WriteFile(path, []byte(`[{"tool":"pao.home__TurnOff","match":"^\\{\"name\":\"fridge\"\\}$","effect":"deny"}]`), 0o600))
+	p, err := gate.LoadPolicy(path)
+	require.NoError(t, err)
+	_, ts := newServer(t, &fakeLayer{}, WithFences(p, nil))
+	list, err := (&Client{URL: ts.URL, Token: token}).Fences(context.Background())
+	require.NoError(t, err)
+	require.Len(t, list.Rules, 1)
+	assert.Equal(t, `{"name":"fridge"}`, list.Rules[0].Input)
+}
+
+func TestWithoutAPolicyThereIsNoRulesRoute(t *testing.T) {
+	_, ts := newServer(t, &fakeLayer{})
+	resp := do(t, ts, http.MethodGet, "/v1/policy/rules", "", "Bearer "+token)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -109,4 +110,32 @@ func TestATagSaysWhoReachesItWhoCarriesItAndWhetherItRunsUnattended(t *testing.T
 	by = bundlesByName(t, o, gs, people{err: errors.New("no store")})
 	assert.Equal(t, []string{}, by["books"].Users, "people that cannot be read leave the rest shown")
 	assert.Len(t, by["books"].Granted, 2)
+}
+
+func TestATagWithAnExecBlockShowsItsHostsAndRules(t *testing.T) {
+	o := config.Orchestrator{Tags: map[string]config.Bundle{
+		"lab":  {Exec: &action.Scope{Hosts: []string{"deploy@web1", "deploy@web2"}, Allow: []action.Allow{{Binary: "uptime"}}, Deny: []action.Deny{{Binary: "reboot"}}}},
+		"bare": {Exec: &action.Scope{Hosts: []string{"deploy@web1"}}},
+		"ops":  {Tools: []string{action.ExecTool}},
+	}}
+	by := bundlesByName(t, o, nil, nil)
+	assert.Equal(t, &local.ExecJSON{Hosts: []string{"deploy@web1", "deploy@web2"}, Allow: []action.Allow{{Binary: "uptime"}}, Deny: []action.Deny{{Binary: "reboot"}}}, by["lab"].Exec)
+	assert.Equal(t, &local.ExecJSON{Hosts: []string{"deploy@web1"}, Allow: []action.Allow{}, Deny: []action.Deny{}}, by["bare"].Exec, "empty lists, never null")
+	assert.Nil(t, by["ops"].Exec, "listing the tool names no host")
+	b, err := json.Marshal(by["lab"].Exec)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"hosts":["deploy@web1","deploy@web2"],"allow":[{"binary":"uptime"}],"deny":[{"binary":"reboot"}]}`, string(b))
+}
+
+func TestTheTagsRulesAreListedAsTheGateNamesTheirTools(t *testing.T) {
+	o := config.Orchestrator{Tags: map[string]config.Bundle{
+		"ha":    {Tools: []string{"ha__TurnOff"}, Policy: []config.BundleRule{{Tool: "ha__TurnOff", Match: "fridge", Effect: gate.EffectDeny}}},
+		"books": {Tools: []string{"books__mark"}, Policy: []config.BundleRule{{Tool: "books__mark", Effect: gate.EffectAsk}}},
+		"plain": {},
+	}}
+	assert.Equal(t, []local.FenceJSON{
+		{Tool: "pao.books__mark", Effect: "ask", Source: "tag", Tag: "books"},
+		{Tool: "pao.ha__TurnOff", Match: "fridge", Effect: "deny", Source: "tag", Tag: "ha"},
+	}, tagFences(o), "by tag")
+	assert.Equal(t, []local.FenceJSON{}, tagFences(config.Orchestrator{}))
 }

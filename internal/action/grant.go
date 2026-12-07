@@ -152,35 +152,35 @@ func (c *Conn) Validate(t Target) error {
 type Allow struct {
 	// Binary is the program, exactly as the command names it: a name, or a
 	// path.
-	Binary string `yaml:"binary"`
+	Binary string `yaml:"binary" json:"binary"`
 	// Sudo admits the command run under sudo as this user ("root" for sudo's
 	// default), as well as without sudo. Empty admits it only without sudo.
-	Sudo string `yaml:"sudo"`
+	Sudo string `yaml:"sudo" json:"sudo,omitempty"`
 	// Subcommands, when set, are the first positional arguments admitted, and
 	// one of them must be given.
-	Subcommands []string `yaml:"subcommands"`
+	Subcommands []string `yaml:"subcommands" json:"subcommands,omitempty"`
 	// Flags are the options admitted that take no value, as written: -y,
 	// --quiet. A cluster of short ones (-yq) is admitted when each one is.
-	Flags []string `yaml:"flags"`
+	Flags []string `yaml:"flags" json:"flags,omitempty"`
 	// Options are the options admitted that take a value, with the values
 	// admitted, each a pattern (see Args). The value follows as the next
 	// argument, or after '=' for a long option.
-	Options map[string][]string `yaml:"options"`
+	Options map[string][]string `yaml:"options" json:"options,omitempty"`
 	// AnyFlags admits every option, none taking a value. It trusts the binary
 	// with whatever its options can do.
-	AnyFlags bool `yaml:"any_flags"`
+	AnyFlags bool `yaml:"any_flags" json:"any_flags,omitempty"`
 	// Args are patterns the remaining positional arguments must each match: *
 	// is any run of characters and ? any one, nothing else is special. Empty
 	// admits none.
-	Args []string `yaml:"args"`
+	Args []string `yaml:"args" json:"args,omitempty"`
 	// Env are the environment assignments admitted: NAME for any value, or
 	// NAME=VALUE for exactly that one.
-	Env []string `yaml:"env"`
+	Env []string `yaml:"env" json:"env,omitempty"`
 	// Via are the wrappers admitted around it, by name: timeout, nice, nohup.
-	Via []string `yaml:"via"`
+	Via []string `yaml:"via" json:"via,omitempty"`
 	// Redirects are patterns over each redirection as written, fd, operator
 	// and target together: 2>&1, >/var/log/*.
-	Redirects []string `yaml:"redirects"`
+	Redirects []string `yaml:"redirects" json:"redirects,omitempty"`
 }
 
 // Deny refuses a binary, or a binary with a subcommand, flag or argument it
@@ -189,17 +189,17 @@ type Allow struct {
 // cannot tell a subcommand from an option's value; the binary is matched by
 // name, whatever path the command runs it by. A deny errs towards refusing.
 type Deny struct {
-	Binary string `yaml:"binary"`
+	Binary string `yaml:"binary" json:"binary"`
 	// Subcommands refuses the command when any argument is one of them.
-	Subcommands []string `yaml:"subcommands"`
+	Subcommands []string `yaml:"subcommands" json:"subcommands,omitempty"`
 	// Flags refuses it when any argument gives one of them: as written, a
 	// long one with a value after '=' or abbreviated, a short one inside a
 	// cluster.
-	Flags []string `yaml:"flags"`
+	Flags []string `yaml:"flags" json:"flags,omitempty"`
 	// Args refuses it when any argument matches one of these patterns.
-	Args []string `yaml:"args"`
+	Args []string `yaml:"args" json:"args,omitempty"`
 	// Sudo refuses it only under sudo: "any", or the user it runs as.
-	Sudo string `yaml:"sudo"`
+	Sudo string `yaml:"sudo" json:"sudo,omitempty"`
 }
 
 var (
