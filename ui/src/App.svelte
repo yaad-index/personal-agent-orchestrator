@@ -80,7 +80,7 @@
   let theme: Theme = $state(current());
   let menuOpen = $state(false);
   const here = $derived(section(page));
-  const legacy = $derived(!(["agents", "advanced", "conversations", "channels", "access", "tasks", "approvals", "triggers", "watch"].includes(at.path) || /^(tasks|triggers|watch)\//.test(at.path)));
+  const legacy = $derived(!(["agents", "advanced", "conversations", "channels", "access", "tasks", "approvals", "triggers", "watch", "bindings"].includes(at.path) || /^(tasks|triggers|watch)\//.test(at.path)));
 
   async function signOut() {
     try {
