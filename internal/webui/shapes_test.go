@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -71,6 +72,10 @@ func TestTheUIReadsOnlyFieldsTheNodeSends(t *testing.T) {
 		"ProfileDraft":       reflect.TypeFor[local.ProfileDraftJSON](),
 		"Template":           reflect.TypeFor[local.TemplateJSON](),
 		"Bundle":             reflect.TypeFor[local.BundleJSON](),
+		"ExecScope":          reflect.TypeFor[local.ExecJSON](),
+		"ExecAllow":          reflect.TypeFor[action.Allow](),
+		"ExecDeny":           reflect.TypeFor[action.Deny](),
+		"Fence":              reflect.TypeFor[local.FenceJSON](),
 		"Rule":               reflect.TypeFor[local.RuleJSON](),
 		"TaskRef":            reflect.TypeFor[local.TaskRefJSON](),
 		"TemplateFile":       reflect.TypeFor[local.TemplateFileJSON](),

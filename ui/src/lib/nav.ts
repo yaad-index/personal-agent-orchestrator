@@ -11,7 +11,7 @@ export interface NavItem {
 
 export const main: NavItem[] = [
   { key: "agents", label: "Agents", href: "#/agents" },
-  { key: "conversations", label: "Conversations", href: "#/channels" },
+  { key: "conversations", label: "Conversations", href: "#/conversations" },
   { key: "tasks", label: "Tasks", href: "#/tasks" },
   { key: "approvals", label: "Approvals", href: "#/approvals" },
   { key: "live", label: "Live", href: "#/watch" },
@@ -27,7 +27,7 @@ export const advanced: NavItem[] = [
   { key: "recipes", label: "Recipes", href: "#/recipes", about: "The kinds of temporary agent this node can start." },
   { key: "skills", label: "Skills", href: "#/skills", about: "The instructions agents can be given, from the node's skills source." },
   { key: "harvests", label: "Harvests", href: "#/harvests", about: "What temporary agents left behind when they were ended." },
-  { key: "rejected", label: "Turned-away messages", href: "#/rejected", about: "Messages pao did not act on, and why." },
+  { key: "rejected", label: "Turned-away messages", href: "#/rejected", about: "Every message pao did not act on, why, and what it said." },
   { key: "nodes", label: "Other nodes", href: "#/nodes", about: "The pao nodes this one is connected to." },
 ];
 
@@ -36,7 +36,7 @@ export const advanced: NavItem[] = [
 export function section(page: string): string {
   const path = page.split("?")[0];
   if (path === "agents") return "agents";
-  if (path === "channels") return "conversations";
+  if (path === "conversations" || path === "channels") return "conversations";
   if (path === "approvals") return "approvals";
   if (path === "watch" || path.startsWith("watch/")) return "live";
   if (path === "tasks" || path.startsWith("tasks/")) return "tasks";

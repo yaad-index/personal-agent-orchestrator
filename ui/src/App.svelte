@@ -25,7 +25,7 @@
   import Rejected from "./pages/Rejected.svelte";
   import Approvals from "./pages/Approvals.svelte";
   import Watch from "./pages/Watch.svelte";
-  import Channels from "./pages/Channels.svelte";
+  import Conversations from "./pages/Conversations.svelte";
   import Access from "./pages/Access.svelte";
   import Advanced from "./pages/Advanced.svelte";
   import { route } from "./lib/route";
@@ -80,7 +80,7 @@
   let theme: Theme = $state(current());
   let menuOpen = $state(false);
   const here = $derived(section(page));
-  const legacy = $derived(!["agents", "advanced"].includes(page));
+  const legacy = $derived(!["agents", "advanced", "conversations", "channels"].includes(page));
 
   async function signOut() {
     try {
@@ -188,8 +188,8 @@
       {#key page}<HarvestView id={decodeURIComponent(page.slice("harvests/".length))} onLost={lost} />{/key}
     {:else if page === "rejected"}
       <Rejected onLost={lost} />
-    {:else if page === "channels"}
-      <Channels onLost={lost} />
+    {:else if page === "conversations" || page === "channels"}
+      <Conversations onLost={lost} />
     {:else if page === "access"}
       <Access onLost={lost} />
     {:else if page === "bindings"}
