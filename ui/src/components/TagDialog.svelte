@@ -36,20 +36,26 @@
   // the commands an exec block refuses are listed with its hosts, not again here
   const ruleCount = $derived(rules.fences.length);
 
+  // seq numbers the loads: only the latest may fill the dialog or end its
+  // spinner, so a slow answer for a tag no longer shown changes nothing
+  let seq = 0;
+
   async function load(tag: string) {
+    const mine = ++seq;
     loading = true;
     error = "";
     b = undefined;
     try {
       const [bs, fs] = await Promise.all([bundles(), fences()]);
-      if (tagView.name !== tag) return;
+      if (mine !== seq) return;
       b = bs.find((x) => x.name === tag);
       all = fs;
     } catch (err) {
+      if (mine !== seq) return;
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the tag.";
     } finally {
-      loading = false;
+      if (mine === seq) loading = false;
     }
   }
 
