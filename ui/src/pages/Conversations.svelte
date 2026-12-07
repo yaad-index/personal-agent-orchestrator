@@ -1,4 +1,6 @@
 <script lang="ts">
+  import TagChip from "../components/TagChip.svelte";
+  import { tagRules } from "../lib/tagrules";
   import { onMount } from "svelte";
   import {
     channelConfig,
@@ -12,7 +14,11 @@
     clearDefault,
     rejected as loadRejected,
     people as loadPeople,
+    bundles,
+    fences,
     type Agent,
+    type Bundle,
+    type Fence,
     type ChannelConfig,
     type ChannelConfigList,
     type ChannelConfigEntry,
@@ -20,6 +26,8 @@
   } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
+  // the tab shown
+  let tab = $state<"conversations" | "away" | "connections">("conversations");
   let list = $state<ChannelConfigList | null>(null);
   let error = $state("");
   let notice = $state("");
@@ -64,9 +72,20 @@
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the conversations.";
     }
+    // the chips' deny and ask marks; the page works without them
+    try {
+      const [bs, fs] = await Promise.all([bundles(), fences()]);
+      marks = new Map(bs.map((b) => [b.name, tagRules(b, b.name, fs)]));
+    } catch (err) {
+      onLost(err);
+    }
   }
 
   const awayFrom = (name: string) => turnedAway.filter((r) => r.channel === name);
+  const awayTotal = $derived(turnedAway.reduce((n, r) => n + r.count, 0));
+  let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
+  const tagsOf = (agent: string) => agents.find((a) => a.name === agent)?.tags ?? [];
+  const isGroup = (c: ChannelConfig) => c.target !== "private";
   const awayElsewhere = $derived(turnedAway.filter((r) => !list?.channels.some((c) => c.name === r.channel)));
 
   // answer sets the agent that answers a conversation, or clears it.
@@ -77,10 +96,10 @@
     try {
       if (agent) {
         const r = await setDefault(c.name, agent);
-        notice = `${agent} now answers ${c.name}${r.previous ? ` instead of ${r.previous}` : ""}${r.left ? `, and no longer answers ${r.left}` : ""}.`;
+        notice = `${agent} now answers ${c.name}${r.previous && r.previous !== agent ? ` instead of ${r.previous}` : ""}${r.left ? `, and no longer answers ${r.left}` : ""}.`;
       } else {
         await clearDefault(c.name);
-        notice = `No agent answers ${c.name} now; a message there must name its agent.`;
+        notice = `No agent answers ${c.name} now.`;
       }
     } catch (err) {
       onLost(err);
@@ -230,16 +249,19 @@
   const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 </script>
 
-<section class="flex flex-col gap-6">
+<section class="flex flex-col gap-4">
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-      <p class="mt-1 max-w-2xl opacity-70">
-        Each conversation belongs to one person, and is one chat: private, or a group. pao acts only on what its owner writes there; anyone else is
-        turned away and noted below. This page and the command line reach every agent, always.
-      </p>
+      <p class="mt-1 text-sm opacity-70">Each belongs to one person. Anyone else is turned away.</p>
     </div>
-    {#if list?.managed_file && !editing}<button class="d-btn d-btn-primary d-btn-sm" onclick={openNew}>Add a conversation</button>{/if}
+    <div class="flex flex-wrap items-center gap-2">
+      <div role="tablist" class="d-tabs d-tabs-box d-tabs-sm">
+        <button role="tab" class={["d-tab", tab === "conversations" && "d-tab-active"]} aria-selected={tab === "conversations"} onclick={() => (tab = "conversations")}>Conversations <span class="ms-1 opacity-60">{list?.channels.length ?? 0}</span></button>
+        <button role="tab" class={["d-tab", tab === "away" && "d-tab-active"]} aria-selected={tab === "away"} onclick={() => (tab = "away")}>Turned away <span class="ms-1 opacity-60">{awayTotal}</span></button>
+        <button role="tab" class={["d-tab", tab === "connections" && "d-tab-active"]} aria-selected={tab === "connections"} onclick={() => (tab = "connections")}>Connections <span class="ms-1 opacity-60">{list?.providers.length ?? 0}</span></button>
+      </div>
+    </div>
   </div>
 
   {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
@@ -247,22 +269,20 @@
   {#if restarting}
     <div class="d-alert d-alert-info d-alert-soft" role="status">pao is restarting. <a class="d-link" href="/ui/">Sign in again</a> in a moment.</div>
   {:else if list?.restart_needed}
-    <div class="d-alert d-alert-warning d-alert-soft flex flex-wrap justify-between gap-2">
-      <span>Some changes here apply when pao next starts.</span>
+    <div class="d-alert d-alert-warning d-alert-soft flex flex-wrap items-center justify-between gap-2">
+      <span>Some changes apply when pao next starts.</span>
       <button class="d-btn d-btn-sm" onclick={restart}>Restart pao now</button>
     </div>
   {/if}
 
   {#if !list}
-    <div class="flex justify-center py-12"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>
-  {:else}
+    {#if !error}<div class="flex justify-center py-12"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>{/if}
+  {:else if tab === "conversations"}
     {#if !list.managed_file}
-      <p class="text-sm opacity-70">
-        Conversations are set in <code>pao.yaml</code> on this node. To add them here, add <code>managed: managed.yaml</code> to <code>pao.yaml</code> and
-        start pao's service again.
-      </p>
+      <p class="text-sm opacity-70">Set in <code>pao.yaml</code>. To add them here, add <code>managed: managed.yaml</code> to it and restart pao.</p>
+    {:else if !editing}
+      <div><button class="d-btn d-btn-primary d-btn-sm" onclick={openNew}>Add a conversation</button></div>
     {/if}
-
     {#if editing}
       <form class="d-card d-card-border bg-base-100" onsubmit={save}>
         <div class="d-card-body gap-3 p-5">
@@ -299,10 +319,7 @@
 
           {#if needsCode}
             <div class="rounded-box flex flex-col gap-2 bg-base-200 p-3 text-sm">
-              <p>
-                Before it is saved, pao sends a one-time code to {convLabel(current())}. Entering it here shows the chat is theirs. For a private chat, the
-                person must have registered with the bot first.
-              </p>
+              <p>pao sends a one-time code to {convLabel(current())}; enter it to show the chat is theirs. A private chat needs the person registered with the bot first.</p>
               {#if codeFits}
                 <p class="text-success" role="status">Code sent. It works once, until {expires}.</p>
                 <div class="flex flex-wrap gap-2">
@@ -328,121 +345,102 @@
       </form>
     {/if}
     {#if list.channels.length === 0}
-      <div class="d-card d-card-border bg-base-100"><div class="d-card-body opacity-70">No conversations yet.</div></div>
+      <p class="text-sm opacity-70">No conversations yet.</p>
     {:else}
-      <ul class="grid gap-4 lg:grid-cols-2">
+      <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {#each list.channels as c (c.name)}
           {@const away = awayFrom(c.name)}
+          {@const unknown = known && !known.includes(c.owner)}
           <li class="d-card d-card-border bg-base-100 shadow-xs">
-            <div class="d-card-body gap-3 p-5">
-              <div class="flex flex-wrap items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <h2 class="d-card-title wrap-any text-lg">{c.name}</h2>
-                  {#if !c.applied}<span class="d-badge d-badge-sm d-badge-warning mt-1">Starts when pao next starts</span>{/if}
+            <div class="d-card-body gap-2.5 p-4">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="wrap-any min-w-0 text-base font-semibold">{c.name}</h2>
+                <div class="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                  <span class="d-badge d-badge-sm d-badge-ghost">{isGroup(c) ? "group" : "private"}</span>
+                  {#if !c.applied}<span class="d-badge d-badge-sm d-badge-warning" title="It starts when pao next starts">on restart</span>{/if}
+                  {#if away.length}<span class="d-badge d-badge-sm d-badge-error d-badge-soft" title="Messages turned away here">{away.reduce((n, r) => n + r.count, 0)} turned away</span>{/if}
                 </div>
-                {#if c.managed}
-                  <div class="flex gap-1">
-                    <button class="d-btn d-btn-sm d-btn-ghost" disabled={busy} onclick={() => openEdit(c)}>Change</button>
-                    <button class="d-btn d-btn-sm d-btn-ghost text-error" disabled={busy} onclick={() => remove(c)}>Remove</button>
-                  </div>
-                {/if}
               </div>
-              <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-sm">
-                <dt class="opacity-60">Belongs to</dt>
-                <dd class="wrap-any">
-                  <span class="font-medium">{c.owner}</span>
-                  {#if known && !known.includes(c.owner)}
-                    <div class="mt-1 rounded-field border-l-4 border-warning bg-warning/15 px-2 py-1 text-xs">
-                      pao does not know {c.owner} yet, so it acts on nothing here until they are added under <a class="d-link" href="#/access">People</a>.
+              <div class="flex flex-wrap items-center gap-2 text-sm">
+                <span class="opacity-60">owner</span>
+                <span class="font-medium">{c.owner}</span>
+                {#if unknown}<a class="d-badge d-badge-sm d-badge-warning" href="#/access" title={`pao does not know ${c.owner} yet, so it acts on nothing here until they are added under People`}>unknown — add under People</a>{/if}
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm opacity-60">answered by</span>
+                <select
+                  class="d-select d-select-xs w-auto"
+                  aria-label={`Agent that answers ${c.name}`}
+                  value={answers[c.name] ?? ""}
+                  disabled={busy}
+                  onchange={(e) => answer(c, (e.currentTarget as HTMLSelectElement).value)}
+                >
+                  <option value="">no agent</option>
+                  {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
+                  {#if answers[c.name] && !agents.some((a) => a.name === answers[c.name])}<option value={answers[c.name]}>{answers[c.name]}</option>{/if}
+                </select>
+                {#each tagsOf(answers[c.name] ?? "") as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{/each}
+              </div>
+              <details class="d-collapse d-collapse-arrow border border-base-300">
+                <summary class="d-collapse-title min-h-0 py-2 text-xs opacity-80">details</summary>
+                <div class="d-collapse-content flex flex-col gap-2 text-sm">
+                  <div class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                    <span class="opacity-70">Where</span><span class="wrap-any">{whereText(c)}</span>
+                    <span class="opacity-70">Message</span><span>{answers[c.name] ? "goes to this agent unless it names another" : "must name the agent it is for"}</span>
+                    <span class="opacity-70">Set in</span><span class="wrap-any">{c.managed ? list.managed_file : "pao.yaml"}</span>
+                  </div>
+                  {#if away.length}
+                    <div>
+                      <div class="text-xs font-semibold opacity-70">Turned away</div>
+                      {#each away as r, i (i)}<div class="wrap-any"><span class="font-medium">{r.name || r.sender}</span>{#if r.name}<span class="opacity-60"> ({r.sender})</span>{/if} <span class="text-xs opacity-60">{r.count}× · {r.reason}</span></div>{/each}
                     </div>
                   {/if}
-                </dd>
-                <dt class="opacity-60">Where</dt>
-                <dd class="wrap-any">{whereText(c)}</dd>
-                <dt class="self-center opacity-60">Answered by</dt>
-                <dd>
-                  <select
-                    class="d-select d-select-sm w-full max-w-xs"
-                    aria-label={`Agent that answers ${c.name}`}
-                    value={answers[c.name] ?? ""}
-                    disabled={busy}
-                    onchange={(e) => answer(c, (e.currentTarget as HTMLSelectElement).value)}
-                  >
-                    <option value="">No agent</option>
-                    {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
-                    {#if answers[c.name] && !agents.some((a) => a.name === answers[c.name])}<option value={answers[c.name]}>{answers[c.name]}</option>{/if}
-                  </select>
-                  <p class="mt-1 text-xs opacity-60">
-                    {answers[c.name] ? "A message here goes to this agent, unless it names another." : "A message here must name the agent it is for."}
-                  </p>
-                </dd>
-              </dl>
-              {#if !c.managed}<p class="text-xs opacity-60">Set in <code>pao.yaml</code>; changed there.</p>{/if}
-              {#if away.length}
-                <details class="rounded-box bg-base-200 px-3 py-2 text-sm">
-                  <summary class="cursor-pointer">
-                    Turned away: {away.reduce((n, r) => n + r.count, 0)} message{away.reduce((n, r) => n + r.count, 0) === 1 ? "" : "s"} from {away.length}
-                    sender{away.length === 1 ? "" : "s"}
-                  </summary>
-                  <ul class="mt-2 flex flex-col gap-2">
-                    {#each away as r, i (i)}
-                      <li>
-                        <span class="wrap-any font-medium">{r.name || r.sender}</span>
-                        {#if r.name}<span class="wrap-any opacity-60"> ({r.sender})</span>{/if}
-                        <div class="opacity-70">{r.reason} · {r.count}× · last {when(r.last)}</div>
-                      </li>
-                    {/each}
-                  </ul>
-                  <a class="d-link mt-2 inline-block text-xs" href="#/rejected">See what they wrote</a>
-                </details>
+                </div>
+              </details>
+              {#if c.managed}
+                <div class="flex items-center gap-1">
+                  <button class="d-btn d-btn-xs d-btn-ghost" disabled={busy} onclick={() => openEdit(c)}>Edit</button>
+                  <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={busy} onclick={() => remove(c)}>Remove</button>
+                </div>
               {/if}
             </div>
           </li>
         {/each}
       </ul>
     {/if}
-
-    {#if awayElsewhere.length}
-      <div class="d-card d-card-border bg-base-100">
-        <div class="d-card-body gap-2 p-5 text-sm">
-          <h2 class="d-card-title text-base">Turned away elsewhere</h2>
-          <p class="opacity-70">Messages that came in where no conversation listed here is.</p>
-          <ul class="flex flex-col gap-2">
-            {#each awayElsewhere as r, i (i)}
-              <li><span class="wrap-any font-medium">{r.name || r.sender}</span> on {r.channel}<div class="opacity-70">{r.reason} · {r.count}× · last {when(r.last)}</div></li>
-            {/each}
-          </ul>
-          <a class="d-link text-xs" href="#/rejected">See what they wrote</a>
-        </div>
-      </div>
+  {:else if tab === "away"}
+    {#if turnedAway.length === 0}
+      <p class="text-sm opacity-70">Nothing turned away.</p>
+    {:else}
+      <ul class="flex flex-col gap-1.5">
+        {#each turnedAway as r, i (i)}
+          <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
+            <span class="wrap-any font-medium">{r.name || r.sender}</span>
+            {#if r.name}<span class="wrap-any text-xs opacity-60">{r.sender}</span>{/if}
+            <span class="d-badge d-badge-sm d-badge-ghost">{r.channel}{list.channels.some((c) => c.name === r.channel) ? "" : " · no conversation"}</span>
+            <span class="text-xs opacity-60">{r.count}× · last {when(r.last)}</span>
+            <span class="w-full text-xs opacity-70">{r.reason}</span>
+          </li>
+        {/each}
+      </ul>
+      <a class="d-link text-xs" href="#/rejected">See what they wrote</a>
     {/if}
-
-
-    <details class="d-collapse d-collapse-arrow d-card-border bg-base-100">
-      <summary class="d-collapse-title font-medium">Connections ({list.providers.length})</summary>
-      <div class="d-collapse-content text-sm">
-        <p class="opacity-70">
-          A connection is a chat platform pao reaches, set in <code>pao.yaml</code> only. Its credential is never shown or taken here; this says only
-          whether pao can read it.
-        </p>
-        {#if list.providers.length === 0}
-          <p class="mt-2 opacity-70">None yet. Add one in <code>pao.yaml</code> to add a conversation.</p>
-        {:else}
-          <ul class="mt-2 flex flex-col gap-2">
-            {#each list.providers as p (p.name)}
-              <li class="flex flex-wrap items-center gap-2">
-                <span class="font-medium">{p.name}</span>
-                <span class="opacity-60">{p.kind}</span>
-                <span class="d-badge d-badge-sm" class:d-badge-success={p.credential.resolves} class:d-badge-warning={!p.credential.resolves}>
-                  {p.credential.resolves ? "Credential readable" : "Credential missing"}
-                </span>
-                {#if p.credential.problem}<span class="wrap-any text-xs opacity-70">{p.credential.problem}</span>{/if}
-                <span class="w-full text-xs opacity-60">{p.channels?.length ? "Carries " + p.channels.join(", ") : "Carries no conversation yet"}</span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    </details>
+  {:else}
+    {#if list.providers.length === 0}
+      <p class="text-sm opacity-70">None yet. Add one in <code>pao.yaml</code>.</p>
+    {:else}
+      <ul class="flex flex-col gap-1.5">
+        {#each list.providers as p (p.name)}
+          <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
+            <span class="font-medium">{p.name}</span>
+            <span class="text-xs opacity-60">{p.kind}</span>
+            <span class={["d-badge d-badge-sm", p.credential.resolves ? "d-badge-success" : "d-badge-warning"]}>{p.credential.resolves ? "credential ok" : "credential missing"}</span>
+            <span class="wrap-any text-xs opacity-60">{p.channels?.length ? p.channels.join(", ") : "no conversation"}</span>
+            {#if p.credential.problem}<span class="wrap-any w-full text-xs opacity-70">{p.credential.problem}</span>{/if}
+          </li>
+        {/each}
+      </ul>
+      <p class="text-xs opacity-60">Set in <code>pao.yaml</code>. A credential is never shown here.</p>
+    {/if}
   {/if}
 </section>
