@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getTrigger, fireTrigger, resumeTrigger, acceptTrigger, removeTrigger, rotateTriggerKey, type Trigger } from "../lib/api";
-  import { signalText } from "../lib/triggers";
+  import { whenText } from "../lib/triggers";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let t = $state<Trigger | null>(null);
@@ -9,6 +9,8 @@
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");
+  // the task a start just made, linked from the notice
+  let made = $state("");
   // a call trigger's new key, shown this once
   let key = $state("");
 
@@ -27,6 +29,7 @@
     busy = true;
     error = "";
     notice = "";
+    made = "";
     try {
       await f();
     } catch (err) {
@@ -40,9 +43,10 @@
 
   const fire = () =>
     act("fire it", async () => {
-      const made = await fireTrigger(name, payload);
+      const made1 = await fireTrigger(name, payload);
       payload = "";
-      notice = made.id ? `It made task ${made.id}.` : "The reminder was sent.";
+      made = made1.id ?? "";
+      notice = made ? "Started." : "The reminder was sent.";
     });
   const resume = () => act("resume it", async () => void (await resumeTrigger(name)));
   const accept = () => act("accept it", async () => void (await acceptTrigger(name)));
@@ -61,83 +65,114 @@
   };
 </script>
 
-<section>
-  <p><a href="#/tasks">← Tasks</a></p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}<p class="ok" role="status">{notice}</p>{/if}
+<section class="flex flex-col gap-5">
+  <a class="d-link d-link-hover text-sm opacity-80" href="#/tasks">← Tasks</a>
+  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
+  {#if notice}<div class="d-alert d-alert-success d-alert-soft" role="status">{notice}{#if made}{" "}<a class="d-link" href={"#/tasks/" + encodeURIComponent(made)}>Open the task</a>{/if}</div>{/if}
   {#if key}
-    <div class="card notice">
-      <p>The new key, shown this once. pao keeps only a hash of it, so store it where the caller reads it now.</p>
-      <p><code class="wrap">{key}</code></p>
-      <p class="muted small">A call fires it with <code>POST /v1/signal/{name}</code> and the header <code>Authorization: Bearer &lt;key&gt;</code>; the body is the payload.</p>
+    <div class="flex flex-col gap-2 rounded-box border-l-4 border-info bg-info/10 p-4 text-sm">
+      <p><strong>The new key, shown this once.</strong> pao keeps only a hash of it, so store it where the calling system reads it now.</p>
+      <code class="wrap-any block rounded-field bg-base-100 p-2 font-mono">{key}</code>
+      <p class="text-xs opacity-80">The other system starts it with <code>POST /v1/signal/{name}</code> and the header <code>Authorization: Bearer &lt;key&gt;</code>; the body is the note for the task.</p>
     </div>
   {/if}
   {#if t}
-    <div class="heading">
-      <h1>{t.name}</h1>
-      <div class="actions">
-        <a class="button secondary" href={"#/triggers/" + encodeURIComponent(t.name) + "/edit"}>Edit</a>
-        <a class="button secondary" href={"#/triggers/new?copy=" + encodeURIComponent(t.name)}>Duplicate</a>
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h1 class="wrap-any text-2xl font-bold tracking-tight">{t.task?.title ?? (t.notify ? "A reminder" : t.name)}</h1>
+        <p class="mt-1">{whenText(t.signal)}, {t.notify ? "it sends you a reminder" : t.task ? "it makes this task" : "it does nothing yet"}.</p>
+        <p class="mt-1 text-sm opacity-70">
+          <span class="font-mono text-xs">{t.name}</span>
+          · belongs to {!t.owner || t.owner === "operator" ? "you" : t.owner}{#if t.maker}{" · set up by "}{t.maker.replace(/^agent:/, "")}{/if}
+          · {#if t.fired}last {new Date(t.fired).toLocaleString()}{#if t.last_task}{", "}<a class="d-link" href={"#/tasks/" + encodeURIComponent(t.last_task)}>the task it made</a>{/if}{:else}never yet{/if}
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        {#if t.state === "paused"}<span class="d-badge d-badge-warning">paused</span>{/if}
+        <a class="d-btn d-btn-sm d-btn-outline" href={"#/triggers/" + encodeURIComponent(t.name) + "/edit"}>Change</a>
+        <a class="d-btn d-btn-sm d-btn-ghost" href={"#/triggers/new?copy=" + encodeURIComponent(t.name)}>Duplicate</a>
       </div>
     </div>
-    <dl class="facts">
-      <dt>State</dt><dd><span class="badge" class:warn={t.state === "paused"}>{t.state}</span></dd>
-      <dt>Fires</dt><dd>{signalText(t.signal)}</dd>
-      <dt>Owner</dt><dd>{t.owner}</dd>
-      {#if t.maker}<dt>Made by</dt><dd>{t.maker}</dd>{/if}
-      {#if t.last_task}<dt>Last task</dt><dd><a href={"#/tasks/" + encodeURIComponent(t.last_task)}>{t.last_task}</a></dd>{/if}
-    </dl>
-    {#if t.notify}
-      <h2>Reminder</h2>
-      <p>{t.notify}</p>
-    {:else if t.task}
-      <h2>Task</h2>
-      <dl class="facts">
-        <dt>Title</dt><dd>{t.task.title}</dd>
-        <dt>Tags</dt><dd>{t.task.tags.join(", ")}</dd>
-      </dl>
-      <pre class="wrap">{t.task.description}</pre>
-      <p class="muted small">Done when: {t.task.done}</p>
-    {/if}
 
     {#if t.unaccepted}
-      <h2>Not accepted</h2>
-      <p class="muted">{t.maker || "An agent"} set it without your answer, so no one has read it. Each task it fires goes to the gate until you accept it as it stands.</p>
-      <div class="actions"><button disabled={busy} onclick={accept}>{busy ? "Accepting…" : "Accept"}</button></div>
+      <div class="flex flex-wrap items-center justify-between gap-3 rounded-box border-l-4 border-warning bg-warning/15 p-4">
+        <p class="max-w-3xl text-sm"><strong>Not accepted yet.</strong> {t.maker ? t.maker.replace(/^agent:/, "") : "An agent"} set it up without your answer, so no one has read it. Until you accept it as it stands, every task it starts asks you before each action.</p>
+        <button class="d-btn d-btn-sm d-btn-warning" disabled={busy} onclick={accept}>{busy ? "Accepting…" : "Accept it"}</button>
+      </div>
     {/if}
-
     {#if t.state === "paused"}
-      <h2>Paused</h2>
-      <p class="muted">It fires nothing: its owner no longer holds a tag its task carries. The log says which. Grant the tag again, then resume it.</p>
-      <div class="actions"><button disabled={busy} onclick={resume}>{busy ? "Resuming…" : "Resume"}</button></div>
-    {:else}
-      <h2>Fire now</h2>
-      <div class="actions">
-        <input aria-label="Payload" placeholder="payload, for the task to read (optional)" bind:value={payload} />
-        <button disabled={busy} onclick={fire}>{busy ? "Firing…" : "Fire"}</button>
+      <div class="flex flex-wrap items-center justify-between gap-3 rounded-box border-l-4 border-warning bg-warning/15 p-4">
+        <p class="max-w-3xl text-sm"><strong>Paused.</strong> It starts nothing: whoever it belongs to can no longer give its task something it uses. The log says what. Give that back on the People page, then resume it.</p>
+        <button class="d-btn d-btn-sm d-btn-warning" disabled={busy} onclick={resume}>{busy ? "Resuming…" : "Resume"}</button>
       </div>
     {/if}
 
-    {#if t.signal.kind === "call"}
-      <h2>Key</h2>
-      <p class="muted">Its key was shown once, when it was made. A new one replaces it.</p>
-      <div class="actions"><button class="secondary" disabled={busy} onclick={rotate}>New key</button></div>
-    {/if}
+    <div class="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div class="flex flex-col gap-5">
+        <div class="d-card d-card-border bg-base-100">
+          <div class="d-card-body gap-3 p-5">
+            {#if t.notify}
+              <h2 class="d-card-title text-lg">The reminder</h2>
+              <p class="wrap-any whitespace-pre-wrap">{t.notify}</p>
+            {:else if t.task}
+              <h2 class="d-card-title text-lg">The task it starts</h2>
+              <dl class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">
+                <dt class="opacity-70">Title</dt><dd class="wrap-any">{t.task.title}</dd>
+                <dt class="opacity-70">What to do</dt><dd class="wrap-any whitespace-pre-wrap">{t.task.description}</dd>
+                <dt class="opacity-70">Done when</dt><dd class="wrap-any whitespace-pre-wrap">{t.task.done}</dd>
+                <dt class="opacity-70">Uses</dt><dd>what {t.task.tags.join(", ")} allow{t.task.tags.length === 1 ? "s" : ""}</dd>
+              </dl>
+            {/if}
+          </div>
+        </div>
+        {#if t.log?.length}
+          <div class="d-card d-card-border bg-base-100">
+            <div class="d-card-body gap-2 p-5">
+              <h2 class="d-card-title text-lg">What it has done</h2>
+              <ol class="flex flex-col divide-y divide-base-300">
+                {#each [...t.log].reverse() as e, i (i)}
+                  <li class="py-2 text-sm">
+                    <div class="text-xs opacity-70">{new Date(e.at).toLocaleString()}</div>
+                    <span class="wrap-any">{e.text}</span>
+                    {#if e.task}<a class="d-link" href={"#/tasks/" + encodeURIComponent(e.task)}>open the task</a>{/if}
+                  </li>
+                {/each}
+              </ol>
+            </div>
+          </div>
+        {/if}
+      </div>
 
-    {#if t.log?.length}
-      <h2>Log</h2>
-      <ol class="log">
-        {#each [...t.log].reverse() as e, i (i)}
-          <li>
-            <span class="muted small">{new Date(e.at).toLocaleString()}</span>
-            {e.text}
-            {#if e.task}<a href={"#/tasks/" + encodeURIComponent(e.task)}>{e.task}</a>{/if}
-          </li>
-        {/each}
-      </ol>
-    {/if}
-
-    <h2>Remove</h2>
-    <div class="actions"><button class="secondary danger" disabled={busy} onclick={remove}>Remove trigger</button></div>
+      <div class="flex flex-col gap-5">
+        {#if t.state !== "paused"}
+          <div class="d-card d-card-border bg-base-100">
+            <div class="d-card-body gap-2 p-5">
+              <h2 class="d-card-title text-lg">Start it now</h2>
+              <p class="text-sm opacity-70">{t.signal.kind === "time" ? "Without waiting for its time. " : ""}{t.notify ? "The reminder is sent now." : "A note, if you give one, is there for the task to read."}</p>
+              <div class="flex flex-wrap gap-2">
+                {#if !t.notify}<input class="d-input d-input-sm min-w-40 flex-1" aria-label="Note for the task" placeholder="a note (optional)" bind:value={payload} />{/if}
+                <button class="d-btn d-btn-sm d-btn-primary" disabled={busy} onclick={fire}>{busy ? "Starting…" : "Start"}</button>
+              </div>
+            </div>
+          </div>
+        {/if}
+        {#if t.signal.kind === "call"}
+          <div class="d-card d-card-border bg-base-100">
+            <div class="d-card-body gap-2 p-5">
+              <h2 class="d-card-title text-lg">Its key</h2>
+              <p class="text-sm opacity-70">The other system needs it to start this. It was shown once, when this was made. A new one replaces it.</p>
+              <button class="d-btn d-btn-sm d-btn-outline self-start" disabled={busy} onclick={rotate}>Make a new key</button>
+            </div>
+          </div>
+        {/if}
+        <div class="d-card d-card-border border-error/40 bg-base-100">
+          <div class="d-card-body gap-2 p-5">
+            <h2 class="d-card-title text-lg">Remove it</h2>
+            <p class="text-sm opacity-70">The tasks it started stay.</p>
+            <button class="d-btn d-btn-sm d-btn-outline d-btn-error self-start" disabled={busy} onclick={remove}>Remove</button>
+          </div>
+        </div>
+      </div>
+    </div>
   {/if}
 </section>

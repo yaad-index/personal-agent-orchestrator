@@ -8,10 +8,10 @@
   // A long watch keeps only its latest lines on the page.
   const keep = 2000;
   const levels = [
-    { n: 1, label: "1: messages" },
-    { n: 2, label: "2: and tool calls" },
-    { n: 3, label: "3: and tool results, reasoning" },
-    { n: 4, label: "4: everything" },
+    { n: 1, label: "What it says" },
+    { n: 2, label: "…and what it does" },
+    { n: 3, label: "…and what comes back, and its thinking" },
+    { n: 4, label: "Everything" },
   ];
 
   let agents: Agent[] = $state([]);
@@ -87,33 +87,50 @@
   const at = (t?: string) => (t ? new Date(t).toLocaleTimeString() : "");
 </script>
 
-<section>
-  <h1>Watch</h1>
-  <p class="muted">An agent's output as it comes, at the level you pick. Watching changes nothing for the agent or anyone else.</p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <div class="watch-controls">
-    <select aria-label="Agent" bind:value={agent} disabled={watching}>
-      {#each agents as a (a.name)}<option value={a.name}>{a.name}{a.state === "running" ? "" : " (stopped)"}</option>{/each}
-    </select>
-    <select aria-label="Level" bind:value={level} disabled={watching}>
-      {#each levels as l (l.n)}<option value={l.n}>{l.label}</option>{/each}
-    </select>
-    {#if watching}
-      <button class="secondary" onclick={stop}>Stop</button>
-    {:else}
-      <button onclick={start} disabled={!agent}>Watch</button>
-    {/if}
+<section class="flex flex-col gap-4">
+  <div>
+    <h1 class="text-2xl font-bold tracking-tight">Live</h1>
+    <p class="mt-1 max-w-2xl opacity-70">Follow an agent as it works. Watching changes nothing for the agent or anyone else.</p>
   </div>
-  <p class="muted small">Levels are the defaults; an agent's profile can map its output to levels of its own.</p>
+  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
+  <div class="d-card d-card-border bg-base-100">
+    <div class="d-card-body flex-row flex-wrap items-end gap-3 p-4">
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="opacity-70">Agent</span>
+        <select class="d-select d-select-sm" bind:value={agent} disabled={watching}>
+          {#each agents as a (a.name)}<option value={a.name}>{a.name}{a.state === "running" ? "" : " (stopped)"}</option>{/each}
+        </select>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="opacity-70">Show</span>
+        <select class="d-select d-select-sm" bind:value={level} disabled={watching}>
+          {#each levels as l (l.n)}<option value={l.n}>{l.label}</option>{/each}
+        </select>
+      </label>
+      {#if watching}
+        <button class="d-btn d-btn-sm d-btn-outline" onclick={stop}>Stop</button>
+        <span class="flex items-center gap-2 text-sm opacity-70"><span class="d-status d-status-success animate-pulse"></span>following</span>
+      {:else}
+        <button class="d-btn d-btn-sm d-btn-primary" onclick={start} disabled={!agent}>Watch</button>
+      {/if}
+    </div>
+  </div>
 
   {#if watching || lines.length}
-    <div class="watch" bind:this={pane} onscroll={scrolled} role="log" aria-live="polite">
-      {#if dropped}<div class="muted small">{dropped} earlier lines are no longer shown.</div>{/if}
+    <div
+      class="h-[60vh] overflow-y-auto rounded-box border border-base-300 bg-base-100 p-3 font-mono text-sm"
+      bind:this={pane}
+      onscroll={scrolled}
+      role="log"
+      aria-live="polite"
+    >
+      {#if dropped}<div class="text-xs opacity-60">{dropped} earlier lines are no longer shown.</div>{/if}
       {#each lines as l, i (i + dropped)}
-        <div class="wline" class:history={l.history}><span class="muted small">{at(l.time)}</span> <span class="wtext">{l.text}</span></div>
+        <div class={["py-0.5", l.history && "opacity-70"]}><span class="text-xs opacity-60">{at(l.time)}</span> <span class="wrap-any whitespace-pre-wrap">{l.text}</span></div>
       {/each}
-      {#if watching && lines.length === 0}<div class="muted">Waiting for output…</div>{/if}
+      {#if watching && lines.length === 0}<div class="opacity-60">Waiting for it to say something…</div>{/if}
     </div>
-    {#if !follow}<button class="link" onclick={() => { follow = true; pane?.scrollTo({ top: pane.scrollHeight }); }}>Follow the end</button>{/if}
+    {#if !follow}<button class="d-btn d-btn-sm d-btn-ghost self-start" onclick={() => { follow = true; pane?.scrollTo({ top: pane.scrollHeight }); }}>Jump to the latest</button>{/if}
   {/if}
+  <p class="text-xs opacity-60">An agent's settings can sort its own output into these steps differently.</p>
 </section>
