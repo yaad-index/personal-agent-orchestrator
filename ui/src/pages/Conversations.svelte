@@ -86,7 +86,6 @@
   let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
   const tagsOf = (agent: string) => agents.find((a) => a.name === agent)?.tags ?? [];
   const isGroup = (c: ChannelConfig) => c.target !== "private";
-  const awayElsewhere = $derived(turnedAway.filter((r) => !list?.channels.some((c) => c.name === r.channel)));
 
   // answer sets the agent that answers a conversation, or clears it.
   async function answer(c: ChannelConfigEntry, agent: string) {
