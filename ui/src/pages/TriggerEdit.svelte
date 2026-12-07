@@ -163,7 +163,7 @@
 </script>
 
 <section>
-  <p><a href={name ? "#/triggers/" + encodeURIComponent(name) : "#/triggers"}>← {name || "Triggers"}</a></p>
+  <p><a href={name ? "#/triggers/" + encodeURIComponent(name) : "#/tasks"}>← {name || "Tasks"}</a></p>
   <h1>{name ? `Change ${name}` : fromTask ? "Save as template" : "New trigger"}</h1>
   {#if fromTask}
     <p class="muted">A template is a trigger fired by hand: each time you fire it, it makes this task again. Filled in from task <a href={"#/tasks/" + encodeURIComponent(fromTask)}>{fromTask}</a>; nothing is saved until you save it.</p>

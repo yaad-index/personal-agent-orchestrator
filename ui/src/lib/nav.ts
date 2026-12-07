@@ -20,7 +20,6 @@ export const main: NavItem[] = [
 
 export const advanced: NavItem[] = [
   { key: "node", label: "This node", href: "#/node", about: "Its build, its agents' backends and accounts, and restarting pao." },
-  { key: "triggers", label: "Schedules and triggers", href: "#/triggers", about: "What starts a task by itself: a time, a call from outside, or by hand." },
   { key: "bindings", label: "Output routing", href: "#/bindings", about: "Where each agent's output goes, and which agent answers each conversation by default." },
   { key: "tags", label: "Tags", href: "#/tags", about: "Each tag, what it lets its carriers use, its rules, and who carries it." },
   { key: "profiles", label: "Profiles and templates", href: "#/profiles", about: "How each agent is started: its backend, model and working directory." },
@@ -41,5 +40,6 @@ export function section(page: string): string {
   if (path === "approvals") return "approvals";
   if (path === "watch" || path.startsWith("watch/")) return "live";
   if (path === "tasks" || path.startsWith("tasks/")) return "tasks";
+  if (path === "triggers" || path.startsWith("triggers/")) return "tasks";
   return "advanced";
 }

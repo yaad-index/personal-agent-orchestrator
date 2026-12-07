@@ -23,3 +23,25 @@ export function editOf(t: { title: string; description: string; done: string; ho
   if (d.how !== (t.how ?? "")) out.how = d.how;
   return out;
 }
+
+// statusText says where a task stands, in words.
+export function statusText(s: TaskStatus, assignee?: string): string {
+  switch (s) {
+    case "open":
+      return "waiting for an agent";
+    case "assigned":
+      return assignee ? `given to ${assignee}` : "given to an agent";
+    case "running":
+      return assignee ? `${assignee} is on it` : "being worked on";
+    case "blocked":
+      return "stuck";
+    case "paused":
+      return "paused";
+    case "done":
+      return "done";
+    case "failed":
+      return "failed";
+    case "canceled":
+      return "canceled";
+  }
+}
