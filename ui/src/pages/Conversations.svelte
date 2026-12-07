@@ -353,7 +353,7 @@
                   <span class="font-medium">{c.owner}</span>
                   {#if known && !known.includes(c.owner)}
                     <div class="mt-1 rounded-field border-l-4 border-warning bg-warning/15 px-2 py-1 text-xs">
-                      pao does not know {c.owner} yet, so it acts on nothing here until they are added in <a class="d-link" href="#/access">People and access</a>.
+                      pao does not know {c.owner} yet, so it acts on nothing here until they are added under <a class="d-link" href="#/access">People</a>.
                     </div>
                   {/if}
                 </dd>

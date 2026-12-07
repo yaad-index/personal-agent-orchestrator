@@ -11,6 +11,7 @@ export interface NavItem {
 
 export const main: NavItem[] = [
   { key: "agents", label: "Agents", href: "#/agents" },
+  { key: "people", label: "People", href: "#/access" },
   { key: "conversations", label: "Conversations", href: "#/conversations" },
   { key: "tasks", label: "Tasks", href: "#/tasks" },
   { key: "approvals", label: "Approvals", href: "#/approvals" },
@@ -19,7 +20,6 @@ export const main: NavItem[] = [
 
 export const advanced: NavItem[] = [
   { key: "node", label: "This node", href: "#/node", about: "Its build, its agents' backends and accounts, and restarting pao." },
-  { key: "access", label: "People and access", href: "#/access", about: "The people pao knows, their chat accounts, invitations, and every access grant as it is stored." },
   { key: "triggers", label: "Schedules and triggers", href: "#/triggers", about: "What starts a task by itself: a time, a call from outside, or by hand." },
   { key: "bindings", label: "Output routing", href: "#/bindings", about: "Where each agent's output goes, and which agent answers each conversation by default." },
   { key: "tags", label: "Tags", href: "#/tags", about: "Each tag, what it lets its carriers use, its rules, and who carries it." },
@@ -36,6 +36,7 @@ export const advanced: NavItem[] = [
 export function section(page: string): string {
   const path = page.split("?")[0];
   if (path === "agents") return "agents";
+  if (path === "access") return "people";
   if (path === "conversations" || path === "channels") return "conversations";
   if (path === "approvals") return "approvals";
   if (path === "watch" || path.startsWith("watch/")) return "live";
