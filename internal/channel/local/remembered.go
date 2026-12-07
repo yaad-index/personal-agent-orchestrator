@@ -88,7 +88,12 @@ func (s *Server) registerFences(mux *http.ServeMux) {
 		for _, r := range s.fences.Fences() {
 			out.Rules = append(out.Rules, FenceJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Effect: string(r.Effect), Source: "policy"})
 		}
-		out.Rules = append(out.Rules, s.tagFences...)
+		for _, f := range s.tagFences {
+			if f.Input == "" {
+				f.Input = literalInput(f.Match)
+			}
+			out.Rules = append(out.Rules, f)
+		}
 		writeJSON(w, http.StatusOK, out)
 	}))
 }

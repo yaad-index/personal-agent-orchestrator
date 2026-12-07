@@ -27,6 +27,8 @@
     <div class="d-card-body gap-3">
       <h1 class="text-2xl font-bold tracking-tight">pao</h1>
       <p class="text-sm opacity-70">Sign in with this node's operator token.</p>
+      <!-- the token is the operator's own sign-in; a password manager files it under this name -->
+      <input class="sr-only" type="text" name="username" autocomplete="username" value="operator" readonly tabindex="-1" aria-hidden="true" />
       <label class="d-floating-label">
         <span>Operator token</span>
         <input id="token" class="d-input w-full" type="password" placeholder="Operator token" autocomplete="current-password" bind:value={token} required />

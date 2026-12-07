@@ -109,7 +109,10 @@ func TestLiteralInputIsTheOneInputAMatchAllows(t *testing.T) {
 
 func TestEveryDenyAndAskIsListedWithWhereItComesFrom(t *testing.T) {
 	p := rememberedPolicy(t)
-	tags := []FenceJSON{{Tool: "pao.home__TurnOff", Match: "garage", Effect: "ask", Source: "tag", Tag: "home"}}
+	tags := []FenceJSON{
+		{Tool: "pao.home__TurnOff", Match: "garage", Effect: "ask", Source: "tag", Tag: "home"},
+		{Tool: "pao.home__TurnOn", Match: `^\{"name":"heater"\}$`, Effect: "deny", Source: "tag", Tag: "home"},
+	}
 	_, ts := newServer(t, &fakeLayer{}, WithFences(p, tags))
 	for _, auth := range []string{"", "Bearer wrong"} {
 		resp := do(t, ts, http.MethodGet, "/v1/policy/rules", "", auth)
@@ -120,7 +123,8 @@ func TestEveryDenyAndAskIsListedWithWhereItComesFrom(t *testing.T) {
 	assert.Equal(t, []FenceJSON{
 		{Tool: "pao.home__TurnOff", Match: "(?i)fridge", Effect: "deny", Source: "policy"},
 		{Tool: "pao.home__TurnOff", Match: "garage", Effect: "ask", Source: "tag", Tag: "home"},
-	}, list.Rules, "the policy file's deny, then the tag's ask; the approvals are not fences")
+		{Tool: "pao.home__TurnOn", Match: `^\{"name":"heater"\}$`, Input: `{"name":"heater"}`, Effect: "deny", Source: "tag", Tag: "home"},
+	}, list.Rules, "the policy file's deny, then the tag's; the approvals are not fences; a tag's rule says its one input too")
 }
 
 func TestAFenceMatchingOneInputSaysWhichInput(t *testing.T) {
