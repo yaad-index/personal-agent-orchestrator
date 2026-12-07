@@ -1,44 +1,10 @@
-// What an agent can do, said plainly (ADR-0076 points 2 and 3): each tag it
-// carries turned into statements, each with every deny and ask rule on what
-// it states. The wording is simplified; the set of rules never is.
+// What a tag gives and the rules on it, said plainly (ADR-0076 points 2 and
+// 3). The wording is simplified; the set of rules never is.
 
-import type { Bundle, ExecAllow, ExecDeny, Fence } from "./api";
-
-export interface Statement {
-  kind: "tool" | "exec" | "skill" | "unattended";
-  // what it can do, in a sentence
-  text: string;
-  // a second line: how a use is decided
-  note?: string;
-  // the tag that gives it
-  via: string;
-  // every deny and ask rule on it
-  fences: Fence[];
-  // exec only: the commands admitted and refused, rule by rule
-  allow?: string[];
-  deny?: string[];
-}
-
-export interface Capabilities {
-  statements: Statement[];
-  // tags it carries that give it nothing
-  bare: string[];
-}
+import type { ExecAllow, ExecDeny, Fence } from "./api";
 
 // action is a tool's name as the gate judges its calls.
 export const action = (tool: string) => "pao." + tool;
-
-function toolText(name: string, server?: string): string {
-  const [srv, ...rest] = name.split("__");
-  const tool = rest.join("__") || name;
-  return `Use ${tool} from ${server ?? srv}`;
-}
-
-function riskNote(risk?: string): string {
-  return risk === "read"
-    ? "Runs without asking you: it only reads."
-    : "Asks you first, unless you said always for that exact request or a task is running on its own.";
-}
 
 // allowText is an exec rule as words: the program, the subcommands it may
 // take, and whom it may run as.
@@ -77,64 +43,6 @@ export function fenceText(f: Fence): string {
 
 export function fenceSource(f: Fence): string {
   return f.source === "tag" ? `rule on the ${f.tag} tag` : "rule in this node's policy";
-}
-
-// capabilities are what carrying tags gives, by the bundles that define them,
-// each statement with the fences on its tool.
-export function capabilities(tags: string[], bundles: Bundle[], fences: Fence[]): Capabilities {
-  const by = new Map(bundles.map((b) => [b.name, b]));
-  const on = (tool: string) => fences.filter((f) => f.tool === action(tool));
-  const out: Capabilities = { statements: [], bare: [] };
-  for (const tag of tags) {
-    const b = by.get(tag);
-    let gave = false;
-    for (const [i, name] of (b?.tools ?? []).entries()) {
-      const info = b!.tool_info[i];
-      if (info?.command || name === "exec") continue;
-      out.statements.push({ kind: "tool", text: toolText(name, info?.server), note: riskNote(info?.risk), via: tag, fences: on(name) });
-      gave = true;
-    }
-    if (b?.exec) {
-      for (const host of b.exec.hosts) {
-        out.statements.push({
-          kind: "exec",
-          text: `Run commands on ${host}`,
-          note: "Asks you first. A command these rules allow may also run in a task running on its own; one they refuse never runs.",
-          via: tag,
-          fences: on("exec"),
-          allow: b.exec.allow.map(allowText),
-          deny: b.exec.deny.map(denyText),
-        });
-      }
-      gave = true;
-    } else if (b?.tools.includes("exec")) {
-      out.statements.push({ kind: "exec", text: "Use the command tool, on no host yet", note: "Hosts come only from a tag that names them.", via: tag, fences: on("exec") });
-      gave = true;
-    }
-    for (const s of b?.skills ?? []) {
-      out.statements.push({ kind: "skill", text: s.missing ? `Knows ${s.name} (not found in the skills source)` : `Knows ${s.name}`, note: s.description, via: tag, fences: [] });
-      gave = true;
-    }
-    if (b?.unattended) {
-      out.statements.push({
-        kind: "unattended",
-        text: `Tasks tagged ${tag} may run on their own`,
-        note: "A task you own whose tags are all cleared like this one runs without asking you, within what its tags allow.",
-        via: tag,
-        fences: [],
-      });
-    }
-    if (!gave) out.bare.push(tag);
-  }
-  return out;
-}
-
-// unplaced are the fences no statement shows: on tools none of the agents
-// has, and on built-in tools such as the shell. They are listed on their own
-// so the page shows every rule.
-export function unplaced(fences: Fence[], shown: Statement[]): Fence[] {
-  const seen = new Set(shown.flatMap((s) => s.fences));
-  return fences.filter((f) => !seen.has(f));
 }
 
 // toolOf is the tool a fence is on, as a person reads it.

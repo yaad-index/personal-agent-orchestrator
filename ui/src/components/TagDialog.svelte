@@ -1,0 +1,160 @@
+<script lang="ts">
+  import { bundles, fences, type Bundle, type Fence } from "../lib/api";
+  import { allowText, toolOf } from "../lib/capabilities";
+  import { tagRules } from "../lib/tagrules";
+  import { tagColour } from "../lib/tagcolor";
+  import { tagView, closeTag } from "../lib/tagview.svelte";
+  import FenceLine from "./FenceLine.svelte";
+
+  let { onLost }: { onLost: (err: unknown) => void } = $props();
+  let dialog: HTMLDialogElement | undefined = $state();
+  let b: Bundle | undefined = $state.raw();
+  let all: Fence[] = $state.raw([]);
+  let loading = $state(false);
+  let error = $state("");
+
+  const name = $derived(tagView.name);
+  const rules = $derived(tagRules(b, name, all));
+  // the tag's tools by the server they come from
+  const servers = $derived.by(() => {
+    const by = new Map<string, { name: string; reads: boolean }[]>();
+    for (const t of b?.tool_info ?? []) {
+      if (t.name === "exec") continue;
+      const [srv, ...rest] = t.name.split("__");
+      const server = t.server ?? (rest.length ? srv : "pao");
+      by.set(server, [...(by.get(server) ?? []), { name: rest.length ? rest.join("__") : t.name, reads: t.risk === "read" }]);
+    }
+    return [...by];
+  });
+  const counts = $derived(
+    [
+      b?.tools.filter((t) => t !== "exec").length ? `${b.tools.filter((t) => t !== "exec").length} tools` : "",
+      b?.exec?.hosts.length ? `${b.exec.hosts.length} ${b.exec.hosts.length === 1 ? "host" : "hosts"}` : "",
+      b?.skills.length ? `${b.skills.length} ${b.skills.length === 1 ? "skill" : "skills"}` : "",
+    ].filter(Boolean),
+  );
+  // the commands an exec block refuses are listed with its hosts, not again here
+  const ruleCount = $derived(rules.fences.length);
+
+  // seq numbers the loads: only the latest may fill the dialog or end its
+  // spinner, so a slow answer for a tag no longer shown changes nothing
+  let seq = 0;
+
+  async function load(tag: string) {
+    const mine = ++seq;
+    loading = true;
+    error = "";
+    b = undefined;
+    try {
+      const [bs, fs] = await Promise.all([bundles(), fences()]);
+      if (mine !== seq) return;
+      b = bs.find((x) => x.name === tag);
+      all = fs;
+    } catch (err) {
+      if (mine !== seq) return;
+      onLost(err);
+      error = err instanceof Error ? err.message : "Could not load the tag.";
+    } finally {
+      if (mine === seq) loading = false;
+    }
+  }
+
+  $effect(() => {
+    if (!dialog) return;
+    if (name) {
+      load(name);
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) dialog.close();
+  });
+</script>
+
+<dialog class="d-modal d-modal-bottom sm:d-modal-middle" bind:this={dialog} onclose={closeTag} aria-labelledby="tag-dialog-title">
+  <div class="d-modal-box flex max-h-[85vh] flex-col gap-3 p-5">
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h2 id="tag-dialog-title" class="flex items-center gap-2 text-lg font-bold">
+          <span class={["inline-block size-3 shrink-0 rounded-full", tagColour(name || "-")]} aria-hidden="true"></span>
+          <span class="wrap-any">{name}</span>
+        </h2>
+        {#if b}
+          <div class="mt-1 flex flex-wrap items-center gap-2 text-sm opacity-80">
+            <span>{counts.length ? counts.join(" · ") : "gives no tools"}</span>
+            {#if b.unattended}<span class="d-badge d-badge-sm d-badge-ghost">can run on its own</span>{/if}
+            {#if rules.ask}<span class="d-badge d-badge-sm d-badge-warning">asks</span>{/if}
+            {#if rules.deny}<span class="d-badge d-badge-sm d-badge-error">denies</span>{/if}
+          </div>
+        {/if}
+      </div>
+      <form method="dialog"><button class="d-btn d-btn-sm d-btn-circle d-btn-ghost" aria-label="Close">✕</button></form>
+    </div>
+
+    {#if error}
+      <div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>
+    {:else if loading}
+      <div class="flex justify-center py-6"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>
+    {:else if !b || !b.declared}
+      <p class="text-sm opacity-70">Not set up in this node's configuration, so it gives nothing.</p>
+    {:else}
+      <div class="flex flex-col gap-2 overflow-y-auto">
+        {#each servers as [server, tools] (server)}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">{server} <span class="font-normal opacity-60">· {tools.length} {tools.length === 1 ? "tool" : "tools"}</span></summary>
+            <div class="d-collapse-content text-sm">
+              <ul class="flex flex-col gap-1">
+                {#each tools as t, i (i)}
+                  <li class="flex items-baseline justify-between gap-2"><span class="wrap-any font-mono">{t.name}</span><span class="shrink-0 text-xs opacity-60">{t.reads ? "reads, no asking" : "asks first"}</span></li>
+                {/each}
+              </ul>
+            </div>
+          </details>
+        {/each}
+
+        {#if b.exec}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Commands on hosts <span class="font-normal opacity-60">· {b.exec.hosts.length} {b.exec.hosts.length === 1 ? "host" : "hosts"}</span></summary>
+            <div class="d-collapse-content flex flex-col gap-2 text-sm">
+              <div class="flex flex-wrap gap-1">{#each b.exec.hosts as h, i (i)}<code class="rounded-field bg-base-200 px-1.5">{h}</code>{/each}</div>
+              {#if b.exec.allow.length}
+                <div>
+                  <div class="text-xs font-semibold opacity-70">Allowed</div>
+                  <ul class="ml-4 list-disc">{#each b.exec.allow as a, i (i)}<li class="wrap-any"><code>{allowText(a)}</code></li>{/each}</ul>
+                </div>
+              {:else}
+                <p class="opacity-70">No command is allowed by rule; each asks first.</p>
+              {/if}
+              {#if rules.refused.length}
+                <div>
+                  <div class="text-xs font-semibold text-error">Never runs</div>
+                  <ul class="ml-4 list-disc">{#each rules.refused as t, i (i)}<li class="wrap-any"><code>{t}</code></li>{/each}</ul>
+                </div>
+              {/if}
+            </div>
+          </details>
+        {/if}
+
+        {#if b.skills.length}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Skills <span class="font-normal opacity-60">· {b.skills.length}</span></summary>
+            <div class="d-collapse-content text-sm">
+              <ul class="flex flex-col gap-1">
+                {#each b.skills as s, i (i)}
+                  <li><span class="font-medium">{s.name}</span>{#if s.missing}<span class="ml-1 text-xs text-warning">not found</span>{/if}{#if s.description}<div class="text-xs opacity-70">{s.description}</div>{/if}</li>
+                {/each}
+              </ul>
+            </div>
+          </details>
+        {/if}
+
+        {#if ruleCount}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Rules <span class="font-normal opacity-60">· {ruleCount}</span></summary>
+            <div class="d-collapse-content text-sm">
+              {#each rules.fences as f, i (i)}<div class="mt-2 first:mt-0"><span class="wrap-any text-xs font-medium opacity-80">{toolOf(f)}</span><FenceLine fence={f} /></div>{/each}
+            </div>
+          </details>
+        {/if}
+      </div>
+    {/if}
+  </div>
+  <form method="dialog" class="d-modal-backdrop"><button aria-label="Close">close</button></form>
+</dialog>

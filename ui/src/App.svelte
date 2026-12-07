@@ -14,6 +14,7 @@
   import Nodes from "./pages/Nodes.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
+  import TagDialog from "./components/TagDialog.svelte";
   import TriggerView from "./pages/TriggerView.svelte";
   import TriggerEdit from "./pages/TriggerEdit.svelte";
   import TaskView from "./pages/TaskView.svelte";
@@ -231,4 +232,5 @@
       <p class="muted">No such page.</p>
     {/if}
   </main>
+  <TagDialog onLost={lost} />
 {/if}
