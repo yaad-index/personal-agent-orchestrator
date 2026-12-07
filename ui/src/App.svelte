@@ -14,7 +14,6 @@
   import Nodes from "./pages/Nodes.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
-  import Triggers from "./pages/Triggers.svelte";
   import TriggerView from "./pages/TriggerView.svelte";
   import TriggerEdit from "./pages/TriggerEdit.svelte";
   import TaskView from "./pages/TaskView.svelte";
@@ -80,7 +79,7 @@
   let theme: Theme = $state(current());
   let menuOpen = $state(false);
   const here = $derived(section(page));
-  const legacy = $derived(!["agents", "advanced", "conversations", "channels", "access"].includes(page));
+  const legacy = $derived(!["agents", "advanced", "conversations", "channels", "access", "tasks", "approvals", "triggers"].includes(at.path));
 
   async function signOut() {
     try {
@@ -194,15 +193,13 @@
       <Access onLost={lost} />
     {:else if page === "bindings"}
       <Bindings onLost={lost} />
-    {:else if at.path === "triggers"}
-      {#key page}<Triggers view={at.params.get("view") ?? ""} onLost={lost} />{/key}
     {:else if at.path === "triggers/new"}
       {#key page}<TriggerEdit fromTask={at.params.get("task") ?? ""} copy={at.params.get("copy") ?? ""} onLost={lost} />{/key}
     {:else if page.startsWith("triggers/") && page.endsWith("/edit")}
       {#key page}<TriggerEdit name={decodeURIComponent(page.slice("triggers/".length, -"/edit".length))} onLost={lost} />{/key}
     {:else if page.startsWith("triggers/")}
       {#key page}<TriggerView name={decodeURIComponent(page.slice("triggers/".length))} onLost={lost} />{/key}
-    {:else if page === "tasks"}
+    {:else if page === "tasks" || at.path === "triggers"}
       <Tasks onLost={lost} />
     {:else if at.path === "tasks/new"}
       {#key page}<NewTask from={at.params.get("from") ?? ""} onLost={lost} />{/key}

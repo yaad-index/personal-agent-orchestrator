@@ -56,13 +56,13 @@
     if (!confirm(`Remove ${name}? The tasks it made stay.`)) return;
     return act("remove it", async () => {
       await removeTrigger(name);
-      location.hash = "#/triggers";
+      location.hash = "#/tasks";
     });
   };
 </script>
 
 <section>
-  <p><a href="#/triggers">← Triggers</a></p>
+  <p><a href="#/tasks">← Tasks</a></p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if notice}<p class="ok" role="status">{notice}</p>{/if}
   {#if key}

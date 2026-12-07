@@ -205,7 +205,7 @@ pao triggers remove weekly-report
 
 ### Templates
 
-A template is a trigger fired by hand that makes a task. In the UI, "Save as template" on a task's page opens a new trigger filled in from that task, fired by hand, and the Templates tab of the Triggers page lists every such trigger, each with a payload box and Fire, Edit and Duplicate. "Duplicate" on a task's page fills in a new task from it, and on a trigger's page fills in a new trigger named after it with `-copy`. Nothing is created or saved until you create or save it.
+A template is a trigger fired by hand that makes a task. In the UI, "Save as template" on a task's page opens a new trigger filled in from that task, fired by hand, and **Ready to start by hand** on the Tasks page lists every such trigger, each with a note box (the payload) and Start, Change and Duplicate. "Duplicate" on a task's page fills in a new task from it, and on a trigger's page fills in a new trigger named after it with `-copy`. Nothing is created or saved until you create or save it.
 
 ### Reminders
 

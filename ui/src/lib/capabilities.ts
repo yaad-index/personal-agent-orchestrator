@@ -138,7 +138,7 @@ export function unplaced(fences: Fence[], shown: Statement[]): Fence[] {
 }
 
 // toolOf is the tool a fence is on, as a person reads it.
-export function toolOf(f: Fence): string {
+export function toolOf(f: { tool: string }): string {
   const t = f.tool.startsWith("pao.") ? f.tool.slice(4) : f.tool;
   if (t === "exec") return "Running commands on hosts";
   if (t === "Bash") return "The agent's own shell";

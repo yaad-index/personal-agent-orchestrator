@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { questions, decide, remembered, forget, type Question, type Remembered } from "../lib/api";
+  import { questions, decide, remembered, forget, fences, type Question, type Remembered, type Fence } from "../lib/api";
   import { commandLine } from "../lib/policy";
+  import { toolOf } from "../lib/capabilities";
+  import FenceLine from "../components/FenceLine.svelte";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let list: Question[] | null = $state(null);
@@ -10,6 +12,8 @@
   let error = $state("");
   let rules: Remembered[] | null = $state(null);
   let notice = $state("");
+  // the rules that always ask or always refuse, whatever was answered here
+  let fixed: Fence[] | null = $state.raw(null);
 
   async function load() {
     try {
@@ -22,7 +26,7 @@
 
   async function loadRules() {
     try {
-      rules = (await remembered()).rules;
+      [rules, fixed] = await Promise.all([remembered().then((r) => r.rules), fences()]);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the remembered approvals.";
@@ -65,13 +69,13 @@
   const what = (r: Remembered) => (r.command ? commandLine(r.command) : r.input ?? r.match ?? "");
 
   async function revoke(r: Remembered, i: number) {
-    if (!confirm(`Take back the approval of ${r.tool}? The next such call is asked again.`)) return;
+    if (!confirm(`Take back the approval of ${toolOf(r)}? The next such call is asked again.`)) return;
     busy = `rule${i}`;
     error = "";
     notice = "";
     try {
       const c = await forget(r);
-      notice = c.changed ? `Taken back: the next such call of ${r.tool} is asked again.` : "It was already gone.";
+      notice = c.changed ? `Taken back: the next such request to use ${toolOf(r)} asks you again.` : "It was already gone.";
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not take it back.";
@@ -82,58 +86,88 @@
   }
 </script>
 
-<section>
-  <h1>Approvals</h1>
-  <p class="muted">An agent's action the gate asks you about waits here until you answer, or until it times out.</p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if list && list.length === 0}
-    <p class="muted">Nothing is waiting.</p>
-  {:else if list}
-    {#each list as q (q.id)}
-      <div class="card question">
-        <div class="heading">
-          <strong>{q.agent} · {q.tool}</strong>
-          <span class="muted">{q.id} · {new Date(q.asked).toLocaleTimeString()}</span>
-        </div>
-        <pre>{asked(q.text)}</pre>
-        <div class="actions">
-          <button disabled={!!busy} onclick={() => answer(q, "allow")}>Allow</button>
-          <button class="secondary" disabled={!!busy} onclick={() => answer(q, "always")}>Always</button>
-          <input aria-label="Reason to deny" placeholder="reason (optional)" bind:value={reasons[q.id]} />
-          <button class="secondary danger" disabled={!!busy} onclick={() => answer(q, "deny")}>Deny</button>
-        </div>
-      </div>
-    {/each}
-  {/if}
 
-  <h2>Remembered approvals</h2>
-  <p class="muted">What an "Always" answer allowed, on every agent, without asking again. Taking one back makes the next such call ask. A deny or ask rule, and a rule written in the policy file by hand, is not listed and is not changed here.</p>
-  {#if notice}<p class="ok" role="status">{notice}</p>{/if}
-  {#if rules && rules.length === 0}
-    <p class="muted">Nothing is remembered.</p>
-  {:else if rules}
-    <table class="remembered">
-      <thead><tr><th class="wide-only">Tool</th><th>Allows</th><th></th></tr></thead>
-      <tbody>
-        {#each rules as r, i (r.tool + "\u0000" + (r.match ?? "") + "\u0000" + JSON.stringify(r.command ?? null))}
-          <tr>
-            <td class="tool wide-only">{r.tool}</td>
-            <td><div class="tool narrow-only">{r.tool}</div><code class="allows" title={r.command ? JSON.stringify(r.command) : r.match}>{what(r)}</code>{#if !r.command && !r.input}<div class="muted small">a pattern over the call's input</div>{/if}</td>
-            <td class="row-actions"><button class="link danger" disabled={!!busy} onclick={() => revoke(r, i)}>{busy === `rule${i}` ? "Taking back…" : "Take back"}</button></td>
-          </tr>
+<section class="flex flex-col gap-6">
+  <div>
+    <h1 class="text-2xl font-bold tracking-tight">Approvals</h1>
+    <p class="mt-1 max-w-2xl opacity-70">What your agents are waiting for you to allow, and what they may do without asking.</p>
+  </div>
+
+  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
+  {#if notice}<div class="d-alert d-alert-success d-alert-soft" role="status">{notice}</div>{/if}
+
+  <div class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Waiting for you</h2>
+    {#if list === null}
+      {#if !error}<div class="flex justify-center py-6"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>{/if}
+    {:else if list.length === 0}
+      <div class="d-card d-card-border bg-base-100"><div class="d-card-body p-4 opacity-70">Nothing is waiting. A question appears here as soon as an agent asks, and waits until you answer or it times out.</div></div>
+    {:else}
+      <ul class="flex flex-col gap-3">
+        {#each list as q (q.id)}
+          <li class="d-card d-card-border border-warning bg-base-100 shadow-xs">
+            <div class="d-card-body gap-3 p-4">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <span class="wrap-any font-semibold" title={q.tool}>{q.agent} asks to use {toolOf(q)}</span>
+                <span class="text-xs opacity-60">asked {new Date(q.asked).toLocaleTimeString()} · {q.id}</span>
+              </div>
+              <pre class="wrap-any max-h-72 overflow-auto rounded-field bg-base-200 p-3 text-sm whitespace-pre-wrap">{asked(q.text)}</pre>
+              <div class="flex flex-wrap items-center gap-2">
+                <button class="d-btn d-btn-sm d-btn-primary" disabled={!!busy} onclick={() => answer(q, "allow")}>Allow once</button>
+                <button class="d-btn d-btn-sm d-btn-outline" disabled={!!busy} onclick={() => answer(q, "always")}>Always allow</button>
+                <input class="d-input d-input-sm min-w-48 flex-1" aria-label="Reason to deny" placeholder="why not (optional, the agent reads it)" bind:value={reasons[q.id]} />
+                <button class="d-btn d-btn-sm d-btn-outline d-btn-error" disabled={!!busy} onclick={() => answer(q, "deny")}>Deny</button>
+              </div>
+            </div>
+          </li>
         {/each}
-      </tbody>
-    </table>
-  {/if}
-</section>
+      </ul>
+    {/if}
+  </div>
 
-<style>
-  table.remembered td { vertical-align: top; }
-  table.remembered .tool { overflow-wrap: anywhere; }
-  table.remembered div.tool { font-weight: 600; margin-bottom: 2px; }
-  .narrow-only { display: none; }
-  @media (max-width: 560px) {
-    .narrow-only { display: block; }
-  }
-  table.remembered code.allows { white-space: pre-wrap; overflow-wrap: anywhere; }
-</style>
+  <div class="d-card d-card-border bg-base-100">
+    <div class="d-card-body gap-3 p-5">
+      <h2 class="d-card-title text-lg">Allowed without asking</h2>
+      <p class="text-sm opacity-70">Each "Always allow" answer, for every agent. Take one back and the next such request asks you again.</p>
+      {#if rules === null}
+        <span class="d-loading d-loading-dots d-loading-sm opacity-60"></span>
+      {:else if rules.length === 0}
+        <p class="text-sm opacity-70">Nothing yet.</p>
+      {:else}
+        <ul class="flex flex-col gap-2">
+          {#each rules as r, i (r.tool + "\u0000" + (r.match ?? "") + "\u0000" + JSON.stringify(r.command ?? null))}
+            <li class="flex flex-wrap items-start justify-between gap-2 rounded-box border border-base-300 p-3">
+              <div class="min-w-0 text-sm">
+                <div class="wrap-any font-medium" title={r.tool}>{toolOf(r)}</div>
+                <code class="wrap-any block whitespace-pre-wrap" title={r.command ? JSON.stringify(r.command) : r.match}>{what(r)}</code>
+                {#if !r.command && !r.input}<div class="text-xs opacity-70">any request matching this pattern</div>{/if}
+              </div>
+              <button class="d-btn d-btn-sm d-btn-ghost text-error" disabled={!!busy} onclick={() => revoke(r, i)}>{busy === `rule${i}` ? "Taking back…" : "Take back"}</button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  </div>
+
+  <div class="d-card d-card-border bg-base-100">
+    <div class="d-card-body gap-3 p-5">
+      <h2 class="d-card-title text-lg">Always asked, or never allowed</h2>
+      <p class="text-sm opacity-70">
+        These hold whatever was answered above, for the operator too. They are set in this node's policy and on tags, not here. Commands a tag never runs are on the
+        <a class="d-link" href="#/access">People</a> page, with these.
+      </p>
+      {#if fixed === null}
+        <span class="d-loading d-loading-dots d-loading-sm opacity-60"></span>
+      {:else if fixed.length === 0}
+        <p class="text-sm opacity-70">No rules.</p>
+      {:else}
+        <ul class="flex flex-col gap-2">
+          {#each fixed as f, i (i)}
+            <li class="rounded-box border border-base-300 p-3"><span class="wrap-any font-medium">{toolOf(f)}</span><FenceLine fence={f} /></li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  </div>
+</section>
