@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import TagPicker from "../components/TagPicker.svelte";
-  import FenceLine from "../components/FenceLine.svelte";
+  import TagChip from "../components/TagChip.svelte";
+  import { tagRules } from "../lib/tagrules";
+  import { fenceText, fenceSource } from "../lib/capabilities";
   import { toolOf, denyText } from "../lib/capabilities";
   import {
     node,
@@ -26,6 +28,7 @@
     revokeGrant,
     fences,
     type Fence,
+    type Bundle,
     type Agent,
     type ChannelConfigEntry,
     type Grant,
@@ -47,6 +50,12 @@
   let tagNames: string[] = $state([]);
   let toolNames: string[] = $state([]);
   let rules: Fence[] = $state.raw([]);
+  let bundleList: Bundle[] = $state.raw([]);
+  // the tab shown
+  let tab = $state<"people" | "access" | "rules">("people");
+  // the person whose add-a-chat-account or invite form is open
+  let adding = $state("");
+  let inviting = $state("");
   // each exec tag's refused commands, with the hosts it names
   let execDenies: { tag: string; hosts: string[]; deny: string[] }[] = $state.raw([]);
   let loaded = $state(false);
@@ -87,11 +96,13 @@
       grantList = gs.grants;
       agents = info.agents;
       tagNames = ts.map((t) => t.name);
-      loaded = true;
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load access.";
       return;
+    } finally {
+      // a failed load shows its error, never a spinner that waits forever
+      loaded = true;
     }
     // What the forms offer comes from views that may be missing; a form still
     // takes a typed value without them.
@@ -104,6 +115,7 @@
     }
     try {
       const bs = await bundles();
+      bundleList = bs;
       toolNames = [...new Set(bs.flatMap((b) => b.tools))].sort();
       execDenies = bs.filter((b) => b.exec && b.exec.deny.length).map((b) => ({ tag: b.name, hosts: b.exec!.hosts, deny: b.exec!.deny.map(denyText) }));
     } catch (err) {
@@ -154,7 +166,7 @@
     run(async () => {
       await addPerson(name);
       newName = "";
-      return `${name} is added. Add a chat account for them, or invite them, so pao knows their messages.`;
+      return `${name} is added.`;
     });
   }
 
@@ -213,6 +225,7 @@
     run(async () => {
       await bindSender(b);
       sSender = "";
+      adding = "";
       return `${b.sender} on ${b.channel} is now ${b.subject}'s.`;
     });
   }
@@ -236,6 +249,7 @@
     run(async () => {
       issued = await invite(who, Math.round(hours * 3600));
       iHours = "";
+      inviting = "";
       return `${who} is invited.`;
     });
   }
@@ -256,7 +270,7 @@
     run(async () => {
       const c = await addGrant(g);
       gValue = "";
-      return c.changed ? `${whoText(g.subject)} can now ${lower(reachText(g))}.` : `${whoText(g.subject)} could already ${lower(reachText(g))}.`;
+      return c.changed ? `Given to ${toWhom(g.subject)}: ${short(g)}.` : `${whoText(g.subject)} already had ${short(g)}.`;
     });
   }
 
@@ -264,7 +278,7 @@
     if (!confirm(`Take this away: ${whoText(g.subject)} can ${lower(reachText(g))}?`)) return;
     run(async () => {
       const c = await revokeGrant(g);
-      return c.changed ? `${whoText(g.subject)} can no longer ${lower(reachText(g))}.` : `${whoText(g.subject)} could not ${lower(reachText(g))}.`;
+      return c.changed ? `Taken from ${toWhom(g.subject)}: ${short(g)}.` : `${whoText(g.subject)} did not have ${short(g)}.`;
     });
   }
 
@@ -285,6 +299,9 @@
 
   const whoText = (subject: string) => (subject === "operator" ? "You" : subject.replace(/^agent:/, ""));
   const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+  const toWhom = (subject: string) => (subject === "operator" ? "you" : subject.replace(/^agent:/, ""));
+  // short is a grant in a few words: "agents tagged ops", "the tool x"
+  const short = (g: Grant) => (g.tag ? `${plural(g.kind)} tagged ${g.tag}` : `the ${g.kind} ${g.name}`);
   const of = (subject: string) => grantList.filter((g) => g.subject === subject);
   const agentSubjects = $derived([...new Set(grantList.map((g) => g.subject).filter((s) => s.startsWith("agent:")))].sort());
   const sendersOf = (name: string) => senders.filter((b) => b.subject === name);
@@ -294,12 +311,36 @@
   const key = (g: Grant) => g.subject + g.kind + (g.name ?? "") + "#" + (g.tag ?? "");
   const when = (iso: string) => new Date(iso).toLocaleString();
   const copy = (text: string) => navigator.clipboard?.writeText(text);
+  // a chip's deny and ask marks
+  const marks = $derived(new Map(bundleList.map((b) => [b.name, tagRules(b, b.name, rules)])));
+  const ruleCount = $derived(rules.length + execDenies.reduce((n, e) => n + e.deny.length, 0));
+  const reachers = $derived(["operator", ...agentSubjects]);
 </script>
 
-<section class="flex flex-col gap-6">
-  <div>
-    <h1 class="text-2xl font-bold tracking-tight">People</h1>
-    <p class="mt-1 max-w-2xl opacity-70">Who the people are, and who can reach what. Nothing is reached without being given here; and every rule at the foot of the page holds for everyone, you included.</p>
+{#snippet grantLine(g: Grant)}
+  <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 px-3 py-2 text-sm">
+    <span class="opacity-70">{g.kind === "agent" ? (g.tag ? "agents" : "agent") : g.tag ? "tools" : "tool"}</span>
+    {#if g.tag}
+      <TagChip name={g.tag} deny={marks.get(g.tag)?.deny} ask={marks.get(g.tag)?.ask} />
+      {#if g.kind === "agent"}<span class="wrap-any text-xs opacity-60">{carriers(g.tag).join(", ") || "none yet"}</span>{/if}
+    {:else}
+      <code class="wrap-any">{g.name}</code>
+    {/if}
+    <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={busy} onclick={() => ungrant(g)} aria-label={"Take away: " + reachText(g)}>Take away</button>
+  </li>
+{/snippet}
+
+<section class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-end justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight">People</h1>
+      <p class="mt-1 text-sm opacity-70">Click a tag to see what it gives.</p>
+    </div>
+    <div role="tablist" class="d-tabs d-tabs-box d-tabs-sm">
+      <button role="tab" class={["d-tab", tab === "people" && "d-tab-active"]} aria-selected={tab === "people"} onclick={() => (tab = "people")}>People <span class="ms-1 opacity-60">{persons.length}</span></button>
+      <button role="tab" class={["d-tab", tab === "access" && "d-tab-active"]} aria-selected={tab === "access"} onclick={() => (tab = "access")}>Access <span class="ms-1 opacity-60">{grantList.length}</span></button>
+      <button role="tab" class={["d-tab", tab === "rules" && "d-tab-active"]} aria-selected={tab === "rules"} onclick={() => (tab = "rules")}>Rules <span class="ms-1 opacity-60">{ruleCount}</span></button>
+    </div>
   </div>
 
   {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
@@ -307,7 +348,7 @@
   {#if issued?.secret}
     <div class="d-alert d-alert-info d-alert-soft flex flex-wrap items-center justify-between gap-2" role="status">
       <span>
-        Invitation code for {issued.subject}, valid until {when(issued.expires)}. It is shown only now: they send <code>/register</code> and this code to the bot.
+        Code for {issued.subject}, shown once, until {when(issued.expires)}. They send <code>/register</code> and the code to the bot.
         <code class="wrap-any block font-semibold">{issued.secret}</code>
       </span>
       <span class="flex gap-1">
@@ -319,274 +360,156 @@
 
   {#if !loaded}
     <div class="flex justify-center py-12"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>
-  {:else}
-    <div class="d-card d-card-border bg-base-100">
-      <div class="d-card-body gap-3 p-5">
-        <h2 class="d-card-title text-lg">You, the operator</h2>
-        <p class="text-sm opacity-70">
-          At this page and the command line{operators.length ? `, and ${operators.join(" and ")} from their own messages` : ""}. The operator can give any tag, and
-          answers every question; what it can reach is below.
-        </p>
-        {#if of("operator").length === 0}
-          <p class="text-sm opacity-70">Nothing given yet.</p>
-        {:else}
-          <ul class="flex flex-col gap-2">
-            {#each of("operator") as g (key(g))}
-              <li class="rounded-box flex flex-wrap items-center justify-between gap-2 border border-base-300 px-3 py-2">
-                <span class="wrap-any">{reachText(g)}</span>
-                <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={busy} onclick={() => ungrant(g)}>Take away</button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    </div>
-
-    <div class="flex flex-col gap-3">
-      <div class="flex flex-wrap items-end justify-between gap-2">
-        <h2 class="text-lg font-semibold">People</h2>
-        <form class="flex gap-2" onsubmit={add}>
-          <input class="d-input d-input-sm" aria-label="New person's name" bind:value={newName} placeholder="name" required />
-          <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={busy || !newName.trim()}>Add a person</button>
-        </form>
-      </div>
-      {#if persons.length === 0}
-        <div class="d-card d-card-border bg-base-100"><div class="d-card-body text-sm opacity-70">No people yet. A conversation acts only for a person pao knows.</div></div>
-      {:else}
-        <ul class="grid gap-4 lg:grid-cols-2">
-          {#each persons as p (p.name)}
-            {@const own = ownedBy(p.name)}
-            <li class="d-card d-card-border bg-base-100 shadow-xs">
-              <div class="d-card-body gap-3 p-5">
-                <div class="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 class="d-card-title wrap-any text-lg">{p.name}</h3>
-                    {#if p.operator}<span class="d-badge d-badge-warning d-badge-sm mt-1">Acts as the operator</span>{/if}
-                  </div>
-                  <div class="flex gap-1">
-                    <button class="d-btn d-btn-sm d-btn-ghost" disabled={busy} aria-expanded={editing === p.name} onclick={() => edit(p)}>{editing === p.name ? "Close" : "Change"}</button>
-                    <button class="d-btn d-btn-sm d-btn-ghost text-error" disabled={busy} onclick={() => remove(p)}>Remove</button>
-                  </div>
+  {:else if tab === "people"}
+    <form class="flex flex-wrap gap-2" onsubmit={add}>
+      <input class="d-input d-input-sm min-w-0 flex-1 sm:max-w-xs" aria-label="New person's name" bind:value={newName} placeholder="new person's name" required />
+      <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={busy || !newName.trim()}>Add</button>
+    </form>
+    {#if persons.length === 0}
+      <p class="text-sm opacity-70">No people yet.</p>
+    {:else}
+      <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {#each persons as p (p.name)}
+          {@const own = ownedBy(p.name)}
+          {@const accounts = sendersOf(p.name)}
+          {@const invited = invitesOf(p.name)}
+          <li class="d-card d-card-border bg-base-100 shadow-xs">
+            <div class="d-card-body gap-2.5 p-4">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="wrap-any min-w-0 text-base font-semibold">{p.name}</h2>
+                <div class="flex shrink-0 items-center gap-1">
+                  {#if p.operator}<span class="d-badge d-badge-sm d-badge-warning">operator</span>{/if}
+                  {#if accounts.length === 0 && invited.length === 0}<span class="d-badge d-badge-sm d-badge-ghost" title="No chat account is theirs: pao acts on no message from them">no account</span>{/if}
+                  {#if invited.length}<span class="d-badge d-badge-sm d-badge-info d-badge-soft">invited</span>{/if}
                 </div>
-                <ul class="flex flex-col gap-1.5 text-sm">
-                  <li>
-                    {#if sendersOf(p.name).length}
-                      Writes from
-                      {#each sendersOf(p.name) as b, i (b.channel + "\u0000" + b.sender)}
-                        {i ? ", " : ""}<span class="wrap-any font-medium">{b.sender}</span> on {b.channel}
-                        <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={busy} onclick={() => unbindSender(b)} aria-label={`Stop treating ${b.sender} on ${b.channel} as ${p.name}`}>✕</button>
-                      {/each}
-                    {:else}
-                      <span class="opacity-70">No chat account is theirs yet, so pao acts on no message from them.</span>
-                    {/if}
-                  </li>
-                  {#each invitesOf(p.name) as i (i.id)}
-                    <li class="opacity-80">
-                      Invited, until {when(i.expires)}
-                      <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={busy} onclick={() => uninvite(i)}>Revoke</button>
-                    </li>
-                  {/each}
-                  <li>Their questions go to {p.permission ? p.permission : "their private chat"}.</li>
-                  <li>
-                    {#if (p.tags ?? []).length}
-                      Can give agents and tasks: <span class="font-medium">{(p.tags ?? []).join(", ")}</span>
-                    {:else}
-                      <span class="opacity-70">Can give no tags to agents or tasks.</span>
-                    {/if}
-                  </li>
-                  {#if own.length}<li>Owns the conversation{own.length === 1 ? "" : "s"} {own.join(", ")}.</li>{/if}
-                  {#if p.skills}<li>Has their own skills, from <code class="wrap-any">{p.skills}</code>.</li>{/if}
-                </ul>
-                <div class="flex flex-wrap gap-2">
-                  <button class="d-btn d-btn-xs d-btn-outline" disabled={busy} onclick={() => { iPerson = p.name; document.getElementById("i-hours")?.focus(); }}>Invite them</button>
-                  <button class="d-btn d-btn-xs d-btn-outline" disabled={busy} onclick={() => { sPerson = p.name; document.getElementById("s-sender")?.focus(); }}>Add a chat account</button>
-                </div>
-
-                {#if current && current.name === p.name}
-                  <div class="rounded-box flex flex-col gap-4 bg-base-200 p-4 text-sm">
-                    <div class="flex flex-col gap-1">
-                      <span class="font-medium">Act as the operator</span>
-                      <span class="opacity-70">They can then do anything the operator can, from their own messages.</span>
-                      <div><button class="d-btn d-btn-sm" disabled={busy} onclick={() => toggleOperator(current)}>{current.operator ? "Stop it" : "Let them"}</button></div>
-                    </div>
-                    <label class="flex flex-col gap-1">
-                      <span class="font-medium">Questions about their agents go to</span>
-                      <span class="flex flex-wrap gap-2">
-                        <select class="d-select d-select-sm" bind:value={draftPermission}>
-                          <option value="">their private chat</option>
-                          {#each ownChannels as c (c)}<option value={c}>{c}</option>{/each}
-                          {#if draftPermission && !ownChannels.includes(draftPermission)}<option value={draftPermission}>{draftPermission}</option>{/if}
-                        </select>
-                        <button class="d-btn d-btn-sm" disabled={busy || draftPermission === (current.permission ?? "")} onclick={() => savePermission(current)}>Save</button>
-                      </span>
-                    </label>
-                    <div class="flex flex-col gap-1">
-                      <TagPicker bind:value={draftTags} mode="known" legend="Tags they can give: the most they can put on a task, trigger or agent" {onLost} />
-                      <div><button class="d-btn d-btn-sm" disabled={busy} onclick={() => saveTags(current)}>Save tags</button></div>
-                    </div>
-                    <label class="flex flex-col gap-1">
-                      <span class="font-medium">Their own skills: a directory on this node</span>
-                      <span class="flex flex-wrap gap-2">
-                        <input class="d-input d-input-sm min-w-0 flex-1" bind:value={draftSkills} placeholder="none" />
-                        <button class="d-btn d-btn-sm" disabled={busy || draftSkills.trim() === (current.skills ?? "")} onclick={() => saveSkills(current)}>Save</button>
-                      </span>
-                    </label>
-                  </div>
-                {/if}
               </div>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-
-    {#if persons.length}
-      <form class="d-card d-card-border bg-base-100" onsubmit={bind}>
-        <div class="d-card-body gap-3 p-5">
-          <h2 class="d-card-title text-base">Add a chat account</h2>
-          <p class="text-sm opacity-70">A sender id on a connection that belongs to a person. pao acts on a message only from an account that is someone's. Or invite them, and they add their own.</p>
-          <div class="grid gap-3 sm:grid-cols-3">
-            <label class="d-fieldset p-0">
-              <span class="d-fieldset-legend">Connection</span>
-              {#if providers.length}
-                <select class="d-select w-full" bind:value={sProvider}>{#each providers as pr (pr)}<option value={pr}>{pr}</option>{/each}</select>
-              {:else}
-                <input class="d-input w-full" bind:value={sProvider} placeholder="connection name" required />
+              <div class="flex flex-wrap gap-1.5">
+                {#each p.tags ?? [] as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{:else}<span class="text-xs opacity-60">gives no tags</span>{/each}
+              </div>
+              <details class="d-collapse d-collapse-arrow border border-base-300" open={editing === p.name}>
+                <summary class="d-collapse-title min-h-0 py-2 text-xs opacity-80">
+                  {accounts.length} {accounts.length === 1 ? "account" : "accounts"}{own.length ? ` · ${own.length} ${own.length === 1 ? "conversation" : "conversations"}` : ""}
+                </summary>
+                <div class="d-collapse-content flex flex-col gap-3 text-sm">
+                  <div>
+                    <div class="text-xs font-semibold opacity-70">Chat accounts</div>
+                    {#each accounts as b (b.channel + "\u0000" + b.sender)}
+                      <div class="flex items-center gap-2"><span class="wrap-any">{b.sender}</span><span class="text-xs opacity-60">{b.channel}</span><button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={busy} onclick={() => unbindSender(b)} aria-label={`Stop treating ${b.sender} on ${b.channel} as ${p.name}`}>✕</button></div>
+                    {:else}
+                      <div class="opacity-60">none</div>
+                    {/each}
+                    {#each invited as i (i.id)}
+                      <div class="flex items-center gap-2 opacity-80">invited until {when(i.expires)}<button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={busy} onclick={() => uninvite(i)}>Revoke</button></div>
+                    {/each}
+                    <div class="mt-1 flex gap-1">
+                      <button class="d-btn d-btn-xs d-btn-outline" disabled={busy} onclick={() => { adding = adding === p.name ? "" : p.name; inviting = ""; sPerson = p.name; }}>Add account</button>
+                      <button class="d-btn d-btn-xs d-btn-outline" disabled={busy} onclick={() => { inviting = inviting === p.name ? "" : p.name; adding = ""; iPerson = p.name; }}>Invite</button>
+                    </div>
+                    {#if adding === p.name}
+                      <form class="mt-2 flex flex-wrap gap-2" onsubmit={bind}>
+                        {#if providers.length}
+                          <select class="d-select d-select-sm w-auto" aria-label="Connection" bind:value={sProvider}>{#each providers as pr (pr)}<option value={pr}>{pr}</option>{/each}</select>
+                        {:else}
+                          <input class="d-input d-input-sm w-32" aria-label="Connection" bind:value={sProvider} placeholder="connection" required />
+                        {/if}
+                        <input id="s-sender" class="d-input d-input-sm min-w-0 flex-1" aria-label="Sender id" bind:value={sSender} placeholder="sender id" required />
+                        <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={busy || !sSender.trim() || !sProvider.trim()}>Add</button>
+                      </form>
+                    {/if}
+                    {#if inviting === p.name}
+                      <form class="mt-2 flex flex-wrap gap-2" onsubmit={issue}>
+                        <input id="i-hours" class="d-input d-input-sm min-w-0 flex-1" aria-label="Valid for, in hours" bind:value={iHours} inputmode="decimal" placeholder="hours valid (default)" />
+                        <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={busy}>Invite</button>
+                      </form>
+                    {/if}
+                  </div>
+                  <div class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                    <span class="opacity-70">Questions</span><span class="wrap-any">{p.permission || "private chat"}</span>
+                    {#if own.length}<span class="opacity-70">Owns</span><span class="wrap-any">{own.join(", ")}</span>{/if}
+                    {#if p.skills}<span class="opacity-70">Skills</span><code class="wrap-any">{p.skills}</code>{/if}
+                  </div>
+                </div>
+              </details>
+              <div class="flex items-center gap-1">
+                <button class="d-btn d-btn-xs d-btn-ghost" disabled={busy} aria-expanded={editing === p.name} onclick={() => edit(p)}>{editing === p.name ? "Close" : "Edit"}</button>
+                <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={busy} onclick={() => remove(p)}>Remove</button>
+              </div>
+              {#if current && current.name === p.name}
+                <div class="flex flex-col gap-3 rounded-box bg-base-200 p-3 text-sm">
+                  <div class="flex items-center justify-between gap-2">
+                    <span>Acts as the operator</span>
+                    <button class="d-btn d-btn-xs" disabled={busy} onclick={() => toggleOperator(current)}>{current.operator ? "Stop" : "Allow"}</button>
+                  </div>
+                  <label class="flex flex-col gap-1">
+                    <span>Questions go to</span>
+                    <span class="flex gap-2">
+                      <select class="d-select d-select-sm min-w-0 flex-1" bind:value={draftPermission}>
+                        <option value="">private chat</option>
+                        {#each ownChannels as c (c)}<option value={c}>{c}</option>{/each}
+                        {#if draftPermission && !ownChannels.includes(draftPermission)}<option value={draftPermission}>{draftPermission}</option>{/if}
+                      </select>
+                      <button class="d-btn d-btn-sm" disabled={busy || draftPermission === (current.permission ?? "")} onclick={() => savePermission(current)}>Save</button>
+                    </span>
+                  </label>
+                  <div class="flex flex-col gap-1">
+                    <TagPicker bind:value={draftTags} mode="known" legend="Tags they can give" {onLost} />
+                    <div><button class="d-btn d-btn-sm" disabled={busy} onclick={() => saveTags(current)}>Save tags</button></div>
+                  </div>
+                  <label class="flex flex-col gap-1">
+                    <span>Own skills directory</span>
+                    <span class="flex gap-2">
+                      <input class="d-input d-input-sm min-w-0 flex-1" bind:value={draftSkills} placeholder="none" />
+                      <button class="d-btn d-btn-sm" disabled={busy || draftSkills.trim() === (current.skills ?? "")} onclick={() => saveSkills(current)}>Save</button>
+                    </span>
+                  </label>
+                </div>
               {/if}
-            </label>
-            <label class="d-fieldset p-0">
-              <span class="d-fieldset-legend">Sender id, as the connection gives it</span>
-              <input id="s-sender" class="d-input w-full" bind:value={sSender} required />
-            </label>
-            <label class="d-fieldset p-0">
-              <span class="d-fieldset-legend">Is</span>
-              <select class="d-select w-full" bind:value={sPerson}>{#each persons as pp (pp.name)}<option value={pp.name}>{pp.name}</option>{/each}</select>
-            </label>
-          </div>
-          <div><button class="d-btn d-btn-primary d-btn-sm" type="submit" disabled={busy || !sSender.trim() || !sProvider.trim()}>Add</button></div>
-        </div>
-      </form>
+            </div>
+          </li>
+        {/each}
+      </ul>
     {/if}
-
-    {#if persons.length}
-      <form class="d-card d-card-border bg-base-100" onsubmit={issue}>
-        <div class="d-card-body gap-3 p-5">
-          <h2 class="d-card-title text-base">Invite someone</h2>
-          <p class="text-sm opacity-70">An invitation lets a person add their own chat account: they send <code>/register</code> and the code to the bot. Each code works once.</p>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label class="d-fieldset p-0">
-              <span class="d-fieldset-legend">Who</span>
-              <select class="d-select w-full" bind:value={iPerson}>{#each persons as pp (pp.name)}<option value={pp.name}>{pp.name}</option>{/each}</select>
-            </label>
-            <label class="d-fieldset p-0">
-              <span class="d-fieldset-legend">Valid for, in hours (optional)</span>
-              <input id="i-hours" class="d-input w-full" bind:value={iHours} inputmode="decimal" placeholder="the node's default" />
-            </label>
-          </div>
-          <div><button class="d-btn d-btn-primary d-btn-sm" type="submit" disabled={busy || !iPerson}>Invite</button></div>
-        </div>
-      </form>
-    {/if}
-
-    <div class="d-card d-card-border bg-base-100">
-      <div class="d-card-body gap-3 p-5">
-        <h2 class="d-card-title text-lg">What agents can reach</h2>
-        <p class="text-sm opacity-70">
-          Which other agents each agent can talk to and manage. The tools an agent can use come from the tags it carries, shown on <a class="d-link" href="#/agents">Agents</a>.
-        </p>
-        {#if agentSubjects.length === 0}
-          <p class="text-sm opacity-70">No agent has been given anything here.</p>
+  {:else if tab === "access"}
+    {#each reachers as subj (subj)}
+      <div class="flex flex-col gap-2">
+        <h2 class="text-sm font-semibold">
+          {subj === "operator" ? "You" : subj.slice("agent:".length)}
+          <span class="font-normal opacity-60">{subj === "operator" ? (operators.length ? `· also ${operators.join(", ")}` : "") : "· agent"}</span>
+        </h2>
+        {#if of(subj).length === 0}
+          <p class="text-sm opacity-60">reaches nothing yet</p>
         {:else}
-          <ul class="flex flex-col gap-3">
-            {#each agentSubjects as subj (subj)}
-              <li>
-                <span class="font-medium">{subj.slice("agent:".length)}</span> can
-                <ul class="mt-1 flex flex-col gap-1.5">
-                  {#each of(subj) as g (key(g))}
-                    <li class="rounded-box flex flex-wrap items-center justify-between gap-2 border border-base-300 px-3 py-2 text-sm">
-                      <span class="wrap-any">{reachText(g)}</span>
-                      <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={busy} onclick={() => ungrant(g)}>Take away</button>
-                    </li>
-                  {/each}
-                </ul>
-              </li>
-            {/each}
-          </ul>
+          <ul class="flex flex-col gap-1.5">{#each of(subj) as g (key(g))}{@render grantLine(g)}{/each}</ul>
         {/if}
       </div>
-    </div>
-
-    <form class="d-card d-card-border bg-base-100" onsubmit={grant}>
-      <div class="d-card-body gap-3 p-5">
-        <h2 class="d-card-title text-base">Let someone reach more</h2>
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label class="d-fieldset p-0">
-            <span class="d-fieldset-legend">Who</span>
-            <select class="d-select w-full" bind:value={gSubject}>
-              <option value="operator">you, the operator</option>
-              {#each agents as a (a.name)}<option value={`agent:${a.name}`}>the agent {a.name}</option>{/each}
-            </select>
-          </label>
-          <label class="d-fieldset p-0">
-            <span class="d-fieldset-legend">Can reach</span>
-            <select class="d-select w-full" bind:value={gKind}>
-              <option value="agent">agents</option>
-              <option value="tool">tools</option>
-            </select>
-          </label>
-          <label class="d-fieldset p-0">
-            <span class="d-fieldset-legend">Which</span>
-            <select class="d-select w-full" bind:value={gBy}>
-              <option value="tag">every one with a tag</option>
-              <option value="name">one, by name</option>
-            </select>
-          </label>
-          <label class="d-fieldset p-0">
-            <span class="d-fieldset-legend">{gBy === "tag" ? "Tag" : gKind === "tool" ? "Tool" : "Agent"}</span>
-            <input class="d-input w-full" bind:value={gValue} list={gBy === "tag" ? "g-tags" : gKind === "tool" ? "g-tools" : "g-agents"} required />
-          </label>
+    {/each}
+    <details class="d-collapse d-collapse-arrow d-card-border bg-base-100">
+      <summary class="d-collapse-title text-sm font-semibold">Give access</summary>
+      <form class="d-collapse-content flex flex-col gap-3" onsubmit={grant}>
+        <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <select class="d-select d-select-sm w-full" aria-label="Who" bind:value={gSubject}>
+            <option value="operator">you</option>
+            {#each agents as a (a.name)}<option value={`agent:${a.name}`}>agent {a.name}</option>{/each}
+          </select>
+          <select class="d-select d-select-sm w-full" aria-label="Reaches" bind:value={gKind}>
+            <option value="agent">agents</option>
+            <option value="tool">tools</option>
+          </select>
+          <select class="d-select d-select-sm w-full" aria-label="Which" bind:value={gBy}>
+            <option value="tag">with a tag</option>
+            <option value="name">one, by name</option>
+          </select>
+          <input class="d-input d-input-sm w-full" aria-label={gBy === "tag" ? "Tag" : gKind === "tool" ? "Tool" : "Agent"} bind:value={gValue} list={gBy === "tag" ? "g-tags" : gKind === "tool" ? "g-tools" : "g-agents"} placeholder={gBy === "tag" ? "tag" : gKind === "tool" ? "tool" : "agent"} required />
         </div>
         <datalist id="g-tags">{#each tagNames as t (t)}<option value={t}></option>{/each}</datalist>
         <datalist id="g-tools">{#each toolNames as t (t)}<option value={t}></option>{/each}</datalist>
         <datalist id="g-agents">{#each agents as a (a.name)}<option value={a.name}></option>{/each}</datalist>
-        {#if gSubject !== "operator" && gKind === "tool"}
-          <p class="text-sm opacity-70">An agent gets a tool from a tag it carries, not from here; pao refuses most of these and says what to do instead.</p>
-        {/if}
+        {#if gSubject !== "operator" && gKind === "tool"}<p class="text-xs opacity-70">An agent gets tools from its tags; pao refuses most of these.</p>{/if}
         <div><button class="d-btn d-btn-primary d-btn-sm" type="submit" disabled={busy || !gValue.trim()}>Give</button></div>
-      </div>
-    </form>
-
-    <div class="d-card d-card-border bg-base-100">
-      <div class="d-card-body gap-2 p-5">
-        <h2 class="d-card-title text-lg">Rules everyone is held to</h2>
-        <p class="text-sm opacity-70">
-          Whatever is given above, these still hold, for the operator too: a call they match is refused, or asked about first. They come from this node's policy and from tags.
-        </p>
-        {#if rules.length === 0 && execDenies.length === 0}
-          <p class="text-sm opacity-70">No rules.</p>
-        {:else}
-          <ul class="flex flex-col gap-2">
-            {#each rules as f, i (i)}
-              <li class="rounded-box border border-base-300 p-3"><span class="wrap-any font-medium">{toolOf(f)}</span><FenceLine fence={f} /></li>
-            {/each}
-          </ul>
-        {/if}
-        {#each execDenies as e (e.tag)}
-          <div class="rounded-box border border-base-300 p-3">
-            <span class="wrap-any font-medium">Running commands on {e.hosts.join(", ")}</span>
-            {#each e.deny as t (t)}
-              <div class="mt-2 flex items-start gap-2 rounded-field border-l-4 border-error bg-error/10 px-2 py-1.5 text-sm">
-                <span class="font-bold text-error" aria-hidden="true">✕</span>
-                <div class="min-w-0">Never runs <code class="wrap-any">{t}</code> <span class="text-xs opacity-80">(rule on the {e.tag} tag)</span></div>
-              </div>
-            {/each}
-          </div>
-        {/each}
-      </div>
-    </div>
-
+      </form>
+    </details>
     <details class="d-collapse d-collapse-arrow d-card-border bg-base-100">
-      <summary class="d-collapse-title font-medium">Every grant, as stored ({grantList.length})</summary>
+      <summary class="d-collapse-title text-sm font-semibold">As stored <span class="font-normal opacity-60">· {grantList.length}</span></summary>
       <div class="d-collapse-content overflow-x-auto text-sm">
         <table class="d-table d-table-sm">
           <thead><tr><th>Who</th><th>Reaches</th></tr></thead>
@@ -596,5 +519,45 @@
         </table>
       </div>
     </details>
+  {:else}
+    <p class="text-sm opacity-70">These hold for everyone, you included.</p>
+    {#if ruleCount === 0}
+      <p class="text-sm opacity-60">No rules.</p>
+    {:else}
+      <ul class="flex flex-col gap-1.5">
+        {#each rules as f, i (i)}
+          <li>
+            <details class="d-collapse d-collapse-arrow rounded-box border border-base-300 bg-base-100">
+              <summary class="d-collapse-title flex min-h-0 flex-wrap items-center gap-2 py-2.5 pe-10 text-sm">
+                <span class={["d-badge d-badge-sm", f.effect === "deny" ? "d-badge-error" : "d-badge-warning"]}>{f.effect === "deny" ? "deny" : "ask"}</span>
+                <span class="wrap-any font-medium">{toolOf(f)}</span>
+                {#if f.source === "tag" && f.tag}<TagChip name={f.tag} deny={marks.get(f.tag)?.deny} ask={marks.get(f.tag)?.ask} />{:else}<span class="text-xs opacity-60">policy</span>{/if}
+              </summary>
+              <div class="d-collapse-content text-sm">
+                <div>{fenceText(f)}</div>
+                {#if f.input}<code class="wrap-any block">{f.input}</code>{:else if f.match}<code class="wrap-any block">{f.match}</code>{/if}
+                <div class="text-xs opacity-60">{fenceSource(f)}</div>
+              </div>
+            </details>
+          </li>
+        {/each}
+        {#each execDenies as e (e.tag)}
+          <li>
+            <details class="d-collapse d-collapse-arrow rounded-box border border-base-300 bg-base-100">
+              <summary class="d-collapse-title flex min-h-0 flex-wrap items-center gap-2 py-2.5 pe-10 text-sm">
+                <span class="d-badge d-badge-sm d-badge-error">deny</span>
+                <span class="font-medium">Commands on hosts</span>
+                <TagChip name={e.tag} deny={marks.get(e.tag)?.deny} ask={marks.get(e.tag)?.ask} />
+                <span class="text-xs opacity-60">{e.deny.length}</span>
+              </summary>
+              <div class="d-collapse-content text-sm">
+                <div class="text-xs opacity-70">On {e.hosts.join(", ")}, never runs:</div>
+                <ul class="ml-4 list-disc">{#each e.deny as t, k (k)}<li class="wrap-any"><code>{t}</code></li>{/each}</ul>
+              </div>
+            </details>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
 </section>
