@@ -117,6 +117,7 @@
       <div class="mt-2 flex flex-wrap gap-2">
         <a class="d-btn d-btn-primary d-btn-sm" href="#/tasks/new">New task</a>
         <a class="d-btn d-btn-outline d-btn-sm" href="#/triggers/new">New schedule</a>
+        <button class="d-btn d-btn-ghost d-btn-sm" onclick={() => ((error = ""), load())}>Refresh</button>
       </div>
     </div>
     <div role="tablist" class="d-tabs d-tabs-box d-tabs-sm">
