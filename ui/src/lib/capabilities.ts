@@ -145,3 +145,36 @@ export function toolOf(f: { tool: string }): string {
   const [srv, ...rest] = t.split("__");
   return rest.length ? `${rest.join("__")} from ${srv}` : t;
 }
+
+// A Group is what one tag gives, with a count of every restriction inside,
+// so a folded group still shows that a deny or ask exists.
+export interface Group {
+  via: string;
+  statements: Statement[];
+  summary: string[];
+  asks: number;
+  denies: number;
+}
+
+const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// groups gathers the statements by the tag that gives them, in the order the
+// tags first appear.
+export function groups(statements: Statement[]): Group[] {
+  const by = new Map<string, Statement[]>();
+  for (const s of statements) by.set(s.via, [...(by.get(s.via) ?? []), s]);
+  return [...by].map(([via, ss]) => {
+    const n = (k: Statement["kind"]) => ss.filter((s) => s.kind === k).length;
+    // a rule on a tool with several hosts sits on each host's statement: count it once
+    const fences = [...new Map(ss.flatMap((s) => s.fences).map((f) => [JSON.stringify(f), f])).values()];
+    const refused = new Set(ss.flatMap((s) => s.deny ?? []));
+    const asks = fences.filter((f) => f.effect === "ask").length;
+    const denies = fences.filter((f) => f.effect === "deny").length + refused.size;
+    const summary: string[] = [];
+    if (n("tool")) summary.push(counted(n("tool"), "tool", "tools"));
+    if (n("exec")) summary.push(counted(n("exec"), "host", "hosts"));
+    if (n("skill")) summary.push(counted(n("skill"), "skill", "skills"));
+    if (n("unattended")) summary.push("can run on its own");
+    return { via, statements: ss, summary, asks, denies };
+  });
+}

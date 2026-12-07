@@ -4,7 +4,7 @@
   import FenceLine from "../components/FenceLine.svelte";
   import { node, recipes, channels, bundles, fences, agentAction, spawn, kill, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
   import { tagDiff } from "../lib/tags";
-  import { capabilities, unplaced, toolOf } from "../lib/capabilities";
+  import { capabilities, unplaced, toolOf, groups } from "../lib/capabilities";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let agents: Agent[] = $state([]);
@@ -165,28 +165,43 @@
                 <p class="text-sm opacity-70">Nothing beyond its own built-in tools yet.</p>
               {:else}
                 <ul class="flex flex-col gap-2">
-                  {#each c.statements as s, i (i)}
-                    <li class="rounded-box border border-base-300 p-3">
-                      <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                        <span class="wrap-any font-medium">{s.text}</span>
-                        <span class="text-xs opacity-50">from {s.via}</span>
-                      </div>
-                      {#if s.note}<p class="mt-1 text-sm opacity-70">{s.note}</p>{/if}
-                      {#if s.allow?.length}
-                        <details class="mt-2 text-sm">
-                          <summary class="cursor-pointer opacity-80">Commands its rules allow ({s.allow.length})</summary>
-                          <ul class="mt-1 ml-4 list-disc">{#each s.allow as t (t)}<li class="wrap-any"><code>{t}</code></li>{/each}</ul>
-                        </details>
-                      {:else if s.kind === "exec" && s.allow}
-                        <p class="mt-1 text-sm opacity-70">No command is allowed by rule; each one asks you first.</p>
-                      {/if}
-                      {#each s.deny ?? [] as t (t)}
-                        <div class="mt-2 flex items-start gap-2 rounded-field border-l-4 border-error bg-error/10 px-2 py-1.5 text-sm">
-                          <span class="font-bold text-error" aria-hidden="true">✕</span>
-                          <div class="min-w-0">Never runs <code class="wrap-any">{t}</code> <span class="text-xs opacity-80">(rule on the {s.via} tag)</span></div>
+                  {#each groups(c.statements) as g (g.via)}
+                    <li>
+                      <details class="d-collapse d-collapse-arrow rounded-box border border-base-300 bg-base-100">
+                        <summary class="d-collapse-title flex min-h-0 flex-wrap items-center gap-x-2 gap-y-1 py-3 pe-10 text-sm">
+                          <span class="font-semibold">{g.via}</span>
+                          {#if g.summary.length}<span class="opacity-60">· {g.summary.join(" · ")}</span>{/if}
+                          {#if g.asks}<span class="d-badge d-badge-sm d-badge-warning">{g.asks} {g.asks === 1 ? "ask" : "asks"}</span>{/if}
+                          {#if g.denies}<span class="d-badge d-badge-sm d-badge-error">{g.denies} {g.denies === 1 ? "deny" : "denies"}</span>{/if}
+                        </summary>
+                        <div class="d-collapse-content">
+                          <ul class="flex flex-col gap-2">
+                            {#each g.statements as s, i (i)}
+                            <li class="rounded-box border border-base-300 p-3">
+                              <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                                <span class="wrap-any font-medium">{s.text}</span>
+                              </div>
+                              {#if s.note}<p class="mt-1 text-sm opacity-70">{s.note}</p>{/if}
+                              {#if s.allow?.length}
+                                <details class="mt-2 text-sm">
+                                  <summary class="cursor-pointer opacity-80">Commands its rules allow ({s.allow.length})</summary>
+                                  <ul class="mt-1 ml-4 list-disc">{#each s.allow as t (t)}<li class="wrap-any"><code>{t}</code></li>{/each}</ul>
+                                </details>
+                              {:else if s.kind === "exec" && s.allow}
+                                <p class="mt-1 text-sm opacity-70">No command is allowed by rule; each one asks you first.</p>
+                              {/if}
+                              {#each s.deny ?? [] as t (t)}
+                                <div class="mt-2 flex items-start gap-2 rounded-field border-l-4 border-error bg-error/10 px-2 py-1.5 text-sm">
+                                  <span class="font-bold text-error" aria-hidden="true">✕</span>
+                                  <div class="min-w-0">Never runs <code class="wrap-any">{t}</code> <span class="text-xs opacity-80">(rule on the {s.via} tag)</span></div>
+                                </div>
+                          {/each}
+                          {#each s.fences as f, j (j)}<FenceLine fence={f} />{/each}
+                        </li>
+                            {/each}
+                          </ul>
                         </div>
-                      {/each}
-                      {#each s.fences as f, j (j)}<FenceLine fence={f} />{/each}
+                      </details>
                     </li>
                   {/each}
                 </ul>
