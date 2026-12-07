@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { tasks, triggers, fireTrigger, resumeTrigger, type Task, type Trigger } from "../lib/api";
+  import { tasks, triggers, fireTrigger, resumeTrigger, bundles, fences, type Task, type Trigger } from "../lib/api";
   import { terminal, warns, statusText } from "../lib/tasks";
   import { whenText } from "../lib/triggers";
+  import TagChip from "../components/TagChip.svelte";
+  import { tagRules } from "../lib/tagrules";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let all = $state<Task[] | null>(null);
@@ -14,6 +16,15 @@
   let made = $state("");
   // a payload for each by-hand start, by trigger name
   let payloads = $state<Record<string, string>>({});
+  // the tab shown
+  let tab = $state<"tasks" | "schedules" | "ended">("tasks");
+  // the chips' deny and ask marks; the page works without them
+  let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
+  onMount(() => {
+    Promise.all([bundles(), fences()])
+      .then(([bs, fs]) => (marks = new Map(bs.map((b) => [b.name, tagRules(b, b.name, fs)]))))
+      .catch(onLost);
+  });
 
   const newest = (a: Task, b: Task) => b.updated.localeCompare(a.updated);
   const needs = (t: Task) => warns(t.status) || !!t.unaccepted;
@@ -73,42 +84,45 @@
   const maker = (m: string) => m.replace(/^agent:/, "");
 </script>
 
+{#snippet chips(tags: string[])}
+  {#each tags as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{/each}
+{/snippet}
+
 {#snippet taskCard(t: Task)}
   <li class="d-card d-card-border bg-base-100 shadow-xs">
     <div class="d-card-body gap-2 p-4">
-      <div class="flex flex-wrap items-start justify-between gap-2">
+      <div class="flex items-start justify-between gap-2">
         <a class="wrap-any min-w-0 font-semibold hover:underline" href={href(t.id)}>{t.title}</a>
-        <span class={["d-badge d-badge-sm", warns(t.status) ? "d-badge-warning" : terminal(t.status) ? "d-badge-ghost" : "d-badge-info d-badge-soft"]}>
+        <span class={["d-badge d-badge-sm shrink-0", warns(t.status) ? "d-badge-warning" : terminal(t.status) ? "d-badge-ghost" : "d-badge-info d-badge-soft"]}>
           {statusText(t.status, t.assignee)}
         </span>
       </div>
-      {#if t.unaccepted}
-        <p class="rounded-field border-l-4 border-warning bg-warning/15 px-2 py-1.5 text-sm">
-          An agent wrote part of it and you have not accepted that yet, so every action it takes asks you first.
-          <a class="d-link" href={href(t.id)}>Read and accept</a>
-        </p>
-      {:else if t.still_ask}
-        <p class="text-sm opacity-80">Asks you before every action.</p>
-      {/if}
-      <p class="text-sm opacity-70">
-        {#if t.tags.length}Uses what {t.tags.join(", ")} allow{t.tags.length === 1 ? "s" : ""}.{" "}{/if}
-        {#if t.trigger}Started by <a class="d-link" href={triggerHref(t.trigger)}>{t.trigger}</a>.{" "}{:else if t.maker}Set up by {maker(t.maker)}.{" "}{/if}
-        Updated {when(t.updated)}.
-      </p>
+      <div class="flex flex-wrap items-center gap-1.5">
+        {@render chips(t.tags)}
+        {#if t.unaccepted}<a class="d-badge d-badge-sm d-badge-warning" href={href(t.id)} title="An agent wrote part of it: every action asks you until you accept it">not accepted</a>
+        {:else if t.still_ask}<span class="d-badge d-badge-sm d-badge-ghost" title="Asks you before every action">asks first</span>{/if}
+      </div>
+      <div class="flex flex-wrap gap-x-2 text-xs opacity-60">
+        {#if t.trigger}<a class="d-link" href={triggerHref(t.trigger)}>{t.trigger}</a>{:else if t.maker}<span>by {maker(t.maker)}</span>{/if}
+        <span>{when(t.updated)}</span>
+      </div>
     </div>
   </li>
 {/snippet}
 
-<section class="flex flex-col gap-6">
+<section class="flex flex-col gap-4">
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-2xl font-bold tracking-tight">Tasks</h1>
-      <p class="mt-1 max-w-2xl opacity-70">What your agents are working on, and what starts work by itself.</p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <a class="d-btn d-btn-primary d-btn-sm" href="#/tasks/new">New task</a>
+        <a class="d-btn d-btn-outline d-btn-sm" href="#/triggers/new">New schedule</a>
+      </div>
     </div>
-    <div class="flex flex-wrap gap-2">
-      <a class="d-btn d-btn-primary d-btn-sm" href="#/tasks/new">New task</a>
-      <a class="d-btn d-btn-outline d-btn-sm" href="#/triggers/new">New schedule</a>
-      <button class="d-btn d-btn-ghost d-btn-sm" onclick={load}>Refresh</button>
+    <div role="tablist" class="d-tabs d-tabs-box d-tabs-sm">
+      <button role="tab" class={["d-tab", tab === "tasks" && "d-tab-active"]} aria-selected={tab === "tasks"} onclick={() => (tab = "tasks")}>Open <span class="ms-1 opacity-60">{open.length}</span></button>
+      <button role="tab" class={["d-tab", tab === "schedules" && "d-tab-active"]} aria-selected={tab === "schedules"} onclick={() => (tab = "schedules")}>Schedules <span class="ms-1 opacity-60">{(starters ?? []).length}</span></button>
+      <button role="tab" class={["d-tab", tab === "ended" && "d-tab-active"]} aria-selected={tab === "ended"} onclick={() => (tab = "ended")}>Ended <span class="ms-1 opacity-60">{ended.length}</span></button>
     </div>
   </div>
 
@@ -117,113 +131,66 @@
 
   {#if all === null || starters === null}
     {#if !error}<div class="flex justify-center py-12"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>{/if}
-  {:else}
+  {:else if tab === "tasks"}
     {#if asking.length}
-      <div class="flex flex-col gap-3">
-        <h2 class="text-lg font-semibold">Needs you</h2>
-        <ul class="grid gap-3 lg:grid-cols-2">
-          {#each asking as t (t.id)}{@render taskCard(t)}{/each}
-        </ul>
-      </div>
+      <h2 class="text-sm font-semibold">Needs you</h2>
+      <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{#each asking as t (t.id)}{@render taskCard(t)}{/each}</ul>
     {/if}
-
-    <div class="flex flex-col gap-3">
-      <h2 class="text-lg font-semibold">{asking.length ? "Under way" : "Open tasks"}</h2>
-      {#if going.length === 0}
-        <div class="d-card d-card-border bg-base-100"><div class="d-card-body p-4 opacity-70">{asking.length ? "Nothing else is open." : "No open tasks."}</div></div>
-      {:else}
-        <ul class="grid gap-3 lg:grid-cols-2">
-          {#each going as t (t.id)}{@render taskCard(t)}{/each}
-        </ul>
-      {/if}
-    </div>
-
-    <div class="d-card d-card-border bg-base-100">
-      <div class="d-card-body gap-3 p-5">
-        <h2 class="d-card-title text-lg">What starts work by itself</h2>
-        <p class="text-sm opacity-70">A schedule makes a task, or sends a reminder, at a time. A call from another system can do the same, with the key it was given.</p>
-        {#if byThemselves.length === 0}
-          <p class="text-sm opacity-70">Nothing starts by itself.</p>
-        {:else}
-          <ul class="flex flex-col gap-2">
-            {#each byThemselves as t (t.name)}
-              <li class="flex flex-wrap items-start justify-between gap-2 rounded-box border border-base-300 p-3">
-                <div class="min-w-0 text-sm">
-                  <div>
-                    <span class="font-medium">{whenText(t.signal)}</span>,
-                    {#if t.notify}reminds {!t.owner || t.owner === "operator" ? "you" : t.owner}: <span class="wrap-any italic">{t.notify}</span>
-                    {:else if t.task}makes the task <span class="wrap-any font-medium">{t.task.title}</span>
-                    {:else}does nothing yet{/if}
-                  </div>
-                  <div class="mt-1 opacity-70">
-                    <a class="d-link" href={triggerHref(t.name)}>{t.name}</a>
-                    · {#if t.fired}last {when(t.fired)}{#if t.last_task}, <a class="d-link" href={href(t.last_task)}>the task it made</a>{/if}{:else}never yet{/if}
-                  </div>
-                  {#if t.unaccepted}
-                    <p class="mt-1 rounded-field border-l-4 border-warning bg-warning/15 px-2 py-1.5">
-                      {t.maker ? maker(t.maker) : "An agent"} set this up and you have not accepted it, so what it starts asks you first.
-                      <a class="d-link" href={triggerHref(t.name)}>Read and accept</a>
-                    </p>
-                  {/if}
-                </div>
-                <div class="flex items-center gap-2">
-                  {#if t.state === "paused"}
-                    <span class="d-badge d-badge-sm d-badge-warning">paused</span>
-                    <button class="d-btn d-btn-sm d-btn-outline" disabled={!!busy} onclick={() => resume(t)}>{busy === "resume" + t.name ? "Resuming…" : "Resume"}</button>
-                  {/if}
-                  <a class="d-btn d-btn-sm d-btn-ghost" href={triggerHref(t.name) + "/edit"}>Change</a>
-                </div>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    </div>
-
-    <div class="d-card d-card-border bg-base-100">
-      <div class="d-card-body gap-3 p-5">
-        <h2 class="d-card-title text-lg">Ready to start by hand</h2>
-        <p class="text-sm opacity-70">Tasks saved to run again, and reminders sent only when you ask. Start one, with a note for the task to read if you like. Save another from any task's page with "Save as template".</p>
-        {#if byHand.length === 0}
-          <p class="text-sm opacity-70">None saved yet.</p>
-        {:else}
-          <ul class="flex flex-col gap-2">
-            {#each byHand as t (t.name)}
-              <li class="flex flex-col gap-2 rounded-box border border-base-300 p-3">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <a class="wrap-any min-w-0 font-medium hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? (t.notify ? `Reminder: ${t.notify}` : t.name)}</a>
-                  <div class="flex items-center gap-2">
-                    {#if t.state === "paused"}
-                      <span class="d-badge d-badge-sm d-badge-warning">paused</span>
-                      <button class="d-btn d-btn-sm d-btn-outline" disabled={!!busy} onclick={() => resume(t)}>{busy === "resume" + t.name ? "Resuming…" : "Resume"}</button>
-                    {/if}
-                    {#if t.unaccepted}<span class="d-badge d-badge-sm d-badge-warning">not accepted</span>{/if}
-                    <a class="d-btn d-btn-sm d-btn-ghost" href={triggerHref(t.name) + "/edit"}>Change</a>
-                    <a class="d-btn d-btn-sm d-btn-ghost" href={"#/triggers/new?copy=" + encodeURIComponent(t.name)}>Duplicate</a>
-                  </div>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  {#if !t.notify}<input class="d-input d-input-sm min-w-0 flex-1" aria-label={"Note for " + t.name} placeholder="a note for the task to read (optional)" bind:value={payloads[t.name]} />{/if}
-                  <button class="d-btn d-btn-sm d-btn-primary" disabled={!!busy || t.state === "paused"} onclick={() => start(t)}>{busy === "fire" + t.name ? "Starting…" : "Start"}</button>
-                </div>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    </div>
-
-    <details class="d-collapse d-collapse-arrow d-card-border bg-base-100">
-      <summary class="d-collapse-title font-semibold">Ended tasks ({ended.length})</summary>
-      <div class="d-collapse-content">
-        {#if ended.length === 0}
-          <p class="text-sm opacity-70">None yet.</p>
-        {:else}
-          <ul class="grid gap-3 lg:grid-cols-2">
-            {#each ended as t (t.id)}{@render taskCard(t)}{/each}
-          </ul>
-        {/if}
-      </div>
-    </details>
+    {#if asking.length && going.length}<h2 class="text-sm font-semibold">Under way</h2>{/if}
+    {#if going.length}
+      <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{#each going as t (t.id)}{@render taskCard(t)}{/each}</ul>
+    {:else if !asking.length}
+      <p class="text-sm opacity-70">No open tasks.</p>
+    {/if}
+  {:else if tab === "schedules"}
+    <h2 class="text-sm font-semibold">On their own</h2>
+    {#if byThemselves.length === 0}
+      <p class="text-sm opacity-70">Nothing starts by itself.</p>
+    {:else}
+      <ul class="flex flex-col gap-1.5">
+        {#each byThemselves as t (t.name)}
+          <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
+            <span class="d-badge d-badge-sm d-badge-ghost">{whenText(t.signal)}</span>
+            <a class="wrap-any min-w-0 font-medium hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? (t.notify ? `Reminder: ${t.notify}` : t.name)}</a>
+            {@render chips(t.task?.tags ?? [])}
+            {#if t.unaccepted}<a class="d-badge d-badge-sm d-badge-warning" href={triggerHref(t.name)} title="Set up by an agent: what it starts asks you until you accept it">not accepted</a>{/if}
+            {#if t.state === "paused"}<span class="d-badge d-badge-sm d-badge-warning">paused</span>{/if}
+            <span class="text-xs opacity-60">{t.fired ? `last ${when(t.fired)}` : "never yet"}</span>
+            <span class="ms-auto flex gap-1">
+              {#if t.state === "paused"}<button class="d-btn d-btn-xs d-btn-outline" disabled={!!busy} onclick={() => resume(t)}>{busy === "resume" + t.name ? "Resuming…" : "Resume"}</button>{/if}
+              <a class="d-btn d-btn-xs d-btn-ghost" href={triggerHref(t.name) + "/edit"}>Edit</a>
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    <h2 class="mt-2 text-sm font-semibold">By hand</h2>
+    {#if byHand.length === 0}
+      <p class="text-sm opacity-70">None saved. Save one from a task's page with "Save as template".</p>
+    {:else}
+      <ul class="flex flex-col gap-1.5">
+        {#each byHand as t (t.name)}
+          <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
+            <a class="wrap-any min-w-0 font-medium hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? (t.notify ? `Reminder: ${t.notify}` : t.name)}</a>
+            {@render chips(t.task?.tags ?? [])}
+            {#if t.unaccepted}<span class="d-badge d-badge-sm d-badge-warning">not accepted</span>{/if}
+            {#if t.state === "paused"}<span class="d-badge d-badge-sm d-badge-warning">paused</span>{/if}
+            <span class="ms-auto flex flex-wrap items-center gap-1">
+              {#if !t.notify}<input class="d-input d-input-xs w-40" aria-label={"Note for " + t.name} placeholder="note (optional)" bind:value={payloads[t.name]} />{/if}
+              {#if t.state === "paused"}<button class="d-btn d-btn-xs d-btn-outline" disabled={!!busy} onclick={() => resume(t)}>{busy === "resume" + t.name ? "Resuming…" : "Resume"}</button>{/if}
+              <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy || t.state === "paused"} onclick={() => start(t)}>{busy === "fire" + t.name ? "Starting…" : "Start"}</button>
+              <a class="d-btn d-btn-xs d-btn-ghost" href={triggerHref(t.name) + "/edit"}>Edit</a>
+              <a class="d-btn d-btn-xs d-btn-ghost" href={"#/triggers/new?copy=" + encodeURIComponent(t.name)}>Copy</a>
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {:else}
+    {#if ended.length === 0}
+      <p class="text-sm opacity-70">None yet.</p>
+    {:else}
+      <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{#each ended as t (t.id)}{@render taskCard(t)}{/each}</ul>
+    {/if}
   {/if}
 </section>
