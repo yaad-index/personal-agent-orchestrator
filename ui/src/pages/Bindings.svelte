@@ -9,6 +9,7 @@
     channelDefaults,
     setDefault,
     clearDefault,
+    people,
     type Agent,
     type Binding,
     type Channel,
@@ -19,10 +20,13 @@
   let chans: Channel[] = $state([]);
   let list: Binding[] = $state([]);
   let defaults: Record<string, string> = $state({});
+  let names: string[] = $state([]);
   let loaded = $state(false);
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");
+  let tab: "output" | "defaults" = $state("output");
+  let adding = $state(false);
 
   // the new binding
   let agent = $state("");
@@ -33,13 +37,27 @@
   let prefix = $state("");
 
   // A destination is the local channel, an admitted group or named topic, or a
-  // private conversation with a subject.
+  // private conversation with a person.
   const groupDests = $derived(chans.flatMap((c) => c.groups.map((g) => ({ to: `group:${g}`, label: `${g} (${c.name})` }))));
   // A default is set on a configured channel that takes chat, or a group.
   const defaultKeys = $derived([
-    ...chans.filter((c) => c.kind !== "local").map((c) => ({ key: c.name, label: `${c.name} (${c.kind})` })),
-    ...groupDests.map((g) => ({ key: g.to, label: g.label })),
+    ...chans.filter((c) => c.kind !== "local").map((c) => ({ key: c.name, name: c.name, kind: c.kind })),
+    ...chans.flatMap((c) => c.groups.map((g) => ({ key: `group:${g}`, name: g, kind: `group on ${c.name}` }))),
   ]);
+  const key = (b: Binding) => `${b.agent}\x00${b.stream || "stdout"}\x00${b.to}`;
+
+  // where a binding sends, in words
+  function where(to: string): string {
+    const [kind, rest] = [to.slice(0, to.indexOf(":")), to.slice(to.indexOf(":") + 1)];
+    if (to === "channel:local") return "the local channel";
+    if (kind === "group") return `group ${rest}`;
+    if (kind === "channel") return `channel ${rest}`;
+    if (kind === "private") {
+      const [who, on] = rest.split("@");
+      return on ? `${who}, privately on ${on}` : `${who}, privately`;
+    }
+    return to;
+  }
 
   async function load() {
     try {
@@ -49,14 +67,21 @@
       list = bs.bindings;
       defaults = Object.fromEntries(ds.defaults.map((d) => [d.channel ?? "", d.agent]));
       if (!agent && agents.length) agent = agents[0].name;
-      loaded = true;
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the bindings.";
+    } finally {
+      loaded = true;
     }
   }
 
-  onMount(load);
+  onMount(() => {
+    load();
+    // the names only fill the private picker's suggestions
+    people()
+      .then((ps) => (names = ps.map((p) => p.name)))
+      .catch(() => {});
+  });
 
   async function run(what: () => Promise<string>) {
     busy = true;
@@ -64,30 +89,38 @@
     notice = "";
     try {
       notice = await what();
+      return true;
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "That did not work.";
+      return false;
     } finally {
       busy = false;
       await load();
     }
   }
 
-  function add(e: SubmitEvent) {
+  async function add(e: SubmitEvent) {
     e.preventDefault();
     const to = dest === "private" ? `private:${privateTo.trim()}` : dest;
-    run(async () => {
+    const ok = await run(async () => {
       const b = await bind({ agent, stream, to, level: stream === "stdout" ? level.trim() || undefined : undefined, prefix: stream === "stdout" ? prefix.trim() || undefined : undefined });
-      prefix = "";
-      return `${b.agent}'s ${b.stream || "stdout"} now goes to ${b.to}.`;
+      return `${b.agent}'s ${b.stream === "stderr" ? "errors" : "replies"} now go to ${where(b.to)}.`;
     });
+    if (ok) {
+      adding = false;
+      prefix = "";
+      level = "";
+      privateTo = "";
+    }
   }
 
   function remove(b: Binding) {
-    if (!confirm(`Stop sending ${b.agent}'s ${b.stream || "stdout"} to ${b.to}?`)) return;
+    const what = b.stream === "stderr" ? "errors" : "replies";
+    if (!confirm(`Stop sending ${b.agent}'s ${what} to ${where(b.to)}?`)) return;
     run(async () => {
       await unbind(b);
-      return `${b.agent}'s ${b.stream || "stdout"} no longer goes to ${b.to}.`;
+      return `${b.agent}'s ${what} no longer go to ${where(b.to)}.`;
     });
   }
 
@@ -102,93 +135,128 @@
     });
 </script>
 
-<section>
-  <h1>Bindings</h1>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}<p class="ok" role="status">{notice}</p>{/if}
+<section class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-end justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight">Output routing</h1>
+      <p class="mt-1 text-sm opacity-70">Where each agent's output goes, and who answers a channel.</p>
+    </div>
+    <div role="tablist" class="d-tabs d-tabs-box d-tabs-sm">
+      <button role="tab" class={["d-tab", tab === "output" && "d-tab-active"]} aria-selected={tab === "output"} onclick={() => (tab = "output")}>Output <span class="ms-1 opacity-60">{list.length}</span></button>
+      <button role="tab" class={["d-tab", tab === "defaults" && "d-tab-active"]} aria-selected={tab === "defaults"} onclick={() => (tab = "defaults")}>Defaults <span class="ms-1 opacity-60">{defaultKeys.length}</span></button>
+    </div>
+  </div>
 
-  {#if loaded}
-    <h2>Where agents' output goes</h2>
-    {#if list.length === 0}
-      <p class="muted">No standing bindings.</p>
-    {:else}
-      <table class="bindings">
-        <thead><tr><th>Agent</th><th>Goes to</th><th class="wide-only">Level</th><th></th></tr></thead>
-        <tbody>
-          {#each list as b (b.agent + (b.stream ?? "") + b.to)}
-            <tr>
-              <td>{b.agent}<div class="muted small">{b.stream || "stdout"}{b.prefix ? ` · as ${b.prefix}` : ""}</div></td>
-              <td>{b.to}</td>
-              <td class="wide-only">{b.level || "—"}</td>
-              <td class="row-actions">
-                {#if b.from === "config"}
-                  <span class="muted small" title="Set in the configuration file">config</span>
-                {:else}
-                  <button class="link danger" disabled={busy} onclick={() => remove(b)}>Remove</button>
-                {/if}
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
+  {#if notice}<div class="d-alert d-alert-success d-alert-soft" role="status">{notice}</div>{/if}
+
+  {#if !loaded}
+    {#if !error}<div class="flex justify-center py-12"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>{/if}
+  {:else if tab === "output"}
+    {#if agents.length && !adding}
+      <div><button class="d-btn d-btn-primary d-btn-sm" onclick={() => (adding = true)}>Add a binding</button></div>
     {/if}
 
-    <h2>Bind an agent's output</h2>
-    {#if agents.length === 0}
-      <p class="muted">No agents to bind.</p>
-    {:else}
-      <form class="stack" onsubmit={add}>
-        <label for="b-agent">Agent</label>
-        <select id="b-agent" bind:value={agent}>
-          {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
-        </select>
-        <label for="b-stream">Output</label>
-        <select id="b-stream" bind:value={stream}>
-          <option value="stdout">its replies (stdout)</option>
-          <option value="stderr">its errors (stderr)</option>
-        </select>
-        <label for="b-dest">Goes to</label>
-        <select id="b-dest" bind:value={dest}>
-          <option value="channel:local">the local channel</option>
-          {#each groupDests as g (g.to)}<option value={g.to}>group {g.label}</option>{/each}
-          <option value="private">a private conversation…</option>
-        </select>
-        {#if dest === "private"}
-          <label for="b-private">With: a registered person by subject name, optionally @channel</label>
-          <input id="b-private" bind:value={privateTo} placeholder="alice or alice@telegram" required />
-        {/if}
-        {#if stream === "stdout"}
-          <label for="b-level">Level (optional): a number, or "log"</label>
-          <input id="b-level" bind:value={level} placeholder="the node's own" />
-          <label for="b-prefix">Shown as (optional): in place of the agent's name</label>
-          <input id="b-prefix" bind:value={prefix} />
-        {/if}
-        <button type="submit" disabled={busy || !agent}>Bind</button>
+    {#if adding}
+      <form class="d-card d-card-border bg-base-100" onsubmit={add}>
+        <div class="d-card-body gap-3 p-5">
+          <h2 class="d-card-title text-base">Add a binding</h2>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="d-fieldset p-0">
+              <span class="d-fieldset-legend">Agent</span>
+              <select class="d-select w-full" bind:value={agent}>
+                {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
+              </select>
+            </label>
+            <label class="d-fieldset p-0">
+              <span class="d-fieldset-legend">Goes to</span>
+              <select class="d-select w-full" bind:value={dest}>
+                <option value="channel:local">the local channel</option>
+                {#each groupDests as g (g.to)}<option value={g.to}>group {g.label}</option>{/each}
+                <option value="private">a person, privately…</option>
+              </select>
+            </label>
+            {#if dest === "private"}
+              <label class="d-fieldset p-0 sm:col-span-2">
+                <span class="d-fieldset-legend">With</span>
+                <input class="d-input w-full" bind:value={privateTo} list="b-people" placeholder="alice, or alice@channel" required autocomplete="off" />
+                <datalist id="b-people">{#each names as n, i (i)}<option value={n}></option>{/each}</datalist>
+              </label>
+            {/if}
+          </div>
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">More options</summary>
+            <div class="d-collapse-content grid gap-3 sm:grid-cols-3">
+              <label class="d-fieldset p-0">
+                <span class="d-fieldset-legend">Sends</span>
+                <select class="d-select d-select-sm w-full" bind:value={stream}>
+                  <option value="stdout">its replies</option>
+                  <option value="stderr">its errors</option>
+                </select>
+              </label>
+              {#if stream === "stdout"}
+                <label class="d-fieldset p-0">
+                  <span class="d-fieldset-legend">Level: a number, or log</span>
+                  <input class="d-input d-input-sm w-full" bind:value={level} placeholder="the node's own" />
+                </label>
+                <label class="d-fieldset p-0">
+                  <span class="d-fieldset-legend">Shown as</span>
+                  <input class="d-input d-input-sm w-full" bind:value={prefix} placeholder="its name" />
+                </label>
+              {/if}
+            </div>
+          </details>
+          <div class="flex gap-2">
+            <button class="d-btn d-btn-primary d-btn-sm" type="submit" disabled={busy || !agent}>Bind</button>
+            <button class="d-btn d-btn-ghost d-btn-sm" type="button" onclick={() => (adding = false)}>Cancel</button>
+          </div>
+        </div>
       </form>
     {/if}
 
-    <h2>Default agent of each channel</h2>
-    <p class="muted">A message on a channel or group that names no agent goes to its default.</p>
-    {#if defaultKeys.length === 0}
-      <p class="muted">No configured channels take chat on this node.</p>
+    {#if list.length === 0}
+      <p class="text-sm opacity-70">{agents.length ? "No agent's output is bound anywhere." : "No agents on this node."}</p>
     {:else}
-      <table class="defaults">
-        <thead><tr><th>Channel or group</th><th>Default agent</th></tr></thead>
-        <tbody>
-          {#each defaultKeys as d (d.key)}
-            <tr>
-              <td>{d.label}</td>
-              <td>
-                <select aria-label={`Default agent of ${d.key}`} value={defaults[d.key] ?? ""} disabled={busy} onchange={(e) => pick(d.key, (e.currentTarget as HTMLSelectElement).value)}>
-                  <option value="">none</option>
-                  {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
-                  {#if defaults[d.key] && !agents.some((a) => a.name === defaults[d.key])}<option value={defaults[d.key]}>{defaults[d.key]}</option>{/if}
-                </select>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+      <ul class="flex flex-col gap-2">
+        {#each list as b (key(b))}
+          <li class="flex flex-wrap items-center justify-between gap-2 rounded-box border border-base-300 bg-base-100 px-4 py-2.5">
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span class="font-semibold">{b.agent}</span>
+              <span class="opacity-50" aria-hidden="true">→</span>
+              <span class="wrap-any">{where(b.to)}</span>
+              {#if b.stream === "stderr"}<span class="d-badge d-badge-sm d-badge-warning d-badge-soft">errors</span>{/if}
+              {#if b.level}<span class="d-badge d-badge-sm d-badge-ghost">level {b.level}</span>{/if}
+              {#if b.prefix}<span class="d-badge d-badge-sm d-badge-ghost">as {b.prefix}</span>{/if}
+            </div>
+            {#if b.from === "config"}
+              <span class="d-badge d-badge-sm d-badge-outline" title="Set in the configuration file, and changed there">config</span>
+            {:else}
+              <button class="d-btn d-btn-ghost d-btn-xs text-error" disabled={busy} onclick={() => remove(b)}>Remove</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {:else}
+    <p class="text-sm opacity-70">A message that names no agent goes to its channel's default.</p>
+    {#if defaultKeys.length === 0}
+      <p class="text-sm opacity-70">No channel here takes chat.</p>
+    {:else}
+      <ul class="flex flex-col gap-2">
+        {#each defaultKeys as d (d.key)}
+          <li class="flex flex-wrap items-center justify-between gap-2 rounded-box border border-base-300 bg-base-100 px-4 py-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <span class="wrap-any font-semibold">{d.name}</span>
+              <span class="d-badge d-badge-sm d-badge-ghost">{d.kind}</span>
+            </div>
+            <select class="d-select d-select-sm w-auto" aria-label={`Default agent of ${d.key}`} value={defaults[d.key] ?? ""} disabled={busy} onchange={(e) => pick(d.key, (e.currentTarget as HTMLSelectElement).value)}>
+              <option value="">no default</option>
+              {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
+              {#if defaults[d.key] && !agents.some((a) => a.name === defaults[d.key])}<option value={defaults[d.key]}>{defaults[d.key]}</option>{/if}
+            </select>
+          </li>
+        {/each}
+      </ul>
     {/if}
   {/if}
 </section>
