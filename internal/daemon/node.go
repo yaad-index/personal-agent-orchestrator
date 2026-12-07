@@ -2,25 +2,27 @@ package daemon
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"strings"
 
-	"context"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
-	"sort"
 )
 
 // nodeInfo is what the node is and the agents it holds, for the management
@@ -254,10 +256,13 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 			}
 		}
 		for _, g := range o.ExecTags() {
-			if b := get(g); !slices.Contains(b.Tools, action.ExecTool) {
+			b := get(g)
+			if !slices.Contains(b.Tools, action.ExecTool) {
 				b.Tools = append(b.Tools, action.ExecTool)
 				b.ToolInfo = append(b.ToolInfo, local.ToolInfoJSON{Name: action.ExecTool, Command: true})
 			}
+			sc := o.Tags[g].Exec
+			b.Exec = &local.ExecJSON{Hosts: slices.Clone(sc.Hosts), Allow: orEmpty(sc.Allow), Deny: orEmpty(sc.Deny)}
 		}
 		if gs != nil {
 			for _, e := range gs.Document().Grants {
@@ -323,6 +328,19 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 	}
 }
 
+// tagFences are the tags' own deny and ask rules, by tag, each on the tool as
+// the gate names it (ADR-0065 point 4), for the list of every rule the gate
+// applies (ADR-0076 point 2).
+func tagFences(o config.Orchestrator) []local.FenceJSON {
+	out := []local.FenceJSON{}
+	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
+		for _, r := range o.Tags[name].Policy {
+			out = append(out, local.FenceJSON{Tool: mcpsrv.ProxiedAction(r.Tool), Match: r.Match, Effect: string(r.Effect), Source: "tag", Tag: name})
+		}
+	}
+	return out
+}
+
 // toolInfo is where each tool pao offers here comes from, by pao-side name:
 // an MCP server's, with the risk its configuration gives it, or the exec
 // tool.
@@ -335,4 +353,11 @@ func toolInfo(o config.Orchestrator) map[string]local.ToolInfoJSON {
 		out[action.ExecTool] = local.ToolInfoJSON{Name: action.ExecTool, Command: true}
 	}
 	return out
+}
+
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }

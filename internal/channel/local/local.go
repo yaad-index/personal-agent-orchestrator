@@ -78,6 +78,8 @@ type Server struct {
 	logs       LogPauser
 	agentTags  AgentTagger
 	remembered RememberedRules
+	fences     FenceRules
+	tagFences  []FenceJSON
 	// triggers is the operator's control of triggers (ADR-0060).
 	triggers  TriggersAPI
 	questions func() []QuestionJSON
@@ -201,6 +203,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerLogs(mux)
 	s.registerAgentTags(mux)
 	s.registerRemembered(mux)
+	s.registerFences(mux)
 	s.registerTriggers(mux)
 	if s.node != nil {
 		mux.HandleFunc("GET /v1/node", s.auth(func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.node()) }))

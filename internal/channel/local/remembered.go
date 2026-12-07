@@ -47,6 +47,52 @@ type RememberedRules interface {
 // approvals.
 func WithRemembered(r RememberedRules) Option { return func(s *Server) { s.remembered = r } }
 
+// FenceRules are the stored deny and ask rules, as the operator's surface reads
+// them.
+type FenceRules interface {
+	Fences() []gate.Rule
+}
+
+// FenceJSON is one deny or ask rule: on which tool, over which input, and
+// where it comes from. Source is "policy", for the node's policy file, or
+// "tag", for a tag's own rules, with Tag naming it. Tool is the action name the
+// gate judges a call under, as an approval names it.
+type FenceJSON struct {
+	Tool   string `json:"tool"`
+	Match  string `json:"match,omitempty"`
+	Input  string `json:"input,omitempty"`
+	Effect string `json:"effect"`
+	Source string `json:"source"`
+	Tag    string `json:"tag,omitempty"`
+}
+
+// FenceListJSON is every deny and ask rule the gate applies: the policy
+// file's in the order it checks them, then each tag's, by tag.
+type FenceListJSON struct {
+	Rules []FenceJSON `json:"rules"`
+}
+
+// WithFences serves the route that lists every deny and ask rule (ADR-0076
+// point 2): the policy file's, read afresh from fences, and the tags' own,
+// each as the gate names its tool.
+func WithFences(fences FenceRules, tags []FenceJSON) Option {
+	return func(s *Server) { s.fences, s.tagFences = fences, tags }
+}
+
+func (s *Server) registerFences(mux *http.ServeMux) {
+	if s.fences == nil {
+		return
+	}
+	mux.HandleFunc("GET /v1/policy/rules", s.auth(func(w http.ResponseWriter, _ *http.Request) {
+		out := FenceListJSON{Rules: []FenceJSON{}}
+		for _, r := range s.fences.Fences() {
+			out.Rules = append(out.Rules, FenceJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Effect: string(r.Effect), Source: "policy"})
+		}
+		out.Rules = append(out.Rules, s.tagFences...)
+		writeJSON(w, http.StatusOK, out)
+	}))
+}
+
 func (s *Server) registerRemembered(mux *http.ServeMux) {
 	if s.remembered == nil {
 		return
@@ -110,6 +156,13 @@ func literalInput(match string) string {
 		return ""
 	}
 	return string(re.Rune)
+}
+
+// Fences lists every deny and ask rule.
+func (c *Client) Fences(ctx context.Context) (FenceListJSON, error) {
+	var out FenceListJSON
+	err := c.do(ctx, http.MethodGet, "/v1/policy/rules", nil, http.StatusOK, &out)
+	return out, err
 }
 
 // Remembered lists the remembered approvals.

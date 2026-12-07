@@ -1,6 +1,8 @@
 package local
 
 import (
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+
 	"context"
 	"net/http"
 	"time"
@@ -66,6 +68,18 @@ type BundleJSON struct {
 	// Users are the people who carry the tag (ADR-0068 point 2), so may give
 	// it. The operator holds every tag.
 	Users []string `json:"users"`
+	// Exec is the tag's exec block (ADR-0074 point 2), when it has one: the
+	// hosts carrying it reaches with the exec tool, and the commands it
+	// admits and refuses there.
+	Exec *ExecJSON `json:"exec,omitempty"`
+}
+
+// ExecJSON is a tag's command scope: its hosts, each user@address, and the
+// rules that admit and refuse a command on every one of them.
+type ExecJSON struct {
+	Hosts []string       `json:"hosts"`
+	Allow []action.Allow `json:"allow"`
+	Deny  []action.Deny  `json:"deny"`
 }
 
 // TagGrantJSON is a grant naming a tag: its subject reaches the agents or
