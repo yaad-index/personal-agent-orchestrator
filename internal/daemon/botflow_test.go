@@ -729,14 +729,15 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "team", a.Channel, "its stream is bound to the channel the spawn came from")
 
-	// It is the node owner's, alice's, who owns the group's channel, so it may be
-	// that channel's agent and answer what she writes there (ADR-0078).
+	// It is the node owner's, alice's, who owns the group's channel, so it is
+	// that channel's agent from its launch and answers what she writes there,
+	// with no default set by hand (ADR-0078, ADR-0079).
 	scout, ok := nodeAgent(t, n, "scout")
 	require.True(t, ok)
 	assert.Equal(t, "alice", scout.User)
 	assert.Equal(t, "operator", scout.LaunchedBy)
-	_, err := n.client.SetDefault(ctx, "team", "scout")
-	require.NoError(t, err)
+	assert.Equal(t, "team", scout.Answers)
+	defaultIs(t, n, "team", "scout")
 	gsvc.push(groupUpdate(3, 12, person, group, "hello scout"))
 	assert.Equal(t, "echo: [alice]: hello scout", lineWith(t, gsvc, group, "hello scout"))
 
@@ -752,9 +753,51 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	assert.Regexp(t, `^scout is killed; its outputs are harvested as \S+\nharvested \d+ file\(s\), \d+ bytes, from "scout" as \S+\n`, killed, "with the report, in the one answer")
 	_, ok = agentByName(t, n, "scout")
 	assert.False(t, ok)
+	defaultIs(t, n, "team", "")
 
 	svc.push(chatUpdate(6, 15, person, "/pao spawn nope"))
 	lineWith(t, svc, person, "spawn from recipe nope failed: ")
+}
+
+func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *testing.T) {
+	const person = 4242
+	p := startPair(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+	})
+	n, svc := p.n, p.svc
+	channelIs(t, n, "chat", "bee")
+
+	svc.push(chatUpdate(2, 11, person, "/pao spawn fake scout"))
+	refused := lineWith(t, svc, person, "spawn from recipe fake failed")
+	assert.Contains(t, refused, `channel "chat" already has agent "bee"`)
+	assert.Contains(t, refused, "--take-over", "the refusal says how to take it")
+	_, ok := agentByName(t, n, "scout")
+	assert.False(t, ok, "refused before anything is made")
+	defaultIs(t, n, "chat", "bee")
+
+	svc.push(chatUpdate(3, 12, person, "/pao spawn fake scout --take-over"))
+	lineWith(t, svc, person, "scout is ready")
+	defaultIs(t, n, "chat", "scout")
+	svc.push(chatUpdate(4, 13, person, "hello there"))
+	assert.Equal(t, "echo: [alice]: hello there", lineWith(t, svc, person, "hello there"), "the launched agent answers on the channel it took")
+
+	svc.push(chatUpdate(5, 14, person, "/pao kill scout"))
+	lineWith(t, svc, person, "scout is killed")
+	defaultIs(t, n, "chat", "bee")
+
+	// A temporary agent does not outlive a restart, so its kill never runs:
+	// the node gives the channel back as it starts.
+	svc.push(chatUpdate(6, 15, person, "/pao spawn fake wasp --take-over"))
+	lineWith(t, svc, person, "wasp is ready")
+	defaultIs(t, n, "chat", "wasp")
+	// the node clears a credential from its environment once read
+	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
+	t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
+	n.restart(t)
+	defaultIs(t, n, "chat", "bee")
 }
 
 func TestAGovernorRequestFromChatIsAnsweredToTheRequesterAlone(t *testing.T) {
@@ -894,6 +937,20 @@ func channelIs(t *testing.T, n *node, channel, agent string) {
 	t.Helper()
 	_, err := n.client.SetDefault(context.Background(), channel, agent)
 	require.NoError(t, err)
+}
+
+// defaultIs asserts the channel's stored default agent; empty asserts none.
+func defaultIs(t *testing.T, n *node, channel, agent string) {
+	t.Helper()
+	d, err := n.client.Defaults(context.Background())
+	require.NoError(t, err)
+	got := ""
+	for _, x := range d.Defaults {
+		if x.Channel == channel {
+			got = x.Agent
+		}
+	}
+	assert.Equal(t, agent, got, "the default agent of %s", channel)
 }
 
 // botProvider is a bot provider on the fake service at url.

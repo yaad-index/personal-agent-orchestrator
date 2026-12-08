@@ -82,8 +82,12 @@ func (f *fakeOps) Bindings(_ context.Context, agent string) ([]Binding, error) {
 	return f.bindings, f.err
 }
 
-func (f *fakeOps) Spawn(ctx context.Context, recipe, name, channel string) (string, error) {
-	f.calls = append(f.calls, strings.Join([]string{"spawn", recipe, name, channel}, "|"))
+func (f *fakeOps) Spawn(ctx context.Context, recipe, name, channel string, takeOver bool) (string, error) {
+	call := strings.Join([]string{"spawn", recipe, name, channel}, "|")
+	if takeOver {
+		call += "|take-over"
+	}
+	f.calls = append(f.calls, call)
 	if f.hold != nil {
 		<-f.hold
 		f.spawnCtx = ctx.Err()
@@ -391,6 +395,10 @@ func TestSpawnIsAnsweredAtOnceAndToldItsOutcomeLater(t *testing.T) {
 			"helper-1 was created from recipe helper but is not ready: no prompt after 60s\nkill it with /pao kill helper-1"},
 		"failed": {"/pao spawn nope", "", errors.New(`no recipe "nope"`), "spawn|nope||tg",
 			`spawn from recipe nope failed: no recipe "nope"`},
+		"take over": {"/pao spawn helper --take-over", "helper-1", nil, "spawn|helper||tg|take-over",
+			"helper-1 is ready, spawned from recipe helper"},
+		"named, take over": {"/pao spawn helper scout --take-over", "scout", nil, "spawn|helper|scout|tg|take-over",
+			"scout is ready, spawned from recipe helper"},
 	} {
 		ops := &fakeOps{spawned: c.spawned, err: c.err}
 		caller, later := laterCaller()

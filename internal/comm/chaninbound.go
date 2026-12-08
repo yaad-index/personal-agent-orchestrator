@@ -516,7 +516,7 @@ func (noCommands) Unbind(context.Context, command.Binding) (command.Binding, err
 func (noCommands) Bindings(context.Context, string) ([]command.Binding, error) {
 	return nil, errNoCommands
 }
-func (noCommands) Spawn(context.Context, string, string, string) (string, error) {
+func (noCommands) Spawn(context.Context, string, string, string, bool) (string, error) {
 	return "", errNoCommands
 }
 func (noCommands) Kill(context.Context, string) (command.Killed, error) {

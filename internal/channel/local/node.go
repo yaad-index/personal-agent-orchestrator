@@ -26,6 +26,9 @@ type NodeAgentJSON struct {
 	// LaunchedBy is the subject that launched a temporary agent, as access
 	// names it; it reaches the agent while the agent exists (ADR-0078).
 	LaunchedBy string `json:"launched_by,omitempty"`
+	// Answers names the channel a temporary agent answers in because it was
+	// launched onto it (ADR-0079).
+	Answers string `json:"answers,omitempty"`
 }
 
 // Node reads what the node is and the agents it holds.

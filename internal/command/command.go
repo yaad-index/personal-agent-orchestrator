@@ -49,8 +49,9 @@ type Ops interface {
 	// Spawn starts a temporary agent from recipe (ADR-0006 point 2), its stream
 	// bound to channel, and returns its name. An empty name is generated from the
 	// recipe. On an agent created that did not become ready it returns the name
-	// with the error.
-	Spawn(ctx context.Context, recipe, name, channel string) (string, error)
+	// with the error. The agent answers on channel too; with takeOver it may
+	// take a channel that has an agent until it ends (ADR-0079).
+	Spawn(ctx context.Context, recipe, name, channel string, takeOver bool) (string, error)
 	// Kill harvests a temporary agent's outputs and then removes it (ADR-0006
 	// point 4).
 	Kill(ctx context.Context, name string) (Killed, error)
@@ -145,7 +146,7 @@ var table = []spec{
 	{word: "bind", args: "<agent> <destination> [stderr] [level|log] [prefix]", about: "make a destination (group:<name>, private:<subject>, channel:local) follow an agent's output, or with stderr its gate questions and notices", operator: true, run: runBind},
 	{word: "unbind", args: "<agent> <destination> [stderr]", about: "remove a binding set with bind", operator: true, run: runUnbind},
 	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", operator: true, run: runBindings},
-	{word: "spawn", args: "<recipe> [name]", about: "start a temporary agent from a recipe, its output on this channel; you are told when it is ready", operator: true, run: runSpawn},
+	{word: "spawn", args: "<recipe> [name] [--take-over]", about: "start a temporary agent from a recipe that answers on this channel; --take-over takes the channel from its agent until the new one ends; you are told when it is ready", operator: true, run: runSpawn},
 	{word: "kill", args: "<agent>", about: "harvest a temporary agent's outputs, then remove it", operator: true, run: runKill},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", operator: true, run: runView},
@@ -390,11 +391,15 @@ var (
 	laterTimeout = 30 * time.Second
 )
 
-// runSpawn reads /pao spawn <recipe> [name]. A spawn provisions a workdir and
+// runSpawn reads /pao spawn <recipe> [name] [--take-over]. A spawn provisions a workdir and
 // waits for the agent to become ready, which can take minutes, and a channel
 // handles its messages one at a time. So the command is answered at once, the
 // spawn runs in the background, and its outcome is sent to the caller later.
 func runSpawn(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
+	takeOver := false
+	if n := len(args); n > 0 && args[n-1] == "--take-over" {
+		takeOver, args = true, args[:n-1]
+	}
 	if len(args) < 1 || len(args) > 2 {
 		return Result{}, false
 	}
@@ -408,7 +413,7 @@ func runSpawn(ctx context.Context, ops Ops, c Caller, args []string, _ string) (
 	detached := context.WithoutCancel(ctx)
 	bg, cancel := context.WithTimeout(detached, spawnTimeout)
 	go func() {
-		got, err := ops.Spawn(bg, recipe, name, c.Channel)
+		got, err := ops.Spawn(bg, recipe, name, c.Channel, takeOver)
 		cancel()
 		tell, done := context.WithTimeout(detached, laterTimeout)
 		defer done()

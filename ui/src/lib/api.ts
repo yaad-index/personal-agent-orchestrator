@@ -54,6 +54,9 @@ export interface Agent {
   // launched_by is who launched a temporary agent ("operator" or
   // "agent:<name>"); it reaches the agent while the agent exists
   launched_by?: string;
+  // answers names the channel a temporary agent answers in because it was
+  // launched onto it (ADR-0079)
+  answers?: string;
 }
 
 export interface NodeInfo {
@@ -332,7 +335,8 @@ export const agentAction = (name: string, action: "start" | "stop" | "restart") 
 // An empty channel leaves it to pao, which picks the node's only channel.
 // spawn starts a temporary agent; an empty user is the node's owner, whom the
 // operator acts for (ADR-0078).
-export const spawn = (recipe: string, name: string, channel = "", user = "") => call<Spawned>("POST", "/v1/temp", { recipe, name, channel, ...(user ? { user } : {}) });
+export const spawn = (recipe: string, name: string, channel = "", user = "", takeOver = false) =>
+  call<Spawned>("POST", "/v1/temp", { recipe, name, channel, ...(user ? { user } : {}), ...(takeOver ? { take_over: true } : {}) });
 export const kill = (name: string) => call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}`);
 
 export type TaskStatus = "open" | "paused" | "assigned" | "running" | "blocked" | "done" | "failed" | "canceled";

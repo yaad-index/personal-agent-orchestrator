@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
-  import { node, recipes, channels, people, bundles, fences, agentAction, spawn, kill, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
+  import { node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
 
@@ -20,6 +20,17 @@
   // several, and left alone it is the node's owner's
   let owners: string[] = $state([]);
   let owner = $state("");
+  // the agent that answers on each channel now, so the form can say whether
+  // the started agent takes a channel over (ADR-0079)
+  let holders: Record<string, string> = $state({});
+  let takeOver = $state(false);
+  const target = $derived(channelNames.length > 1 ? channel : (channelNames[0] ?? ""));
+  const holder = $derived(target && target !== "local" ? (holders[target] ?? "") : "");
+  function loadHolders() {
+    channelDefaults()
+      .then((d) => (holders = Object.fromEntries(d.defaults.map((x) => [x.channel, x.agent]))))
+      .catch(() => {});
+  }
   let name = $state("");
   let busy = $state("");
   let error = $state("");
@@ -52,6 +63,7 @@
 
   onMount(() => {
     load();
+    loadHolders();
     people()
       .then((ps) => (owners = ps.map((p) => p.name)))
       .catch(() => {});
@@ -80,7 +92,7 @@
     });
 
   function end(a: Agent) {
-    if (!confirm(`End ${a.name}? What it made is kept as a harvest first, then its working directory is removed.`)) return;
+    if (!confirm(`End ${a.name}? What it made is kept as a harvest first, then its working directory is removed.${a.answers ? ` ${a.answers} goes back to the agent it had before, if any.` : ""}`)) return;
     run(a.name + "kill", async () => {
       const res = await kill(a.name);
       return `${a.name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
@@ -114,9 +126,12 @@
   function submit(e: SubmitEvent) {
     e.preventDefault();
     run("spawn", async () => {
-      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "");
+      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver);
       name = "";
-      return `${s.name} started from ${recipe}.`;
+      const where = target && target !== "local" ? ` It answers in ${target}.` : "";
+      takeOver = false;
+      loadHolders();
+      return `${s.name} started from ${recipe}.${where}`;
     });
   }
 
@@ -147,7 +162,7 @@
             <div class="flex items-center justify-between gap-2">
               <h2 class="wrap-any min-w-0 text-base font-semibold">{a.name}</h2>
               <span class={["d-badge d-badge-sm shrink-0", running(a) ? "d-badge-success" : "d-badge-ghost"]}>
-                {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.temporary ? " · temporary" : ""}
+                {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.temporary ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}
               </span>
             </div>
             <div class="flex flex-wrap gap-1.5">
@@ -202,11 +217,23 @@
           </label>
           {#if channelNames.length > 1}
             <label class="d-fieldset p-0">
-              <span class="d-fieldset-legend">Its output goes to</span>
+              <span class="d-fieldset-legend">Its channel</span>
               <select class="d-select w-full" bind:value={channel}>
                 {#each channelNames as ch (ch)}<option value={ch}>{ch === "local" ? "this page" : ch}</option>{/each}
               </select>
             </label>
+          {/if}
+          {#if target && target !== "local"}
+            <div class="text-sm opacity-80 sm:col-span-2">
+              {#if holder}
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" class="d-checkbox d-checkbox-sm" bind:checked={takeOver} />
+                  <span>{holder} answers in {target} now. Take over until this one ends, then {holder} gets it back.</span>
+                </label>
+              {:else}
+                It answers in {target}, as its agent.
+              {/if}
+            </div>
           {/if}
           {#if owners.length > 1}
             <label class="d-fieldset p-0">

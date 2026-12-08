@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { recipe, channels, people, spawn, type RecipeDetail } from "../lib/api";
+  import { recipe, channels, channelDefaults, people, spawn, type RecipeDetail } from "../lib/api";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let r: RecipeDetail | null = $state(null);
@@ -14,6 +14,17 @@
   // several, and left alone it is the node's owner's
   let owners: string[] = $state([]);
   let owner = $state("");
+  // the agent that answers on each channel now, so the form can say whether
+  // the started agent takes a channel over (ADR-0079)
+  let holders: Record<string, string> = $state({});
+  let takeOver = $state(false);
+  const target = $derived(channelNames.length > 1 ? channel : (channelNames[0] ?? ""));
+  const holder = $derived(target && target !== "local" ? (holders[target] ?? "") : "");
+  function loadHolders() {
+    channelDefaults()
+      .then((d) => (holders = Object.fromEntries(d.defaults.map((x) => [x.channel, x.agent]))))
+      .catch(() => {});
+  }
   let busy = $state(false);
   let spawnError = $state("");
   let spawned = $state("");
@@ -29,6 +40,7 @@
 
   onMount(async () => {
     await load();
+    loadHolders();
     try {
       channelNames = (await channels()).map((c) => c.name);
       if (!channelNames.includes(channel) && channelNames.length) channel = channelNames[0];
@@ -46,9 +58,11 @@
     spawnError = "";
     spawned = "";
     try {
-      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "");
+      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver);
       spawned = s.name;
       agentName = "";
+      takeOver = false;
+      loadHolders();
       await load();
     } catch (err) {
       onLost(err);
@@ -132,10 +146,20 @@
     {#if spawned}<p class="ok" role="status">{spawned} spawned. <a href={"#/watch/" + encodeURIComponent(spawned)}>Watch it</a>.</p>{/if}
     <form class="stack" onsubmit={submit}>
       {#if channelNames.length > 1}
-        <label for="rs-channel">Its output goes to</label>
+        <label for="rs-channel">Its channel</label>
         <select id="rs-channel" bind:value={channel}>
           {#each channelNames as c (c)}<option value={c}>{c === "local" ? "the local channel" : c}</option>{/each}
         </select>
+      {/if}
+      {#if target && target !== "local"}
+        {#if holder}
+          <label class="row">
+            <input type="checkbox" bind:checked={takeOver} />
+            <span>{holder} answers in {target} now. Take over until this one ends, then {holder} gets it back.</span>
+          </label>
+        {:else}
+          <p class="muted small">It answers in {target}, as its agent.</p>
+        {/if}
       {/if}
       {#if owners.length > 1}
         <label for="rs-owner">Belongs to</label>
@@ -157,5 +181,10 @@
   }
   .small {
     font-size: 0.9rem;
+  }
+  .row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
   }
 </style>

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sync"
 
@@ -24,6 +25,9 @@ import (
 type Document struct {
 	Version  uint64            `json:"version"`
 	Defaults map[string]string `json:"defaults"` // channel to agent
+	// Displaced is, by channel, the agent a launched agent took the channel
+	// from, to be put back when the launched agent ends (ADR-0079).
+	Displaced map[string]string `json:"displaced,omitempty"`
 }
 
 // Change is what a Set or Clear did.
@@ -66,6 +70,11 @@ func Open(path string) (*Store, error) {
 		}
 		seen[agent] = ch
 	}
+	for ch, agent := range d.Displaced {
+		if ch == "" || agent == "" {
+			return nil, fmt.Errorf("%s: a displaced entry has an empty channel or agent", path)
+		}
+	}
 	if d.Defaults == nil {
 		d.Defaults = map[string]string{}
 	}
@@ -85,9 +94,9 @@ func (s *Store) Get(channel string) (string, bool) {
 func (s *Store) Document() Document {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := Document{Version: s.doc.Version, Defaults: make(map[string]string, len(s.doc.Defaults))}
-	for k, v := range s.doc.Defaults {
-		out.Defaults[k] = v
+	out := Document{Version: s.doc.Version, Defaults: maps.Clone(s.doc.Defaults), Displaced: maps.Clone(s.doc.Displaced)}
+	if out.Defaults == nil {
+		out.Defaults = map[string]string{}
 	}
 	return out
 }
@@ -114,7 +123,68 @@ func (s *Store) Set(channel, agent string) (Change, error) {
 		}
 	}
 	next.Defaults[channel] = agent
+	// The operator's own choice is the channel's agent from now on: nothing is
+	// put back over it.
+	delete(next.Displaced, channel)
 	return c, s.commitLocked(next)
+}
+
+// Take makes agent the channel's default for as long as it lives, as Set does.
+// With keep, it keeps the agent it took the channel from, which Release puts
+// back (ADR-0079); without, it keeps none, as for a channel whose default had
+// no effect. A channel taken again keeps the agent first taken from: that is
+// the one that answered before any launch.
+func (s *Store) Take(channel, agent string, keep bool) (Change, error) {
+	if channel == "" || agent == "" {
+		return Change{}, errors.New("a default names a channel and an agent")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.copyLocked()
+	var c Change
+	c.Previous = next.Defaults[channel]
+	if c.Previous == agent {
+		return c, nil
+	}
+	for ch, a := range next.Defaults {
+		if a == agent {
+			c.Left = ch
+			delete(next.Defaults, ch)
+		}
+	}
+	next.Defaults[channel] = agent
+	if _, kept := next.Displaced[channel]; !kept && keep && c.Previous != "" {
+		if next.Displaced == nil {
+			next.Displaced = map[string]string{}
+		}
+		next.Displaced[channel] = c.Previous
+	}
+	return c, s.commitLocked(next)
+}
+
+// Release ends agent's hold of the channel: if it is still the channel's
+// default, the agent it was taken from is put back, unless that agent is the
+// default of another channel by now. It returns the agent put back, if any. A
+// channel whose default has changed since keeps it.
+func (s *Store) Release(channel, agent string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.doc.Defaults[channel] != agent {
+		return "", nil
+	}
+	next := s.copyLocked()
+	delete(next.Defaults, channel)
+	back := next.Displaced[channel]
+	delete(next.Displaced, channel)
+	for _, a := range next.Defaults {
+		if a == back {
+			back = ""
+		}
+	}
+	if back != "" {
+		next.Defaults[channel] = back
+	}
+	return back, s.commitLocked(next)
 }
 
 // Clear removes the channel's default.
@@ -127,13 +197,14 @@ func (s *Store) Clear(channel string) (Change, error) {
 	}
 	next := s.copyLocked()
 	delete(next.Defaults, channel)
+	delete(next.Displaced, channel)
 	return Change{Previous: prev}, s.commitLocked(next)
 }
 
 func (s *Store) copyLocked() Document {
-	next := Document{Version: s.doc.Version + 1, Defaults: make(map[string]string, len(s.doc.Defaults)+1)}
-	for k, v := range s.doc.Defaults {
-		next.Defaults[k] = v
+	next := Document{Version: s.doc.Version + 1, Defaults: maps.Clone(s.doc.Defaults), Displaced: maps.Clone(s.doc.Displaced)}
+	if next.Defaults == nil {
+		next.Defaults = map[string]string{}
 	}
 	return next
 }

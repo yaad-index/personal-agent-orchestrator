@@ -78,3 +78,56 @@ func TestAStoredDefaultOfAnotherOwnersAgentHasNoEffect(t *testing.T) {
 	assert.True(t, ok, "on its owner's channel it does")
 	assert.Equal(t, "bo", agent)
 }
+
+func TestALaunchAnswersOnlyOnAChatChannelOfItsUsers(t *testing.T) {
+	a, _ := ownedSetup(t)
+	ok, err := a.MayAnswer("local", "alice", false)
+	require.NoError(t, err)
+	assert.False(t, ok, "the local channel has no default agent")
+
+	ok, err = a.MayAnswer("a1", "alice", false)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	_, err = a.MayAnswer("b1", "alice", false)
+	assert.ErrorContains(t, err, `channel "b1" is bob's`)
+	assert.ErrorContains(t, err, "launch it as bob's")
+}
+
+func TestALaunchOntoAChannelWithAnAgentNeedsTakeOver(t *testing.T) {
+	a, _ := ownedSetup(t)
+	_, err := a.SetDefault(context.Background(), "a1", "ana")
+	require.NoError(t, err)
+	_, err = a.MayAnswer("a1", "alice", false)
+	assert.ErrorContains(t, err, `channel "a1" already has agent "ana"`)
+	assert.ErrorContains(t, err, "--take-over")
+	_, err = a.Answer("a1", "tmp", false)
+	assert.Error(t, err, "Answer checks again")
+
+	ok, err := a.MayAnswer("a1", "alice", true)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	prev, err := a.Answer("a1", "tmp", true)
+	require.NoError(t, err)
+	assert.Equal(t, "ana", prev)
+	a.Release("a1", "tmp")
+	got, _ := a.store.Get("a1")
+	assert.Equal(t, "ana", got)
+}
+
+func TestAChannelTakenByAnAgentGoneAcrossARestartGoesBack(t *testing.T) {
+	a, store := ownedSetup(t)
+	_, err := a.SetDefault(context.Background(), "a1", "ana")
+	require.NoError(t, err)
+	// tmp is no agent the node has: it did not outlive the restart
+	_, err = store.Take("a1", "tmp", true)
+	require.NoError(t, err)
+	_, err = store.Take("a2", "ari", true)
+	require.NoError(t, err)
+
+	a.releaseGone()
+	got, _ := store.Get("a1")
+	assert.Equal(t, "ana", got)
+	got, _ = store.Get("a2")
+	assert.Equal(t, "ari", got, "an agent that is still here keeps the channel")
+}

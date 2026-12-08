@@ -387,6 +387,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// The layer routes by the defaults that belong to their channel's owner.
 	defaultsCtl := newDefaultsAPI(defaults, cfg.Orchestrator.Channels, router.Resolve)
 	defaultsCtl.logs = logChannels
+	defaultsCtl.releaseGone()
 	layer.SetDefaults(defaultsCtl)
 	layer.SetOperatorAccess(func(p core.Profile) bool {
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
@@ -538,6 +539,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		Recipes: func() (*recipe.Set, error) { return loadRecipes(cfg.Orchestrator) },
 		Locate:  locate, Check: check, Gate: gt, Follow: hook.follow,
 		NodeOwner: func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),
+		Answer:  defaultsCtl,
 		Surface: surface(layer, router),
 		// A one-off's exec runs end before its workdir is harvested, each
 		// keeping its output there (ADR-0064 point 7).

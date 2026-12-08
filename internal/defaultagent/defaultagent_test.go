@@ -149,3 +149,119 @@ func TestTheDocumentIsACopy(t *testing.T) {
 	got, _ := s.Get("chat")
 	assert.Equal(t, "a", got)
 }
+
+func TestATakenChannelGoesBackToTheAgentItWasTakenFrom(t *testing.T) {
+	p := path(t)
+	s, err := Open(p)
+	require.NoError(t, err)
+	_, err = s.Set("chat", "bee")
+	require.NoError(t, err)
+	c, err := s.Take("chat", "tmp", true)
+	require.NoError(t, err)
+	assert.Equal(t, Change{Previous: "bee"}, c)
+
+	again, err := Open(p)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"chat": "bee"}, again.Document().Displaced, "the agent to put back survives a restart")
+
+	back, err := again.Release("chat", "tmp")
+	require.NoError(t, err)
+	assert.Equal(t, "bee", back)
+	got, _ := again.Get("chat")
+	assert.Equal(t, "bee", got)
+	assert.Empty(t, again.Document().Displaced)
+}
+
+func TestAReleaseOfAChannelWithNoAgentBeforeLeavesItWithNone(t *testing.T) {
+	s, err := Open(path(t))
+	require.NoError(t, err)
+	_, err = s.Take("chat", "tmp", true)
+	require.NoError(t, err)
+	back, err := s.Release("chat", "tmp")
+	require.NoError(t, err)
+	assert.Empty(t, back)
+	_, ok := s.Get("chat")
+	assert.False(t, ok)
+}
+
+func TestATakeWithoutKeepPutsNothingBack(t *testing.T) {
+	s, err := Open(path(t))
+	require.NoError(t, err)
+	_, err = s.Set("chat", "gone")
+	require.NoError(t, err)
+	_, err = s.Take("chat", "tmp", false)
+	require.NoError(t, err)
+	back, err := s.Release("chat", "tmp")
+	require.NoError(t, err)
+	assert.Empty(t, back, "a default that had no effect is not put back")
+	_, ok := s.Get("chat")
+	assert.False(t, ok)
+}
+
+func TestTheOperatorsChoiceSinceIsKept(t *testing.T) {
+	for name, change := range map[string]func(*Store){
+		"set":   func(s *Store) { _, _ = s.Set("chat", "wasp") },
+		"clear": func(s *Store) { _, _ = s.Clear("chat") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := Open(path(t))
+			require.NoError(t, err)
+			_, err = s.Set("chat", "bee")
+			require.NoError(t, err)
+			_, err = s.Take("chat", "tmp", true)
+			require.NoError(t, err)
+			before, _ := s.Get("chat")
+			change(s)
+			after, _ := s.Get("chat")
+			assert.Empty(t, s.Document().Displaced, "nothing is put back over the operator's choice")
+			back, err := s.Release("chat", "tmp")
+			require.NoError(t, err)
+			assert.Empty(t, back)
+			now, _ := s.Get("chat")
+			assert.Equal(t, after, now)
+			assert.Equal(t, "tmp", before)
+		})
+	}
+}
+
+func TestATakenChannelTakenAgainGoesBackToItsFirstAgent(t *testing.T) {
+	s, err := Open(path(t))
+	require.NoError(t, err)
+	_, err = s.Set("chat", "bee")
+	require.NoError(t, err)
+	_, err = s.Take("chat", "t1", true)
+	require.NoError(t, err)
+	_, err = s.Take("chat", "t2", true)
+	require.NoError(t, err)
+	back, err := s.Release("chat", "t2")
+	require.NoError(t, err)
+	assert.Equal(t, "bee", back)
+	back, err = s.Release("chat", "t1")
+	require.NoError(t, err)
+	assert.Empty(t, back, "t1 no longer holds it")
+	got, _ := s.Get("chat")
+	assert.Equal(t, "bee", got)
+}
+
+func TestAnAgentMovedElsewhereIsNotPutBack(t *testing.T) {
+	s, err := Open(path(t))
+	require.NoError(t, err)
+	_, err = s.Set("chat", "bee")
+	require.NoError(t, err)
+	_, err = s.Take("chat", "tmp", true)
+	require.NoError(t, err)
+	_, err = s.Set("other", "bee")
+	require.NoError(t, err)
+	back, err := s.Release("chat", "tmp")
+	require.NoError(t, err)
+	assert.Empty(t, back, "an agent is the default of one channel at most")
+	_, ok := s.Get("chat")
+	assert.False(t, ok)
+}
+
+func TestABadDisplacedEntryIsRefused(t *testing.T) {
+	p := path(t)
+	require.NoError(t, os.WriteFile(p, []byte(`{"version":1,"defaults":{},"displaced":{"chat":""}}`), 0o600))
+	_, err := Open(p)
+	assert.ErrorContains(t, err, "displaced entry")
+}
