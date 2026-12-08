@@ -81,8 +81,8 @@ type planned struct {
 //     binding already shows the output there (ADR-0029 point 2).
 //   - Where the agent's output is bound to a channel as a whole, to every
 //     conversation on that channel that may show it.
-//   - In a turn with no origin and with no channel bound, to every channel. This is
-//     interim, until output with no origin goes only to standing bindings.
+//   - In a turn with no origin and with no channel bound, to the channels that
+//     may show it, each person's once (unaddressed, ADR-0087).
 //   - To every standing binding's conversations, at the binding's level and with
 //     its prefix (points 3 and 5).
 //
@@ -137,7 +137,7 @@ func (l *Layer) planFor(agent string, def int) plan {
 	case hasOrigin && !p.covered[o]:
 		base = append(base, target{kind: toOrigin, at: o})
 	case !hasOrigin && !bound:
-		for _, ch := range l.Channels() {
+		for _, ch := range l.unaddressed(agent) {
 			wide(ch)
 		}
 	}
@@ -268,4 +268,58 @@ func (l *Layer) routed(channel string, m core.Message, r outRoute) []string {
 		}
 	}
 	return out
+}
+
+// unaddressed is the channels an agent's output goes to in a turn with no
+// origin, where no channel is bound to it as a whole (ADR-0087): each channel
+// that may show it, but only one of each person's, as pao reaches a person on
+// one channel (ADR-0081). A person's is the one pao reaches them on, where that
+// channel shows the agent's output, and otherwise the first of theirs that
+// does, a private one before a group's. A channel no one owns, such as the
+// local channel, is the node's own record and shows it as before.
+func (l *Layer) unaddressed(agent string) []string {
+	if l.unscoped {
+		return l.Channels()
+	}
+	var shows []string
+	byOwner := map[string][]string{}
+	for _, ch := range l.Channels() {
+		if l.isLog(ch) || !l.showsOutputOf(ch, agent) {
+			continue
+		}
+		shows = append(shows, ch)
+		if s, scoped := l.scopes[ch]; scoped {
+			byOwner[s.Owner] = append(byOwner[s.Owner], ch)
+		}
+	}
+	var out []string
+	for _, ch := range shows {
+		s, scoped := l.scopes[ch]
+		if !scoped || l.onePlace(s.Owner, byOwner[s.Owner]) == ch {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+// onePlace is the one of a person's channels, those given, that shows an
+// agent's output with no origin: the one pao reaches them on where it is
+// among them, else the first private one, else the first.
+func (l *Layer) onePlace(person string, channels []string) string {
+	if ch, _, ok := l.Reaches(person); ok && slices.Contains(channels, ch) {
+		return ch
+	}
+	for _, ch := range channels {
+		if l.scopes[ch].Conversation == "" {
+			return ch
+		}
+	}
+	return channels[0]
+}
+
+// showsOutputOf reports whether a channel may show agent's output: one with
+// no agent of its own, or whose agent it is (ADR-0058 point 8).
+func (l *Layer) showsOutputOf(channel, agent string) bool {
+	own, ok := l.channelAgent(channel)
+	return !ok || own == agent
 }

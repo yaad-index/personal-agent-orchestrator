@@ -111,8 +111,8 @@ func TestAMessageFromTheLocalChannelIsAnsweredThere(t *testing.T) {
 	assert.Empty(t, chat.take(), "the chat channel is not handed it")
 }
 
-// Until standing bindings are configured, output with no origin goes where an
-// agent's output went before: every channel, each showing it as before.
+// With its scopes lifted, output with no origin goes to every channel, each
+// showing it as before; with scopes, each person's once (nooriginreach_test.go).
 func TestOutputWithNoOriginGoesWhereItWentBefore(t *testing.T) {
 	l, _, chat, local := originSetup(t)
 	say(t, l, "before any message")
