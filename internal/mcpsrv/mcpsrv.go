@@ -103,6 +103,8 @@ type Server struct {
 	// triggers are the operator's triggers as a task-admin agent may ask to
 	// set and fire them (ADR-0073); nil offers no trigger tools.
 	triggers Triggers
+	// files are the callers' own files, for the file tools; nil offers none.
+	files    Files
 	resolver Resolver
 	auth     access.Authorizer
 	gate     Gate
@@ -287,6 +289,9 @@ func (s *Server) offerFor(who access.Subject) *offer {
 		}
 		if s.triggers != nil && !s.isGovernor(who) {
 			s.addTriggerTools(srv)
+		}
+		if s.files != nil && who.Kind == access.KindAgent && !s.isGovernor(who) {
+			s.addFileTools(srv)
 		}
 		if s.isGovernor(who) {
 			srv.RemoveTools(s.notGovernorTools()...)

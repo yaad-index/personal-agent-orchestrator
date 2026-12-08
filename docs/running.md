@@ -67,6 +67,20 @@ What counts as inside is where a file really is: the path is resolved through ev
 
 A configured agent's working directory is whatever its file names. Give it a directory of its own: the agent owns everything in it.
 
+### Its inbox, and copying, moving and removing its files
+
+What is sent to an agent is kept in its inbox, a directory of its own in pao's state, outside its working directory. The agent owns its inbox as it owns its working directory, under the same rules (ADR-0086). Another agent's inbox, and the rest of pao's state, stay gated.
+
+pao offers every agent but the governor three tools for its own files, which run unasked:
+
+- `copy_file` copies one file, any content, to a new path: an attachment from the inbox into the working directory, say. The copy keeps the file's mode.
+- `move_file` moves one file to a new path.
+- `remove_file` removes one file.
+
+Each takes absolute paths. A copy or a move never replaces a file already there, and directories missing on the way are made. A path that isn't one of the agent's own files is refused, not asked. The agent's shell, which is asked as before, is the way to anything else.
+
+Media in the inbox is still removed after `inbox_days`, wherever in the inbox the agent has put it.
+
 ## A channel is one conversation of one owner
 
 A chat channel is one conversation and the one person it belongs to. pao acts on a message only when it comes from that conversation and from that person. Anything else, whoever sends it and wherever it is sent, reaches no agent and is answered with nothing. That covers a group the bot was added to, another topic of the same group, the owner writing somewhere else, and anyone else writing in the channel's own conversation. The one thing pao answers outside a channel is `/claim` with a token, by which an owner makes a conversation a channel defined in the UI (see the management UI below); it reaches no agent either. Each such message is kept in the record of rejected messages, with its sender and its text, for you to read (`pao inbound rejected`, or the UI's rejected page). Everything the channel shows goes to that one conversation. pao's own questions and notices are the exception: they also go to the owner's private conversation with the bot, where nobody else reads them, and a button pressed there is the owner's answer.
@@ -173,7 +187,7 @@ A photo, a file, a video or an animation an admitted person sends goes to the ch
 what is this?
 ```
 
-A file is named with its type and size: `[file report.pdf (application/pdf, 1.2 MB): <path>]`. The agent opens it by that path, which works because pao's gate allows its reads. A caption is only ever the message's text: never a command, an address or a registration.
+A file is named with its type and size: `[file report.pdf (application/pdf, 1.2 MB): <path>]`. The agent opens it by that path, which works because pao's gate allows its reads, and keeps it by copying it into its working directory with `copy_file` (see "An agent's own working directory" above). A caption is only ever the message's text: never a command, an address or a registration.
 
 A voice note or an audio file is transcribed, where the node has somewhere to send it. Name an OpenAI-compatible transcription endpoint, one with `/audio/transcriptions` under the URL given:
 

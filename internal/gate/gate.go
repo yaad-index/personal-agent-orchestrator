@@ -123,22 +123,28 @@ type Grants interface {
 	Scope(who access.Subject, cmds []action.Command, unattended bool) action.Outcome
 }
 
-// Owned says whether a path is a file an agent owns in its working directory
-// (ADR-0085): one it reads and writes unasked.
+// Owned says whether a path is a file an agent owns, in its working directory
+// or its inbox (ADR-0085, ADR-0086): one it reads, writes, copies, moves and
+// removes unasked.
 type Owned interface {
 	Owns(agent, path string) bool
 }
 
-// fileTools are the file tools a workdir allowance covers, each with the input
-// field that names its one file.
-var fileTools = map[string]string{
-	"Read": "file_path", "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
-	"NotebookEdit": "notebook_path",
+// fileTools are the file tools an agent's own files are allowed to, each with
+// the input fields that name its files: the backends' tools that name one, and
+// pao's own that copy, move and remove one (ADR-0086).
+var fileTools = map[string][]string{
+	"Read": {"file_path"}, "Write": {"file_path"}, "Edit": {"file_path"}, "MultiEdit": {"file_path"},
+	"NotebookEdit":    {"notebook_path"},
+	"pao.copy_file":   {"from", "to"},
+	"pao.move_file":   {"from", "to"},
+	"pao.remove_file": {"path"},
 }
 
-// ownedFile reports whether the call is a file tool on a file the agent owns.
+// ownedFile reports whether the call is a file tool on files the agent owns,
+// every one it names.
 func (g *Gate) ownedFile(req Request) bool {
-	field, ok := fileTools[req.Tool]
+	fields, ok := fileTools[req.Tool]
 	if !ok || g.Owned == nil {
 		return false
 	}
@@ -146,11 +152,13 @@ func (g *Gate) ownedFile(req Request) bool {
 	if err := json.Unmarshal(req.Input, &in); err != nil {
 		return false
 	}
-	var path string
-	if err := json.Unmarshal(in[field], &path); err != nil || path == "" {
-		return false
+	for _, field := range fields {
+		var path string
+		if err := json.Unmarshal(in[field], &path); err != nil || path == "" || !g.Owned.Owns(req.Agent, path) {
+			return false
+		}
 	}
-	return g.Owned.Owns(req.Agent, path)
+	return true
 }
 
 // Gate decides actions. Judge may be nil (no judge configured): an uncovered
@@ -166,8 +174,8 @@ type Gate struct {
 	Grants Grants
 	Judge  Judge
 	Asker  Asker
-	// Owned, when set, lets an agent read and write the files it owns in its
-	// working directory unasked (ADR-0085). Nil allows nothing by it.
+	// Owned, when set, lets an agent read, write, copy, move and remove the
+	// files it owns unasked (ADR-0085, ADR-0086). Nil allows nothing by it.
 	Owned Owned
 	// AutoAllow is the set of risk levels that need no question. Anything
 	// else, including a risk level not listed, is asked.
@@ -224,10 +232,10 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	if req.Tool == action.ShellTool {
 		return g.shell(ctx, req, act)
 	}
-	// An agent's own files in its working directory are its own to read and
-	// write. A deny or ask rule, and a task's refused standing, came first.
+	// An agent's own files are its own to work on. A deny or ask rule, and a
+	// task's refused standing, came first.
 	if g.ownedFile(req) {
-		return Decision{Allow: true, Via: "workdir", Reason: "a file of its own working directory"}
+		return Decision{Allow: true, Via: "workdir", Reason: "its own files"}
 	}
 	remember := func() error { return g.Policy.Remember(req.Tool, canon) }
 	if rule, ok := g.Policy.Lookup(req.Tool, canon); ok {

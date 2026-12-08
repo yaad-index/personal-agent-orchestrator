@@ -4,6 +4,10 @@ package workfile
 
 import "io/fs"
 
-// links is how many names a file has. Where it cannot be told, a file is taken
+// NoFollow is the open flag that refuses a link as the last part of a path;
+// none where there is no such flag.
+const NoFollow = 0
+
+// Links is how many names a file has. Where it cannot be told, a file is taken
 // to have one.
-func links(fs.FileInfo) uint64 { return 1 }
+func Links(fs.FileInfo) uint64 { return 1 }

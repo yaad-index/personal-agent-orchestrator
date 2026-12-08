@@ -244,6 +244,31 @@ func TestTheSweepRemovesMediaPastItsDaysAndEmptyInboxes(t *testing.T) {
 	assert.Zero(t, empty.sweep(time.Hour), "no inbox yet is nothing to sweep")
 }
 
+func TestTheSweepReachesIntoDirectoriesAnAgentSortedItsInboxInto(t *testing.T) {
+	b, _, state := inboxSetup(t)
+	now := time.Date(2026, 11, 29, 18, 0, 0, 0, time.UTC)
+	b.now = func() time.Time { return now }
+	put := func(rel string, age time.Duration) string {
+		p := filepath.Join(state, "inbox", "a", rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o600))
+		require.NoError(t, os.Chtimes(p, now.Add(-age), now.Add(-age)))
+		return p
+	}
+	old := put("receipts/2026/old.pdf", 31*24*time.Hour)
+	fresh := put("photos/fresh.jpg", 29*24*time.Hour)
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	require.NoError(t, os.WriteFile(outside, []byte("x"), 0o600))
+	require.NoError(t, os.Chtimes(outside, now.Add(-40*24*time.Hour), now.Add(-40*24*time.Hour)))
+	require.NoError(t, os.Symlink(filepath.Dir(outside), filepath.Join(state, "inbox", "a", "out")))
+
+	assert.Equal(t, 1, b.sweep(30*24*time.Hour))
+	assert.NoFileExists(t, old, "past its days, however deep")
+	assert.NoDirExists(t, filepath.Join(state, "inbox", "a", "receipts"), "the directories it leaves empty go")
+	assert.FileExists(t, fresh)
+	assert.FileExists(t, outside, "a link out is never followed")
+}
+
 func TestKeptMediaIsSweptWhenTheNodeStarts(t *testing.T) {
 	var old string
 	startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
