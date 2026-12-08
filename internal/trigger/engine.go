@@ -335,7 +335,7 @@ func (e *Engine) checkTags(t Trigger) error {
 		return fmt.Errorf("%w: %s does not hold tag %q", ErrForbidden, t.Owner, tag)
 	}
 	if tag, ok := e.Tasks.AdminTag(t.Task.Tags); ok {
-		return fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a trigger's task may not carry (ADR-0071 point 5)", ErrInvalid, tag)
+		return fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a trigger's task may not carry", ErrInvalid, tag)
 	}
 	return nil
 }
