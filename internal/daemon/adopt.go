@@ -81,7 +81,7 @@ func (o adoption) notice(socket string) string {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart without its token, so its calls to pao are refused until it is restarted: %s.", strings.Join(o.tokenless, ", ")))
 	}
 	if len(o.unknown) > 0 {
-		parts = append(parts, fmt.Sprintf("Running sessions pao has no record of, left as they are (a temporary agent from before the restart is one): %s. End one with: tmux -L %s kill-session -t <pao-name>", strings.Join(o.unknown, ", "), socket))
+		parts = append(parts, fmt.Sprintf("Running sessions pao has no record of, left as they are (a temporary agent from before the restart is one): %s. End a temporary agent's with pao kill <name>, which also harvests and removes its workdir; any other with: tmux -L %s kill-session -t <pao-name>", strings.Join(o.unknown, ", "), socket))
 	}
 	return strings.Join(parts, "\n")
 }

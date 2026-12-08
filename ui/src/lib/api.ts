@@ -339,6 +339,14 @@ export const spawn = (recipe: string, name: string, channel = "", user = "", tak
   call<Spawned>("POST", "/v1/temp", { recipe, name, channel, ...(user ? { user } : {}), ...(takeOver ? { take_over: true } : {}) });
 export const kill = (name: string) => call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}`);
 
+// A temporary agent a restart left behind (ADR-0084): pao has no record of it,
+// but its working directory is there, and its session may still run.
+export interface Left {
+  name: string;
+  running: boolean;
+}
+export const leftAgents = () => call<Left[]>("GET", "/v1/temp/left");
+
 export type TaskStatus = "open" | "paused" | "assigned" | "running" | "blocked" | "done" | "failed" | "canceled";
 
 export interface TaskAttachments {

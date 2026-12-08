@@ -23,7 +23,8 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 
 - **Configured agents** are taken back as they are. Their token for calling pao is kept in the state directory, readable by the node user alone.
 - What an agent writes while pao is down is in its own context, but is not shown to anyone: pao follows its transcript from where it stands when pao starts again. A reply finished during a restart doesn't reach the chat. Ask again, or read the agent's terminal.
-- **Temporary agents**, task one-offs included, keep running but pao no longer knows them. pao tells the operator which sessions it found and leaves them running. End one with `tmux -L <tmux_socket> kill-session -t pao-<name>`. Its working directory stays where it was.
+- **Temporary agents**, task one-offs included, keep running but pao no longer knows them, so they take no messages. pao tells the operator which sessions it found and leaves them running, never ending one by itself. End one with `pao kill <name>`, the **End and harvest** button under "Left by a restart" on the Agents page, or `/pao kill <name>` in chat: pao stops its session, keeps what is in its working directory as a harvest (the operator's to read, since its tags went with the old process), and removes the directory. Until then its name can't be started again, and pao says how to end it.
+- A temporary agent's working directory whose session has ended, while pao was down or since, is harvested and removed when pao next starts, or when its name is started again. A directory is removed only after a complete harvest; otherwise it is kept and pao says where.
 - A pending approval question is gone. The agent's tool call was refused when pao stopped, and the agent may ask again.
 - A restart of the tmux server, or of the host, still ends every agent.
 
