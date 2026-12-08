@@ -82,8 +82,8 @@ type Asker interface {
 type Decision struct {
 	Allow  bool   `json:"allow"`
 	Reason string `json:"reason"`
-	// Via says how it was decided: "rule", "standing", "judge", "operator" or
-	// "closed".
+	// Via says how it was decided: "rule", "standing", "workdir", "judge",
+	// "operator" or "closed".
 	Via string `json:"via"`
 }
 
@@ -123,6 +123,36 @@ type Grants interface {
 	Scope(who access.Subject, cmds []action.Command, unattended bool) action.Outcome
 }
 
+// Owned says whether a path is a file an agent owns in its working directory
+// (ADR-0085): one it reads and writes unasked.
+type Owned interface {
+	Owns(agent, path string) bool
+}
+
+// fileTools are the file tools a workdir allowance covers, each with the input
+// field that names its one file.
+var fileTools = map[string]string{
+	"Read": "file_path", "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
+	"NotebookEdit": "notebook_path",
+}
+
+// ownedFile reports whether the call is a file tool on a file the agent owns.
+func (g *Gate) ownedFile(req Request) bool {
+	field, ok := fileTools[req.Tool]
+	if !ok || g.Owned == nil {
+		return false
+	}
+	var in map[string]json.RawMessage
+	if err := json.Unmarshal(req.Input, &in); err != nil {
+		return false
+	}
+	var path string
+	if err := json.Unmarshal(in[field], &path); err != nil || path == "" {
+		return false
+	}
+	return g.Owned.Owns(req.Agent, path)
+}
+
 // Gate decides actions. Judge may be nil (no judge configured): an uncovered
 // action then goes straight to the operator.
 type Gate struct {
@@ -136,6 +166,9 @@ type Gate struct {
 	Grants Grants
 	Judge  Judge
 	Asker  Asker
+	// Owned, when set, lets an agent read and write the files it owns in its
+	// working directory unasked (ADR-0085). Nil allows nothing by it.
+	Owned Owned
 	// AutoAllow is the set of risk levels that need no question. Anything
 	// else, including a risk level not listed, is asked.
 	AutoAllow map[Risk]bool
@@ -190,6 +223,11 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	}
 	if req.Tool == action.ShellTool {
 		return g.shell(ctx, req, act)
+	}
+	// An agent's own files in its working directory are its own to read and
+	// write. A deny or ask rule, and a task's refused standing, came first.
+	if g.ownedFile(req) {
+		return Decision{Allow: true, Via: "workdir", Reason: "a file of its own working directory"}
 	}
 	remember := func() error { return g.Policy.Remember(req.Tool, canon) }
 	if rule, ok := g.Policy.Lookup(req.Tool, canon); ok {
