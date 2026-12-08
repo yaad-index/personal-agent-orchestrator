@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1057,4 +1058,158 @@ func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {
 	p, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "d", Requester: access.Agent("elsewhere"), Authorized: true})
 	require.NoError(t, err, "unless the master commands it, which the mesh carries no user for yet")
 	assert.Equal(t, "alice", p.User, "so it is the node owner's, as everything on the node is")
+}
+
+// Answering (ADR-0079) -------------------------------------------------
+
+// fakeAnswerer records what the manager asks of the channels' defaults. chat
+// is a channel that takes chat; held is the agent that answers there now.
+type fakeAnswerer struct {
+	ev        *events
+	chat      map[string]bool
+	held      map[string]string
+	mayErr    error
+	answerErr error
+}
+
+func (a *fakeAnswerer) MayAnswer(ch, user string, takeOver bool) (bool, error) {
+	a.ev.add(fmt.Sprintf("may:%s:%s:%t", ch, user, takeOver))
+	if !a.chat[ch] {
+		return false, nil
+	}
+	if a.mayErr != nil {
+		return false, a.mayErr
+	}
+	if a.held[ch] != "" && !takeOver {
+		return false, errors.New("channel has an agent")
+	}
+	return true, nil
+}
+
+func (a *fakeAnswerer) Answer(ch, agent string, takeOver bool) (string, error) {
+	a.ev.add(fmt.Sprintf("answer:%s:%s:%t", ch, agent, takeOver))
+	if a.answerErr != nil {
+		return "", a.answerErr
+	}
+	prev := a.held[ch]
+	a.held[ch] = agent
+	return prev, nil
+}
+
+func (a *fakeAnswerer) Release(ch, agent string) {
+	a.ev.add("release:" + ch + ":" + agent)
+	if a.held[ch] == agent {
+		delete(a.held, ch)
+	}
+}
+
+func answering(e *env) *fakeAnswerer {
+	a := &fakeAnswerer{ev: e.ev, chat: map[string]bool{"chat": true}, held: map[string]string{}}
+	e.channels.names = []string{"local", "chat"}
+	e.m.Answer = a
+	return a
+}
+
+func TestTheOperatorsLaunchOntoAChatChannelAnswersThereAndKillReleasesIt(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	a := answering(e)
+
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, "tmp-a", a.held["chat"])
+	ev := e.ev.all()
+	assert.Less(t, slices.Index(ev, "bind:tmp-a:chat"), slices.Index(ev, "answer:chat:tmp-a:false"), "it answers once its output is bound")
+	assert.Less(t, slices.Index(ev, "answer:chat:tmp-a:false"), slices.Index(ev, "start:tmp-a"))
+	require.Len(t, e.m.List(), 1)
+	assert.Equal(t, "chat", e.m.List()[0].Answers)
+
+	_, err = e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
+	require.NoError(t, err)
+	ev = e.ev.all()
+	assert.Less(t, slices.Index(ev, "kill:tmp-a"), slices.Index(ev, "release:chat:tmp-a"), "a stopped agent gives its channel back")
+	assert.Empty(t, a.held)
+}
+
+func TestALaunchOntoTheLocalChannelIsOutputOnly(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	a := answering(e)
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "local", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Empty(t, a.held)
+	assert.Empty(t, e.m.List()[0].Answers)
+	_, err = e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.NotContains(t, strings.Join(e.ev.all(), " "), "release:")
+}
+
+func TestALaunchTheChannelRefusesMakesNothing(t *testing.T) {
+	for name, setup := range map[string]func(*fakeAnswerer){
+		"not its user's channel": func(a *fakeAnswerer) { a.mayErr = errors.New("channel is bob's") },
+		"has an agent":           func(a *fakeAnswerer) { a.held["chat"] = "bee" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"researcher": recipeYAML})
+			a := answering(e)
+			setup(a)
+			_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
+			require.ErrorIs(t, err, ErrBadRequest)
+			assert.Empty(t, dirs(t, e.prov.Root), "refused before anything is made")
+			assert.Empty(t, e.reg.Temps())
+			assert.Empty(t, e.channels.bound)
+		})
+	}
+}
+
+func TestATakeOverIsPassedOn(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	a := answering(e)
+	a.held["chat"] = "bee"
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", TakeOver: true, Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Contains(t, e.ev.all(), "answer:chat:tmp-a:true")
+	assert.Equal(t, "tmp-a", a.held["chat"])
+}
+
+func TestAnAnswerThatFailsTakesTheLaunchBack(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	a := answering(e)
+	a.answerErr = errors.New("disk full")
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
+	require.ErrorContains(t, err, "disk full")
+	assert.Empty(t, dirs(t, e.prov.Root))
+	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.channels.bound)
+	assert.NotContains(t, e.ev.all(), "start:tmp-a")
+}
+
+func TestALaunchThatFailsGivesItsChannelBack(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.starter.fail = errors.New("no backend") })
+	a := answering(e)
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
+	require.Error(t, err)
+	assert.Contains(t, e.ev.all(), "release:chat:tmp-a")
+	assert.Empty(t, a.held)
+}
+
+func TestOnlyTheOperatorsOwnLaunchAnswers(t *testing.T) {
+	cases := map[string]SpawnRequest{
+		"an agent's":                      {Requester: access.Agent("boss")},
+		"a task's one-off":                {Requester: access.Operator, OneOff: true},
+		"the master's for another node's": {Requester: access.Agent("far"), Authorized: true},
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+			e.m.Auth = allowAgents{}
+			e.m.Carries = carrying("boss", "research")
+			a := answering(e)
+			req.Recipe, req.Name, req.Channel = "researcher", "tmp-a", "chat"
+			_, err := e.m.Spawn(context.Background(), req)
+			require.NoError(t, err)
+			assert.Empty(t, a.held, "output only")
+			for _, x := range e.ev.all() {
+				assert.NotRegexp(t, `^(may|answer):`, x)
+			}
+		})
+	}
 }

@@ -43,6 +43,9 @@ type TempInfo struct {
 	// ("operator" or "agent:<name>"). It reaches the agent while the agent
 	// exists (ADR-0078).
 	Launcher string
+	// Answers names the channel the agent is the default agent of because it
+	// was launched onto it, empty if none (ADR-0079).
+	Answers string
 }
 
 type entry struct {

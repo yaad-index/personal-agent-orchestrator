@@ -68,6 +68,23 @@ type Channels interface {
 	Unbind(agent string)
 }
 
+// Answerer makes an agent the operator launches onto a channel the agent that
+// answers there (ADR-0079).
+type Answerer interface {
+	// MayAnswer reports whether an agent of user launched onto channel answers
+	// there: false for a channel that takes no chat by default agent, and an
+	// error saying why for one whose agent it may not be, or one that has an
+	// agent and takeOver is false.
+	MayAnswer(channel, user string, takeOver bool) (bool, error)
+	// Answer makes agent the channel's agent while it lives. A channel that
+	// has an agent is refused unless takeOver; taken over, its agent is kept
+	// to be put back, and returned.
+	Answer(channel, agent string, takeOver bool) (displaced string, err error)
+	// Release ends agent's answering on channel, putting back the agent it
+	// took the channel from.
+	Release(channel, agent string)
+}
+
 // Gate is the approval gate.
 type Gate interface {
 	Decide(ctx context.Context, req gate.Request) gate.Decision
@@ -112,6 +129,9 @@ type Manager struct {
 	// Person reports whether name is a person on the node, one an agent may
 	// belong to. Nil knows no one.
 	Person func(name string) bool
+	// Answer makes the operator's launch the agent of the channel it is
+	// launched onto (ADR-0079). Nil leaves every launch output only.
+	Answer Answerer
 	// Gate decides an agent's request after access allows it. A nil Gate denies
 	// every agent request.
 	Gate Gate
@@ -154,7 +174,11 @@ type SpawnRequest struct {
 	// User names the person the agent belongs to. Only the operator names
 	// one; empty is found from who launches it: the node's owner for the
 	// operator, its own user for an agent (ADR-0078).
-	User      string
+	User string
+	// TakeOver lets the operator's launch take a channel that has an agent:
+	// the launched agent answers there until it ends, and the channel's agent
+	// is then put back (ADR-0079). Without it such a launch is refused.
+	TakeOver  bool
 	Requester access.Subject
 	// OneOff says the task dispatcher spawns the agent for a task.
 	OneOff bool
@@ -186,9 +210,11 @@ type KillResult struct {
 
 // Status is one temporary agent as the operator sees it.
 type Status struct {
-	Name         string
-	Recipe       string
-	Channel      string
+	Name    string
+	Recipe  string
+	Channel string
+	// Answers names the channel the agent answers in, empty if none.
+	Answers      string
 	State        core.State
 	Flag         registry.Flag
 	Created      time.Time
@@ -333,6 +359,10 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
+	answers, err := m.answers(req, channel, user)
+	if err != nil {
+		return core.Profile{}, err
+	}
 
 	lock := m.lockFor(name)
 	lock.Lock()
@@ -363,7 +393,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 		}
 	}
-	if err := m.Registry.AddTemp(prof, registry.TempInfo{Created: m.now(), Channel: channel, Recipe: rec.Name, OneOff: req.OneOff, Launcher: req.Requester.String()}); err != nil {
+	info := registry.TempInfo{Created: m.now(), Channel: channel, Recipe: rec.Name, OneOff: req.OneOff, Launcher: req.Requester.String()}
+	if answers {
+		info.Answers = channel
+	}
+	if err := m.Registry.AddTemp(prof, info); err != nil {
 		undo()
 		return core.Profile{}, err
 	}
@@ -371,6 +405,14 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		_ = m.Registry.Remove(name)
 		undo()
 		return core.Profile{}, err
+	}
+	if answers {
+		if _, err := m.Answer.Answer(channel, name, req.TakeOver); err != nil {
+			m.Channels.Unbind(name)
+			_ = m.Registry.Remove(name)
+			undo()
+			return core.Profile{}, fmt.Errorf("make %q the agent of channel %q: %w", name, channel, err)
+		}
 	}
 
 	if _, err := m.Starter.Ensure(ctx, prof); err != nil {
@@ -381,6 +423,9 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		_ = m.Plane.Kill(ctx, prof)
 		if m.Follow != nil {
 			m.Follow.Stop(name)
+		}
+		if answers {
+			m.Answer.Release(channel, name)
 		}
 		m.Channels.Unbind(name)
 		_ = m.Registry.Remove(name)
@@ -424,6 +469,22 @@ func (m *Manager) userFor(req SpawnRequest) (string, error) {
 		return m.nodeOwner()
 	}
 	return "", fmt.Errorf("%w: no user is known for the spawn's requester", ErrBadRequest)
+}
+
+// answers reports whether the spawn becomes the agent of the channel it is
+// launched onto, refusing one whose agent it may not be (ADR-0079). Only the
+// operator's own launch answers: an agent's, the master's for another node's
+// agent, and a task's one-off stay output only, so none of them becomes the
+// agent a person talks to without the operator launching it.
+func (m *Manager) answers(req SpawnRequest, channel, user string) (bool, error) {
+	if m.Answer == nil || req.Requester.Kind != access.KindOperator || req.OneOff || req.Authorized {
+		return false, nil
+	}
+	ok, err := m.Answer.MayAnswer(channel, user, req.TakeOver)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrBadRequest, err)
+	}
+	return ok, nil
 }
 
 // nodeOwner is the node's owner, the user the operator acts for. The owner is
@@ -497,6 +558,11 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	if err := m.Registry.SetState(req.Name, core.Stopped); err != nil {
 		return KillResult{}, err
 	}
+	// A stopped agent answers no one: the channel goes back to its agent now,
+	// not after the harvest, which may fail and be retried.
+	if view.Info.Answers != "" {
+		m.Answer.Release(view.Info.Answers, req.Name)
+	}
 	if m.Follow != nil {
 		m.Follow.Stop(req.Name)
 	}
@@ -541,7 +607,7 @@ func (m *Manager) List() []Status {
 	var out []Status
 	for _, v := range m.Registry.Temps() {
 		out = append(out, Status{
-			Name: v.Profile.Name, Recipe: v.Info.Recipe, Channel: v.Info.Channel, State: v.State,
+			Name: v.Profile.Name, Recipe: v.Info.Recipe, Channel: v.Info.Channel, Answers: v.Info.Answers, State: v.State,
 			Flag: v.Flag(now, th), Created: v.Info.Created, LastActivity: v.LastActivity,
 		})
 	}

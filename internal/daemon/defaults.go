@@ -60,13 +60,22 @@ func newDefaultsAPI(store *defaultagent.Store, chs []config.Channel, resolve fun
 	return a
 }
 
-// notOwners says why agent may not be the agent of the channel at key, or nil
-// if it may: it must belong to the channel's owner.
-func (a defaultsAPI) notOwners(key, agent string) error {
+// logChannel says why the channel at key has no agent if it is an agent's log
+// channel, or nil.
+func (a defaultsAPI) logChannel(key string) error {
 	if a.logs != nil {
 		if of, ok := a.logs()[a.chanOf[key]]; ok {
 			return translated{local.ErrBadRequest, fmt.Errorf("channel %q is agent %q's log channel, which takes no input, so it has no agent", a.chanOf[key], of)}
 		}
+	}
+	return nil
+}
+
+// notOwners says why agent may not be the agent of the channel at key, or nil
+// if it may: it must belong to the channel's owner.
+func (a defaultsAPI) notOwners(key, agent string) error {
+	if err := a.logChannel(key); err != nil {
+		return err
 	}
 	ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent})
 	if err != nil || len(ps) != 1 || ps[0].Name != agent {
@@ -131,4 +140,80 @@ func (a defaultsAPI) chatChannel(channel string) error {
 		return translated{local.ErrNotFound, fmt.Errorf("no chat channel or group %q: a default agent is set on a configured channel, or on an admitted group or named topic as group:<name>", channel)}
 	}
 	return nil
+}
+
+// MayAnswer reports whether an agent of user the operator launches onto channel
+// answers there (ADR-0079): a channel that takes chat does, if the agent may be
+// its agent. The local channel has no default agent: an agent is addressed
+// there by name.
+func (a defaultsAPI) MayAnswer(channel, user string, takeOver bool) (bool, error) {
+	if !a.channels[channel] {
+		return false, nil
+	}
+	if err := a.logChannel(channel); err != nil {
+		return false, err
+	}
+	if owner := a.owners[channel]; user != owner {
+		return false, fmt.Errorf("channel %q is %s's, so the agent launched onto it answers there only if it is %s's too, and this one would be %s's: launch it as %s's, or onto a channel of %s's", channel, owner, owner, user, owner, user)
+	}
+	if err := a.taken(channel, takeOver); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// taken refuses a launch onto a channel that has an agent, unless it takes the
+// channel over.
+func (a defaultsAPI) taken(channel string, takeOver bool) error {
+	if cur, ok := a.Get(channel); ok && !takeOver {
+		return fmt.Errorf("channel %q already has agent %q: launch with take over (pao spawn --take-over, /pao spawn <recipe> [name] --take-over in chat, or Take over in the form) to have the new agent answer there until it ends, when %q gets the channel back", channel, cur, cur)
+	}
+	return nil
+}
+
+// Answer makes agent the channel's agent while it lives. A channel with an
+// agent is taken only with takeOver, and its agent is kept to put back at
+// Release.
+func (a defaultsAPI) Answer(channel, agent string, takeOver bool) (string, error) {
+	if err := a.taken(channel, takeOver); err != nil {
+		return "", err
+	}
+	_, has := a.Get(channel)
+	c, err := a.store.Take(channel, agent, has)
+	if err != nil {
+		return "", err
+	}
+	if c.Previous != "" && c.Previous != agent {
+		slog.Info("a launched agent took a channel from its agent until it ends", "channel", channel, "agent", agent, "from", c.Previous)
+	}
+	return c.Previous, nil
+}
+
+// Release ends agent's hold of the channel and puts back the agent it took it
+// from. A failure is logged: the agent is gone either way, and a default that
+// names a gone agent routes to no one until the operator sets one.
+func (a defaultsAPI) Release(channel, agent string) {
+	back, err := a.store.Release(channel, agent)
+	switch {
+	case err != nil:
+		slog.Warn("a launched agent ended, but its channel could not be given back", "channel", channel, "agent", agent, "error", err)
+	case back != "":
+		slog.Info("a launched agent ended and its channel went back to its agent", "channel", channel, "agent", agent, "to", back)
+	}
+}
+
+// releaseGone gives back each channel a launched agent took and that agent is
+// gone: a temporary agent does not outlive a restart, so its kill never ran.
+func (a defaultsAPI) releaseGone() {
+	d := a.store.Document()
+	for ch := range d.Displaced {
+		agent, ok := d.Defaults[ch]
+		if !ok {
+			continue
+		}
+		if ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent}); err == nil && len(ps) == 1 && ps[0].Name == agent {
+			continue
+		}
+		a.Release(ch, agent)
+	}
 }

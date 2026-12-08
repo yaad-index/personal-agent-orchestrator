@@ -32,12 +32,13 @@ func opCtx() (context.Context, context.CancelFunc) {
 // SpawnCmd starts a temporary agent from a recipe.
 type SpawnCmd struct {
 	NodeFlags
-	Recipe  string   `arg:"" help:"Recipe to spawn from (see 'pao recipes list')."`
-	Name    string   `help:"Name for the agent. Default: generated from the recipe."`
-	Channel string   `help:"Channel its stream is bound to. Default: the node's only channel."`
-	On      string   `help:"Node of the mesh to start it on. Default: the node asked."`
-	Tag     []string `help:"A tag for the agent besides its recipe's; repeatable. Each must be a tag the operator's grants reach."`
-	User    string   `help:"The person on the node the agent belongs to. Default: the node's owner."`
+	Recipe   string   `arg:"" help:"Recipe to spawn from (see 'pao recipes list')."`
+	Name     string   `help:"Name for the agent. Default: generated from the recipe."`
+	Channel  string   `help:"Channel it talks on, and answers on if the channel takes chat. Default: the node's only channel."`
+	On       string   `help:"Node of the mesh to start it on. Default: the node asked."`
+	Tag      []string `help:"A tag for the agent besides its recipe's; repeatable. Each must be a tag the operator's grants reach."`
+	User     string   `help:"The person on the node the agent belongs to. Default: the node's owner."`
+	TakeOver bool     `help:"Take the channel from the agent that answers there, until this one ends, when it is put back. Without it, a channel that has an agent refuses the spawn." name:"take-over"`
 }
 
 // Run implements spawn.
@@ -50,7 +51,7 @@ func (c SpawnCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Node: c.On, Tags: c.Tag, User: c.User})
+	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Node: c.On, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver})
 	if name != "" {
 		// Even when it did not become ready the agent exists: say its name, so
 		// it can be inspected or killed.

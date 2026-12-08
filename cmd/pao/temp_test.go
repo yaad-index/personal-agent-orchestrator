@@ -197,3 +197,10 @@ func TestSpawnSendsEachTag(t *testing.T) {
 	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Tag: []string{"night", "late"}}.run(&out))
 	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"","tags":["night","late"]}`, s.body)
 }
+
+func TestSpawnSendsTakeOver(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
+	var out bytes.Buffer
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Channel: "chat", TakeOver: true}.run(&out))
+	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"chat","take_over":true}`, s.body)
+}

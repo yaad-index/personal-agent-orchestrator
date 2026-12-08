@@ -64,6 +64,10 @@ type SpawnRequestJSON struct {
 	// User is the person the agent belongs to; empty is the node's owner,
 	// whom the operator acts for (ADR-0078).
 	User string `json:"user,omitempty"`
+	// TakeOver lets the agent take a channel that has an agent, until it ends,
+	// when the channel's agent is put back; without it such a spawn is refused
+	// (ADR-0079).
+	TakeOver bool `json:"take_over,omitempty"`
 }
 
 // SpawnJSON is the answer to a spawn.

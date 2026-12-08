@@ -41,7 +41,7 @@ func nodeInfo(node string, reg *registry.Registry) func() local.NodeJSON {
 				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User,
 			}
 			if a.Temp != nil {
-				na.LaunchedBy = a.Temp.Info.Launcher
+				na.LaunchedBy, na.Answers = a.Temp.Info.Launcher, a.Temp.Info.Answers
 			}
 			out.Agents = append(out.Agents, na)
 		}
