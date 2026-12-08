@@ -49,6 +49,11 @@ export interface Agent {
   backend: string;
   state: string;
   temporary: boolean;
+  // user is the person the agent belongs to
+  user?: string;
+  // launched_by is who launched a temporary agent ("operator" or
+  // "agent:<name>"); it reaches the agent while the agent exists
+  launched_by?: string;
 }
 
 export interface NodeInfo {
@@ -325,7 +330,9 @@ export const tags = () => call<Tag[]>("GET", "/v1/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart") =>
   call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}`);
 // An empty channel leaves it to pao, which picks the node's only channel.
-export const spawn = (recipe: string, name: string, channel = "") => call<Spawned>("POST", "/v1/temp", { recipe, name, channel });
+// spawn starts a temporary agent; an empty user is the node's owner, whom the
+// operator acts for (ADR-0078).
+export const spawn = (recipe: string, name: string, channel = "", user = "") => call<Spawned>("POST", "/v1/temp", { recipe, name, channel, ...(user ? { user } : {}) });
 export const kill = (name: string) => call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}`);
 
 export type TaskStatus = "open" | "paused" | "assigned" | "running" | "blocked" | "done" | "failed" | "canceled";

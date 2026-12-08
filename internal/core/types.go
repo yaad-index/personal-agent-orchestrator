@@ -343,8 +343,9 @@ type Deliverer interface {
 var (
 	// ErrNoTarget is returned for an input that names no target.
 	ErrNoTarget = errors.New("input names no target")
-	// ErrNoMatch is returned when a target matches no registered agent.
-	ErrNoMatch = errors.New("target matches no agent")
+	// ErrNoMatch is returned when a target matches no registered agent the
+	// requester may reach: the two are told in the same words (ADR-0012 point 4).
+	ErrNoMatch = errors.New("target matches no agent you may reach")
 )
 
 // Tools names the backend's own tools an agent is not given (#179). The tools

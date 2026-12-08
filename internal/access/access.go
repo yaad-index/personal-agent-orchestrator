@@ -182,7 +182,9 @@ type Grants interface {
 // Matrix allows a subject an action on a resource when one of the subject's
 // grants covers the resource; anything else is denied (ADR-0005 point 1). This
 // holds for the operator too: the operator administers the grants, and is not
-// itself granted anything it was not given (ADR-0012 point 2).
+// itself granted anything it was not given (ADR-0012 point 2). The one reach no
+// grant gives is to a temporary agent the subject launched, while that agent
+// exists (ADR-0078).
 type Matrix struct {
 	Grants Grants
 	// Carries are the tags an agent carries that confer their bundles' tools
@@ -194,6 +196,10 @@ type Matrix struct {
 	// pao's own tools that no bundle carries, such as the governor's propose
 	// tool.
 	Granted func(tool string) bool
+	// Launched reports whether s launched the temporary agent of that name,
+	// which it then reaches while the agent exists (ADR-0078). Nil reaches
+	// nothing by launching.
+	Launched func(s Subject, agent string) bool
 }
 
 // Allow implements Authorizer.
@@ -208,6 +214,9 @@ func (m Matrix) Allow(s Subject, _ Action, r Resource) bool {
 			}
 		}
 		return false
+	}
+	if r.Kind == ResourceAgent && m.Launched != nil && m.Launched(s, r.Name) {
+		return true
 	}
 	if m.Grants == nil {
 		return false

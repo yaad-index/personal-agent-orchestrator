@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -138,24 +139,25 @@ func translate(err error) error {
 	return err
 }
 
-func (a tempAPI) Spawn(ctx context.Context, recipe, name, channel, node string, tags []string) (string, error) {
+func (a tempAPI) Spawn(ctx context.Context, sr local.SpawnRequestJSON) (string, error) {
+	recipe, name, channel, node, tags := sr.Recipe, sr.Name, sr.Channel, sr.Node, sr.Tags
 	if node != "" {
 		if a.cmds == nil {
 			return "", translated{local.ErrBadRequest, errors.New("this node is not in a mesh, so it has no other node to start an agent on")}
 		}
 		switch {
 		case a.cmds.node.Knows(node):
-			if len(tags) > 0 {
+			if len(tags) > 0 || sr.User != "" {
 				// Grants and tags are this node's own (single machine): another
 				// node would not carry them, so they are refused, not dropped.
-				return "", translated{local.ErrBadRequest, errors.New("extra tags are not carried to another node; spawn without them, or on this node")}
+				return "", translated{local.ErrBadRequest, errors.New("extra tags and a user are not carried to another node; spawn without them, or on this node")}
 			}
 			return a.cmds.Spawn(ctx, node, recipe, name, channel)
 		case node != a.cmds.self:
 			return "", translated{local.ErrBadRequest, fmt.Errorf("no node %q in the mesh", node)}
 		}
 	}
-	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: recipe, Name: name, Channel: channel, Tags: tags, Requester: access.Operator})
+	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: recipe, Name: name, Channel: channel, Tags: tags, User: sr.User, Requester: access.Operator})
 	return p.Name, translate(err)
 }
 
@@ -255,4 +257,31 @@ func (a tempAPI) DeleteHarvest(ctx context.Context, id string) error {
 		return a.cmds.DeleteHarvest(ctx, node, rest)
 	}
 	return translate(a.store.Delete(access.Operator, id))
+}
+
+// launchedBy reports whether s launched the temporary agent of that name, which
+// it reaches while the agent is registered (ADR-0078).
+func launchedBy(reg *registry.Registry) func(s access.Subject, agent string) bool {
+	return func(s access.Subject, agent string) bool {
+		v, ok := reg.TempOf(agent)
+		return ok && v.Info.Launcher != "" && v.Info.Launcher == s.String()
+	}
+}
+
+// isPerson reports, read afresh, whether name is one of the node's human
+// subjects: one an agent may belong to (ADR-0078).
+func isPerson(ids subjectLister) func(name string) bool {
+	return func(name string) bool {
+		subs, err := ids.Subjects()
+		if err != nil {
+			slog.Warn("could not list the subjects to tell whom a spawned agent belongs to", "error", err)
+			return false
+		}
+		for _, s := range subs {
+			if s.Name == name {
+				return true
+			}
+		}
+		return false
+	}
 }

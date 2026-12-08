@@ -39,6 +39,10 @@ type TempInfo struct {
 	// OneOff says the task dispatcher spawned the agent for a task: what it
 	// carries is its task's tags, not its recipe's (ADR-0065 point 8).
 	OneOff bool
+	// Launcher is the subject that launched the agent, as access names it
+	// ("operator" or "agent:<name>"). It reaches the agent while the agent
+	// exists (ADR-0078).
+	Launcher string
 }
 
 type entry struct {

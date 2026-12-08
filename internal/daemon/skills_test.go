@@ -494,7 +494,7 @@ func TestATagAddedToARunningAgentBringsItsSkillsAtOnce(t *testing.T) {
 			"  ready_pattern: READY>\n  ready_timeout: 10s\ntranscript:\n  format: claude-code\n"), 0o600))
 	}, func(o *Options) { o.SkillsEvery = time.Hour })
 	ctx := context.Background()
-	_, err := n.client.CreateProfile(ctx, "name: b\nprofile: listen\ntags: [team]\nworkdir: "+wd+"\ntranscript:\n  path: "+filepath.Join(n.dir, "transcripts", "b.jsonl")+"\n")
+	_, err := n.client.CreateProfile(ctx, "name: b\nprofile: listen\nuser: alice\ntags: [team, alice]\nworkdir: "+wd+"\ntranscript:\n  path: "+filepath.Join(n.dir, "transcripts", "b.jsonl")+"\n")
 	require.NoError(t, err)
 	require.NoError(t, n.client.AgentAction(ctx, "b", "start"))
 	require.FileExists(t, filepath.Join(wd, ".pao", "skills", "shelve.md"))

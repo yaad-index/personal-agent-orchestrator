@@ -136,7 +136,7 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 	m, err := n.client.Harvest(ctx, res.Harvest.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "tmp-a", m.Agent)
-	assert.Equal(t, []string{"temp"}, m.Tags)
+	assert.Equal(t, []string{"temp", "alice"}, m.Tags)
 	hs, err := n.client.Harvests(ctx, "")
 	require.NoError(t, err)
 	require.Len(t, hs, 1)
@@ -310,7 +310,7 @@ func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 			tags = a.Tags
 		}
 	}
-	assert.Equal(t, []string{"temp", "team"}, tags)
+	assert.Equal(t, []string{"temp", "team", "alice"}, tags)
 
 	// Over MCP, the same.
 	op := mcpSession(t, n, token)
@@ -321,7 +321,7 @@ func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 			mtags = a.Tags
 		}
 	}
-	assert.Equal(t, []string{"temp", "team"}, mtags)
+	assert.Equal(t, []string{"temp", "team", "alice"}, mtags)
 
 	// The tag is real reach: without its recipe's tag, the operator still
 	// reaches the agent by the one it added.
@@ -390,4 +390,17 @@ func TestATemporaryAgentsBackendIsCheckedWithTheNodesDefaults(t *testing.T) {
 	err := tempProfileCheck(o)(p)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "with profile_defaults")
+}
+
+// nodeAgent is the node's own view of an agent, as /v1/node gives it.
+func nodeAgent(t *testing.T, n *node, name string) (local.NodeAgentJSON, bool) {
+	t.Helper()
+	info, err := n.client.Node(context.Background())
+	require.NoError(t, err)
+	for _, a := range info.Agents {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return local.NodeAgentJSON{}, false
 }

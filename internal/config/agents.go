@@ -182,6 +182,10 @@ func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, er
 	if err := checkProfile(p, o); err != nil {
 		return core.Profile{}, err
 	}
+	if p.User == "" {
+		// Every agent belongs to a person (ADR-0078).
+		return core.Profile{}, errors.New("user is required: every agent belongs to a person; add user: with the person it belongs to, and their name as its owner tag")
+	}
 	return p, nil
 }
 

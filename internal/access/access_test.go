@@ -141,3 +141,18 @@ func TestAToolGrantReachesToolsAndAnAgentGrantReachesAgents(t *testing.T) {
 	assert.False(t, m.Allow(Agent("a"), Route, AgentResource("x", []string{"research"})), "a tool scope is not an agent scope")
 	assert.False(t, m.Allow(Agent("b"), Route, ToolResource("files__read", nil)))
 }
+
+func TestTheSubjectThatLaunchedAnAgentReachesItAndNothingElseByThat(t *testing.T) {
+	launched := map[string]Subject{"tmp-a": Operator, "tmp-b": Agent("boss")}
+	m := Matrix{Grants: grantList{}, Launched: func(s Subject, agent string) bool { return launched[agent] == s }}
+	for _, act := range []Action{Route, Kill, Watch, List} {
+		assert.True(t, m.Allow(Operator, act, AgentResource("tmp-a", []string{"x"})), act)
+		assert.True(t, m.Allow(Agent("boss"), act, AgentResource("tmp-b", nil)), act)
+	}
+	assert.False(t, m.Allow(Operator, Route, AgentResource("tmp-b", nil)), "another launcher's agent")
+	assert.False(t, m.Allow(Agent("boss"), Route, AgentResource("tmp-a", nil)))
+	assert.False(t, m.Allow(Operator, Route, AgentResource("configured", nil)), "no grant, not launched: still no blanket access")
+	assert.False(t, m.Allow(Operator, CallTool, ToolResource("tmp-a", nil)), "a tool of the same name is not the agent")
+	delete(launched, "tmp-a")
+	assert.False(t, m.Allow(Operator, Route, AgentResource("tmp-a", nil)), "gone with the agent")
+}

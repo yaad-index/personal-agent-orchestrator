@@ -42,16 +42,21 @@ func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testi
 	assert.ErrorContains(t, n.client.SetStream(ctx, "boss", "local", 0), `404: no agent "boss"`)
 	_, err = n.client.Spawn(ctx, "fake", "tmp-b", "", "")
 	require.NoError(t, err, "launching is giving, not reaching: the operator holds every tag (ADR-0068 point 4)")
-	_, err = n.client.Kill(ctx, "tmp-b")
-	assert.ErrorContains(t, err, "404", "though it reaches the agent it launched only by a grant")
-	_, err = n.client.Kill(ctx, "tmp-a")
-	assert.ErrorContains(t, err, "404")
 	agents, err := n.client.Agents(ctx)
 	require.NoError(t, err)
-	assert.Empty(t, agents, "the temporary agents out of reach are not listed")
-	_, ok := agentByName(t, n, "tmp-a")
-	assert.False(t, ok)
-	assert.True(t, tmuxHasSession(t, n, "tmp-a"), "and nothing was done to them")
+	var listed []string
+	for _, a := range agents {
+		listed = append(listed, a.Name)
+	}
+	assert.ElementsMatch(t, []string{"tmp-a", "tmp-b"}, listed, "what it launched it reaches with no grant, while it exists (ADR-0078)")
+	_, err = n.client.Post(ctx, "human", "hi", "name", "tmp-b")
+	require.NoError(t, err, "and talks to")
+	assert.Equal(t, "echo: [human]: hi", n.next(t).Text)
+	_, err = n.client.Kill(ctx, "tmp-b")
+	require.NoError(t, err, "and kills")
+	assert.Contains(t, n.next(t).Text, `from "tmp-b"`, "its harvest reported")
+	assert.False(t, tmuxHasSession(t, n, "tmp-b"))
+	assert.True(t, tmuxHasSession(t, n, "tmp-a"))
 
 	// Administering the matrix needs no grant: the operator grants itself back in.
 	_, err = n.client.AddGrant(ctx, opTeam)
@@ -60,8 +65,6 @@ func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human]: back", n.next(t).Text)
 	require.NoError(t, n.client.AgentAction(ctx, "boss", "restart"))
-	_, err = n.client.Kill(ctx, "tmp-a")
-	assert.ErrorContains(t, err, "404", "team does not reach an agent tagged temp")
 }
 
 func withoutGrantsFile(t *testing.T, ranBefore bool) func(string, string, *config.Config) {

@@ -37,6 +37,7 @@ type SpawnCmd struct {
 	Channel string   `help:"Channel its stream is bound to. Default: the node's only channel."`
 	On      string   `help:"Node of the mesh to start it on. Default: the node asked."`
 	Tag     []string `help:"A tag for the agent besides its recipe's; repeatable. Each must be a tag the operator's grants reach."`
+	User    string   `help:"The person on the node the agent belongs to. Default: the node's owner."`
 }
 
 // Run implements spawn.
@@ -49,7 +50,7 @@ func (c SpawnCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	name, err := cl.Spawn(ctx, c.Recipe, c.Name, c.Channel, c.On, c.Tag...)
+	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Node: c.On, Tags: c.Tag, User: c.User})
 	if name != "" {
 		// Even when it did not become ready the agent exists: say its name, so
 		// it can be inspected or killed.

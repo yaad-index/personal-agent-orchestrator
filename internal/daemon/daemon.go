@@ -243,7 +243,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	})
 	auth := opts.Authorizer
 	if auth == nil {
-		auth = access.Matrix{Grants: grantStore, Granted: func(tool string) bool { return slices.Contains(config.GrantedTools, tool) }, Carries: carried}
+		auth = access.Matrix{Grants: grantStore, Granted: func(tool string) bool { return slices.Contains(config.GrantedTools, tool) }, Carries: carried, Launched: launchedBy(reg)}
 	}
 	// governorServes says whether the governor is serving a request, set once
 	// the layer exists.
@@ -537,6 +537,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		Harvests: harvests, Auth: auth, Carries: carried,
 		Recipes: func() (*recipe.Set, error) { return loadRecipes(cfg.Orchestrator) },
 		Locate:  locate, Check: check, Gate: gt, Follow: hook.follow,
+		NodeOwner: func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),
 		Surface: surface(layer, router),
 		// A one-off's exec runs end before its workdir is harvested, each
 		// keeping its output there (ADR-0064 point 7).
