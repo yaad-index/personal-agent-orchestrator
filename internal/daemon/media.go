@@ -19,6 +19,9 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
+// inboxDir is the inbox's directory in the state directory.
+const inboxDir = "inbox"
+
 // maxMedia is the largest attachment pao takes: what the chat service's bot
 // interface hands over at most.
 const maxMedia = 20 << 20
@@ -39,7 +42,9 @@ type transcriber interface {
 // inbox keeps media for the agents it goes to, in a directory of pao's own
 // beside its state, never in an agent's working directory: one directory per
 // agent, each file readable by pao's own user alone. The agent opens a file by
-// its path, as pao's gate allows its reads.
+// its path, as pao's gate allows its reads. Every agent of this node takes
+// media, a temporary one too; a confined agent's own directory is kept in its
+// sight (ADR-0080).
 type inbox struct {
 	dir      string
 	fetchers map[string]adapter.Fetcher
@@ -59,7 +64,7 @@ func newInbox(stateDir string, adapters map[string]adapter.Adapter, reg *registr
 			f[name] = fa
 		}
 	}
-	return &inbox{dir: filepath.Join(stateDir, "inbox"), fetchers: f, reg: reg, max: maxMedia, now: time.Now}
+	return &inbox{dir: filepath.Join(stateDir, inboxDir), fetchers: f, reg: reg, max: maxMedia, now: time.Now}
 }
 
 // Take implements comm.Media.
@@ -72,11 +77,6 @@ func (b *inbox) Take(ctx context.Context, in comm.MediaInbound) (comm.MediaTaken
 	p, _, ok := b.reg.Lookup(in.Agent)
 	if !ok || p.Node != "" {
 		return comm.MediaTaken{}, fmt.Errorf("agent %q is not on this node", in.Agent)
-	}
-	if _, temp := b.reg.TempOf(in.Agent); temp {
-		// a temporary agent may run behind the egress plane, where pao's state,
-		// the inbox with it, is out of its sight
-		return comm.MediaTaken{}, errors.New("media goes only to a configured agent, and this is a temporary one")
 	}
 	if in.Size > b.max {
 		return comm.MediaTaken{}, fmt.Errorf("it is %d MB, more than the %d MB taken", in.Size>>20, b.max>>20)
@@ -227,7 +227,10 @@ func (b *inbox) sweep(keep time.Duration) int {
 			removed++
 			left--
 		}
-		if left == 0 {
+		// An agent that exists keeps its inbox, empty or not: a confined
+		// agent sees it by the directory made at its launch, and one made
+		// again later would be out of its sight (ADR-0080).
+		if _, _, exists := b.reg.Lookup(a.Name()); left == 0 && !exists {
 			_ = os.Remove(dir)
 		}
 	}
