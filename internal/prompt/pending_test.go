@@ -37,9 +37,18 @@ func (n *notes) last() gate.Question {
 	return n.asked[len(n.asked)-1]
 }
 
-func waitAsked(t *testing.T, p *Pending) Waiting {
+func (n *notes) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.asked)
+}
+
+// waitAsked waits for the one question to be both waiting and announced: Ask
+// lists it before it announces it, so a question can be listed that n has not
+// been told of yet.
+func waitAsked(t *testing.T, p *Pending, n *notes) Waiting {
 	t.Helper()
-	require.Eventually(t, func() bool { return len(p.List()) == 1 }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(p.List()) == 1 && n.count() == 1 }, 2*time.Second, time.Millisecond)
 	return p.List()[0]
 }
 
@@ -55,7 +64,7 @@ func TestAMenuQuestionShowsThePaneAndEachOptionsKeys(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- p.Ask(context.Background(), q) }()
-	w := waitAsked(t, p)
+	w := waitAsked(t, p, n)
 	assert.Equal(t, "n1.p1", w.ID)
 
 	asked := n.last()
@@ -91,7 +100,7 @@ func TestAMenuThatCouldNotBeReadOffersOnlyLeaveAndStop(t *testing.T) {
 	p := NewPending(n)
 	q := Question{Agent: "bee", Excerpt: "?", Apply: func(context.Context, Choice) error { return nil }}
 	go func() { _ = p.Ask(context.Background(), q) }()
-	w := waitAsked(t, p)
+	w := waitAsked(t, p, n)
 	assert.Len(t, n.last().Actions, 2)
 	assert.Contains(t, n.last().Text, "no one menu could be read")
 	require.ErrorIs(t, p.Answer(context.Background(), w.ID, Choice{Option: 0}), ErrNoOption)
@@ -105,7 +114,7 @@ func TestAnAnswerThatFoundTheMenuGoneIsToldAndSettledSo(t *testing.T) {
 		Apply: func(context.Context, Choice) error { return ErrChanged }}
 	done := make(chan error, 1)
 	go func() { done <- p.Ask(context.Background(), q) }()
-	w := waitAsked(t, p)
+	w := waitAsked(t, p, n)
 	assert.ErrorIs(t, p.Answer(context.Background(), w.ID, Choice{Option: 1}), ErrChanged, "the operator is told")
 	assert.ErrorIs(t, <-done, ErrChanged, "and so is the wait, which asks again")
 	assert.Contains(t, n.settled[0], "not sent: the prompt changed")
@@ -119,7 +128,7 @@ func TestAMenuQuestionExpiresWithItsWait(t *testing.T) {
 	go func() {
 		done <- p.Ask(ctx, Question{Agent: "bee", Apply: func(context.Context, Choice) error { return nil }})
 	}()
-	w := waitAsked(t, p)
+	w := waitAsked(t, p, n)
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
 	assert.Empty(t, p.List())
