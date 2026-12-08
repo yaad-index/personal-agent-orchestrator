@@ -99,7 +99,7 @@ export interface ProfileDraft {
   name: string;
   workdir: string;
   // profile is the template the new agent runs on; empty for the node's only
-  // Claude Code template.
+  // template a new agent can be made on.
   profile: string;
   tags: string[];
 }
@@ -113,6 +113,8 @@ export interface Template {
   account?: string;
   // error is why the file is no template the node would load.
   error?: string;
+  // drafts is set when the node can make a new agent's file on it.
+  drafts?: boolean;
 }
 
 export interface TemplateFile extends Template {

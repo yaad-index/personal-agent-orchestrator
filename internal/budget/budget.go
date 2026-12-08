@@ -31,23 +31,13 @@ const (
 	Fault State = "fault"
 )
 
-// Window is one of an account's limit windows: the share of it left, in
-// percent, and when it resets.
-type Window struct {
-	Left   float64
-	Resets time.Time
-}
-
-// Figure is what a reader read of an account.
-type Figure struct {
-	Week     Window
-	FiveHour Window
-}
-
-// Reader reads one account's figure. Its error never carries a credential.
-type Reader interface {
-	Read(ctx context.Context) (Figure, error)
-}
+// Window, Figure and Reader are the account reading's shapes, which the
+// backend whose login has the budget reads (ADR-0077).
+type (
+	Window = core.BudgetWindow
+	Figure = core.BudgetFigure
+	Reader = core.AccountReader
+)
 
 // Status is an account's budget as last known.
 type Status struct {
@@ -67,17 +57,9 @@ type Status struct {
 	Since time.Time
 }
 
-// TransientError is a read that failed for a reason that passes: the endpoint
-// limited the rate, answered with a server error, or could not be reached. The
-// last good figure is kept for a while, and the read tried again later.
-type TransientError struct {
-	Err error
-	// RetryAfter is how long the endpoint asked to wait, if it said.
-	RetryAfter time.Duration
-}
-
-func (e *TransientError) Error() string { return e.Err.Error() }
-func (e *TransientError) Unwrap() error { return e.Err }
+// TransientError is a read that failed for a reason that passes; the last
+// good figure is kept for a while, and the read tried again later.
+type TransientError = core.TransientReadError
 
 // The bounds on retrying a transient failure.
 const (

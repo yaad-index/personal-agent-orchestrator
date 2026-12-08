@@ -1,4 +1,4 @@
-package budget
+package claudecode
 
 import (
 	"context"
@@ -11,22 +11,39 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// UsageURL is where a subscription account of the coding-agent harness reports
-// its usage.
+// SubscriptionReader is the name an account's reader gives to read a Claude
+// Code subscription login.
+const SubscriptionReader = "claude-subscription"
+
+// UsageURL is where a Claude Code subscription account reports its usage.
 const UsageURL = "https://api.anthropic.com/api/oauth/usage"
 
-// ClaudeSubscription reads a subscription account of the coding-agent harness:
+// Meters implements backend.Meterer: a subscription login's budget is read
+// from the credentials file the account names.
+func (Adapter) Meters() map[string]backend.Meter {
+	return map[string]backend.Meter{SubscriptionReader: {
+		Credentials: true,
+		New:         func(credentials string) core.AccountReader { return Subscription{Credentials: credentials} },
+	}}
+}
+
+var _ backend.Meterer = Adapter{}
+
+// Subscription reads a subscription account of Claude Code:
 // the share used of its weekly and five-hour windows, which the account reports
 // for the whole plan, every agent on that login together.
 //
-// It reads the login's access token from the harness's credentials file on
-// every read and never refreshes it: the harness refreshes its own token, and a
+// It reads the login's access token from Claude Code's credentials file on
+// every read and never refreshes it: Claude Code refreshes its own token, and a
 // second refresher would rotate the refresh token out from under it. A token
 // the endpoint refuses is a fault until the file holds one it accepts.
-type ClaudeSubscription struct {
-	// Credentials is the path of the harness's credentials file for the login.
+type Subscription struct {
+	// Credentials is the path of Claude Code's credentials file for the login.
 	Credentials string
 	// URL is the usage endpoint; empty means UsageURL.
 	URL string
@@ -41,10 +58,10 @@ type usageWindow struct {
 
 // Read returns the account's figure. Its errors name what failed, never the
 // token or the response body.
-func (c ClaudeSubscription) Read(ctx context.Context) (Figure, error) {
+func (c Subscription) Read(ctx context.Context) (core.BudgetFigure, error) {
 	token, err := c.token()
 	if err != nil {
-		return Figure{}, err
+		return core.BudgetFigure{}, err
 	}
 	endpoint := c.URL
 	if endpoint == "" {
@@ -52,7 +69,7 @@ func (c ClaudeSubscription) Read(ctx context.Context) (Figure, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return Figure{}, fmt.Errorf("usage request: %w", err)
+		return core.BudgetFigure{}, fmt.Errorf("usage request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
@@ -63,62 +80,62 @@ func (c ClaudeSubscription) Read(ctx context.Context) (Figure, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		// The URL is the only part of the request in a transport error.
-		return Figure{}, &TransientError{Err: fmt.Errorf("usage request failed: %w", unwrapURL(err))}
+		return core.BudgetFigure{}, &core.TransientReadError{Err: fmt.Errorf("usage request failed: %w", unwrapURL(err))}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-			return Figure{}, fmt.Errorf("usage endpoint refused the login's token (HTTP %d); it is read again from the credentials file on the next poll", resp.StatusCode)
+			return core.BudgetFigure{}, fmt.Errorf("usage endpoint refused the login's token (HTTP %d); it is read again from the credentials file on the next poll", resp.StatusCode)
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 			// A rate limit or a server error passes: the reading is kept while
 			// the read is tried again later.
-			return Figure{}, &TransientError{Err: fmt.Errorf("usage endpoint answered HTTP %d", resp.StatusCode), RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
+			return core.BudgetFigure{}, &core.TransientReadError{Err: fmt.Errorf("usage endpoint answered HTTP %d", resp.StatusCode), RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 		}
-		return Figure{}, fmt.Errorf("usage endpoint answered HTTP %d", resp.StatusCode)
+		return core.BudgetFigure{}, fmt.Errorf("usage endpoint answered HTTP %d", resp.StatusCode)
 	}
 	var body struct {
 		FiveHour *usageWindow `json:"five_hour"`
 		SevenDay *usageWindow `json:"seven_day"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return Figure{}, errors.New("usage response is not the expected JSON")
+		return core.BudgetFigure{}, errors.New("usage response is not the expected JSON")
 	}
 	week, err := window("seven_day", body.SevenDay)
 	if err != nil {
-		return Figure{}, err
+		return core.BudgetFigure{}, err
 	}
 	five, err := window("five_hour", body.FiveHour)
 	if err != nil {
-		return Figure{}, err
+		return core.BudgetFigure{}, err
 	}
-	return Figure{Week: week, FiveHour: five}, nil
+	return core.BudgetFigure{Week: week, FiveHour: five}, nil
 }
 
 // window turns a reported window into the share left. A window the response
 // leaves out, or reports with no utilization, is a fault: nothing is assumed of
 // a figure that was not given (ADR-0035 point 1).
-func window(name string, w *usageWindow) (Window, error) {
+func window(name string, w *usageWindow) (core.BudgetWindow, error) {
 	if w == nil || w.Utilization == nil {
-		return Window{}, fmt.Errorf("usage response has no %s utilization", name)
+		return core.BudgetWindow{}, fmt.Errorf("usage response has no %s utilization", name)
 	}
 	u := *w.Utilization
 	if u < 0 || u > 100 {
-		return Window{}, fmt.Errorf("usage response %s utilization %v is outside 0-100", name, u)
+		return core.BudgetWindow{}, fmt.Errorf("usage response %s utilization %v is outside 0-100", name, u)
 	}
-	out := Window{Left: 100 - u}
+	out := core.BudgetWindow{Left: 100 - u}
 	if w.ResetsAt != "" {
 		t, err := time.Parse(time.RFC3339Nano, w.ResetsAt)
 		if err != nil {
-			return Window{}, fmt.Errorf("usage response %s resets_at is not a time", name)
+			return core.BudgetWindow{}, fmt.Errorf("usage response %s resets_at is not a time", name)
 		}
 		out.Resets = t
 	}
 	return out, nil
 }
 
-func (c ClaudeSubscription) token() (string, error) {
+func (c Subscription) token() (string, error) {
 	b, err := os.ReadFile(c.Credentials)
 	if err != nil {
 		return "", fmt.Errorf("credentials file: %w", errors.Unwrap(err))

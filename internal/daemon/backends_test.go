@@ -14,6 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
 type fileList struct {
@@ -99,4 +100,13 @@ func TestAnAgentFilesTemplateIsReadEvenWhenTheFileWouldNotBeSavedAsItIs(t *testi
 	got, err := (&profileFiles{dir: dir}).AgentTemplates()
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"notes": "sonnet", "reader": "sonnet"}, got, "a file that does not parse, or names no agent or no template, is left out")
+}
+
+func TestWhatABackendKeepsInAWorkingDirectoryIsNeverReadOut(t *testing.T) {
+	assert.Contains(t, keptDirs, ".claude", "the adapter's directory reaches the file reader")
+	wd := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(wd, ".claude"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wd, ".claude", "settings.json"), []byte("{}"), 0o600))
+	_, err := workfile.Read(wd, ".claude/settings.json", keptDirs, 1<<10)
+	assert.ErrorIs(t, err, workfile.ErrNoFile)
 }

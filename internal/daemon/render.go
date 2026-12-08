@@ -82,7 +82,7 @@ func fileActions(p core.Profile, text string) []core.Action {
 		if len(out) == maxFileButtons {
 			break
 		}
-		if _, err := workfile.Resolve(p.Workdir, path); err != nil {
+		if _, err := workfile.Resolve(p.Workdir, path, keptDirs); err != nil {
 			continue
 		}
 		out = append(out, core.Action{Label: "📎 " + filepath.Base(path), Command: command.Prefix + " file " + p.Name + " " + path})

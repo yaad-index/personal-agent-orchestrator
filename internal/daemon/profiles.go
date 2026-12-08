@@ -12,7 +12,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -37,8 +38,10 @@ type profileFiles struct {
 	// check is what else a profile must pass before the node runs it, such as
 	// a transcript format it can read.
 	check func(core.Profile) error
-	// locate is where a backend keeps an agent's transcripts, for a draft.
-	locate func(format, workdir string) (string, bool)
+	// transcripts is where a backend keeps the transcripts of an agent working
+	// in a directory, for a draft; false for a backend whose adapter cannot
+	// tell.
+	transcripts func(backend, workdir string) (string, bool)
 
 	mu sync.Mutex
 	// pending are profiles saved while their agent ran, applied when it stops.
@@ -48,7 +51,7 @@ type profileFiles struct {
 var _ local.ProfilesAPI = (*profileFiles)(nil)
 
 func newProfileFiles(agents, templates string, orch config.Orchestrator, reg *registry.Registry, check func(core.Profile) error) *profileFiles {
-	return &profileFiles{dir: agents, templates: templates, orch: orch, reg: reg, check: check, locate: locate, pending: map[string]core.Profile{}}
+	return &profileFiles{dir: agents, templates: templates, orch: orch, reg: reg, check: check, transcripts: transcriptsOf(backends.Table()), pending: map[string]core.Profile{}}
 }
 
 // fileName is a profile file's name: a plain name ending in .yaml, never a path.
@@ -201,7 +204,8 @@ func templateView(name string, b []byte) local.TemplateJSON {
 	if err != nil {
 		return local.TemplateJSON{Name: name, Error: err.Error()}
 	}
-	return local.TemplateJSON{Name: name, Backend: t.Backend, Account: t.Account}
+	_, drafts := transcriptsOf(backends.Table())(t.Backend, "/")
+	return local.TemplateJSON{Name: name, Backend: t.Backend, Account: t.Account, Drafts: drafts}
 }
 
 func (f *profileFiles) Create(text string) (local.ProfileJSON, error) {
@@ -394,9 +398,9 @@ var (
 	draftName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 )
 
-// Draft is a new Claude Code profile's starting text: commented, with the
-// transcript where Claude Code writes it for that working directory. It is
-// checked as a saved profile would be, so it is one the node would load.
+// Draft is a new profile's starting text: commented, with the transcript where
+// its template's backend writes it for that working directory. It is checked as
+// a saved profile would be, so it is one the node would load.
 func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	switch {
 	case !draftName.MatchString(d.Name):
@@ -406,7 +410,7 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	case d.Model != "":
 		return "", fmt.Errorf("%w: a model belongs to a template, not an agent: choose the template that runs the model", local.ErrInvalid)
 	}
-	template, err := f.draftTemplate(d.Profile)
+	template, backendName, err := f.draftTemplate(d.Profile)
 	if err != nil {
 		return "", err
 	}
@@ -415,9 +419,9 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 			return "", fmt.Errorf("%w: tag %q must be lowercase letters, digits, '-' or '_'", local.ErrInvalid, t)
 		}
 	}
-	transcript, ok := f.locate(claudecode.Format, d.Workdir)
+	transcript, ok := f.transcripts(backendName, d.Workdir)
 	if !ok {
-		return "", fmt.Errorf("%w: the node cannot tell where Claude Code keeps transcripts", local.ErrInvalid)
+		return "", fmt.Errorf("%w: the node cannot tell where %s keeps transcripts", local.ErrInvalid, backendName)
 	}
 	q := func(s string) string {
 		b, _ := yaml.Marshal(s)
@@ -436,37 +440,58 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	return text, nil
 }
 
-// draftTemplate is the template a draft runs on: the one named, which must run
-// Claude Code, or the node's only Claude Code template.
-func (f *profileFiles) draftTemplate(name string) (string, error) {
+// draftTemplate is the template a draft runs on, and its backend: the one
+// named, whose backend's adapter can tell where an agent's transcripts are
+// kept, or the node's only such template.
+func (f *profileFiles) draftTemplate(name string) (string, string, error) {
 	templates, err := config.LoadTemplates(f.templates)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", local.ErrInvalid, err)
+		return "", "", fmt.Errorf("%w: %v", local.ErrInvalid, err)
+	}
+	drafts := func(t core.Profile) bool {
+		_, ok := f.transcripts(t.Backend, "/")
+		return ok
 	}
 	if name != "" {
 		t, ok := templates[name]
 		switch {
 		case !ok:
-			return "", fmt.Errorf("%w: profile %q is no template on this node", local.ErrInvalid, name)
-		case t.Backend != claudecode.Name:
-			return "", fmt.Errorf("%w: template %q runs %s, not Claude Code", local.ErrInvalid, name, t.Backend)
+			return "", "", fmt.Errorf("%w: profile %q is no template on this node", local.ErrInvalid, name)
+		case !drafts(t):
+			return "", "", fmt.Errorf("%w: template %q runs %s, which the node cannot make an agent file for", local.ErrInvalid, name, t.Backend)
 		}
-		return name, nil
+		return name, t.Backend, nil
 	}
-	var cc []string
+	var can []string
 	for n, t := range templates {
-		if t.Backend == claudecode.Name {
-			cc = append(cc, n)
+		if drafts(t) {
+			can = append(can, n)
 		}
 	}
-	sort.Strings(cc)
-	switch len(cc) {
+	sort.Strings(can)
+	switch len(can) {
 	case 1:
-		return cc[0], nil
+		return can[0], templates[can[0]].Backend, nil
 	case 0:
-		return "", fmt.Errorf("%w: the node has no Claude Code template in its profiles directory to make an agent from", local.ErrInvalid)
+		return "", "", fmt.Errorf("%w: the node has no template in its profiles directory that it can make an agent from", local.ErrInvalid)
 	}
-	return "", fmt.Errorf("%w: the node has several Claude Code templates (%s): name the one to use", local.ErrInvalid, strings.Join(cc, ", "))
+	return "", "", fmt.Errorf("%w: the node has several templates to make an agent from (%s): name the one to use", local.ErrInvalid, strings.Join(can, ", "))
+}
+
+// transcriptsOf is where each backend in table keeps an agent's transcripts,
+// for the node user.
+func transcriptsOf(table backend.Table) func(name, workdir string) (string, bool) {
+	return func(name, workdir string) (string, bool) {
+		tr, ok := table[name].(backend.Transcripter)
+		if !ok {
+			return "", false
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", false
+		}
+		return tr.TranscriptDir(home, workdir), true
+	}
 }
 
 // configuredIn reports whether an agent is one the operator's profiles define,

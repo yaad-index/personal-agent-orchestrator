@@ -201,9 +201,9 @@ type Account struct {
 	// metered account and refused on an unmetered one.
 	Reader string `yaml:"reader"`
 	// Credentials is the path of the file the reader reads the account's
-	// credential from, kept orchestrator-side (ADR-0015 point 4). For the
-	// claude-subscription reader it is the harness's credentials file for the
-	// login. A relative path is resolved against the config file's directory.
+	// credential from, kept orchestrator-side (ADR-0015 point 4): for a reader
+	// of a backend's login, that backend's credentials file for the login. A
+	// relative path is resolved against the config file's directory.
 	Credentials string `yaml:"credentials"`
 }
 
@@ -232,13 +232,6 @@ const (
 	DefaultBudgetRecheck  = time.Minute
 	DefaultBudgetNotify   = 5
 )
-
-// ReaderClaudeSubscription reads a subscription account of the coding-agent
-// harness: the share left of its weekly and five-hour windows.
-const ReaderClaudeSubscription = "claude-subscription"
-
-// Readers are the account readers this build knows.
-var Readers = []string{ReaderClaudeSubscription}
 
 // Account returns the account named name.
 func (o Orchestrator) Account(name string) (Account, bool) {
@@ -800,9 +793,9 @@ func checkAccounts(path string, as []Account) error {
 			return fmt.Errorf("%s: metered must be set: true for an account with a budget, false to declare it unmetered", at)
 		case !*a.Metered && (a.Reader != "" || a.Credentials != ""):
 			return fmt.Errorf("%s: reader and credentials are for a metered account, and this one is unmetered", at)
-		case *a.Metered && !slices.Contains(Readers, a.Reader):
-			return fmt.Errorf("%s: reader %q is not one of %s", at, a.Reader, strings.Join(Readers, ", "))
-		case a.Reader == ReaderClaudeSubscription && a.Credentials == "":
+		case *a.Metered && !slices.Contains(builtin.Table().MeterNames(), a.Reader):
+			return fmt.Errorf("%s: reader %q is not one of %s", at, a.Reader, strings.Join(builtin.Table().MeterNames(), ", "))
+		case *a.Metered && builtin.Table().Meters()[a.Reader].Credentials && a.Credentials == "":
 			return fmt.Errorf("%s: the %s reader needs credentials, the path of the login's credentials file", at, a.Reader)
 		}
 	}

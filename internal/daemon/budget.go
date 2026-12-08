@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
@@ -14,12 +15,11 @@ import (
 
 // accountReader builds the reader a metered account's figure is read by.
 func accountReader(a config.Account) (budget.Reader, error) {
-	switch a.Reader {
-	case config.ReaderClaudeSubscription:
-		return budget.ClaudeSubscription{Credentials: a.Credentials}, nil
-	default:
+	m, ok := backends.Table().Meters()[a.Reader]
+	if !ok {
 		return nil, fmt.Errorf("no reader %q in this build", a.Reader)
 	}
+	return m.New(a.Credentials), nil
 }
 
 // newBudget returns the node's budget book. An account whose fault lasts, and

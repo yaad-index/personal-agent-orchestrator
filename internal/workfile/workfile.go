@@ -1,7 +1,8 @@
 // Package workfile reads a file from an agent's working directory for a human
 // who asked for it (ADR-0052). Only a regular file inside the working
 // directory can be read: the path is resolved through every symbolic link
-// before it is checked, and nothing inside .git or .claude is ever read.
+// before it is checked, and nothing inside .git, or a directory the agent's
+// backend keeps for itself, is ever read.
 package workfile
 
 import (
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -20,8 +22,9 @@ var ErrNoFile = errors.New("no such file")
 // ErrTooLarge is a file that may be read but is larger than asked for.
 var ErrTooLarge = errors.New("file too large")
 
-// hidden are the directories inside a working directory that are never read.
-var hidden = []string{".git", ".claude"}
+// git is the directory inside a working directory that is never read, besides
+// those a backend keeps.
+const git = ".git"
 
 // File is a file read from a working directory.
 type File struct {
@@ -32,14 +35,15 @@ type File struct {
 	Data []byte
 }
 
-// Resolve checks path against workdir and returns the file's real location. It
-// does not open the file.
-func Resolve(workdir, path string) (string, error) {
+// Resolve checks path against workdir and returns the file's real location.
+// Nothing in .git or in a directory named in kept is ever resolved. It does not
+// open the file.
+func Resolve(workdir, path string, kept []string) (string, error) {
 	if path == "" || filepath.IsAbs(path) {
 		return "", ErrNoFile
 	}
 	clean := filepath.Clean(path)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || hiddenIn(clean) {
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || hiddenIn(clean, kept) {
 		return "", ErrNoFile
 	}
 	root, err := filepath.EvalSymlinks(workdir)
@@ -50,7 +54,7 @@ func Resolve(workdir, path string) (string, error) {
 	if err != nil {
 		return "", ErrNoFile
 	}
-	if !inside(root, real) {
+	if !inside(root, real, kept) {
 		return "", ErrNoFile
 	}
 	info, err := os.Lstat(real)
@@ -60,9 +64,10 @@ func Resolve(workdir, path string) (string, error) {
 	return real, nil
 }
 
-// Read reads the file at path in workdir, refusing one larger than max bytes.
-func Read(workdir, path string, max int64) (File, error) {
-	real, err := Resolve(workdir, path)
+// Read reads the file at path in workdir, refusing one larger than max bytes,
+// and anything Resolve refuses.
+func Read(workdir, path string, kept []string, max int64) (File, error) {
+	real, err := Resolve(workdir, path, kept)
 	if err != nil {
 		return File{}, err
 	}
@@ -77,7 +82,7 @@ func Read(workdir, path string, max int64) (File, error) {
 	if err != nil {
 		return File{}, ErrNoFile
 	}
-	if opened, ok := openedPath(f); ok && !inside(root, opened) {
+	if opened, ok := openedPath(f); ok && !inside(root, opened, kept) {
 		return File{}, ErrNoFile
 	}
 	info, err := f.Stat()
@@ -98,21 +103,20 @@ func Read(workdir, path string, max int64) (File, error) {
 }
 
 // inside reports whether real is root or below it, and in nothing hidden.
-func inside(root, real string) bool {
+func inside(root, real string, kept []string) bool {
 	rel, err := filepath.Rel(root, real)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return false
 	}
-	return !hiddenIn(rel)
+	return !hiddenIn(rel, kept)
 }
 
-// hiddenIn reports whether a relative path passes through a hidden directory.
-func hiddenIn(rel string) bool {
+// hiddenIn reports whether a relative path passes through .git or a kept
+// directory.
+func hiddenIn(rel string, kept []string) bool {
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		for _, h := range hidden {
-			if part == h {
-				return true
-			}
+		if part == git || slices.Contains(kept, part) {
+			return true
 		}
 	}
 	return false

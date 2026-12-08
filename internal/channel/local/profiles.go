@@ -52,7 +52,7 @@ type ProfileDraftJSON struct {
 	Name    string `json:"name"`
 	Workdir string `json:"workdir"`
 	// Profile is the template the new agent runs on; empty picks the node's
-	// one Claude Code template, if it has exactly one.
+	// one template a draft can run on, if it has exactly one.
 	Profile string `json:"profile"`
 	// Model is no longer the agent's to set: a model belongs to a template
 	// (ADR-0065). A draft that names one is refused, with the reason.
@@ -70,6 +70,9 @@ type TemplateJSON struct {
 	Account string `json:"account,omitempty"`
 	// Error is why the file is no template the node would load.
 	Error string `json:"error,omitempty"`
+	// Drafts says the node can make a new agent's file on the template: its
+	// backend's adapter tells where an agent's transcripts are kept.
+	Drafts bool `json:"drafts,omitempty"`
 }
 
 // TemplateFileJSON is a template with its file's text.

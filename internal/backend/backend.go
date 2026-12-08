@@ -65,6 +65,20 @@ type Launch struct {
 	Home string
 }
 
+// For is the launch of an agent of p: the gate hook told which backend runs
+// it, so it reads and answers in that backend's format.
+func (l Launch) For(p core.Profile) Launch {
+	if l.Hook != "" {
+		l.Hook += " --backend=" + ShellQuote(p.Backend)
+	}
+	return l
+}
+
+// ShellQuote quotes s as one word for a POSIX shell.
+func ShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // Start is how an agent is started: the shell command, and the environment
 // entries (KEY=value) it gets besides those the node gives every agent.
 type Start struct {

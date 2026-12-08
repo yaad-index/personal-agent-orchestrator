@@ -193,7 +193,7 @@ func TestAProfileCreatedOnTheNodeRunsAndAnEditAppliesAtItsRestart(t *testing.T) 
 	assert.Equal(t, "echo", created.Template)
 	tmpls, err := n.client.Templates(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []local.TemplateJSON{{Name: "echo", Backend: "claude-code"}}, tmpls, "served at /v1/templates")
+	assert.Equal(t, []local.TemplateJSON{{Name: "echo", Backend: "claude-code", Drafts: true}}, tmpls, "served at /v1/templates")
 	echo, err := n.client.Template(ctx, "echo")
 	require.NoError(t, err)
 	assert.Contains(t, echo.Text, "ready_pattern: READY>")
@@ -274,22 +274,25 @@ func TestADraftNamesItsTemplateWhereTheNodeHasSeveral(t *testing.T) {
 	f, _, _ := profileSetup(t)
 	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "cc-opus.yaml"), []byte(strings.Replace(ccTemplate, "command: run", "command: run-opus", 1)), 0o600))
 	_, err := f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x"})
-	assert.ErrorIs(t, err, local.ErrInvalid, "several Claude Code templates: which one is not guessed")
+	assert.ErrorIs(t, err, local.ErrInvalid, "several templates a draft can be made on: which one is not guessed")
 	text, err := f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x", Profile: "cc-opus"})
 	require.NoError(t, err)
 	assert.Contains(t, text, "profile: cc-opus")
 }
 
-func TestADraftIsRefusedWithoutAClaudeCodeTemplateToRunOn(t *testing.T) {
+func TestADraftIsRefusedWithoutATemplateItCanBeMadeOn(t *testing.T) {
 	f, _, _ := profileSetup(t)
-	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "other.yaml"), []byte(strings.Replace(ccTemplate, "backend: claude-code", "backend: codex", 1)), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "other.yaml"), []byte(strings.Replace(ccTemplate, "backend: claude-code", "backend: elsewhere", 1)), 0o600))
 	_, err := f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x", Profile: "other"})
 	assert.ErrorIs(t, err, local.ErrInvalid)
-	assert.ErrorContains(t, err, "not Claude Code", "a draft is a Claude Code agent")
+	assert.ErrorContains(t, err, "runs elsewhere, which the node cannot make an agent file for", "no adapter for the backend can tell where its transcripts go")
+	tmpls, err := f.Templates()
+	require.NoError(t, err)
+	assert.Contains(t, tmpls, local.TemplateJSON{Name: "other", Backend: "elsewhere"}, "and it is not offered for a draft")
 
 	require.NoError(t, os.Remove(filepath.Join(f.templates, "cc.yaml")))
 	_, err = f.Draft(local.ProfileDraftJSON{Name: "n", Workdir: "/srv/x"})
-	assert.ErrorContains(t, err, "no Claude Code template", "the other backend's template is not picked instead")
+	assert.ErrorContains(t, err, "no template in its profiles directory that it can make an agent from", "the other backend's template is not picked instead")
 }
 
 func TestTemplatesAreListedEachOnItsOwnAndReadNotWritten(t *testing.T) {
@@ -298,7 +301,7 @@ func TestTemplatesAreListedEachOnItsOwnAndReadNotWritten(t *testing.T) {
 	got, err := f.Templates()
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	assert.Equal(t, local.TemplateJSON{Name: "cc", Backend: "claude-code"}, got[0])
+	assert.Equal(t, local.TemplateJSON{Name: "cc", Backend: "claude-code", Drafts: true}, got[0], "its backend's adapter can tell where a new agent's transcripts go")
 	assert.Equal(t, "old", got[1].Name)
 	assert.Contains(t, got[1].Error, "pao config migrate", "an old profile is shown with why, not hiding the others")
 
