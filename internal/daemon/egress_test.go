@@ -32,6 +32,7 @@ func testPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
 		keep:       []string{filepath.Join(state, "gate.sock"), filepath.Join(state, "mcp.sock")},
 		mcpSock:    filepath.Join(state, "mcp.sock"),
 		runSecrets: filepath.Join(state, "run-secrets"),
+		inbox:      filepath.Join(state, inboxDir),
 		pending:    map[string]*core.InjectRule{},
 		pass:       func(p core.Profile) []string { return p.Egress.Pass },
 	}
@@ -71,11 +72,14 @@ func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 		"--keep '" + filepath.Join(o.StateDir, "mcp.sock") + "'",
 		"--keep '" + workdir + "'",
 		"--keep '" + filepath.Join(o.StateDir, "egress", "one-1") + "'",
+		"--keep '" + filepath.Join(o.StateDir, "inbox", "one-1") + "'",
 		"--forward '127.0.0.1:7433=" + filepath.Join(o.StateDir, "mcp.sock") + "'",
 	} {
 		assert.Contains(t, cmd, want)
 	}
 	assert.NotContains(t, cmd, "--keep '"+filepath.Join(o.StateDir, "egress")+"' ", "only the agent's own proxy, not every agent's")
+	assert.NotContains(t, cmd, "--keep '"+filepath.Join(o.StateDir, "inbox")+"' ", "only the agent's own inbox, not every agent's")
+	assert.DirExists(t, filepath.Join(o.StateDir, "inbox", "one-1"), "made at launch, so there is something to keep")
 
 	vars := map[string]string{}
 	for _, kv := range env {

@@ -112,7 +112,6 @@ func TestMediaIsRefusedWhereItCannotBeTakenAndNothingIsFetched(t *testing.T) {
 		"a provider that cannot fetch":  {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Provider = "other"; return m }(), comm.ErrNoPreprocessor.Error()},
 		"an unknown agent":              {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "ghost"; return m }(), `agent "ghost" is not on this node`},
 		"an agent on another node":      {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "far"; return m }(), `agent "far" is not on this node`},
-		"a temporary agent":             {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "tmp-x"; return m }(), "only to a configured agent"},
 		"too large":                     {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Size = maxMedia + 1; return m }(), "more than the 20 MB taken"},
 	} {
 		_, err := b.Take(context.Background(), c.in)
@@ -122,6 +121,22 @@ func TestMediaIsRefusedWhereItCannotBeTakenAndNothingIsFetched(t *testing.T) {
 	assert.Empty(t, f.asked, "nothing was fetched")
 	_, err := os.Stat(filepath.Join(state, "inbox"))
 	assert.True(t, os.IsNotExist(err), "and nothing kept")
+}
+
+func TestATemporaryAgentTakesMediaAsAConfiguredOneDoes(t *testing.T) {
+	// Temporary or configured is when an agent ends, not what it may be sent
+	// (ADR-0080).
+	b, f, state := inboxSetup(t)
+	m := mediaIn("photo", "photo.jpg")
+	m.Agent = "tmp-x"
+	got, err := b.Take(context.Background(), m)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"f1"}, f.asked)
+	assert.Equal(t, filepath.Join(state, "inbox", "tmp-x"), filepath.Dir(got.Attachment.Ref), "in its own inbox, as a configured agent's is")
+	data, err := os.ReadFile(got.Attachment.Ref)
+	require.NoError(t, err)
+	assert.Equal(t, "PNGDATA", string(data))
+	assert.Equal(t, "[photo: "+got.Attachment.Ref+"]\nlook", got.Text)
 }
 
 func TestAFailedFetchKeepsNothing(t *testing.T) {
@@ -210,9 +225,11 @@ func TestTheSweepRemovesMediaPastItsDaysAndEmptyInboxes(t *testing.T) {
 	old := put("a", "old.jpg", 31*24*time.Hour)
 	fresh := put("a", "fresh.jpg", 29*24*time.Hour)
 	gone := put("b", "only-old.ogg", 40*24*time.Hour)
+	// tmp-x exists: its inbox may be what its confinement keeps in sight
+	live := put("tmp-x", "only-old.png", 40*24*time.Hour)
 
-	assert.Equal(t, 2, b.sweep(30*24*time.Hour))
-	for _, p := range []string{old, gone} {
+	assert.Equal(t, 3, b.sweep(30*24*time.Hour))
+	for _, p := range []string{old, gone, live} {
 		_, err := os.Stat(p)
 		assert.True(t, os.IsNotExist(err), p)
 	}
@@ -220,6 +237,8 @@ func TestTheSweepRemovesMediaPastItsDaysAndEmptyInboxes(t *testing.T) {
 	assert.NoError(t, err, "younger than its days, kept")
 	_, err = os.Stat(filepath.Join(state, "inbox", "b"))
 	assert.True(t, os.IsNotExist(err), "an inbox left empty goes too")
+	_, err = os.Stat(filepath.Join(state, "inbox", "tmp-x"))
+	assert.NoError(t, err, "but not the inbox of an agent that exists, empty or not")
 
 	empty, _, _ := inboxSetup(t)
 	assert.Zero(t, empty.sweep(time.Hour), "no inbox yet is nothing to sweep")

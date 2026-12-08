@@ -1064,6 +1064,62 @@ func TestAPhotoFromThePersonReachesTheAgentAsAPathItCanOpen(t *testing.T) {
 	assert.NotContains(t, out, "tok-1", "the credential never reaches the agent")
 }
 
+// TestAPhotoReachesATemporaryAgentAsItDoesAConfiguredOne runs ADR-0080 on a real
+// node: an agent launched onto the chat channel is its agent (ADR-0079), and
+// the photo its owner sends there reaches it, kept in its own inbox.
+func TestAPhotoReachesATemporaryAgentAsItDoesAConfiguredOne(t *testing.T) {
+	svc := &service{}
+	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
+	t.Cleanup(ts.Close)
+	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
+		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
+		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+	}, func(o *Options) { o.Adapters = builtin.Table() })
+	ctx := context.Background()
+	const person = 4243
+	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	inv, err := n.client.Invite(ctx, "alice", time.Hour)
+	require.NoError(t, err)
+	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))
+	require.Eventually(t, func() bool { return len(svc.texts(person)) == 1 }, 5*time.Second, 20*time.Millisecond)
+	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
+
+	name, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "fake", Name: "scout", Channel: "chat"})
+	require.NoError(t, err)
+	require.Equal(t, "scout", name)
+	defaultIs(t, n, "chat", "scout")
+	svc.push(chatUpdate(2, 11, person, "hello scout"))
+	assert.Equal(t, "echo: [alice]: hello scout", lineWith(t, svc, person, "hello scout"), "her text reaches it")
+
+	photo := chatUpdate(3, 12, person, "")
+	msg := photo["message"].(map[string]any)
+	delete(msg, "text")
+	msg["caption"] = "what is this"
+	msg["photo"] = []map[string]any{{"file_id": "ph1", "file_unique_id": "u1", "width": 1, "height": 1, "file_size": 7}}
+	svc.push(photo)
+
+	var out string
+	require.Eventually(t, func() bool {
+		for _, s := range svc.texts(person) {
+			if strings.Contains(s, "[photo: ") {
+				out = s
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 20*time.Millisecond, "the temporary agent got the photo by its path")
+	dir := filepath.Join(n.stateDir, "inbox", "scout")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Contains(t, out, "[photo: "+filepath.Join(dir, entries[0].Name())+"]")
+}
+
 func TestAVoiceNoteFromThePersonReachesTheAgentTranscribed(t *testing.T) {
 	svc := &service{}
 	ts := httptest.NewServer(http.HandlerFunc(svc.handler))

@@ -31,6 +31,9 @@ type egressPlane struct {
 	mask, keep      []string
 	listen, mcpSock string
 	runSecrets      string
+	// inbox holds each agent's media, one directory per agent (ADR-0066); a
+	// confined agent sees its own (ADR-0080).
+	inbox string
 
 	// pass gives a profile's pass hosts: its backend's own and its own.
 	pass func(core.Profile) []string
@@ -62,6 +65,7 @@ func newEgressPlane(o config.Orchestrator, self string, secrets core.SecretResol
 		keep:       []string{gateSock, mcpSock},
 		mcpSock:    mcpSock,
 		runSecrets: filepath.Join(o.StateDir, "run-secrets"),
+		inbox:      filepath.Join(o.StateDir, inboxDir),
 		pending:    map[string]*core.InjectRule{},
 	}
 	if self == "" {
@@ -140,6 +144,13 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	if inject != nil {
 		pol.Inject = []core.InjectRule{*inject}
 	}
+	// The agent's own inbox is made now, so it is there to keep: media its
+	// user sends while it runs lands in it, in its sight, while every other
+	// agent's stays hidden with the rest of pao's state (ADR-0080).
+	ownInbox := filepath.Join(e.inbox, p.Name)
+	if err := os.MkdirAll(ownInbox, 0o700); err != nil {
+		return "", nil, fmt.Errorf("egress: make the agent's inbox: %w", err)
+	}
 	eg, err := e.drv.Open(context.Background(), p.Name, pol)
 	if err != nil {
 		return "", nil, err
@@ -147,7 +158,7 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	spec := confine.Spec{
 		Socket:   eg.Socket,
 		Mask:     e.mask,
-		Keep:     append(append([]string{}, e.keep...), filepath.Dir(eg.Socket), p.Workdir, filepath.Join(e.runSecrets, p.Name)),
+		Keep:     append(append([]string{}, e.keep...), filepath.Dir(eg.Socket), p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox),
 		Forwards: []confine.Forward{{Addr: listen, Socket: e.mcpSock}},
 	}
 	return confine.PaneCommand(e.self, spec, command), append(env, eg.Env...), nil

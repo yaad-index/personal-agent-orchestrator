@@ -70,8 +70,14 @@ case "$ACME_TOKEN" in pao-placeholder-*) ph=yes ;; *) ph=no ;; esac
 curl -s --noproxy '*' -o /dev/null -m 3 https://1.1.1.1 && direct=open || direct=closed
 proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://unlisted.acme.example)
 [ -f README.md ] && readme=yes || readme=no
+inbox="$state_dir/inbox/$PAO_AGENT"
+[ -d "$inbox" ] && own=yes || own=no
+[ -e "$state_dir/inbox/other/note.txt" ] && other=visible || other=hidden
 echo 'READY>'
-printf '{"type":"assistant","uuid":"c","message":{"role":"assistant","content":[{"type":"text","text":"checks mcp=%s gate=%s state=%s ph=%s direct=%s proxy=%s readme=%s uid=%s"}]}}\n' "$mcp" "$gate" "$state" "$ph" "$direct" "$proxy" "$readme" "$(id -u)" >> "$TRANSCRIPT"
+printf '{"type":"assistant","uuid":"c","message":{"role":"assistant","content":[{"type":"text","text":"checks mcp=%s gate=%s state=%s ph=%s direct=%s proxy=%s readme=%s uid=%s inbox=%s other=%s"}]}}\n' "$mcp" "$gate" "$state" "$ph" "$direct" "$proxy" "$readme" "$(id -u)" "$own" "$other" >> "$TRANSCRIPT"
+late=no
+for i in $(seq 1 100); do [ -f "$inbox/late.txt" ] && { late=$(cat "$inbox/late.txt"); break; }; sleep 0.1; done
+printf '{"type":"assistant","uuid":"d","message":{"role":"assistant","content":[{"type":"text","text":"late %s"}]}}\n' "$late" >> "$TRANSCRIPT"
 while IFS= read -r line; do :; done
 `
 
@@ -93,6 +99,9 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	recipe := strings.Replace(goodRecipe("fake"), "sh @@SCRIPT@@", "sh "+script, 1)
 	n := injectNode(t, recipe, func(o *Options) { o.Self = bin })
 	require.FileExists(t, filepath.Join(n.stateDir, grantsFile), "the file the agent must not see is there to hide")
+	other := filepath.Join(n.stateDir, "inbox", "other")
+	require.NoError(t, os.MkdirAll(other, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "note.txt"), []byte("not yours"), 0o600))
 	ctx := context.Background()
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
@@ -121,6 +130,14 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	assert.Equal(t, "403", fields["proxy"], "the bridge reaches this run's own proxy, which refuses an unlisted host")
 	assert.Equal(t, "yes", fields["readme"], "its own workdir is kept")
 	assert.Equal(t, strconv.Itoa(os.Getuid()), fields["uid"], "it runs as the node user")
+	assert.Equal(t, "yes", fields["inbox"], "its own inbox is kept (ADR-0080)")
+	assert.Equal(t, "hidden", fields["other"], "another agent's inbox is not")
+	// Media its user sends while it runs is written by pao into that inbox,
+	// from outside, and the agent sees it.
+	require.NoError(t, os.WriteFile(filepath.Join(n.stateDir, "inbox", one, "late.txt"), []byte("seen"), 0o600))
+	for m = n.next(t); m.Sender != one || !strings.HasPrefix(m.Text, "late "); m = n.next(t) {
+	}
+	assert.Equal(t, "late seen", m.Text, "a file pao keeps after its launch is in its sight")
 	assert.NotContains(t, paneEnv(t, n, one), injectedValue, "never the value")
 	assert.DirExists(t, filepath.Join(n.stateDir, "egress", one))
 
