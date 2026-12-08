@@ -28,7 +28,9 @@ Confinement is the real condition, and only a task's one-off runs confined. A co
 
 3. **An existing agent's inbox is not removed for being empty.** The retention sweep still removes media past `inbox_days`. It removes an empty inbox directory only once its agent is gone, because a confined agent sees the directory made at its launch, and one made again would be out of its sight.
 
-4. **Media stays in the inbox, not the agent's working directory.** ADR-0066 point 2 still holds for every agent. Media is pao's own, swept by retention, and never written into a working directory the agent may commit from. That includes a temporary agent's working directory, which may be a clone. A temporary agent's harvest doesn't take its inbox.
+4. **Media stays in the inbox, not the agent's working directory.** ADR-0066 point 2 still holds for every agent. Media is pao's own, swept by retention, and never written into a working directory the agent may commit from. That includes a temporary agent's working directory, which may be a clone.
+
+5. **pao's part ends at delivery.** A temporary agent's harvest doesn't take its inbox. Whether a sent file is kept is the agent's to decide, on what its user asks at the time ("keep it" or "read it and summarize"). An agent asked to keep it copies the file, or what it made of it, into its working directory, which a temporary agent's harvest takes. It is not a recipe option or a node setting.
 
 ## Listed for review: other places temporary or configured decides something
 
@@ -47,7 +49,6 @@ These were found while making this change. The first two decide what may be done
 
 ## What this ADR deliberately does NOT decide
 
-- **Harvesting a temporary agent's inbox at its kill.**
 - **Start, stop and restart for a temporary agent** (listed above).
 - **Media for an agent on another node.**
 
