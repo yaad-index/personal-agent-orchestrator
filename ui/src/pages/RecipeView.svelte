@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { recipe, channels, spawn, type RecipeDetail } from "../lib/api";
+  import { recipe, channels, people, spawn, type RecipeDetail } from "../lib/api";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let r: RecipeDetail | null = $state(null);
@@ -10,6 +10,10 @@
   let channelNames: string[] = $state([]);
   let channel = $state("local");
   let agentName = $state("");
+  // the people a started agent may belong to; asked only when there are
+  // several, and left alone it is the node's owner's
+  let owners: string[] = $state([]);
+  let owner = $state("");
   let busy = $state(false);
   let spawnError = $state("");
   let spawned = $state("");
@@ -31,6 +35,9 @@
     } catch (err) {
       onLost(err);
     }
+    people()
+      .then((ps) => (owners = ps.map((p) => p.name)))
+      .catch(() => {});
   });
 
   async function submit(e: SubmitEvent) {
@@ -39,7 +46,7 @@
     spawnError = "";
     spawned = "";
     try {
-      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "");
+      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "");
       spawned = s.name;
       agentName = "";
       await load();
@@ -128,6 +135,13 @@
         <label for="rs-channel">Its output goes to</label>
         <select id="rs-channel" bind:value={channel}>
           {#each channelNames as c (c)}<option value={c}>{c === "local" ? "the local channel" : c}</option>{/each}
+        </select>
+      {/if}
+      {#if owners.length > 1}
+        <label for="rs-owner">Belongs to</label>
+        <select id="rs-owner" bind:value={owner}>
+          <option value="">the node's owner</option>
+          {#each owners as o (o)}<option value={o}>{o}</option>{/each}
         </select>
       {/if}
       <label for="rs-name">Name (optional)</label>

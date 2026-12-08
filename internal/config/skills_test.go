@@ -109,7 +109,7 @@ func TestAnAgentWithSkillsNeedsATemplateThatNamesAnInstructionsFile(t *testing.T
 	o := Orchestrator{Tags: map[string]Bundle{"books": {Skills: []string{"shelve"}}}}
 	_, err = ParseAgent([]byte("name: c\nprofile: plain\ntags: [books]\ntranscript:\n  path: /t/c\n"), templates, o)
 	assert.ErrorContains(t, err, "names no instructions file", "refused as an agent saved from the UI is checked")
-	_, err = ParseAgent([]byte("name: c\nprofile: cc\ntags: [books]\ntranscript:\n  path: /t/c\n"), templates, o)
+	_, err = ParseAgent([]byte("name: c\nprofile: cc\nuser: op\ntags: [books]\ntranscript:\n  path: /t/c\n"), templates, o)
 	assert.NoError(t, err)
 }
 

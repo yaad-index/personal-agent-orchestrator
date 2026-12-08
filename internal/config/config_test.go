@@ -29,8 +29,20 @@ func write(t *testing.T, path, body string) {
 	writeRaw(t, path, body)
 }
 
+// owned gives an agent's file the user every agent has (ADR-0078), unless it
+// names one. The rule itself is tested with files written without it.
+func owned(agent string) string {
+	if strings.Contains(agent, "\nuser:") || strings.HasPrefix(agent, "user:") {
+		return agent
+	}
+	return agent + "user: op\n"
+}
+
 func writeRaw(t *testing.T, path, body string) {
 	t.Helper()
+	if filepath.Base(filepath.Dir(path)) == "agents" && strings.HasSuffix(path, ".yaml") {
+		body = owned(body)
+	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }

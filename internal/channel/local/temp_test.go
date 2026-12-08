@@ -31,14 +31,16 @@ type fakeTemp struct {
 	gotSpawn [4]string
 	gotTags  []string
 	gotNode  string
+	gotUser  string
 	gotKill  string
 	gotID    string
 	gotPath  string
 }
 
-func (f *fakeTemp) Spawn(_ context.Context, recipe, name, channel, node string, tags []string) (string, error) {
-	f.gotSpawn = [4]string{recipe, name, channel, node}
-	f.gotTags = tags
+func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error) {
+	f.gotSpawn = [4]string{req.Recipe, req.Name, req.Channel, req.Node}
+	f.gotTags = req.Tags
+	f.gotUser = req.User
 	return f.spawnName, f.spawnErr
 }
 func (f *fakeTemp) Kill(_ context.Context, name string) (KillJSON, error) {

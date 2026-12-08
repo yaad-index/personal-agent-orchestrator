@@ -101,7 +101,7 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", sock, "kill-server").Run() })
 
 	cfg := &config.Config{Orchestrator: config.Orchestrator{
-		Node: "n1", StateDir: filepath.Join(dir, "state"), TmuxSocket: sock,
+		Node: "n1", Owner: "alice", StateDir: filepath.Join(dir, "state"), TmuxSocket: sock,
 		MessageWindow: 100, Level: 1,
 		Gate: config.Gate{AutoAllow: []string{"read"}, AskTimeout: 5 * time.Second},
 		// The test agents echo what they read; the sender before it shows whose

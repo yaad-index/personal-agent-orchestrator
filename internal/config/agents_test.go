@@ -185,3 +185,27 @@ func TestAnAgentsOwnerTagIsItsUser(t *testing.T) {
 	assert.ErrorContains(t, check("alice", "team"), "no owner tag")
 	assert.ErrorContains(t, check("alice", "bob"), `owner tag "bob" but has user: alice`)
 }
+
+func TestEveryAgentFileNamesItsUserAndTheNodeMayNameItsOwner(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	writeRaw(t, path, "node: n1\nowner: alice\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
+	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\nstartup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\n")
+	agent := filepath.Join(dir, "agents", "a.yaml")
+	// written as it is, without the user writeRaw gives every other test's
+	require.NoError(t, os.MkdirAll(filepath.Dir(agent), 0o755))
+	require.NoError(t, os.WriteFile(agent, []byte("name: a\nprofile: cc\ntags: [a]\ntranscript:\n  path: /t/a\n"), 0o600))
+	_, err := Load(path)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, agent+": user is required: every agent belongs to a person", "refused at load, naming the file (ADR-0078)")
+
+	require.NoError(t, os.WriteFile(agent, []byte("name: a\nprofile: cc\nuser: alice\ntags: [a, alice]\ntranscript:\n  path: /t/a\n"), 0o600))
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, "alice", cfg.Profiles[0].User)
+	assert.Equal(t, "alice", cfg.Orchestrator.Owner, "the person the operator acts for")
+
+	writeRaw(t, path, "node: n1\nowner: Not A Name\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
+	_, err = Load(path)
+	assert.ErrorContains(t, err, `owner "Not A Name" must name a person`)
+}

@@ -729,12 +729,23 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "team", a.Channel, "its stream is bound to the channel the spawn came from")
 
+	// It is the node owner's, alice's, who owns the group's channel, so it may be
+	// that channel's agent and answer what she writes there (ADR-0078).
+	scout, ok := nodeAgent(t, n, "scout")
+	require.True(t, ok)
+	assert.Equal(t, "alice", scout.User)
+	assert.Equal(t, "operator", scout.LaunchedBy)
+	_, err := n.client.SetDefault(ctx, "team", "scout")
+	require.NoError(t, err)
+	gsvc.push(groupUpdate(3, 12, person, group, "hello scout"))
+	assert.Equal(t, "echo: [alice]: hello scout", lineWith(t, gsvc, group, "hello scout"))
+
 	// The chat channel is bee's: a spawned agent is not reached from it.
 	svc.push(chatUpdate(3, 12, person, "/pao agent scout hi"))
 	assert.Equal(t, "only bee is reached from this channel.", lineWith(t, svc, person, "is reached"))
 
 	svc.push(chatUpdate(4, 13, person, "/pao kill bee"))
-	assert.Equal(t, "no such temporary agent", lineWith(t, svc, person, "no such temporary agent"), "a configured agent is not killed from chat")
+	assert.Equal(t, "no temporary agent you may reach", lineWith(t, svc, person, "no temporary agent you may reach"), "a configured agent is not killed from chat")
 
 	svc.push(chatUpdate(5, 14, person, "/pao kill scout"))
 	killed := lineWith(t, svc, person, "scout is killed")

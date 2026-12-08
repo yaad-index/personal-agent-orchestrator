@@ -36,10 +36,14 @@ func nodeInfo(node string, reg *registry.Registry) func() local.NodeJSON {
 			if tags == nil {
 				tags = []string{}
 			}
-			out.Agents = append(out.Agents, local.NodeAgentJSON{
+			na := local.NodeAgentJSON{
 				Name: a.Profile.Name, Tags: tags, Backend: a.Profile.Backend,
-				State: a.State.String(), Temporary: a.Temp != nil,
-			})
+				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User,
+			}
+			if a.Temp != nil {
+				na.LaunchedBy = a.Temp.Info.Launcher
+			}
+			out.Agents = append(out.Agents, na)
 		}
 		slices.SortFunc(out.Agents, func(x, y local.NodeAgentJSON) int { return strings.Compare(x.Name, y.Name) })
 		return out

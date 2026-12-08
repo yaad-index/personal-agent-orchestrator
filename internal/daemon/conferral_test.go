@@ -161,7 +161,7 @@ func TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry(t *testing.T) {
 			tags = a.Tags
 		}
 	}
-	assert.Equal(t, []string{"temp", "night"}, tags, "bare's temp, and its task's night beside it")
+	assert.Equal(t, []string{"temp", "night", "alice"}, tags, "bare's temp, and its task's night beside it")
 }
 
 func TestANodeWithUnconvertedConferralDoesNotStart(t *testing.T) {

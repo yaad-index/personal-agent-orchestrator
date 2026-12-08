@@ -185,11 +185,16 @@ func newEnv(t *testing.T, recipes map[string]string, opts ...func(*env)) *env {
 	e.store = harvest.New(filepath.Join(root, "harvest"), nil)
 	var reps []reported
 	e.reports = &reps
+	// boss is a configured agent of alice's, the node's owner, whom an agent
+	// spawned by boss or by the operator belongs to
+	require.NoError(t, e.reg.Add(core.Profile{Name: "boss", User: "alice", Tags: []string{"alice"}}))
 	for _, o := range opts {
 		o(e)
 	}
 	e.m = &Manager{
-		Registry: e.reg, Plane: e.plane, Starter: e.starter, Channels: e.channels,
+		NodeOwner: func() string { return "alice" },
+		Person:    func(n string) bool { return n == "alice" || n == "carol" },
+		Registry:  e.reg, Plane: e.plane, Starter: e.starter, Channels: e.channels,
 		Workdirs: e.prov, Harvests: e.store,
 		Recipes: func() (*recipe.Set, error) { return recipe.LoadDir(rdir) },
 		Locate:  locate, Gate: e.gate, Follow: fakeFollow{ev},
@@ -319,8 +324,7 @@ func TestSpawnRefusesABadName(t *testing.T) {
 
 func TestSpawnOverAConfiguredAgentsNameChangesNothing(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	require.NoError(t, e.reg.Add(core.Profile{Name: "boss"}))
-
+	// boss is the configured agent newEnv adds
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "boss", Requester: access.Operator})
 	require.ErrorIs(t, err, registry.ErrDuplicate)
 	assert.Empty(t, dirs(t, e.prov.Root), "the workdir made for the refused agent is removed")
@@ -468,7 +472,7 @@ func TestKillStopsThenHarvestsThenDestroysThenUnregisters(t *testing.T) {
 	assert.Empty(t, e.channels.bound)
 	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a", "kill:tmp-a", "stop-follow:tmp-a", "unbind:tmp-a"}, e.ev.all())
 	assert.Equal(t, "operator", res.Harvest.Requester)
-	assert.Equal(t, []string{"research"}, res.Harvest.Tags)
+	assert.Equal(t, []string{"research", "alice"}, res.Harvest.Tags)
 }
 
 func TestKillReportsTheHarvestToWhoeverAsked(t *testing.T) {
@@ -485,7 +489,7 @@ func TestKillReportsTheHarvestToWhoeverAsked(t *testing.T) {
 
 func TestKillOfAnUnknownOrConfiguredAgentTouchesNothing(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	require.NoError(t, e.reg.Add(core.Profile{Name: "boss"}))
+	// boss is the configured agent newEnv adds
 
 	for _, name := range []string{"missing", "boss", ""} {
 		_, err := e.m.Kill(context.Background(), KillRequest{Name: name, Requester: access.Operator})
@@ -798,10 +802,10 @@ func TestASpawnCarriesTheRecipesTagsAndTheExtraOnesEachOnce(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research"), agentTag(access.Operator, "night")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night", "research", "night"}, Requester: access.Operator})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night"}, p.Tags)
+	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
 	v, ok := e.reg.TempOf("a")
 	require.True(t, ok)
-	assert.Equal(t, []string{"research", "night"}, v.Profile.Tags, "the tags the matrix reads the agent by")
+	assert.Equal(t, []string{"research", "night", "alice"}, v.Profile.Tags, "the tags the matrix reads the agent by")
 }
 
 func TestAnExtraTagMustBeOneTheRequesterHoldsByTag(t *testing.T) {
@@ -831,7 +835,7 @@ func TestAnExtraTagIsAskedOfTheGateWithTheSpawn(t *testing.T) {
 	e.m.Carries = carrying("boss", "research", "night")
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night", "research"}, Requester: boss})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night"}, p.Tags)
+	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
 	require.Len(t, e.gate.got, 1)
 	assert.JSONEq(t, `{"recipe":"researcher","agent":"a","tags":"night"}`, string(e.gate.got[0].Input), "the operator is told what the agent will carry")
 }
@@ -841,7 +845,7 @@ func TestTheRecipesOwnTagNeedsNoMoreThanTheSpawnDoes(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research"}, p.Tags)
+	assert.Equal(t, []string{"research", "alice"}, p.Tags)
 }
 
 // TestTheOperatorHoldsEveryTagItLaunchesWith pins ADR-0068 point 4: holding
@@ -851,7 +855,7 @@ func TestTheOperatorHoldsEveryTagItLaunchesWith(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator})
 	require.NoError(t, err, "no grant on research or night, and the operator still launches with both")
-	assert.Equal(t, []string{"research", "night"}, p.Tags)
+	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
 }
 
 func TestAMalformedTagIsABadRequest(t *testing.T) {
@@ -868,7 +872,7 @@ func TestAMasterAuthorizedSpawnKeepsItsTags(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator, Authorized: true})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night"}, p.Tags)
+	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
 }
 
 func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
@@ -987,5 +991,70 @@ func TestOneHeldRecipeTagNeverStandsInForTheOthers(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: boss})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night"}, p.Tags)
+	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
+}
+
+// User (ADR-0078) -----------------------------------------------------
+
+func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	spawn := func(name, user string) (core.Profile, error) {
+		return e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: name, User: user, Requester: access.Operator})
+	}
+
+	p, err := spawn("a", "")
+	require.NoError(t, err)
+	assert.Equal(t, "alice", p.User, "the node's owner, whom the operator acts for")
+	assert.Contains(t, p.Tags, "alice", "with the owner tag")
+	v, _ := e.reg.TempOf("a")
+	assert.Equal(t, "alice", v.Profile.User)
+	assert.Equal(t, "operator", v.Info.Launcher, "who launched it is kept")
+
+	p, err = spawn("b", "carol")
+	require.NoError(t, err)
+	assert.Equal(t, "carol", p.User, "a person on the node, named")
+	assert.Equal(t, []string{"research", "carol"}, p.Tags, "carol's owner tag, not alice's")
+
+	_, err = spawn("c", "bob")
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `user "bob" is no person on this node`)
+
+	e.m.NodeOwner = func() string { return "" }
+	_, err = spawn("d", "")
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, "the node has no owner", "an agent with no user is never made")
+	_, ok := e.reg.TempOf("d")
+	assert.False(t, ok)
+	assert.NotContains(t, dirs(t, e.prov.Root), "d", "refused before anything is made")
+	p, err = spawn("d", "carol")
+	require.NoError(t, err, "a named user needs no owner")
+	assert.Equal(t, "carol", p.User)
+}
+
+func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Auth = allowAgents{}
+	e.m.Carries = carrying("boss", "research")
+	e.gate.allow = true
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
+	require.NoError(t, err)
+	assert.Equal(t, "alice", p.User, "boss's user, passed down")
+	assert.Contains(t, p.Tags, "alice", "with its owner tag, which boss carries itself")
+	v, _ := e.reg.TempOf("a")
+	assert.Equal(t, "agent:boss", v.Info.Launcher)
+
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "b", User: "alice", Requester: access.Agent("boss")})
+	assert.ErrorIs(t, err, ErrBadRequest, "an agent names no user")
+
+	require.NoError(t, e.reg.Add(core.Profile{Name: "stray"}))
+	e.m.Carries = carrying("stray", "research")
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "c", Requester: access.Agent("stray")})
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `agent "stray" belongs to no user`)
+	e.m.Carries = carrying("elsewhere", "research")
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "d", Requester: access.Agent("elsewhere")})
+	assert.ErrorContains(t, err, `agent "elsewhere" is not on this node`, "an agent of another node passes on no user known here")
+	p, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "d", Requester: access.Agent("elsewhere"), Authorized: true})
+	require.NoError(t, err, "unless the master commands it, which the mesh carries no user for yet")
+	assert.Equal(t, "alice", p.User, "so it is the node owner's, as everything on the node is")
 }

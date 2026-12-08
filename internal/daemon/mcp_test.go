@@ -71,7 +71,7 @@ func TestTheMCPEndpointListsTheNodesAgentsAndRecipesToTheOperator(t *testing.T) 
 	assert.Equal(t, "local", tmp.Channel)
 	assert.Equal(t, "running", tmp.State)
 	assert.Equal(t, "active", tmp.Flag)
-	assert.Equal(t, []string{"temp"}, tmp.Tags)
+	assert.Equal(t, []string{"temp", "alice"}, tmp.Tags)
 
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_recipes"})
 	require.NoError(t, err)

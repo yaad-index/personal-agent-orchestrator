@@ -105,7 +105,7 @@ The bot reads every group channel it is let into, and every message there that i
 
 A person is bound on a provider, not on a channel: the sender id the platform gives is the connection's, whichever of its channels the person writes in, so `pao identity bind` takes the provider's name. pao places each message in the channel of the conversation it was written in, or for a private message, in the private channel of the person it comes from. A message that belongs to no channel is recorded as rejected under the provider's name. A node upgraded from a version that bound people on channels moves those bindings onto each channel's provider at its first start, after keeping a copy of the identity store beside it (`identity.db.pre-provider-<time>`); a person bound to two different subjects on one provider stops the start, naming both, with nothing changed. To get past it, put those channels on providers of their own again, start, revoke one of the two bindings, and put them back on one provider.
 
-A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none. An agent belongs to a user, named in its profile:
+A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none. Every agent belongs to a user, named in its profile (ADR-0078); an agent file without `user:` stops the node at start, naming the file:
 
 ```yaml
 # agents/notes.yaml
@@ -115,15 +115,24 @@ tags: [alice]    # its owner tag, the same person as user:
 user: alice      # only a channel alice owns may be this agent's
 ```
 
-An agent with a `user` carries exactly one owner tag, the tag of that user's name, and an agent without one carries none (ADR-0065). Any tag equal to a person's name is taken as an owner tag, so an agent carrying another person's name, two people's names, or a person's name with no `user` stops the node at start, naming the agent; a save from the UI is refused the same way.
+An agent carries exactly one owner tag, the tag of its user's name (ADR-0065). Any tag equal to a person's name is taken as an owner tag, so an agent carrying another person's name, or two people's names, stops the node at start, naming the agent; a save from the UI is refused the same way.
 
-A person's name is a tag too: on an agent it marks the agent as theirs (ADR-0065). So a person can't be added under a name that an agent already carries as a tag, unless that agent's `user` is that person, nor under a name a recipe carries, since a recipe's agents belong to no one. Rename the tag or pick another name for the person first. While a recipe can't be read, no one is added, since that recipe might carry the name.
+A temporary agent belongs to a user too, found from whoever launched it, and carries their owner tag (ADR-0078). The operator acts for the node's owner, named in `pao.yaml`:
 
-Setting a channel's default agent is refused unless the agent's `user` is the channel's `owner`. An agent with no `user` is no channel's. An agent is the default of one channel at a time: making it another's moves it there. pao warns at start about a channel whose owner is no subject it knows, since that channel acts on nothing until the subject is added.
+```yaml
+# pao.yaml
+owner: alice    # the person the operator's agents belong to
+```
+
+So an agent the operator spawns, from the command line, the UI, a chat command or a task the operator owns, is the owner's. `pao spawn --user <person>`, or the UI's "Belongs to", gives it to another person on the node instead; a name that is no person is refused. An agent an agent spawns is its launcher's user's. With no owner set and no user named, the operator's spawn is refused. Whoever launched a temporary agent reaches it while it exists, with no grant: it can message it, watch it and kill it, an agent's kill still asking the gate. The Access page lists it under its launcher.
+
+A person's name is a tag too: on an agent it marks the agent as theirs (ADR-0065). So a person can't be added under a name that an agent already carries as a tag, unless that agent's `user` is that person, nor under a name a recipe carries, since every agent spawned from it would carry that person's name beside its own user's. Rename the tag or pick another name for the person first. While a recipe can't be read, no one is added, since that recipe might carry the name.
+
+Setting a channel's default agent is refused unless the agent's `user` is the channel's `owner`, a temporary agent's included. An agent is the default of one channel at a time: making it another's moves it there. pao warns at start about a channel whose owner is no subject it knows, since that channel acts on nothing until the subject is added.
 
 An agent reads each message as its text alone. With one owner to a channel, who sent it is not in doubt. Where it would be, as when agents talk to each other, `message_prefix` puts the sender before it: `name` as `[alice]: text`, or `channel` as `[alice@chat]: text`, naming the channel the message came in on. `off` is the default. Set it for the node in `pao.yaml`, or for one agent in its profile, which wins. A message that came in on no channel, such as one from an agent on another node, shows the sender alone under `channel`. Before this setting, every agent read `[sender]: text`; set `message_prefix: name` in `pao.yaml` to keep that.
 
-pao asks its questions about an agent, and tells its notices about it, in the permission channel of the agent's user. By default that is the user's private conversation with the bot, reached once for each provider that carries a channel of theirs. It can be set to any channel the user owns, a group or a topic too, when the user is added (`pao identity add <user> --permission <channel>`) or later (`pao identity permission <user> [<channel>]`; leaving the channel out goes back to the private conversation). Several of a user's agents share it. A channel that is not, or no longer, one of the user's is not used: pao warns and asks privately instead. Only an operator answers a gate question, so a question about the agent of a user who is not an operator also goes to the operators privately. An agent with no `user` is asked about as before, in each operator's private conversation. A stderr binding of an agent's, where it has one, still decides where these go.
+pao asks its questions about an agent, and tells its notices about it, in the permission channel of the agent's user. By default that is the user's private conversation with the bot, reached once for each provider that carries a channel of theirs. It can be set to any channel the user owns, a group or a topic too, when the user is added (`pao identity add <user> --permission <channel>`) or later (`pao identity permission <user> [<channel>]`; leaving the channel out goes back to the private conversation). Several of a user's agents share it. A channel that is not, or no longer, one of the user's is not used: pao warns and asks privately instead. Only an operator answers a gate question, so a question about the agent of a user who is not an operator also goes to the operators privately. A stderr binding of an agent's, where it has one, still decides where these go.
 
 An agent may have a log channel, off by default: name it in the agent's profile with `log_channel: <channel>`. It is shown everything the agent says at the `log` level, tool calls and detail its own channel is not shown, and what is sent to the agent too, for watching and debugging it. It must be a group or topic channel of the agent's user, and no other agent's: the user's private conversation is where pao asks its questions, and a log channel takes no input at all. Anything written there, the owner's words, a command or a button press, is rejected and recorded, and none of it reaches the agent. A log channel has no default agent, cannot be a permission channel, and is shown only its agent's output, never another's or a message pao sends to every channel. `/pao log <agent> pause` (or `pao log pause <agent>`) stops sending to it, and `resume` starts again. What the agent says while it is paused is not sent later; it stays in the agent's transcript. A pause lasts until it is resumed or pao starts again.
 
@@ -291,7 +300,8 @@ transcript:
 # agents/notes.yaml: an agent
 name: notes
 profile: claude-code-sonnet
-tags: [home]
+user: alice
+tags: [home, alice]
 workdir: /srv/agents/notes
 transcript:
   path: /home/pao/.claude/projects/-srv-agents-notes
@@ -395,7 +405,7 @@ pao identity skills alice /home/alice/skills   # set it; refused unless its inde
 pao identity skills alice                      # remove it: alice's agents use the node's alone
 ```
 
-Each skill name a tag carries is looked up for the agent carrying it: in its user's source, and where it isn't there, in the node's. An agent with no `user:`, or whose user keeps no source, uses the node's alone. So a person overrides one of the node's skills by keeping one of the same name, and inherits the rest.
+Each skill name a tag carries is looked up for the agent carrying it: in its user's source, and where it isn't there, in the node's. An agent whose user keeps no source uses the node's alone. So a person overrides one of the node's skills by keeping one of the same name, and inherits the rest.
 
 The template names the file its backend reads as instructions at the start of a session, where an agent's skills are listed:
 
@@ -473,7 +483,7 @@ An agent is edited as the text of its file, so comments and layout stay as you w
 
 The page also lists the templates, each with the backend it runs or why it wouldn't load, and shows each one's text read-only. Templates are edited as files. The node reads them when it starts, so a change to one applies when pao restarts, or to one agent when its file is saved again from the UI.
 
-"New agent" asks for a name, a working directory, a template and tags, and fills in a starting agent file for you to read and change before it's created. Only Claude Code templates are offered, and the node's only one is chosen for you. A model belongs to a template, so it is not asked for: pick the template that runs the model you want.
+"New agent" asks for a name, a working directory, a template and tags, and fills in a starting agent file for you to read and change before it's created, belonging to the node's `owner`. Only templates whose backend tells where a new agent's transcripts go are offered, and the node's only one is chosen for you. A model belongs to a template, so it is not asked for: pick the template that runs the model you want.
 
 ## Building
 

@@ -419,6 +419,16 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 			return "", fmt.Errorf("%w: tag %q must be lowercase letters, digits, '-' or '_'", local.ErrInvalid, t)
 		}
 	}
+	// Every agent belongs to a person (ADR-0078): the node's owner, whom the
+	// operator acts for, and carries their name as its owner tag.
+	user := f.orch.Owner
+	if user == "" {
+		return "", fmt.Errorf("%w: every agent belongs to a person, and the node has no owner to make it belong to: set owner in the config", local.ErrInvalid)
+	}
+	tags := d.Tags
+	if !slices.Contains(tags, user) {
+		tags = append(slices.Clone(tags), user)
+	}
 	transcript, ok := f.transcripts(backendName, d.Workdir)
 	if !ok {
 		return "", fmt.Errorf("%w: the node cannot tell where %s keeps transcripts", local.ErrInvalid, backendName)
@@ -430,7 +440,8 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	text := "# " + d.Name + ": an agent run on template " + template + ".\n" +
 		"name: " + d.Name + "\n" +
 		"profile: " + template + "\n" +
-		"tags: [" + strings.Join(d.Tags, ", ") + "]\n" +
+		"user: " + user + "\n" +
+		"tags: [" + strings.Join(tags, ", ") + "]\n" +
 		"workdir: " + q(d.Workdir) + "\n" +
 		"transcript:\n" +
 		"  path: " + q(transcript) + "\n"

@@ -303,7 +303,11 @@
   // short is a grant in a few words: "agents tagged ops", "the tool x"
   const short = (g: Grant) => (g.tag ? `${plural(g.kind)} tagged ${g.tag}` : `the ${g.kind} ${g.name}`);
   const of = (subject: string) => grantList.filter((g) => g.subject === subject);
-  const agentSubjects = $derived([...new Set(grantList.map((g) => g.subject).filter((s) => s.startsWith("agent:")))].sort());
+  const agentSubjects = $derived(
+    [...new Set([...grantList.map((g) => g.subject), ...agents.map((a) => a.launched_by ?? "")].filter((s) => s.startsWith("agent:")))].sort(),
+  );
+  // the temporary agents a subject launched, which it reaches while they exist
+  const launchedBy = (subject: string) => agents.filter((a) => a.launched_by === subject).map((a) => a.name);
   const sendersOf = (name: string) => senders.filter((b) => b.subject === name);
   const invitesOf = (name: string) => invites.filter((i) => i.subject === name);
   const ownedBy = (name: string) => chans.filter((c) => c.owner === name).map((c) => c.name);
@@ -476,10 +480,18 @@
           {subj === "operator" ? "You" : subj.slice("agent:".length)}
           <span class="font-normal opacity-60">{subj === "operator" ? (operators.length ? `· also ${operators.join(", ")}` : "") : "· agent"}</span>
         </h2>
-        {#if of(subj).length === 0}
+        {#if of(subj).length === 0 && launchedBy(subj).length === 0}
           <p class="text-sm opacity-60">reaches nothing yet</p>
         {:else}
-          <ul class="flex flex-col gap-1.5">{#each of(subj) as g (key(g))}{@render grantLine(g)}{/each}</ul>
+          <ul class="flex flex-col gap-1.5">
+            {#each of(subj) as g (key(g))}{@render grantLine(g)}{/each}
+            {#each launchedBy(subj) as a (a)}
+              <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 px-3 py-2 text-sm">
+                <span class="opacity-70">agent</span><span class="wrap-any font-medium">{a}</span>
+                <span class="text-xs opacity-60">launched it, so reaches it while it runs</span>
+              </li>
+            {/each}
+          </ul>
         {/if}
       </div>
     {/each}

@@ -43,7 +43,7 @@ func TestTheVersionLineNamesItsCommitAndBuildTime(t *testing.T) {
 	assert.Equal(t, "v1 (committed 2026-11-29)", formatVersion("v1", "", "committed 2026-11-29", false))
 }
 
-const oldProfile = "name: a\ntags: [team]\nbackend: claude-code\nworkdir: /srv/a\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n  path: /tmp/t\n"
+const oldProfile = "name: a\nuser: op\ntags: [team]\nbackend: claude-code\nworkdir: /srv/a\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n  path: /tmp/t\n"
 
 func TestConfigCheckRunsAgainstALoadableConfig(t *testing.T) {
 	dir := t.TempDir()
@@ -51,11 +51,11 @@ func TestConfigCheckRunsAgainstALoadableConfig(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pao.yaml"), []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\ntranscript:\n  path: /tmp/t\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\nuser: op\ntranscript:\n  path: /tmp/t\n"), 0o600))
 
 	assert.NoError(t, ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}.Run())
 
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "b.yaml"), []byte("name: a\nprofile: cc\ntranscript:\n  path: /tmp/t\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "b.yaml"), []byte("name: a\nprofile: cc\nuser: op\ntranscript:\n  path: /tmp/t\n"), 0o600))
 	assert.Error(t, ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}.Run(), "a duplicate agent name fails the check")
 }
 
@@ -195,10 +195,8 @@ func TestConfigCheckLooksUpSkillsInTheNodesSource(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
 	path := filepath.Join(dir, "pao.yaml")
 
-	agent("books", "''")
+	agent("books, op", "op")
 	assert.NoError(t, ConfigCheckCmd{Path: path}.Run())
-	agent("lights", "''")
-	assert.ErrorContains(t, ConfigCheckCmd{Path: path}.Run(), `skill "lights"`, "no user: the node's source is all it looks in")
 	agent("alice, lights", "alice")
 	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "a user's own source is on the record the node holds, so it may have it")
 

@@ -37,7 +37,7 @@ import (
 var (
 	// ErrNotFound is returned for an agent that is unknown, is not a temporary
 	// agent, or that the requester may not act on. They are indistinguishable.
-	ErrNotFound = errors.New("no such temporary agent")
+	ErrNotFound = errors.New("no temporary agent you may reach")
 	// ErrDenied is returned when the approval gate refused an agent's request.
 	ErrDenied = errors.New("request denied")
 	// ErrBadRequest is returned for a request that is malformed: a bad name, or
@@ -105,6 +105,13 @@ type Manager struct {
 	// agent only with tags it carries and is granted (ADR-0068 point 3). Nil
 	// carries nothing, so no agent holds a tag.
 	Carries func(agent string) []string
+	// NodeOwner is the person who owns the node: the user the operator acts
+	// for, so the user of every agent the operator spawns unless the spawn
+	// names another (ADR-0078). Nil, or empty, is no owner set.
+	NodeOwner func() string
+	// Person reports whether name is a person on the node, one an agent may
+	// belong to. Nil knows no one.
+	Person func(name string) bool
 	// Gate decides an agent's request after access allows it. A nil Gate denies
 	// every agent request.
 	Gate Gate
@@ -143,7 +150,11 @@ type SpawnRequest struct {
 	// Each one the recipe does not carry must be in the requester's own tag
 	// scopes: a tag widens who reaches the agent, so a requester may only add one
 	// it holds.
-	Tags      []string
+	Tags []string
+	// User names the person the agent belongs to. Only the operator names
+	// one; empty is found from who launches it: the node's owner for the
+	// operator, its own user for an agent (ADR-0078).
+	User      string
 	Requester access.Subject
 	// OneOff says the task dispatcher spawns the agent for a task.
 	OneOff bool
@@ -318,6 +329,10 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
+	user, err := m.userFor(req)
+	if err != nil {
+		return core.Profile{}, err
+	}
 
 	lock := m.lockFor(name)
 	lock.Lock()
@@ -336,13 +351,19 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	}
 	prof.Provisioned = true
 	prof.Tags = append(prof.Tags, extra...)
+	// An agent of a user carries the user's owner tag (ADR-0065 point 6),
+	// passed on with the user (ADR-0078).
+	prof.User = user
+	if !slices.Contains(prof.Tags, user) {
+		prof.Tags = append(prof.Tags, user)
+	}
 	if m.Check != nil {
 		if err := m.Check(prof); err != nil {
 			undo()
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 		}
 	}
-	if err := m.Registry.AddTemp(prof, registry.TempInfo{Created: m.now(), Channel: channel, Recipe: rec.Name, OneOff: req.OneOff}); err != nil {
+	if err := m.Registry.AddTemp(prof, registry.TempInfo{Created: m.now(), Channel: channel, Recipe: rec.Name, OneOff: req.OneOff, Launcher: req.Requester.String()}); err != nil {
 		undo()
 		return core.Profile{}, err
 	}
@@ -367,6 +388,55 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		return core.Profile{}, err
 	}
 	return prof, nil
+}
+
+// userFor is the user a spawned agent belongs to: every agent belongs to one,
+// found up the chain of who launched it (ADR-0078). An agent passes on its own
+// user. The operator acts for the node's owner, or for a person on the node a
+// spawn names. A spawn no user can be found for is refused.
+func (m *Manager) userFor(req SpawnRequest) (string, error) {
+	person := func(name string) bool { return name != "" && m.Person != nil && m.Person(name) }
+	switch req.Requester.Kind {
+	case access.KindAgent:
+		if req.User != "" {
+			return "", fmt.Errorf("%w: an agent's spawn belongs to the agent's own user, and names none", ErrBadRequest)
+		}
+		p, _, ok := m.Registry.Lookup(req.Requester.Name)
+		if !ok && req.Authorized {
+			// An agent of another node, whose user the mesh does not carry
+			// yet: everything on this node belongs to its owner.
+			return m.nodeOwner()
+		}
+		if !ok {
+			return "", fmt.Errorf("%w: agent %q is not on this node, so the user it would pass on is not known here", ErrBadRequest, req.Requester.Name)
+		}
+		if p.User == "" {
+			return "", fmt.Errorf("%w: agent %q belongs to no user, so it has none to pass on to an agent it spawns", ErrBadRequest, req.Requester.Name)
+		}
+		return p.User, nil
+	case access.KindOperator:
+		if req.User != "" {
+			if !person(req.User) {
+				return "", fmt.Errorf("%w: user %q is no person on this node", ErrBadRequest, req.User)
+			}
+			return req.User, nil
+		}
+		return m.nodeOwner()
+	}
+	return "", fmt.Errorf("%w: no user is known for the spawn's requester", ErrBadRequest)
+}
+
+// nodeOwner is the node's owner, the user the operator acts for. The owner is
+// the operator's own word in the config, as an agent file's user is.
+func (m *Manager) nodeOwner() (string, error) {
+	owner := ""
+	if m.NodeOwner != nil {
+		owner = m.NodeOwner()
+	}
+	if owner == "" {
+		return "", fmt.Errorf("%w: every agent belongs to a user, and the node has no owner for the operator's agents to belong to: set owner in the config, or name a user", ErrBadRequest)
+	}
+	return owner, nil
 }
 
 func (m *Manager) pickChannel(want string) (string, error) {

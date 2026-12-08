@@ -42,7 +42,7 @@ func TestAToolTagGrantBecomesTheTagOnItsAgent(t *testing.T) {
 	assert.Equal(t, []string{"ha"}, done[0].Tags)
 	b, err := os.ReadFile(filepath.Join(dir, "agents", "boss.yaml"))
 	require.NoError(t, err)
-	assert.Equal(t, "# boss\nname: boss\nprofile: cc\ntags: [team, ha]\ntranscript:\n  path: /t/b\n", string(b), "the tag added, the rest kept")
+	assert.Equal(t, "# boss\nname: boss\nprofile: cc\ntags: [team, ha]\ntranscript:\n  path: /t/b\nuser: op\n", string(b), "the tag added, the rest kept")
 
 	store, err := grants.Open(filepath.Join(dir, "state", "grants.json"))
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestTheGovernorsProposeGrantIsKeptAndATaglessAgentGetsTags(t *testing.T) {
 	require.NoError(t, err, "the propose grant is no conversion to refuse")
 	b, err := os.ReadFile(filepath.Join(dir, "agents", "boss.yaml"))
 	require.NoError(t, err)
-	assert.Equal(t, "name: boss\nprofile: cc\ntags: [ha]\ntranscript:\n  path: /t/b\n", string(b), "tags placed after name and profile")
+	assert.Equal(t, "name: boss\nprofile: cc\ntags: [ha]\ntranscript:\n  path: /t/b\nuser: op\n", string(b), "tags placed after name and profile")
 	store, err := grants.Open(filepath.Join(dir, "state", "grants.json"))
 	require.NoError(t, err)
 	assert.Equal(t, []grants.Entry{{Subject: "agent:gov", Kind: "tool", Name: "propose_command"}}, store.Document().Grants)

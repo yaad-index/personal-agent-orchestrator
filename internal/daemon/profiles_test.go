@@ -18,7 +18,7 @@ import (
 
 // profileText is an agent's file, on the template cc.
 func profileText(name, extra string) string {
-	return "# hand-written, kept as it is\nname: " + name + "\nprofile: cc\ntags: [home]\n" +
+	return "# hand-written, kept as it is\nname: " + name + "\nprofile: cc\nuser: alice\ntags: [home, alice]\n" +
 		"transcript:\n  path: /tmp/t\n" + extra
 }
 
@@ -32,7 +32,7 @@ func profileSetup(t *testing.T) (*profileFiles, *registry.Registry, string) {
 	templates := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(templates, "cc.yaml"), []byte(ccTemplate), 0o600))
 	reg := registry.New()
-	return newProfileFiles(dir, templates, config.Orchestrator{}, reg, checkProfile), reg, dir
+	return newProfileFiles(dir, templates, config.Orchestrator{Owner: "alice"}, reg, checkProfile), reg, dir
 }
 
 func TestANewProfileIsWrittenAsGivenAndBecomesAnAgentAtOnce(t *testing.T) {
@@ -40,7 +40,7 @@ func TestANewProfileIsWrittenAsGivenAndBecomesAnAgentAtOnce(t *testing.T) {
 	text := profileText("notes", "")
 	got, err := f.Create(text)
 	require.NoError(t, err)
-	assert.Equal(t, local.ProfileJSON{File: "notes.yaml", Name: "notes", Template: "cc", Backend: "claude-code", Tags: []string{"home"}, Status: local.ProfileLoaded}, got)
+	assert.Equal(t, local.ProfileJSON{File: "notes.yaml", Name: "notes", Template: "cc", Backend: "claude-code", Tags: []string{"home", "alice"}, Status: local.ProfileLoaded}, got)
 
 	b, err := os.ReadFile(filepath.Join(dir, "notes.yaml"))
 	require.NoError(t, err)
@@ -48,7 +48,7 @@ func TestANewProfileIsWrittenAsGivenAndBecomesAnAgentAtOnce(t *testing.T) {
 	p, state, ok := reg.Lookup("notes")
 	require.True(t, ok, "the node knows the agent without a restart")
 	assert.Equal(t, core.Stopped, state)
-	assert.Equal(t, []string{"home"}, p.Tags)
+	assert.Equal(t, []string{"home", "alice"}, p.Tags)
 
 	_, err = f.Create(text)
 	assert.ErrorIs(t, err, local.ErrExists, "a second profile of the same name")
@@ -70,11 +70,11 @@ func TestAStoppedAgentTakesItsSavedProfileAtOnce(t *testing.T) {
 	f, reg, _ := profileSetup(t)
 	_, err := f.Create(profileText("notes", ""))
 	require.NoError(t, err)
-	got, err := f.Save("notes.yaml", strings.Replace(profileText("notes", ""), "tags: [home]", "tags: [home, writing]", 1))
+	got, err := f.Save("notes.yaml", strings.Replace(profileText("notes", ""), "tags: [home, alice]", "tags: [home, alice, writing]", 1))
 	require.NoError(t, err)
 	assert.Equal(t, local.ProfileLoaded, got.Status)
 	p, _, _ := reg.Lookup("notes")
-	assert.Equal(t, []string{"home", "writing"}, p.Tags)
+	assert.Equal(t, []string{"home", "alice", "writing"}, p.Tags)
 }
 
 func TestARunningAgentKeepsItsProfileUntilItStops(t *testing.T) {
@@ -83,12 +83,12 @@ func TestARunningAgentKeepsItsProfileUntilItStops(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, reg.SetState("notes", core.Running))
 
-	got, err := f.Save("notes.yaml", strings.Replace(profileText("notes", ""), "tags: [home]", "tags: [writing]", 1))
+	got, err := f.Save("notes.yaml", strings.Replace(profileText("notes", ""), "tags: [home, alice]", "tags: [writing, alice]", 1))
 	require.NoError(t, err)
 	assert.Equal(t, local.ProfileRestart, got.Status)
 	assert.True(t, got.Running)
 	p, _, _ := reg.Lookup("notes")
-	assert.Equal(t, []string{"home"}, p.Tags, "the running agent's profile is untouched")
+	assert.Equal(t, []string{"home", "alice"}, p.Tags, "the running agent's profile is untouched")
 
 	list, err := f.List()
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestARunningAgentKeepsItsProfileUntilItStops(t *testing.T) {
 
 	next, ok := f.takePending("notes")
 	require.True(t, ok)
-	assert.Equal(t, []string{"writing"}, next.Tags)
+	assert.Equal(t, []string{"writing", "alice"}, next.Tags)
 	_, ok = f.takePending("notes")
 	assert.False(t, ok, "handed over once")
 }
@@ -185,7 +185,7 @@ func TestAProfileCreatedOnTheNodeRunsAndAnEditAppliesAtItsRestart(t *testing.T) 
 			"  ready_pattern: READY>\n  ready_timeout: 700ms\ntranscript:\n  format: claude-code\n"), 0o600))
 	})
 	ctx := context.Background()
-	text := "name: b\nprofile: echo\ntags: [team]\nworkdir: " + n.dir + "\n" +
+	text := "name: b\nprofile: echo\nuser: alice\ntags: [team, alice]\nworkdir: " + n.dir + "\n" +
 		"transcript:\n  path: " + filepath.Join(n.dir, "transcripts", "b.jsonl") + "\n"
 	created, err := n.client.CreateProfile(ctx, text)
 	require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestAProfileCreatedOnTheNodeRunsAndAnEditAppliesAtItsRestart(t *testing.T) 
 	require.NoError(t, err, "the new agent is addressable without restarting pao")
 	assert.Equal(t, "echo: [human]: hi", n.next(t).Text)
 
-	saved, err := n.client.SaveProfile(ctx, "b.yaml", strings.Replace(text, "tags: [team]", "tags: [team, later]", 1))
+	saved, err := n.client.SaveProfile(ctx, "b.yaml", strings.Replace(text, "tags: [team, alice]", "tags: [team, alice, later]", 1))
 	require.NoError(t, err)
 	assert.Equal(t, local.ProfileRestart, saved.Status)
 	require.NoError(t, n.client.AgentAction(ctx, "b", "restart"))
@@ -211,7 +211,7 @@ func TestAProfileCreatedOnTheNodeRunsAndAnEditAppliesAtItsRestart(t *testing.T) 
 	for _, p := range list {
 		if p.Name == "b" {
 			assert.Equal(t, local.ProfileLoaded, p.Status, "the restart applied it")
-			assert.Equal(t, []string{"team", "later"}, p.Tags)
+			assert.Equal(t, []string{"team", "alice", "later"}, p.Tags)
 		}
 	}
 }
@@ -225,7 +225,7 @@ func TestADraftIsAProfileTheNodeWouldLoadAndNothingIsWritten(t *testing.T) {
 	p, err := config.ParseAgent([]byte(text), templates, config.Orchestrator{})
 	require.NoError(t, err, text)
 	assert.Equal(t, "notes", p.Name)
-	assert.Equal(t, []string{"home", "writing"}, p.Tags)
+	assert.Equal(t, []string{"home", "writing", "alice"}, p.Tags)
 	assert.Equal(t, "/srv/agents/notes", p.Workdir)
 	assert.Equal(t, "run", p.Startup.Command, "the template's, the node's only Claude Code one")
 	home, _ := os.UserHomeDir()

@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
-  import { node, recipes, channels, bundles, fences, agentAction, spawn, kill, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
+  import { node, recipes, channels, people, bundles, fences, agentAction, spawn, kill, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
 
@@ -16,6 +16,10 @@
   // has more than one, as pao then needs it named
   let channelNames: string[] = $state([]);
   let channel = $state("local");
+  // the people a started agent may belong to; asked only when there are
+  // several, and left alone it is the node's owner's
+  let owners: string[] = $state([]);
+  let owner = $state("");
   let name = $state("");
   let busy = $state("");
   let error = $state("");
@@ -46,7 +50,12 @@
     }
   }
 
-  onMount(load);
+  onMount(() => {
+    load();
+    people()
+      .then((ps) => (owners = ps.map((p) => p.name)))
+      .catch(() => {});
+  });
 
   // run does one action, shows how it went, and reloads.
   async function run(key: string, what: () => Promise<string>) {
@@ -105,7 +114,7 @@
   function submit(e: SubmitEvent) {
     e.preventDefault();
     run("spawn", async () => {
-      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "");
+      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "");
       name = "";
       return `${s.name} started from ${recipe}.`;
     });
@@ -196,6 +205,15 @@
               <span class="d-fieldset-legend">Its output goes to</span>
               <select class="d-select w-full" bind:value={channel}>
                 {#each channelNames as ch (ch)}<option value={ch}>{ch === "local" ? "this page" : ch}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if owners.length > 1}
+            <label class="d-fieldset p-0">
+              <span class="d-fieldset-legend">Belongs to</span>
+              <select class="d-select w-full" bind:value={owner}>
+                <option value="">the node's owner</option>
+                {#each owners as o (o)}<option value={o}>{o}</option>{/each}
               </select>
             </label>
           {/if}

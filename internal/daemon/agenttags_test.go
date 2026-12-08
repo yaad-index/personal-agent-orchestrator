@@ -46,7 +46,7 @@ func TestARunningConfiguredAgentsTagsChangeWithoutARestartAndOutlastOne(t *testi
 			"  ready_pattern: READY>\n  ready_timeout: 700ms\ntranscript:\n  format: claude-code\n"), 0o600))
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	text := "# b keeps the notes\nname: b\nprofile: echo\ntags: [team, old]\nworkdir: " + n.dir + "\n" +
+	text := "# b keeps the notes\nname: b\nprofile: echo\nuser: alice\ntags: [team, old, alice]\nworkdir: " + n.dir + "\n" +
 		"transcript:\n  path: " + filepath.Join(n.dir, "transcripts", "b.jsonl") + "\n"
 	_, err := n.client.CreateProfile(ctx, text)
 	require.NoError(t, err)
@@ -56,8 +56,8 @@ func TestARunningConfiguredAgentsTagsChangeWithoutARestartAndOutlastOne(t *testi
 
 	tags, err := n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"team", "night"}, tags)
-	assert.Equal(t, []string{"team", "night"}, listedTags(t, n, "b"), "carried at once, with no restart")
+	assert.Equal(t, []string{"team", "alice", "night"}, tags)
+	assert.Equal(t, []string{"team", "alice", "night"}, listedTags(t, n, "b"), "carried at once, with no restart")
 	b, err := os.ReadFile(filepath.Join(agents, "b.yaml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(b), "night", "written to its file, so a restart keeps it")
@@ -76,7 +76,7 @@ func TestARunningConfiguredAgentsTagsChangeWithoutARestartAndOutlastOne(t *testi
 	assert.ErrorContains(t, err, "400", "a tag both added and removed")
 	_, err = n.client.ChangeAgentTags(ctx, "ghost", local.TagChangeJSON{Add: []string{"x"}})
 	assert.ErrorContains(t, err, "404")
-	assert.Equal(t, []string{"team", "night"}, listedTags(t, n, "b"), "a refused change changes nothing")
+	assert.Equal(t, []string{"team", "alice", "night"}, listedTags(t, n, "b"), "a refused change changes nothing")
 
 	// A run that needs a tag its agent loses is paused, and taken back.
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Night", Description: "At night.", Done: "Done.", Tags: []string{"night"}})
@@ -138,7 +138,7 @@ func TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall(t *testing.T)
 
 	tags, err := n.client.ChangeAgentTags(ctx, "tmp-a", local.TagChangeJSON{Add: []string{"ha"}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"temp", "ha"}, tags)
+	assert.Equal(t, []string{"temp", "alice", "ha"}, tags)
 	select {
 	case <-changed:
 	case <-time.After(10 * time.Second):

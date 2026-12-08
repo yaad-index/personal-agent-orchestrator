@@ -110,7 +110,7 @@ func TestAnAgentCannotTellAnAgentItMayNotAddressFromOneThatDoesNotExist(t *testi
 
 func normalize(s string) string {
 	// core.ErrNoMatch's own text is the prefix; compare only the shape after it.
-	const prefix = "target matches no agent: "
+	const prefix = "target matches no agent you may reach: "
 	if len(s) > len(prefix) && s[:len(prefix)] == prefix {
 		return "no match: " + s[len(prefix):]
 	}

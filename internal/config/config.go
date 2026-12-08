@@ -58,6 +58,10 @@ type Orchestrator struct {
 	// StateDir holds pao's own state (the message store). A relative path is
 	// resolved against the directory of the orchestrator config.
 	StateDir string `yaml:"state_dir"`
+	// Owner is the person who owns the node. The operator acts for them: an
+	// agent the operator spawns belongs to them unless the spawn names another
+	// user (ADR-0078).
+	Owner string `yaml:"owner"`
 	// Listen is the address of the local channel. It must be a loopback
 	// address; exposing it further is the operator's own choice and is not
 	// supported yet. Default 127.0.0.1:7744.
@@ -937,6 +941,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}
 	if o.TokenEnv == "" {
 		return nil, fmt.Errorf("%s: token_env is required", path)
+	}
+	if o.Owner != "" && !channelNamePattern.MatchString(o.Owner) {
+		return nil, fmt.Errorf("%s: owner %q must name a person: lowercase letters, digits, '-' or '_', at most 32", path, o.Owner)
 	}
 	if o.Listen == "" {
 		o.Listen = DefaultListen

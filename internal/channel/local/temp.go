@@ -61,6 +61,9 @@ type SpawnRequestJSON struct {
 	Node string `json:"node,omitempty"`
 	// Tags are tags for the agent besides its recipe's.
 	Tags []string `json:"tags,omitempty"`
+	// User is the person the agent belongs to; empty is the node's owner,
+	// whom the operator acts for (ADR-0078).
+	User string `json:"user,omitempty"`
 }
 
 // SpawnJSON is the answer to a spawn.
@@ -72,8 +75,8 @@ type SpawnJSON struct {
 // behalf of the operator, the only caller the bearer token identifies.
 type TempAPI interface {
 	// Spawn returns the agent's name; on ErrNotReady it still returns the name.
-	// node is the node to start it on; empty is this node.
-	Spawn(ctx context.Context, recipe, name, channel, node string, tags []string) (string, error)
+	// Its node is the node to start it on; empty is this node.
+	Spawn(ctx context.Context, req SpawnRequestJSON) (string, error)
 	Kill(ctx context.Context, name string) (KillJSON, error)
 	Agents() []AgentJSON
 	// Harvests lists those held on node; empty is this node.
@@ -125,7 +128,7 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a spawn request names a recipe")
 		return
 	}
-	name, err := s.temp.Spawn(r.Context(), req.Recipe, req.Name, req.Channel, req.Node, req.Tags)
+	name, err := s.temp.Spawn(r.Context(), req)
 	if err != nil {
 		if name != "" {
 			// Created but not ready: the caller needs the name to inspect or kill it.
@@ -238,7 +241,12 @@ func (c *Client) do(ctx context.Context, method, path string, body any, want int
 // agent was created but did not become ready, the name comes back with the
 // error, so it can be inspected or killed.
 func (c *Client) Spawn(ctx context.Context, recipe, name, channel, node string, tags ...string) (string, error) {
-	b, err := json.Marshal(SpawnRequestJSON{Recipe: recipe, Name: name, Channel: channel, Node: node, Tags: tags})
+	return c.SpawnAs(ctx, SpawnRequestJSON{Recipe: recipe, Name: name, Channel: channel, Node: node, Tags: tags})
+}
+
+// SpawnAs is Spawn with every part of the request given, the user included.
+func (c *Client) SpawnAs(ctx context.Context, sr SpawnRequestJSON) (string, error) {
+	b, err := json.Marshal(sr)
 	if err != nil {
 		return "", err
 	}

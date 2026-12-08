@@ -137,7 +137,7 @@ func TestKillingATemporaryAgentOnANodeHarvestsItThereAndTheMasterReadsIt(t *test
 	assert.Equal(t, "agent:boss", list.GetHarvests()[0].GetRequester(), "the harvest records the agent the master acted for")
 	m, err := node.GetHarvest(ctx, &pb.HarvestRef{Id: res.GetHarvestId()})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"temp"}, m.GetTags())
+	assert.Equal(t, []string{"temp", "alice"}, m.GetTags())
 	var paths []string
 	for _, fi := range m.GetFiles() {
 		paths = append(paths, fi.GetPath())

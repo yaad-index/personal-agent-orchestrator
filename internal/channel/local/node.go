@@ -21,6 +21,11 @@ type NodeAgentJSON struct {
 	State string `json:"state"`
 	// Temporary says the agent was spawned from a recipe (ADR-0006).
 	Temporary bool `json:"temporary"`
+	// User is the person the agent belongs to.
+	User string `json:"user,omitempty"`
+	// LaunchedBy is the subject that launched a temporary agent, as access
+	// names it; it reaches the agent while the agent exists (ADR-0078).
+	LaunchedBy string `json:"launched_by,omitempty"`
 }
 
 // Node reads what the node is and the agents it holds.
