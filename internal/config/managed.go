@@ -19,15 +19,28 @@ type Managed struct {
 	Channels []Channel `yaml:"channels,omitempty"`
 }
 
-// ErrNotManaged is returned for a write when the orchestrator config names no
-// managed file: without one, pao changes none of these settings (ADR-0055
-// point 5).
-var ErrNotManaged = errors.New("the configuration names no managed file; add managed: <file> to let pao keep these settings")
+// ErrNotManaged is returned for a write when the orchestrator config turns the
+// managed file off: then pao changes none of these settings (ADR-0055 point 5).
+var ErrNotManaged = errors.New("the configuration sets managed: none; name a file there, or leave managed out, to let pao keep these settings")
+
+// DefaultManaged is the managed file when the orchestrator config names none,
+// beside it (ADR-0082 point 2).
+const DefaultManaged = "managed.yaml"
+
+// ManagedOff, as managed:, turns the managed file off.
+const ManagedOff = "none"
 
 // readManaged resolves o.Managed against the config's directory and reads it.
-// A managed file not written yet holds nothing. override, when not nil, is
-// used in place of the file.
+// Unset, it is DefaultManaged; ManagedOff leaves it empty. A managed file not
+// written yet holds nothing. override, when not nil, is used in place of the
+// file.
 func readManaged(path string, o *Orchestrator, override *Managed) (Managed, error) {
+	switch o.Managed {
+	case "":
+		o.Managed = DefaultManaged
+	case ManagedOff:
+		o.Managed = ""
+	}
 	if o.Managed == "" {
 		if override != nil {
 			return Managed{}, ErrNotManaged
@@ -77,7 +90,7 @@ func sameFile(a, b string) (bool, error) {
 }
 
 // ManagedPath is the managed file, resolved; empty when the configuration
-// names none.
+// sets managed: none.
 func (o Orchestrator) ManagedPath() string { return o.Managed }
 
 // ManagedChannel reports whether the managed file defines the named channel,

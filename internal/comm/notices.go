@@ -86,16 +86,23 @@ func (l *Layer) operatorsPrivately(agent string, m core.Message) []target {
 	}
 	// A channel no one owns, the local channel, shows the node's messages as
 	// it always has: it is the node's own record, not a person's place.
-	var out []target
-	for _, ch := range l.Channels() {
-		if _, scoped := l.scopes[ch]; !scoped && !l.isLog(ch) {
-			out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
-		}
-	}
+	out := l.unowned(agent)
 	// Each operator is reached once, on their one channel (ADR-0081).
 	for _, op := range l.operatorOwners() {
 		if t, ok := l.reachTarget(op, agent, m); ok {
 			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// unowned is every channel no one owns, such as the local channel, as a
+// target for pao's message about agent.
+func (l *Layer) unowned(agent string) []target {
+	var out []target
+	for _, ch := range l.Channels() {
+		if _, scoped := l.scopes[ch]; !scoped && !l.isLog(ch) {
+			out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
 		}
 	}
 	return out
@@ -187,8 +194,15 @@ func (l *Layer) permissionTargets(agent, user string, m core.Message) ([]target,
 	if t, ok := l.reachTarget(user, agent, m); ok {
 		out = append(out, t)
 	}
-	if !l.identity.IsOperator(user) {
+	operator := l.identity.IsOperator(user)
+	if !operator {
 		out = append(out, l.operatorsPrivately(agent, m)...)
+	}
+	// An operator pao reaches on no channel of theirs, as the node's owner is
+	// before they have one, is told where the node's operator reads: on the
+	// channels no one owns (ADR-0082 point 3).
+	if len(out) == 0 && operator {
+		out = l.unowned(agent)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("agent %q: its user %s has no permission channel pao can show a message in", agent, user)

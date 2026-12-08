@@ -22,8 +22,7 @@ func TestTheOperatorManagesSubjectsAndBindingsOverTheLocalChannel(t *testing.T) 
 	ctx := context.Background()
 	c := n.client
 
-	require.NoError(t, c.AddSubject(ctx, "alice"))
-	assert.ErrorContains(t, c.AddSubject(ctx, "alice"), "409")
+	assert.ErrorContains(t, c.AddSubject(ctx, "alice"), "409", "the node's owner is a person from its first start")
 	assert.ErrorContains(t, c.AddSubject(ctx, "Not Valid"), "400")
 
 	require.NoError(t, c.Bind(ctx, local.BindingJSON{Channel: "chat", Sender: "1001", Subject: "alice"}))
@@ -108,6 +107,7 @@ func TestAPersonIsNotAddedUnderANameSomethingAlreadyCarriesAsATag(t *testing.T) 
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Profiles[0].Tags = []string{"team", "alice", "carol"}
 		cfg.Profiles[0].User = "alice"
+		cfg.Orchestrator.Owner = "olive"
 	})
 	ctx := context.Background()
 
@@ -127,7 +127,7 @@ func TestAPersonIsNotAddedUnderANameSomethingAlreadyCarriesAsATag(t *testing.T) 
 	for _, s := range subs {
 		names = append(names, s.Name)
 	}
-	assert.ElementsMatch(t, []string{"alice", "dave"}, names, "nothing refused was added")
+	assert.ElementsMatch(t, []string{"alice", "dave", "olive"}, names, "nothing refused was added; olive is the node's owner")
 }
 
 func TestAPersonIsNotAddedWhileARecipeCannotBeRead(t *testing.T) {

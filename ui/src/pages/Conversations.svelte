@@ -278,7 +278,7 @@
     {#if !error}<div class="flex justify-center py-12"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>{/if}
   {:else if tab === "conversations"}
     {#if !list.managed_file}
-      <p class="text-sm opacity-70">Set in <code>pao.yaml</code>. To add them here, add <code>managed: managed.yaml</code> to it and restart pao.</p>
+      <p class="text-sm opacity-70">Set in <code>pao.yaml</code>, which has <code>managed: none</code>. To add them here, remove that line and restart pao.</p>
     {:else if !editing}
       <div><button class="d-btn d-btn-primary d-btn-sm" onclick={openNew}>Add a conversation</button></div>
     {/if}

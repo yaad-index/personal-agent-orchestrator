@@ -378,3 +378,14 @@ func TestASubjectsSkillsSourceIsAnAbsolutePathOrNone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, subs[0].Skills)
 }
+
+func TestAnOperatorIsAddedFlaggedInOneStepAndAnExistingPersonIsLeftAsTheyAre(t *testing.T) {
+	s := open(t)
+	require.NoError(t, s.AddOperator("alice"))
+	assert.True(t, s.IsOperator("alice"))
+
+	require.NoError(t, s.AddSubject("bob"))
+	assert.ErrorIs(t, s.AddOperator("bob"), ErrSubjectExists)
+	assert.False(t, s.IsOperator("bob"), "an existing person is not flagged by it")
+	assert.ErrorIs(t, s.AddOperator("Not Valid"), ErrInvalid)
+}

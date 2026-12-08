@@ -146,7 +146,14 @@ func bindingKey(channel, sender string) ([]byte, error) {
 }
 
 // AddSubject creates a subject.
-func (s *Store) AddSubject(name string) error {
+func (s *Store) AddSubject(name string) error { return s.add(name, false) }
+
+// AddOperator creates a subject flagged operator, in one step, so a subject is
+// never left created and unflagged by a failure between the two (ADR-0082
+// point 1).
+func (s *Store) AddOperator(name string) error { return s.add(name, true) }
+
+func (s *Store) add(name string, operator bool) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
@@ -155,7 +162,7 @@ func (s *Store) AddSubject(name string) error {
 		if b.Get([]byte(name)) != nil {
 			return ErrSubjectExists
 		}
-		return b.Put([]byte(name), record{Created: s.now().UTC()}.bytes())
+		return b.Put([]byte(name), record{Created: s.now().UTC(), Operator: operator}.bytes())
 	})
 }
 

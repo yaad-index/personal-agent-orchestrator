@@ -131,3 +131,39 @@ func TestAPersonIsReachedOnlyOnTheChannelTheyChose(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"team": {"-5": {"task done"}}}, taken(chs), "a group she chose is where she is reached")
 }
+
+func TestAnOperatorWithNoChannelIsToldOnTheChannelsNoOneOwns(t *testing.T) {
+	l, id, chs := permissionSetup(t)
+	r := l.router.(*fakeRouter)
+	r.agents["d"] = []string{"d"}
+	r.users["d"] = "olive"
+	id.operators["olive"] = true
+	local := &recChannel{name: "local"}
+	l.AddChannel(local)
+	took := func() []string {
+		local.mu.Lock()
+		defer local.mu.Unlock()
+		var out []string
+		for _, m := range local.got {
+			out = append(out, m.Text)
+		}
+		local.got = nil
+		return out
+	}
+
+	_, err := l.NotifyAgent(context.Background(), "d", question)
+	require.NoError(t, err, "an operator no channel of theirs reaches is still asked")
+	assert.Equal(t, []string{"allow?"}, took(), "on the channel no one owns, where the node's operator reads")
+	assert.Empty(t, taken(chs), "and on no person's channel")
+
+	_, err = l.NotifyAgent(context.Background(), "a", question)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs),
+		"an operator with a channel of theirs is reached there")
+	assert.Empty(t, took(), "and not also on the local channel")
+
+	id.operators["olive"] = false
+	_, err = l.NotifyAgent(context.Background(), "d", question)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"allow?"}, took(), "a person who is no operator: the operators' copy goes there, as before")
+}

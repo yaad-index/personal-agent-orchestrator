@@ -217,6 +217,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if err := rekeyIdentity(ids, cfg.Orchestrator); err != nil {
 		return err
 	}
+	if err := ensureOwner(ids, cfg.Orchestrator.Owner); err != nil {
+		return err
+	}
 	warnUnknownOwners(ids, cfg.Orchestrator.Channels)
 	if err := checkOwnerTags(ids, cfg.Profiles); err != nil {
 		return err

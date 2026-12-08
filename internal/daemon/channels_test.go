@@ -137,7 +137,7 @@ func TestInboundThroughAChannelIsRecordedRoutedAndAttributedBySubject(t *testing
 	require.Len(t, rej, 1)
 	assert.Equal(t, local.RejectedJSON{Channel: "chat", Sender: "900", Kind: "message", Reason: "no subject", First: rej[0].First, Last: rej[0].Last, Count: 1, Payload: "RAW-1"}, rej[0])
 
-	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
 	require.NoError(t, err)
 	res, err = bot.h.ReceiveFromChannel(ctx, comm.ChannelInbound{Channel: "chat", Sender: "900", Registration: true, Text: inv.Secret})

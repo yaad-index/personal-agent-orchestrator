@@ -32,7 +32,7 @@ func channelNode(t *testing.T, managed bool) (pao, mf string) {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("FILE-SECRET-VALUE\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "empty.txt"), nil, 0o600))
-	m := ""
+	m := "managed: none\n"
 	if managed {
 		m = "managed: managed.yaml\n"
 	}
