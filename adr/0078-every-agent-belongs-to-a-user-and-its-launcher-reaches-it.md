@@ -30,7 +30,7 @@ So the operator could launch an agent it could then neither message, nor kill, n
 
 3. **The owner tag passes down with the user** (amending ADR-0068 point 3 for that one tag). The child carries its user's owner tag whether or not the launching agent holds it in ADR-0068's sense. The launcher already carries that tag itself (point 1), so the child carries nothing its launcher lacks. Every other tag stays bounded by ADR-0068 point 3.
 
-4. **Whoever launched a temporary agent reaches it while the agent exists.** That reach covers messaging it, watching it, listing it and killing it.
+4. **Whoever launched a temporary agent reaches it while the agent exists.** That reach is what a grant naming the agent would give: messaging it, watching it, listing it, killing it, reading its harvest, and any other check made on that agent by name. It gives nothing beyond that agent: no tag the agent carries, and no tool.
    - It is a rule, not a stored grant. pao reads it from the agent's record, and it ends when the agent does. A grant written at spawn would have to be removed at kill. It would outlive the agent whenever the kill never runs, such as across a restart, which temporary agents do not survive. Removing it at kill could also delete an identical grant the operator had made by hand.
    - The reach is one subject to one agent, for that agent's life, so it is not the blanket access ADR-0012 point 2 rules out.
    - An agent's kill still goes through the gate (ADR-0006 point 3).
