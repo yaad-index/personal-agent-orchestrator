@@ -53,6 +53,8 @@ func newDefaultsAPI(store *defaultagent.Store, chs []config.Channel, resolve fun
 		switch {
 		case !a.channels[ch]:
 			slog.Warn("a stored default agent names a channel that is not configured; it is kept and has no effect", "channel", ch, "agent", agent)
+		case !a.has(agent):
+			// cleared as the node starts (releaseGone)
 		case a.notOwners(ch, agent) != nil:
 			slog.Warn("a stored default agent does not belong to its channel's owner; it is kept and has no effect", "channel", ch, "agent", agent, "reason", a.notOwners(ch, agent))
 		}
@@ -204,16 +206,34 @@ func (a defaultsAPI) Release(channel, agent string) {
 
 // releaseGone gives back each channel a launched agent took and that agent is
 // gone: a temporary agent does not outlive a restart, so its kill never ran.
+// Then it clears every default left naming no agent of the node.
 func (a defaultsAPI) releaseGone() {
 	d := a.store.Document()
 	for ch := range d.Displaced {
 		agent, ok := d.Defaults[ch]
-		if !ok {
-			continue
-		}
-		if ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent}); err == nil && len(ps) == 1 && ps[0].Name == agent {
+		if !ok || a.has(agent) {
 			continue
 		}
 		a.Release(ch, agent)
 	}
+	// What is left naming no agent of the node is cleared too: a default with
+	// no record of the launch that set it, or one whose agent's file is gone.
+	// It routes to no one, and kept it would pass the channel to any agent
+	// later given that name (ADR-0079 point 3).
+	for ch, agent := range a.store.Document().Defaults {
+		if a.has(agent) {
+			continue
+		}
+		if _, err := a.store.Clear(ch); err != nil {
+			slog.Warn("a default naming no agent of the node could not be cleared", "channel", ch, "agent", agent, "error", err)
+			continue
+		}
+		slog.Info("a default naming no agent of the node was cleared", "channel", ch, "agent", agent)
+	}
+}
+
+// has reports whether the node has an agent of that name.
+func (a defaultsAPI) has(agent string) bool {
+	ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent})
+	return err == nil && len(ps) == 1 && ps[0].Name == agent
 }

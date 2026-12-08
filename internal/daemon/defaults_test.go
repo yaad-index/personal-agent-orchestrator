@@ -142,3 +142,18 @@ func TestAFreeChannelTakenByAnAgentGoneAcrossARestartIsLeftWithNone(t *testing.T
 	assert.False(t, ok, "a default naming a gone launched agent is not left behind")
 	assert.Empty(t, store.Document().Displaced)
 }
+
+func TestADefaultNamingNoAgentOfTheNodeIsClearedAsItStarts(t *testing.T) {
+	a, store := ownedSetup(t)
+	// written with no record of the launch that set it, as before every take
+	// recorded its hold: the node cannot tell it from any agent it lacks
+	_, err := store.Set("a1", "ghost")
+	require.NoError(t, err)
+	_, err = a.SetDefault(context.Background(), "b1", "bo")
+	require.NoError(t, err)
+	a.releaseGone()
+	_, ok := store.Get("a1")
+	assert.False(t, ok, "it routed to no one, and is gone")
+	got, _ := store.Get("b1")
+	assert.Equal(t, "bo", got, "a default naming an agent the node has is kept")
+}
