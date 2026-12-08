@@ -261,7 +261,36 @@ func TestAnAgentMovedElsewhereIsNotPutBack(t *testing.T) {
 
 func TestABadDisplacedEntryIsRefused(t *testing.T) {
 	p := path(t)
-	require.NoError(t, os.WriteFile(p, []byte(`{"version":1,"defaults":{},"displaced":{"chat":""}}`), 0o600))
+	require.NoError(t, os.WriteFile(p, []byte(`{"version":1,"defaults":{},"displaced":{"":"bee"}}`), 0o600))
 	_, err := Open(p)
 	assert.ErrorContains(t, err, "displaced entry")
+}
+
+func TestATakeOfAFreeChannelIsRecordedSoItCanBeFoundAgain(t *testing.T) {
+	p := path(t)
+	s, err := Open(p)
+	require.NoError(t, err)
+	_, err = s.Take("chat", "tmp", false)
+	require.NoError(t, err)
+	again, err := Open(p)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"chat": ""}, again.Document().Displaced, "the hold survives a restart, with nothing to put back")
+	back, err := again.Release("chat", "tmp")
+	require.NoError(t, err)
+	assert.Empty(t, back)
+	_, ok := again.Get("chat")
+	assert.False(t, ok, "left with no agent")
+	assert.Empty(t, again.Document().Displaced)
+}
+
+func TestAHoldEndsWhenItsAgentIsMovedToAnotherChannel(t *testing.T) {
+	s, err := Open(path(t))
+	require.NoError(t, err)
+	_, err = s.Set("chat", "bee")
+	require.NoError(t, err)
+	_, err = s.Take("chat", "tmp", true)
+	require.NoError(t, err)
+	_, err = s.Set("other", "tmp")
+	require.NoError(t, err)
+	assert.Empty(t, s.Document().Displaced, "the operator moved it: nothing is put back on the channel it left")
 }

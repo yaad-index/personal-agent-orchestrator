@@ -798,6 +798,16 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 	t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
 	n.restart(t)
 	defaultIs(t, n, "chat", "bee")
+
+	// A channel taken free has nothing to put back, and is left with no agent:
+	// the default does not go on naming the gone agent (#374).
+	_, err := n.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Recipe: "fake", Name: "moth", Channel: "team"})
+	require.NoError(t, err)
+	defaultIs(t, n, "team", "moth")
+	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
+	t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
+	n.restart(t)
+	defaultIs(t, n, "team", "")
 }
 
 func TestAGovernorRequestFromChatIsAnsweredToTheRequesterAlone(t *testing.T) {
@@ -937,6 +947,27 @@ func channelIs(t *testing.T, n *node, channel, agent string) {
 	t.Helper()
 	_, err := n.client.SetDefault(context.Background(), channel, agent)
 	require.NoError(t, err)
+}
+
+// TestAStoredDefaultNamingNoAgentIsClearedWhenTheNodeStarts starts a node on a
+// defaults file holding a channel default for an agent it does not have, with
+// no record of the launch that set it, and one for an agent it has.
+func TestAStoredDefaultNamingNoAgentIsClearedWhenTheNodeStarts(t *testing.T) {
+	svc := &service{}
+	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
+	t.Cleanup(ts.Close)
+	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
+		cfg.Orchestrator.Channels = []config.Channel{
+			{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate},
+			{ID: 2, Name: "side", Provider: "chat", Owner: "alice", Target: "-7", Groups: []config.Group{{ID: "-7", Name: "side", Members: config.MembersOperators}}},
+		}
+		require.NoError(t, os.MkdirAll(cfg.Orchestrator.StateDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, defaultsFile), []byte(`{"version":3,"defaults":{"chat":"gone","side":"bee"}}`), 0o600))
+	}, func(o *Options) { o.Adapters = builtin.Table() })
+	defaultIs(t, n, "chat", "")
+	defaultIs(t, n, "side", "bee")
 }
 
 // defaultIs asserts the channel's stored default agent; empty asserts none.
