@@ -56,7 +56,7 @@ func TestAChannelThatIsATopicServesThatTopicAlone(t *testing.T) {
 	}, func(o *Options) { o.Adapters = builtin.Table() })
 	ctx := context.Background()
 
-	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
 	require.NoError(t, err)
 	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))

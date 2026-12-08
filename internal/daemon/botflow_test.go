@@ -161,7 +161,7 @@ func TestAHumanReachesAnAgentThroughTheBotAndHearsBack(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "a stranger's message is recorded")
 	assert.Empty(t, svc.texts(person), "and answered with nothing")
 
-	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
 	require.NoError(t, err)
 	svc.push(chatUpdate(2, 11, person, "/register "+inv.Secret))
@@ -233,7 +233,7 @@ func TestTheChannelsDefaultAgentIsReloadedSwitchedAtRuntimeAndSpeaksUnprefixed(t
 	require.NoError(t, err)
 	assert.Equal(t, local.DefaultsJSON{Version: 3, Defaults: []local.DefaultJSON{{Channel: "chat", Agent: "bee"}}}, d, "reloaded at start")
 
-	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
 	require.NoError(t, err)
 	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))
@@ -317,7 +317,11 @@ func TestAGateQuestionIsAnsweredByAButtonAndItsButtonsAreClosed(t *testing.T) {
 		name string
 		id   int
 	}{{"alice", person}, {"bob", other}} {
-		require.NoError(t, n.client.AddSubject(ctx, who.name))
+		if who.name == "alice" {
+			require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
+		} else {
+			require.NoError(t, n.client.AddSubject(ctx, who.name))
+		}
 		inv, err := n.client.Invite(ctx, who.name, time.Hour)
 		require.NoError(t, err)
 		svc.push(chatUpdate(1+i, 10+i, who.id, "/register "+inv.Secret))
@@ -404,7 +408,11 @@ func TestAnAdmittedGroupServesTheOperatorAndNoOneElse(t *testing.T) {
 		name string
 		id   int
 	}{{"alice", person}, {"bob", other}} {
-		require.NoError(t, n.client.AddSubject(ctx, who.name))
+		if who.name == "alice" {
+			require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
+		} else {
+			require.NoError(t, n.client.AddSubject(ctx, who.name))
+		}
 		inv, err := n.client.Invite(ctx, who.name, time.Hour)
 		require.NoError(t, err)
 		svc.push(chatUpdate(1+i, 10+i, who.id, "/register "+inv.Secret))
@@ -851,7 +859,7 @@ func TestAPressOfACommandWithAListIsAnsweredInThePressersPrivateChat(t *testing.
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 	}, func(o *Options) { o.Adapters = builtin.Table() })
 	ctx := context.Background()
-	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
 	require.NoError(t, err)
 	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))
@@ -884,7 +892,11 @@ func TestANoticeAboutTheGovernorGoesToItsRequesterAlone(t *testing.T) {
 		name string
 		id   int
 	}{{"alice", alice}, {"bob", bob}} {
-		require.NoError(t, n.client.AddSubject(ctx, who.name))
+		if who.name == "alice" {
+			require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
+		} else {
+			require.NoError(t, n.client.AddSubject(ctx, who.name))
+		}
 		inv, err := n.client.Invite(ctx, who.name, time.Hour)
 		require.NoError(t, err)
 		svc.push(chatUpdate(1+i, 10+i, who.id, "/register "+inv.Secret))
@@ -930,7 +942,7 @@ func startPair(t *testing.T, agents map[string]string, adjust func(dir, script s
 		}
 	}, func(o *Options) { o.Adapters = builtin.Table() })
 	ctx := context.Background()
-	require.NoError(t, p.n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, p.n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	for i, s := range []*service{p.svc, p.gsvc} {
 		inv, err := p.n.client.Invite(ctx, "alice", time.Hour)
 		require.NoError(t, err)
@@ -1056,7 +1068,7 @@ func TestAPhotoFromThePersonReachesTheAgentAsAPathItCanOpen(t *testing.T) {
 	ctx := context.Background()
 	channelIs(t, n, "chat", "bee")
 	const person = 4243
-	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
 	require.NoError(t, err)
 	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))
@@ -1113,7 +1125,7 @@ func TestAPhotoReachesATemporaryAgentAsItDoesAConfiguredOne(t *testing.T) {
 	}, func(o *Options) { o.Adapters = builtin.Table() })
 	ctx := context.Background()
 	const person = 4243
-	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
 	require.NoError(t, err)
 	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))
@@ -1177,7 +1189,7 @@ func TestAVoiceNoteFromThePersonReachesTheAgentTranscribed(t *testing.T) {
 	ctx := context.Background()
 	channelIs(t, n, "chat", "bee")
 	const person = 4244
-	require.NoError(t, n.client.AddSubject(ctx, "alice"))
+	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
 	require.NoError(t, err)
 	svc.push(chatUpdate(1, 10, person, "/register "+inv.Secret))

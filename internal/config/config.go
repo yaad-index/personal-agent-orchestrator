@@ -38,8 +38,9 @@ type Orchestrator struct {
 	Node string `yaml:"node"`
 	// Managed names the file pao manages beside this one (ADR-0055): the
 	// settings the management UI sets, in the same form. A relative path is
-	// resolved against the directory of the orchestrator config. Empty, pao
-	// writes no configuration at all.
+	// resolved against the directory of the orchestrator config. Unset, it is
+	// managed.yaml beside this file (ADR-0082 point 2); "none" turns it off,
+	// and pao then writes no configuration at all.
 	Managed string `yaml:"managed"`
 	// managedChannels are the names of the channels the managed file defines.
 	managedChannels map[string]bool

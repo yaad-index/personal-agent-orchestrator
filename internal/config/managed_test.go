@@ -63,14 +63,31 @@ func TestAManagedFileNotWrittenYetHoldsNothing(t *testing.T) {
 	assert.Empty(t, cfg.Orchestrator.Channels)
 }
 
-func TestWithoutAManagedFileNothingIsManaged(t *testing.T) {
+func TestUnsetTheManagedFileIsManagedYamlBesideTheConfig(t *testing.T) {
 	path, err := channelsConfig(t, providerPool+"channels:\n  - id: 1\n    name: mine\n"+chanOK)
+	require.NoError(t, err)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	want := filepath.Join(filepath.Dir(path), DefaultManaged)
+	assert.Equal(t, want, cfg.Orchestrator.ManagedPath())
+	assert.False(t, cfg.Orchestrator.ManagedChannel("mine"))
+	_, err = os.Stat(want)
+	assert.True(t, os.IsNotExist(err), "it is not written until there is something to keep")
+	require.NoError(t, WriteManaged(path, Managed{}))
+	_, err = os.Stat(want)
+	assert.NoError(t, err, "pao writes it when asked to")
+}
+
+func TestManagedNoneTurnsTheManagedFileOff(t *testing.T) {
+	path, err := channelsConfig(t, "managed: none\n"+providerPool+"channels:\n  - id: 1\n    name: mine\n"+chanOK)
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Empty(t, cfg.Orchestrator.ManagedPath())
 	assert.False(t, cfg.Orchestrator.ManagedChannel("mine"))
-	assert.ErrorIs(t, WriteManaged(path, Managed{}), ErrNotManaged, "pao writes nothing it was not given a file for")
+	assert.ErrorIs(t, WriteManaged(path, Managed{}), ErrNotManaged, "pao writes nothing when told not to")
+	_, err = os.Stat(filepath.Join(filepath.Dir(path), DefaultManaged))
+	assert.True(t, os.IsNotExist(err))
 }
 
 func TestAClashBetweenTheTwoFilesIsALoadErrorNamingBoth(t *testing.T) {
