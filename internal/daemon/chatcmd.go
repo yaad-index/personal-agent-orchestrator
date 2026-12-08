@@ -143,7 +143,7 @@ func (c chatCommands) File(_ context.Context, agent, path string) (command.File,
 	if !ok || !access.Allowed(c.auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags)) {
 		return command.File{}, refused
 	}
-	f, err := workfile.Read(p.Workdir, path, maxFile)
+	f, err := workfile.Read(p.Workdir, path, keptDirs, maxFile)
 	switch {
 	case errors.Is(err, workfile.ErrTooLarge):
 		return command.File{}, fmt.Errorf("%s in agent %q's working directory is larger than %d MB", path, agent, maxFile>>20)

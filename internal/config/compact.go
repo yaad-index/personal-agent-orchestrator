@@ -14,7 +14,7 @@ import (
 // or a reader this build has, a window and a command. A reader reads one
 // transcript format, so the template's transcript must be in it.
 func checkCompactHowTo(p core.Profile) error {
-	readers := builtin.ContextReaders()
+	readers := builtin.Table().ContextReaders()
 	if err := p.Compact.Validate(slices.Sorted(maps.Keys(readers))); err != nil {
 		return fmt.Errorf("compact: %w", err)
 	}

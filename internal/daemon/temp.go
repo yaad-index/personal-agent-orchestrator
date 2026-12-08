@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
+	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
@@ -22,11 +22,9 @@ import (
 )
 
 // locators maps a transcript format to where its backend writes the
-// transcripts of sessions started in a directory (ADR-0011). A backend joins
-// pao here, next to its reader.
-var locators = map[string]func(home, workdir string) string{
-	claudecode.Format: claudecode.TranscriptDir,
-}
+// transcripts of sessions started in a directory: each backend adapter's own
+// (ADR-0011, ADR-0077).
+var locators = backends.Table().TranscriptDirs()
 
 // locate is the recipe.Locator for this node.
 func locate(format, wd string) (string, bool) {

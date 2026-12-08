@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -230,8 +230,12 @@ func (o taskOneOffs) Forget(agent, transcript string) error {
 	}
 	clean := filepath.Clean(transcript)
 	inWorkdir := strings.HasPrefix(clean, filepath.Clean(workdir)+string(filepath.Separator))
-	if clean != claudecode.TranscriptDir(home, workdir) && !inWorkdir {
-		return fmt.Errorf("%s is not the agent's own transcript (neither %s nor under its working directory), so it is not removed", clean, claudecode.TranscriptDir(home, workdir))
+	var own []string
+	for _, f := range slices.Sorted(maps.Keys(locators)) {
+		own = append(own, locators[f](home, workdir))
+	}
+	if !slices.Contains(own, clean) && !inWorkdir {
+		return fmt.Errorf("%s is not the agent's own transcript (neither %s nor under its working directory), so it is not removed", clean, strings.Join(own, " nor "))
 	}
 	if _, err := os.Lstat(clean); errors.Is(err, fs.ErrNotExist) {
 		if inWorkdir {

@@ -3,8 +3,6 @@ package budget
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -15,53 +13,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
-
-func TestARateLimitOrServerErrorIsTransientAndARefusalIsNot(t *testing.T) {
-	for name, c := range map[string]struct {
-		status    int
-		header    string
-		transient bool
-		after     time.Duration
-	}{
-		"429 with seconds": {429, "120", true, 2 * time.Minute},
-		"429 bare":         {429, "", true, 0},
-		"503":              {503, "", true, 0},
-		"500":              {500, "", true, 0},
-		"401":              {401, "", false, 0},
-		"403":              {403, "", false, 0},
-		"404":              {404, "", false, 0},
-	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			if c.header != "" {
-				w.Header().Set("Retry-After", c.header)
-			}
-			w.WriteHeader(c.status)
-		}))
-		_, err := ClaudeSubscription{Credentials: credsFile(t, secret), URL: srv.URL}.Read(context.Background())
-		srv.Close()
-		require.Error(t, err, name)
-		var tr *TransientError
-		assert.Equal(t, c.transient, errors.As(err, &tr), name)
-		if c.transient {
-			assert.Equal(t, c.after, tr.RetryAfter, name)
-		}
-		assert.NotContains(t, err.Error(), secret, name)
-	}
-	srv, _ := usageServer(t, 200, usage)
-	srv.Close()
-	_, err := ClaudeSubscription{Credentials: credsFile(t, secret), URL: srv.URL}.Read(context.Background())
-	var tr *TransientError
-	assert.True(t, errors.As(err, &tr), "no connection passes too")
-}
-
-func TestRetryAfterIsReadInSecondsOrAsADate(t *testing.T) {
-	now := time.Date(2026, 11, 21, 19, 0, 0, 0, time.UTC)
-	assert.Equal(t, 90*time.Second, retryAfter("90", now))
-	assert.Equal(t, 5*time.Minute, retryAfter(now.Add(5*time.Minute).Format(http.TimeFormat), now))
-	for _, v := range []string{"", "-3", "0", "soon", now.Add(-time.Minute).Format(http.TimeFormat)} {
-		assert.Zero(t, retryAfter(v, now), v)
-	}
-}
 
 type clock struct {
 	mu  sync.Mutex

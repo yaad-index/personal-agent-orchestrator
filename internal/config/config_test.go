@@ -656,7 +656,7 @@ func TestAccountsAreLoadedAndAProfileNamesOne(t *testing.T) {
 	creds := cfg.Orchestrator.Accounts[0].Credentials
 	assert.True(t, filepath.IsAbs(creds), "a relative credentials path is resolved against the config's directory")
 	assert.Equal(t, "creds.json", filepath.Base(creds))
-	assert.Equal(t, []Account{{Name: "sub", Metered: &yes, Reader: ReaderClaudeSubscription, Credentials: creds}, {Name: "local", Metered: &no}}, cfg.Orchestrator.Accounts)
+	assert.Equal(t, []Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: creds}, {Name: "local", Metered: &no}}, cfg.Orchestrator.Accounts)
 	assert.Equal(t, Budget{Poll: DefaultBudgetPoll, MaxStale: DefaultBudgetMaxStale, Recheck: time.Minute, NotifyAfter: 5}, cfg.Orchestrator.Budget, "budget defaults")
 	assert.Equal(t, "sub", cfg.Profiles[0].Account)
 	a, ok := cfg.Orchestrator.Account("local")

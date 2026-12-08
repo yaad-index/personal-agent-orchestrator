@@ -50,7 +50,7 @@ func TestTheNodeReadsItsAccountsAndTellsTheOperatorOfAFault(t *testing.T) {
 	r := &switchReader{}
 	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
 		cfg.Orchestrator.Accounts = []config.Account{
-			{Name: "sub", Metered: &yes, Reader: config.ReaderClaudeSubscription, Credentials: "/unused"},
+			{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"},
 			{Name: "local", Metered: &no},
 		}
 		cfg.Orchestrator.Budget.Poll = 20 * time.Millisecond
@@ -126,7 +126,7 @@ func TestARateLimitedReadKeepsTheFigureAndTellsNoOne(t *testing.T) {
 	yes := true
 	r := &switchReader{}
 	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
-		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: config.ReaderClaudeSubscription, Credentials: "/unused"}}
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"}}
 		cfg.Orchestrator.Budget = config.Budget{Poll: 20 * time.Millisecond, MaxStale: time.Hour}
 	}, func(o *Options) { o.BudgetReader = func(config.Account) (budget.Reader, error) { return r, nil } })
 	require.Eventually(t, func() bool { return budgetOf(t, n, "sub").State == "readable" }, 5*time.Second, 10*time.Millisecond)
@@ -166,7 +166,7 @@ func TestAReadThatFailsFourTimesThenReadsTellsNoOne(t *testing.T) {
 	yes := true
 	r := &flakyReader{fails: 4}
 	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
-		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: config.ReaderClaudeSubscription, Credentials: "/unused"}}
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"}}
 		cfg.Orchestrator.Budget = config.Budget{Poll: 20 * time.Millisecond, MaxStale: time.Hour, Recheck: 20 * time.Millisecond, NotifyAfter: 5}
 	}, func(o *Options) { o.BudgetReader = func(config.Account) (budget.Reader, error) { return r, nil } })
 	require.Eventually(t, func() bool { return budgetOf(t, n, "sub").State == "readable" }, 5*time.Second, 10*time.Millisecond)
@@ -181,7 +181,7 @@ func TestAReadThatFailsFourTimesThenReadsTellsNoOne(t *testing.T) {
 func TestTheConfiguredRecheckAndCountReachTheBook(t *testing.T) {
 	yes := true
 	cfg := &config.Config{}
-	cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: config.ReaderClaudeSubscription, Credentials: "/unused"}}
+	cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"}}
 	cfg.Orchestrator.Budget = config.Budget{Poll: time.Hour, MaxStale: time.Hour, Recheck: 50 * time.Millisecond, NotifyAfter: 2}
 	inbox := operatorInbox{got: make(chan core.Message, 4)}
 	r := &switchReader{}
@@ -205,7 +205,7 @@ func TestTheNodeRechecksAFailedReadWithoutWaitingForThePoll(t *testing.T) {
 	// Failing from the first read: a read that succeeds is next due an hour on.
 	r.fail(errors.New("usage endpoint refused the login's token (HTTP 401)"))
 	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
-		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: config.ReaderClaudeSubscription, Credentials: "/unused"}}
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"}}
 		cfg.Orchestrator.Budget = config.Budget{Poll: time.Hour, MaxStale: time.Hour, Recheck: 20 * time.Millisecond, NotifyAfter: 3}
 	}, func(o *Options) { o.BudgetReader = func(config.Account) (budget.Reader, error) { return r, nil } })
 	got := n.next(t)

@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
@@ -34,6 +36,14 @@ func gateSocket(t *testing.T, asker gate.Asker) string {
 	return sock
 }
 
+// claudeHook is the hook format the payloads below are written in.
+func claudeHook(t *testing.T) backend.Hooker {
+	t.Helper()
+	h, ok := builtin.Table().Hooker("claude-code")
+	require.True(t, ok)
+	return h
+}
+
 type out struct {
 	Out struct {
 		Decision string `json:"permissionDecision"`
@@ -44,7 +54,7 @@ type out struct {
 func hook(t *testing.T, stdin, agent, socket string) out {
 	t.Helper()
 	var buf bytes.Buffer
-	require.NoError(t, runHook(context.Background(), strings.NewReader(stdin), &buf, agent, socket))
+	require.NoError(t, runHook(context.Background(), claudeHook(t), strings.NewReader(stdin), &buf, agent, socket))
 	var o out
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &o), buf.String())
 	return o
@@ -109,10 +119,16 @@ func TestAHookDeniesBeforeTheBackendGivesUpOnIt(t *testing.T) {
 	defer cancel()
 	var buf bytes.Buffer
 	start := time.Now()
-	require.NoError(t, runHook(ctx, strings.NewReader(bashLs), &buf, "a", sock))
+	require.NoError(t, runHook(ctx, claudeHook(t), strings.NewReader(bashLs), &buf, "a", sock))
 	assert.Less(t, time.Since(start), 900*time.Millisecond, "it did not wait for the gate")
 	var o out
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &o), buf.String())
 	assert.Equal(t, "deny", o.Out.Decision)
 	assert.Contains(t, o.Out.Reason, "did not answer in time")
+}
+
+func TestAHookForABackendWithoutOneFailsAndSoBlocksTheCall(t *testing.T) {
+	err := HookCmd{Backend: "absent"}.Run()
+	require.Error(t, err, "a failing hook exits 2 in its wrapper, which blocks the call")
+	assert.Contains(t, err.Error(), `no backend "absent" with a hook`)
 }

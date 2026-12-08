@@ -1,0 +1,169 @@
+package backend
+
+import (
+	"encoding/json"
+	"io"
+	"slices"
+	"sort"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+// The parts below are the rest of what a backend brings besides starting an
+// agent. An adapter has the ones its backend needs, and the rest of pao reaches
+// each of them through the table, never through the adapter's own package
+// (ADR-0077): only the adapter's package and the table of adapters name a
+// backend.
+
+// Transcripter is an adapter whose backend writes a transcript pao reads.
+type Transcripter interface {
+	// TranscriptFormat is the name a profile's transcript.format gives it.
+	TranscriptFormat() string
+	// TranscriptReader turns a line of it into entries.
+	TranscriptReader() core.TranscriptReader
+	// TranscriptDir is where the backend writes the transcripts of sessions
+	// started in workdir, for the node user whose home is home.
+	TranscriptDir(home, workdir string) string
+}
+
+// ContextReporter is an adapter whose backend's context usage can be read
+// from its transcript (ADR-0069 point 1).
+type ContextReporter interface {
+	ContextReader() core.ContextReader
+}
+
+// HookCall is the tool call a backend's pre-tool-call hook was given.
+type HookCall struct {
+	Tool  string
+	Input json.RawMessage
+}
+
+// Hooker is an adapter whose backend runs pao's gate hook before each tool
+// call, in the backend's own wire format.
+type Hooker interface {
+	// ParseHook reads the call the backend gave the hook on standard input.
+	ParseHook(r io.Reader) (HookCall, error)
+	// HookReply is what the hook prints to tell the backend to let the call
+	// run or to block it, with the reason the agent is shown.
+	HookReply(allow bool, reason string) []byte
+}
+
+// Meter reads a metered account's figure (ADR-0035) for an account whose
+// reader names it.
+type Meter struct {
+	// Credentials says the reader reads the account's credential from a file,
+	// which the account must then name.
+	Credentials bool
+	// New returns the reader for an account, given its credentials path.
+	New func(credentials string) core.AccountReader
+}
+
+// Meterer is an adapter whose backend's login has a budget pao can read, by
+// the name an account's reader gives.
+type Meterer interface {
+	Meters() map[string]Meter
+}
+
+// Keeper is an adapter whose backend keeps files of its own inside an agent's
+// working directory, which are never read out to a person (ADR-0052).
+type Keeper interface {
+	// KeptDirs are the names of those directories.
+	KeptDirs() []string
+}
+
+// TranscriptReaders returns each adapter's transcript reader by its format.
+func (t Table) TranscriptReaders() map[string]core.TranscriptReader {
+	out := map[string]core.TranscriptReader{}
+	for _, a := range t {
+		if tr, ok := a.(Transcripter); ok {
+			out[tr.TranscriptFormat()] = tr.TranscriptReader()
+		}
+	}
+	return out
+}
+
+// TranscriptDirs returns, by transcript format, where each adapter's backend
+// writes the transcripts of sessions started in a directory.
+func (t Table) TranscriptDirs() map[string]func(home, workdir string) string {
+	out := map[string]func(home, workdir string) string{}
+	for _, a := range t {
+		if tr, ok := a.(Transcripter); ok {
+			out[tr.TranscriptFormat()] = tr.TranscriptDir
+		}
+	}
+	return out
+}
+
+// ContextReaders returns each adapter's context reader by the transcript
+// format it reads, the name a template's compact.reader gives.
+func (t Table) ContextReaders() map[string]core.ContextReader {
+	out := map[string]core.ContextReader{}
+	for _, a := range t {
+		if cr, ok := a.(ContextReporter); ok {
+			r := cr.ContextReader()
+			out[r.Format()] = r
+		}
+	}
+	return out
+}
+
+// Hooker returns the hook format of the named backend. An empty name is the
+// build's one backend with a hook, for a hook installed before the hook
+// command named its backend; with more than one there is none.
+func (t Table) Hooker(name string) (Hooker, bool) {
+	if name != "" {
+		h, ok := t[name].(Hooker)
+		return h, ok
+	}
+	var found []Hooker
+	for _, a := range t {
+		if h, ok := a.(Hooker); ok {
+			found = append(found, h)
+		}
+	}
+	if len(found) != 1 {
+		return nil, false
+	}
+	return found[0], true
+}
+
+// Meters returns every adapter's account readers by name.
+func (t Table) Meters() map[string]Meter {
+	out := map[string]Meter{}
+	for _, a := range t {
+		if m, ok := a.(Meterer); ok {
+			for name, r := range m.Meters() {
+				out[name] = r
+			}
+		}
+	}
+	return out
+}
+
+// MeterNames returns the names of every adapter's account readers, sorted.
+func (t Table) MeterNames() []string {
+	var out []string
+	for name := range t.Meters() {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// KeptDirs returns the directories any adapter's backend keeps inside a
+// working directory, each once, sorted. They are kept from a person whatever
+// backend the agent runs on: a working directory may have been another's.
+func (t Table) KeptDirs() []string {
+	var out []string
+	for _, a := range t {
+		if k, ok := a.(Keeper); ok {
+			for _, d := range k.KeptDirs() {
+				if !slices.Contains(out, d) {
+					out = append(out, d)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}

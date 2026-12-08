@@ -25,7 +25,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
@@ -63,11 +62,13 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
-// readers maps a profile's transcript format to its reader. A backend joins
-// pao by adding its reader here (ADR-0011).
-var readers = map[string]core.TranscriptReader{
-	claudecode.Format: claudecode.Reader{},
-}
+// readers maps a profile's transcript format to its reader: each backend
+// adapter's own (ADR-0011, ADR-0077).
+var readers = backends.Table().TranscriptReaders()
+
+// keptDirs are the directories a backend keeps for itself inside a working
+// directory, never read out to a person (ADR-0052).
+var keptDirs = backends.Table().KeptDirs()
 
 // Options tune a Run; the zero value is the production configuration.
 type Options struct {
@@ -321,7 +322,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			// The node's profile defaults apply to every agent, a temporary one's
 			// included, where its profile does not give its own (#179).
 			p = p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools)
-			s, err := backends.Table().Command(p, launch)
+			s, err := backends.Table().Command(p, launch.For(p))
 			if err != nil {
 				return "", nil, err
 			}
@@ -331,8 +332,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			}
 			return tokenFiles.load(p.Name, command), env, nil
 		}),
-		// A backend's start-up question, such as Claude Code's whether to trust
-		// the working directory, is answered for an agent the operator configured,
+		// A backend's start-up question, such as whether to trust the working
+		// directory, is answered for an agent the operator configured,
 		// whose workdir is the operator's own, and for a temporary agent, whose
 		// workdir's settings its adapter shuts out (ADR-0033). Any other agent's
 		// question is left for a person.
@@ -1063,7 +1064,7 @@ func (f *followers) wait() { f.wg.Wait() }
 // reading already in the transcript, since following starts at its end.
 func (f *followers) reader(p core.Profile, path string) core.TranscriptReader {
 	rd := readers[p.Transcript.Format]
-	cr, ok := backends.ContextReaders()[p.Compact.Reader]
+	cr, ok := backends.Table().ContextReaders()[p.Compact.Reader]
 	if f.gauge == nil || !ok {
 		return rd
 	}
@@ -1108,7 +1109,7 @@ func backendLaunch(askTimeout time.Duration) (backend.Launch, error) {
 		// The hook answers, with a denial if need be, well before the backend
 		// stops waiting for it: a hook the backend gives up on lets the call
 		// through.
-		Hook:        "'" + strings.ReplaceAll(exe, "'", `'\''`) + "' hook --within=" + (askTimeout + hookMargin/2).String(),
+		Hook:        backend.ShellQuote(exe) + " hook --within=" + (askTimeout + hookMargin/2).String(),
 		HookTimeout: askTimeout + hookMargin,
 		Home:        home,
 	}, nil
