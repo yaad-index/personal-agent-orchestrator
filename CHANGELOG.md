@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.6.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.5.0...pao-v0.6.0) (2026-12-08)
+
+
+### Features
+
+* **ui:** agents as short cards with tag chips, and one tag dialog ([#357](https://github.com/yaad-index/personal-agent-orchestrator/issues/357)) ([c0ca88f](https://github.com/yaad-index/personal-agent-orchestrator/commit/c0ca88f4b11240b876e3f28d0a267aa73b0268ee))
+* **ui:** Conversations in three tabs, with short cards and tag chips ([#360](https://github.com/yaad-index/personal-agent-orchestrator/issues/360)) ([97b8b1a](https://github.com/yaad-index/personal-agent-orchestrator/commit/97b8b1a5ba75dcc8c8172a12d9021d1758445b05))
+* **ui:** Output routing in two tabs, one line per binding ([#363](https://github.com/yaad-index/personal-agent-orchestrator/issues/363)) ([edf4b9a](https://github.com/yaad-index/personal-agent-orchestrator/commit/edf4b9aeb5677952afa0cd10c59dddc75d2f09c6))
+* **ui:** People in three tabs, with tag chips and every detail folded ([#358](https://github.com/yaad-index/personal-agent-orchestrator/issues/358)) ([6b4b00a](https://github.com/yaad-index/personal-agent-orchestrator/commit/6b4b00a6892a796fe8c41b8ca9711090e1fe0223))
+* **ui:** Tasks in three tabs, with short cards and tag chips ([#361](https://github.com/yaad-index/personal-agent-orchestrator/issues/361)) ([9d36bed](https://github.com/yaad-index/personal-agent-orchestrator/commit/9d36bed171e77fa2beb0adb8a0270b01f803a71e))
+
+
+### Bug Fixes
+
+* an approval remembered twice no longer stops the Approvals page ([#356](https://github.com/yaad-index/personal-agent-orchestrator/issues/356)) ([d53e3c0](https://github.com/yaad-index/personal-agent-orchestrator/commit/d53e3c08e79694aee77cd195ed7f3954dafac7a6))
+* **ui:** drop design-record citations from operator-facing text ([#364](https://github.com/yaad-index/personal-agent-orchestrator/issues/364)) ([6789373](https://github.com/yaad-index/personal-agent-orchestrator/commit/67893736ff6cf85ed3b8ac2fa94c2a8fdd44d109))
+* **ui:** Refresh on Tasks again, and drop an unused value on Conversations ([#362](https://github.com/yaad-index/personal-agent-orchestrator/issues/362)) ([ae5f325](https://github.com/yaad-index/personal-agent-orchestrator/commit/ae5f325d6a947620ad2a93d0c3527120709baf3a))
+
+
+### Dependencies
+
+* bump the go-minor-patch group across 1 directory with 4 updates ([#344](https://github.com/yaad-index/personal-agent-orchestrator/issues/344)) ([47d2080](https://github.com/yaad-index/personal-agent-orchestrator/commit/47d2080fed0e9c72558eacc5cbeefd9ebdf67d75))
+
 ## [0.5.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.4.0...pao-v0.5.0) (2026-12-07)
 
 
