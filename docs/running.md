@@ -54,6 +54,19 @@ An empty list (`disable: []`) gives that agent every tool back. Tools are named 
 
 A backend that can't turn its tools off refuses a profile that asks it to, whether the list comes from the profile or from `profile_defaults`. pao says so when it loads the configuration.
 
+## An agent's own working directory
+
+An agent reads and writes the files in its own working directory without the gate asking anyone (ADR-0085): `Read`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` on a file there are allowed, shown as `workdir`. A deny or an ask rule still comes first, and so does a task's standing authorization that no longer holds. Everything that leaves the directory is gated as before: a file outside it, another agent's directory, a shell command (even one that only touches the directory), a command run through pao, the network.
+
+What counts as inside is where a file really is: the path is resolved through every symbolic link first, so a link pointing out, or `..` out, is outside. A few places inside stay gated, because writing there would reach past the directory:
+
+- the backend's own settings (`.claude`, anywhere in it), which could change the agent's hooks and so its gate;
+- `.git`, whose hooks run on the next git command;
+- a file with a second hard link, which may be a file outside under another name;
+- pao's own places, where a working directory holds them: its state, its configuration's directory, the profiles, agents and recipes directories, skills sources, secret files and the mesh key. An agent editing its own agent file could raise its own tags. A temporary agent's directory, which is inside pao's state, is its own.
+
+A configured agent's working directory is whatever its file names. Give it a directory of its own: the agent owns everything in it.
+
 ## A channel is one conversation of one owner
 
 A chat channel is one conversation and the one person it belongs to. pao acts on a message only when it comes from that conversation and from that person. Anything else, whoever sends it and wherever it is sent, reaches no agent and is answered with nothing. That covers a group the bot was added to, another topic of the same group, the owner writing somewhere else, and anyone else writing in the channel's own conversation. The one thing pao answers outside a channel is `/claim` with a token, by which an owner makes a conversation a channel defined in the UI (see the management UI below); it reaches no agent either. Each such message is kept in the record of rejected messages, with its sender and its text, for you to read (`pao inbound rejected`, or the UI's rejected page). Everything the channel shows goes to that one conversation. pao's own questions and notices are the exception: they also go to the owner's private conversation with the bot, where nobody else reads them, and a button pressed there is the owner's answer.

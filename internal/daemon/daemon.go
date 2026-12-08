@@ -526,7 +526,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return taskTags(agent)
 	})
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
-		Grants: execScopes}
+		Grants: execScopes,
+		// An agent's own files in its working directory are its own (ADR-0085).
+		Owned: ownedFiles{workdir: agentWorkdir(reg), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids)}}
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err
