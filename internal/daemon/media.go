@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -209,29 +210,44 @@ func (b *inbox) sweep(keep time.Duration) int {
 			continue
 		}
 		dir := filepath.Join(b.dir, a.Name())
-		files, err := os.ReadDir(dir)
-		if err != nil {
-			slog.Warn("inbox: an agent's inbox could not be read for its sweep", "agent", a.Name(), "error", err)
-			continue
-		}
-		left := len(files)
-		for _, f := range files {
-			info, err := f.Info()
-			if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
-				continue
+		// The agent may have sorted its inbox into directories of its own
+		// (ADR-0086): what is in them is swept the same, and a directory it
+		// leaves empty goes. A link is never followed.
+		var subdirs []string
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
-			if err := os.Remove(filepath.Join(dir, f.Name())); err != nil {
+			if d.IsDir() {
+				if p != dir {
+					subdirs = append(subdirs, p)
+				}
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
+				return nil
+			}
+			if err := os.Remove(p); err != nil {
 				slog.Warn("inbox: kept media could not be removed", "agent", a.Name(), "error", err)
-				continue
+				return nil
 			}
 			removed++
-			left--
+			return nil
+		})
+		if err != nil {
+			slog.Warn("inbox: an agent's inbox could not be read for its sweep", "agent", a.Name(), "error", err)
+		}
+		for i := len(subdirs) - 1; i >= 0; i-- {
+			_ = os.Remove(subdirs[i]) // only an empty one goes
 		}
 		// An agent that exists keeps its inbox, empty or not: a confined
 		// agent sees it by the directory made at its launch, and one made
 		// again later would be out of its sight (ADR-0080).
-		if _, _, exists := b.reg.Lookup(a.Name()); left == 0 && !exists {
-			_ = os.Remove(dir)
+		if files, err := os.ReadDir(dir); err == nil && len(files) == 0 {
+			if _, _, exists := b.reg.Lookup(a.Name()); !exists {
+				_ = os.Remove(dir)
+			}
 		}
 	}
 	return removed

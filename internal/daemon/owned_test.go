@@ -25,7 +25,7 @@ func TestAnAgentOwnsItsWorkdirButNotPaosPlacesInIt(t *testing.T) {
 	require.NoError(t, reg.Add(core.Profile{Name: "tmp-a", Workdir: filepath.Join(broad, "pao/state/temp/tmp-a")}))
 	require.NoError(t, reg.Add(core.Profile{Name: "rel", Workdir: "relative/dir"}))
 	require.NoError(t, reg.Add(core.Profile{Name: "state", Workdir: filepath.Join(broad, "pao/state")}))
-	o := ownedFiles{workdir: agentWorkdir(reg), kept: []string{".claude"}, fences: func() []string {
+	o := ownedFiles{roots: agentRoots(reg, ""), kept: []string{".claude"}, fences: func() []string {
 		return []string{filepath.Join(broad, "pao/state"), filepath.Join(broad, "pao/agents"), filepath.Join(broad, "pao/pao.yaml"), "", filepath.Join(base, "secret.txt")}
 	}}
 
@@ -54,8 +54,46 @@ func TestAWorkdirThatIsPaosConfigurationDirectoryOwnsNothing(t *testing.T) {
 	dir := t.TempDir()
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "a", Workdir: dir}))
-	o := ownedFiles{workdir: agentWorkdir(reg), fences: paoPlaces(config.Orchestrator{StateDir: filepath.Join(dir, "state")}, filepath.Join(dir, "pao.yaml"), nil)}
+	o := ownedFiles{roots: agentRoots(reg, ""), fences: paoPlaces(config.Orchestrator{StateDir: filepath.Join(dir, "state")}, filepath.Join(dir, "pao.yaml"), nil)}
 	assert.False(t, o.Owns("a", filepath.Join(dir, "x.txt")))
+}
+
+func TestAnAgentOwnsItsInboxButNotAnothersNorTheRestOfTheState(t *testing.T) {
+	base := t.TempDir()
+	state := filepath.Join(base, "state")
+	inboxes := filepath.Join(state, inboxDir)
+	for _, d := range []string{"work", "state/inbox/a", "state/inbox/ab", "state/inbox/b"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(base, d), 0o700))
+	}
+	// A sibling's inbox, planted: the file is there to be reached for.
+	sibling := filepath.Join(inboxes, "b", "photo.jpg")
+	require.NoError(t, os.WriteFile(sibling, []byte("not yours"), 0o600))
+	require.NoError(t, os.Symlink(sibling, filepath.Join(inboxes, "a", "link.jpg")))
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "a", Workdir: filepath.Join(base, "work")}))
+	require.NoError(t, reg.Add(core.Profile{Name: "far", Node: "n2"}))
+	o := ownedFiles{roots: agentRoots(reg, inboxes), kept: []string{".claude"}, fences: func() []string { return []string{state} }}
+
+	for _, c := range []struct {
+		agent, path string
+		want        bool
+		why         string
+	}{
+		{"a", filepath.Join(inboxes, "a", "photo.jpg"), true, "a file in its own inbox, inside pao's state"},
+		{"a", filepath.Join(inboxes, "a", "sub", "x.txt"), true, "a new file in a new directory of its inbox"},
+		{"a", filepath.Join(base, "work", "x.txt"), true, "its workdir still"},
+		{"a", sibling, false, "a sibling's inbox"},
+		{"a", filepath.Join(inboxes, "ab", "x"), false, "a sibling whose name its own begins"},
+		{"a", filepath.Join(inboxes, "a", "link.jpg"), false, "a link in its inbox to a sibling's file"},
+		{"a", filepath.Join(inboxes, "a"), false, "its inbox itself"},
+		{"a", filepath.Join(inboxes, "x"), false, "the inboxes' own directory"},
+		{"a", filepath.Join(state, "policy.json"), false, "the rest of pao's state"},
+		{"a", filepath.Join(inboxes, "a", "..", "b", "photo.jpg"), false, "out of its inbox by .."},
+		{"far", filepath.Join(inboxes, "far", "x"), false, "an agent of another node has no inbox here"},
+		{"nobody", filepath.Join(inboxes, "nobody", "x"), false, "an agent the node does not run"},
+	} {
+		assert.Equal(t, c.want, o.Owns(c.agent, c.path), "%s: %s %s", c.why, c.agent, c.path)
+	}
 }
 
 // TestAWriteInTheAgentsOwnWorkdirIsAllowedUnaskedOnARealNode asks the node's

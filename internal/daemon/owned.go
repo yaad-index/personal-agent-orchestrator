@@ -10,30 +10,47 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
-// ownedFiles is what an agent owns in its working directory, for the gate
-// (ADR-0085): a file there, as workfile.Within has it, that is in none of
-// pao's own places. Those are pao's state, its configuration and what it
-// reads from beside it, which an agent whose workdir holds them must still
-// ask to touch: its own agent file among them, whose tags it would otherwise
-// raise.
+// ownedFiles is what an agent owns, for the gate and for pao's file tools
+// (ADR-0085, ADR-0086): a file in its working directory or in its own inbox,
+// as workfile.Within has it, that is in none of pao's own places. Those are
+// pao's state, its configuration and what it reads from beside it, which an
+// agent whose workdir holds them must still ask to touch: its own agent file
+// among them, whose tags it would otherwise raise.
 type ownedFiles struct {
-	workdir func(agent string) (string, bool)
-	kept    []string
-	fences  func() []string
+	// roots are the directories an agent owns: its working directory and
+	// its inbox, each where it has one.
+	roots  func(agent string) []string
+	kept   []string
+	fences func() []string
 }
 
 func (o ownedFiles) Owns(agent, path string) bool {
-	wd, ok := o.workdir(agent)
-	if !ok || !filepath.IsAbs(wd) || !workfile.Within(wd, path, o.kept) {
-		return false
+	_, _, ok := o.Place(agent, path)
+	return ok
+}
+
+// Place is where path really is in a directory agent owns: that directory,
+// resolved, and the path below it. ok is false for a path the agent does not
+// own.
+func (o ownedFiles) Place(agent, path string) (root, rel string, ok bool) {
+	for _, r := range o.roots(agent) {
+		if root, rel, ok := o.placeIn(r, path); ok {
+			return root, rel, true
+		}
+	}
+	return "", "", false
+}
+
+func (o ownedFiles) placeIn(dir, path string) (root, rel string, ok bool) {
+	if !filepath.IsAbs(dir) || !workfile.Within(dir, path, o.kept) {
+		return "", "", false
 	}
 	real, ok := workfile.Real(path)
 	if !ok {
-		return false
+		return "", "", false
 	}
-	root, ok := workfile.Real(wd)
-	if !ok {
-		return false
+	if root, ok = workfile.Real(dir); !ok {
+		return "", "", false
 	}
 	for _, f := range o.fences() {
 		if f == "" {
@@ -41,16 +58,20 @@ func (o ownedFiles) Owns(agent, path string) bool {
 		}
 		fence, ok := workfile.Real(f)
 		if !ok {
-			return false
+			return "", "", false
 		}
-		// A fence inside the workdir, or the workdir itself, keeps its files
-		// gated. A workdir inside a fence, as a temporary agent's is inside
-		// pao's state, is the agent's own.
+		// A fence inside the directory, or the directory itself, keeps its
+		// files gated. A directory inside a fence, as a temporary agent's
+		// workdir and every inbox are inside pao's state, is the agent's own.
 		if under(fence, real) && !strictlyUnder(fence, root) {
-			return false
+			return "", "", false
 		}
 	}
-	return true
+	rel, err := filepath.Rel(root, real)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", "", false
+	}
+	return root, rel, true
 }
 
 // under reports whether p is dir or below it.
@@ -61,17 +82,28 @@ func strictlyUnder(dir, p string) bool {
 	return strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// agentWorkdir is the working directory of an agent the node runs.
-func agentWorkdir(reg *registry.Registry) func(string) (string, bool) {
-	return func(agent string) (string, bool) {
+// agentRoots are the directories an agent the node runs owns: its working
+// directory, and its inbox in inboxes, pao's directory of them.
+func agentRoots(reg *registry.Registry, inboxes string) func(string) []string {
+	return func(agent string) []string {
 		p, _, ok := reg.Lookup(agent)
-		return p.Workdir, ok && p.Workdir != ""
+		if !ok {
+			return nil
+		}
+		var out []string
+		if p.Workdir != "" {
+			out = append(out, p.Workdir)
+		}
+		if p.Node == "" && inboxes != "" && agent != "" && filepath.IsLocal(agent) && filepath.Base(agent) == agent {
+			out = append(out, filepath.Join(inboxes, agent))
+		}
+		return out
 	}
 }
 
-// paoPlaces are the places of pao's own an agent's workdir allowance never
-// covers: its state, the configuration's directory and everything the
-// configuration reads from, and each person's skills source.
+// paoPlaces are the places of pao's own an agent's allowance never covers: its
+// state, the configuration's directory and everything the configuration reads
+// from, and each person's skills source.
 func paoPlaces(o config.Orchestrator, configPath string, ids *identity.Store) func() []string {
 	return func() []string {
 		out := []string{o.StateDir, o.ProfilesDir, o.AgentsDir, o.RecipesDir, o.Skills, o.MeshFile, o.MeshKey, o.ManagedPath()}

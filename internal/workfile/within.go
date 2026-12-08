@@ -29,7 +29,7 @@ func Within(workdir, target string, kept []string) bool {
 	}
 	if exists {
 		info, err := os.Lstat(real)
-		if err != nil || !info.Mode().IsRegular() || links(info) > 1 {
+		if err != nil || !info.Mode().IsRegular() || Links(info) > 1 {
 			return false
 		}
 	}

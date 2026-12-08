@@ -87,3 +87,33 @@ func TestARuleAndARefusedStandingComeBeforeTheWorkdir(t *testing.T) {
 	assert.False(t, d.Allow)
 	assert.Equal(t, "standing", d.Via, "a task's refused standing")
 }
+
+func TestPaosFileToolsOnFilesItOwnsAreAllowedOnlyWhenItOwnsEveryOne(t *testing.T) {
+	asker := &fakeAsker{ans: Answer{Allow: false}}
+	g, _ := newGate(t, "", &fakeJudge{v: VerdictDeny}, asker)
+	g.AutoAllow = map[Risk]bool{}
+	g.Owned = &ownedUnder{dirs: map[string]string{"a": "/wd/a", "b": "/wd/b"}}
+
+	for _, c := range []struct{ tool, input string }{
+		{"pao.copy_file", `{"from":"/wd/a/in/photo.png","to":"/wd/a/src/photo.png"}`},
+		{"pao.move_file", `{"from":"/wd/a/x","to":"/wd/a/y"}`},
+		{"pao.remove_file", `{"path":"/wd/a/x"}`},
+	} {
+		d := g.Decide(context.Background(), req(c.tool, c.input))
+		assert.True(t, d.Allow, c.tool)
+		assert.Equal(t, "workdir", d.Via, c.tool)
+	}
+	assert.Empty(t, asker.asked())
+
+	for _, c := range []struct{ tool, input, why string }{
+		{"pao.copy_file", `{"from":"/wd/b/photo.png","to":"/wd/a/photo.png"}`, "from another agent's"},
+		{"pao.copy_file", `{"from":"/wd/a/photo.png","to":"/tmp/photo.png"}`, "out of its own"},
+		{"pao.move_file", `{"from":"/wd/a/x"}`, "no destination"},
+		{"pao.remove_file", `{"file_path":"/wd/a/x"}`, "the field of another tool"},
+		{"copy_file", `{"from":"/wd/a/x","to":"/wd/a/y"}`, "not pao's action name"},
+	} {
+		d := g.Decide(context.Background(), req(c.tool, c.input))
+		assert.NotEqual(t, "workdir", d.Via, c.why)
+		assert.False(t, d.Allow, c.why)
+	}
+}

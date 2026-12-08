@@ -525,10 +525,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		}
 		return taskTags(agent)
 	})
+	// An agent's own files, in its working directory and its inbox, are its
+	// own (ADR-0085, ADR-0086).
+	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids)}
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
-		Grants: execScopes,
-		// An agent's own files in its working directory are its own (ADR-0085).
-		Owned: ownedFiles{workdir: agentWorkdir(reg), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids)}}
+		Grants: execScopes, Owned: owned}
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err
@@ -602,7 +603,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// Its Warn and Tell are set below, before any surface serves.
 	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
 	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy), mcpsrv.WithGovernor(cfg.Orchestrator.Governor.Agent),
-		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs))
+		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs),
+		mcpsrv.WithFiles(ownFiles{owned}))
 	mcpServers.Store(mcpServer)
 	mcpHandler := mcpServer.Handler()
 
