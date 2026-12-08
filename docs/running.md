@@ -169,11 +169,12 @@ pao reaches each person on one channel, whatever it has to tell them (ADR-0081):
 - **When none is chosen:** pao uses the first of the person's channels in `pao.yaml`'s order, a private one before a group's, and writes to them privately there, never into a group they didn't choose. `pao identity` and the Access page show which channel is in use.
 - **A channel that isn't theirs:** one that is not, or no longer, the person's own isn't used. pao warns and falls back to the first of theirs.
 - **Other people's agents:** only an operator answers a gate question, so a question about the agent of a person who is not an operator also goes to each operator, on their own one channel.
+- **What an agent says unprompted:** an agent's words that no message to it started, such as its work on a task a trigger fired from the UI, go to each person once (ADR-0087). That is their one channel, where it shows that agent's words, and otherwise the first of their channels that does, a private one before a group's. A channel shows only its own agent's words, so a person whose channels are all another agent's doesn't see them in chat. The local channel shows them too. A reply to a message still goes where the message came from, and an agent's bindings still add their own places.
 
 Some things are not affected:
 - an agent's stderr binding, where it has one, still decides where pao's messages about that agent go;
 - an answer to a command goes where the command was sent;
-- an agent's own output follows its bindings;
+- an agent's bindings still show its output where they name;
 - the local channel still shows the node's messages.
 
 An agent may have a log channel, off by default: name it in the agent's profile with `log_channel: <channel>`. It is shown everything the agent says at the `log` level, tool calls and detail its own channel is not shown, and what is sent to the agent too, for watching and debugging it. It must be a group or topic channel of the agent's user, and no other agent's: the user's private conversation is where pao asks its questions, and a log channel takes no input at all. Anything written there, the owner's words, a command or a button press, is rejected and recorded, and none of it reaches the agent. A log channel has no default agent, can't be the channel a person is reached on, and is shown only its agent's output, never another's or a message pao sends to every channel. `/pao log <agent> pause` (or `pao log pause <agent>`) stops sending to it, and `resume` starts again. What the agent says while it is paused is not sent later; it stays in the agent's transcript. A pause lasts until it is resumed or pao starts again.
