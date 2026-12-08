@@ -27,8 +27,8 @@ func TestIdentityCommandsCallTheirRoutes(t *testing.T) {
 		}, "POST /v1/identity/bindings", "chat 7 bound to alice"},
 		{func(b *bytes.Buffer) error {
 			return PermissionCmd{NodeFlags: f, Name: "alice", Channel: "alice-team"}.run(b)
-		}, "PUT /v1/identity/subjects/alice/permission", "pao asks about alice's agents in alice-team"},
-		{func(b *bytes.Buffer) error { return PermissionCmd{NodeFlags: f, Name: "alice"}.run(b) }, "PUT /v1/identity/subjects/alice/permission", "in their private conversation"},
+		}, "PUT /v1/identity/subjects/alice/permission", "pao reaches alice in alice-team"},
+		{func(b *bytes.Buffer) error { return PermissionCmd{NodeFlags: f, Name: "alice"}.run(b) }, "PUT /v1/identity/subjects/alice/permission", "in the first of their channels, in their private conversation"},
 		{func(b *bytes.Buffer) error {
 			return SubjectSkillsCmd{NodeFlags: f, Name: "alice", Dir: "/srv/skills/alice"}.run(b)
 		}, "PUT /v1/identity/subjects/alice/skills", "alice's skills come from /srv/skills/alice, then the node's"},
@@ -47,7 +47,8 @@ func TestIdentityListsPrintOneRowEach(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/identity/subjects" {
 			writeJSON(w, 200, []local.SubjectJSON{
-				{Name: "alice", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Operator: true},
+				{Name: "alice", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Operator: true, Reaches: "tg"},
+				{Name: "carol", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC)},
 				{Name: "bob", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Permission: "bob-team", Tags: []string{"opus", "ha"}, Skills: "/srv/skills/bob"},
 			})
 			return
@@ -56,7 +57,7 @@ func TestIdentityListsPrintOneRowEach(t *testing.T) {
 	})
 	var out bytes.Buffer
 	require.NoError(t, SubjectsCmd{NodeFlags: s.flags(t)}.run(&out))
-	assert.Equal(t, "alice\t2026-11-16T01:02:03Z\toperator\tprivate\t-\t-\nbob\t2026-11-16T01:02:03Z\t-\tbob-team\topus,ha\t/srv/skills/bob\n", out.String())
+	assert.Equal(t, "alice\t2026-11-16T01:02:03Z\toperator\tprivate:tg\t-\t-\ncarol\t2026-11-16T01:02:03Z\t-\tprivate\t-\t-\nbob\t2026-11-16T01:02:03Z\t-\tbob-team\topus,ha\t/srv/skills/bob\n", out.String())
 
 	out.Reset()
 	require.NoError(t, BindingsCmd{NodeFlags: s.flags(t), Subject: "alice"}.run(&out))

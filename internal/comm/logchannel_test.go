@@ -83,6 +83,8 @@ func TestALogChannelHasNoAgentAndPaoAsksNothingThere(t *testing.T) {
 	assert.NotContains(t, got, "team")
 
 	l.SetLogChannels(func() map[string]string { return map[string]string{"chat": "a"} })
+	// unset, so pao picks: a group she did not choose is reached privately
+	id.permission["alice"] = ""
 	_, err = l.NotifyOperators(context.Background(), question)
 	require.NoError(t, err)
 	got = taken(chs)

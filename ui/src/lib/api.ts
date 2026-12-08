@@ -706,9 +706,12 @@ export interface Person {
   name: string;
   created: string;
   operator?: boolean;
-  // permission is the channel pao asks the person's questions in, empty for
-  // their private conversation
+  // permission is the one channel the person chose to be reached on, empty
+  // for none chosen (ADR-0081)
   permission?: string;
+  // reaches is the channel pao reaches them on now: the chosen one, or the
+  // first of theirs, privately
+  reaches?: string;
   tags?: string[];
   // skills is the person's own skills source, empty for none
   skills?: string;

@@ -25,6 +25,9 @@ type identityAPI struct {
 	owners map[string]string
 	// logs returns the agents' log channels, by channel name; nil for none.
 	logs func() map[string]string
+	// reaches says which one channel pao reaches a person on now (ADR-0081);
+	// nil says nothing.
+	reaches func(person string) (string, bool, bool)
 	// tagged says what carries name as a tag other than as that person's
 	// owner tag, or "" for nothing; nil checks nothing.
 	tagged func(name string) string
@@ -107,7 +110,13 @@ func (a identityAPI) Subjects(context.Context) ([]local.SubjectJSON, error) {
 	subs, err := a.s.Subjects()
 	out := make([]local.SubjectJSON, 0, len(subs))
 	for _, s := range subs {
-		out = append(out, local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, Tags: s.Tags, Skills: s.Skills})
+		j := local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, Tags: s.Tags, Skills: s.Skills}
+		if a.reaches != nil {
+			if ch, _, ok := a.reaches(s.Name); ok {
+				j.Reaches = ch
+			}
+		}
+		out = append(out, j)
 	}
 	return out, identityErr(err)
 }

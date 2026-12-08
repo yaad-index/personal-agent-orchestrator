@@ -16,6 +16,10 @@ type SubjectJSON struct {
 	// Permission is the subject's permission channel (ADR-0058 point 6),
 	// empty for its private conversation.
 	Permission string `json:"permission,omitempty"`
+	// Reaches is the one channel pao reaches the subject on now (ADR-0081):
+	// the permission channel while it is one of theirs, otherwise the first
+	// of theirs, privately; empty for none.
+	Reaches string `json:"reaches,omitempty"`
 	// Tags are the tags the subject carries (ADR-0068 point 2).
 	Tags []string `json:"tags,omitempty"`
 	// Skills is the subject's own skills source (ADR-0070 point 1), empty

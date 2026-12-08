@@ -12,10 +12,9 @@ import (
 // NotifyAgent sends pao's own message about one agent, such as a gate question
 // the agent's call raised or a notice that it did not start, to the agent's
 // stderr destinations (ADR-0029 point 4). Where the agent has no stderr binding,
-// it goes to the permission channel of the user the agent belongs to
-// (ADR-0058 point 6), and for an agent of no user, to the private conversation
-// of each operator bound on a channel, and every channel with one
-// conversation. The governor's go to the subject it is serving instead
+// it goes to the one channel pao reaches the user the agent belongs to on
+// (ADR-0058 point 6, ADR-0081), and for an agent of no user, to each
+// operator's one channel and every channel no one owns. The governor's go to the subject it is serving instead
 // (governorStderr). Like Notify, the message is stored in no agent's scope.
 //
 // A stderr destination is shown the message only if every one of its readers may
@@ -46,7 +45,7 @@ func (l *Layer) stderrTargets(agent string, m core.Message) ([]target, error) {
 		if user := l.userOf(agent); user != "" && l.identity != nil {
 			return l.permissionTargets(agent, user, m)
 		}
-		return l.operatorsPrivately(agent), nil
+		return l.operatorsPrivately(agent, m), nil
 	}
 	var out []target
 	first := map[origin]string{}
@@ -72,28 +71,102 @@ func (l *Layer) stderrTargets(agent string, m core.Message) ([]target, error) {
 	return out, nil
 }
 
-// operatorsPrivately is the private conversation of each operator bound on a
-// channel, for pao's message about agent. A chat channel shows it only to its
-// owner, privately, so of an owner's channels on one provider, which share that
-// one conversation, the first is enough.
-func (l *Layer) operatorsPrivately(agent string) []target {
+// operatorsPrivately is where pao's message m, about agent or about the node,
+// goes to the operators: each operator once, on the one channel pao reaches
+// them on (ADR-0081), and every channel no one owns, such as the local channel.
+func (l *Layer) operatorsPrivately(agent string, m core.Message) []target {
+	if l.unscoped {
+		var out []target
+		for _, ch := range l.Channels() {
+			if !l.isLog(ch) {
+				out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
+			}
+		}
+		return out
+	}
+	// A channel no one owns, the local channel, shows the node's messages as
+	// it always has: it is the node's own record, not a person's place.
 	var out []target
-	reached := map[string]bool{}
 	for _, ch := range l.Channels() {
-		if l.isLog(ch) {
-			continue // a press there would not be taken
+		if _, scoped := l.scopes[ch]; !scoped && !l.isLog(ch) {
+			out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
 		}
-		key := ch
-		if s, ok := l.scopes[ch]; ok {
-			key = l.providerOf(ch) + "\x00" + s.Owner
+	}
+	// Each operator is reached once, on their one channel (ADR-0081).
+	for _, op := range l.operatorOwners() {
+		if t, ok := l.reachTarget(op, agent, m); ok {
+			out = append(out, t)
 		}
-		if reached[key] {
-			continue
-		}
-		reached[key] = true
-		out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
 	}
 	return out
+}
+
+// operatorOwners is every operator who owns a channel, by name.
+func (l *Layer) operatorOwners() []string {
+	var out []string
+	for _, s := range l.scopes {
+		if l.identity.IsOperator(s.Owner) && !slices.Contains(out, s.Owner) {
+			out = append(out, s.Owner)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Reaches is the one channel pao reaches a person on with what it says to them
+// (ADR-0081), and whether they set it. It is the channel they set (their
+// permission channel, ADR-0058 point 6) while it is still one of theirs.
+// Otherwise it is the first of their channels in the configuration's order, a
+// private one before a group's, never a log channel; pao's message goes there
+// to them privately, never into a group they did not choose. It is false for a
+// person with no channel pao can show a message in.
+func (l *Layer) Reaches(person string) (channel string, set, ok bool) {
+	if ch := l.identity.Permission(person); ch != "" {
+		if l.ownChannel(person, ch) {
+			return ch, true, true
+		}
+		if _, seen := l.unshown.LoadOrStore("permission\x00"+person+"\x00"+ch, true); !seen {
+			slog.Warn("a person's channel is not a channel of theirs; the first of theirs is used", "user", person, "channel", ch)
+		}
+	}
+	first := ""
+	for _, ch := range l.Channels() {
+		if !l.ownChannel(person, ch) {
+			continue
+		}
+		if l.scopes[ch].Conversation == "" {
+			return ch, false, true
+		}
+		if first == "" {
+			first = ch
+		}
+	}
+	return first, false, first != ""
+}
+
+// ownChannel reports whether ch is a channel of person's that can show pao's
+// message: registered, theirs, and not a log channel.
+func (l *Layer) ownChannel(person, ch string) bool {
+	s, ok := l.scopes[ch]
+	return ok && s.Owner == person && l.HasChannel(ch) && !l.isLog(ch)
+}
+
+// reachTarget is where pao's message m about agent goes for person: their one
+// channel, privately, or in the group that channel is when they chose it.
+func (l *Layer) reachTarget(person, agent string, m core.Message) (target, bool) {
+	ch, set, ok := l.Reaches(person)
+	if !ok {
+		return target{}, false
+	}
+	s := l.scopes[ch]
+	if s.Conversation == "" || !set {
+		return target{kind: toPrivate, at: origin{channel: ch}, agent: agent}, true
+	}
+	at := origin{channel: ch, conversation: s.Conversation}
+	if !l.noticeMay(at, m) {
+		return target{}, false
+	}
+	return target{kind: toStderr, at: at, dest: ch, agent: agent}, true
 }
 
 // userOf is the user agent belongs to, by its profile; "" for none.
@@ -105,50 +178,17 @@ func (l *Layer) userOf(agent string) string {
 	return ps[0].User
 }
 
-// permissionTargets is where pao's message m about agent, of user, goes: the
-// user's permission channel (ADR-0058 point 6). That is the channel the user
-// set, if it is still one of theirs, or otherwise the user's private
-// conversation, reached once through each provider that carries a channel of
-// theirs. A user who is not an operator may not answer a gate question
-// (ADR-0046 point 4), so the operators are told as well.
+// permissionTargets is where pao's message m about agent, of user, goes: the one
+// channel pao reaches the user on (Reaches, ADR-0081). A user who is not an
+// operator may not answer a gate question (ADR-0046 point 4), so the operators
+// are told as well, each on their own one channel.
 func (l *Layer) permissionTargets(agent, user string, m core.Message) ([]target, error) {
 	var out []target
-	ch := l.identity.Permission(user)
-	if ch != "" {
-		s, ok := l.scopes[ch]
-		switch {
-		case !ok || s.Owner != user || !l.HasChannel(ch) || l.isLog(ch):
-			if _, seen := l.unshown.LoadOrStore("permission\x00"+user+"\x00"+ch, true); !seen {
-				slog.Warn("a user's permission channel is not a channel of theirs; their private conversation is used", "user", user, "channel", ch)
-			}
-			ch = ""
-		case s.Conversation == "":
-			out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
-		default:
-			at := origin{channel: ch, conversation: s.Conversation}
-			if l.noticeMay(at, m) {
-				out = append(out, target{kind: toStderr, at: at, dest: ch, agent: agent})
-			}
-		}
-	}
-	if ch == "" {
-		names := make([]string, 0, len(l.scopes))
-		for name, s := range l.scopes {
-			if s.Owner == user && l.HasChannel(name) && !l.isLog(name) {
-				names = append(names, name)
-			}
-		}
-		slices.Sort(names)
-		reached := map[string]bool{}
-		for _, name := range names {
-			if p := l.providerOf(name); !reached[p] {
-				reached[p] = true
-				out = append(out, target{kind: toPrivate, at: origin{channel: name}, agent: agent})
-			}
-		}
+	if t, ok := l.reachTarget(user, agent, m); ok {
+		out = append(out, t)
 	}
 	if !l.identity.IsOperator(user) {
-		out = append(out, l.operatorsPrivately(agent)...)
+		out = append(out, l.operatorsPrivately(agent, m)...)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("agent %q: its user %s has no permission channel pao can show a message in", agent, user)
@@ -183,12 +223,18 @@ func (l *Layer) noticeMay(at origin, m core.Message) bool {
 }
 
 // NotifyOperators sends pao's own message about the node, not about one agent,
-// such as an account whose budget cannot be read, to the private conversation
-// of each operator bound on a channel, as an agent's notice goes where it has no
-// stderr binding (ADR-0029 point 4). Never to a group, and never to every
-// conversation as Notify does. Like Notify, it is stored in no agent's scope.
+// such as an account whose budget cannot be read or a task's result, to each
+// operator once, on the one channel pao reaches them on (ADR-0081), and to
+// every channel no one owns, as an agent's notice goes where it has no stderr
+// binding. Never to every conversation as Notify does. Like Notify, it is
+// stored in no agent's scope.
 func (l *Layer) NotifyOperators(ctx context.Context, m core.Message) (core.Message, error) {
-	return l.notifyOperators(ctx, m, l.Channels())
+	m.Kind = core.MessageSystemEvent
+	stored, err := l.store.Add(m)
+	if err != nil {
+		return core.Message{}, err
+	}
+	return stored, l.sendRouted(ctx, stored, outRoute{targets: l.operatorsPrivately("", m)})
 }
 
 // NotifyOperatorsOn is NotifyOperators on the one channel named: each operator's
