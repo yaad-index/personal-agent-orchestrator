@@ -25,8 +25,10 @@ import (
 type Document struct {
 	Version  uint64            `json:"version"`
 	Defaults map[string]string `json:"defaults"` // channel to agent
-	// Displaced is, by channel, the agent a launched agent took the channel
-	// from, to be put back when the launched agent ends (ADR-0079).
+	// Displaced holds, by channel, each hold a launched agent has: the agent
+	// it took the channel from, to be put back when the launched agent ends,
+	// or empty when there is none to put back, so the channel is left with no
+	// agent (ADR-0079 point 3).
 	Displaced map[string]string `json:"displaced,omitempty"`
 }
 
@@ -70,9 +72,9 @@ func Open(path string) (*Store, error) {
 		}
 		seen[agent] = ch
 	}
-	for ch, agent := range d.Displaced {
-		if ch == "" || agent == "" {
-			return nil, fmt.Errorf("%s: a displaced entry has an empty channel or agent", path)
+	for ch := range d.Displaced {
+		if ch == "" {
+			return nil, fmt.Errorf("%s: a displaced entry has an empty channel", path)
 		}
 	}
 	if d.Defaults == nil {
@@ -120,6 +122,8 @@ func (s *Store) Set(channel, agent string) (Change, error) {
 		if a == agent {
 			c.Left = ch
 			delete(next.Defaults, ch)
+			// a hold on the channel it leaves ends with it
+			delete(next.Displaced, ch)
 		}
 	}
 	next.Defaults[channel] = agent
@@ -129,11 +133,12 @@ func (s *Store) Set(channel, agent string) (Change, error) {
 	return c, s.commitLocked(next)
 }
 
-// Take makes agent the channel's default for as long as it lives, as Set does.
-// With keep, it keeps the agent it took the channel from, which Release puts
-// back (ADR-0079); without, it keeps none, as for a channel whose default had
-// no effect. A channel taken again keeps the agent first taken from: that is
-// the one that answered before any launch.
+// Take makes agent the channel's default for as long as it lives, as Set does,
+// and records the hold, so Release finds it. With keep, the hold keeps the
+// agent it took the channel from, which Release puts back (ADR-0079); without,
+// as for a free channel or one whose default had no effect, it keeps none, and
+// Release leaves the channel with no agent. A channel taken again keeps the
+// agent first taken from: that is the one that answered before any launch.
 func (s *Store) Take(channel, agent string, keep bool) (Change, error) {
 	if channel == "" || agent == "" {
 		return Change{}, errors.New("a default names a channel and an agent")
@@ -150,14 +155,22 @@ func (s *Store) Take(channel, agent string, keep bool) (Change, error) {
 		if a == agent {
 			c.Left = ch
 			delete(next.Defaults, ch)
+			// a hold on the channel it leaves ends with it
+			delete(next.Displaced, ch)
 		}
 	}
 	next.Defaults[channel] = agent
-	if _, kept := next.Displaced[channel]; !kept && keep && c.Previous != "" {
+	// The hold is recorded even with nothing to put back, so that a launched
+	// agent gone without its kill, across a restart, is found and its channel
+	// left with no agent.
+	if _, kept := next.Displaced[channel]; !kept {
 		if next.Displaced == nil {
 			next.Displaced = map[string]string{}
 		}
-		next.Displaced[channel] = c.Previous
+		next.Displaced[channel] = ""
+		if keep {
+			next.Displaced[channel] = c.Previous
+		}
 	}
 	return c, s.commitLocked(next)
 }

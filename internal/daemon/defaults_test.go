@@ -131,3 +131,14 @@ func TestAChannelTakenByAnAgentGoneAcrossARestartGoesBack(t *testing.T) {
 	got, _ = store.Get("a2")
 	assert.Equal(t, "ari", got, "an agent that is still here keeps the channel")
 }
+
+func TestAFreeChannelTakenByAnAgentGoneAcrossARestartIsLeftWithNone(t *testing.T) {
+	a, store := ownedSetup(t)
+	// tmp took a1 when it had no agent, and did not outlive the restart
+	_, err := a.Answer("a1", "tmp", false)
+	require.NoError(t, err)
+	a.releaseGone()
+	_, ok := store.Get("a1")
+	assert.False(t, ok, "a default naming a gone launched agent is not left behind")
+	assert.Empty(t, store.Document().Displaced)
+}

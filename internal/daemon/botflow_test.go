@@ -798,6 +798,16 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 	t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
 	n.restart(t)
 	defaultIs(t, n, "chat", "bee")
+
+	// A channel taken free has nothing to put back, and is left with no agent:
+	// the default does not go on naming the gone agent (#374).
+	_, err := n.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Recipe: "fake", Name: "moth", Channel: "team"})
+	require.NoError(t, err)
+	defaultIs(t, n, "team", "moth")
+	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
+	t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
+	n.restart(t)
+	defaultIs(t, n, "team", "")
 }
 
 func TestAGovernorRequestFromChatIsAnsweredToTheRequesterAlone(t *testing.T) {
