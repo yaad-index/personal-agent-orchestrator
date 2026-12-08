@@ -15,6 +15,7 @@ import (
 const (
 	RecordMessage      = "message"
 	RecordRegistration = "registration"
+	RecordClaim        = "claim"
 )
 
 // The only words an unbound or unprivileged sender is ever sent. They are fixed:
@@ -92,6 +93,9 @@ type ChannelInbound struct {
 	// Registration marks the registration entry point: Text is a secret and not
 	// a message.
 	Registration bool
+	// Claim marks a claim of the conversation as a channel (ADR-0083): Text is
+	// the token and not a message.
+	Claim bool
 	// Native is the platform's own id for this message. The layer forms the
 	// composite from it and the channel's id (ADR-0021 point 5).
 	Native string
@@ -322,9 +326,15 @@ func (l *Layer) ReceiveFromChannel(ctx context.Context, in ChannelInbound) (Chan
 			ch = in.Provider
 		}
 		in.Channel = ch
-		if !ok && !in.Registration && !in.Join && in.MovedTo == "" {
+		if !ok && !in.Registration && !in.Claim && !in.Join && in.MovedTo == "" {
 			return ChannelResult{}, l.reject(in, RecordMessage, "no channel is this conversation: "+conversationOf(in), in.Raw)
 		}
+	}
+
+	// A claim is made in the conversation it claims, which is no channel yet
+	// or another's, so it is taken before anything a channel decides.
+	if in.Claim {
+		return l.receiveClaim(ctx, in)
 	}
 
 	// A log channel is output only (ADR-0058 point 7): nothing written there

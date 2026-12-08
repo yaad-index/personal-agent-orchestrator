@@ -15,6 +15,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
@@ -58,19 +59,23 @@ func channelAPI(t *testing.T, pao string, env map[string]string) *channelConfigA
 	return &channelConfigAPI{
 		path: pao, running: cfg.Orchestrator.Channels, adapters: builtin.Table(),
 		startEnv: func(n string) (string, bool) { v, ok := env[n]; return v, ok },
-		codes:    newIdentifyCodes(time.Now),
+		claims:   newClaimTokens(time.Now),
 	}
 }
 
-// putIdentified puts c with a code issued for its target, as if Identify had
-// sent it and the operator had entered it.
+// putIdentified defines c as its owner's claim would: a token issued for it,
+// posted by its owner in its conversation.
 func putIdentified(ctx context.Context, a *channelConfigAPI, c local.ChannelConfigJSON) error {
-	code, _, err := a.codes.issue(c.Name, where{c.Provider, c.Target, c.Owner})
+	token, _, err := a.claims.issue(c, where{c.Provider, c.Target, c.Owner})
 	if err != nil {
 		return err
 	}
-	c.Code = code
-	return a.Put(ctx, c)
+	conv := ""
+	if c.Target != config.TargetPrivate {
+		conv = c.Target
+	}
+	_, err = a.Claim(ctx, comm.Claim{Provider: c.Provider, Conversation: conv, Subject: c.Owner, Token: token})
+	return err
 }
 
 func uiChannel(id int, name, provider string) local.ChannelConfigJSON {

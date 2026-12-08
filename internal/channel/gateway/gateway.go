@@ -388,7 +388,12 @@ func (a *Adapter) handle(ctx context.Context, m model.Message) {
 		a.media(ctx, m, conv, sender, automated, in)
 		return
 	}
+	claim, isClaim := cutCommand(m.Content, "/claim")
 	switch rest, isRegister := cutCommand(m.Content, "/register"); {
+	case isClaim && !automated:
+		// A claim is made in the conversation it claims, a server's channel
+		// included (ADR-0083). Its token is never kept, even in the record.
+		in.Claim, in.Text, in.Raw = true, strings.TrimSpace(claim), ""
 	case isRegister && !automated:
 		in.Registration, in.Text = true, strings.TrimSpace(rest)
 		if group {

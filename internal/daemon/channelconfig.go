@@ -32,8 +32,8 @@ type channelConfigAPI struct {
 	// mu keeps one change at a time: each reads the file, changes it and
 	// writes it whole.
 	mu sync.Mutex
-	// codes are the codes sent to targets to identify them.
-	codes *identifyCodes
+	// claims are the claim tokens issued and not yet posted (ADR-0083).
+	claims *claimTokens
 	// providers are the providers the node runs, by name, set once they are
 	// built and before the API is served.
 	providers map[string]adapter.Adapter
@@ -107,69 +107,43 @@ func (a *channelConfigAPI) credentialStatus(o config.Orchestrator, p config.Prov
 	return local.CredentialStatusJSON{Resolves: true}
 }
 
-// Put defines or redefines a channel in the managed file. A new channel, or one
-// put on another target, owner or provider, is written only with the code pao
-// sent to that target (Identify): the operator shows they control it before it
-// becomes a channel (ADR-0058 point 2).
+// Put redefines a channel in the managed file. A new channel, or one put on
+// another target, owner or provider, is refused: only its owner's claim, posted
+// in its conversation, defines it there (ADR-0083).
 func (a *channelConfigAPI) Put(_ context.Context, in local.ChannelConfigJSON) error {
-	var c config.Channel
-	var verify bool
 	return a.change(func(o config.Orchestrator, m *config.Managed) error {
-		var err error
-		c, verify, err = a.put(o, m, in)
-		return err
-	}, func() error {
-		if !verify {
-			return nil
+		c, moved, err := a.put(o, m, in)
+		if err == nil && moved {
+			err = translated{local.ErrConflict, fmt.Errorf("channel %q is new, or on another conversation, owner or provider: get a claim token for it, and have %s post /claim with it in that conversation", c.Name, c.Owner)}
 		}
-		return a.codes.redeem(c.Name, whereOf(c), in.Code)
+		return err
 	})
 }
 
-// Identify sends a code to the target of the channel in would define, once the
-// definition would be written: to the owner's private conversation with the
-// provider's bot, or to the group or topic. The code is entered with the
-// definition, through Put.
-func (a *channelConfigAPI) Identify(ctx context.Context, in local.ChannelConfigJSON) (local.IdentifyJSON, error) {
+// IssueClaim gives a token for the channel in would define, once the
+// definition would be written. Its owner posts it in the channel's
+// conversation as "/claim <token>", and the channel is then defined (Claim).
+func (a *channelConfigAPI) IssueClaim(_ context.Context, in local.ChannelConfigJSON) (local.ClaimTokenJSON, error) {
 	c, err := a.check(in)
 	if err != nil {
-		return local.IdentifyJSON{}, err
+		return local.ClaimTokenJSON{}, err
 	}
-	p, ok := a.providers[c.Provider]
-	if !ok {
-		return local.IdentifyJSON{}, translated{local.ErrConflict, fmt.Errorf("provider %q is not running, as pao was started without its credential or before it was defined; start pao again with it", c.Provider)}
+	if _, ok := a.providers[c.Provider]; !ok {
+		return local.ClaimTokenJSON{}, translated{local.ErrConflict, fmt.Errorf("provider %q is not running, as pao was started without its credential or before it was defined; start pao again with it", c.Provider)}
 	}
-	ann, ok := p.(adapter.Announcer)
-	if !ok {
-		return local.IdentifyJSON{}, translated{local.ErrConflict, fmt.Errorf("provider %q cannot send to a conversation that is not a channel yet", c.Provider)}
-	}
-	to := []string{c.Target}
-	if c.Target == config.TargetPrivate {
-		if to, err = a.senders(c.Provider, c.Owner); err != nil {
-			return local.IdentifyJSON{}, err
-		}
-		if len(to) == 0 {
-			return local.IdentifyJSON{}, translated{local.ErrConflict, fmt.Errorf("%s is not registered on provider %q, so pao cannot write to them privately there: invite them, and have them send /register with the invitation to the bot", c.Owner, c.Provider)}
-		}
-	}
-	code, exp, err := a.codes.issue(c.Name, whereOf(c))
+	to, err := a.senders(c.Provider, c.Owner)
 	if err != nil {
-		return local.IdentifyJSON{}, err
+		return local.ClaimTokenJSON{}, err
 	}
-	sent := 0
-	var errs []error
-	for _, conv := range to {
-		if err := ann.Announce(ctx, conv, identifyText(c.Name, code, identifyTTL)); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		sent++
+	if len(to) == 0 {
+		return local.ClaimTokenJSON{}, translated{local.ErrConflict, fmt.Errorf("%s is not registered on provider %q, so pao cannot tell their claim: invite them, and have them send /register with the invitation to the bot privately", c.Owner, c.Provider)}
 	}
-	if sent == 0 {
-		a.codes.drop(c.Name)
-		return local.IdentifyJSON{}, translated{local.ErrConflict, fmt.Errorf("the code could not be sent: %w", errors.Join(errs...))}
+	def := channelToJSON(c)
+	token, exp, err := a.claims.issue(def, whereOf(c))
+	if err != nil {
+		return local.ClaimTokenJSON{}, err
 	}
-	return local.IdentifyJSON{Expires: exp, Sent: sent}, nil
+	return local.ClaimTokenJSON{Token: token, Expires: exp}, nil
 }
 
 // check reads the configuration and reports the channel in would define,
@@ -196,8 +170,8 @@ func (a *channelConfigAPI) check(in local.ChannelConfigJSON) (config.Channel, er
 }
 
 // put changes m to hold the channel in defines and returns it, and whether it
-// needs its target identified: it is new, or on another target, owner or
-// provider than before.
+// needs its owner's claim: it is new, or on another target, owner or provider
+// than before.
 func (a *channelConfigAPI) put(o config.Orchestrator, m *config.Managed, in local.ChannelConfigJSON) (config.Channel, bool, error) {
 	c := channelFromJSON(in)
 	if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == c.Name }); i >= 0 && !o.ManagedChannel(c.Name) {
