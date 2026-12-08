@@ -149,6 +149,26 @@ func TestRegistrationIsPrivateAndASecretSaidInAGroupIsNeverKept(t *testing.T) {
 	assert.False(t, got[2].Registration)
 }
 
+func TestAClaimIsTakenInAServersChannelOrPrivatelyAndItsTokenIsNotKept(t *testing.T) {
+	t.Parallel()
+	s, h := newService(t), newHandler()
+	start(t, s, h)
+	s.push(inGuild(msg("1", "300", "42", "/claim AAAA-BBBB-CCCC")))
+	s.push(msg("2", "71", "42", "/claim  AAAA-BBBB-CCCC "))
+	s.push(msg("3", "71", "42", "/claimed"))
+	h.wait(t, 3)
+	got := h.inbound()
+	assert.True(t, got[0].Claim)
+	assert.True(t, got[0].Group)
+	assert.Equal(t, "300", got[0].Conversation)
+	assert.Equal(t, "AAAA-BBBB-CCCC", got[0].Text)
+	assert.Empty(t, got[0].Raw, "the token is not kept")
+	assert.True(t, got[1].Claim)
+	assert.Equal(t, "AAAA-BBBB-CCCC", got[1].Text)
+	assert.Empty(t, got[1].Raw)
+	assert.False(t, got[2].Claim)
+}
+
 func TestAReplyNamesTheMessageItAnswersAndAForwardDoesNot(t *testing.T) {
 	t.Parallel()
 	s, h := newService(t), newHandler()

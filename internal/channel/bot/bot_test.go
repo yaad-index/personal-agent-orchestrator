@@ -545,6 +545,24 @@ func TestRegisterIsTheRegistrationEntryPointAndItsSecretIsNotARoutedMessage(t *t
 	assert.False(t, h.inbound()[1].Registration, "only the command itself")
 }
 
+func TestClaimIsTakenInAGroupOrPrivatelyAndItsTokenIsNotKept(t *testing.T) {
+	s, h := newServer(t), &handler{res: comm.ChannelResult{Reply: "claimed"}}
+	s.queue(grp(1, 1, 900, -500, "/claim@thebot AAAA-BBBB-CCCC"), priv(2, 2, 900, "/claim  AAAA-BBBB-CCCC "), priv(3, 3, 900, "/claimed it"))
+	start(t, s, h, nil)
+	waitFor(t, func() bool { return len(h.inbound()) == 3 }, "three")
+	in := h.inbound()
+	assert.True(t, in[0].Claim, "in a group")
+	assert.True(t, in[0].Group)
+	assert.Equal(t, "-500", in[0].Conversation)
+	assert.Equal(t, "AAAA-BBBB-CCCC", in[0].Text)
+	assert.Empty(t, in[0].Raw, "the token is not kept")
+	assert.True(t, in[1].Claim, "privately")
+	assert.Equal(t, "AAAA-BBBB-CCCC", in[1].Text)
+	assert.Empty(t, in[1].Raw)
+	assert.False(t, in[2].Claim, "only the command itself")
+	waitFor(t, func() bool { return len(s.sentTo(-500)) == 1 }, "answered in the group")
+}
+
 func TestAddressingByNameTagAndStickyAndReply(t *testing.T) {
 	s, h := newServer(t), &handler{res: comm.ChannelResult{Delivery: &comm.Delivery{}}}
 	reply := priv(5, 5, 900, "yes please")

@@ -715,8 +715,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		}
 		channelConfig = &channelConfigAPI{
 			path: opts.ConfigPath, running: slices.Clone(cfg.Orchestrator.Channels), startEnv: startEnv, adapters: adapters,
-			codes: newIdentifyCodes(time.Now), senders: sendersOn(ids),
+			claims: newClaimTokens(time.Now), senders: sendersOn(ids),
 		}
+		layer.SetClaimer(channelConfig)
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	uiSessions := webui.NewSessions()

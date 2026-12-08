@@ -137,6 +137,8 @@ type Layer struct {
 	identity Identity
 	recorder Recorder
 	defaults Defaults
+	// claimer completes a claim of a conversation as a channel (ADR-0083).
+	claimer  Claimer
 	commands command.Ops
 	// groups are the admitted group conversations: channel, then conversation id,
 	// to the group's name and member policy.

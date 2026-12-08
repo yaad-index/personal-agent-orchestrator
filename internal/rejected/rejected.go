@@ -30,6 +30,9 @@ const (
 	// Registration is an attempt at the registration entry point. Its payload
 	// carries the secret the sender presented, so it is never kept.
 	Registration Kind = "registration"
+	// Claim is a claim of a conversation as a channel (ADR-0083). Its payload
+	// carries the token presented, so it is never kept.
+	Claim Kind = "claim"
 )
 
 // maxName bounds a sender's name as the record keeps it.
@@ -126,8 +129,8 @@ func truncate(p string, n int) string {
 
 // Record notes a rejection. A repeat from the same (channel, sender) updates
 // its entry. A new sender at the cap displaces the entry last seen longest ago.
-// A registration attempt's payload is discarded here, so the secret it carried
-// cannot be stored whatever the caller passes.
+// A registration attempt's or a claim's payload is discarded here, so the
+// secret or token it carried cannot be stored whatever the caller passes.
 func (s *Store) Record(channel, sender, name string, kind Kind, reason, payload string) error {
 	if channel == "" || sender == "" || strings.ContainsRune(channel, 0) {
 		return fmt.Errorf("%w: channel and sender are required", ErrInvalid)
@@ -135,7 +138,7 @@ func (s *Store) Record(channel, sender, name string, kind Kind, reason, payload 
 	switch kind {
 	case Message:
 		payload = truncate(payload, s.opt.MaxPayload)
-	case Registration:
+	case Registration, Claim:
 		payload = ""
 	default:
 		return fmt.Errorf("%w: kind %q", ErrInvalid, kind)

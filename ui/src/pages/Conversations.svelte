@@ -1,11 +1,11 @@
 <script lang="ts">
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import {
     channelConfig,
     putChannel,
-    identifyChannel,
+    claimChannel,
     deleteChannel,
     restartNode,
     node,
@@ -45,12 +45,14 @@
   let groupId = $state("");
   let groupName = $state("");
   let topicId = $state("");
-  // where the channel is when the form opens; moving it, or a new one, needs a code
+  // where the channel is when the form opens; moving it, or a new one, needs its owner's claim
   let was = $state("");
-  // where pao sent the code to, when it did, and until when it can be entered
-  let sentFor = $state("");
+  // the settings a claim token was given for, the token, and until when it can be posted
+  let claimFor = $state("");
+  let token = $state("");
   let expires = $state("");
-  let code = $state("");
+  // the check for the claimed channel, while a token waits
+  let watch: ReturnType<typeof setInterval> | undefined;
 
   // who answers each conversation, by channel name; the agents that could;
   // and the messages each turned away
@@ -121,7 +123,8 @@
     owner = "";
     convWay = "private";
     groupId = groupName = topicId = "";
-    was = sentFor = expires = code = "";
+    stopWatch();
+    was = claimFor = token = expires = "";
     error = "";
     notice = "";
   }
@@ -138,7 +141,8 @@
     topicId = tid ?? "";
     groupName = c.groups?.find((g) => g.id === groupId)?.name ?? "";
     was = whereOf(c);
-    sentFor = expires = code = "";
+    stopWatch();
+    claimFor = token = expires = "";
     error = "";
     notice = "";
   }
@@ -157,24 +161,55 @@
     };
   }
 
-  // a new channel, or one put elsewhere, is saved with the code pao sends there
-  const needsCode = $derived(editing !== "" && whereOf(current()) !== was);
-  // a code sent for where the form no longer says is no use
-  const codeFits = $derived(sentFor !== "" && sentFor === whereOf(current()));
+  // a new channel, or one put elsewhere, is defined by its owner's claim, posted there
+  const needsClaim = $derived(editing !== "" && whereOf(current()) !== was);
+  // a token given for what the form no longer says is no use
+  const claimFits = $derived(claimFor !== "" && claimFor === whereOf(current()));
 
-  async function sendCode() {
+  function stopWatch() {
+    if (watch !== undefined) clearInterval(watch);
+    watch = undefined;
+  }
+  onDestroy(stopWatch);
+
+  async function getToken() {
     const c = current();
     busy = true;
     error = "";
     notice = "";
     try {
-      const r = await identifyChannel(c);
-      sentFor = whereOf(c);
-      expires = new Date(r.expires).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      code = "";
+      const r = await claimChannel(c);
+      claimFor = whereOf(c);
+      token = r.token;
+      const until = new Date(r.expires);
+      // the channel as it was when the token was given: only a change from it is the claim
+      const had = list?.channels.find((x) => x.name === c.name);
+      const before = had ? whereOf(had) : "";
+      expires = until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      stopWatch();
+      // the channel is written when the owner posts the token; look for it until the token expires
+      watch = setInterval(async () => {
+        if (Date.now() > until.getTime()) {
+          stopWatch();
+          return;
+        }
+        try {
+          const l = await channelConfig();
+          const got = l.channels.find((x) => x.name === c.name);
+          if (got && whereOf(got) === claimFor && before !== claimFor) {
+            stopWatch();
+            list = l;
+            editing = "";
+            notice = `${c.name} was claimed by ${c.owner} and saved in ${l.managed_file}. It applies when pao next starts.`;
+            await load();
+          }
+        } catch (err) {
+          onLost(err);
+        }
+      }, 2000);
     } catch (err) {
       onLost(err);
-      error = err instanceof Error ? err.message : "Could not send the code.";
+      error = err instanceof Error ? err.message : "Could not get a claim token.";
     } finally {
       busy = false;
     }
@@ -182,9 +217,8 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    if (needsCode && !codeFits) return;
+    if (needsClaim) return;
     const c = current();
-    if (needsCode) c.code = code.trim();
     busy = true;
     error = "";
     try {
@@ -225,6 +259,14 @@
       onLost(err);
       error = err instanceof Error ? err.message : "Could not restart pao.";
     }
+  }
+
+  // placeOf is where a claim is posted, as the owner finds it
+  function placeOf(c: ChannelConfig): string {
+    if (!c.target || c.target === "private") return "their private chat with the bot";
+    const [gid, tid] = c.target.split("/");
+    const g = c.groups?.find((x) => x.id === gid)?.name || gid;
+    return tid ? `topic ${tid} of the group ${g}` : `the group ${g}`;
   }
 
   function convLabel(c: ChannelConfig): string {
@@ -316,29 +358,33 @@
             {/if}
           </fieldset>
 
-          {#if needsCode}
+          {#if needsClaim}
             <div class="rounded-box flex flex-col gap-2 bg-base-200 p-3 text-sm">
-              <p>pao sends a one-time code to {convLabel(current())}; enter it to show the chat is theirs. A private chat needs the person registered with the bot first.</p>
-              {#if codeFits}
-                <p class="text-success" role="status">Code sent. It works once, until {expires}.</p>
+              <p>{owner.trim() || "The person"} claims it by posting a one-time token in {placeOf(current())}, which shows the chat is theirs. They need to be registered with the bot first.</p>
+              {#if claimFits}
+                <p>Have {owner.trim()} post this in {placeOf(current())} by {expires}:</p>
+                <code class="rounded-box wrap-any select-all bg-base-100 px-3 py-2 font-mono">/claim {token}</code>
+                {#if convWay === "group"}<p class="text-xs opacity-70">In a group where the bot sees only commands addressed to it, add its name: <code>/claim@yourbot {token}</code>.</p>{/if}
+                <p class="flex items-center gap-2 opacity-70" role="status"><span class="d-loading d-loading-dots d-loading-xs"></span> Waiting for the claim. It works once.</p>
                 <div class="flex flex-wrap gap-2">
-                  <input class="d-input d-input-sm" aria-label="Code" bind:value={code} required autocomplete="one-time-code" placeholder="XXXX-XXXX" />
-                  <button type="button" class="d-btn d-btn-sm d-btn-ghost" disabled={busy} onclick={sendCode}>Send another</button>
+                  <button type="button" class="d-btn d-btn-sm d-btn-ghost" disabled={busy} onclick={getToken}>Get another</button>
+                  <button class="d-btn d-btn-sm d-btn-ghost" type="button" onclick={() => { stopWatch(); editing = ""; }}>Cancel</button>
                 </div>
               {:else}
-                <div>
-                  <button type="button" class="d-btn d-btn-sm" disabled={busy || !name.trim() || !provider || !owner.trim()} onclick={sendCode}>
-                    {busy ? "Sending…" : sentFor ? "Send a code for these settings" : "Send a code"}
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" class="d-btn d-btn-sm d-btn-primary" disabled={busy || !name.trim() || !provider || !owner.trim()} onclick={getToken}>
+                    {busy ? "Getting…" : claimFor ? "Get a token for these settings" : "Get a claim token"}
                   </button>
+                  <button class="d-btn d-btn-sm d-btn-ghost" type="button" onclick={() => { stopWatch(); editing = ""; }}>Cancel</button>
                 </div>
               {/if}
             </div>
+          {:else}
+            <div class="flex gap-2">
+              <button class="d-btn d-btn-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+              <button class="d-btn d-btn-ghost" type="button" onclick={() => (editing = "")}>Cancel</button>
+            </div>
           {/if}
-
-          <div class="flex gap-2">
-            <button class="d-btn d-btn-primary" type="submit" disabled={busy || (needsCode && (!codeFits || !code.trim()))}>{busy ? "Saving…" : "Save"}</button>
-            <button class="d-btn d-btn-ghost" type="button" onclick={() => (editing = "")}>Cancel</button>
-          </div>
           <p class="text-xs opacity-60">Saved in <code>{list.managed_file}</code>. It applies when pao next starts.</p>
         </div>
       </form>

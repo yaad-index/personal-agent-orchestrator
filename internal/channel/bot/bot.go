@@ -498,7 +498,11 @@ func (b *Bot) handle(ctx context.Context, u *models.Update) {
 		return
 	}
 
-	if rest, ok := cutCommand(m.Text, "/register"); ok {
+	if rest, ok := cutCommand(m.Text, "/claim"); ok {
+		// A claim is made in the conversation it claims, a group's included
+		// (ADR-0083). Its token is never kept, even in the record.
+		in.Claim, in.Text, in.Raw = true, strings.TrimSpace(rest), ""
+	} else if rest, ok := cutCommand(m.Text, "/register"); ok {
 		in.Registration, in.Text = true, strings.TrimSpace(rest)
 		if group {
 			// A secret said in a group is never kept or tried, even in the record

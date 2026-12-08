@@ -89,6 +89,19 @@ func TestARegistrationAttemptNeverKeepsWhatItCarried(t *testing.T) {
 	assert.NotContains(t, string(raw), "SECRET-ABC-123", "not on disk either")
 }
 
+func TestAClaimNeverKeepsTheTokenItCarried(t *testing.T) {
+	s, _ := open(t, Options{})
+	require.NoError(t, s.Record("chat", "1", "", Claim, "not accepted", "/claim TOKEN-ABC-123"))
+	es, err := s.List()
+	require.NoError(t, err)
+	require.Len(t, es, 1)
+	assert.Equal(t, Claim, es[0].Kind)
+	assert.Empty(t, es[0].Payload)
+	raw, err := os.ReadFile(s.db.Path())
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "TOKEN-ABC-123", "not on disk either")
+}
+
 func TestAPayloadIsTruncatedWithoutSplittingACharacter(t *testing.T) {
 	s, _ := open(t, Options{MaxPayload: 10})
 	require.NoError(t, s.Record("chat", "1", "", Message, "r", strings.Repeat("a", 50)))
