@@ -58,7 +58,7 @@
     <button onclick={load} disabled={busy}>{busy ? "Reading…" : "Read again"}</button>
   </div>
   <p class="muted">
-    A skill is an instruction file a tag carries (ADR-0070). Each agent gets the skills its tags carry, each from its user's own source if it is
+    A skill is an instruction file a tag carries. Each agent gets the skills its tags carry, each from its user's own source if it is
     there and else the node's, copied into <code>.pao/skills/</code> in its working directory and listed in its instructions file. pao delivers
     them as an agent starts and again every minute while it runs.
   </p>

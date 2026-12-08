@@ -50,7 +50,7 @@
     <button onclick={load} disabled={busy}>{busy ? "Reading…" : "Read again"}</button>
   </div>
   <p class="muted">
-    Nodes running pao together form a mesh (ADR-0013, ADR-0017). Each one in the mesh document has an id, the address the others dial, and the
+    Nodes running pao together form a mesh. Each one in the mesh document has an id, the address the others dial, and the
     fingerprint of its key: whoever holds that key is that node. One node is master. It keeps the directory of every node's agents and routes
     to them. A peer is up while its heartbeats arrive.
   </p>

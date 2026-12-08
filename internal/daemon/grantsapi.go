@@ -61,7 +61,7 @@ func (a grantsAPI) AddGrant(_ context.Context, g local.GrantJSON) (local.GrantCh
 		if g.Name != "" {
 			what = "a tag whose bundle holds the tool " + g.Name
 		}
-		return local.GrantChangeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("an agent reaches a tool by a tag it carries, not by a grant (ADR-0065): put %s on agent %s", what, agent)}
+		return local.GrantChangeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("an agent reaches a tool by a tag it carries, not by a grant: put %s on agent %s", what, agent)}
 	}
 	return a.change(g, a.store.Add)
 }

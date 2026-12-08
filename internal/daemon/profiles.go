@@ -404,7 +404,7 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	case !filepath.IsAbs(d.Workdir) || filepath.Clean(d.Workdir) != d.Workdir:
 		return "", fmt.Errorf("%w: workdir must be an absolute path", local.ErrInvalid)
 	case d.Model != "":
-		return "", fmt.Errorf("%w: a model belongs to a template, not an agent (ADR-0065): choose the template that runs the model", local.ErrInvalid)
+		return "", fmt.Errorf("%w: a model belongs to a template, not an agent: choose the template that runs the model", local.ErrInvalid)
 	}
 	template, err := f.draftTemplate(d.Profile)
 	if err != nil {

@@ -19,7 +19,7 @@
 <section>
   <h1>Recipes</h1>
   <p class="muted">
-    A recipe is what a temporary agent is spawned from (ADR-0006): the template it runs on, the tags it carries, its tool set and where its
+    A recipe is what a temporary agent is spawned from: the template it runs on, the tags it carries, its tool set and where its
     working directory comes from. Recipes are files in the recipes directory, or sets pulled into it from git; the node reads them afresh
     on every spawn. Spawn one from <a href="#/agents">Agents</a>.
   </p>
