@@ -1,0 +1,184 @@
+package temp
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
+)
+
+// leftover makes the workdir a temporary agent named name left behind, holding
+// one file the agent wrote.
+func leftover(t *testing.T, e *env, name string) string {
+	t.Helper()
+	dir := e.prov.Dir(name)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("work from before the restart"), 0o600))
+	return dir
+}
+
+func liveSessions(names ...string) func(context.Context) ([]string, error) {
+	return func(context.Context) ([]string, error) { return names, nil }
+}
+
+func TestANameARestartLeftAWorkdirForIsSpawnedAgainAfterItIsHarvested(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Sessions = liveSessions("boss")
+	leftover(t, e, "test")
+
+	p := e.spawn(t, "test")
+	assert.FileExists(t, filepath.Join(p.Workdir, "README.md"), "a fresh workdir")
+	assert.NoFileExists(t, filepath.Join(p.Workdir, "notes.txt"), "never the one left behind")
+
+	hs, err := e.store.List(access.Operator)
+	require.NoError(t, err)
+	require.Len(t, hs, 1, "what was left was harvested first")
+	assert.Equal(t, "test", hs[0].Agent)
+	assert.True(t, hs[0].Complete)
+	assert.Empty(t, hs[0].Tags, "its tags went with the old process: the operator's alone to read")
+	got, err := e.store.Read(access.Operator, hs[0].ID, "notes.txt")
+	require.NoError(t, err)
+	assert.Equal(t, "work from before the restart", string(got))
+}
+
+func TestAWorkdirASessionStillRunsInIsNotReclaimed(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Sessions = liveSessions("test")
+	dir := leftover(t, e, "test")
+
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "test", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrSessionLives)
+	assert.FileExists(t, filepath.Join(dir, "notes.txt"), "left as it is")
+	hs, err := e.store.List(access.Operator)
+	require.NoError(t, err)
+	assert.Empty(t, hs, "and not harvested")
+	_, _, known := e.reg.Lookup("test")
+	assert.False(t, known, "nothing was registered")
+}
+
+func TestAKnownAgentsWorkdirIsNeverReclaimed(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.spawn(t, "tmp-a")
+	reclaimed, err := e.m.reclaim(context.Background(), "tmp-a")
+	require.NoError(t, err)
+	assert.False(t, reclaimed, "a live temporary agent's")
+	require.NoError(t, e.reg.Add(core.Profile{Name: "conf"}))
+	leftover(t, e, "conf")
+	reclaimed, err = e.m.reclaim(context.Background(), "conf")
+	require.NoError(t, err)
+	assert.False(t, reclaimed, "a configured agent's")
+	assert.FileExists(t, filepath.Join(e.prov.Dir("conf"), "notes.txt"))
+}
+
+func TestAWorkdirHarvestedOnlyInPartIsKept(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Harvests = harvest.New(filepath.Join(t.TempDir(), "h"), nil, harvest.WithLimits(1, 4))
+	dir := leftover(t, e, "test")
+
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "test", Requester: access.Operator})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "harvested only in part")
+	assert.ErrorIs(t, err, workdir.ErrExists, "the workdir is still there")
+	assert.FileExists(t, filepath.Join(dir, "notes.txt"), "kept, so nothing is lost")
+}
+
+func TestAtStartEveryWorkdirNoAgentOrSessionHoldsIsReclaimed(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Sessions = liveSessions("busy")
+	leftover(t, e, "gone")
+	leftover(t, e, "busy")
+	e.spawn(t, "alive")
+	require.NoError(t, os.WriteFile(filepath.Join(e.prov.Root, "stray-file"), nil, 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(e.prov.Root, "Not-A-Name"), 0o700))
+
+	e.m.ReclaimOrphans(context.Background())
+	assert.ElementsMatch(t, []string{"busy", "alive", "stray-file", "Not-A-Name"}, dirs(t, e.prov.Root),
+		"only the one no agent and no session holds is gone; nothing else under the root is touched")
+	hs, err := e.store.List(access.Operator)
+	require.NoError(t, err)
+	require.Len(t, hs, 1)
+	assert.Equal(t, "gone", hs[0].Agent)
+}
+
+func TestAtStartANodeWithNoWorkdirsHasNothingToReclaim(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.ReclaimOrphans(context.Background())
+	assert.Empty(t, dirs(t, e.prov.Root))
+}
+
+// sessions is a multiplexer's live sessions, which the fake plane's kill ends.
+type sessions struct{ live map[string]bool }
+
+func (s *sessions) list(context.Context) ([]string, error) {
+	var out []string
+	for n, ok := range s.live {
+		if ok {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func TestTheOperatorEndsATemporaryAgentARestartLeftRunningAndItIsHarvested(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	ss := &sessions{live: map[string]bool{"test": true}}
+	e.m.Sessions = ss.list
+	e.plane.atKill = func(p core.Profile) { ss.live[p.Name] = false }
+	dir := leftover(t, e, "test")
+
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "test", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Contains(t, e.ev.all(), "kill:test", "its session is ended")
+	assert.True(t, res.Harvest.Complete)
+	assert.False(t, res.WorkdirKept)
+	assert.NoDirExists(t, dir, "its workdir is harvested and removed")
+	require.NotEmpty(t, *e.reports)
+	assert.Equal(t, access.Operator, (*e.reports)[len(*e.reports)-1].who, "the operator is told what was harvested")
+
+	e.spawn(t, "test")
+}
+
+func TestOnlyTheOperatorEndsATemporaryAgentARestartLeftAndOnlyOneWithAWorkdir(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	ss := &sessions{live: map[string]bool{"test": true, "stray": true}}
+	e.m.Sessions = ss.list
+	dir := leftover(t, e, "test")
+
+	_, err := e.m.Kill(context.Background(), KillRequest{Name: "test", Requester: access.Subject{Kind: access.KindAgent, Name: "boss"}})
+	require.ErrorIs(t, err, ErrNotFound, "an agent may not: no grant can name it")
+	_, err = e.m.Kill(context.Background(), KillRequest{Name: "stray", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrNotFound, "a session with no temporary agent's workdir is not one pao spawned")
+	assert.NotContains(t, e.ev.all(), "kill:test")
+	assert.NotContains(t, e.ev.all(), "kill:stray")
+	assert.FileExists(t, filepath.Join(dir, "notes.txt"))
+}
+
+func TestTheOperatorsKillClearsAWorkdirWhoseSessionIsAlreadyGone(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Sessions = liveSessions()
+	dir := leftover(t, e, "test")
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "test", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.NotContains(t, e.ev.all(), "kill:test", "no session to end")
+	assert.True(t, res.Harvest.Complete)
+	assert.NoDirExists(t, dir)
+}
+
+func TestTheTemporaryAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Sessions = liveSessions("busy")
+	leftover(t, e, "gone")
+	leftover(t, e, "busy")
+	e.spawn(t, "alive")
+	left, err := e.m.Left(context.Background())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []Left{{Name: "gone"}, {Name: "busy", Running: true}}, left, "not a known agent's")
+}

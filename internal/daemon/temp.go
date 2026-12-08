@@ -124,7 +124,7 @@ func translate(err error) error {
 		return translated{local.ErrNotFound, err}
 	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource):
 		return translated{local.ErrBadRequest, err}
-	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists):
+	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists), errors.Is(err, temp.ErrSessionLives):
 		return translated{local.ErrConflict, err}
 	case errors.Is(err, temp.ErrDenied):
 		return translated{local.ErrForbidden, err}
@@ -185,6 +185,18 @@ func (a tempAPI) holds(name string) bool {
 		}
 	}
 	return false
+}
+
+func (a tempAPI) Left(ctx context.Context) ([]local.LeftJSON, error) {
+	left, err := a.mgr.Left(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]local.LeftJSON, 0, len(left))
+	for _, l := range left {
+		out = append(out, local.LeftJSON{Name: l.Name, Running: l.Running})
+	}
+	return out, nil
 }
 
 func (a tempAPI) Agents() []local.AgentJSON {

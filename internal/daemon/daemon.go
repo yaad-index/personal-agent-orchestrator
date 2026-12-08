@@ -538,6 +538,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	mgr := &temp.Manager{
 		Registry: reg, Plane: plane, Starter: router, Channels: bindings{layer, hook.follow.views, saved},
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
+		Sessions: term.Sessions,
 		Harvests: harvests, Auth: auth, Carries: carried,
 		Recipes: func() (*recipe.Set, error) { return loadRecipes(cfg.Orchestrator) },
 		Locate:  locate, Check: check, Gate: gt, Follow: hook.follow,
@@ -772,6 +773,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if err := tokenFiles.prune(found.keep()); err != nil {
 		return fmt.Errorf("agent tokens: %w", err)
 	}
+	// The workdirs of temporary agents the restart ended, and whose sessions
+	// are gone, are harvested and removed (ADR-0084).
+	mgr.ReclaimOrphans(ctx)
 	adapters, err := wireChannels(cfg, creds, table, layer, ids, rejects)
 	if err != nil {
 		return err

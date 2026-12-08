@@ -148,6 +148,10 @@ type Manager struct {
 	// workdir: called after the agent is stopped and before its workdir is
 	// harvested, so the harvest takes it (ADR-0064 point 7).
 	EndRuns func(ctx context.Context, agent string)
+	// Sessions lists the agents that have a session on the node's multiplexer,
+	// so a workdir a session from before a restart still works in is never
+	// reclaimed (ADR-0084). Nil lists none.
+	Sessions func(ctx context.Context) ([]string, error)
 	// Thresholds flag idle and unused agents; DefaultThresholds if zero.
 	Thresholds registry.Thresholds
 	// Now is the clock; time.Now if nil.
@@ -368,6 +372,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	lock.Lock()
 	defer lock.Unlock()
 
+	// A workdir a restart left behind for this name is harvested and removed
+	// first, so the name can be spawned again (ADR-0084).
+	if _, err := m.reclaim(ctx, name); err != nil {
+		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
+	}
 	dir, err := m.Workdirs.Provision(ctx, name, rec.Source())
 	if err != nil {
 		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
@@ -543,7 +552,24 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 
 	view, ok := m.Registry.TempOf(req.Name)
 	if !ok {
-		return KillResult{}, ErrNotFound
+		// A temporary agent a restart left running is pao's to end, for the
+		// operator alone: its tags went with the process that spawned it, so
+		// no grant can name it (ADR-0084).
+		if req.Requester.Kind != access.KindOperator {
+			return KillResult{}, ErrNotFound
+		}
+		res, err := m.killOrphan(ctx, req.Name)
+		if err != nil {
+			return res, err
+		}
+		if m.Surface != nil && !req.NoReport {
+			text := res.Harvest.Summary()
+			if res.WorkdirKept {
+				text += "\nthe workdir was kept at " + m.Workdirs.Dir(req.Name)
+			}
+			m.Surface(ctx, req.Requester, text)
+		}
+		return res, nil
 	}
 	if !req.Authorized {
 		if err := m.authorize(ctx, req.Requester, access.Kill, access.AgentResource(view.Profile.Name, view.Profile.Tags),

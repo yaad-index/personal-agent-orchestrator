@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ type fakeTemp struct {
 	killRes   KillJSON
 	killErr   error
 	agents    []AgentJSON
+	left      []LeftJSON
 	harvests  []harvest.Manifest
 	harvest   harvest.Manifest
 	file      []byte
@@ -48,6 +50,9 @@ func (f *fakeTemp) Kill(_ context.Context, name string) (KillJSON, error) {
 	return f.killRes, f.killErr
 }
 func (f *fakeTemp) Agents() []AgentJSON { return f.agents }
+func (f *fakeTemp) Left(context.Context) ([]LeftJSON, error) {
+	return f.left, f.err
+}
 func (f *fakeTemp) Harvests(_ context.Context, node string) ([]harvest.Manifest, error) {
 	f.gotNode = node
 	return f.harvests, f.err
@@ -80,7 +85,7 @@ func TestTempRoutesAreAbsentWithoutAnAPI(t *testing.T) {
 func TestTempRoutesNeedTheBearerToken(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{}, WithTemp(&fakeTemp{}))
 	for _, c := range [][2]string{
-		{"GET", "/v1/temp"}, {"POST", "/v1/temp"}, {"DELETE", "/v1/temp/a"},
+		{"GET", "/v1/temp"}, {"POST", "/v1/temp"}, {"DELETE", "/v1/temp/a"}, {"GET", "/v1/temp/left"},
 		{"GET", "/v1/harvests"}, {"GET", "/v1/harvests/a"}, {"GET", "/v1/harvests/a/file?path=x"}, {"DELETE", "/v1/harvests/a"},
 	} {
 		for _, auth := range []string{"", "Bearer nope", token} {
@@ -238,4 +243,21 @@ func TestSpawnPassesExtraTags(t *testing.T) {
 	_, err = c.Spawn(context.Background(), "researcher", "tmp-b", "", "")
 	require.NoError(t, err)
 	assert.Empty(t, f.gotTags, "none unless given")
+}
+
+func TestTheTemporaryAgentsARestartLeftAreListed(t *testing.T) {
+	f := &fakeTemp{}
+	_, url := tempServer(t, f)
+	resp := send(t, "GET", url+"/v1/temp/left", "", map[string]string{"Authorization": "Bearer " + token}, nil)
+	assert.Equal(t, http.StatusOK, resp)
+	f.left = []LeftJSON{{Name: "test", Running: true}}
+	r, err := http.NewRequest("GET", url+"/v1/temp/left", nil)
+	require.NoError(t, err)
+	r.Header.Set("Authorization", "Bearer "+token)
+	res, err := http.DefaultClient.Do(r)
+	require.NoError(t, err)
+	defer func() { _ = res.Body.Close() }()
+	var got []LeftJSON
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
+	assert.Equal(t, []LeftJSON{{Name: "test", Running: true}}, got)
 }

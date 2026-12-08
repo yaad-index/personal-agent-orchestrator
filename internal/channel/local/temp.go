@@ -70,6 +70,14 @@ type SpawnRequestJSON struct {
 	TakeOver bool `json:"take_over,omitempty"`
 }
 
+// LeftJSON is a temporary agent a restart left behind (ADR-0084): pao has no
+// record of it, but its workdir is there, and its session may still run. The
+// operator's kill ends it and harvests its workdir.
+type LeftJSON struct {
+	Name    string `json:"name"`
+	Running bool   `json:"running"`
+}
+
 // SpawnJSON is the answer to a spawn.
 type SpawnJSON struct {
 	Name string `json:"name"`
@@ -83,6 +91,8 @@ type TempAPI interface {
 	Spawn(ctx context.Context, req SpawnRequestJSON) (string, error)
 	Kill(ctx context.Context, name string) (KillJSON, error)
 	Agents() []AgentJSON
+	// Left lists the temporary agents a restart left behind on this node.
+	Left(ctx context.Context) ([]LeftJSON, error)
 	// Harvests lists those held on node; empty is this node.
 	Harvests(ctx context.Context, node string) ([]harvest.Manifest, error)
 	// A harvest on another node has an id qualified by it, as "node:id".
@@ -101,6 +111,7 @@ func (s *Server) registerTemp(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/temp", s.auth(s.spawn))
 	mux.HandleFunc("GET /v1/temp", s.auth(s.listTemp))
 	mux.HandleFunc("DELETE /v1/temp/{name}", s.auth(s.killTemp))
+	mux.HandleFunc("GET /v1/temp/left", s.auth(s.listLeft))
 	mux.HandleFunc("GET /v1/harvests", s.auth(s.listHarvests))
 	mux.HandleFunc("GET /v1/harvests/{id}", s.auth(s.getHarvest))
 	mux.HandleFunc("GET /v1/harvests/{id}/file", s.auth(s.getHarvestFile))
@@ -151,6 +162,18 @@ func (s *Server) listTemp(w http.ResponseWriter, _ *http.Request) {
 		agents = []AgentJSON{}
 	}
 	writeJSON(w, http.StatusOK, agents)
+}
+
+func (s *Server) listLeft(w http.ResponseWriter, r *http.Request) {
+	left, err := s.temp.Left(r.Context())
+	if err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	if left == nil {
+		left = []LeftJSON{}
+	}
+	writeJSON(w, http.StatusOK, left)
 }
 
 func (s *Server) killTemp(w http.ResponseWriter, r *http.Request) {

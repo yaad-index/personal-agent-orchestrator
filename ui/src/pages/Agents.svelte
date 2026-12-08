@@ -2,12 +2,14 @@
   import { onMount } from "svelte";
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
-  import { node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
+  import { node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let agents: Agent[] = $state([]);
+  // temporary agents a restart left behind, which pao ends on the operator's word
+  let left: Left[] = $state([]);
   let tagDefs: Bundle[] = $state.raw([]);
   let rules: Fence[] = $state.raw([]);
   let recipeList: Recipe[] = $state([]);
@@ -47,6 +49,7 @@
     try {
       const [info, b, f, r, cs] = await Promise.all([node(), bundles(), fences(), recipes(), channels()]);
       agents = info.agents;
+      left = await leftAgents().catch(() => []);
       tagDefs = b;
       rules = f;
       recipeList = r;
@@ -96,6 +99,14 @@
     run(a.name + "kill", async () => {
       const res = await kill(a.name);
       return `${a.name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
+    });
+  }
+
+  function endLeft(l: Left) {
+    if (!confirm(`End ${l.name}?${l.running ? " Its session is stopped." : ""} What it made is kept as a harvest first, then its working directory is removed.`)) return;
+    run(l.name + "kill", async () => {
+      const res = await kill(l.name);
+      return `${l.name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
     });
   }
 
@@ -200,6 +211,24 @@
         </li>
       {/each}
     </ul>
+  {/if}
+
+  {#if left.length}
+    <div class="d-card d-card-border bg-base-100">
+      <div class="d-card-body gap-2 p-4">
+        <h2 class="text-sm font-semibold">Left by a restart</h2>
+        <p class="text-sm opacity-70">Temporary agents from before pao last started. pao has no record of them, so they take no messages, and their names can't be started again until they are ended.</p>
+        <ul class="flex flex-col gap-1">
+          {#each left as l (l.name)}
+            <li class="flex flex-wrap items-center gap-2">
+              <span class="wrap-any font-medium">{l.name}</span>
+              <span class={["d-badge d-badge-sm", l.running ? "d-badge-warning" : "d-badge-ghost"]}>{l.running ? "still running" : "stopped"}</span>
+              <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={!!busy} onclick={() => endLeft(l)}>{busy === l.name + "kill" ? "Ending…" : "End and harvest"}</button>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    </div>
   {/if}
 
   <details class="d-collapse d-collapse-arrow d-card-border bg-base-100">
