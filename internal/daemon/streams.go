@@ -277,8 +277,9 @@ func (c *streamControl) takeDropped(agent string) int {
 }
 
 // notice shows the viewer a message of pao's: to each operator privately on the
-// channel the agent is bound to, or on every channel when it is not bound. Never
-// to a group, where readers other than the viewer would see it.
+// channel the agent is bound to, or, when it is not bound, to each operator on
+// the one channel pao reaches them on (ADR-0081), which is a group only where
+// they chose one.
 func (c *streamControl) notice(ctx context.Context, agent, text string) error {
 	m := core.Message{Sender: "pao", Text: text}
 	if ch, ok := c.layer.Bound(agent); ok {

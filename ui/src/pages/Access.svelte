@@ -84,7 +84,7 @@
   let gValue = $state("");
 
   const current = $derived(persons.find((p) => p.name === editing));
-  // A permission channel is one of the person's own channels, as pao runs them.
+  // The channel pao reaches a person on is one of their own, as pao runs them.
   const ownChannels = $derived(chans.filter((c) => c.owner === editing && c.applied).map((c) => c.name));
 
   async function load() {
@@ -194,7 +194,7 @@
   function savePermission(p: Person) {
     run(async () => {
       await setPermission(p.name, draftPermission);
-      return draftPermission ? `pao asks ${p.name}'s questions in ${draftPermission}.` : `pao asks ${p.name}'s questions in their private conversation.`;
+      return draftPermission ? `pao reaches ${p.name} in ${draftPermission}.` : `pao reaches ${p.name} on the first of their channels, privately.`;
     });
   }
 
@@ -428,7 +428,7 @@
                     {/if}
                   </div>
                   <div class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-                    <span class="opacity-70">Questions</span><span class="wrap-any">{p.permission || "private chat"}</span>
+                    <span class="opacity-70">Reached on</span><span class="wrap-any">{p.permission || (p.reaches ? `${p.reaches}, privately` : "nowhere yet")}</span>
                     {#if own.length}<span class="opacity-70">Owns</span><span class="wrap-any">{own.join(", ")}</span>{/if}
                     {#if p.skills}<span class="opacity-70">Skills</span><code class="wrap-any">{p.skills}</code>{/if}
                   </div>
@@ -445,10 +445,10 @@
                     <button class="d-btn d-btn-xs" disabled={busy} onclick={() => toggleOperator(current)}>{current.operator ? "Stop" : "Allow"}</button>
                   </div>
                   <label class="flex flex-col gap-1">
-                    <span>Questions go to</span>
+                    <span>pao reaches them on (notices, task results, questions)</span>
                     <span class="flex gap-2">
                       <select class="d-select d-select-sm min-w-0 flex-1" bind:value={draftPermission}>
-                        <option value="">private chat</option>
+                        <option value="">first of theirs, privately{current.reaches && !current.permission ? ` (${current.reaches})` : ""}</option>
                         {#each ownChannels as c (c)}<option value={c}>{c}</option>{/each}
                         {#if draftPermission && !ownChannels.includes(draftPermission)}<option value={draftPermission}>{draftPermission}</option>{/if}
                       </select>

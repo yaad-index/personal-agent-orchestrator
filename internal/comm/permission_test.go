@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // permissionSetup is a layer with three channels on the provider tg: alice's
@@ -79,4 +81,53 @@ func TestAQuestionAboutAnAgentOfANonOperatorStillReachesTheOperator(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs),
 		"the operator, who answers it, privately and once; never bob, who may not answer it")
+}
+
+// twoProviders is permissionSetup with a second provider, dc, that carries
+// alice's private channel dcdm too: she is reached through two services.
+func twoProviders(t *testing.T) (*Layer, *fakeIdentity, map[string]*convChannel) {
+	t.Helper()
+	l, id, chs := permissionSetup(t)
+	id.bound["dc\x00od"] = "alice"
+	l.SetProviders(map[string]string{"chat": "tg", "team": "tg", "bobdm": "tg", "dcdm": "dc"})
+	l.SetScopes(map[string]Scope{"chat": {Owner: "alice"}, "team": {Owner: "alice", Conversation: "-5"}, "bobdm": {Owner: "bob"}, "dcdm": {Owner: "alice"}})
+	chs["dcdm"] = &convChannel{name: "dcdm", l: l, got: map[string][]string{}}
+	l.AddChannel(chs["dcdm"])
+	return l, id, chs
+}
+
+func TestAPersonOnTwoServicesIsReachedOnceOnTheFirstOfTheirs(t *testing.T) {
+	l, _, chs := twoProviders(t)
+	_, err := l.NotifyAgent(context.Background(), "a", question)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs),
+		"once, on the first of her channels in order; not again on the other service (ADR-0081)")
+
+	_, err = l.NotifyOperators(context.Background(), core.Message{Sender: "pao", Text: "task done"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"task done"}}}, taken(chs), "a node message too")
+
+	_, err = l.NotifyAgent(context.Background(), "b", question)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs), "and the operator's copy of another user's question")
+
+	ch, set, ok := l.Reaches("alice")
+	assert.Equal(t, "chat", ch)
+	assert.False(t, set)
+	assert.True(t, ok)
+}
+
+func TestAPersonIsReachedOnlyOnTheChannelTheyChose(t *testing.T) {
+	l, id, chs := twoProviders(t)
+	id.permission["alice"] = "dcdm"
+	_, err := l.NotifyAgent(context.Background(), "a", question)
+	require.NoError(t, err)
+	_, err = l.NotifyOperators(context.Background(), core.Message{Sender: "pao", Text: "task done"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"dcdm": {"od": {"allow?", "task done"}}}, taken(chs), "her question and the node's message, on the service she chose alone")
+
+	id.permission["alice"] = "team"
+	_, err = l.NotifyOperators(context.Background(), core.Message{Sender: "pao", Text: "task done"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"team": {"-5": {"task done"}}}, taken(chs), "a group she chose is where she is reached")
 }
