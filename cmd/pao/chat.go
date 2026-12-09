@@ -162,11 +162,18 @@ func parseDecision(line string) (decision, id, reason string, ok bool) {
 		return "", "", "", false
 	}
 	switch f[0] {
-	case "/allow", "/always":
+	case "/allow":
 		if len(f) != 2 {
 			return "", "", "", false
 		}
-		return strings.TrimPrefix(f[0], "/"), f[1], "", true
+		return "allow", f[1], "", true
+	case "/always":
+		// what it remembers: exactly this, or a command with "any" arguments
+		// (ADR-0091)
+		if len(f) > 3 {
+			return "", "", "", false
+		}
+		return "always", f[1], strings.Join(f[2:], " "), true
 	case "/deny":
 		return "deny", f[1], strings.Join(f[2:], " "), true
 	}

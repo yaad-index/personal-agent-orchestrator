@@ -153,6 +153,14 @@ A shell command is decided command by command. The line is parsed the way the sh
 {"tool": "Bash", "command": {"binary": "make", "args": ["test"]}, "effect": "allow", "source": "operator"}
 ```
 
+"Always" alone remembers exactly the command. `/pao always <question> any` remembers each command the line runs with any arguments: `make test` then covers `make build` and `make -j4`. Chat offers it as a button, and so does the UI's Approvals page. Only the arguments are widened: `make test` remembered with any arguments still asks about `make test > out`, `sudo make test` or `/usr/bin/make test`. A program with subcommands, such as `git`, is then trusted with all of them, `git push` included, so the question names the programs it would remember. The rule is stored with its `scope` and no arguments:
+
+```json
+{"tool": "Bash", "command": {"binary": "make"}, "scope": "any", "effect": "allow", "source": "operator"}
+```
+
+A pao from before scopes refuses a policy file that holds such a rule, as it refuses any field it does not know, and does not start. Before rolling a node back to such a version, take back its approvals remembered with any arguments.
+
 A line that only reads runs unasked, wherever reads do (`read` in `gate.auto_allow`, the default). Every command in it must be a plain call of a reader: `ls`, `cat`, `head`, `tail`, `wc`, `stat`, `file`, `du`, `df`, `tree`, `realpath`, `readlink`, `basename`, `dirname`, `pwd`, `grep`, `rg`, `fd`, `find`, `which`, `type`, `whereis`, `sort`, `uniq`, `cut`, `tr`, `nl`, `tac`, `column`, `diff`, `comm`, `jq`, `date`, `whoami`, `id`, `uname`, `hostname`, `uptime`, `free`, `ps`, `printenv`, `echo`, `printf` or `cd`. A plain call is:
 - run by name, not by a path;
 - not under `sudo`, a wrapper or an environment assignment;

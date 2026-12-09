@@ -55,6 +55,29 @@ func TestAnAnswerToRememberIsRememberedByTheNodeThatAsked(t *testing.T) {
 	assert.Equal(t, "rule", d.Via)
 }
 
+// An "always" with a scope reaches the node that asked with its scope, and that
+// node remembers the command that widely (ADR-0091).
+func TestAScopedAlwaysIsRememberedByTheNodeThatAskedWithItsScope(t *testing.T) {
+	_, a, b := meshWithRecipes(t)
+	ctx := context.Background()
+
+	res := askGate(t, b, "Bash", `{"command":"make test"}`)
+	require.NoError(t, a.client.Decide(ctx, nextQuestion(t, b), "always", "any"))
+	assert.True(t, decisionWithin(t, res).Allow)
+
+	d := decisionWithin(t, askGate(t, b, "Bash", `{"command":"make build"}`))
+	assert.True(t, d.Allow, "make with other arguments needs no question on that node now")
+	assert.Equal(t, "rule", d.Via)
+	assert.Error(t, a.client.Decide(ctx, "n-b.q9", "always", "binary"), "a scope pao does not know is refused")
+}
+
+// A node refuses an "always" the master carried with a scope it does not know,
+// before it reaches any question.
+func TestANodeRefusesAnAlwaysWithAScopeItDoesNotKnow(t *testing.T) {
+	_, err := meshNodeServer{}.Decide(context.Background(), &pb.DecideRequest{QuestionId: "n-b.q1", Decision: pb.Decision_DECISION_ALWAYS, Scope: "binary"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
 func TestTheMasterAnswersItsOwnQuestionsByEitherForm(t *testing.T) {
 	_, a, _ := meshWithRecipes(t)
 	ctx := context.Background()

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { questions, decide, remembered, forget, fences, type Question, type Remembered, type Fence } from "../lib/api";
+  import { questions, decide, remembered, forget, fences, type Question, type Remembered, type Fence, type Scope } from "../lib/api";
   import { commandLine } from "../lib/policy";
   import { toolOf } from "../lib/capabilities";
   import FenceLine from "../components/FenceLine.svelte";
@@ -69,11 +69,11 @@
       .filter((l) => !l.startsWith("answer:"))
       .join("\n");
 
-  async function answer(q: Question, decision: "allow" | "always" | "deny") {
+  async function answer(q: Question, decision: "allow" | "always" | "deny", scope: Scope = "") {
     busy = q.id;
     error = "";
     try {
-      await decide(q.id, decision, decision === "deny" ? (reasons[q.id] || "").trim() : "");
+      await decide(q.id, decision, decision === "deny" ? (reasons[q.id] || "").trim() : "", scope);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not answer.";
@@ -87,6 +87,9 @@
   // what is the approval as it reads: the input it allows, the command, or
   // the pattern when it is not one input
   const what = (r: Remembered) => (r.command ? commandLine(r.command) : r.input ?? r.match ?? "");
+
+  // what a scoped approval covers beyond what it shows
+  const scopeNote: Record<string, string> = { any: "with any arguments" };
 
   async function revoke(r: Remembered, i: number) {
     if (!confirm(`Take back the approval of ${toolOf(r)}? The next such call is asked again.`)) return;
@@ -134,7 +137,12 @@
               <pre class="wrap-any max-h-72 overflow-auto rounded-field bg-base-200 p-3 text-sm whitespace-pre-wrap">{asked(q.text)}</pre>
               <div class="flex flex-wrap items-center gap-2">
                 <button class="d-btn d-btn-sm d-btn-primary" disabled={!!busy} onclick={() => answer(q, "allow")}>Allow once</button>
-                <button class="d-btn d-btn-sm d-btn-outline" disabled={!!busy} onclick={() => answer(q, "always")}>Always allow</button>
+                {#if q.binaries?.length}
+                  <button class="d-btn d-btn-sm d-btn-outline" disabled={!!busy} onclick={() => answer(q, "always")} title="Remember exactly this command">Always: exactly this</button>
+                  <button class="d-btn d-btn-sm d-btn-outline" disabled={!!busy} onclick={() => answer(q, "always", "any")} title="Remember these programs with any arguments">Always: {q.binaries.join(", ")}, any arguments</button>
+                {:else}
+                  <button class="d-btn d-btn-sm d-btn-outline" disabled={!!busy} onclick={() => answer(q, "always")}>Always allow</button>
+                {/if}
                 <input class="d-input d-input-sm min-w-48 flex-1" aria-label="Reason to deny" placeholder="why not (optional, the agent reads it)" bind:value={reasons[q.id]} />
                 <button class="d-btn d-btn-sm d-btn-outline d-btn-error" disabled={!!busy} onclick={() => answer(q, "deny")}>Deny</button>
               </div>
@@ -163,6 +171,7 @@
                 <div class="wrap-any font-medium" title={r.tool}>{toolOf(r)}</div>
                 <code class="wrap-any block whitespace-pre-wrap" title={r.command ? JSON.stringify(r.command) : r.match}>{what(r)}</code>
                 {#if !r.command && !r.input}<div class="text-xs opacity-70">any request matching this pattern</div>{/if}
+                {#if r.command && r.scope}<div class="text-xs opacity-70">{scopeNote[r.scope]}</div>{/if}
               </div>
               <button class="d-btn d-btn-sm d-btn-ghost text-error" disabled={!!busy} onclick={() => revoke(r, i)}>{busy === `rule${i}` ? "Taking back…" : "Take back"}</button>
             </li>

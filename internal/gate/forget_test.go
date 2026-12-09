@@ -60,7 +60,7 @@ func TestForgetTakesBackAnApprovalAndKeepsEveryOtherRule(t *testing.T) {
 	_, ok := p.Lookup(approved.Tool, input)
 	require.True(t, ok)
 
-	changed, err := p.Forget(approved.Tool, approved.Match, nil)
+	changed, err := p.Forget(approved.Tool, approved.Match, nil, ScopeExact)
 
 	require.NoError(t, err)
 	assert.True(t, changed)
@@ -78,7 +78,7 @@ func TestForgetTakesBackAnApprovalAndKeepsEveryOtherRule(t *testing.T) {
 func TestForgetTakesBackACommandApproval(t *testing.T) {
 	p, path := storedPolicy(t, []Rule{approvedC, fridgeOff})
 
-	changed, err := p.Forget(action.ShellTool, "", &action.Command{Binary: "uname", Args: []string{"-s"}})
+	changed, err := p.Forget(action.ShellTool, "", &action.Command{Binary: "uname", Args: []string{"-s"}}, ScopeExact)
 
 	require.NoError(t, err)
 	assert.True(t, changed)
@@ -96,11 +96,11 @@ func TestForgetMatchesTheCommandWhole(t *testing.T) {
 		"as root":    {Binary: "uname", Args: []string{"-s"}, Sudo: true},
 		"elsewhere":  {Binary: "uname", Args: []string{"-s"}, Host: "h"},
 	} {
-		changed, err := p.Forget(action.ShellTool, "", &c)
+		changed, err := p.Forget(action.ShellTool, "", &c, ScopeExact)
 		require.NoError(t, err, name)
 		assert.False(t, changed, name)
 	}
-	changed, err := p.Forget(action.ShellTool, "", nil)
+	changed, err := p.Forget(action.ShellTool, "", nil, ScopeExact)
 	require.NoError(t, err)
 	assert.False(t, changed, "a match is not a command")
 	assert.True(t, p.AdmitsCommands(action.ShellTool, []action.Command{uname}))
@@ -115,11 +115,11 @@ func TestForgetNeverTouchesARuleThatIsNotAnApproval(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, r := range []Rule{fridgeOff, byHand, askAlways} {
-		changed, err := p.Forget(r.Tool, r.Match, nil)
+		changed, err := p.Forget(r.Tool, r.Match, nil, ScopeExact)
 		require.NoError(t, err)
 		assert.False(t, changed, r.Tool)
 	}
-	changed, err := p.Forget("Read", "", nil)
+	changed, err := p.Forget("Read", "", nil, ScopeExact)
 	require.NoError(t, err)
 	assert.False(t, changed, "a builtin rule is not an approval")
 
@@ -135,7 +135,7 @@ func TestForgetNeverTouchesARuleThatIsNotAnApproval(t *testing.T) {
 func TestForgetTakesEveryCopy(t *testing.T) {
 	p, path := storedPolicy(t, []Rule{approved, fridgeOff, approved})
 
-	changed, err := p.Forget(approved.Tool, approved.Match, nil)
+	changed, err := p.Forget(approved.Tool, approved.Match, nil, ScopeExact)
 
 	require.NoError(t, err)
 	assert.True(t, changed)
@@ -149,7 +149,7 @@ func TestForgetThatCannotWriteChangesNothing(t *testing.T) {
 	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
 	p.path = filepath.Join(blocker, "policy.json")
 
-	changed, err := p.Forget(approved.Tool, approved.Match, nil)
+	changed, err := p.Forget(approved.Tool, approved.Match, nil, ScopeExact)
 
 	require.Error(t, err)
 	assert.False(t, changed)
@@ -160,12 +160,12 @@ func TestForgetThatCannotWriteChangesNothing(t *testing.T) {
 func TestARememberedApprovalCanBeForgotten(t *testing.T) {
 	p, _ := storedPolicy(t, nil)
 	require.NoError(t, p.Remember("pao.books__search", `{"q":"y"}`))
-	require.NoError(t, p.RememberCommands(action.ShellTool, []action.Command{uname}))
+	require.NoError(t, p.RememberCommands(action.ShellTool, []action.Command{uname}, ScopeExact))
 	got := p.Remembered()
 	require.Len(t, got, 2)
 
 	for _, r := range got {
-		changed, err := p.Forget(r.Tool, r.Match, r.Command)
+		changed, err := p.Forget(r.Tool, r.Match, r.Command, ScopeExact)
 		require.NoError(t, err)
 		assert.True(t, changed)
 	}
@@ -189,10 +189,10 @@ func TestForgetTakesBackOnlyTheNamedToolsApproval(t *testing.T) {
 	otherC.Tool = "pao.exec"
 	p, _ := storedPolicy(t, []Rule{approved, other, approvedC, otherC})
 
-	changed, err := p.Forget(approved.Tool, approved.Match, nil)
+	changed, err := p.Forget(approved.Tool, approved.Match, nil, ScopeExact)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	changed, err = p.Forget(action.ShellTool, "", &uname)
+	changed, err = p.Forget(action.ShellTool, "", &uname, ScopeExact)
 	require.NoError(t, err)
 	assert.True(t, changed)
 
@@ -245,7 +245,7 @@ func TestAnApprovalStoredTwiceIsListedOnceAndForgottenWhole(t *testing.T) {
 	got := p.Remembered()
 
 	require.Len(t, got, 3, "each approval is listed once, however often the file holds it, and two commands are two")
-	changed, err := p.Forget(approved.Tool, approved.Match, nil)
+	changed, err := p.Forget(approved.Tool, approved.Match, nil, ScopeExact)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	require.Len(t, p.Remembered(), 2)

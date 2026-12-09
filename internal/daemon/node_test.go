@@ -31,6 +31,7 @@ func TestAWaitingQuestionIsListedUntilTheOperatorAnswersIt(t *testing.T) {
 	assert.Equal(t, "a", qs[0].Agent)
 	assert.Equal(t, "Bash", qs[0].Tool)
 	assert.Contains(t, qs[0].Text, `"command":"make"`)
+	assert.Equal(t, []string{"make"}, qs[0].Binaries, "the program an always may remember more widely")
 
 	require.NoError(t, n.client.Decide(ctx, id, "allow", ""))
 	assert.True(t, decisionWithin(t, res).Allow)

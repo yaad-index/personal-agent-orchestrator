@@ -30,6 +30,8 @@ type Ops interface {
 	// is "pause" or "resume".
 	Log(ctx context.Context, agent, action string) error
 	// Decide answers a gate question: decision is "allow", "always" or "deny".
+	// reason is the rest of the answer: a denial's reason, or the scope an
+	// "always" remembers (ADR-0091).
 	Decide(ctx context.Context, id, decision, reason string) error
 	// Choose answers a menu an agent waits on (ADR-0067 point 3): choice is an
 	// option's number, "leave" or "stop".
@@ -154,7 +156,7 @@ var table = []spec{
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", operator: true, run: runView},
 	{word: "log", args: "<agent> pause|resume", about: "stop sending an agent's output to its log channel, or start again; what it says meanwhile is not sent later", operator: true, run: runLog},
 	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", operator: true, run: decide("allow")},
-	{word: "always", args: "<question>", about: "allow what a gate question asks, and remember it", operator: true, run: decide("always")},
+	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", operator: true, run: decide("always")},
 	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", operator: true, run: decide("deny")},
 	{word: "choose", args: "<question> <option>|leave|stop", about: "answer a menu an agent waits on: send the keys of an option by its number, send nothing, or stop the agent", operator: true, run: runChoose},
 }
@@ -373,7 +375,10 @@ func runChoose(ctx context.Context, ops Ops, _ Caller, args []string, _ string) 
 
 func decide(decision string) func(context.Context, Ops, Caller, []string, string) (Result, bool) {
 	return func(ctx context.Context, ops Ops, _ Caller, args []string, rest string) (Result, bool) {
-		if len(args) == 0 || (decision != "deny" && len(args) != 1) {
+		switch {
+		case len(args) == 0:
+			return Result{}, false
+		case decision == "allow" && len(args) != 1, decision == "always" && len(args) > 2:
 			return Result{}, false
 		}
 		_, reason := cut(rest)

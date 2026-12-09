@@ -224,6 +224,7 @@ func TestViewAndDecide(t *testing.T) {
 		"/pao log coder resume":            "log|coder|resume",
 		"/pao allow q3":                    "decide|q3|allow|",
 		"/pao always s2.q3":                "decide|s2.q3|always|",
+		"/pao always q3 any":               "decide|q3|always|any",
 		"/pao deny q3":                     "decide|q3|deny|",
 		"/pao deny q3 not on main, please": "decide|q3|deny|not on main, please",
 		"/pao choose n1.p2 2":              "choose|n1.p2|2",
@@ -234,7 +235,7 @@ func TestViewAndDecide(t *testing.T) {
 		assert.Equal(t, []string{want}, ops.calls, "%q", text)
 		assert.NotEmpty(t, res.Reply)
 	}
-	for _, text := range []string{"/pao view coder", "/pao view coder stop", "/pao log coder", "/pao log coder stop", "/pao allow", "/pao allow q3 because", "/pao deny", "/pao choose p2", "/pao choose p2 2 3"} {
+	for _, text := range []string{"/pao view coder", "/pao view coder stop", "/pao log coder", "/pao log coder stop", "/pao allow", "/pao allow q3 because", "/pao always", "/pao always q3 any more", "/pao deny", "/pao choose p2", "/pao choose p2 2 3"} {
 		ops := &fakeOps{}
 		res := Run(context.Background(), ops, operator, text)
 		assert.Empty(t, ops.calls, "%q", text)

@@ -161,6 +161,8 @@ func TestParseDecision(t *testing.T) {
 		{"/deny q3 not on prod, sorry", "deny", "q3", "not on prod, sorry", true},
 		{"/allow s2.q3", "allow", "s2.q3", "", true},
 		{"/always n-b.q12", "always", "n-b.q12", "", true},
+		{"/always q4 any", "always", "q4", "any", true},
+		{"/always q4 any more", "", "", "", false},
 		{"/deny n-b.q3 too risky", "deny", "n-b.q3", "too risky", true},
 		{"/allow s2.x3", "", "", "", false},
 		{"/allow .q3", "", "", "", false},

@@ -259,6 +259,8 @@ func TestPostDecision(t *testing.T) {
 		{`{"id":"q1","decision":"allow"}`, gate.Answer{Allow: true}},
 		{`{"id":"q2","decision":"always"}`, gate.Answer{Allow: true, Remember: true}},
 		{`{"id":"q3","decision":"deny","reason":"not now"}`, gate.Answer{Reason: "not now"}},
+		{`{"id":"q4","decision":"always","scope":"any"}`, gate.Answer{Allow: true, Remember: true, Scope: gate.ScopeAny}},
+		{`{"id":"q5","decision":"always","scope":"any","reason":"ignored"}`, gate.Answer{Allow: true, Remember: true, Scope: gate.ScopeAny}},
 	} {
 		resp := do(t, ts, "POST", "/v1/decisions", tc.body, bearer())
 		assert.Equal(t, http.StatusOK, resp.StatusCode, tc.body)
@@ -266,6 +268,8 @@ func TestPostDecision(t *testing.T) {
 	assert.Equal(t, gate.Answer{Allow: true}, fd.got["q1"])
 	assert.Equal(t, gate.Answer{Allow: true, Remember: true}, fd.got["q2"])
 	assert.Equal(t, gate.Answer{Reason: "not now"}, fd.got["q3"])
+	assert.Equal(t, gate.Answer{Allow: true, Remember: true, Scope: gate.ScopeAny}, fd.got["q4"])
+	assert.Equal(t, gate.Answer{Allow: true, Remember: true, Scope: gate.ScopeAny}, fd.got["q5"])
 }
 
 func TestPostDecisionRejects(t *testing.T) {
@@ -277,6 +281,8 @@ func TestPostDecisionRejects(t *testing.T) {
 		"no decision":      `{"id":"q1"}`,
 		"no id":            `{"decision":"allow"}`,
 		"unknown field":    `{"id":"q1","decision":"allow","x":1}`,
+		"unknown scope":    `{"id":"q1","decision":"always","scope":"binary"}`,
+		"no flags scope":   `{"id":"q1","decision":"always","scope":"flags"}`,
 	} {
 		resp := do(t, ts, "POST", "/v1/decisions", body, bearer())
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, name)

@@ -61,9 +61,14 @@ func (c *Client) PostReply(ctx context.Context, sender, text, kind, value, reply
 	return out, nil
 }
 
-// Decide answers a gate question: decision is "allow", "always" or "deny".
-func (c *Client) Decide(ctx context.Context, id, decision, reason string) error {
-	body, err := json.Marshal(decisionRequest{ID: id, Decision: decision, Reason: reason})
+// Decide answers a gate question: decision is "allow", "always" or "deny", and
+// rest a denial's reason or the scope an "always" remembers (ADR-0091).
+func (c *Client) Decide(ctx context.Context, id, decision, rest string) error {
+	d := decisionRequest{ID: id, Decision: decision, Reason: rest}
+	if decision == "always" {
+		d = decisionRequest{ID: id, Decision: decision, Scope: rest}
+	}
+	body, err := json.Marshal(d)
 	if err != nil {
 		return err
 	}

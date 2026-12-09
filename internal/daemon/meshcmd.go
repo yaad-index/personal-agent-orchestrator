@@ -319,7 +319,7 @@ func (c meshCommands) Decide(ctx context.Context, nodeID, question string, ans g
 	}
 	ctx, cancel := context.WithTimeout(ctx, readCallTimeout)
 	defer cancel()
-	_, err = cl.Decide(ctx, &pb.DecideRequest{RequestId: id, QuestionId: question, Decision: d, Reason: ans.Reason})
+	_, err = cl.Decide(ctx, &pb.DecideRequest{RequestId: id, QuestionId: question, Decision: d, Reason: ans.Reason, Scope: string(ans.Scope)})
 	return fromStatus(err)
 }
 

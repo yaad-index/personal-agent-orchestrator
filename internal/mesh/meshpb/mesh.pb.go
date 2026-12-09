@@ -1362,9 +1362,12 @@ type DecideRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Node-qualified, as the operator saw it: "<node>.q<n>".
-	QuestionId    string   `protobuf:"bytes,2,opt,name=question_id,json=questionId,proto3" json:"question_id,omitempty"`
-	Decision      Decision `protobuf:"varint,3,opt,name=decision,proto3,enum=pao.mesh.v1.Decision" json:"decision,omitempty"`
-	Reason        string   `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	QuestionId string   `protobuf:"bytes,2,opt,name=question_id,json=questionId,proto3" json:"question_id,omitempty"`
+	Decision   Decision `protobuf:"varint,3,opt,name=decision,proto3,enum=pao.mesh.v1.Decision" json:"decision,omitempty"`
+	Reason     string   `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// What an always remembers of a command: "" for exactly it, "any" for it
+	// with any arguments (ADR-0091).
+	Scope         string `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1423,6 +1426,13 @@ func (x *DecideRequest) GetDecision() Decision {
 func (x *DecideRequest) GetReason() string {
 	if x != nil {
 		return x.Reason
+	}
+	return ""
+}
+
+func (x *DecideRequest) GetScope() string {
+	if x != nil {
+		return x.Scope
 	}
 	return ""
 }
@@ -2610,14 +2620,15 @@ const file_pao_mesh_v1_mesh_proto_rawDesc = "" +
 	"WatchEntry\x12\x12\n" +
 	"\x04time\x18\x01 \x01(\tR\x04time\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x18\n" +
-	"\ahistory\x18\x03 \x01(\bR\ahistory\"\x9a\x01\n" +
+	"\ahistory\x18\x03 \x01(\bR\ahistory\"\xb0\x01\n" +
 	"\rDecideRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
 	"\vquestion_id\x18\x02 \x01(\tR\n" +
 	"questionId\x121\n" +
 	"\bdecision\x18\x03 \x01(\x0e2\x15.pao.mesh.v1.DecisionR\bdecision\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"W\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x14\n" +
+	"\x05scope\x18\x05 \x01(\tR\x05scope\"W\n" +
 	"\vPostedQuery\x12\x18\n" +
 	"\achannel\x18\x01 \x01(\tR\achannel\x12.\n" +
 	"\x13platform_message_id\x18\x02 \x01(\tR\x11platformMessageId\"X\n" +

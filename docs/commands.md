@@ -105,7 +105,7 @@ The tool takes a host and one command, `{"host": "deploy@web1", "command": "sudo
   1. A deny rule in `policy.json` or a tag's `policy`, or the deny set of any carried tag naming the host, refuses the call outright, with the reason. A deny wins over every admit.
   2. A command no carried tag naming the host admits is put to the operator, with the reason beside it. An unattended run, where no one answers, is refused.
   3. A command a carried tag admits runs without a question only for a task under standing authorization ([tasks.md](tasks.md), "Running unattended"), and only when a tag that admits it is listed in `unattended_tags` and carried by the task. A command only an attended tag admits is asked. Otherwise the operator is asked, as for any action.
-  4. Answering "always" remembers the exact command on that host, by its components, never as a pattern. It admits nothing on another host. The UI's Approvals page lists what is remembered and takes an approval back.
+  4. Answering "always" remembers the exact command on that host, by its components, never as a pattern. It admits nothing on another host. Answering `/pao always <question> any` remembers it with any arguments, still only on that host, as for a shell command ([tasks.md](tasks.md)). The UI's Approvals page lists what is remembered and takes an approval back.
 - **A rule matching the host.** A deny or ask rule's `match` reads the call's input, the host included, so a rule can fence one host: `match: '"host":"deploy@web2"'`.
 - **The output** comes back to the agent as data, with the exit status.
 

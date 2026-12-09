@@ -264,6 +264,32 @@ func TestAQuestionOffersItsAnswersAsActionsThatAreItsTypedCommands(t *testing.T)
 	<-res
 }
 
+// A question about commands an "always" may remember more widely offers that,
+// naming the programs it would cover (ADR-0091).
+func TestAQuestionAboutCommandsOffersAWiderAlways(t *testing.T) {
+	b := newBoard()
+	p := NewPending(b)
+	go func() {
+		_, _ = p.Ask(context.Background(), Request{Agent: "a", Tool: "Bash", Binaries: []string{"cd", "make"}}, `{"command":"cd x && make test"}`)
+	}()
+	q := <-b.asked
+	assert.Equal(t, []core.Action{
+		{Label: "ALLOW", Command: "/pao allow q1"},
+		{Label: "ALWAYS", Command: "/pao always q1"},
+		{Label: "ALWAYS: cd, make, ANY ARGS", Command: "/pao always q1 any"},
+		{Label: "DENY", Command: "/pao deny q1"},
+	}, q.Actions)
+	for _, a := range q.Actions {
+		assert.Contains(t, q.Text, a.Command+" ", "every action is a command the text names")
+	}
+	assert.Contains(t, q.Text, "/pao always q1  (allow and remember exactly this)")
+	assert.NotContains(t, q.Text, "flags")
+	assert.Contains(t, q.Text, "/pao always q1 any  (remember cd, make with any arguments)")
+	assert.Equal(t, []string{"cd", "make"}, q.Binaries)
+	assert.Equal(t, []string{"cd", "make"}, p.List()[0].Binaries, "listed with the question")
+	require.NoError(t, p.Answer("q1", Answer{Allow: true}))
+}
+
 func TestASettledQuestionIsClosedWithItsOutcome(t *testing.T) {
 	for _, c := range []struct {
 		ans  Answer

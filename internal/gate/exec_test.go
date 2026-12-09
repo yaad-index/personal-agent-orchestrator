@@ -139,6 +139,20 @@ func TestAlwaysRemembersAnExecCommandForThatHostAlone(t *testing.T) {
 	assert.Equal(t, "deploy", rules[0].Command.User)
 }
 
+// An exec command remembered with any arguments is that, on that host alone,
+// and the question names its program (ADR-0091).
+func TestAnExecCommandRememberedWithAnyArgumentsStaysOnItsHost(t *testing.T) {
+	asker := &fakeAsker{ans: Answer{Allow: true, Remember: true, Scope: ScopeAny}}
+	g, _ := newGate(t, "", nil, asker)
+	g.Grants = &oneGrant{}
+	assert.Equal(t, "operator", g.Decide(context.Background(), execReq("df -h")).Via)
+	assert.Equal(t, [][]string{{"df"}}, asker.binaries)
+
+	asker.ans = Answer{Allow: false}
+	assert.Equal(t, "rule", g.Decide(context.Background(), execReq("df -i /var")).Via)
+	assert.Equal(t, "operator", g.Decide(context.Background(), execOn("deploy@web2", "df -h")).Via)
+}
+
 func TestARememberedExecCommandRunsOnlyOnAHostACarriedTagNames(t *testing.T) {
 	stored := `[{"tool":"pao.exec","command":{"host":"web9","user":"deploy","binary":"uptime"},"effect":"allow","source":"operator"}]`
 	asker := &fakeAsker{ans: Answer{Allow: true}}

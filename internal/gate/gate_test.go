@@ -19,6 +19,7 @@ type fakeAsker struct {
 	calls    []string
 	notes    []string
 	attached []string
+	binaries [][]string
 	ans      Answer
 	err      error
 	block    bool
@@ -29,6 +30,7 @@ func (f *fakeAsker) Ask(ctx context.Context, req Request, canon string) (Answer,
 	f.calls = append(f.calls, req.Tool+" "+canon)
 	f.notes = append(f.notes, req.Note)
 	f.attached = append(f.attached, req.Attached)
+	f.binaries = append(f.binaries, req.Binaries)
 	f.mu.Unlock()
 	if f.block {
 		<-ctx.Done()
@@ -390,21 +392,21 @@ func TestExtraBuiltinRulesApplyButAreNeverStored(t *testing.T) {
 }
 
 func TestParseAnswer(t *testing.T) {
-	for decision, want := range map[string]Answer{
-		"allow":  {Allow: true},
-		"always": {Allow: true, Remember: true},
-		"deny":   {Reason: "why"},
+	for in, want := range map[[2]string]Answer{
+		{"allow", "why"}:    {Allow: true},
+		{"always", ""}:      {Allow: true, Remember: true},
+		{"always", "exact"}: {Allow: true, Remember: true},
+		{"always", "any"}:   {Allow: true, Remember: true, Scope: ScopeAny},
+		{"deny", "why"}:     {Reason: "why"},
+		{"deny", "any"}:     {Reason: "any"},
 	} {
-		got, ok := ParseAnswer(decision, "why")
-		require.True(t, ok, decision)
-		if decision != "deny" {
-			want.Reason = ""
-		}
-		assert.Equal(t, want, got, decision)
+		got, ok := ParseAnswer(in[0], in[1])
+		require.True(t, ok, "%v", in)
+		assert.Equal(t, want, got, "%v", in)
 	}
-	for _, d := range []string{"", "Allow", "yes", "allow "} {
-		_, ok := ParseAnswer(d, "")
-		assert.False(t, ok, "%q", d)
+	for _, in := range [][2]string{{"", ""}, {"Allow", ""}, {"yes", ""}, {"allow ", ""}, {"always", "why"}, {"always", "Any"}, {"always", "binary"}, {"always", "flags"}} {
+		_, ok := ParseAnswer(in[0], in[1])
+		assert.False(t, ok, "%q", in)
 	}
 }
 

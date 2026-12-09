@@ -30,6 +30,10 @@ type Request struct {
 	// the operator to read before answering: a script's text. pao sets it
 	// from what it read; it never comes from the agent's input.
 	Attached string `json:"-"`
+	// Binaries are the programs of the commands an "always" would remember,
+	// when it may remember them more widely than exactly (ADR-0091); none for
+	// any other action. pao sets it from the parsed commands.
+	Binaries []string `json:"-"`
 }
 
 // Verdict is a judge's answer.
@@ -56,20 +60,29 @@ type Answer struct {
 	Allow bool
 	// Remember asks that an approval be written back into the policy.
 	Remember bool
-	Reason   string
+	// Scope is how much of a command an approval remembered covers
+	// (ADR-0091).
+	Scope  Scope
+	Reason string
 }
 
 // ParseAnswer reads the operator's decision on a question: "allow", "always"
-// (allow, and remember it) or "deny", with the reason a denial gives. ok is false
-// for any other decision.
-func ParseAnswer(decision, reason string) (ans Answer, ok bool) {
+// (allow, and remember it) or "deny". rest is the rest of the answer: the
+// reason a denial gives, or the scope an "always" remembers, none being
+// exactly this and "any" any arguments. ok is false for any other decision, or a scope pao does not
+// know.
+func ParseAnswer(decision, rest string) (ans Answer, ok bool) {
 	switch decision {
 	case "allow":
 		return Answer{Allow: true}, true
 	case "always":
-		return Answer{Allow: true, Remember: true}, true
+		scope, ok := ParseScope(rest)
+		if !ok {
+			return Answer{}, false
+		}
+		return Answer{Allow: true, Remember: true, Scope: scope}, true
 	case "deny":
-		return Answer{Reason: reason}, true
+		return Answer{Reason: rest}, true
 	}
 	return Answer{}, false
 }
@@ -241,7 +254,12 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	if g.ownedFile(req) {
 		return Decision{Allow: true, Via: "workdir", Reason: "its own files"}
 	}
-	remember := func() error { return g.Policy.Remember(req.Tool, canon) }
+	remember := func(scope Scope) error {
+		if scope != ScopeExact {
+			return errNotACommand
+		}
+		return g.Policy.Remember(req.Tool, canon)
+	}
 	if rule, ok := g.Policy.Lookup(req.Tool, canon); ok {
 		switch {
 		case rule.Effect == EffectAllow:
@@ -264,7 +282,7 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 
 // escalate takes an action no rule covers to a judge first, if there is one,
 // then to the operator.
-func (g *Gate) escalate(ctx context.Context, req Request, canon string, remember func() error) Decision {
+func (g *Gate) escalate(ctx context.Context, req Request, canon string, remember func(Scope) error) Decision {
 	if g.Judge != nil {
 		v, reason, err := g.judge(ctx, req)
 		switch {
@@ -294,13 +312,15 @@ func (g *Gate) shell(ctx context.Context, req Request, act action.Action) Decisi
 	if g.AutoAllow[RiskRead] && action.ReadsOnly(act.Commands) {
 		return Decision{Allow: true, Via: "rule", Reason: "it only reads"}
 	}
-	remember := func() error { return g.Policy.RememberCommands(req.Tool, act.Commands) }
+	remember := func(scope Scope) error { return g.Policy.RememberCommands(req.Tool, act.Commands, scope) }
 	if unpinned(act.Commands) {
 		// The shell carries no script "always": a path does not fix the
 		// bytes it runs (ADR-0064 point 1, ADR-0063 point 7).
 		remember = nil
 	} else if g.Policy.AdmitsCommands(req.Tool, act.Commands) {
 		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
+	} else {
+		req.Binaries = binaries(act.Commands)
 	}
 	return g.escalate(ctx, req, act.Input, remember)
 }
@@ -352,7 +372,7 @@ func (g *Gate) exec(ctx context.Context, req Request) Decision {
 	if o.Effect == action.Denied {
 		return Decision{Via: "grant", Reason: o.Reason.Error()}
 	}
-	remember := func() error { return g.Policy.RememberCommands(req.Tool, act.Commands) }
+	remember := func(scope Scope) error { return g.Policy.RememberCommands(req.Tool, act.Commands, scope) }
 	var caveat string
 	switch {
 	case act.Script != nil && act.Script.RunsOthers:
@@ -367,6 +387,9 @@ func (g *Gate) exec(ctx context.Context, req Request) Decision {
 	}
 	if remember != nil && g.Policy.AdmitsCommands(req.Tool, act.Commands) {
 		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
+	}
+	if remember != nil {
+		req.Binaries = binaries(act.Commands)
 	}
 	if o.Effect != action.Admitted {
 		req.Note = "the grant does not admit it: " + o.Reason.Error() + caveat
@@ -434,7 +457,7 @@ func (g *Gate) judge(ctx context.Context, req Request) (Verdict, string, error) 
 // ask rule comes before any allow and would ask again, so an allow written
 // back would only look like it holds, and not for a line pao could not
 // resolve, which no rule can allow.
-func (g *Gate) ask(ctx context.Context, req Request, canon string, remember func() error) Decision {
+func (g *Gate) ask(ctx context.Context, req Request, canon string, remember func(Scope) error) Decision {
 	if g.Asker == nil {
 		return closed("no operator is configured to approve this action")
 	}
@@ -459,7 +482,9 @@ func (g *Gate) ask(ctx context.Context, req Request, canon string, remember func
 		return Decision{Allow: true, Via: "operator", Reason: "approved by the operator for this once: no rule can allow it unasked"}
 	}
 	if ans.Remember {
-		if err := remember(); err != nil {
+		if err := remember(ans.Scope); errors.Is(err, errNotACommand) {
+			return Decision{Allow: true, Via: "operator", Reason: "approved by the operator for this once: only a command is remembered with a scope"}
+		} else if err != nil {
 			// The action is approved for this once; only the write-back failed.
 			return Decision{Allow: true, Via: "operator", Reason: "approved by the operator (not remembered: " + err.Error() + ")"}
 		}
