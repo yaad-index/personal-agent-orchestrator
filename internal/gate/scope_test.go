@@ -67,10 +67,10 @@ func TestThereIsNoScopeByOptions(t *testing.T) {
 // arguments, or none.
 func TestAScopedRuleKeepsWhatItsScopeCovers(t *testing.T) {
 	for scope, want := range map[Scope]string{
-		ScopeExact: `{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"grep","args":["-r","-n","foo","src"]}}`,
-		ScopeAny:   `{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"grep"},"scope":"any"}`,
+		ScopeExact: `{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"make","args":["-C","src","-j","4","test"]}}`,
+		ScopeAny:   `{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"make"},"scope":"any"}`,
 	} {
-		_, _, path := approve(t, "grep -r -n foo src", scope)
+		_, _, path := approve(t, "make -C src -j 4 test", scope)
 		stored, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.JSONEq(t, "["+want+"]", string(stored), "%q", scope)
