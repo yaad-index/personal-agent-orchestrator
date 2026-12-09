@@ -147,11 +147,20 @@ Deny and ask are rules in `policy.json` in the state directory: a tool, a regula
 
 Answering "always" to a question an ask rule raised allows that call once: the rule asks again next time.
 
-A shell command is decided command by command. The line is parsed the way the shell would run it: separators, pipes and subshells split it, and a command run through `sudo`, `sh -c`, `env`, `timeout` or `ssh` is followed into the one it runs. Each command must be allowed by a rule naming it exactly; a regular expression or a risk level never allows a shell command, though a deny or ask rule still applies to the call's arguments. Answering "always" remembers each command the line runs, as a rule with a `command` instead of a `match`:
+A shell command is decided command by command. The line is parsed the way the shell would run it: separators, pipes and subshells split it, and a command run through `sudo`, `sh -c`, `env`, `timeout` or `ssh` is followed into the one it runs. Unless the line only reads (below), each command must be allowed by a rule naming it exactly; a regular expression or a risk level never allows a shell command, though a deny or ask rule still applies to the call's arguments. Answering "always" remembers each command the line runs, as a rule with a `command` instead of a `match`:
 
 ```json
 {"tool": "Bash", "command": {"binary": "make", "args": ["test"]}, "effect": "allow", "source": "operator"}
 ```
+
+A line that only reads runs unasked, wherever reads do (`read` in `gate.auto_allow`, the default). Every command in it must be a plain call of a reader: `ls`, `cat`, `head`, `tail`, `wc`, `stat`, `file`, `du`, `df`, `tree`, `realpath`, `readlink`, `basename`, `dirname`, `pwd`, `grep`, `rg`, `fd`, `find`, `which`, `type`, `whereis`, `sort`, `uniq`, `cut`, `tr`, `nl`, `tac`, `column`, `diff`, `comm`, `jq`, `date`, `whoami`, `id`, `uname`, `hostname`, `uptime`, `free`, `ps`, `printenv`, `echo`, `printf` or `cd`. A plain call is:
+- run by name, not by a path;
+- not under `sudo`, a wrapper or an environment assignment;
+- redirected only from a file, or into `/dev/null`, or `2>&1`.
+
+So `cd src && grep -rn foo . | sort | head` runs unasked, and `ls > out`, `sudo ls` and `LC_ALL=C sort f` are asked about. `find`, `fd`, `rg`, `sort`, `uniq`, `tree`, `file`, `date`, `hostname` and `printf` can write or run something through some of their options, so for them only the options pao lists are a read: `find . -delete`, `sort -o f`, `rg --pre cmd` and `uniq in out` are asked about, as is any option pao doesn't list. `sed`, `awk`, `git`, `curl` and the rest are never reads.
+
+A web search runs unasked, and so does a fetch of the web: an http or https URL whose host is on the internet. A fetch of this host or its network (`localhost`, `192.168.…`, `10.…`, `169.254.169.254`, or a name that resolves to one) is asked about. To keep every fetch asked, add `{"tool": "WebFetch", "effect": "ask"}` to `policy.json`.
 
 "Always" is never offered for a line that runs a file named by its path, a script (`bash m.sh`, `. ./env.sh`) or a program (`./build`, `/tmp/tool`): what the path names can change between one run and the next. The operator is asked each time, and "always" allows it once.
 

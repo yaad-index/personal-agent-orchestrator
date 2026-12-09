@@ -113,10 +113,10 @@ func TestUncoveredActionGoesToTheOperator(t *testing.T) {
 	asker := &fakeAsker{ans: Answer{Allow: true}}
 	g, _ := newGate(t, "", nil, asker)
 
-	d := g.Decide(context.Background(), req("Bash", `{"command":"ls"}`))
+	d := g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 	assert.True(t, d.Allow)
 	assert.Equal(t, "operator", d.Via)
-	assert.Equal(t, []string{`Bash {"command":"ls"}`}, asker.asked())
+	assert.Equal(t, []string{`Bash {"command":"make"}`}, asker.asked())
 }
 
 func TestOperatorDenialCarriesItsReason(t *testing.T) {
@@ -133,7 +133,7 @@ func TestOperatorDenialCarriesItsReason(t *testing.T) {
 
 func TestAnUnanswerableOperatorIsADenial(t *testing.T) {
 	g, _ := newGate(t, "", nil, &fakeAsker{err: errors.New("channel down")})
-	d := g.Decide(context.Background(), req("Bash", `{"command":"ls"}`))
+	d := g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 	assert.False(t, d.Allow)
 	assert.Equal(t, "closed", d.Via)
 	assert.Contains(t, d.Reason, "channel down")
@@ -144,7 +144,7 @@ func TestAnUnansweredQuestionTimesOutClosed(t *testing.T) {
 	g.AskTimeout = 30 * time.Millisecond
 
 	start := time.Now()
-	d := g.Decide(context.Background(), req("Bash", `{"command":"ls"}`))
+	d := g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 	assert.False(t, d.Allow)
 	assert.Equal(t, "closed", d.Via)
 	assert.Contains(t, d.Reason, "in time")
@@ -174,13 +174,13 @@ func TestJudgeDecidesBeforeTheOperator(t *testing.T) {
 	judge := &fakeJudge{v: VerdictAllow, reason: "benign"}
 	g, _ := newGate(t, "", judge, asker)
 
-	d := g.Decide(context.Background(), req("Bash", `{"command":"date"}`))
+	d := g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 	assert.True(t, d.Allow)
 	assert.Equal(t, "judge", d.Via)
 	assert.Empty(t, asker.asked())
 
 	judge.v, judge.reason = VerdictDeny, ""
-	d = g.Decide(context.Background(), req("Bash", `{"command":"date"}`))
+	d = g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 	assert.False(t, d.Allow)
 	assert.Equal(t, "judge", d.Via)
 	assert.Empty(t, asker.asked())
@@ -195,7 +195,7 @@ func TestInconclusiveOrFailedJudgeFallsToTheOperator(t *testing.T) {
 			asker := &fakeAsker{ans: Answer{Allow: true}}
 			g, _ := newGate(t, "", judge, asker)
 
-			d := g.Decide(context.Background(), req("Bash", `{"command":"date"}`))
+			d := g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 			assert.True(t, d.Allow)
 			assert.Equal(t, "operator", d.Via)
 			assert.Len(t, asker.asked(), 1)
@@ -219,7 +219,7 @@ func TestAJudgeThatNeverAnswersFallsThroughToTheOperator(t *testing.T) {
 	g.JudgeTimeout = 50 * time.Millisecond
 
 	start := time.Now()
-	d := g.Decide(context.Background(), req("Bash", `{"command":"date"}`))
+	d := g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 	assert.Less(t, time.Since(start), time.Second, "the decision must not wait on a wedged judge")
 	assert.False(t, d.Allow)
 	assert.Equal(t, "operator", d.Via)
@@ -233,14 +233,14 @@ func TestAJudgeVerdictThatArrivesTooLateIsIgnored(t *testing.T) {
 	g, _ := newGate(t, "", hangingJudge{release}, asker)
 	g.JudgeTimeout = 20 * time.Millisecond
 
-	d := g.Decide(context.Background(), req("Bash", `{"command":"date"}`))
+	d := g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 	close(release) // the judge answers "allow" after the gate moved on
 	assert.False(t, d.Allow, "a late allow from the judge must not turn into an allow")
 }
 
 func TestAJudgeErrorNeverAllows(t *testing.T) {
 	g, _ := newGate(t, "", &fakeJudge{err: errors.New("x")}, nil)
-	d := g.Decide(context.Background(), req("Bash", `{"command":"date"}`))
+	d := g.Decide(context.Background(), req("Bash", `{"command":"make"}`))
 	assert.False(t, d.Allow)
 }
 

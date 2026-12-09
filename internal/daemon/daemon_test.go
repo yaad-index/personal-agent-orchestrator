@@ -463,7 +463,7 @@ func TestEndToEndGateAsksTheOperatorAndAbidesByTheAnswer(t *testing.T) {
 	assert.True(t, d.Allow, d.Reason)
 
 	// An action no rule covers is held until the operator answers: allow.
-	res := askGate(t, n, "Bash", `{"command":"ls"}`)
+	res := askGate(t, n, "Bash", `{"command":"make"}`)
 	id := nextQuestion(t, n)
 	select {
 	case <-res:

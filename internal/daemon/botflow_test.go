@@ -331,7 +331,7 @@ func TestAGateQuestionIsAnsweredByAButtonAndItsButtonsAreClosed(t *testing.T) {
 
 	decided := make(chan gate.Decision, 1)
 	go func() {
-		d, _ := gate.Ask(ctx, n.gateSock, gate.Request{Agent: "bee", Tool: "Bash", Input: []byte(`{"command":"echo hi"}`)})
+		d, _ := gate.Ask(ctx, n.gateSock, gate.Request{Agent: "bee", Tool: "Bash", Input: []byte(`{"command":"make test"}`)})
 		decided <- d
 	}()
 	lineWith(t, svc, person, `agent "bee" wants to run Bash`)
@@ -471,7 +471,7 @@ func TestAnAdmittedGroupServesTheOperatorAndNoOneElse(t *testing.T) {
 
 	decided := make(chan gate.Decision, 1)
 	go func() {
-		d, _ := gate.Ask(ctx, n.gateSock, gate.Request{Agent: "bee", Tool: "Bash", Input: []byte(`{"command":"echo hi"}`)})
+		d, _ := gate.Ask(ctx, n.gateSock, gate.Request{Agent: "bee", Tool: "Bash", Input: []byte(`{"command":"make test"}`)})
 		decided <- d
 	}()
 	// A gate question goes to the operator privately, not to the group (ADR-0029
@@ -557,7 +557,7 @@ func TestAStderrBindingTakesTheAgentsGateQuestions(t *testing.T) {
 
 	decided := make(chan gate.Decision, 1)
 	go func() {
-		d, _ := gate.Ask(ctx, n.gateSock, gate.Request{Agent: "bee", Tool: "Bash", Input: []byte(`{"command":"echo hi"}`)})
+		d, _ := gate.Ask(ctx, n.gateSock, gate.Request{Agent: "bee", Tool: "Bash", Input: []byte(`{"command":"make test"}`)})
 		decided <- d
 	}()
 	lineWith(t, gsvc, group, `agent "bee" wants to run Bash`)

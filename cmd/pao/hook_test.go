@@ -60,7 +60,7 @@ func hook(t *testing.T, stdin, agent, socket string) out {
 	return o
 }
 
-const bashLs = `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`
+const bashMake = `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"make"}}`
 const readX = `{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/x"}}`
 
 func TestHookAllowsARead(t *testing.T) {
@@ -69,14 +69,14 @@ func TestHookAllowsARead(t *testing.T) {
 }
 
 func TestHookDeniesWhenTheOperatorDenies(t *testing.T) {
-	o := hook(t, bashLs, "a", gateSocket(t, answerer{gate.Answer{Allow: false, Reason: "not now"}}))
+	o := hook(t, bashMake, "a", gateSocket(t, answerer{gate.Answer{Allow: false, Reason: "not now"}}))
 	assert.Equal(t, "deny", o.Out.Decision)
 	assert.Contains(t, o.Out.Reason, "not now")
 	assert.Contains(t, o.Out.Reason, "Do not retry", "the agent is told to stay actionable, not loop")
 }
 
 func TestHookAllowsWhenTheOperatorAllows(t *testing.T) {
-	o := hook(t, bashLs, "a", gateSocket(t, answerer{gate.Answer{Allow: true}}))
+	o := hook(t, bashMake, "a", gateSocket(t, answerer{gate.Answer{Allow: true}}))
 	assert.Equal(t, "allow", o.Out.Decision)
 	assert.NotContains(t, o.Out.Reason, "Do not retry")
 }
@@ -119,7 +119,7 @@ func TestAHookDeniesBeforeTheBackendGivesUpOnIt(t *testing.T) {
 	defer cancel()
 	var buf bytes.Buffer
 	start := time.Now()
-	require.NoError(t, runHook(ctx, claudeHook(t), strings.NewReader(bashLs), &buf, "a", sock))
+	require.NoError(t, runHook(ctx, claudeHook(t), strings.NewReader(bashMake), &buf, "a", sock))
 	assert.Less(t, time.Since(start), 900*time.Millisecond, "it did not wait for the gate")
 	var o out
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &o), buf.String())

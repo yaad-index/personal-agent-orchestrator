@@ -22,7 +22,7 @@ func TestAWaitingQuestionIsListedUntilTheOperatorAnswersIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, qs)
 
-	res := askGate(t, n, "Bash", `{"command":"ls"}`)
+	res := askGate(t, n, "Bash", `{"command":"make"}`)
 	id := nextQuestion(t, n)
 	qs, err = n.client.Questions(ctx)
 	require.NoError(t, err)
@@ -30,7 +30,7 @@ func TestAWaitingQuestionIsListedUntilTheOperatorAnswersIt(t *testing.T) {
 	assert.Equal(t, id, qs[0].ID)
 	assert.Equal(t, "a", qs[0].Agent)
 	assert.Equal(t, "Bash", qs[0].Tool)
-	assert.Contains(t, qs[0].Text, `"command":"ls"`)
+	assert.Contains(t, qs[0].Text, `"command":"make"`)
 
 	require.NoError(t, n.client.Decide(ctx, id, "allow", ""))
 	assert.True(t, decisionWithin(t, res).Allow)
