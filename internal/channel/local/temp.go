@@ -68,6 +68,10 @@ type SpawnRequestJSON struct {
 	// when the channel's agent is put back; without it such a spawn is refused
 	// (ADR-0079).
 	TakeOver bool `json:"take_over,omitempty"`
+	// Seed makes its workdir from a harvest of its recipe's lineage, in place
+	// of the recipe's source: the harvest's id, or "latest". Empty starts it
+	// fresh (ADR-0089).
+	Seed string `json:"seed,omitempty"`
 }
 
 // LeftJSON is a temporary agent a restart left behind (ADR-0084): pao has no
@@ -95,6 +99,9 @@ type TempAPI interface {
 	Left(ctx context.Context) ([]LeftJSON, error)
 	// Harvests lists those held on node; empty is this node.
 	Harvests(ctx context.Context, node string) ([]harvest.Manifest, error)
+	// Lineage lists this node's harvests of agents spawned from recipe,
+	// newest first: what a launch from it may be seeded from (ADR-0089).
+	Lineage(ctx context.Context, recipe string) ([]harvest.Manifest, error)
 	// A harvest on another node has an id qualified by it, as "node:id".
 	Harvest(ctx context.Context, id string) (harvest.Manifest, error)
 	HarvestFile(ctx context.Context, id, path string) ([]byte, error)
@@ -113,6 +120,7 @@ func (s *Server) registerTemp(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/temp/{name}", s.auth(s.killTemp))
 	mux.HandleFunc("GET /v1/temp/left", s.auth(s.listLeft))
 	mux.HandleFunc("GET /v1/harvests", s.auth(s.listHarvests))
+	mux.HandleFunc("GET /v1/recipes/{name}/harvests", s.auth(s.listLineage))
 	mux.HandleFunc("GET /v1/harvests/{id}", s.auth(s.getHarvest))
 	mux.HandleFunc("GET /v1/harvests/{id}/file", s.auth(s.getHarvestFile))
 	mux.HandleFunc("DELETE /v1/harvests/{id}", s.auth(s.deleteHarvest))
@@ -187,6 +195,18 @@ func (s *Server) killTemp(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listHarvests(w http.ResponseWriter, r *http.Request) {
 	hs, err := s.temp.Harvests(r.Context(), r.URL.Query().Get("node"))
+	if err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	if hs == nil {
+		hs = []harvest.Manifest{}
+	}
+	writeJSON(w, http.StatusOK, hs)
+}
+
+func (s *Server) listLineage(w http.ResponseWriter, r *http.Request) {
+	hs, err := s.temp.Lineage(r.Context(), r.PathValue("name"))
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -323,6 +343,14 @@ func (c *Client) Harvests(ctx context.Context, node string) ([]harvest.Manifest,
 		path += "?node=" + url.QueryEscape(node)
 	}
 	err := c.do(ctx, http.MethodGet, path, nil, http.StatusOK, &out)
+	return out, err
+}
+
+// Lineage lists the harvests of agents spawned from recipe, newest first:
+// what a launch from it may be seeded from.
+func (c *Client) Lineage(ctx context.Context, recipe string) ([]harvest.Manifest, error) {
+	var out []harvest.Manifest
+	err := c.do(ctx, http.MethodGet, "/v1/recipes/"+url.PathEscape(recipe)+"/harvests", nil, http.StatusOK, &out)
 	return out, err
 }
 

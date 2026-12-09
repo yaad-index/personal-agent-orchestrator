@@ -239,4 +239,10 @@ func TestExtraTagsAreRefusedForASpawnOnAnotherNode(t *testing.T) {
 	assert.Contains(t, err.Error(), "400")
 	assert.Contains(t, err.Error(), "not carried to another node")
 	assert.False(t, tmuxHasSession(t, b, "tmp-t"), "nothing was started there")
+
+	_, err = a.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Recipe: "fake", Name: "tmp-t", Node: "n-b", Seed: "latest"})
+	require.Error(t, err, "a seed too: a harvest is the node's own")
+	assert.Contains(t, err.Error(), "400")
+	assert.Contains(t, err.Error(), "not carried to another node")
+	assert.False(t, tmuxHasSession(t, b, "tmp-t"))
 }

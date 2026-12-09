@@ -82,10 +82,13 @@ func (f *fakeOps) Bindings(_ context.Context, agent string) ([]Binding, error) {
 	return f.bindings, f.err
 }
 
-func (f *fakeOps) Spawn(ctx context.Context, recipe, name, channel string, takeOver bool) (string, error) {
+func (f *fakeOps) Spawn(ctx context.Context, recipe, name, channel string, takeOver bool, seed string) (string, error) {
 	call := strings.Join([]string{"spawn", recipe, name, channel}, "|")
 	if takeOver {
 		call += "|take-over"
+	}
+	if seed != "" {
+		call += "|seed=" + seed
 	}
 	f.calls = append(f.calls, call)
 	if f.hold != nil {
@@ -399,6 +402,12 @@ func TestSpawnIsAnsweredAtOnceAndToldItsOutcomeLater(t *testing.T) {
 			"helper-1 is ready, spawned from recipe helper"},
 		"named, take over": {"/pao spawn helper scout --take-over", "scout", nil, "spawn|helper|scout|tg|take-over",
 			"scout is ready, spawned from recipe helper"},
+		"seeded": {"/pao spawn helper --seed latest", "helper-1", nil, "spawn|helper||tg|seed=latest",
+			"helper-1 is ready, spawned from recipe helper"},
+		"named, seeded, take over": {"/pao spawn helper scout --seed helper-20261209t120000z-abcdef --take-over", "scout", nil, "spawn|helper|scout|tg|take-over|seed=helper-20261209t120000z-abcdef",
+			"scout is ready, spawned from recipe helper"},
+		"take over, seeded": {"/pao spawn helper --take-over --seed latest", "helper-1", nil, "spawn|helper||tg|take-over|seed=latest",
+			"helper-1 is ready, spawned from recipe helper"},
 	} {
 		ops := &fakeOps{spawned: c.spawned, err: c.err}
 		caller, later := laterCaller()
@@ -453,6 +462,28 @@ func TestSpawnAndKillUsage(t *testing.T) {
 	res := Run(context.Background(), ops, operator, "/pao spawn helper")
 	assert.Equal(t, "spawn is not available on this channel", res.Reply, "no later answer, no spawn")
 	assert.Empty(t, ops.calls)
+}
+
+// A spawn's flags that can't be read are answered with its usage, and nothing
+// is spawned.
+func TestASpawnWithFlagsItCannotReadIsAnsweredWithItsUsage(t *testing.T) {
+	caller, _ := laterCaller()
+	for name, text := range map[string]string{
+		"seed with no value":         "/pao spawn helper --seed",
+		"seed followed by a flag":    "/pao spawn helper --seed --take-over",
+		"seed given twice":           "/pao spawn helper --seed latest --seed latest",
+		"take over given twice":      "/pao spawn helper --take-over --take-over",
+		"a flag pao doesn't know":    "/pao spawn helper --fresh",
+		"a name after a flag":        "/pao spawn helper --seed latest scout",
+		"a recipe after a flag":      "/pao spawn --take-over helper",
+		"only a seed, no recipe":     "/pao spawn --seed latest",
+		"a seed value that's a flag": "/pao spawn helper --seed --seed",
+	} {
+		ops := &fakeOps{}
+		res := Run(context.Background(), ops, caller, text)
+		assert.True(t, strings.HasPrefix(res.Reply, "usage: "), "%s: %s", name, res.Reply)
+		assert.Empty(t, ops.calls, name)
+	}
 }
 
 func TestKill(t *testing.T) {

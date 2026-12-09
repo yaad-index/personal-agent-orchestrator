@@ -61,7 +61,7 @@ func TestMCPOperationsAreMadeAsTheCallerNotAsTheOperator(t *testing.T) {
 	assert.Empty(t, plane.killed)
 	assert.DirExists(t, dir)
 
-	_, err = ops.Spawn(ctx, agent, "anything", "x", "", nil)
+	_, err = ops.Spawn(ctx, agent, "anything", "x", "", nil, "")
 	require.ErrorIs(t, err, temp.ErrNotFound)
 
 	// The operator's kill makes a harvest; the agent cannot see or read it.
@@ -89,4 +89,28 @@ func TestMCPOperationsAreMadeAsTheCallerNotAsTheOperator(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "operator", h.Requester)
 	require.NoError(t, os.RemoveAll(dir))
+}
+
+// The MCP surface's spawn carries the seed to the manager, which refuses it
+// for a recipe whose agents could not be told what they continue.
+func TestAnMCPSpawnCarriesItsSeed(t *testing.T) {
+	ops, _, _, dir := opsOverAManager(t)
+	rdir := filepath.Join(filepath.Dir(filepath.Dir(dir)), "recipes")
+	require.NoError(t, os.MkdirAll(rdir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "w.yaml"), []byte(`name: w
+profile:
+  backend: claude-code
+  startup:
+    command: "run"
+    ready_pattern: "READY>"
+    ready_timeout: 1s
+  transcript:
+    format: claude-code
+workdir:
+  files:
+    README.md: hello
+`), 0o600))
+	_, err := ops.Spawn(context.Background(), access.Operator, "w", "", "", nil, "latest")
+	require.ErrorIs(t, err, temp.ErrBadRequest)
+	assert.ErrorContains(t, err, "no instructions file")
 }

@@ -30,19 +30,22 @@ type fakeTemp struct {
 	file      []byte
 	err       error
 
-	gotSpawn [4]string
-	gotTags  []string
-	gotNode  string
-	gotUser  string
-	gotKill  string
-	gotID    string
-	gotPath  string
+	gotSpawn  [4]string
+	gotSeed   string
+	gotRecipe string
+	gotTags   []string
+	gotNode   string
+	gotUser   string
+	gotKill   string
+	gotID     string
+	gotPath   string
 }
 
 func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error) {
 	f.gotSpawn = [4]string{req.Recipe, req.Name, req.Channel, req.Node}
 	f.gotTags = req.Tags
 	f.gotUser = req.User
+	f.gotSeed = req.Seed
 	return f.spawnName, f.spawnErr
 }
 func (f *fakeTemp) Kill(_ context.Context, name string) (KillJSON, error) {
@@ -55,6 +58,10 @@ func (f *fakeTemp) Left(context.Context) ([]LeftJSON, error) {
 }
 func (f *fakeTemp) Harvests(_ context.Context, node string) ([]harvest.Manifest, error) {
 	f.gotNode = node
+	return f.harvests, f.err
+}
+func (f *fakeTemp) Lineage(_ context.Context, recipe string) ([]harvest.Manifest, error) {
+	f.gotRecipe = recipe
 	return f.harvests, f.err
 }
 func (f *fakeTemp) Harvest(_ context.Context, id string) (harvest.Manifest, error) {
@@ -243,6 +250,26 @@ func TestSpawnPassesExtraTags(t *testing.T) {
 	_, err = c.Spawn(context.Background(), "researcher", "tmp-b", "", "")
 	require.NoError(t, err)
 	assert.Empty(t, f.gotTags, "none unless given")
+}
+
+func TestSpawnPassesTheSeedAndALineageIsListedByRecipe(t *testing.T) {
+	f := &fakeTemp{spawnName: "tmp-a", harvests: []harvest.Manifest{{ID: "w-1", Recipe: "writer"}}}
+	c, _ := tempServer(t, f)
+	_, err := c.SpawnAs(context.Background(), SpawnRequestJSON{Recipe: "writer", Seed: "latest"})
+	require.NoError(t, err)
+	assert.Equal(t, "latest", f.gotSeed)
+
+	hs, err := c.Lineage(context.Background(), "writer")
+	require.NoError(t, err)
+	assert.Equal(t, "writer", f.gotRecipe)
+	assert.Equal(t, f.harvests, hs)
+
+	f.harvests, f.err = nil, nil
+	hs, err = c.Lineage(context.Background(), "a b")
+	require.NoError(t, err)
+	assert.Equal(t, "a b", f.gotRecipe, "the name is escaped on the way")
+	assert.NotNil(t, hs)
+	assert.Empty(t, hs)
 }
 
 func TestTheTemporaryAgentsARestartLeftAreListed(t *testing.T) {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { recipe, channels, channelDefaults, people, spawn, type RecipeDetail } from "../lib/api";
+  import SeedPicker from "../components/SeedPicker.svelte";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let r: RecipeDetail | null = $state(null);
@@ -18,6 +19,11 @@
   // the started agent takes a channel over (ADR-0079)
   let holders: Record<string, string> = $state({});
   let takeOver = $state(false);
+  // the harvest the started agent's working directory is made from; empty is
+  // a fresh one (ADR-0089)
+  let seed = $state("");
+  // remade after each spawn, so the harvests are read again
+  let seedKey = $state(0);
   const target = $derived(channelNames.length > 1 ? channel : (channelNames[0] ?? ""));
   const holder = $derived(target && target !== "local" ? (holders[target] ?? "") : "");
   function loadHolders() {
@@ -58,10 +64,11 @@
     spawnError = "";
     spawned = "";
     try {
-      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver);
+      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed);
       spawned = s.name;
       agentName = "";
       takeOver = false;
+      seedKey++;
       loadHolders();
       await load();
     } catch (err) {
@@ -168,6 +175,7 @@
           {#each owners as o (o)}<option value={o}>{o}</option>{/each}
         </select>
       {/if}
+      {#key seedKey}<SeedPicker recipe={name} bind:seed id="rs-seed" plain />{/key}
       <label for="rs-name">Name (optional)</label>
       <input id="rs-name" bind:value={agentName} placeholder="made from the recipe's name" />
       <button type="submit" disabled={busy}>{busy ? "Spawning…" : "Spawn"}</button>

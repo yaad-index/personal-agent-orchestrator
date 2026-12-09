@@ -404,3 +404,50 @@ func nodeAgent(t *testing.T, n *node, name string) (local.NodeAgentJSON, bool) {
 	}
 	return local.NodeAgentJSON{}, false
 }
+
+// A launch seeded from the latest harvest of its recipe continues it, through
+// the operator's own surface: the harvest is listed for the recipe, becomes
+// the new agent's working directory, and the agent is told so (ADR-0089).
+func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
+	writer := strings.Replace(goodRecipe("writer"), "  backend: claude-code\n", "  backend: claude-code\n  instructions: CLAUDE.md\n", 1)
+	n := startTempNode(t, map[string]string{"writer": writer, "fake": goodRecipe("fake")}, config.Temp{})
+	ctx := context.Background()
+
+	_, err := n.client.Spawn(ctx, "writer", "tmp-a", "", "")
+	require.NoError(t, err)
+	_, err = n.client.Post(ctx, "human", "one", "name", "tmp-a")
+	require.NoError(t, err)
+	assert.Equal(t, "echo: [human]: one", n.next(t).Text)
+	require.NoError(t, os.WriteFile(filepath.Join(n.stateDir, "temp", "tmp-a", "notes.md"), []byte("day one"), 0o600))
+	res, err := n.client.Kill(ctx, "tmp-a")
+	require.NoError(t, err)
+	_ = n.next(t) // the harvest report
+
+	hs, err := n.client.Lineage(ctx, "writer")
+	require.NoError(t, err)
+	require.Len(t, hs, 1)
+	assert.Equal(t, res.Harvest.ID, hs[0].ID)
+	assert.Equal(t, "writer", hs[0].Recipe)
+	none, err := n.client.Lineage(ctx, "fake")
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "writer", Name: "tmp-b", Seed: "latest"})
+	require.NoError(t, err)
+	wd := filepath.Join(n.stateDir, "temp", "tmp-b")
+	b, err := os.ReadFile(filepath.Join(wd, "notes.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "day one", string(b), "what the last run left")
+	b, err = os.ReadFile(filepath.Join(wd, "CLAUDE.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(b), "Your working directory continues harvest "+res.Harvest.ID+" of agent tmp-a")
+
+	_, err = n.client.Post(ctx, "human", "two", "name", "tmp-b")
+	require.NoError(t, err)
+	assert.Equal(t, "echo: [human]: two", n.next(t).Text, "its own output, not the last run's again")
+
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "fake", Name: "tmp-c", Seed: "latest"})
+	assert.ErrorContains(t, err, "400", "a recipe with no harvest, and no instructions file, is refused")
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "writer", Name: "tmp-c", Seed: "writer-20261209t120000z-abcdef"})
+	assert.ErrorContains(t, err, "404")
+}

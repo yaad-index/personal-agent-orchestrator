@@ -152,8 +152,17 @@ func syncDir(workdir string, want map[string][]byte) (bool, error) {
 	return changed, nil
 }
 
-// writeBlock makes the managed block of workdir's instructions file block.
+// writeBlock makes the skills' managed block of workdir's instructions file
+// block.
 func writeBlock(workdir, instructions, block string) (bool, error) {
+	return WriteBlock(workdir, instructions, skillsBlock, block)
+}
+
+// WriteBlock makes the managed block between d's delimiters of workdir's
+// instructions file (relative to workdir) block, as Deliver does the skills'
+// block: only if it would change, never through a link, and making the file
+// only where there is a block to put in it. It reports whether it wrote.
+func WriteBlock(workdir, instructions string, d Delims, block string) (bool, error) {
 	p := filepath.Join(workdir, filepath.FromSlash(instructions))
 	if err := noLinkTo(workdir, instructions); err != nil {
 		return false, err
@@ -174,7 +183,7 @@ func writeBlock(workdir, instructions, block string) (bool, error) {
 			return false, err
 		}
 	}
-	next, err := Rewrite(old, block)
+	next, err := RewriteIn(old, d, block)
 	if err != nil {
 		return false, err
 	}

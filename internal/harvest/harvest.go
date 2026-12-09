@@ -59,9 +59,13 @@ type Skip struct {
 
 // Manifest describes one harvest.
 type Manifest struct {
-	ID    string   `json:"id"`
-	Agent string   `json:"agent"`
-	Tags  []string `json:"tags"`
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+	// Recipe is the recipe the agent was spawned from, empty where it is not
+	// known: a harvest from before harvests recorded it, or one a restart left
+	// (ADR-0089).
+	Recipe string   `json:"recipe,omitempty"`
+	Tags   []string `json:"tags"`
 	// Requester is who asked for the kill that caused the harvest.
 	Requester string    `json:"requester"`
 	Time      time.Time `json:"time"`
@@ -126,12 +130,12 @@ func New(root string, a access.Authorizer, opts ...Option) *Store {
 	return s
 }
 
-// Harvest copies the files under workdir into a new harvest of agent and
-// returns its manifest. The copy is staged and renamed into place, so a
+// Harvest copies the files under workdir into a new harvest of agent, spawned
+// from recipe, and returns its manifest. The copy is staged and renamed into place, so a
 // harvest that fails or is interrupted is never listed. Symbolic links and
 // special files are not followed or copied. The directory is best read once
 // the agent has stopped writing.
-func (s *Store) Harvest(ctx context.Context, agent string, tags []string, workdir string, requester access.Subject) (Manifest, error) {
+func (s *Store) Harvest(ctx context.Context, agent, recipe string, tags []string, workdir string, requester access.Subject) (Manifest, error) {
 	if !idPattern.MatchString(agent) {
 		return Manifest{}, fmt.Errorf("harvest: bad agent name %q", agent)
 	}
@@ -144,7 +148,7 @@ func (s *Store) Harvest(ctx context.Context, agent string, tags []string, workdi
 		return Manifest{}, err
 	}
 	m := Manifest{
-		ID: id, Agent: agent, Tags: slices.Clone(tags), Requester: requesterName(requester),
+		ID: id, Agent: agent, Recipe: recipe, Tags: slices.Clone(tags), Requester: requesterName(requester),
 		Time: now, Complete: true, Files: []File{},
 	}
 
@@ -348,6 +352,32 @@ func (s *Store) List(who access.Subject) ([]Manifest, error) {
 	return out, nil
 }
 
+// Lineage returns the harvests of agents spawned from recipe that who may
+// read, newest first (ADR-0089): those that record the recipe, and those from
+// before harvests recorded one whose agent has a name generated from it.
+func (s *Store) Lineage(who access.Subject, recipe string) ([]Manifest, error) {
+	all, err := s.List(who)
+	if err != nil {
+		return nil, err
+	}
+	var out []Manifest
+	for _, m := range all {
+		if m.Recipe == recipe || (m.Recipe == "" && GeneratedFrom(m.Agent, recipe)) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// GeneratedFrom reports whether agent is a name pao generates for an agent
+// spawned from recipe: the recipe's name, a dash and six hex digits.
+func GeneratedFrom(agent, recipe string) bool {
+	rest, ok := strings.CutPrefix(agent, recipe+"-")
+	return ok && generatedSuffix.MatchString(rest)
+}
+
+var generatedSuffix = regexp.MustCompile(`^[0-9a-f]{6}$`)
+
 // Read returns one harvested file if who may read the harvest. Only a path the
 // manifest lists can be read, so a path cannot reach outside the harvest.
 func (s *Store) Read(who access.Subject, id, path string) ([]byte, error) {
@@ -359,6 +389,70 @@ func (s *Store) Read(who access.Subject, id, path string) ([]byte, error) {
 		return nil, ErrNotFound
 	}
 	return os.ReadFile(filepath.Join(s.root, id, "files", filepath.FromSlash(path)))
+}
+
+// Restore copies a harvest's files into dst, an empty directory, if who may
+// read the harvest, and returns its manifest (ADR-0089). Each file keeps the
+// mode it was harvested with, and directories missing on the way are made.
+// Nothing outside dst is written: a path the manifest lists that is not local
+// is refused, and dst is written through a root opened on it.
+func (s *Store) Restore(who access.Subject, id, dst string) (Manifest, error) {
+	m, err := s.Get(who, id)
+	if err != nil {
+		return Manifest{}, err
+	}
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer func() { _ = root.Close() }()
+	from := filepath.Join(s.root, id, "files")
+	for _, f := range m.Files {
+		rel := filepath.FromSlash(f.Path)
+		if !filepath.IsLocal(rel) {
+			return Manifest{}, fmt.Errorf("harvest %s: path %q is not inside it", id, f.Path)
+		}
+		if err := restoreFile(root, filepath.Join(from, rel), rel); err != nil {
+			return Manifest{}, fmt.Errorf("harvest %s: restore %s: %w", id, f.Path, err)
+		}
+	}
+	return m, nil
+}
+
+// restoreFile copies the harvested file src to rel under root, as a new file
+// with src's mode.
+func restoreFile(root *os.Root, src, rel string) error {
+	if fi, err := os.Lstat(src); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	if dir := filepath.Dir(rel); dir != "." {
+		if err := root.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	out, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // Delete removes a harvest. Only the operator may: a harvest is the record that

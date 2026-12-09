@@ -107,6 +107,31 @@ func (p *Provisioner) Provision(ctx context.Context, name string, src Source) (s
 	return dir, nil
 }
 
+// Seed creates the named agent's workdir empty, has fill fill it, and returns
+// its path: a workdir made from something other than a source, such as a
+// harvest (ADR-0089). As for Provision, the directory must not already exist,
+// and on failure nothing is left behind.
+func (p *Provisioner) Seed(name string, fill func(dir string) error) (string, error) {
+	if !namePattern.MatchString(name) {
+		return "", fmt.Errorf("%w: agent name %q", ErrBadSource, name)
+	}
+	if err := os.MkdirAll(p.Root, 0o700); err != nil {
+		return "", err
+	}
+	dir := p.Dir(name)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return "", fmt.Errorf("%w: %s", ErrExists, name)
+		}
+		return "", err
+	}
+	if err := fill(dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
 // Remove deletes the named agent's workdir. Removing one that does not exist
 // is not an error. Callers harvest first (ADR-0006 point 4).
 func (p *Provisioner) Remove(name string) error {

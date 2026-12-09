@@ -19,9 +19,17 @@ const blockNote = "<!-- Written by pao from this agent's tags. Edits inside this
 // blockLead is the sentence the block opens with.
 const blockLead = "You have these skills. When a skill's description fits the work at hand, read its file before you start."
 
-// ErrDelimiters is an instructions file whose delimiters are not one opening
-// line followed by one closing line, or none: pao leaves such a file alone.
-var ErrDelimiters = errors.New("the instructions file's pao:skills delimiters are not one opening line followed by one closing line")
+// ErrDelimiters is an instructions file whose delimiters of a managed block
+// are not one opening line followed by one closing line, or none: pao leaves
+// such a file alone.
+var ErrDelimiters = errors.New("the instructions file's pao delimiters are not one opening line followed by one closing line")
+
+// Delims are the delimiters of one managed block of an instructions file,
+// each a line of its own.
+type Delims struct{ Begin, End string }
+
+// skillsBlock is the skills' managed block (ADR-0070 point 5).
+var skillsBlock = Delims{Begin: BlockBegin, End: BlockEnd}
 
 // Entry is one skill as the block lists it.
 type Entry struct {
@@ -52,16 +60,21 @@ func Block(entries []Entry) string {
 // removed, with the blank line before it, where block is "". Nothing outside
 // the block changes. Delimiters in any other arrangement are ErrDelimiters.
 func Rewrite(file []byte, block string) ([]byte, error) {
+	return RewriteIn(file, skillsBlock, block)
+}
+
+// RewriteIn is Rewrite for the managed block between d's delimiters.
+func RewriteIn(file []byte, d Delims, block string) ([]byte, error) {
 	lines := bytes.SplitAfter(file, []byte("\n"))
 	begin, end := -1, -1
 	for i, l := range lines {
 		switch string(bytes.TrimRight(l, "\r\n")) {
-		case BlockBegin:
+		case d.Begin:
 			if begin >= 0 {
 				return nil, ErrDelimiters
 			}
 			begin = i
-		case BlockEnd:
+		case d.End:
 			if end >= 0 || begin < 0 {
 				return nil, ErrDelimiters
 			}

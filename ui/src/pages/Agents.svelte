@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
+  import SeedPicker from "../components/SeedPicker.svelte";
   import { node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
@@ -26,6 +27,11 @@
   // the started agent takes a channel over (ADR-0079)
   let holders: Record<string, string> = $state({});
   let takeOver = $state(false);
+  // the harvest the started agent's working directory is made from; empty is
+  // a fresh one (ADR-0089)
+  let seed = $state("");
+  // remade after each start, so the harvests are read again
+  let seedKey = $state(0);
   const target = $derived(channelNames.length > 1 ? channel : (channelNames[0] ?? ""));
   const holder = $derived(target && target !== "local" ? (holders[target] ?? "") : "");
   function loadHolders() {
@@ -98,6 +104,7 @@
     if (!confirm(`End ${a.name}? What it made is kept as a harvest first, then its working directory is removed.${a.answers ? ` ${a.answers} goes back to the agent it had before, if any.` : ""}`)) return;
     run(a.name + "kill", async () => {
       const res = await kill(a.name);
+      seedKey++;
       return `${a.name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
     });
   }
@@ -106,6 +113,7 @@
     if (!confirm(`End ${l.name}?${l.running ? " Its session is stopped." : ""} What it made is kept as a harvest first, then its working directory is removed.`)) return;
     run(l.name + "kill", async () => {
       const res = await kill(l.name);
+      seedKey++;
       return `${l.name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
     });
   }
@@ -137,12 +145,15 @@
   function submit(e: SubmitEvent) {
     e.preventDefault();
     run("spawn", async () => {
-      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver);
+      const continued = seed;
+      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed);
       name = "";
+      seedKey++;
       const where = target && target !== "local" ? ` It answers in ${target}.` : "";
       takeOver = false;
       loadHolders();
-      return `${s.name} started from ${recipe}.${where}`;
+      const from = continued ? ` It continues harvest ${continued}.` : "";
+      return `${s.name} started from ${recipe}.${where}${from}`;
     });
   }
 
@@ -273,6 +284,7 @@
               </select>
             </label>
           {/if}
+          {#key seedKey}<SeedPicker {recipe} bind:seed id="ag-seed" />{/key}
           <label class="d-fieldset p-0">
             <span class="d-fieldset-legend">Name (optional)</span>
             <input class="d-input w-full" bind:value={name} placeholder="made from the kind's name" />

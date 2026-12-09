@@ -54,10 +54,13 @@ func (f fakeOps) Agents() []AgentInfo { return f.agents }
 func (f fakeOps) Recipes() ([]RecipeInfo, error) {
 	return f.recipes, f.err
 }
-func (f fakeOps) Spawn(_ context.Context, who access.Subject, recipe, name, channel string, tags []string) (string, error) {
+func (f fakeOps) Spawn(_ context.Context, who access.Subject, recipe, name, channel string, tags []string, seed string) (string, error) {
 	args := []string{recipe, name, channel}
 	if len(tags) > 0 {
 		args = append(args, "tags="+strings.Join(tags, ","))
+	}
+	if seed != "" {
+		args = append(args, "seed="+seed)
 	}
 	f.rec("spawn", who, args...)
 	return f.spawnName, f.spawnErr
@@ -397,11 +400,13 @@ func TestSpawnAndKillRunAsTheResolvedSubject(t *testing.T) {
 	assert.Equal(t, "tmp-a-1", k.HarvestID)
 	assert.Equal(t, "harvested 2", k.Summary)
 	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"recipe": "r"})
+	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"recipe": "r", "seed": "latest"})
 
 	assert.Equal(t, []opCall{
 		{"spawn", access.Operator, []string{"r", "tmp-a", "local"}},
 		{"kill", access.Agent("boss"), []string{"tmp-a"}},
 		{"spawn", access.Agent("boss"), []string{"r", "", ""}},
+		{"spawn", access.Agent("boss"), []string{"r", "", "", "seed=latest"}},
 	}, calls, "each call reaches the operation as the subject its connection resolved to: the surface decides nothing, the operation does")
 }
 
