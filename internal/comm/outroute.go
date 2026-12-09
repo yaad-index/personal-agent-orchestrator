@@ -82,7 +82,8 @@ type planned struct {
 //   - Where the agent's output is bound to a channel as a whole, to every
 //     conversation on that channel that may show it.
 //   - In a turn with no origin and with no channel bound, to the channels that
-//     may show it, each person's once (unaddressed, ADR-0087).
+//     may show it, each person's once (unaddressed, ADR-0087). In a task's turn,
+//     only the people the task is for (ADR-0088).
 //   - To every standing binding's conversations, at the binding's level and with
 //     its prefix (points 3 and 5).
 //
@@ -100,6 +101,7 @@ func (l *Layer) planFor(agent string, def int) plan {
 	l.mu.RLock()
 	only, bound := l.bound[agent]
 	t, hasOrigin := l.origins[agent]
+	task, forTask := l.tasked[agent]
 	l.mu.RUnlock()
 	o := t.at
 
@@ -137,7 +139,7 @@ func (l *Layer) planFor(agent string, def int) plan {
 	case hasOrigin && !p.covered[o]:
 		base = append(base, target{kind: toOrigin, at: o})
 	case !hasOrigin && !bound:
-		for _, ch := range l.unaddressed(agent) {
+		for _, ch := range l.unaddressed(agent, task.people, forTask) {
 			wide(ch)
 		}
 	}
@@ -277,7 +279,10 @@ func (l *Layer) routed(channel string, m core.Message, r outRoute) []string {
 // channel shows the agent's output, and otherwise the first of theirs that
 // does, a private one before a group's. A channel no one owns, such as the
 // local channel, is the node's own record and shows it as before.
-func (l *Layer) unaddressed(agent string) []string {
+//
+// In a task's turn (only), the people are those the task is for (ADR-0088):
+// another person's channel shows nothing of it.
+func (l *Layer) unaddressed(agent string, people []string, only bool) []string {
 	if l.unscoped {
 		return l.Channels()
 	}
@@ -287,8 +292,12 @@ func (l *Layer) unaddressed(agent string) []string {
 		if l.isLog(ch) || !l.showsOutputOf(ch, agent) {
 			continue
 		}
+		s, scoped := l.scopes[ch]
+		if scoped && only && !slices.Contains(people, s.Owner) {
+			continue
+		}
 		shows = append(shows, ch)
-		if s, scoped := l.scopes[ch]; scoped {
+		if scoped {
 			byOwner[s.Owner] = append(byOwner[s.Owner], ch)
 		}
 	}

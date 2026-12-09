@@ -103,6 +103,7 @@ func TestWithNoAgentFreeAOneOffIsSpawnedForTheOwnerAndAssigned(t *testing.T) {
 	assert.Equal(t, []string{"operator writer -> writer-a"}, spawned, "spawned with the owner as requester")
 	require.Eventually(t, func() bool { return len(fleet.sent("writer-a")) == 1 }, 5*time.Second, 10*time.Millisecond, "the brief is delivered just after the assignment is written")
 	assert.Contains(t, fleet.sent("writer-a")[0], "You are assigned task "+tk.ID)
+	assert.Equal(t, []string{"operator"}, fleet.ownersOf("writer-a"), "the brief is for the task's owner")
 }
 
 func TestAnExistingAgentIsPreferredToAOneOff(t *testing.T) {

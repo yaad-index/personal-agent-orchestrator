@@ -22,6 +22,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
@@ -193,7 +194,37 @@ func TestTheFleetLeavesOutTheGovernorAndRemoteAgents(t *testing.T) {
 		names = append(names, c.Name)
 	}
 	assert.Equal(t, []string{"a"}, names)
-	assert.Error(t, (taskFleet{reg: reg}).Deliver(context.Background(), "nobody", "x"))
+	assert.Error(t, (taskFleet{reg: reg}).Deliver(context.Background(), "nobody", "operator", "x"))
+}
+
+// turnsFor records each message about a task delivered through the layer,
+// and the owner it was for.
+type turnsFor struct {
+	got  []string
+	fail error
+}
+
+func (f *turnsFor) DeliverForTask(_ context.Context, p core.Profile, m core.Message, owner access.Subject) []route.Result {
+	f.got = append(f.got, p.Name+" for "+owner.String()+": "+m.Sender+": "+m.Text)
+	return []route.Result{{Agent: p.Name, Err: f.fail}}
+}
+
+// The fleet hands pao's message about a task to the layer with the task's
+// owner, so what the agent says to it is for the owner (ADR-0088). An owner
+// that is no subject is the operators'.
+func TestTheFleetDeliversATasksMessageForItsOwner(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "a"}))
+	turns := &turnsFor{}
+	fleet := taskFleet{reg: reg, turns: turns}
+	ctx := context.Background()
+	require.NoError(t, fleet.Deliver(ctx, "a", "agent:boss", "brief"))
+	require.NoError(t, fleet.Deliver(ctx, "a", "operator", "cancel"))
+	require.NoError(t, fleet.Deliver(ctx, "a", "junk", "edit"))
+	assert.Equal(t, []string{"a for agent:boss: pao: brief", "a for operator: pao: cancel", "a for operator: pao: edit"}, turns.got)
+
+	turns.fail = fmt.Errorf("pane gone")
+	assert.ErrorContains(t, fleet.Deliver(ctx, "a", "operator", "x"), "pane gone")
 }
 
 func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.T) {
@@ -626,14 +657,16 @@ type noticeFleet struct {
 	running map[string]bool
 	fail    error
 	got     []string
+	owners  []string
 }
 
 func (f *noticeFleet) Running(agent string) bool { return f.running[agent] }
-func (f *noticeFleet) Deliver(_ context.Context, agent, text string) error {
+func (f *noticeFleet) Deliver(_ context.Context, agent, owner, text string) error {
 	if f.fail != nil {
 		return f.fail
 	}
 	f.got = append(f.got, agent+": "+text)
+	f.owners = append(f.owners, owner)
 	return nil
 }
 
@@ -645,6 +678,7 @@ func TestATaskNoticeGoesIntoARunningOwnersSessionElseToTheOperators(t *testing.T
 
 	notify(ctx, "agent:boss", "Task t-1 (x): picked up by agent bee.")
 	assert.Equal(t, []string{"boss: [auto] Task t-1 (x): picked up by agent bee."}, fleet.got, "into the owner agent's own session")
+	assert.Equal(t, []string{"agent:boss"}, fleet.owners, "for the owner: its own task")
 	assert.Empty(t, inbox.got)
 
 	notify(ctx, "operator", "Task t-2 (y): agent:bee reported it done.")

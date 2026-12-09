@@ -23,10 +23,13 @@ type turn struct {
 	requester string
 }
 
-// claim is a turn set for a delivery, and what it replaced.
+// claim is a turn set for a delivery, and what it replaced: an origin, and a
+// task's turn (ADR-0088), which any message from a channel or an agent ends.
 type claim struct {
 	set, prev  turn
 	isSet, had bool
+	prevTask   taskTurn
+	hadTask    bool
 }
 
 // claimOrigin makes the conversation in came from the origin of each agent it is
@@ -42,7 +45,9 @@ func (l *Layer) claimOrigin(in Inbound, targets []core.Profile) map[string]claim
 	claims := make(map[string]claim, len(targets))
 	for _, t := range targets {
 		prev, had := l.origins[t.Name]
-		claims[t.Name] = claim{set: o, isSet: fromChannel, prev: prev, had: had}
+		prevTask, hadTask := l.tasked[t.Name]
+		claims[t.Name] = claim{set: o, isSet: fromChannel, prev: prev, had: had, prevTask: prevTask, hadTask: hadTask}
+		delete(l.tasked, t.Name)
 		if fromChannel {
 			l.origins[t.Name] = o
 		} else {
@@ -52,8 +57,8 @@ func (l *Layer) claimOrigin(in Inbound, targets []core.Profile) map[string]claim
 	return claims
 }
 
-// settleOrigin puts back the origin of each agent the delivery failed for: a
-// message the agent never read starts no turn. An origin something else moved
+// settleOrigin puts back the turn of each agent the delivery failed for: a
+// message the agent never read starts no turn. A turn something else moved
 // since is left as it is.
 func (l *Layer) settleOrigin(claims map[string]claim, results []route.Result) {
 	l.mu.Lock()
@@ -64,14 +69,11 @@ func (l *Layer) settleOrigin(claims map[string]claim, results []route.Result) {
 			continue
 		}
 		now, has := l.origins[r.Agent]
-		if has != c.isSet || (has && now != c.set) {
+		_, tasked := l.tasked[r.Agent]
+		if tasked || has != c.isSet || (has && now != c.set) {
 			continue
 		}
-		if c.had {
-			l.origins[r.Agent] = c.prev
-		} else {
-			delete(l.origins, r.Agent)
-		}
+		restoreTurn(l, r.Agent, c.prev, c.had, c.prevTask, c.hadTask)
 	}
 }
 

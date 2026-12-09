@@ -39,6 +39,8 @@ func TestAConfiguredAgentsRunIsPausedTakenBackAndStoppedWhenItLosesATag(t *testi
 	assert.Equal(t, "agent:boss: Task "+needsX.ID+` (Weekly report) is paused: the agent working it, bee, no longer carries tag "x", which the task needs. Only the operator can resume it.`, notes[len(notes)-1])
 	sent := fleet.sent("bee")
 	assert.Contains(t, sent[len(sent)-1], "Task "+needsX.ID+` (Weekly report) is paused: you no longer carry tag "x". Stop working on it.`)
+	owners := fleet.ownersOf("bee")
+	assert.Equal(t, "agent:boss", owners[len(owners)-1], "for the task's owner")
 
 	resumed, err := s.Resume(context.Background(), access.Operator, needsX.ID)
 	require.NoError(t, err, "not held up waiting for a one-off to be removed")

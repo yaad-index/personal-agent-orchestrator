@@ -101,9 +101,16 @@ func entry(t task.Task, err error) (local.TaskJSON, error) {
 // taskFleet is the node's agents as dispatch sees them: this node's agents, but
 // never the governor, which translates commands and runs no work.
 type taskFleet struct {
-	reg      *registry.Registry
-	router   *route.Router
+	reg *registry.Registry
+	// turns delivers pao's message about a task, starting the agent's turn
+	// for the task's owner (ADR-0088).
+	turns    taskTurns
 	governor string
+}
+
+// taskTurns delivers pao's message about a task of owner's to an agent.
+type taskTurns interface {
+	DeliverForTask(ctx context.Context, p core.Profile, m core.Message, owner access.Subject) []route.Result
 }
 
 func (f taskFleet) Candidates() []task.Candidate {
@@ -118,12 +125,20 @@ func (f taskFleet) Candidates() []task.Candidate {
 	return out
 }
 
-func (f taskFleet) Deliver(ctx context.Context, agent, text string) error {
+// Deliver delivers pao's message about a task of owner's to agent. What the
+// agent says to it is for the owner, not for whatever conversation spoke to
+// it last (ADR-0088). An owner that is not a subject is no one's: the task is
+// then the operators'.
+func (f taskFleet) Deliver(ctx context.Context, agent, owner, text string) error {
 	p, _, ok := f.reg.Lookup(agent)
 	if !ok {
 		return fmt.Errorf("agent %q is not registered", agent)
 	}
-	for _, r := range f.router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: task.Pao, Text: text}) {
+	who, err := access.ParseSubject(owner)
+	if err != nil {
+		who = access.Operator
+	}
+	for _, r := range f.turns.DeliverForTask(ctx, p, core.Message{Sender: task.Pao, Text: text}, who) {
 		if r.Err != nil {
 			return r.Err
 		}
@@ -330,7 +345,7 @@ func (l taskLiveness) Stalled(agent string) bool {
 // agent's session, or to the operators.
 type taskNoticeTo interface {
 	Running(agent string) bool
-	Deliver(ctx context.Context, agent, text string) error
+	Deliver(ctx context.Context, agent, owner, text string) error
 }
 
 // notifyOwner delivers a task's notice to its owner (ADR-0061 point 2): into
@@ -346,7 +361,7 @@ func notifyOwner(to taskNoticeTo, operators interface {
 		if s, err := access.ParseSubject(owner); err == nil && s.Kind == access.KindAgent {
 			why := "which is not running"
 			if to.Running(s.Name) {
-				err := to.Deliver(ctx, s.Name, text)
+				err := to.Deliver(ctx, s.Name, owner, text)
 				if err == nil {
 					return
 				}
@@ -369,11 +384,11 @@ func (f taskFleet) Running(agent string) bool {
 
 // Tell tells a running agent; one that is not running has no work to stop, and
 // telling it would only start it.
-func (f taskFleet) Tell(ctx context.Context, agent, text string) error {
+func (f taskFleet) Tell(ctx context.Context, agent, owner, text string) error {
 	if !f.Running(agent) {
 		return nil
 	}
-	return f.Deliver(ctx, agent, text)
+	return f.Deliver(ctx, agent, owner, text)
 }
 
 // resolveSecret reads a secret's value from where the orchestrator config holds

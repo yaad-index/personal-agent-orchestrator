@@ -19,7 +19,9 @@ type fakeFleet struct {
 	mu         sync.Mutex
 	candidates []Candidate
 	delivered  map[string][]string
-	fail       map[string]error
+	// owners is the owner each delivery to an agent was for, in order.
+	owners map[string][]string
+	fail   map[string]error
 }
 
 // sent is what agent has been delivered, read under the fleet's lock: a
@@ -30,8 +32,16 @@ func (f *fakeFleet) sent(agent string) []string {
 	return append([]string(nil), f.delivered[agent]...)
 }
 
+// ownersOf is the owner each delivery to agent was for, read under the
+// fleet's lock.
+func (f *fakeFleet) ownersOf(agent string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.owners[agent]...)
+}
+
 func (f *fakeFleet) Candidates() []Candidate { f.mu.Lock(); defer f.mu.Unlock(); return f.candidates }
-func (f *fakeFleet) Deliver(_ context.Context, agent, text string) error {
+func (f *fakeFleet) Deliver(_ context.Context, agent, owner, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.fail[agent]; err != nil {
@@ -39,8 +49,10 @@ func (f *fakeFleet) Deliver(_ context.Context, agent, text string) error {
 	}
 	if f.delivered == nil {
 		f.delivered = map[string][]string{}
+		f.owners = map[string][]string{}
 	}
 	f.delivered[agent] = append(f.delivered[agent], text)
+	f.owners[agent] = append(f.owners[agent], owner)
 	return nil
 }
 
@@ -98,6 +110,21 @@ func TestAnOpenTaskGoesToAFreeAgentCarryingItsTagsWithHeadroom(t *testing.T) {
 
 	d.Pass(context.Background())
 	assert.Len(t, fleet.sent("bee"), 1, "an assigned task is not dispatched again")
+}
+
+// Every message pao sends an agent about a task is for the task's owner, who
+// what the agent says to it goes to (ADR-0088), whoever acted on the task.
+func TestEveryMessageAboutATaskIsForItsOwner(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	d, s := dispatcher(t, grants{"operator": {tagGrant("operator", "r")}, "agent:boss": {tagGrant("agent:boss", "r")}}, fleet, headroomOf{"sub": true})
+	s.Tell = fleet.Deliver
+	tk := create(t, s, access.Agent("boss"), "r")
+	d.Pass(context.Background())
+	require.Len(t, fleet.sent("bee"), 1)
+	_, err := s.Cancel(context.Background(), access.Operator, tk.ID, "not needed")
+	require.NoError(t, err)
+	require.Len(t, fleet.sent("bee"), 2)
+	assert.Equal(t, []string{"agent:boss", "agent:boss"}, fleet.ownersOf("bee"), "the brief, and the operator's cancel")
 }
 
 func TestAnAgentMustCarryEveryTagAndBeReachableByTheOwner(t *testing.T) {

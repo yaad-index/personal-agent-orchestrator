@@ -673,7 +673,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	defer stopBudget()
 	book := newBudget(budgetCtx, cfg, layer, opts.BudgetReader)
 	// Set before any surface serves, so no create can race the hook.
-	fleet := taskFleet{reg: reg, router: router, governor: cfg.Orchestrator.Governor.Agent}
+	fleet := taskFleet{reg: reg, turns: layer, governor: cfg.Orchestrator.Governor.Agent}
 	dispatcher := task.NewDispatcher(tasks, fleet, book)
 	// A task's standing authorization (ADR-0062), set before any surface
 	// serves, so no call is decided without it.
@@ -704,8 +704,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
-	tasks.Deliver = func(ctx context.Context, agent, text string) error {
-		return fleet.Deliver(ctx, agent, notifyLabel+" "+text)
+	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
+		return fleet.Deliver(ctx, agent, owner, notifyLabel+" "+text)
 	}
 	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)))
 	var channelConfig *channelConfigAPI

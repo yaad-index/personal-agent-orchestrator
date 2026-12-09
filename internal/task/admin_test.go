@@ -113,7 +113,7 @@ func TestATaskAdminAgentCancelsATaskInItsViewThroughTheGate(t *testing.T) {
 	s, fg := adminService(t)
 	ctx := context.Background()
 	var told, notified []string
-	s.Tell = func(_ context.Context, agent, text string) error {
+	s.Tell = func(_ context.Context, agent, _, text string) error {
 		told = append(told, agent+": "+text)
 		return nil
 	}

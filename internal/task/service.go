@@ -52,13 +52,13 @@ type Service struct {
 	// Changed is called after a task is created, reported on or canceled, so
 	// dispatch can look again. It may be nil.
 	Changed func()
-	// Tell hands text to an agent as a message from pao: a canceled task's
-	// assignee is told to stop. It may be nil.
-	Tell func(ctx context.Context, agent, text string) error
+	// Tell hands text to an agent as a message from pao about a task of
+	// owner's: a canceled task's assignee is told to stop. It may be nil.
+	Tell func(ctx context.Context, agent, owner, text string) error
 	// Deliver hands a labelled notice to an agent's session, starting it if
-	// it is stopped: a comment on or an edit to a task reaches its assignee
-	// this way (ADR-0072 points 2 and 3). It may be nil.
-	Deliver func(ctx context.Context, agent, text string) error
+	// it is stopped: a comment on or an edit to a task of owner's reaches its
+	// assignee this way (ADR-0072 points 2 and 3). It may be nil.
+	Deliver func(ctx context.Context, agent, owner, text string) error
 	// Notify tells a task's owner, as grants name it, of a change to the task
 	// (ADR-0061). It delivers and logs what it could not deliver; it may be
 	// nil.
@@ -400,7 +400,7 @@ func (s *Service) Cancel(ctx context.Context, who access.Subject, id, reason str
 		if reason != "" {
 			text += " Reason: " + reason
 		}
-		if err := s.Tell(ctx, t.Assignee, text); err != nil {
+		if err := s.Tell(ctx, t.Assignee, t.Owner, text); err != nil {
 			slog.Warn("could not tell an assignee its task was canceled", "task", t.ID, "agent", t.Assignee, "error", err)
 		}
 	}
