@@ -65,6 +65,10 @@ message AgentRef {
   // "agent:<name>". The master has already authorized the request; the node does not
   // decide it again.
   string requester = 3;
+  // For KillTemp: end the agent without harvesting it, nothing kept (ADR-0092).
+  // A node from before this field ignores it and harvests: it keeps more,
+  // never less.
+  bool no_collect = 4;
 }
 
 message SpawnRequest {
@@ -92,6 +96,8 @@ message KillResult {
   int64 files = 4;
   int64 bytes = 5;
   string summary = 6;
+  // The agent was ended without a harvest, as asked: there is no harvest_id.
+  bool not_collected = 7;
 }
 
 message ListHarvestsRequest {}

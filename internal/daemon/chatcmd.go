@@ -120,15 +120,16 @@ func (c chatCommands) Spawn(ctx context.Context, recipe, name, channel string, t
 
 // Kill is the operator surface's kill: on this node, or on the node of the mesh
 // that holds the agent. The answer carries the harvest report where this node
-// has it: a kill on another node reports only the harvest's id.
-func (c chatCommands) Kill(ctx context.Context, name string) (command.Killed, error) {
+// has it: a kill on another node reports only the harvest's id. With noCollect
+// it is ended with nothing kept (ADR-0092).
+func (c chatCommands) Kill(ctx context.Context, name string, noCollect bool) (command.Killed, error) {
 	here := c.temps.dir == nil || c.temps.holds(name)
-	k, err := c.temps.Kill(ctx, name)
+	k, err := c.temps.Kill(ctx, name, noCollect)
 	if err != nil {
 		return command.Killed{}, err
 	}
-	out := command.Killed{Harvest: k.Harvest.ID, WorkdirKept: k.WorkdirKept}
-	if here {
+	out := command.Killed{Harvest: k.Harvest.ID, WorkdirKept: k.WorkdirKept, NotCollected: k.NotCollected}
+	if here && !k.NotCollected {
 		out.Report = k.Harvest.Summary()
 	}
 	return out, nil

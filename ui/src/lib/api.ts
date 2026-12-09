@@ -328,6 +328,8 @@ export interface Spawned {
 export interface KillResult {
   harvest: { id: string; complete: boolean };
   workdir_kept: boolean;
+  // not_collected is an end without a harvest, as asked (ADR-0092).
+  not_collected?: boolean;
 }
 
 export const questions = () => call<Question[]>("GET", "/v1/questions");
@@ -351,7 +353,10 @@ export const spawn = (recipe: string, name: string, channel = "", user = "", tak
     ...(takeOver ? { take_over: true } : {}),
     ...(seed ? { seed } : {}),
   });
-export const kill = (name: string) => call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}`);
+// kill ends a temporary agent, harvesting it first; with collect false it is
+// ended with nothing kept (ADR-0092).
+export const kill = (name: string, collect = true) =>
+  call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}${collect ? "" : "?collect=false"}`);
 
 // A temporary agent a restart left behind (ADR-0084): pao has no record of it,
 // but its working directory is there, and its session may still run.

@@ -764,10 +764,23 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	assert.False(t, ok)
 	defaultIs(t, n, "team", "")
 
-	svc.push(chatUpdate(6, 15, person, "/pao spawn nope"))
+	// An end without collecting keeps nothing, and says so (ADR-0092).
+	gsvc.push(groupUpdate(4, 17, person, group, "/pao spawn fake probe"))
+	lineWith(t, gsvc, person, "probe is ready")
+	hs, err := n.client.Harvests(ctx, "")
+	require.NoError(t, err)
+	svc.push(chatUpdate(6, 15, person, "/pao kill probe --no-collect"))
+	assert.Equal(t, "probe is ended without collecting; nothing it made was kept", lineWith(t, svc, person, "probe is ended"))
+	_, ok = agentByName(t, n, "probe")
+	assert.False(t, ok)
+	after, err := n.client.Harvests(ctx, "")
+	require.NoError(t, err)
+	assert.Len(t, after, len(hs), "no harvest was made")
+
+	svc.push(chatUpdate(7, 16, person, "/pao spawn nope"))
 	lineWith(t, svc, person, "spawn from recipe nope failed: ")
 
-	svc.push(chatUpdate(7, 16, person, "/pao spawn fake --seed latest"))
+	svc.push(chatUpdate(8, 17, person, "/pao spawn fake --seed latest"))
 	assert.Contains(t, lineWith(t, svc, person, "spawn from recipe fake failed: "), "no instructions file", "the seed reaches the spawn, which refuses it for an agent it could not tell")
 }
 

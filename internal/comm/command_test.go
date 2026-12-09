@@ -52,7 +52,7 @@ func (c *cmdOps) Spawn(_ context.Context, recipe, name, channel string, _ bool, 
 	return recipe + "-1", nil
 }
 
-func (c *cmdOps) Kill(_ context.Context, name string) (command.Killed, error) {
+func (c *cmdOps) Kill(_ context.Context, name string, _ bool) (command.Killed, error) {
 	c.calls = append(c.calls, "kill "+name)
 	return command.Killed{Harvest: "h1"}, nil
 }

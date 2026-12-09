@@ -163,20 +163,20 @@ func (a tempAPI) Spawn(ctx context.Context, sr local.SpawnRequestJSON) (string, 
 	return p.Name, translate(err)
 }
 
-func (a tempAPI) Kill(ctx context.Context, name string) (local.KillJSON, error) {
+func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (local.KillJSON, error) {
 	if a.dir != nil {
 		// A name this node holds is its own; one held elsewhere is killed there.
 		if !a.holds(name) {
 			if e, ok := a.dir.Lookup(name); ok {
-				return a.cmds.Kill(ctx, e)
+				return a.cmds.Kill(ctx, e, noCollect)
 			}
 		}
 	}
-	res, err := a.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: access.Operator})
+	res, err := a.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: access.Operator, NoCollect: noCollect})
 	if err != nil {
 		return local.KillJSON{}, translate(err)
 	}
-	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept}, nil
+	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
 }
 
 func (a tempAPI) holds(name string) bool {

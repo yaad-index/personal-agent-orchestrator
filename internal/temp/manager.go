@@ -207,6 +207,10 @@ type KillRequest struct {
 	// NoReport leaves the report of what was harvested to the caller, which has the
 	// result: a node commanded by the master does not post it to its own operator.
 	NoReport bool
+	// NoCollect ends the agent without harvesting it: its working directory is
+	// removed and nothing of it is kept (ADR-0092). Only the operator may ask
+	// it, as only the operator may delete a harvest.
+	NoCollect bool
 }
 
 // KillResult is what a kill produced.
@@ -215,6 +219,9 @@ type KillResult struct {
 	// WorkdirKept is true when the workdir was not destroyed because the harvest
 	// was incomplete or the removal failed. Nothing is lost: it is still there.
 	WorkdirKept bool
+	// NotCollected is true when the agent was ended without a harvest, as
+	// asked: Harvest is then empty.
+	NotCollected bool
 }
 
 // Status is one temporary agent as the operator sees it.
@@ -573,7 +580,12 @@ func generateName(recipeName string) (string, error) {
 //
 // Whatever fails, nothing is lost: a failed harvest leaves the workdir and the
 // registration in place for a retry, and an incomplete one keeps the workdir.
+// The one exception is the operator's end without collecting (ADR-0092), which
+// skips step 2 and removes the workdir with nothing kept.
 func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error) {
+	if req.NoCollect && req.Requester.Kind != access.KindOperator {
+		return KillResult{}, fmt.Errorf("%w: only the operator may end an agent without collecting what it made", ErrDenied)
+	}
 	lock := m.lockFor(req.Name)
 	lock.Lock()
 	defer lock.Unlock()
@@ -586,16 +598,12 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 		if req.Requester.Kind != access.KindOperator {
 			return KillResult{}, ErrNotFound
 		}
-		res, err := m.killOrphan(ctx, req.Name)
+		res, err := m.killOrphan(ctx, req.Name, req.NoCollect)
 		if err != nil {
 			return res, err
 		}
 		if m.Surface != nil && !req.NoReport {
-			text := res.Harvest.Summary()
-			if res.WorkdirKept {
-				text += "\nthe workdir was kept at " + m.Workdirs.Dir(req.Name)
-			}
-			m.Surface(ctx, req.Requester, text)
+			m.Surface(ctx, req.Requester, m.report(req.Name, res))
 		}
 		return res, nil
 	}
@@ -624,15 +632,17 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 		m.EndRuns(ctx, req.Name)
 	}
 
-	manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Recipe, view.Profile.Tags, view.Profile.Workdir, req.Requester)
-	if err != nil {
-		return KillResult{}, fmt.Errorf("harvest %q (its workdir and registration are kept, so the kill can be retried): %w", req.Name, err)
+	res := KillResult{NotCollected: req.NoCollect}
+	if !req.NoCollect {
+		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Recipe, view.Profile.Tags, view.Profile.Workdir, req.Requester)
+		if err != nil {
+			return KillResult{}, fmt.Errorf("harvest %q (its workdir and registration are kept, so the kill can be retried): %w", req.Name, err)
+		}
+		res.Harvest, res.WorkdirKept = manifest, !manifest.Complete
 	}
-
-	res := KillResult{Harvest: manifest, WorkdirKept: !manifest.Complete}
-	if manifest.Complete {
+	if !res.WorkdirKept {
 		if err := m.Workdirs.Remove(req.Name); err != nil {
-			slog.Warn("harvested, but the workdir could not be removed", "agent", req.Name, "error", err)
+			slog.Warn("the workdir of an ended agent could not be removed", "agent", req.Name, "error", err)
 			res.WorkdirKept = true
 		}
 	}
@@ -642,13 +652,27 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	}
 
 	if m.Surface != nil && !req.NoReport {
-		text := manifest.Summary()
-		if res.WorkdirKept {
-			text += "\nthe workdir was kept at " + m.Workdirs.Dir(req.Name)
-		}
-		m.Surface(ctx, req.Requester, text)
+		m.Surface(ctx, req.Requester, m.report(req.Name, res))
 	}
 	return res, nil
+}
+
+// report is what the requester of a kill is told of it.
+func (m *Manager) report(name string, res KillResult) string {
+	text := res.Summary()
+	if res.WorkdirKept {
+		text += "\nthe workdir was kept at " + m.Workdirs.Dir(name)
+	}
+	return text
+}
+
+// Summary says what a kill kept: its harvest, or that it kept nothing, as
+// asked.
+func (r KillResult) Summary() string {
+	if r.NotCollected {
+		return "ended without collecting: nothing it made was kept"
+	}
+	return r.Harvest.Summary()
 }
 
 // List returns every temporary agent with its status flag, ordered by name.

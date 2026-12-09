@@ -109,7 +109,7 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 
 	// It produces an output file, then is killed.
 	require.NoError(t, os.WriteFile(filepath.Join(workdir, "result.txt"), []byte("the answer"), 0o600))
-	res, err := n.client.Kill(ctx, "tmp-a")
+	res, err := n.client.Kill(ctx, "tmp-a", false)
 	require.NoError(t, err)
 	assert.True(t, res.Harvest.Complete)
 	assert.False(t, res.WorkdirKept)
@@ -154,7 +154,7 @@ func TestAKilledNameIsSpawnedAgainAndFollowedAfresh(t *testing.T) {
 	_, err = n.client.Post(ctx, "human", "one", "name", "tmp-a")
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human]: one", n.next(t).Text)
-	_, err = n.client.Kill(ctx, "tmp-a")
+	_, err = n.client.Kill(ctx, "tmp-a", false)
 	require.NoError(t, err)
 	_ = n.next(t) // the harvest report
 
@@ -237,9 +237,9 @@ func TestSpawnAndKillErrorsHaveTheRightStatus(t *testing.T) {
 	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "")
 	status(err, "409")
 
-	_, err = n.client.Kill(ctx, "boss")
+	_, err = n.client.Kill(ctx, "boss", false)
 	status(err, "404")
-	_, err = n.client.Kill(ctx, "missing")
+	_, err = n.client.Kill(ctx, "missing", false)
 	status(err, "404")
 	_, ok := agentByName(t, n, "boss")
 	assert.False(t, ok, "a configured agent is not listed as temporary and is not killable here")
@@ -260,7 +260,7 @@ func TestAnAgentThatNeverBecomesReadyIsReportedAndKillable(t *testing.T) {
 
 	_, ok := agentByName(t, n, "tmp-s")
 	assert.True(t, ok, "it stays until killed")
-	res, err := n.client.Kill(ctx, "tmp-s")
+	res, err := n.client.Kill(ctx, "tmp-s", false)
 	require.NoError(t, err, "an explicit kill removes it")
 	assert.True(t, res.Harvest.Complete)
 	_, ok = agentByName(t, n, "tmp-s")
@@ -327,7 +327,7 @@ func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 	// reaches the agent by the one it added.
 	_, err = n.client.RemoveGrant(ctx, opTemp)
 	require.NoError(t, err)
-	_, err = n.client.Kill(ctx, "tmp-t")
+	_, err = n.client.Kill(ctx, "tmp-t", false)
 	require.NoError(t, err)
 }
 
@@ -419,7 +419,7 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human]: one", n.next(t).Text)
 	require.NoError(t, os.WriteFile(filepath.Join(n.stateDir, "temp", "tmp-a", "notes.md"), []byte("day one"), 0o600))
-	res, err := n.client.Kill(ctx, "tmp-a")
+	res, err := n.client.Kill(ctx, "tmp-a", false)
 	require.NoError(t, err)
 	_ = n.next(t) // the harvest report
 
@@ -450,4 +450,29 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
 	assert.ErrorContains(t, err, "400", "a recipe with no harvest, and no instructions file, is refused")
 	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "writer", Name: "tmp-c", Seed: "writer-20261209t120000z-abcdef"})
 	assert.ErrorContains(t, err, "404")
+}
+
+// The operator's end without collecting, through the node's API, removes the
+// agent and its workdir and keeps no harvest (ADR-0092).
+func TestTheOperatorEndsATemporaryAgentWithoutCollecting(t *testing.T) {
+	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	ctx := context.Background()
+
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	require.NoError(t, err)
+	workdir := filepath.Join(n.stateDir, "temp", "tmp-a")
+	require.NoError(t, os.WriteFile(filepath.Join(workdir, "looked-up.txt"), []byte("x"), 0o600))
+
+	res, err := n.client.Kill(ctx, "tmp-a", true)
+	require.NoError(t, err)
+	assert.True(t, res.NotCollected)
+	assert.Empty(t, res.Harvest.ID)
+	assert.NoDirExists(t, workdir)
+	_, ok := agentByName(t, n, "tmp-a")
+	assert.False(t, ok)
+	assert.False(t, tmuxHasSession(t, n, "tmp-a"))
+	hs, err := n.client.Harvests(ctx, "")
+	require.NoError(t, err)
+	assert.Empty(t, hs, "nothing was harvested")
+	assert.Equal(t, "ended without collecting: nothing it made was kept", n.next(t).Text)
 }

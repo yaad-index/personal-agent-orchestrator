@@ -224,7 +224,7 @@ func TestATokenEndsWithItsAgentsSession(t *testing.T) {
 	tokB := agentToken(t, n, "tmp-b")
 	assert.Equal(t, http.StatusOK, mcpStatus(t, n.url, tokA))
 
-	_, err := n.client.Kill(context.Background(), "tmp-a")
+	_, err := n.client.Kill(context.Background(), "tmp-a", false)
 	require.NoError(t, err)
 	_ = n.next(t)
 	assert.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, tokA), "killed: its token is revoked")

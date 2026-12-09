@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -101,8 +102,8 @@ func (f *fakeOps) Spawn(ctx context.Context, recipe, name, channel string, takeO
 	return f.spawned, f.err
 }
 
-func (f *fakeOps) Kill(_ context.Context, name string) (Killed, error) {
-	f.calls = append(f.calls, "kill|"+name)
+func (f *fakeOps) Kill(_ context.Context, name string, noCollect bool) (Killed, error) {
+	f.calls = append(f.calls, fmt.Sprintf("kill|%s|%t", name, noCollect))
 	return f.killed, f.err
 }
 
@@ -490,7 +491,7 @@ func TestASpawnWithFlagsItCannotReadIsAnsweredWithItsUsage(t *testing.T) {
 func TestKill(t *testing.T) {
 	ops := &fakeOps{killed: Killed{Harvest: "h1"}}
 	assert.Equal(t, "scout is killed; its outputs are harvested as h1", Run(context.Background(), ops, operator, "/pao kill scout").Reply)
-	assert.Equal(t, []string{"kill|scout"}, ops.calls)
+	assert.Equal(t, []string{"kill|scout|false"}, ops.calls)
 
 	ops = &fakeOps{killed: Killed{Harvest: "h2", Report: "harvested 1 file(s)", WorkdirKept: true}}
 	assert.Equal(t, "scout is killed; its outputs are harvested as h2\nharvested 1 file(s)\nthe workdir was kept",
@@ -498,6 +499,26 @@ func TestKill(t *testing.T) {
 
 	ops = &fakeOps{err: errors.New(`"coder" is not a temporary agent`)}
 	assert.Equal(t, `"coder" is not a temporary agent`, Run(context.Background(), ops, operator, "/pao kill coder").Reply)
+
+}
+
+// An end without collecting is asked with --no-collect, and says nothing was
+// kept (ADR-0092).
+func TestKillWithoutCollecting(t *testing.T) {
+	ops := &fakeOps{killed: Killed{NotCollected: true}}
+	assert.Equal(t, "scout is ended without collecting; nothing it made was kept", Run(context.Background(), ops, operator, "/pao kill scout --no-collect").Reply)
+	assert.Equal(t, []string{"kill|scout|true"}, ops.calls)
+
+	ops = &fakeOps{killed: Killed{NotCollected: true, WorkdirKept: true}}
+	assert.Equal(t, "scout is ended without collecting; nothing it made was kept\nthe workdir could not be removed, so it was kept",
+		Run(context.Background(), ops, operator, "/pao kill scout --no-collect").Reply)
+
+	for _, text := range []string{"/pao kill scout --collect", "/pao kill scout --no-collect x", "/pao kill"} {
+		ops := &fakeOps{}
+		res := Run(context.Background(), ops, operator, text)
+		assert.True(t, strings.HasPrefix(res.Reply, "usage: "), "%s: %s", text, res.Reply)
+		assert.Empty(t, ops.calls, text)
+	}
 }
 
 func TestSpawnAndKillAreTheOperatorsOnly(t *testing.T) {

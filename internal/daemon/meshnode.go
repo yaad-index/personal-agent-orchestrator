@@ -91,18 +91,21 @@ func (s meshNodeServer) KillTemp(ctx context.Context, req *pb.AgentRef) (*pb.Kil
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.mgr.Kill(ctx, temp.KillRequest{Name: req.GetAgent(), Requester: who, Authorized: true, NoReport: true})
+	res, err := s.mgr.Kill(ctx, temp.KillRequest{Name: req.GetAgent(), Requester: who, Authorized: true, NoReport: true, NoCollect: req.GetNoCollect()})
 	if err != nil {
 		return nil, grpcErr(err)
 	}
 	m := res.Harvest
-	summary := m.Summary()
+	summary := res.Summary()
 	if res.WorkdirKept {
-		summary += "\nthe workdir was kept: the harvest was incomplete"
+		summary += "\nthe workdir was kept"
+		if !res.NotCollected {
+			summary += ": the harvest was incomplete"
+		}
 	}
 	return &pb.KillResult{
 		HarvestId: m.ID, Complete: m.Complete, WorkdirKept: res.WorkdirKept,
-		Files: int64(len(m.Files)), Bytes: m.Bytes, Summary: summary,
+		Files: int64(len(m.Files)), Bytes: m.Bytes, Summary: summary, NotCollected: res.NotCollected,
 	}, nil
 }
 

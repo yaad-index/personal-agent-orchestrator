@@ -87,8 +87,9 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 // killOrphan is the operator's kill of a temporary agent a restart left
 // behind: pao has no record of it, but its workdir is there, and its session
 // may still run. The session, if any, is ended, then the workdir is harvested
-// and removed as a kill does (ADR-0084). The caller holds the name's lock.
-func (m *Manager) killOrphan(ctx context.Context, name string) (KillResult, error) {
+// and removed as a kill does (ADR-0084), or, with noCollect, removed with
+// nothing kept (ADR-0092). The caller holds the name's lock.
+func (m *Manager) killOrphan(ctx context.Context, name string, noCollect bool) (KillResult, error) {
 	orphan, err := m.orphaned(name)
 	if err != nil {
 		return KillResult{}, err
@@ -104,6 +105,14 @@ func (m *Manager) killOrphan(ctx context.Context, name string) (KillResult, erro
 		if err := m.Plane.Kill(ctx, core.Profile{Name: name}); err != nil {
 			return KillResult{}, fmt.Errorf("stop %q: %w", name, err)
 		}
+	}
+	if noCollect {
+		res := KillResult{NotCollected: true}
+		if err := m.Workdirs.Remove(name); err != nil {
+			slog.Warn("the workdir of an ended agent could not be removed", "agent", name, "error", err)
+			res.WorkdirKept = true
+		}
+		return res, nil
 	}
 	manifest, done, err := m.reclaimHarvest(ctx, name)
 	if err != nil && manifest.ID == "" {

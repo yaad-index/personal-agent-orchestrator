@@ -127,8 +127,9 @@ func (c meshCommands) Spawn(ctx context.Context, nodeID, recipe, name, channel s
 	return res.GetName(), nil
 }
 
-// Kill tears down a temporary agent on the node that holds it, found by name.
-func (c meshCommands) Kill(ctx context.Context, e directory.Entry) (local.KillJSON, error) {
+// Kill tears down a temporary agent on the node that holds it, found by name,
+// harvesting it there first unless noCollect (ADR-0092).
+func (c meshCommands) Kill(ctx context.Context, e directory.Entry, noCollect bool) (local.KillJSON, error) {
 	if err := c.requireMaster(); err != nil {
 		return local.KillJSON{}, err
 	}
@@ -145,9 +146,12 @@ func (c meshCommands) Kill(ctx context.Context, e directory.Entry) (local.KillJS
 	}
 	ctx, cancel := context.WithTimeout(ctx, killCallTimeout)
 	defer cancel()
-	res, err := pb.NewNodeClient(conn).KillTemp(ctx, &pb.AgentRef{RequestId: id, Agent: e.Agent.GetName(), Requester: "operator"})
+	res, err := pb.NewNodeClient(conn).KillTemp(ctx, &pb.AgentRef{RequestId: id, Agent: e.Agent.GetName(), Requester: "operator", NoCollect: noCollect})
 	if err != nil {
 		return local.KillJSON{}, fromStatus(err)
+	}
+	if res.GetNotCollected() {
+		return local.KillJSON{WorkdirKept: res.GetWorkdirKept(), NotCollected: true}, nil
 	}
 	return local.KillJSON{
 		Harvest: harvest.Manifest{

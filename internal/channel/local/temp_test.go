@@ -30,15 +30,16 @@ type fakeTemp struct {
 	file      []byte
 	err       error
 
-	gotSpawn  [4]string
-	gotSeed   string
-	gotRecipe string
-	gotTags   []string
-	gotNode   string
-	gotUser   string
-	gotKill   string
-	gotID     string
-	gotPath   string
+	gotSpawn     [4]string
+	gotSeed      string
+	gotRecipe    string
+	gotTags      []string
+	gotNode      string
+	gotUser      string
+	gotKill      string
+	gotNoCollect bool
+	gotID        string
+	gotPath      string
 }
 
 func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error) {
@@ -48,8 +49,9 @@ func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error
 	f.gotSeed = req.Seed
 	return f.spawnName, f.spawnErr
 }
-func (f *fakeTemp) Kill(_ context.Context, name string) (KillJSON, error) {
+func (f *fakeTemp) Kill(_ context.Context, name string, noCollect bool) (KillJSON, error) {
 	f.gotKill = name
+	f.gotNoCollect = noCollect
 	return f.killRes, f.killErr
 }
 func (f *fakeTemp) Agents() []AgentJSON { return f.agents }
@@ -137,7 +139,7 @@ func TestErrorsBecomeStatusCodes(t *testing.T) {
 		_, err := cl.Spawn(ctx, "r", "", "", "")
 		require.Error(t, err)
 		assert.True(t, strings.HasPrefix(err.Error(), fmt.Sprint(c.code)), "spawn %v: %v", c.err, err)
-		_, err = cl.Kill(ctx, "a")
+		_, err = cl.Kill(ctx, "a", false)
 		assert.True(t, strings.HasPrefix(err.Error(), fmt.Sprint(c.code)), "kill %v: %v", c.err, err)
 		_, err = cl.Harvest(ctx, "a")
 		assert.True(t, strings.HasPrefix(err.Error(), fmt.Sprint(c.code)), "harvest %v: %v", c.err, err)
@@ -172,7 +174,7 @@ func TestKillAndListAndHarvestRoundTrip(t *testing.T) {
 	c, _ := tempServer(t, f)
 	ctx := context.Background()
 
-	res, err := c.Kill(ctx, "a")
+	res, err := c.Kill(ctx, "a", false)
 	require.NoError(t, err)
 	assert.Equal(t, "a", f.gotKill)
 	assert.Equal(t, "a-1", res.Harvest.ID)
@@ -287,4 +289,35 @@ func TestTheTemporaryAgentsARestartLeftAreListed(t *testing.T) {
 	var got []LeftJSON
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
 	assert.Equal(t, []LeftJSON{{Name: "test", Running: true}}, got)
+}
+
+// An end without collecting is asked with collect=false and reported as such
+// (ADR-0092); any other value of collect is a 400 and ends nothing.
+func TestAKillCanBeAskedNotToCollect(t *testing.T) {
+	f := &fakeTemp{killRes: KillJSON{NotCollected: true}}
+	c, url := tempServer(t, f)
+	ctx := context.Background()
+
+	res, err := c.Kill(ctx, "a", true)
+	require.NoError(t, err)
+	assert.True(t, f.gotNoCollect)
+	assert.True(t, res.NotCollected)
+
+	_, err = c.Kill(ctx, "a", false)
+	require.NoError(t, err)
+	assert.False(t, f.gotNoCollect, "a kill collects unless told not to")
+
+	for q, noCollect := range map[string]bool{"?collect=true": false, "?collect=false": true, "": false} {
+		f.gotKill, f.gotNoCollect = "", !noCollect
+		code := send(t, "DELETE", url+"/v1/temp/b"+q, "", map[string]string{"Authorization": "Bearer " + token}, nil)
+		assert.Equal(t, http.StatusOK, code, q)
+		assert.Equal(t, "b", f.gotKill, q)
+		assert.Equal(t, noCollect, f.gotNoCollect, q)
+	}
+	for _, q := range []string{"?collect=no", "?collect=0", "?collect=False"} {
+		f.gotKill = ""
+		code := send(t, "DELETE", url+"/v1/temp/b"+q, "", map[string]string{"Authorization": "Bearer " + token}, nil)
+		assert.Equal(t, http.StatusBadRequest, code, q)
+		assert.Empty(t, f.gotKill, "%s ended nothing", q)
+	}
 }

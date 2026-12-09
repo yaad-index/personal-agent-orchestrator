@@ -1215,3 +1215,66 @@ func TestOnlyTheOperatorsOwnLaunchAnswers(t *testing.T) {
 		})
 	}
 }
+
+// The operator's end without collecting stops, then removes the workdir with
+// nothing kept, then unregisters (ADR-0092).
+func TestAnEndWithoutCollectingKeepsNothing(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	p := e.spawn(t, "tmp-a")
+	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "result.txt"), []byte("looked up"), 0o600))
+
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator, NoCollect: true})
+	require.NoError(t, err)
+
+	assert.True(t, res.NotCollected)
+	assert.False(t, res.WorkdirKept)
+	assert.Empty(t, res.Harvest.ID)
+	list, _ := e.store.List(access.Operator)
+	assert.Empty(t, list, "nothing was harvested")
+	assert.NoDirExists(t, p.Workdir)
+	_, ok := e.reg.TempOf("tmp-a")
+	assert.False(t, ok)
+	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a", "kill:tmp-a", "stop-follow:tmp-a", "unbind:tmp-a"}, e.ev.all())
+	require.Len(t, *e.reports, 1)
+	assert.Equal(t, "ended without collecting: nothing it made was kept", (*e.reports)[0].text)
+}
+
+// Only the operator may end an agent without collecting: an agent access and
+// the gate would let kill it still cannot, and nothing is touched.
+func TestOnlyTheOperatorMayEndWithoutCollecting(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e.m.Auth = allowAgents{}
+	p := e.spawn(t, "tmp-a")
+
+	for _, who := range []access.Subject{access.Agent("boss"), {}} {
+		_, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: who, Authorized: true, NoCollect: true})
+		require.ErrorIs(t, err, ErrDenied, "%v", who)
+	}
+	assert.Empty(t, e.gate.got)
+	assert.NotContains(t, e.ev.all(), "kill:tmp-a")
+	assert.DirExists(t, p.Workdir)
+	_, ok := e.reg.TempOf("tmp-a")
+	assert.True(t, ok)
+}
+
+// A workdir an end without collecting cannot remove is kept, and said to be.
+func TestAnEndWithoutCollectingKeepsAWorkdirItCannotRemove(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove anything")
+	}
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	p := e.spawn(t, "tmp-a")
+	locked := filepath.Join(p.Workdir, "locked")
+	require.NoError(t, os.Mkdir(locked, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(locked, "f"), nil, 0o600))
+	require.NoError(t, os.Chmod(locked, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator, NoCollect: true})
+	require.NoError(t, err)
+	assert.True(t, res.NotCollected)
+	assert.True(t, res.WorkdirKept)
+	assert.DirExists(t, p.Workdir)
+	require.Len(t, *e.reports, 1)
+	assert.Contains(t, (*e.reports)[0].text, "the workdir was kept at "+p.Workdir)
+}

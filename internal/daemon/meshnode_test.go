@@ -111,6 +111,28 @@ func TestSpawnErrorsHaveStatusesTheMasterCanActOn(t *testing.T) {
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
+// A node ends an agent without collecting only for the operator: the master
+// asking it for an agent is refused, and the agent is left as it was.
+func TestANodeEndsWithoutCollectingOnlyForTheOperator(t *testing.T) {
+	f, _, b := meshWithRecipes(t)
+	ctx := context.Background()
+	node := asMaster(t, f, "n-b")
+	_, err := node.Spawn(ctx, &pb.SpawnRequest{RequestId: "s", Recipe: "fake", Name: "tmp-x"})
+	require.NoError(t, err)
+	workdir := filepath.Join(b.stateDir, "temp", "tmp-x")
+
+	_, err = node.KillTemp(ctx, &pb.AgentRef{RequestId: "k", Agent: "tmp-x", Requester: "agent:boss", NoCollect: true})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.DirExists(t, workdir)
+
+	res, err := node.KillTemp(ctx, &pb.AgentRef{RequestId: "k2", Agent: "tmp-x", Requester: "operator", NoCollect: true})
+	require.NoError(t, err)
+	assert.True(t, res.GetNotCollected())
+	assert.Empty(t, res.GetHarvestId())
+	assert.Equal(t, "ended without collecting: nothing it made was kept", res.GetSummary())
+	assert.NoDirExists(t, workdir)
+}
+
 func TestKillingATemporaryAgentOnANodeHarvestsItThereAndTheMasterReadsIt(t *testing.T) {
 	f, a, b := meshWithRecipes(t)
 	ctx := context.Background()

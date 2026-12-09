@@ -282,7 +282,11 @@ type AgentRef struct {
 	// Who the master acted for, as the harvest of a kill records it: "operator" or
 	// "agent:<name>". The master has already authorized the request; the node does not
 	// decide it again.
-	Requester     string `protobuf:"bytes,3,opt,name=requester,proto3" json:"requester,omitempty"`
+	Requester string `protobuf:"bytes,3,opt,name=requester,proto3" json:"requester,omitempty"`
+	// For KillTemp: end the agent without harvesting it, nothing kept (ADR-0092).
+	// A node from before this field ignores it and harvests: it keeps more,
+	// never less.
+	NoCollect     bool `protobuf:"varint,4,opt,name=no_collect,json=noCollect,proto3" json:"no_collect,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -336,6 +340,13 @@ func (x *AgentRef) GetRequester() string {
 		return x.Requester
 	}
 	return ""
+}
+
+func (x *AgentRef) GetNoCollect() bool {
+	if x != nil {
+		return x.NoCollect
+	}
+	return false
 }
 
 type SpawnRequest struct {
@@ -472,13 +483,15 @@ func (x *SpawnResult) GetNotReady() string {
 }
 
 type KillResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HarvestId     string                 `protobuf:"bytes,1,opt,name=harvest_id,json=harvestId,proto3" json:"harvest_id,omitempty"`
-	Complete      bool                   `protobuf:"varint,2,opt,name=complete,proto3" json:"complete,omitempty"`
-	WorkdirKept   bool                   `protobuf:"varint,3,opt,name=workdir_kept,json=workdirKept,proto3" json:"workdir_kept,omitempty"`
-	Files         int64                  `protobuf:"varint,4,opt,name=files,proto3" json:"files,omitempty"`
-	Bytes         int64                  `protobuf:"varint,5,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	Summary       string                 `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	HarvestId   string                 `protobuf:"bytes,1,opt,name=harvest_id,json=harvestId,proto3" json:"harvest_id,omitempty"`
+	Complete    bool                   `protobuf:"varint,2,opt,name=complete,proto3" json:"complete,omitempty"`
+	WorkdirKept bool                   `protobuf:"varint,3,opt,name=workdir_kept,json=workdirKept,proto3" json:"workdir_kept,omitempty"`
+	Files       int64                  `protobuf:"varint,4,opt,name=files,proto3" json:"files,omitempty"`
+	Bytes       int64                  `protobuf:"varint,5,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	Summary     string                 `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`
+	// The agent was ended without a harvest, as asked: there is no harvest_id.
+	NotCollected  bool `protobuf:"varint,7,opt,name=not_collected,json=notCollected,proto3" json:"not_collected,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -553,6 +566,13 @@ func (x *KillResult) GetSummary() string {
 		return x.Summary
 	}
 	return ""
+}
+
+func (x *KillResult) GetNotCollected() bool {
+	if x != nil {
+		return x.NotCollected
+	}
+	return false
 }
 
 type ListHarvestsRequest struct {
@@ -2537,12 +2557,14 @@ const file_pao_mesh_v1_mesh_proto_rawDesc = "" +
 	"\n" +
 	"\x16pao/mesh/v1/mesh.proto\x12\vpao.mesh.v1\"%\n" +
 	"\x06Result\x12\x1b\n" +
-	"\tnot_ready\x18\x01 \x01(\tR\bnotReady\"]\n" +
+	"\tnot_ready\x18\x01 \x01(\tR\bnotReady\"|\n" +
 	"\bAgentRef\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x1c\n" +
-	"\trequester\x18\x03 \x01(\tR\trequester\"\x91\x01\n" +
+	"\trequester\x18\x03 \x01(\tR\trequester\x12\x1d\n" +
+	"\n" +
+	"no_collect\x18\x04 \x01(\bR\tnoCollect\"\x91\x01\n" +
 	"\fSpawnRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x16\n" +
@@ -2552,7 +2574,7 @@ const file_pao_mesh_v1_mesh_proto_rawDesc = "" +
 	"\trequester\x18\x05 \x01(\tR\trequester\">\n" +
 	"\vSpawnResult\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
-	"\tnot_ready\x18\x02 \x01(\tR\bnotReady\"\xb0\x01\n" +
+	"\tnot_ready\x18\x02 \x01(\tR\bnotReady\"\xd5\x01\n" +
 	"\n" +
 	"KillResult\x12\x1d\n" +
 	"\n" +
@@ -2561,7 +2583,8 @@ const file_pao_mesh_v1_mesh_proto_rawDesc = "" +
 	"\fworkdir_kept\x18\x03 \x01(\bR\vworkdirKept\x12\x14\n" +
 	"\x05files\x18\x04 \x01(\x03R\x05files\x12\x14\n" +
 	"\x05bytes\x18\x05 \x01(\x03R\x05bytes\x12\x18\n" +
-	"\asummary\x18\x06 \x01(\tR\asummary\"\x15\n" +
+	"\asummary\x18\x06 \x01(\tR\asummary\x12#\n" +
+	"\rnot_collected\x18\a \x01(\bR\fnotCollected\"\x15\n" +
 	"\x13ListHarvestsRequest\"9\n" +
 	"\x0fHarvestFileInfo\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +

@@ -529,7 +529,7 @@ func (noCommands) Bindings(context.Context, string) ([]command.Binding, error) {
 func (noCommands) Spawn(context.Context, string, string, string, bool, string) (string, error) {
 	return "", errNoCommands
 }
-func (noCommands) Kill(context.Context, string) (command.Killed, error) {
+func (noCommands) Kill(context.Context, string, bool) (command.Killed, error) {
 	return command.Killed{}, errNoCommands
 }
 func (noCommands) File(context.Context, string, string) (command.File, error) {

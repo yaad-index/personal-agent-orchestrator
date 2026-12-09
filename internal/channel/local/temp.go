@@ -50,6 +50,9 @@ type AgentJSON struct {
 type KillJSON struct {
 	Harvest     harvest.Manifest `json:"harvest"`
 	WorkdirKept bool             `json:"workdir_kept"`
+	// NotCollected is an end without a harvest, as asked (ADR-0092): Harvest
+	// is then empty.
+	NotCollected bool `json:"not_collected,omitempty"`
 }
 
 // SpawnRequestJSON asks for a temporary agent.
@@ -93,7 +96,8 @@ type TempAPI interface {
 	// Spawn returns the agent's name; on ErrNotReady it still returns the name.
 	// Its node is the node to start it on; empty is this node.
 	Spawn(ctx context.Context, req SpawnRequestJSON) (string, error)
-	Kill(ctx context.Context, name string) (KillJSON, error)
+	// Kill ends a temporary agent, harvesting it first unless noCollect.
+	Kill(ctx context.Context, name string, noCollect bool) (KillJSON, error)
 	Agents() []AgentJSON
 	// Left lists the temporary agents a restart left behind on this node.
 	Left(ctx context.Context) ([]LeftJSON, error)
@@ -185,7 +189,16 @@ func (s *Server) listLeft(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) killTemp(w http.ResponseWriter, r *http.Request) {
-	res, err := s.temp.Kill(r.Context(), r.PathValue("name"))
+	var noCollect bool
+	switch r.URL.Query().Get("collect") {
+	case "", "true":
+	case "false":
+		noCollect = true
+	default:
+		writeError(w, http.StatusBadRequest, "collect is true or false")
+		return
+	}
+	res, err := s.temp.Kill(r.Context(), r.PathValue("name"), noCollect)
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -321,10 +334,15 @@ func (c *Client) SpawnAs(ctx context.Context, sr SpawnRequestJSON) (string, erro
 	return body.Name, fmt.Errorf("%d: %s", resp.StatusCode, body.Error)
 }
 
-// Kill tears a temporary agent down and returns what was harvested.
-func (c *Client) Kill(ctx context.Context, name string) (KillJSON, error) {
+// Kill tears a temporary agent down and returns what was harvested, or, with
+// noCollect, ends it with nothing kept (ADR-0092).
+func (c *Client) Kill(ctx context.Context, name string, noCollect bool) (KillJSON, error) {
 	var out KillJSON
-	err := c.do(ctx, http.MethodDelete, "/v1/temp/"+url.PathEscape(name), nil, http.StatusOK, &out)
+	path := "/v1/temp/" + url.PathEscape(name)
+	if noCollect {
+		path += "?collect=false"
+	}
+	err := c.do(ctx, http.MethodDelete, path, nil, http.StatusOK, &out)
 	return out, err
 }
 

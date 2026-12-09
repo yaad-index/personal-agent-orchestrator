@@ -39,7 +39,7 @@ func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testin
 	assert.Contains(t, err.Error(), "409", "as a conflict")
 	assert.FileExists(t, filepath.Join(workdir, "notes.txt"), "and nothing touched")
 
-	k, err := n.client.Kill(ctx, "test")
+	k, err := n.client.Kill(ctx, "test", false)
 	require.NoError(t, err)
 	assert.True(t, k.Harvest.Complete)
 	assert.False(t, k.WorkdirKept)
