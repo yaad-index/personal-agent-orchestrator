@@ -23,6 +23,8 @@ func rememberedPolicy(t *testing.T) *gate.Policy {
 		{Tool: "pao.home__TurnOff", Match: "(?i)fridge", Effect: gate.EffectDeny, Source: "config"},
 		{Tool: "pao.books__search", Match: `^\{"q":"a\.b"\}$`, Effect: gate.EffectAllow, Source: gate.SourceOperator},
 		{Tool: action.ShellTool, Command: &action.Command{Binary: "uname", Args: []string{"-s"}}, Effect: gate.EffectAllow, Source: gate.SourceOperator},
+		{Tool: action.ShellTool, Command: &action.Command{Binary: "make"}, Scope: gate.ScopeAny, Effect: gate.EffectAllow, Source: gate.SourceOperator},
+		{Tool: action.ShellTool, Command: &action.Command{Binary: "make"}, Effect: gate.EffectAllow, Source: gate.SourceOperator},
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, b, 0o600))
@@ -40,18 +42,30 @@ func TestRememberedApprovalsAreListedAndTakenBackWithTheOperatorsTokenAlone(t *t
 		resp = do(t, ts, http.MethodDelete, "/v1/policy/remembered?tool=pao.books__search&match="+url.QueryEscape(`^\{"q":"a\.b"\}$`), "", auth)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, auth)
 	}
-	require.Len(t, p.Remembered(), 2, "nothing was taken back without the token")
+	require.Len(t, p.Remembered(), 4, "nothing was taken back without the token")
 
 	c := &Client{URL: ts.URL, Token: token}
 	list, err := c.Remembered(context.Background())
 	require.NoError(t, err)
-	require.Len(t, list.Rules, 2, "the deny from the configuration is not an approval")
+	require.Len(t, list.Rules, 4, "the deny from the configuration is not an approval")
 	assert.Equal(t, RememberedJSON{Tool: "pao.books__search", Match: `^\{"q":"a\.b"\}$`, Input: `{"q":"a.b"}`}, list.Rules[0])
 	require.NotNil(t, list.Rules[1].Command)
 	assert.Equal(t, "uname", list.Rules[1].Command.Binary)
+	assert.Equal(t, "any", list.Rules[2].Scope, "a scoped approval is listed with its scope")
+	assert.Empty(t, list.Rules[3].Scope)
+
+	// the same command remembered exactly and for any arguments is two
+	// approvals, each taken back on its own
+	got, err := c.Forget(context.Background(), action.ShellTool, "", &action.Command{Binary: "make"}, "any")
+	require.NoError(t, err)
+	assert.True(t, got.Changed)
+	require.Len(t, p.Remembered(), 3)
+	assert.Equal(t, gate.ScopeExact, p.Remembered()[2].Scope, "the exact one stays")
+	list, err = c.Remembered(context.Background())
+	require.NoError(t, err)
 
 	for _, r := range list.Rules {
-		got, err := c.Forget(context.Background(), r.Tool, r.Match, r.Command)
+		got, err := c.Forget(context.Background(), r.Tool, r.Match, r.Command, r.Scope)
 		require.NoError(t, err)
 		assert.True(t, got.Changed, r.Tool)
 	}
@@ -59,7 +73,7 @@ func TestRememberedApprovalsAreListedAndTakenBackWithTheOperatorsTokenAlone(t *t
 	_, denied := p.Denies("pao.home__TurnOff", `{"name":"fridge"}`)
 	assert.True(t, denied, "the deny stays")
 
-	got, err := c.Forget(context.Background(), "pao.books__search", `^\{"q":"a\.b"\}$`, nil)
+	got, err = c.Forget(context.Background(), "pao.books__search", `^\{"q":"a\.b"\}$`, nil, "")
 	require.NoError(t, err)
 	assert.False(t, got.Changed, "taking back what is gone changes nothing")
 }
@@ -69,7 +83,7 @@ func TestTheDenyFromTheConfigurationIsNotTakenBack(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{}, WithRemembered(p))
 	c := &Client{URL: ts.URL, Token: token}
 
-	got, err := c.Forget(context.Background(), "pao.home__TurnOff", "(?i)fridge", nil)
+	got, err := c.Forget(context.Background(), "pao.home__TurnOff", "(?i)fridge", nil, "")
 
 	require.NoError(t, err)
 	assert.False(t, got.Changed)
@@ -80,11 +94,13 @@ func TestTheDenyFromTheConfigurationIsNotTakenBack(t *testing.T) {
 func TestTakingBackAnApprovalNamesItWhole(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{}, WithRemembered(rememberedPolicy(t)))
 	for name, q := range map[string]string{
-		"no tool":     "match=x",
-		"neither":     "tool=Bash",
-		"both":        "tool=Bash&match=x&command=" + url.QueryEscape(`{"binary":"uname"}`),
-		"bad command": "tool=Bash&command=" + url.QueryEscape(`{"binary":"uname","shell":"x"}`),
-		"not JSON":    "tool=Bash&command=uname",
+		"no tool":           "match=x",
+		"neither":           "tool=Bash",
+		"both":              "tool=Bash&match=x&command=" + url.QueryEscape(`{"binary":"uname"}`),
+		"bad command":       "tool=Bash&command=" + url.QueryEscape(`{"binary":"uname","shell":"x"}`),
+		"not JSON":          "tool=Bash&command=uname",
+		"bad scope":         "tool=Bash&scope=binary&command=" + url.QueryEscape(`{"binary":"uname"}`),
+		"scope, no command": "tool=x&match=y&scope=any",
 	} {
 		resp := do(t, ts, http.MethodDelete, "/v1/policy/remembered?"+q, "", "Bearer "+token)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, name)

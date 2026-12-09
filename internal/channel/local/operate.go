@@ -16,6 +16,9 @@ type QuestionJSON struct {
 	Tool  string    `json:"tool"`
 	Text  string    `json:"text"`
 	Asked time.Time `json:"asked"`
+	// Binaries are the programs an "always" may remember more widely than
+	// exactly (ADR-0091); none when it may not.
+	Binaries []string `json:"binaries,omitempty"`
 }
 
 // RecipeJSON is a recipe a temporary agent can be spawned from (ADR-0006).

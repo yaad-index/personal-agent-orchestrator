@@ -76,6 +76,9 @@ type Rule struct {
 	// admitted only by component rules, never by a regular expression or a
 	// risk level (point 10).
 	Command *action.Command `json:"command,omitempty"`
+	// Scope is how much of Command the rule allows: exactly it, or it with
+	// any arguments (ADR-0091). Only a command rule has one.
+	Scope Scope `json:"scope,omitempty"`
 
 	re *regexp.Regexp
 }
@@ -87,8 +90,13 @@ func (r *Rule) compile() error {
 	if r.Tool == "" {
 		return errors.New("rule has no tool")
 	}
+	if r.Command == nil && r.Scope != ScopeExact {
+		return fmt.Errorf("rule for %q: only a command rule has a scope", r.Tool)
+	}
 	if r.Command != nil {
 		switch {
+		case !r.Scope.Valid():
+			return fmt.Errorf("rule for %q: unknown scope %q", r.Tool, r.Scope)
 		case !commandTool(r.Tool):
 			return fmt.Errorf("rule for %q: a command rule is for %s or an exec tool", r.Tool, action.ShellTool)
 		case r.Match != "" || r.Risk != "":
@@ -278,35 +286,45 @@ func (p *Policy) AdmitsCommands(tool string, cmds []action.Command) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for _, c := range cmds {
-		if !p.admitsLocked(tool, c.Canonical()) {
+		if !p.admitsLocked(tool, c, ScopeExact) {
 			return false
 		}
 	}
 	return true
 }
 
-func (p *Policy) admitsLocked(tool, canon string) bool {
+// admitsLocked reports whether a command rule for tool allows everything a
+// rule remembering c with scope would: one at least as wide that covers it.
+func (p *Policy) admitsLocked(tool string, c action.Command, scope Scope) bool {
+	c = within(c, scope)
 	return slices.ContainsFunc(p.rules, func(r Rule) bool {
-		return r.Command != nil && r.Tool == tool && r.Command.Canonical() == canon
+		return r.Command != nil && r.Tool == tool && wider(r.Scope, scope) && covers(*r.Command, r.Scope, c)
 	})
 }
 
-// RememberCommands writes back an operator approval of tool's commands: a
-// command rule for each not already allowed, persisted before it takes
-// effect.
-func (p *Policy) RememberCommands(tool string, cmds []action.Command) error {
+// wider reports whether scope a covers at least what scope b does.
+func wider(a, b Scope) bool { return a == ScopeAny || b == ScopeExact }
+
+// RememberCommands writes back an operator approval of tool's commands, each
+// with scope (ADR-0091): a command rule for each that no rule already allows
+// as widely, persisted before it takes effect. The rule keeps of each command
+// what its scope does: no arguments for any.
+func (p *Policy) RememberCommands(tool string, cmds []action.Command, scope Scope) error {
+	if !scope.Valid() {
+		return fmt.Errorf("unknown scope %q", scope)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var add []Rule
 	seen := map[string]bool{}
 	for _, c := range cmds {
+		c = within(c, scope)
 		canon := c.Canonical()
-		if seen[canon] || p.admitsLocked(tool, canon) {
+		if seen[canon] || p.admitsLocked(tool, c, scope) {
 			continue
 		}
 		seen[canon] = true
-		c := c
-		add = append(add, Rule{Tool: tool, Command: &c, Effect: EffectAllow, Source: SourceOperator})
+		add = append(add, Rule{Tool: tool, Command: &c, Scope: scope, Effect: EffectAllow, Source: SourceOperator})
 	}
 	if len(add) == 0 {
 		return nil
@@ -387,7 +405,7 @@ func (p *Policy) Remembered() []Rule {
 		}
 		key := r.Tool + "\x00" + r.Match
 		if r.Command != nil {
-			key += "\x00" + r.Command.Canonical()
+			key += "\x00" + r.Command.Canonical() + "\x00" + string(r.Scope)
 		}
 		if seen[key] {
 			continue
@@ -400,12 +418,12 @@ func (p *Policy) Remembered() []Rule {
 }
 
 // Forget takes back a remembered approval of tool: the one with exactly this
-// match, or with cmd, the command rule for exactly that command. Every copy of
-// it goes, and the file is written before the policy changes, as when it was
-// remembered. It reports whether there was one. Only a remembered approval is
-// forgotten: a deny, an ask, a rule from the configuration or a builtin one is
-// never touched here.
-func (p *Policy) Forget(tool, match string, cmd *action.Command) (bool, error) {
+// match, or with cmd, the command rule for exactly that command with scope.
+// Every copy of it goes, and the file is written before the policy changes, as
+// when it was remembered. It reports whether there was one. Only a remembered
+// approval is forgotten: a deny, an ask, a rule from the configuration or a
+// builtin one is never touched here.
+func (p *Policy) Forget(tool, match string, cmd *action.Command, scope Scope) (bool, error) {
 	same := func(r Rule) bool {
 		if !r.remembered() || r.Tool != tool {
 			return false
@@ -413,7 +431,7 @@ func (p *Policy) Forget(tool, match string, cmd *action.Command) (bool, error) {
 		if cmd == nil {
 			return r.Command == nil && r.Match == match
 		}
-		return r.Command != nil && r.Command.Canonical() == cmd.Canonical()
+		return r.Command != nil && r.Command.Canonical() == cmd.Canonical() && r.Scope == scope
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

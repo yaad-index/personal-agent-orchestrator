@@ -207,6 +207,9 @@ message DecideRequest {
   string question_id = 2;
   Decision decision = 3;
   string reason = 4;
+  // What an always remembers of a command: "" for exactly it, "any" for it
+  // with any arguments (ADR-0091).
+  string scope = 5;
 }
 
 message PostedQuery {

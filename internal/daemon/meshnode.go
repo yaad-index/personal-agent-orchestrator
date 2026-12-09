@@ -244,7 +244,11 @@ func (s meshNodeServer) Decide(_ context.Context, req *pb.DecideRequest) (*pb.Re
 	case pb.Decision_DECISION_ALLOW:
 		ans = gate.Answer{Allow: true}
 	case pb.Decision_DECISION_ALWAYS:
-		ans = gate.Answer{Allow: true, Remember: true}
+		scope, ok := gate.ParseScope(req.GetScope())
+		if !ok {
+			return nil, status.Error(codes.InvalidArgument, `an always's scope is "any" or none`)
+		}
+		ans = gate.Answer{Allow: true, Remember: true, Scope: scope}
 	case pb.Decision_DECISION_DENY:
 		ans = gate.Answer{Reason: req.GetReason()}
 	default:

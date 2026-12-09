@@ -83,7 +83,7 @@ func questionsOf(p *gate.Pending) func() []local.QuestionJSON {
 	return func() []local.QuestionJSON {
 		out := []local.QuestionJSON{}
 		for _, w := range p.List() {
-			out = append(out, local.QuestionJSON{ID: w.ID, Agent: w.Agent, Tool: w.Tool, Text: w.Text, Asked: w.Asked})
+			out = append(out, local.QuestionJSON{ID: w.ID, Agent: w.Agent, Tool: w.Tool, Text: w.Text, Asked: w.Asked, Binaries: w.Binaries})
 		}
 		return out
 	}

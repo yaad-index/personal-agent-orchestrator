@@ -22,6 +22,9 @@ type RememberedJSON struct {
 	// an approval remembers the input it was given, so it nearly always does.
 	Input   string          `json:"input,omitempty"`
 	Command *action.Command `json:"command,omitempty"`
+	// Scope is how much of Command it allows: empty for exactly it, "any"
+	// for it with any arguments (ADR-0091).
+	Scope string `json:"scope,omitempty"`
 }
 
 // RememberedListJSON is the remembered approvals, in the order the gate checks
@@ -40,7 +43,7 @@ type ForgetJSON struct {
 // a deny, an ask or a rule from the configuration is not reached from here.
 type RememberedRules interface {
 	Remembered() []gate.Rule
-	Forget(tool, match string, cmd *action.Command) (bool, error)
+	Forget(tool, match string, cmd *action.Command, scope gate.Scope) (bool, error)
 }
 
 // WithRemembered serves the routes that list and take back remembered
@@ -105,7 +108,7 @@ func (s *Server) registerRemembered(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/policy/remembered", s.auth(func(w http.ResponseWriter, _ *http.Request) {
 		out := RememberedListJSON{Rules: []RememberedJSON{}}
 		for _, r := range s.remembered.Remembered() {
-			out.Rules = append(out.Rules, RememberedJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Command: r.Command})
+			out.Rules = append(out.Rules, RememberedJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Command: r.Command, Scope: string(r.Scope)})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))
@@ -114,8 +117,15 @@ func (s *Server) registerRemembered(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/policy/remembered", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		tool, match, command := q.Get("tool"), q.Get("match"), q.Get("command")
+		scope, known := gate.ParseScope(q.Get("scope"))
 		var cmd *action.Command
 		switch {
+		case !known:
+			writeError(w, http.StatusBadRequest, `scope: "any" or none`)
+			return
+		case scope != gate.ScopeExact && command == "":
+			writeError(w, http.StatusBadRequest, "only an approval of a command has a scope")
+			return
 		case tool == "":
 			writeError(w, http.StatusBadRequest, "name the tool whose approval to take back")
 			return
@@ -134,7 +144,7 @@ func (s *Server) registerRemembered(mux *http.ServeMux) {
 				return
 			}
 		}
-		changed, err := s.remembered.Forget(tool, match, cmd)
+		changed, err := s.remembered.Forget(tool, match, cmd, scope)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -178,11 +188,14 @@ func (c *Client) Remembered(ctx context.Context) (RememberedListJSON, error) {
 }
 
 // Forget takes a remembered approval back: of tool, the one with match, or with
-// cmd the one for that command.
-func (c *Client) Forget(ctx context.Context, tool, match string, cmd *action.Command) (ForgetJSON, error) {
+// cmd the one for that command with scope.
+func (c *Client) Forget(ctx context.Context, tool, match string, cmd *action.Command, scope string) (ForgetJSON, error) {
 	q := url.Values{"tool": {tool}}
 	if cmd != nil {
 		q.Set("command", cmd.Canonical())
+		if scope != "" {
+			q.Set("scope", scope)
+		}
 	} else {
 		q.Set("match", match)
 	}

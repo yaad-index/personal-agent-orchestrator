@@ -339,6 +339,7 @@ func TestAGateQuestionIsAnsweredByAButtonAndItsButtonsAreClosed(t *testing.T) {
 	assert.JSONEq(t, `{"inline_keyboard":[[`+
 		`{"text":"ALLOW","callback_data":"/pao allow q1"},`+
 		`{"text":"ALWAYS","callback_data":"/pao always q1"},`+
+		`{"text":"ALWAYS: make, ANY ARGS","callback_data":"/pao always q1 any"},`+
 		`{"text":"DENY","callback_data":"/pao deny q1"}]]}`, q["reply_markup"].(string))
 	assert.Nil(t, svc.sentWith(other, "wants to run"), "pao's output goes to the operator only")
 	native := int(5000 + len(svc.texts(person)) + len(svc.texts(other)))

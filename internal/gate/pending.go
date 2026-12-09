@@ -25,6 +25,9 @@ type Question struct {
 	// Actions are the answers the operator may give, each with the typed command
 	// it stands for (ADR-0027 point 1).
 	Actions []core.Action
+	// Binaries are the programs an "always" may remember more widely than
+	// exactly (ADR-0091); none when it may not.
+	Binaries []string
 }
 
 // Outcomes a settled question is closed with (ADR-0027 point 6).
@@ -128,16 +131,31 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 	if req.Attached != "" {
 		note += "\nit carries, quoted as data:\n" + quoteLines(clip(req.Attached, MaxAttached))
 	}
-	q := Question{
-		ID:    id,
-		Agent: req.Agent,
-		Text: fmt.Sprintf("agent %q wants to run %s: %s%s\nanswer:  /pao allow %s   |   /pao always %s  (allow and remember)   |   /pao deny %s [reason]",
-			req.Agent, req.Tool, clip(canonicalInput, 1000), note, id, id, id),
-		Actions: []core.Action{
+	answer := fmt.Sprintf("answer:  /pao allow %s   |   /pao always %s  (allow and remember)   |   /pao deny %s [reason]", id, id, id)
+	actions := []core.Action{
+		{Label: "ALLOW", Command: "/pao allow " + id},
+		{Label: "ALWAYS", Command: "/pao always " + id},
+		{Label: "DENY", Command: "/pao deny " + id},
+	}
+	if len(req.Binaries) > 0 {
+		// "always" alone remembers exactly this; a wider scope is named
+		// with what it covers (ADR-0091).
+		bins := clip(strings.Join(req.Binaries, ", "), 40)
+		answer = fmt.Sprintf("answer:  /pao allow %s   |   /pao always %s  (allow and remember exactly this)   |   /pao always %s any  (remember %s with any arguments)   |   /pao deny %s [reason]",
+			id, id, id, bins, id)
+		actions = []core.Action{
 			{Label: "ALLOW", Command: "/pao allow " + id},
 			{Label: "ALWAYS", Command: "/pao always " + id},
+			{Label: "ALWAYS: " + bins + ", ANY ARGS", Command: "/pao always " + id + " any"},
 			{Label: "DENY", Command: "/pao deny " + id},
-		},
+		}
+	}
+	q := Question{
+		ID:       id,
+		Agent:    req.Agent,
+		Text:     fmt.Sprintf("agent %q wants to run %s: %s%s\n%s", req.Agent, req.Tool, clip(canonicalInput, 1000), note, answer),
+		Actions:  actions,
+		Binaries: req.Binaries,
 	}
 	p.mu.Lock()
 	if _, open := p.waiting[id]; open {

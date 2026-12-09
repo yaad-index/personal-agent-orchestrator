@@ -182,7 +182,13 @@ export interface Question {
   tool: string;
   text: string;
   asked: string;
+  // the programs an "always" may remember more widely than exactly, when it may
+  binaries?: string[];
 }
+
+// Scope is how much of a command an "always" remembers: exactly it (""), or
+// it with any arguments ("any").
+export type Scope = "" | "any";
 
 export interface Recipe {
   name: string;
@@ -325,8 +331,8 @@ export interface KillResult {
 }
 
 export const questions = () => call<Question[]>("GET", "/v1/questions");
-export const decide = (id: string, decision: "allow" | "always" | "deny", reason = "") =>
-  call<void>("POST", "/v1/decisions", { id, decision, reason });
+export const decide = (id: string, decision: "allow" | "always" | "deny", reason = "", scope: Scope = "") =>
+  call<void>("POST", "/v1/decisions", { id, decision, reason, scope });
 export const recipes = () => call<Recipe[]>("GET", "/v1/recipes");
 export const recipe = (name: string) => call<RecipeDetail>("GET", `/v1/recipes/${encodeURIComponent(name)}`);
 export const tags = () => call<Tag[]>("GET", "/v1/tags");
@@ -834,12 +840,15 @@ export interface Remembered {
   match?: string;
   input?: string;
   command?: Command;
+  scope?: Scope;
 }
 
 export const remembered = () => call<{ rules: Remembered[] }>("GET", "/v1/policy/remembered");
 export const forget = (r: Remembered) => {
   const q = new URLSearchParams({ tool: r.tool });
-  if (r.command) q.set("command", JSON.stringify(r.command));
-  else q.set("match", r.match ?? "");
+  if (r.command) {
+    q.set("command", JSON.stringify(r.command));
+    if (r.scope) q.set("scope", r.scope);
+  } else q.set("match", r.match ?? "");
   return call<{ changed: boolean }>("DELETE", `/v1/policy/remembered?${q}`);
 };

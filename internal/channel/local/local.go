@@ -373,6 +373,9 @@ type decisionRequest struct {
 	ID       string `json:"id"`
 	Decision string `json:"decision"`
 	Reason   string `json:"reason"`
+	// Scope is what an "always" remembers of a command: empty for exactly
+	// it, "any" for it with any arguments (ADR-0091).
+	Scope string `json:"scope"`
 }
 
 // postDecision is the channel's answer button: allow, always (allow and
@@ -386,9 +389,13 @@ func (s *Server) postDecision(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no gate is configured on this node")
 		return
 	}
-	ans, ok := gate.ParseAnswer(req.Decision, req.Reason)
+	rest := req.Reason
+	if req.Decision == "always" {
+		rest = req.Scope
+	}
+	ans, ok := gate.ParseAnswer(req.Decision, rest)
 	if !ok {
-		writeError(w, http.StatusBadRequest, `decision must be "allow", "always" or "deny"`)
+		writeError(w, http.StatusBadRequest, `decision must be "allow", "always" or "deny", and an always's scope "any" or none`)
 		return
 	}
 	if req.ID == "" {
