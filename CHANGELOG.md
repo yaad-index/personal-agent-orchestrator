@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.7.0...pao-v0.8.0) (2026-12-09)
+
+
+### Features
+
+* a launch continues a harvest of its recipe (ADR-0089) ([#397](https://github.com/yaad-index/personal-agent-orchestrator/issues/397)) ([94a2780](https://github.com/yaad-index/personal-agent-orchestrator/commit/94a27806864bac2d500f081e3cd6dfd6328e8b64))
+* an always remembers a command as widely as the operator chooses (ADR-0091) ([#404](https://github.com/yaad-index/personal-agent-orchestrator/issues/404)) ([744ce20](https://github.com/yaad-index/personal-agent-orchestrator/commit/744ce20e96b359a206e381fb4e9fcd312d6f9c7c))
+* the operator may end an agent without collecting it (ADR-0092) ([#407](https://github.com/yaad-index/personal-agent-orchestrator/issues/407)) ([c98b961](https://github.com/yaad-index/personal-agent-orchestrator/commit/c98b961e8217093d805a5fb8aebfba58365593d7))
+* what only reads runs unasked (ADR-0090) ([#403](https://github.com/yaad-index/personal-agent-orchestrator/issues/403)) ([b9b7751](https://github.com/yaad-index/personal-agent-orchestrator/commit/b9b775181b799f8448a2bd8a2eddd968e807fcd2))
+
+
+### Bug Fixes
+
+* a task's turn answers its owner, not the conversation that spoke last (ADR-0088) ([#396](https://github.com/yaad-index/personal-agent-orchestrator/issues/396)) ([d52ff25](https://github.com/yaad-index/personal-agent-orchestrator/commit/d52ff25c1121a0da5a7d9c0e821f874bb65e187d))
+
 ## [0.7.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.6.0...pao-v0.7.0) (2026-12-08)
 
 
