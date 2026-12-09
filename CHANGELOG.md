@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.7.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.6.0...pao-v0.7.0) (2026-12-08)
+
+
+### Features
+
+* a channel is claimed by its owner in its conversation (ADR-0083) ([#384](https://github.com/yaad-index/personal-agent-orchestrator/issues/384)) ([e4017af](https://github.com/yaad-index/personal-agent-orchestrator/commit/e4017af43b62ea7d151e7b0933d6d02b297bedb3))
+* a node starts with its owner as operator and manages its channels (ADR-0082) ([#382](https://github.com/yaad-index/personal-agent-orchestrator/issues/382)) ([5178196](https://github.com/yaad-index/personal-agent-orchestrator/commit/5178196a866ba62166b0ba9fb7a36ed0bd4297e7))
+* a person is reached on one channel (ADR-0081) ([#378](https://github.com/yaad-index/personal-agent-orchestrator/issues/378)) ([34a51f3](https://github.com/yaad-index/personal-agent-orchestrator/commit/34a51f34c998fc33e168b6024708711757c653a2))
+* a temporary agent answers on the channel it is launched onto (ADR-0079) ([#369](https://github.com/yaad-index/personal-agent-orchestrator/issues/369)) ([8ac367e](https://github.com/yaad-index/personal-agent-orchestrator/commit/8ac367eed75a3794c6896992f9c10677a0e58d70))
+* an agent owns its inbox, and copies, moves and removes its own files (ADR-0086) ([#390](https://github.com/yaad-index/personal-agent-orchestrator/issues/390)) ([9c7222a](https://github.com/yaad-index/personal-agent-orchestrator/commit/9c7222a3b01fe5d46072958e18c1feb9129abe90))
+* an agent owns the files of its working directory (ADR-0085) ([#389](https://github.com/yaad-index/personal-agent-orchestrator/issues/389)) ([d53a08b](https://github.com/yaad-index/personal-agent-orchestrator/commit/d53a08bfff6778c3d15cac217a7dea2ad4646fc4))
+* every agent belongs to a user, and its launcher reaches it (ADR-0078) ([#367](https://github.com/yaad-index/personal-agent-orchestrator/issues/367)) ([b221b57](https://github.com/yaad-index/personal-agent-orchestrator/commit/b221b57d095d3d916da71feb2c4a4f8fcc6933ea))
+
+
+### Bug Fixes
+
+* a channel a launched agent took free is left with no agent once it is gone ([#375](https://github.com/yaad-index/personal-agent-orchestrator/issues/375)) ([fc850c4](https://github.com/yaad-index/personal-agent-orchestrator/commit/fc850c42a83c48884ed22162b9e630d967b746f7))
+* media goes to any agent of the node, and a confined agent sees its own inbox (ADR-0080) ([#373](https://github.com/yaad-index/personal-agent-orchestrator/issues/373)) ([dac6942](https://github.com/yaad-index/personal-agent-orchestrator/commit/dac6942fdcfb7e6ef814fd4bf119b78d22ae14f5))
+* pao ends what a restart left of a temporary agent (ADR-0084) ([#386](https://github.com/yaad-index/personal-agent-orchestrator/issues/386)) ([c60c74d](https://github.com/yaad-index/personal-agent-orchestrator/commit/c60c74d27b99dc3db3d26a6256cd431fac835f82))
+* what an agent says unprompted reaches each person once (ADR-0087) ([#393](https://github.com/yaad-index/personal-agent-orchestrator/issues/393)) ([74b8daa](https://github.com/yaad-index/personal-agent-orchestrator/commit/74b8daa9543b020317cdaf820f0b2bfe3a904b1d))
+
 ## [0.6.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.5.0...pao-v0.6.0) (2026-12-08)
 
 
