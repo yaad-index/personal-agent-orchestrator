@@ -6,18 +6,18 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// An agent's output in a turn with no origin, such as the turn of a task a
-// trigger fired from the operator's page, reaches each person once: on the one
-// channel pao reaches them on, never on every channel of theirs (ADR-0087).
+// An agent's output in a turn with no origin, such as one a message from
+// another agent started, reaches each person once: on the one channel pao
+// reaches them on, never on every channel of theirs (ADR-0087).
 func TestOutputWithNoOriginReachesItsPersonOnTheirOneChannel(t *testing.T) {
 	l, id, chs := twoProviders(t)
 	local := &recChannel{name: "local"}
 	l.AddChannel(local)
 
-	say(t, l, "the task's result")
-	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"the task's result"}}}, taken(chs),
+	say(t, l, "the result")
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"the result"}}}, taken(chs),
 		"the first of her channels, privately; not her group, not her other service, not bob")
-	assert.Equal(t, []string{"the task's result"}, local.texts(), "and the channel no one owns, the node's own record")
+	assert.Equal(t, []string{"the result"}, local.texts(), "and the channel no one owns, the node's own record")
 
 	id.permission["alice"] = "dcdm"
 	say(t, l, "again")

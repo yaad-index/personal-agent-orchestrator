@@ -31,8 +31,10 @@ type Fleet interface {
 	// Candidates are the agents work may be dispatched to on this node. The
 	// governor is never one: it runs no work.
 	Candidates() []Candidate
-	// Deliver hands text to the agent as a message from pao.
-	Deliver(ctx context.Context, agent, text string) error
+	// Deliver hands text to the agent as a message from pao about a task of
+	// owner's, as grants name the owner: what the agent says to it is for the
+	// owner (ADR-0088).
+	Deliver(ctx context.Context, agent, owner, text string) error
 }
 
 // Tools says which tool names are tools pao offers on behalf of an upstream
@@ -276,7 +278,7 @@ func (d *Dispatcher) PauseRunsOn(ctx context.Context, agent string, lost []strin
 		warn := fmt.Sprintf("Task %s (%s) is paused: its agent %s no longer carries tag %q. Resume it (pao tasks resume %s) to dispatch it again, or cancel it.", t.ID, t.Title, agent, r.Tag, t.ID)
 		d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s is paused: the agent working it, %s, no longer carries tag %q, which the task needs. Only the operator can resume it.", head(t), agent, r.Tag))
 		if !t.OneOff && d.Svc.Tell != nil {
-			if err := d.Svc.Tell(ctx, agent, fmt.Sprintf("Task %s (%s) is paused: you no longer carry tag %q. Stop working on it.", t.ID, t.Title, r.Tag)); err != nil {
+			if err := d.Svc.Tell(ctx, agent, t.Owner, fmt.Sprintf("Task %s (%s) is paused: you no longer carry tag %q. Stop working on it.", t.ID, t.Title, r.Tag)); err != nil {
 				slog.Warn("dispatch: could not tell an agent to stop a paused task", "agent", agent, "task", t.ID, "error", err)
 			}
 		}
@@ -434,7 +436,7 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent string) bool {
 		slog.Warn("dispatch: could not assign a task", "task", id, "agent", agent, "error", err)
 		return false
 	}
-	if err := d.Fleet.Deliver(ctx, agent, Brief(t)); err != nil {
+	if err := d.Fleet.Deliver(ctx, agent, t.Owner, Brief(t)); err != nil {
 		slog.Warn("dispatch: could not tell the agent of its task", "task", id, "agent", agent, "error", err)
 		d.unassign(id, agent, err)
 		return false

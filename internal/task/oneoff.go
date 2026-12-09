@@ -223,7 +223,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe, secret string, ta
 		}
 		text = BriefWith(t, path)
 	}
-	if err := d.Fleet.Deliver(ctx, name, text); err != nil {
+	if err := d.Fleet.Deliver(ctx, name, t.Owner, text); err != nil {
 		d.unassign(id, name, err)
 		d.kill(ctx, owner, name)
 		return

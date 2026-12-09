@@ -120,6 +120,10 @@ type Layer struct {
 	// origins is the origin of each agent's current turn, by agent name
 	// (ADR-0029 point 2).
 	origins map[string]turn
+	// tasked is the turn pao started for a task, by agent name, where the
+	// agent's current turn is one (ADR-0088); turnSeq numbers them.
+	tasked  map[string]taskTurn
+	turnSeq uint64
 	// routes holds the route of each agent message while channels are handed it,
 	// by message id.
 	routes sync.Map
@@ -168,7 +172,7 @@ type Layer struct {
 
 // New returns a Layer.
 func New(store *msgstore.Store, router Router) *Layer {
-	return &Layer{store: store, router: router, pre: make(map[string]Preprocessor), bound: make(map[string]string), origins: map[string]turn{},
+	return &Layer{store: store, router: router, pre: make(map[string]Preprocessor), bound: make(map[string]string), origins: map[string]turn{}, tasked: map[string]taskTurn{},
 		channelIDs: map[string]int{}, composites: newCompositeMap(DefaultCompositeWindow)}
 }
 

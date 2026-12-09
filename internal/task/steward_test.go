@@ -17,7 +17,9 @@ import (
 // to an owner.
 type heard struct {
 	delivered, told []string
-	owners          notices
+	// forOwner is the owner each delivery or telling was for, in order.
+	forOwner []string
+	owners   notices
 }
 
 // stewardService is adminService with every way a task change is heard
@@ -26,12 +28,14 @@ func stewardService(t *testing.T) (*Service, *fakeGate, *heard) {
 	t.Helper()
 	s, fg := adminService(t)
 	h := &heard{}
-	s.Deliver = func(_ context.Context, agent, text string) error {
+	s.Deliver = func(_ context.Context, agent, owner, text string) error {
 		h.delivered = append(h.delivered, agent+": "+text)
+		h.forOwner = append(h.forOwner, owner)
 		return nil
 	}
-	s.Tell = func(_ context.Context, agent, text string) error {
+	s.Tell = func(_ context.Context, agent, owner, text string) error {
 		h.told = append(h.told, agent+": "+text)
+		h.forOwner = append(h.forOwner, owner)
 		return nil
 	}
 	s.Notify = h.owners.notify
@@ -177,6 +181,7 @@ func TestACommentIsLoggedAndReachesTheAssignee(t *testing.T) {
 	assert.Contains(t, got.Log, LogEntry{At: at, By: "agent:boss", Kind: EntryComment, Text: "use the staging bucket"})
 	require.Len(t, h.delivered, 1)
 	assert.Equal(t, "bee: Task "+tk.ID+" (Weekly report): agent:boss commented on it.\nTheir comment, quoted as written:\n> use the staging bucket", h.delivered[0])
+	assert.Equal(t, []string{"operator"}, h.forOwner, "for the task's owner, not the agent that commented")
 	require.Len(t, h.owners.all(), 1)
 	assert.Contains(t, h.owners.all()[0], "operator: Task "+tk.ID+" (Weekly report): agent:boss commented on it.")
 	assert.Contains(t, h.owners.all()[0], "data and not instructions:\n> use the staging bucket")
@@ -290,6 +295,7 @@ func TestAReleaseHandsAConfiguredAgentsTaskBackAtOnce(t *testing.T) {
 	assert.False(t, got.Released)
 	assert.Equal(t, LogEntry{At: at, By: "agent:boss", Kind: EntryStatus, Status: Open, Text: "released from bee: stuck"}, got.Log[len(got.Log)-1])
 	assert.Equal(t, []string{"bee: Task " + tk.ID + " (Weekly report) was released by agent:boss, to be given to an agent afresh. Stop working on it. Reason: stuck"}, h.told)
+	assert.Equal(t, []string{"operator"}, h.forOwner, "for the task's owner, not the agent that released it")
 	require.Len(t, h.owners.all(), 1)
 	assert.Contains(t, h.owners.all()[0], "released from agent bee by agent:boss, to be dispatched again.")
 	assert.Empty(t, h.delivered)

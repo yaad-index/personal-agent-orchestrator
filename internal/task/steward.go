@@ -225,7 +225,7 @@ func (s *Service) Release(ctx context.Context, who access.Subject, id, reason st
 		if reason != "" {
 			text += " Reason: " + reason
 		}
-		if err := s.Tell(ctx, from, text); err != nil {
+		if err := s.Tell(ctx, from, t.Owner, text); err != nil {
 			slog.Warn("could not tell an assignee its task was released", "task", t.ID, "agent", from, "error", err)
 		}
 	}
@@ -317,7 +317,7 @@ func (s *Service) tellAssignee(ctx context.Context, t Task, text string) {
 	if s.Deliver == nil || t.Assignee == "" || t.Released || t.Removed || t.Status == Paused {
 		return
 	}
-	if err := s.Deliver(ctx, t.Assignee, text); err != nil {
+	if err := s.Deliver(ctx, t.Assignee, t.Owner, text); err != nil {
 		slog.Warn("could not deliver a task change to its assignee", "task", t.ID, "agent", t.Assignee, "error", err)
 	}
 }
