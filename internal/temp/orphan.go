@@ -70,7 +70,7 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 	// No one asked for this harvest: pao takes it on the operator's behalf. The
 	// agent's tags went with the process that spawned it, so the harvest is
 	// the operator's alone to read.
-	manifest, err := m.Harvests.Harvest(ctx, name, nil, dir, access.Operator)
+	manifest, err := m.Harvests.Harvest(ctx, name, "", nil, dir, access.Operator)
 	if err != nil {
 		return harvest.Manifest{}, false, fmt.Errorf("harvest the workdir %s left by a restart (it is kept): %w", dir, err)
 	}

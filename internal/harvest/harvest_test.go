@@ -38,7 +38,7 @@ func workdir(t *testing.T) string {
 
 func harvest(t *testing.T, s *Store, agent string, tags []string, wd string) Manifest {
 	t.Helper()
-	m, err := s.Harvest(context.Background(), agent, tags, wd, access.Operator)
+	m, err := s.Harvest(context.Background(), agent, "", tags, wd, access.Operator)
 	require.NoError(t, err)
 	return m
 }
@@ -177,7 +177,7 @@ func TestAFailedHarvestIsNeverListedAndLeavesNoStaging(t *testing.T) {
 	write(t, wd, "z-locked", "x", 0o000)
 	s, root := newStore(t, nil)
 
-	_, err := s.Harvest(context.Background(), "a", nil, wd, access.Operator)
+	_, err := s.Harvest(context.Background(), "a", "", nil, wd, access.Operator)
 	require.Error(t, err, "a file that cannot be read is an error, not a silent gap")
 
 	list, err := s.List(access.Operator)
@@ -195,7 +195,7 @@ func TestCancelledContextAbortsCleanly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := s.Harvest(ctx, "a", nil, wd, access.Operator)
+	_, err := s.Harvest(ctx, "a", "", nil, wd, access.Operator)
 	require.Error(t, err)
 	entries, _ := os.ReadDir(root)
 	assert.Empty(t, entries)
@@ -204,7 +204,7 @@ func TestCancelledContextAbortsCleanly(t *testing.T) {
 func TestHarvestRefusesABadAgentName(t *testing.T) {
 	s, root := newStore(t, nil)
 	for _, name := range []string{"", "../x", "a/b", "A"} {
-		_, err := s.Harvest(context.Background(), name, nil, workdir(t), access.Operator)
+		_, err := s.Harvest(context.Background(), name, "", nil, workdir(t), access.Operator)
 		require.Error(t, err, name)
 	}
 	_, err := os.Stat(root)
@@ -213,7 +213,7 @@ func TestHarvestRefusesABadAgentName(t *testing.T) {
 
 func TestHarvestOfAMissingWorkdirFails(t *testing.T) {
 	s, _ := newStore(t, nil)
-	_, err := s.Harvest(context.Background(), "a", nil, filepath.Join(t.TempDir(), "nope"), access.Operator)
+	_, err := s.Harvest(context.Background(), "a", "", nil, filepath.Join(t.TempDir(), "nope"), access.Operator)
 	require.Error(t, err, "a workdir that is gone is an error, so a caller never believes it was harvested")
 }
 
@@ -239,10 +239,10 @@ func TestTagsAreCopiedNotShared(t *testing.T) {
 func TestRequesterIsRecorded(t *testing.T) {
 	wd := workdir(t)
 	s, _ := newStore(t, nil)
-	m, err := s.Harvest(context.Background(), "a", nil, wd, access.Agent("boss"))
+	m, err := s.Harvest(context.Background(), "a", "", nil, wd, access.Agent("boss"))
 	require.NoError(t, err)
 	assert.Equal(t, "agent:boss", m.Requester)
-	m, err = s.Harvest(context.Background(), "a", nil, wd, access.Subject{})
+	m, err = s.Harvest(context.Background(), "a", "", nil, wd, access.Subject{})
 	require.NoError(t, err)
 	assert.Equal(t, "unknown", m.Requester)
 }
@@ -407,4 +407,142 @@ func TestSummary(t *testing.T) {
 	assert.NotContains(t, got, "f20")
 	assert.Contains(t, got, "... and 5 more")
 	assert.NotContains(t, got, "INCOMPLETE")
+}
+
+// A recipe's lineage is the harvests of agents spawned from it, newest first:
+// those that record the recipe, and older ones, which record none, whose
+// agent has a name generated from it (ADR-0089). Only those who may read.
+func TestALineageIsTheHarvestsOfOneRecipeTheReaderMayRead(t *testing.T) {
+	wd := workdir(t)
+	write(t, wd, "f", "x", 0o600)
+	clock := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	s, _ := newStore(t, tagReader{agent: "reader", scope: "team"}, WithClock(func() time.Time { clock = clock.Add(time.Minute); return clock }))
+	of := func(agent, recipe string, tags ...string) Manifest {
+		t.Helper()
+		m, err := s.Harvest(context.Background(), agent, recipe, tags, wd, access.Operator)
+		require.NoError(t, err)
+		return m
+	}
+	old := of("writer-0a1b2c", "", "team")
+	named := of("scribe", "writer", "team")
+	of("scribe-old", "", "team")          // no recipe recorded, and no generated name
+	of("writer-0a1b2c", "editor", "team") // another recipe's, though the name looks like writer's
+	of("writer-x-0a1b2c", "", "team")     // a name generated from recipe writer-x
+	of("writerz-0a1b2c", "", "team")
+	hidden := of("writer-ffffff", "writer", "other")
+	latest := of("writer-123abc", "writer", "team")
+
+	ids := func(ms []Manifest) []string {
+		var out []string
+		for _, m := range ms {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	got, err := s.Lineage(access.Agent("reader"), "writer")
+	require.NoError(t, err)
+	assert.Equal(t, []string{latest.ID, named.ID, old.ID}, ids(got))
+	assert.Equal(t, "writer", got[0].Recipe, "the recipe is recorded")
+
+	got, err = s.Lineage(access.Operator, "writer")
+	require.NoError(t, err)
+	assert.Equal(t, []string{latest.ID, hidden.ID, named.ID, old.ID}, ids(got), "the operator reads them all")
+
+	got, err = s.Lineage(access.Agent("stranger"), "writer")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+func TestAGeneratedNameIsTheRecipeADashAndSixHexDigits(t *testing.T) {
+	assert.True(t, GeneratedFrom("writer-0a1b2c", "writer"))
+	assert.True(t, GeneratedFrom("a-b-0a1b2c", "a-b"))
+	for _, name := range []string{"writer", "writer-", "writer-0a1b2", "writer-0a1b2c3", "writer-0A1B2C", "writer-0a1b2g", "writerx-0a1b2c", "a-b-0a1b2c"} {
+		assert.False(t, GeneratedFrom(name, "writer"), name)
+	}
+	assert.False(t, GeneratedFrom("a-b-0a1b2c", "a"), "recipe a's names have only six hex digits after the dash")
+}
+
+// A harvest is restored into an empty directory as it was taken: every file,
+// nested ones and hidden ones, each with its mode (ADR-0089).
+func TestARestoreMakesTheHarvestedWorkdirAgain(t *testing.T) {
+	wd := workdir(t)
+	write(t, wd, "out.txt", "result", 0o600)
+	write(t, wd, "deep/er/x.md", "x", 0o600)
+	write(t, wd, ".git/HEAD", "ref: refs/heads/main", 0o600)
+	write(t, wd, "run.sh", "#!/bin/sh", 0o700)
+	s, _ := newStore(t, nil)
+	m := harvest(t, s, "a", nil, wd)
+
+	dst := t.TempDir()
+	got, err := s.Restore(access.Operator, m.ID, dst)
+	require.NoError(t, err)
+	assert.Equal(t, m.ID, got.ID)
+	for rel, want := range map[string]string{"out.txt": "result", "deep/er/x.md": "x", ".git/HEAD": "ref: refs/heads/main", "run.sh": "#!/bin/sh"} {
+		b, err := os.ReadFile(filepath.Join(dst, filepath.FromSlash(rel)))
+		require.NoError(t, err, rel)
+		assert.Equal(t, want, string(b), rel)
+	}
+	info, err := os.Stat(filepath.Join(dst, "run.sh"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+	info, err = os.Stat(filepath.Join(dst, "out.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+
+	_, err = s.Restore(access.Operator, m.ID, dst)
+	assert.Error(t, err, "never over a file already there")
+}
+
+// A restore is the reader's: one who may not read the harvest finds none, and
+// nothing is written.
+func TestARestoreIsScopedLikeARead(t *testing.T) {
+	wd := workdir(t)
+	write(t, wd, "f", "x", 0o600)
+	s, _ := newStore(t, tagReader{agent: "reader", scope: "team"})
+	in := harvest(t, s, "in", []string{"team"}, wd)
+	out := harvest(t, s, "out", []string{"other"}, wd)
+
+	dst := t.TempDir()
+	_, err := s.Restore(access.Agent("reader"), out.ID, dst)
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = s.Restore(access.Agent("stranger"), in.ID, dst)
+	assert.ErrorIs(t, err, ErrNotFound)
+	entries, err := os.ReadDir(dst)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	_, err = s.Restore(access.Agent("reader"), in.ID, dst)
+	assert.NoError(t, err)
+}
+
+// Nothing a restore writes lands outside the directory it restores into,
+// whatever the manifest lists, and a link in the store is not followed.
+func TestARestoreWritesNothingOutsideItsDirectory(t *testing.T) {
+	wd := workdir(t)
+	write(t, wd, "f", "x", 0o600)
+	s, root := newStore(t, nil)
+	m := harvest(t, s, "a", nil, wd)
+	base := t.TempDir()
+	dst := filepath.Join(base, "dst")
+
+	for _, bad := range []string{"../escape", "/abs", "a/../../escape"} {
+		require.NoError(t, os.RemoveAll(dst))
+		require.NoError(t, os.Mkdir(dst, 0o700))
+		tampered := m
+		tampered.Files = []File{{Path: bad, Size: 1}}
+		require.NoError(t, writeManifest(filepath.Join(root, m.ID, "manifest.json"), tampered))
+		_, err := s.Restore(access.Operator, m.ID, dst)
+		assert.Error(t, err, bad)
+		assert.NoFileExists(t, filepath.Join(base, "escape"), bad)
+	}
+
+	secret := filepath.Join(base, "secret")
+	require.NoError(t, os.WriteFile(secret, []byte("not the harvest's"), 0o600))
+	require.NoError(t, os.Remove(filepath.Join(root, m.ID, "files", "f")))
+	require.NoError(t, os.Symlink(secret, filepath.Join(root, m.ID, "files", "f")))
+	require.NoError(t, writeManifest(filepath.Join(root, m.ID, "manifest.json"), m))
+	require.NoError(t, os.RemoveAll(dst))
+	require.NoError(t, os.Mkdir(dst, 0o700))
+	_, err := s.Restore(access.Operator, m.ID, dst)
+	assert.Error(t, err, "a link in the store is not followed")
+	assert.NoFileExists(t, filepath.Join(dst, "f"))
 }

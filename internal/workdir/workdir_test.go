@@ -2,6 +2,7 @@ package workdir
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -266,4 +267,34 @@ func TestValidateChecksASourceWithoutTouchingTheFileSystem(t *testing.T) {
 	require.ErrorIs(t, Validate(Source{Files: map[string][]byte{"../x": nil}}), ErrBadSource)
 	require.ErrorIs(t, Validate(Source{Git: &Git{URL: "-x"}}), ErrBadSource)
 	require.ErrorIs(t, Validate(Source{Git: &Git{URL: "https://example.com/x.git"}, Files: map[string][]byte{}}), ErrBadSource)
+}
+
+// A seeded workdir is made empty and filled by its seed (ADR-0089): never an
+// existing directory, and nothing left behind when the fill fails.
+func TestSeedFillsAFreshDirectoryOrLeavesNothing(t *testing.T) {
+	p := &Provisioner{Root: filepath.Join(t.TempDir(), "temp")}
+	dir, err := p.Seed("a", func(d string) error { return os.WriteFile(filepath.Join(d, "f"), []byte("seeded"), 0o600) })
+	require.NoError(t, err)
+	assert.Equal(t, p.Dir("a"), dir)
+	b, err := os.ReadFile(filepath.Join(dir, "f"))
+	require.NoError(t, err)
+	assert.Equal(t, "seeded", string(b))
+
+	called := false
+	_, err = p.Seed("a", func(string) error { called = true; return nil })
+	require.ErrorIs(t, err, ErrExists)
+	assert.False(t, called, "an existing directory is never filled")
+
+	_, err = p.Seed("b", func(d string) error {
+		require.NoError(t, os.WriteFile(filepath.Join(d, "half"), nil, 0o600))
+		return errors.New("the seed failed")
+	})
+	require.ErrorContains(t, err, "the seed failed")
+	assert.NoDirExists(t, p.Dir("b"))
+
+	for _, bad := range []string{"../x", "", "A"} {
+		_, err := p.Seed(bad, func(string) error { called = true; return nil })
+		require.ErrorIs(t, err, ErrBadSource, bad)
+	}
+	assert.False(t, called)
 }

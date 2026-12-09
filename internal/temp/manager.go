@@ -31,6 +31,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
@@ -182,7 +183,11 @@ type SpawnRequest struct {
 	// TakeOver lets the operator's launch take a channel that has an agent:
 	// the launched agent answers there until it ends, and the channel's agent
 	// is then put back (ADR-0079). Without it such a launch is refused.
-	TakeOver  bool
+	TakeOver bool
+	// Seed names the harvest the agent's workdir is made from, in place of
+	// its recipe's source (ADR-0089): a harvest's id, or SeedLatest. Empty
+	// starts it fresh.
+	Seed      string
 	Requester access.Subject
 	// OneOff says the task dispatcher spawns the agent for a task.
 	OneOff bool
@@ -331,6 +336,10 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
+	seed, seeded, err := m.seedFor(req, rec)
+	if err != nil {
+		return core.Profile{}, err
+	}
 	if !req.Authorized {
 		// The launcher holds every tag the agent will carry, the recipe's
 		// included, each on its own (ADR-0068 points 3 and 5): a recipe is not
@@ -343,6 +352,9 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		detail := map[string]string{"recipe": rec.Name, "agent": name}
 		if len(extra) > 0 {
 			detail["tags"] = strings.Join(extra, ",")
+		}
+		if seeded {
+			detail["seed"] = seed.ID
 		}
 		if req.Requester.Kind == access.KindOperator {
 			// The operator holds every tag (ADR-0068 point 4); only a deny
@@ -377,7 +389,17 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if _, err := m.reclaim(ctx, name); err != nil {
 		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
 	}
-	dir, err := m.Workdirs.Provision(ctx, name, rec.Source())
+	var dir string
+	if seeded {
+		// The harvest is the workdir, as the run it was taken from left it,
+		// in place of the recipe's source (ADR-0089).
+		dir, err = m.Workdirs.Seed(name, func(d string) error {
+			_, err := m.Harvests.Restore(req.Requester, seed.ID, d)
+			return err
+		})
+	} else {
+		dir, err = m.Workdirs.Provision(ctx, name, rec.Source())
+	}
 	if err != nil {
 		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
 	}
@@ -389,6 +411,12 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		return core.Profile{}, err
 	}
 	prof.Provisioned = true
+	if seeded {
+		if _, err := skills.WriteBlock(dir, prof.Instructions, seedBlock, seedNote(seed)); err != nil {
+			undo()
+			return core.Profile{}, fmt.Errorf("tell the agent what its working directory continues, in %s: %w", prof.Instructions, err)
+		}
+	}
 	prof.Tags = append(prof.Tags, extra...)
 	// An agent of a user carries the user's owner tag (ADR-0065 point 6),
 	// passed on with the user (ADR-0078).
@@ -596,7 +624,7 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 		m.EndRuns(ctx, req.Name)
 	}
 
-	manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Profile.Tags, view.Profile.Workdir, req.Requester)
+	manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Recipe, view.Profile.Tags, view.Profile.Workdir, req.Requester)
 	if err != nil {
 		return KillResult{}, fmt.Errorf("harvest %q (its workdir and registration are kept, so the kill can be retried): %w", req.Name, err)
 	}

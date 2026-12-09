@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 )
 
 // NodeFlags say how to reach a running node's local channel.
@@ -39,6 +41,7 @@ type SpawnCmd struct {
 	Tag      []string `help:"A tag for the agent besides its recipe's; repeatable. Each must be a tag the operator's grants reach."`
 	User     string   `help:"The person on the node the agent belongs to. Default: the node's owner."`
 	TakeOver bool     `help:"Take the channel from the agent that answers there, until this one ends, when it is put back. Without it, a channel that has an agent refuses the spawn." name:"take-over"`
+	Seed     string   `help:"Make its working directory from a harvest of the recipe's (see 'pao harvests'), or 'latest' for the newest one, in place of the recipe's source. Default: a fresh one."`
 }
 
 // Run implements spawn.
@@ -51,7 +54,7 @@ func (c SpawnCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Node: c.On, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver})
+	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Node: c.On, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed})
 	if name != "" {
 		// Even when it did not become ready the agent exists: say its name, so
 		// it can be inspected or killed.
@@ -132,7 +135,8 @@ type HarvestsCmd struct {
 // HarvestsListCmd lists harvests, newest first.
 type HarvestsListCmd struct {
 	NodeFlags
-	On string `help:"Node of the mesh to list the harvests of. Default: the node asked."`
+	On     string `help:"Node of the mesh to list the harvests of. Default: the node asked."`
+	Recipe string `help:"Only the harvests of agents spawned from this recipe: what 'pao spawn --seed' may continue."`
 }
 
 // Run implements harvests list.
@@ -145,7 +149,15 @@ func (c HarvestsListCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	hs, err := cl.Harvests(ctx, c.On)
+	var hs []harvest.Manifest
+	switch {
+	case c.Recipe != "" && c.On != "":
+		return errors.New("--recipe lists the node asked: a seed is a harvest of the node the agent is spawned on")
+	case c.Recipe != "":
+		hs, err = cl.Lineage(ctx, c.Recipe)
+	default:
+		hs, err = cl.Harvests(ctx, c.On)
+	}
 	if err != nil {
 		return err
 	}

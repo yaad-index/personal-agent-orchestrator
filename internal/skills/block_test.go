@@ -100,3 +100,23 @@ func TestDelimitersPaoDidNotWriteAreLeftAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "a\r\n"+Block(two)+"b\r\n", string(got), "a file with CRLF endings still has its pair found")
 }
+
+// Another managed block of the same file is its own: rewriting it leaves the
+// skills' block as it is, and the other way round.
+func TestAnotherManagedBlockIsRewrittenOnItsOwn(t *testing.T) {
+	note := Delims{Begin: "<!-- pao:note:begin -->", End: "<!-- pao:note:end -->"}
+	skillsBlock := Block([]Entry{{Name: "s", Description: "d", Path: ".pao/skills/s.md"}})
+	noteBlock := note.Begin + "\nhello\n" + note.End + "\n"
+	file, err := Rewrite([]byte("# Mine\n"), skillsBlock)
+	require.NoError(t, err)
+	file, err = RewriteIn(file, note, noteBlock)
+	require.NoError(t, err)
+	assert.Equal(t, "# Mine\n\n"+skillsBlock+"\n"+noteBlock, string(file))
+
+	again, err := RewriteIn(file, note, note.Begin+"\nbye\n"+note.End+"\n")
+	require.NoError(t, err)
+	assert.Equal(t, "# Mine\n\n"+skillsBlock+"\n"+note.Begin+"\nbye\n"+note.End+"\n", string(again))
+	none, err := Rewrite(again, "")
+	require.NoError(t, err)
+	assert.Equal(t, "# Mine\n\n"+note.Begin+"\nbye\n"+note.End+"\n", string(none), "the skills' block goes, the note stays")
+}

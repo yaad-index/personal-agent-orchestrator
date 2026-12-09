@@ -765,6 +765,9 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 
 	svc.push(chatUpdate(6, 15, person, "/pao spawn nope"))
 	lineWith(t, svc, person, "spawn from recipe nope failed: ")
+
+	svc.push(chatUpdate(7, 16, person, "/pao spawn fake --seed latest"))
+	assert.Contains(t, lineWith(t, svc, person, "spawn from recipe fake failed: "), "no instructions file", "the seed reaches the spawn, which refuses it for an agent it could not tell")
 }
 
 func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *testing.T) {

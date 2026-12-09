@@ -260,6 +260,7 @@ func TestSpawnGeneratesANameWhenNoneIsGiven(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Regexp(t, `^researcher-[0-9a-f]{6}$`, a.Name)
+	assert.True(t, harvest.GeneratedFrom(a.Name, "researcher"), "a harvest from before harvests recorded a recipe is matched to it by this name (ADR-0089)")
 	assert.NotEqual(t, a.Name, b.Name)
 	assert.NotEqual(t, a.Workdir, b.Workdir, "isolated from each other")
 }
@@ -474,6 +475,7 @@ func TestKillStopsThenHarvestsThenDestroysThenUnregisters(t *testing.T) {
 	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a", "kill:tmp-a", "stop-follow:tmp-a", "unbind:tmp-a"}, e.ev.all())
 	assert.Equal(t, "operator", res.Harvest.Requester)
 	assert.Equal(t, []string{"research", "alice"}, res.Harvest.Tags)
+	assert.Equal(t, "researcher", res.Harvest.Recipe, "the harvest records the recipe the agent was spawned from")
 }
 
 func TestKillReportsTheHarvestToWhoeverAsked(t *testing.T) {

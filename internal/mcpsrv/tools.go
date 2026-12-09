@@ -176,8 +176,10 @@ type Operations interface {
 	// Recipes lists the installed recipes.
 	Recipes() ([]RecipeInfo, error)
 	// Spawn creates a temporary agent and returns its name. When the agent was
-	// created but did not become ready it returns the name with the error.
-	Spawn(ctx context.Context, who access.Subject, recipe, name, channel string, tags []string) (string, error)
+	// created but did not become ready it returns the name with the error. A
+	// seed, a harvest's id or "latest", makes its workdir from that harvest of
+	// the recipe's lineage; empty starts it fresh (ADR-0089).
+	Spawn(ctx context.Context, who access.Subject, recipe, name, channel string, tags []string, seed string) (string, error)
 	// Kill tears a temporary agent down, harvesting first.
 	Kill(ctx context.Context, who access.Subject, name string) (KillInfo, error)
 	// Harvests lists the harvests who may read.
@@ -240,7 +242,7 @@ func (s *Server) addTools(srv *mcp.Server) {
 	destructive := true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "spawn_agent",
-		Description: "Start a temporary agent from a recipe, in a fresh isolated working directory, with its stream bound to a channel. It carries the recipe's tags and any extra tags given, each of which must be one your own access reaches. Returns its name. Spawning is gated: you may be asked to wait for the operator.",
+		Description: "Start a temporary agent from a recipe, in a fresh isolated working directory or one continuing a harvest of the recipe's, with its stream bound to a channel. It carries the recipe's tags and any extra tags given, each of which must be one your own access reaches. Returns its name. Spawning is gated: you may be asked to wait for the operator.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.spawnAgent)
 	mcp.AddTool(srv, &mcp.Tool{
@@ -279,6 +281,7 @@ type spawnInput struct {
 	Name    string   `json:"name,omitempty" jsonschema:"a name for the agent; generated from the recipe if left out"`
 	Channel string   `json:"channel,omitempty" jsonschema:"the channel its stream is bound to; the node's only channel if left out"`
 	Tags    []string `json:"tags,omitempty" jsonschema:"tags for the agent besides its recipe's; each must be a tag your own access reaches"`
+	Seed    string   `json:"seed,omitempty" jsonschema:"a harvest of the recipe's to continue (see list_harvests), or latest for its newest one you may read: the agent's working directory is that harvest, in place of the recipe's source; a fresh one if left out"`
 }
 
 type spawnOutput struct {
@@ -289,7 +292,7 @@ func (s *Server) spawnAgent(ctx context.Context, req *mcp.CallToolRequest, in sp
 	if in.Recipe == "" {
 		return nil, spawnOutput{}, errors.New("a recipe is required")
 	}
-	name, err := s.ops.Spawn(ctx, subject(req), in.Recipe, in.Name, in.Channel, in.Tags)
+	name, err := s.ops.Spawn(ctx, subject(req), in.Recipe, in.Name, in.Channel, in.Tags, in.Seed)
 	if err != nil {
 		return nil, spawnOutput{}, withName(name, err)
 	}

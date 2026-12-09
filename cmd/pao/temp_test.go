@@ -204,3 +204,22 @@ func TestSpawnSendsTakeOver(t *testing.T) {
 	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Channel: "chat", TakeOver: true}.run(&out))
 	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"chat","take_over":true}`, s.body)
 }
+
+func TestSpawnSendsTheSeed(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
+	var out bytes.Buffer
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Seed: "latest"}.run(&out))
+	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"","seed":"latest"}`, s.body)
+}
+
+func TestHarvestsListOfARecipeAsksForItsLineage(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, []harvest.Manifest{{ID: "w-1", Agent: "w", Recipe: "writer", Complete: true}})
+	})
+	var out bytes.Buffer
+	f := s.flags(t)
+	require.NoError(t, HarvestsListCmd{NodeFlags: f, Recipe: "writer"}.run(&out))
+	assert.Equal(t, "GET /v1/recipes/writer/harvests", s.path)
+	assert.Contains(t, out.String(), "w-1")
+	assert.Error(t, HarvestsListCmd{NodeFlags: f, Recipe: "writer", On: "n2"}.run(&out), "a seed is the node's own harvest")
+}

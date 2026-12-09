@@ -334,9 +334,17 @@ export const agentAction = (name: string, action: "start" | "stop" | "restart") 
   call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}`);
 // An empty channel leaves it to pao, which picks the node's only channel.
 // spawn starts a temporary agent; an empty user is the node's owner, whom the
-// operator acts for (ADR-0078).
-export const spawn = (recipe: string, name: string, channel = "", user = "", takeOver = false) =>
-  call<Spawned>("POST", "/v1/temp", { recipe, name, channel, ...(user ? { user } : {}), ...(takeOver ? { take_over: true } : {}) });
+// operator acts for (ADR-0078). A seed, a harvest's id, makes its working
+// directory from that harvest; empty starts it fresh (ADR-0089).
+export const spawn = (recipe: string, name: string, channel = "", user = "", takeOver = false, seed = "") =>
+  call<Spawned>("POST", "/v1/temp", {
+    recipe,
+    name,
+    channel,
+    ...(user ? { user } : {}),
+    ...(takeOver ? { take_over: true } : {}),
+    ...(seed ? { seed } : {}),
+  });
 export const kill = (name: string) => call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}`);
 
 // A temporary agent a restart left behind (ADR-0084): pao has no record of it,
@@ -536,6 +544,8 @@ export interface HarvestSkip {
 export interface Harvest {
   id: string;
   agent: string;
+  // the recipe the agent was spawned from; absent where it is not known
+  recipe?: string;
   tags: string[];
   requester: string;
   time: string;
@@ -561,6 +571,9 @@ export interface Rejected {
 }
 
 export const harvests = () => call<Harvest[]>("GET", "/v1/harvests");
+// lineage lists the harvests of agents spawned from a recipe, newest first:
+// what a launch from it may start from (ADR-0089).
+export const lineage = (recipe: string) => call<Harvest[]>("GET", `/v1/recipes/${encodeURIComponent(recipe)}/harvests`);
 export const harvest = (id: string) => call<Harvest>("GET", `/v1/harvests/${encodeURIComponent(id)}`);
 export const deleteHarvest = (id: string) => call<void>("DELETE", `/v1/harvests/${encodeURIComponent(id)}`);
 // A harvested file downloads; the node serves it as an attachment, never as a page.

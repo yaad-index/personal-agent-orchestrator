@@ -147,18 +147,19 @@ func (a tempAPI) Spawn(ctx context.Context, sr local.SpawnRequestJSON) (string, 
 		}
 		switch {
 		case a.cmds.node.Knows(node):
-			if len(tags) > 0 || sr.User != "" || sr.TakeOver {
-				// Grants, tags and channel defaults are this node's own (single
-				// machine): another node would not carry them, so they are
-				// refused, not dropped. An agent spawned there is output only.
-				return "", translated{local.ErrBadRequest, errors.New("extra tags, a user and take over are not carried to another node; spawn without them, or on this node")}
+			if len(tags) > 0 || sr.User != "" || sr.TakeOver || sr.Seed != "" {
+				// Grants, tags, channel defaults and harvests are this node's
+				// own (single machine): another node would not carry them, so
+				// they are refused, not dropped. An agent spawned there is
+				// output only.
+				return "", translated{local.ErrBadRequest, errors.New("extra tags, a user, take over and a seed are not carried to another node; spawn without them, or on this node")}
 			}
 			return a.cmds.Spawn(ctx, node, recipe, name, channel)
 		case node != a.cmds.self:
 			return "", translated{local.ErrBadRequest, fmt.Errorf("no node %q in the mesh", node)}
 		}
 	}
-	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: recipe, Name: name, Channel: channel, Tags: tags, User: sr.User, TakeOver: sr.TakeOver, Requester: access.Operator})
+	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: recipe, Name: name, Channel: channel, Tags: tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Requester: access.Operator})
 	return p.Name, translate(err)
 }
 
@@ -246,6 +247,11 @@ func (a tempAPI) Harvests(ctx context.Context, node string) ([]harvest.Manifest,
 		}
 	}
 	ms, err := a.store.List(access.Operator)
+	return ms, translate(err)
+}
+
+func (a tempAPI) Lineage(_ context.Context, recipe string) ([]harvest.Manifest, error) {
+	ms, err := a.store.Lineage(access.Operator, recipe)
 	return ms, translate(err)
 }
 
