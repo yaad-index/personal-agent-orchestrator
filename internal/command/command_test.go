@@ -464,6 +464,28 @@ func TestSpawnAndKillUsage(t *testing.T) {
 	assert.Empty(t, ops.calls)
 }
 
+// A spawn's flags that can't be read are answered with its usage, and nothing
+// is spawned.
+func TestASpawnWithFlagsItCannotReadIsAnsweredWithItsUsage(t *testing.T) {
+	caller, _ := laterCaller()
+	for name, text := range map[string]string{
+		"seed with no value":         "/pao spawn helper --seed",
+		"seed followed by a flag":    "/pao spawn helper --seed --take-over",
+		"seed given twice":           "/pao spawn helper --seed latest --seed latest",
+		"take over given twice":      "/pao spawn helper --take-over --take-over",
+		"a flag pao doesn't know":    "/pao spawn helper --fresh",
+		"a name after a flag":        "/pao spawn helper --seed latest scout",
+		"a recipe after a flag":      "/pao spawn --take-over helper",
+		"only a seed, no recipe":     "/pao spawn --seed latest",
+		"a seed value that's a flag": "/pao spawn helper --seed --seed",
+	} {
+		ops := &fakeOps{}
+		res := Run(context.Background(), ops, caller, text)
+		assert.True(t, strings.HasPrefix(res.Reply, "usage: "), "%s: %s", name, res.Reply)
+		assert.Empty(t, ops.calls, name)
+	}
+}
+
 func TestKill(t *testing.T) {
 	ops := &fakeOps{killed: Killed{Harvest: "h1"}}
 	assert.Equal(t, "scout is killed; its outputs are harvested as h1", Run(context.Background(), ops, operator, "/pao kill scout").Reply)
