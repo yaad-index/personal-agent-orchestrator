@@ -58,7 +58,7 @@ type Ops interface {
 	Spawn(ctx context.Context, recipe, name, channel string, takeOver bool, seed string) (string, error)
 	// Kill harvests a temporary agent's outputs and then removes it (ADR-0006
 	// point 4).
-	Kill(ctx context.Context, name string) (Killed, error)
+	Kill(ctx context.Context, name string, noCollect bool) (Killed, error)
 	// File reads a file from the agent's working directory for the caller
 	// (ADR-0052). An agent the caller may not address, and a path that is not
 	// a regular file inside the working directory, are both a refusal that
@@ -81,6 +81,8 @@ type Killed struct {
 	Report string
 	// WorkdirKept is whether the workdir was kept.
 	WorkdirKept bool
+	// NotCollected is an end without a harvest, as asked (ADR-0092).
+	NotCollected bool
 }
 
 // Binding is one standing binding as the commands show it: a destination, by
@@ -151,7 +153,7 @@ var table = []spec{
 	{word: "unbind", args: "<agent> <destination> [stderr]", about: "remove a binding set with bind", operator: true, run: runUnbind},
 	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", operator: true, run: runBindings},
 	{word: "spawn", args: "<recipe> [name] [--take-over] [--seed <harvest|latest>]", about: "start a temporary agent from a recipe that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the recipe's, or its latest; you are told when it is ready", operator: true, run: runSpawn},
-	{word: "kill", args: "<agent>", about: "harvest a temporary agent's outputs, then remove it", operator: true, run: runKill},
+	{word: "kill", args: "<agent> [--no-collect]", about: "harvest a temporary agent's outputs, then remove it; --no-collect removes it with nothing kept", operator: true, run: runKill},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", operator: true, run: runView},
 	{word: "log", args: "<agent> pause|resume", about: "stop sending an agent's output to its log channel, or start again; what it says meanwhile is not sent later", operator: true, run: runLog},
@@ -455,13 +457,23 @@ func spawned(recipe, name string, err error) string {
 	}
 }
 
+// noCollect is the word that ends an agent without harvesting it (ADR-0092).
+const noCollect = "--no-collect"
+
 func runKill(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
-	if len(args) != 1 {
+	if len(args) < 1 || len(args) > 2 || (len(args) == 2 && args[1] != noCollect) {
 		return Result{}, false
 	}
-	k, err := ops.Kill(ctx, args[0])
+	k, err := ops.Kill(ctx, args[0], len(args) == 2)
 	if err != nil {
 		return Result{Reply: err.Error()}, true
+	}
+	if k.NotCollected {
+		reply := args[0] + " is ended without collecting; nothing it made was kept"
+		if k.WorkdirKept {
+			reply += "\nthe workdir could not be removed, so it was kept"
+		}
+		return Result{Reply: reply}, true
 	}
 	reply := fmt.Sprintf("%s is killed; its outputs are harvested as %s", args[0], k.Harvest)
 	if k.Report != "" {

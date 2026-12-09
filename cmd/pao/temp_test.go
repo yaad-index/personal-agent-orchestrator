@@ -94,6 +94,25 @@ func TestKillPrintsWhatWasHarvested(t *testing.T) {
 	assert.Contains(t, out.String(), "workdir was kept")
 }
 
+// pao kill --no-collect asks the node not to collect, and says nothing was
+// kept (ADR-0092).
+func TestKillWithoutCollectingSaysNothingWasKept(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, local.KillJSON{NotCollected: true})
+	})
+	var out bytes.Buffer
+	require.NoError(t, KillCmd{NodeFlags: s.flags(t), Name: "a", NoCollect: true}.run(&out))
+	assert.Equal(t, "DELETE /v1/temp/a?collect=false", s.path)
+	assert.Equal(t, "ended without collecting: nothing it made was kept\n", out.String())
+
+	s = newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, local.KillJSON{NotCollected: true, WorkdirKept: true})
+	})
+	out.Reset()
+	require.NoError(t, KillCmd{NodeFlags: s.flags(t), Name: "a", NoCollect: true}.run(&out))
+	assert.Equal(t, "ended without collecting: nothing it made was kept\nthe workdir could not be removed, so it was kept\n", out.String())
+}
+
 func TestAgentsListsNameFlagStateRecipeChannel(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, []local.AgentJSON{{Name: "a", Recipe: "r", Channel: "local", State: "running", Flag: "idle", Created: time.Now()}})

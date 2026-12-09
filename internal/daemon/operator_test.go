@@ -52,7 +52,7 @@ func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testi
 	_, err = n.client.Post(ctx, "human", "hi", "name", "tmp-b")
 	require.NoError(t, err, "and talks to")
 	assert.Equal(t, "echo: [human]: hi", n.next(t).Text)
-	_, err = n.client.Kill(ctx, "tmp-b")
+	_, err = n.client.Kill(ctx, "tmp-b", false)
 	require.NoError(t, err, "and kills")
 	assert.Contains(t, n.next(t).Text, `from "tmp-b"`, "its harvest reported")
 	assert.False(t, tmuxHasSession(t, n, "tmp-b"))

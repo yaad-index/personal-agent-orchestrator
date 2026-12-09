@@ -40,7 +40,7 @@ func TestTheOperatorStartsAndKillsATemporaryAgentOnANodeFromTheMaster(t *testing
 	assert.Equal(t, "n-b", node, "the master's list says which node holds it")
 
 	require.NoError(t, os.WriteFile(filepath.Join(b.stateDir, "temp", "tmp-r", "out.txt"), []byte("7"), 0o600))
-	res, err := a.client.Kill(ctx, "tmp-r")
+	res, err := a.client.Kill(ctx, "tmp-r", false)
 	require.NoError(t, err)
 	assert.False(t, tmuxHasSession(t, b, "tmp-r"))
 	assert.True(t, strings.HasPrefix(res.Harvest.ID, "n-b:"), "a harvest on another node is named by it: %s", res.Harvest.ID)
@@ -68,6 +68,27 @@ func TestTheOperatorStartsAndKillsATemporaryAgentOnANodeFromTheMaster(t *testing
 	_, err = a.client.Harvest(ctx, res.Harvest.ID)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404")
+}
+
+// The operator at the master ends an agent on a node without collecting: the
+// node removes it and keeps no harvest (ADR-0092).
+func TestTheOperatorEndsAnAgentOnANodeWithoutCollectingFromTheMaster(t *testing.T) {
+	_, a, b := meshWithRecipes(t)
+	ctx := context.Background()
+	_, err := a.client.Spawn(ctx, "fake", "tmp-r", "", "n-b")
+	require.NoError(t, err)
+	directoryHas(t, a, "n-b", 2)
+	workdir := filepath.Join(b.stateDir, "temp", "tmp-r")
+
+	res, err := a.client.Kill(ctx, "tmp-r", true)
+	require.NoError(t, err)
+	assert.True(t, res.NotCollected)
+	assert.Empty(t, res.Harvest.ID)
+	assert.False(t, tmuxHasSession(t, b, "tmp-r"))
+	assert.NoDirExists(t, workdir)
+	list, err := a.client.Harvests(ctx, "n-b")
+	require.NoError(t, err)
+	assert.Empty(t, list, "the node kept no harvest")
 }
 
 func TestSpawningOnTheMasterItselfByNameIsTheLocalSpawn(t *testing.T) {
@@ -102,10 +123,10 @@ func TestARemoteSpawnThatTheMeshCannotPlaceIsRefusedWithAReason(t *testing.T) {
 	assert.Contains(t, err.Error(), "403")
 
 	// Killing a name nobody holds, and an agent that is not temporary.
-	_, err = a.client.Kill(ctx, "ghost")
+	_, err = a.client.Kill(ctx, "ghost", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404")
-	_, err = a.client.Kill(ctx, "bee")
+	_, err = a.client.Kill(ctx, "bee", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "400")
 }
@@ -130,7 +151,7 @@ func TestARemoteSpawnThatIsNotReadyReturnsItsNameAndCanBeKilled(t *testing.T) {
 	assert.Equal(t, "tmp-s", name, "the name comes back so it can be inspected or killed")
 
 	directoryHas(t, a, "n-b", 1)
-	_, err = a.client.Kill(ctx, "tmp-s")
+	_, err = a.client.Kill(ctx, "tmp-s", false)
 	require.NoError(t, err)
 	_, ok := agentByName(t, b, "tmp-s")
 	assert.False(t, ok)

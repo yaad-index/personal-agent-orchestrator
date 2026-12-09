@@ -65,10 +65,12 @@ func (c SpawnCmd) run(w io.Writer) error {
 	return err
 }
 
-// KillCmd tears a temporary agent down, harvesting its outputs first.
+// KillCmd tears a temporary agent down, harvesting its outputs first unless
+// told not to (ADR-0092).
 type KillCmd struct {
 	NodeFlags
-	Name string `arg:"" help:"Temporary agent to kill."`
+	Name      string `arg:"" help:"Temporary agent to kill."`
+	NoCollect bool   `name:"no-collect" help:"End it without harvesting: its working directory is removed and nothing of it is kept."`
 }
 
 // Run implements kill.
@@ -81,8 +83,15 @@ func (c KillCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	res, err := cl.Kill(ctx, c.Name)
+	res, err := cl.Kill(ctx, c.Name, c.NoCollect)
 	if err != nil {
+		return err
+	}
+	if res.NotCollected {
+		_, err = fmt.Fprintln(w, "ended without collecting: nothing it made was kept")
+		if err == nil && res.WorkdirKept {
+			_, err = fmt.Fprintln(w, "the workdir could not be removed, so it was kept")
+		}
 		return err
 	}
 	_, err = fmt.Fprintln(w, res.Harvest.Summary())

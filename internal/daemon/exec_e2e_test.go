@@ -174,7 +174,7 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 		return len(left) == 1
 	}, 10*time.Second, 20*time.Millisecond, "the run is under way")
 
-	res, err := n.client.Kill(ctx, "tmp-a")
+	res, err := n.client.Kill(ctx, "tmp-a", false)
 	require.NoError(t, err)
 	var kept string
 	for _, f := range res.Harvest.Files {

@@ -182,3 +182,26 @@ func TestTheTemporaryAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []Left{{Name: "gone"}, {Name: "busy", Running: true}}, left, "not a known agent's")
 }
+
+// The operator may end an agent a restart left without collecting it: its
+// session is stopped and its workdir removed, with nothing kept (ADR-0092).
+func TestTheOperatorEndsALeftAgentWithoutCollecting(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Sessions = liveSessions("test")
+	dir := leftover(t, e, "test")
+
+	_, err := e.m.Kill(context.Background(), KillRequest{Name: "test", Requester: access.Agent("boss"), NoCollect: true})
+	require.ErrorIs(t, err, ErrDenied)
+	assert.DirExists(t, dir)
+
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "test", Requester: access.Operator, NoCollect: true})
+	require.NoError(t, err)
+	assert.True(t, res.NotCollected)
+	assert.False(t, res.WorkdirKept)
+	assert.Contains(t, e.ev.all(), "kill:test")
+	assert.NoDirExists(t, dir)
+	list, _ := e.store.List(access.Operator)
+	assert.Empty(t, list, "nothing was harvested")
+	require.Len(t, *e.reports, 1)
+	assert.Equal(t, "ended without collecting: nothing it made was kept", (*e.reports)[0].text)
+}

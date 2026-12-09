@@ -3,7 +3,7 @@
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
-  import { node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, type Agent, type Recipe, type Bundle, type Fence } from "../lib/api";
+  import { node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, type Agent, type KillResult, type Recipe, type Bundle, type Fence } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
 
@@ -100,21 +100,31 @@
       return `${a.name} ${action === "stop" ? "stopped" : action === "start" ? "started" : "restarted"}.`;
     });
 
-  function end(a: Agent) {
-    if (!confirm(`End ${a.name}? What it made is kept as a harvest first, then its working directory is removed.${a.answers ? ` ${a.answers} goes back to the agent it had before, if any.` : ""}`)) return;
-    run(a.name + "kill", async () => {
-      const res = await kill(a.name);
+  // What becomes of an ended agent's work: kept as a harvest, or, ended
+  // without collecting, removed with nothing kept (ADR-0092).
+  const fate = (collect: boolean) =>
+    collect ? "What it made is kept as a harvest first, then its working directory is removed." : "Its working directory is removed and nothing it made is kept. This can't be undone.";
+
+  function ended(name: string, res: KillResult) {
+    if (res.not_collected) return `${name} ended without collecting. Nothing it made was kept${res.workdir_kept ? "; its working directory could not be removed, so it was kept" : ""}.`;
+    return `${name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
+  }
+
+  function end(a: Agent, collect = true) {
+    if (!confirm(`End ${a.name}${collect ? "" : " without collecting"}? ${fate(collect)}${a.answers ? ` ${a.answers} goes back to the agent it had before, if any.` : ""}`)) return;
+    run(a.name + (collect ? "kill" : "drop"), async () => {
+      const res = await kill(a.name, collect);
       seedKey++;
-      return `${a.name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
+      return ended(a.name, res);
     });
   }
 
-  function endLeft(l: Left) {
-    if (!confirm(`End ${l.name}?${l.running ? " Its session is stopped." : ""} What it made is kept as a harvest first, then its working directory is removed.`)) return;
-    run(l.name + "kill", async () => {
-      const res = await kill(l.name);
+  function endLeft(l: Left, collect = true) {
+    if (!confirm(`End ${l.name}${collect ? "" : " without collecting"}?${l.running ? " Its session is stopped." : ""} ${fate(collect)}`)) return;
+    run(l.name + (collect ? "kill" : "drop"), async () => {
+      const res = await kill(l.name, collect);
       seedKey++;
-      return `${l.name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
+      return ended(l.name, res);
     });
   }
 
@@ -199,6 +209,7 @@
               <a class="d-btn d-btn-xs d-btn-ghost" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>
               {#if a.temporary}
                 <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a)}>End</button>
+                <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a, false)}>End without collect</button>
               {:else if running(a)}
                 <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "restart")}>Restart</button>
                 <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "stop")}>Stop</button>
@@ -235,6 +246,7 @@
               <span class="wrap-any font-medium">{l.name}</span>
               <span class={["d-badge d-badge-sm", l.running ? "d-badge-warning" : "d-badge-ghost"]}>{l.running ? "still running" : "stopped"}</span>
               <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={!!busy} onclick={() => endLeft(l)}>{busy === l.name + "kill" ? "Ending…" : "End and harvest"}</button>
+              <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => endLeft(l, false)}>{busy === l.name + "drop" ? "Ending…" : "End without collect"}</button>
             </li>
           {/each}
         </ul>
