@@ -18,12 +18,12 @@ func bash(line string) Request {
 
 func TestARegexAllowOrARiskLevelNoLongerAdmitsAShellCommand(t *testing.T) {
 	for _, stored := range []string{
-		`[{"tool":"Bash","match":"ls","effect":"allow","source":"operator"}]`,
+		`[{"tool":"Bash","match":"make","effect":"allow","source":"operator"}]`,
 		`[{"tool":"Bash","risk":"read","source":"config"}]`,
 	} {
 		asker := &fakeAsker{ans: Answer{Allow: false}}
 		g, _ := newGate(t, stored, nil, asker)
-		d := g.Decide(context.Background(), bash("ls"))
+		d := g.Decide(context.Background(), bash("make"))
 		assert.False(t, d.Allow, stored)
 		assert.Equal(t, "operator", d.Via, "%s: asked, not allowed by the rule", stored)
 		assert.Len(t, asker.asked(), 1, stored)
@@ -122,7 +122,7 @@ func TestALinePaoCannotResolveIsAskedWithTheReasonAndNeverRemembered(t *testing.
 func TestAParsedCommandNoRuleCoversStillGoesToTheJudgeFirst(t *testing.T) {
 	judge := &fakeJudge{v: VerdictAllow, reason: "fine"}
 	g, _ := newGate(t, "", judge, &fakeAsker{})
-	d := g.Decide(context.Background(), bash("date"))
+	d := g.Decide(context.Background(), bash("make"))
 	assert.True(t, d.Allow)
 	assert.Equal(t, "judge", d.Via)
 }

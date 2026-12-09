@@ -143,10 +143,12 @@ type Policy struct {
 
 // Builtin returns the rules every policy starts with: tools that only read.
 // ToolSearch is the backend loading the definitions of tools it was already
-// given, such as an MCP server's; calling one of them is gated on its own.
+// given, such as an MCP server's; calling one of them is gated on its own. A
+// web search and a fetch of the web read it (ADR-0090 point 3); a fetch of
+// this network's own addresses is asked all the same (point 4).
 func Builtin() []Rule {
 	var rs []Rule
-	for _, t := range []string{"Read", "Glob", "Grep", "LS", "TodoWrite", "ToolSearch"} {
+	for _, t := range []string{"Read", "Glob", "Grep", "LS", "TodoWrite", "ToolSearch", WebSearchTool, WebFetchTool} {
 		rs = append(rs, Rule{Tool: t, Risk: RiskRead, Source: "builtin"})
 	}
 	return rs

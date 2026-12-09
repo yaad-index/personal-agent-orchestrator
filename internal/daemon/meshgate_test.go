@@ -17,7 +17,7 @@ func TestTheMasterAnswersAQuestionAskedOnAnotherNode(t *testing.T) {
 	_, a, b := meshWithRecipes(t)
 	ctx := context.Background()
 
-	res := askGate(t, b, "Bash", `{"command":"ls"}`)
+	res := askGate(t, b, "Bash", `{"command":"make"}`)
 	id := nextQuestion(t, b)
 	assert.Equal(t, "n-b.q1", id, "a question carries the id of the node that asked it")
 	select {
@@ -46,11 +46,11 @@ func TestAnAnswerToRememberIsRememberedByTheNodeThatAsked(t *testing.T) {
 	_, a, b := meshWithRecipes(t)
 	ctx := context.Background()
 
-	res := askGate(t, b, "Bash", `{"command":"ls"}`)
+	res := askGate(t, b, "Bash", `{"command":"make"}`)
 	require.NoError(t, a.client.Decide(ctx, nextQuestion(t, b), "always", ""))
 	assert.True(t, decisionWithin(t, res).Allow)
 
-	d := decisionWithin(t, askGate(t, b, "Bash", `{"command":"ls"}`))
+	d := decisionWithin(t, askGate(t, b, "Bash", `{"command":"make"}`))
 	assert.True(t, d.Allow, "the same action needs no question on that node now")
 	assert.Equal(t, "rule", d.Via)
 }
@@ -59,13 +59,13 @@ func TestTheMasterAnswersItsOwnQuestionsByEitherForm(t *testing.T) {
 	_, a, _ := meshWithRecipes(t)
 	ctx := context.Background()
 
-	res := askGate(t, a, "Bash", `{"command":"ls"}`)
+	res := askGate(t, a, "Bash", `{"command":"make"}`)
 	id := nextQuestion(t, a)
 	assert.Equal(t, "n-a.q1", id)
 	require.NoError(t, a.client.Decide(ctx, id, "allow", ""))
 	assert.True(t, decisionWithin(t, res).Allow)
 
-	res = askGate(t, a, "Bash", `{"command":"pwd"}`)
+	res = askGate(t, a, "Bash", `{"command":"make test"}`)
 	id = nextQuestion(t, a)
 	assert.Equal(t, "n-a.q2", id)
 	require.NoError(t, a.client.Decide(ctx, "q2", "deny", "bare"), "a bare id is the node's own")
@@ -76,7 +76,7 @@ func TestASecondaryAnswersOnlyItsOwnQuestions(t *testing.T) {
 	_, a, b := meshWithRecipes(t)
 	ctx := context.Background()
 
-	res := askGate(t, a, "Bash", `{"command":"ls"}`)
+	res := askGate(t, a, "Bash", `{"command":"make"}`)
 	id := nextQuestion(t, a)
 	err := b.client.Decide(ctx, id, "allow", "")
 	require.Error(t, err)
@@ -99,7 +99,7 @@ func TestANodeAnswersOnlyTheQuestionsItAskedAndOnlyAsTheMasterSaysThem(t *testin
 	ctx := context.Background()
 	node := asMaster(t, f, "n-b")
 
-	res := askGate(t, b, "Bash", `{"command":"ls"}`)
+	res := askGate(t, b, "Bash", `{"command":"make"}`)
 	id := nextQuestion(t, b)
 
 	for _, c := range []struct {

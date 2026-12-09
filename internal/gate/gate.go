@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -180,6 +181,9 @@ type Gate struct {
 	// AutoAllow is the set of risk levels that need no question. Anything
 	// else, including a risk level not listed, is asked.
 	AutoAllow map[Risk]bool
+	// Resolve looks a fetched URL's host up, to tell a fetch of the web from
+	// one of this network (ADR-0090 point 4). Nil uses the system's resolver.
+	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	// AskTimeout bounds how long the operator is waited for. An unanswered
 	// question is a denial: the gate fails closed.
 	AskTimeout time.Duration
@@ -243,6 +247,12 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 		case rule.Effect == EffectAllow:
 			return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
 		case g.AutoAllow[rule.Risk]:
+			// A fetch of this network's own addresses is not a read of the
+			// web (ADR-0090 point 4).
+			if why := g.onThisNetwork(ctx, req.Tool, canon); why != "" {
+				req.Note = why
+				return withNote(g.ask(ctx, req, canon, remember), why)
+			}
 			return Decision{Allow: true, Via: "rule", Reason: fmt.Sprintf("%s actions are allowed", rule.Risk)}
 		}
 		// A known but higher-risk action asks the operator directly: the policy
@@ -279,6 +289,10 @@ func (g *Gate) shell(ctx context.Context, req Request, act action.Action) Decisi
 	if r := act.Refused; r != nil {
 		req.Note = "pao could not resolve the line, so no rule can allow it: " + r.Error()
 		return withNote(g.ask(ctx, req, act.Input, nil), req.Note)
+	}
+	// A line of plain calls that only read is a read (ADR-0090).
+	if g.AutoAllow[RiskRead] && action.ReadsOnly(act.Commands) {
+		return Decision{Allow: true, Via: "rule", Reason: "it only reads"}
 	}
 	remember := func() error { return g.Policy.RememberCommands(req.Tool, act.Commands) }
 	if unpinned(act.Commands) {
