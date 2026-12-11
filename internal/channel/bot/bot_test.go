@@ -14,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/assert"
@@ -183,6 +186,12 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		case "unknown":
 			w.WriteHeader(502)
 			_, _ = io.WriteString(w, `{"ok":false,"error_code":502,"description":"gateway"}`)
+			return
+		}
+		if len(utf16.Encode([]rune(body["text"]))) > maxMessageLimit {
+			s.refused = append(s.refused, body)
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request: message is too long"}`)
 			return
 		}
 		if s.refuseEntities && body["entities"] != "" {
@@ -376,6 +385,7 @@ func TestNewNeedsAnEndpointWithTokenAndMethodAndKnowsItsOptions(t *testing.T) {
 		"poll not number": {map[string]any{"endpoint": good["endpoint"], "poll_timeout": "x"}, "whole number"},
 		"poll fraction":   {map[string]any{"endpoint": good["endpoint"], "poll_timeout": 1.5}, "whole number"},
 		"limit small":     {map[string]any{"endpoint": good["endpoint"], "message_limit": 10}, "message_limit"},
+		"limit large":     {map[string]any{"endpoint": good["endpoint"], "message_limit": 4097}, "message_limit"},
 	} {
 		_, err := New(adapter.Spec{Name: "chat", Credential: tok, Options: c.opts}, &handler{})
 		require.Error(t, err, name)
@@ -383,6 +393,7 @@ func TestNewNeedsAnEndpointWithTokenAndMethodAndKnowsItsOptions(t *testing.T) {
 		assert.Equal(t, err, CheckOptions(c.opts), "the check without a credential fails the same way: %s", name)
 	}
 	assert.NoError(t, CheckOptions(good))
+	assert.NoError(t, CheckOptions(map[string]any{"endpoint": good["endpoint"], "message_limit": 4096}), "the service's own limit is allowed")
 	_, err := New(adapter.Spec{Name: "chat", Options: good}, &handler{})
 	require.ErrorContains(t, err, "credential", "no credential")
 	a, err := New(adapter.Spec{Name: "tg", Credential: tok, Options: map[string]any{"endpoint": good["endpoint"], "poll_timeout": 5.0, "message_limit": uint64(500)}, Channels: []string{"chat", "team"}}, &handler{})
@@ -794,6 +805,41 @@ func TestSplitKeepsEverythingAndPrefersLinesThenWords(t *testing.T) {
 	assert.Equal(t, []string{"aaaa", "bbbb"}, split("aaaa bbbb", 6), "else a space")
 	assert.Equal(t, []string{"aaaaaa", "bbbb"}, split("aaaaaabbbb", 6), "else the limit")
 	assert.Equal(t, []string{"ééé", "éé"}, split("ééééé", 3), "by characters, not bytes")
+	assert.Equal(t, []string{"😀😀", "😀"}, split("😀😀😀", 4), "by UTF-16 units, as the service counts")
+	assert.Equal(t, []string{"a😀", "😀"}, split("a😀😀", 4), "never inside a character")
+}
+
+func TestALongReplyArrivesWholeInOrderedPiecesTheServiceTakes(t *testing.T) {
+	s, h := newServer(t), &handler{recipients: []string{"900"}}
+	b, err := newBot(spec(s, nil), h)
+	require.NoError(t, err)
+	var lines []string
+	for i := range 400 {
+		lines = append(lines, fmt.Sprintf("line %d of a **long** reply", i))
+	}
+	text := strings.Join(lines, "\n") + "\n" + strings.Repeat("😀", DefaultMessageLimit) + "\nthe end"
+	_, err = b.For("chat").SendNative(context.Background(), core.Message{Sender: "bee", Text: text, Format: core.FormatMarkdown, Actions: []core.Action{{Label: "ok", Command: "/pao ok"}}})
+	require.NoError(t, err)
+
+	assert.Empty(t, s.snapshot(&s.refused), "no piece is refused")
+	sent := s.snapshot(&s.sent)
+	require.Greater(t, len(sent), 3)
+	var got strings.Builder
+	for i, m := range sent {
+		assert.True(t, utf8.ValidString(m["text"]), "piece %d is whole characters", i)
+		assert.LessOrEqual(t, len(utf16.Encode([]rune(m["text"]))), DefaultMessageLimit, "piece %d within the limit as the service counts", i)
+		assert.Equal(t, i == len(sent)-1, m["reply_markup"] != "", "buttons on the last piece only, piece %d", i)
+		got.WriteString(m["text"])
+	}
+	noSpace := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) {
+				return -1
+			}
+			return r
+		}, s)
+	}
+	assert.Equal(t, noSpace("[bee]: "+strings.ReplaceAll(text, "**", "")), noSpace(got.String()), "the whole reply, in order")
 }
 
 func TestARunThatIsCancelledReturnsNilEvenWhileFailing(t *testing.T) {
@@ -947,6 +993,14 @@ func TestAClosedTextStaysWithinTheLimit(t *testing.T) {
 	assert.Len(t, []rune(got), 100)
 	assert.True(t, strings.HasSuffix(got, "…\n\n— denied"), got)
 	assert.Equal(t, strings.TrimSuffix(got, "…\n\n— denied"), kept, "the kept part is the copy's own text before the cut")
+	got, kept = closed(strings.Repeat("😀", 100), "denied", 31)
+	assert.Equal(t, 31, units(got), "counted in UTF-16 units, filling the limit")
+	assert.Equal(t, "😀😀😀😀😀😀😀😀😀😀…\n\n— denied", got, "never inside a character")
+	assert.Equal(t, strings.Repeat("😀", 10), kept)
+	got, _ = closed(strings.Repeat("😀", 100), "denied", 30)
+	assert.LessOrEqual(t, units(got), 30, "a wide character that would pass the limit is left out")
+	got, _ = closed(strings.Repeat("😀", 15), "denied", 31)
+	assert.LessOrEqual(t, units(got), 31, "fewer characters than the limit can still be too long")
 }
 
 func TestOnlyTheNewestMessagesButtonsAreKeptForClosing(t *testing.T) {

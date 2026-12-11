@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/disgoorg/disgo/rest"
 	"github.com/gorilla/websocket"
@@ -347,6 +349,30 @@ func TestALongMessageIsCutIntoPiecesTheServiceTakes(t *testing.T) {
 		assert.LessOrEqual(t, units(p.content()), DefaultMessageLimit)
 	}
 	assert.Len(t, natives, 1, "a conversation's message is named by its first piece")
+}
+
+func TestALongReplyFullOfWideCharactersArrivesWholeAndInOrder(t *testing.T) {
+	t.Parallel()
+	s, h := newService(t), newHandler()
+	h.recipients = []string{"300"}
+	a := start(t, s, h)
+	var lines []string
+	for i := range 300 {
+		lines = append(lines, fmt.Sprintf("line %d of a long reply", i))
+	}
+	text := strings.Join(lines, "\n") + "\n" + strings.Repeat("😀", DefaultMessageLimit) + "\nthe end"
+	_, err := a.Channels()[0].(*Face).SendNative(context.Background(), core.Message{Sender: "notes", Text: text, Format: core.FormatMarkdown})
+	require.NoError(t, err)
+	posts := s.sent()
+	require.Greater(t, len(posts), 3)
+	var got strings.Builder
+	for i, p := range posts {
+		assert.True(t, utf8.ValidString(p.content()), "piece %d is whole characters", i)
+		assert.LessOrEqual(t, units(p.content()), DefaultMessageLimit, "piece %d within the limit as the service counts", i)
+		got.WriteString(p.content())
+	}
+	noSpace := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	assert.Equal(t, noSpace(escape([]rune("[notes]: "+text))), noSpace(got.String()), "the whole reply, in order")
 }
 
 func TestFormattingTheServiceRefusesIsSentAsPlainWords(t *testing.T) {

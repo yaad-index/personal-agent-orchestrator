@@ -44,9 +44,10 @@ func (b *Bot) compose(channel string, m core.Message, conversation string) markd
 	return markdown.Doc{Text: prefix + d.Text, Spans: spans}
 }
 
-// pieces cuts a composed message into pieces of at most limit characters, as
-// split does, and gives each piece the part of every span that falls in it: a
-// span that crosses a cut is closed at the cut and opened again after it.
+// pieces cuts a composed message into pieces of at most limit UTF-16 code
+// units, as split does, and gives each piece the part of every span that falls
+// in it: a span that crosses a cut is closed at the cut and opened again after
+// it.
 func pieces(d markdown.Doc, limit int) []piece {
 	r := []rune(d.Text)
 	var out []piece

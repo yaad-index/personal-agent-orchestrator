@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	api "github.com/go-telegram/bot"
@@ -43,7 +44,10 @@ const (
 	DefaultMessageLimit = 4000
 	maxPollTimeout      = 60 * time.Second
 	minMessageLimit     = 100
-	maxResponse         = 4 << 20
+	// maxMessageLimit is the longest message the service takes, in UTF-16 code
+	// units.
+	maxMessageLimit = 4096
+	maxResponse     = 4 << 20
 	// maxPayload is the most a button can carry, in bytes. An action whose
 	// command is longer gets no button; it stays a typed command.
 	maxPayload = 64
@@ -92,7 +96,7 @@ type shown struct {
 
 // New builds the adapter from its spec. The options are: endpoint (required), a URL
 // template ending in /bot{token}/{method}; poll_timeout, in seconds; and
-// message_limit, the longest message sent, in characters.
+// message_limit, the longest message sent, in UTF-16 code units.
 func New(spec adapter.Spec, h adapter.Handler) (adapter.Adapter, error) {
 	return newBot(spec, h)
 }
@@ -131,8 +135,8 @@ func options(o map[string]any) (settings, error) {
 	if err != nil {
 		return settings{}, err
 	}
-	if limit < minMessageLimit {
-		return settings{}, fmt.Errorf(`option "message_limit" must be at least %d`, minMessageLimit)
+	if limit < minMessageLimit || limit > maxMessageLimit {
+		return settings{}, fmt.Errorf(`option "message_limit" must be %d to %d`, minMessageLimit, maxMessageLimit)
 	}
 	for k := range o {
 		switch k {
@@ -720,8 +724,8 @@ func (b *Bot) line(channel string, m core.Message, conversation string) string {
 	return m.Shown()
 }
 
-// split cuts text into pieces of at most limit characters, at a line or word
-// boundary where there is one.
+// split cuts text into pieces of at most limit UTF-16 code units, as the
+// service counts, at a line or word boundary where there is one.
 func split(text string, limit int) []string {
 	r := []rune(text)
 	var out []string
@@ -732,19 +736,28 @@ func split(text string, limit int) []string {
 }
 
 // cuts are where split cuts r: the start and end of each piece, with the spaces
-// and line breaks at a cut left out of both pieces.
+// and line breaks at a cut left out of both pieces. A piece is at most limit
+// UTF-16 code units and never ends inside a character.
 func cuts(r []rune, limit int) [][2]int {
 	blank := func(c rune) bool { return c == ' ' || c == '\n' }
 	var out [][2]int
 	s := 0
-	for len(r)-s > limit {
-		cut := s + limit
-		for i := s + limit; i > s+limit/2; i-- {
+	for {
+		hard, n := s, 0
+		for hard < len(r) && n+utf16.RuneLen(r[hard]) <= limit {
+			n += utf16.RuneLen(r[hard])
+			hard++
+		}
+		if hard == len(r) {
+			break
+		}
+		cut := hard
+		for i := hard; i > s+(hard-s)/2; i-- {
 			if r[i] == '\n' {
 				cut = i
 				break
 			}
-			if r[i] == ' ' && cut == s+limit {
+			if r[i] == ' ' && cut == hard {
 				cut = i
 			}
 		}
@@ -854,16 +867,23 @@ func (b *Bot) CloseActions(ctx context.Context, id, outcome string) error {
 	return errors.Join(errs...)
 }
 
-// closed is a copy's text with its outcome under it, kept within limit, and the
-// part of the copy's own text that was kept, which its formatting may cover.
+// closed is a copy's text with its outcome under it, kept within limit UTF-16
+// code units, and the part of the copy's own text that was kept, which its
+// formatting may cover.
 func closed(text, outcome string, limit int) (string, string) {
 	tail := "\n\n— " + outcome
-	kept := text
-	if r := []rune(text); len(r)+len([]rune(tail)) > limit {
-		kept = string(r[:max(0, limit-len([]rune(tail))-1)])
-		text = kept + "…"
+	if units(text)+units(tail) <= limit {
+		return text + tail, text
 	}
-	return text + tail, kept
+	r := []rune(text)
+	room := limit - units(tail) - 1
+	n, i := 0, 0
+	for i < len(r) && n+utf16.RuneLen(r[i]) <= room {
+		n += utf16.RuneLen(r[i])
+		i++
+	}
+	kept := string(r[:i])
+	return kept + "…" + tail, kept
 }
 
 // press hands a button press to the layer as the command the button carries,
