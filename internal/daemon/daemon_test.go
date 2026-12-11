@@ -306,6 +306,15 @@ func TestAFreshSessionsFirstLinesArriveWholeAndAnOldSessionIsNotReplayed(t *test
 	}
 }
 
+func TestEndToEndALongReplyReachesTheHumanWhole(t *testing.T) {
+	n := startNode(t, map[string]string{"a": ""})
+	long := strings.Repeat("word ", maxRendered/5) + "and the end of it"
+	_, err := n.client.Post(context.Background(), "human", long, "name", "a")
+	require.NoError(t, err)
+	got := n.next(t)
+	assert.Equal(t, "echo: [human]: "+long, got.Text, "the agent's words past the cap for other entries, uncut")
+}
+
 func TestEndToEndTagFansOutToEveryAgent(t *testing.T) {
 	n := startNode(t, map[string]string{"a": "", "b": ""})
 

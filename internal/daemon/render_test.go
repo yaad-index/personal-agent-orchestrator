@@ -39,8 +39,15 @@ func TestRender(t *testing.T) {
 	}
 }
 
-func TestRenderTruncatesALongEntry(t *testing.T) {
-	got, shown := render(core.Entry{Kind: core.KindMessage, Role: "assistant", Text: strings.Repeat("é", maxRendered+50)}, core.DefaultLevels(), 1)
+func TestRenderNeverCutsTheAgentsOwnWords(t *testing.T) {
+	text := strings.Repeat("a long reply line\n", maxRendered) + "the end"
+	got, shown := render(core.Entry{Kind: core.KindMessage, Role: "assistant", Text: text}, core.DefaultLevels(), 1)
+	assert.True(t, shown)
+	assert.Equal(t, text, got, "the whole reply, for the channel to split")
+}
+
+func TestRenderTruncatesALongEntryThatIsNotTheAgentsWords(t *testing.T) {
+	got, shown := render(core.Entry{Kind: core.KindToolResult, Text: strings.Repeat("é", maxRendered+50)}, core.DefaultLevels(), 3)
 	assert.True(t, shown)
 	assert.Equal(t, maxRendered+1, len([]rune(got)), "cut at the rune limit plus the ellipsis, never mid-rune")
 	assert.True(t, strings.HasSuffix(got, "…"))

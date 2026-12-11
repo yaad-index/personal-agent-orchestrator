@@ -11,7 +11,9 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
-// maxRendered caps one rendered entry; a long tool result is cut, not dropped.
+// maxRendered caps one rendered entry other than the agent's own words; a long
+// tool result is cut, not dropped. The agent's words are never cut: a channel
+// splits a long message into pieces it takes.
 const maxRendered = 2000
 
 // render turns a transcript entry into the text the human sees, or reports
@@ -50,6 +52,9 @@ func render(e core.Entry, levels core.Levels, level int) (string, bool) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return "", false
+	}
+	if e.Kind == core.KindMessage {
+		return text, true
 	}
 	return truncate(text, maxRendered), true
 }

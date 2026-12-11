@@ -276,6 +276,11 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"code":50013,"message":"Missing Permissions"}`)
 			return
 		}
+		if units(content) > DefaultMessageLimit {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"code":50035,"message":"Invalid Form Body: must be 2000 or fewer in length"}`)
+			return
+		}
 		if s.refuseMD && strings.Contains(content, "**") {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"code":50035,"message":"Invalid Form Body"}`)
