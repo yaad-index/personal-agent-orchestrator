@@ -57,6 +57,8 @@ export interface Agent {
   // answers names the channel a temporary agent answers in because it was
   // launched onto it (ADR-0079)
   answers?: string;
+  // mode is the agent's permission mode: ask, auto or plan (ADR-0094)
+  mode?: string;
 }
 
 export interface NodeInfo {

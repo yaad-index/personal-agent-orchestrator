@@ -1278,3 +1278,32 @@ func TestAnEndWithoutCollectingKeepsAWorkdirItCannotRemove(t *testing.T) {
 	require.Len(t, *e.reports, 1)
 	assert.Contains(t, (*e.reports)[0].text, "the workdir was kept at "+p.Workdir)
 }
+
+func TestOnlyTheOperatorGivesAnAgentATagCarryingAuto(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e.m.Auth = allowAgents{}
+	e.m.Carries = carrying("boss", "research", "fast", "slow")
+	e.m.Loosens = func(tags []string) (string, bool) {
+		for _, t := range tags {
+			if t == "fast" {
+				return t, true
+			}
+		}
+		return "", false
+	}
+
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"fast"}, Requester: access.Agent("boss")})
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.Contains(t, err.Error(), `tag "fast" carries auto mode`)
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"fast"}, Requester: access.Agent("boss"), Authorized: true})
+	require.ErrorIs(t, err, ErrBadRequest, "nor under a task's authorization")
+
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"slow"}, Requester: access.Agent("boss")})
+	require.NoError(t, err, "a tag that only narrows is the launcher's to give")
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "b", Tags: []string{"fast"}, Requester: access.Operator})
+	require.NoError(t, err, "the operator's")
+
+	e.m.Loosens = func(tags []string) (string, bool) { return "research", slices.Contains(tags, "research") }
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "c", Requester: access.Agent("boss")})
+	require.ErrorIs(t, err, ErrBadRequest, "a recipe's own tag is given by its launcher too")
+}

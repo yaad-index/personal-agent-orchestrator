@@ -283,6 +283,48 @@ tags:
 
 The registry is read at start: a change to it applies when pao restarts.
 
+## An agent's permission mode
+
+An agent runs in one of three modes, which decide what the gate does with an action of the agent's own that nothing else decided (ADR-0094). Nothing else means no deny, ask or allow rule, no remembered "always", no task's standing authorization, not one of its own files and not a read.
+
+- **ask**, the default: the action goes to the judge, if there is one, then to the operator, as it always has.
+- **auto**: the action runs unasked. Deny and ask rules still come first, and some actions are still asked (see below).
+- **plan**: only a read runs. This is pao's gate, not a backend's own plan mode. Every other action of the agent's own is refused with the reason, even one an allow rule, a remembered "always", a task or its own working directory would let run. Deny and ask rules still come first, so an ask-ruled action is still asked.
+
+A mode reaches only the agent's own actions: its backend's tools and its shell. It never reaches pao's exec tool, a tool pao calls for it with pao's own credential, or pao's own operations such as spawning an agent, making a task for the operator or firing a trigger. Those are gated as before in every mode. pao's tools on files (`copy_file`, `move_file`, `remove_file`) run with pao's reach, so auto mode still asks about them; plan mode refuses them.
+
+Set the mode in the agent's file, or in a tag, so every agent carrying it shares it:
+
+```yaml
+# agents/notes.yaml
+mode: auto
+
+# pao.yaml
+tags:
+  look-only:
+    mode: plan
+```
+
+A template or a recipe can't set a mode. When the agent's file and its tags set different modes, the most restrictive one wins: plan, then ask, then auto. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto mode: a launcher other than the operator that spawns an agent with one, its recipe's tags included, is refused. To change a running agent's mode, change its tags (**Edit tags** on the Agents page, or `pao agent tags`): the change applies from its next call. A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops; an edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
+
+In auto mode these are still asked, as in ask mode:
+- a shell command that reaches another host (`ssh`), escalates privilege (`sudo`), or runs through a wrapper (`nice`, `timeout`, `env`, `xargs`…);
+- a line pao could not resolve: a variable, a substitution, an unquoted glob or tilde;
+- an action that names one of pao's own places: its state, its configuration's directory, its agents', profiles', recipes' and skills' directories, its secrets. A relative path counts from the working directory and from every directory a `cd` in the line names. The agent's own files there stay its own;
+- a fetch of this host or its network;
+- what `gate.auto_floor` adds, by tool or by program name:
+
+```yaml
+gate:
+  auto_floor:
+    tools: [WebSearch]
+    commands: [curl, git]
+```
+
+An action auto mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
+
+The hard fence is the system's own users. An agent that runs as the same system user as pao can reach pao's places in ways no parse sees, so run an agent you put in auto mode as a user of its own where that matters.
+
 ## Attaching to an agent's terminal
 
 `pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for configured and temporary agents alike, and must run as the node's own user, since that user's tmux server holds the sessions. An agent on another node is attached to on that node itself; `pao watch` follows it read-only from the master.

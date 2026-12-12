@@ -48,6 +48,9 @@ type Instance struct {
 	// CompactPolicy is when the agent is compacted (ADR-0069 point 2); none
 	// never compacts it.
 	CompactPolicy core.CompactPolicy `yaml:"compact_policy"`
+	// Mode is the agent's permission mode (ADR-0094); none leaves it to its
+	// tags, and with none there either it asks.
+	Mode core.Mode `yaml:"mode"`
 }
 
 // ErrLegacyProfile is a profile that still holds an agent's identity, from
@@ -74,6 +77,7 @@ func instanceFields(p core.Profile) []string {
 	add(len(p.Levels) > 0, "levels")
 	add(!reflect.DeepEqual(p.Budget, core.BudgetRule{}), "budget")
 	add(p.CompactPolicy.Set(), "compact_policy")
+	add(p.Mode != "", "mode")
 	return out
 }
 
@@ -131,7 +135,7 @@ func (in Instance) Resolve(t core.Profile) core.Profile {
 	p.Name, p.Tags, p.Workdir, p.User = in.Name, in.Tags, in.Workdir, in.User
 	p.Transcript.Path = in.Transcript.Path
 	p.LogChannel, p.MessagePrefix, p.Levels, p.Budget = in.LogChannel, in.MessagePrefix, in.Levels, in.Budget
-	p.CompactPolicy = in.CompactPolicy
+	p.CompactPolicy, p.Mode = in.CompactPolicy, in.Mode
 	if in.Account != "" {
 		p.Account = in.Account
 	}

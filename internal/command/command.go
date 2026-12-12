@@ -105,6 +105,9 @@ type Agent struct {
 	Tags []string
 	// State is "running" or "stopped".
 	State string
+	// Mode is the agent's permission mode where it is not the default ask
+	// (ADR-0094 point 6); empty for ask, and for an agent another node judges.
+	Mode string
 }
 
 // Caller is who sent a command, and where from.
@@ -292,6 +295,9 @@ func runAgents(ctx context.Context, ops Ops, _ Caller, args []string, _ string) 
 	b.WriteString("agents you may reach:")
 	for _, a := range agents {
 		fmt.Fprintf(&b, "\n%s: %s", a.Name, a.State)
+		if a.Mode != "" {
+			fmt.Fprintf(&b, "; %s mode", a.Mode)
+		}
 		if len(a.Tags) > 0 {
 			fmt.Fprintf(&b, "; tags %s", strings.Join(a.Tags, ", "))
 		}

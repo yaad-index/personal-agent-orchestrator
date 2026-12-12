@@ -22,6 +22,8 @@ type ownedFiles struct {
 	roots  func(agent string) []string
 	kept   []string
 	fences func() []string
+	// workdir is an agent's working directory, for a path named from it.
+	workdir func(agent string) string
 }
 
 func (o ownedFiles) Owns(agent, path string) bool {
@@ -129,4 +131,38 @@ func paoPlaces(o config.Orchestrator, configPath string, ids *identity.Store) fu
 		}
 		return out
 	}
+}
+
+// Paos reports whether path is in one of pao's own places and not a file
+// agent owns: what an agent in auto mode is asked about naming (ADR-0094
+// point 4). A relative path is from the agent's working directory; with none
+// to take it from, it is reported, so the agent is asked.
+func (o ownedFiles) Paos(agent, path string) bool {
+	if !filepath.IsAbs(path) {
+		if o.workdir == nil {
+			return true
+		}
+		wd := o.workdir(agent)
+		if !filepath.IsAbs(wd) {
+			return true
+		}
+		path = filepath.Join(wd, path)
+	}
+	real, ok := workfile.Real(path)
+	if !ok {
+		real = filepath.Clean(path)
+	}
+	for _, f := range o.fences() {
+		if f == "" {
+			continue
+		}
+		fence, ok := workfile.Real(f)
+		if !ok {
+			fence = filepath.Clean(f)
+		}
+		if under(fence, real) {
+			return !o.Owns(agent, path)
+		}
+	}
+	return false
 }

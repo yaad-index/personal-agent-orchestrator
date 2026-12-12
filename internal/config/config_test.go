@@ -164,10 +164,16 @@ func TestGateSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"read", "private"}, cfg.Orchestrator.Gate.AutoAllow)
 	assert.Equal(t, 90*time.Second, cfg.Orchestrator.Gate.AskTimeout)
+	write(t, filepath.Join(dir, "floor.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\ngate:\n  auto_floor:\n    tools: [WebSearch]\n    commands: [curl, git]\n")
+	cfg, err = Load(filepath.Join(dir, "floor.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, AutoFloor{Tools: []string{"WebSearch"}, Commands: []string{"curl", "git"}}, cfg.Orchestrator.Gate.AutoFloor)
 
 	for name, body := range map[string]string{
-		"unknown risk":     "gate:\n  auto_allow: [spicy]\n",
-		"negative timeout": "gate:\n  ask_timeout: -1s\n",
+		"unknown risk":       "gate:\n  auto_allow: [spicy]\n",
+		"negative timeout":   "gate:\n  ask_timeout: -1s\n",
+		"floor command path": "gate:\n  auto_floor:\n    commands: [/usr/bin/curl]\n",
+		"empty floor tool":   "gate:\n  auto_floor:\n    tools: [\"\"]\n",
 	} {
 		write(t, filepath.Join(dir, "bad.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\n"+body)
 		_, err := Load(filepath.Join(dir, "bad.yaml"))

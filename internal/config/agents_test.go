@@ -42,6 +42,7 @@ func TestATemplateCarriesNothingOfAnyOneAgent(t *testing.T) {
 		"name": "name: a", "tags": "tags: [x]", "workdir": "workdir: /w", "user": "user: alice",
 		"transcript.path": "transcript:\n  format: claude-code\n  path: /p", "log_channel": "log_channel: l",
 		"message_prefix": "message_prefix: name", "levels": "levels:\n  tool_call: 1", "budget": "budget:\n  floor: 5",
+		"mode": "mode: auto",
 	} {
 		_, err := ParseTemplate([]byte("backend: claude-code\n" + line + "\n"))
 		require.Error(t, err, field)
@@ -208,4 +209,14 @@ func TestEveryAgentFileNamesItsUserAndTheNodeMayNameItsOwner(t *testing.T) {
 	writeRaw(t, path, "node: n1\nowner: Not A Name\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
 	_, err = Load(path)
 	assert.ErrorContains(t, err, `owner "Not A Name" must name a person`)
+}
+
+func TestAnAgentsModeIsItsOwn(t *testing.T) {
+	in, err := ParseInstance([]byte("name: a\nprofile: cc\nmode: plan\n"))
+	require.NoError(t, err)
+	assert.Equal(t, core.ModePlan, in.Resolve(core.Profile{}).Mode)
+
+	templates := Templates{"cc": {Backend: "claude-code", Startup: core.Startup{Command: "run"}, Transcript: core.Transcript{Format: "claude-code"}}}
+	_, err = ParseAgent([]byte("name: a\nprofile: cc\nuser: alice\ntags: [alice]\nmode: yolo\ntranscript:\n  path: /p\n"), templates, Orchestrator{})
+	assert.ErrorContains(t, err, `mode "yolo" is not one of`)
 }

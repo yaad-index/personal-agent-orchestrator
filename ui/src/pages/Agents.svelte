@@ -194,7 +194,7 @@
             <div class="flex items-center justify-between gap-2">
               <h2 class="wrap-any min-w-0 text-base font-semibold">{a.name}</h2>
               <span class={["d-badge d-badge-sm shrink-0", running(a) ? "d-badge-success" : "d-badge-ghost"]}>
-                {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.temporary ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}
+                {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.temporary ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}{a.mode && a.mode !== "ask" ? ` · ${a.mode} mode` : ""}
               </span>
             </div>
             <div class="flex flex-wrap gap-1.5">

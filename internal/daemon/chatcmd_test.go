@@ -9,6 +9,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 )
 
@@ -45,4 +46,21 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 	got, err = c.Agents(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, got, 3, "no authorizer is the operator-only fallback, which lets the operator see all")
+
+	// with modes: a mode other than ask is shown, for this node's agents only
+	c.profiles = func(n string) (core.Profile, core.State, bool) {
+		return core.Profile{Name: n, Node: map[string]string{"wasp": "n2"}[n]}, core.Running, n != "hidden"
+	}
+	c.mode = func(string) core.Mode { return core.ModeAuto }
+	got, err = c.Agents(context.Background())
+	require.NoError(t, err)
+	modes := map[string]string{}
+	for _, a := range got {
+		modes[a.Name] = a.Mode
+	}
+	assert.Equal(t, map[string]string{"bee": "auto", "hidden": "", "wasp": ""}, modes)
+	c.mode = func(string) core.Mode { return core.ModeAsk }
+	got, err = c.Agents(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, got[0].Mode, "ask is not shown")
 }

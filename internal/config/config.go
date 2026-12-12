@@ -861,6 +861,18 @@ type Gate struct {
 	// Exec caps the commands pao runs through its exec tool (ADR-0064 point
 	// 6).
 	Exec ExecCaps `yaml:"exec"`
+	// AutoFloor widens the floor an agent in auto mode may not cross
+	// (ADR-0094 point 4) beyond pao's own: what is listed here is still asked.
+	AutoFloor AutoFloor `yaml:"auto_floor"`
+}
+
+// AutoFloor is what an agent in auto mode is still asked about, beyond the
+// crossings pao always holds back (ADR-0094 point 4).
+type AutoFloor struct {
+	// Tools are tools, by the name the agent's backend gives them.
+	Tools []string `yaml:"tools"`
+	// Commands are programs, by name, a shell command runs.
+	Commands []string `yaml:"commands"`
 }
 
 // ExecCaps caps an exec run; zero takes the default. A run past a cap is
@@ -996,6 +1008,16 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	for _, r := range o.Gate.AutoAllow {
 		if !gate.Risk(r).Valid() {
 			return nil, fmt.Errorf("%s: gate.auto_allow: unknown risk %q", path, r)
+		}
+	}
+	for i, t := range o.Gate.AutoFloor.Tools {
+		if strings.TrimSpace(t) == "" {
+			return nil, fmt.Errorf("%s: gate.auto_floor.tools[%d] is empty", path, i)
+		}
+	}
+	for i, c := range o.Gate.AutoFloor.Commands {
+		if strings.TrimSpace(c) == "" || strings.ContainsAny(c, " \t/") {
+			return nil, fmt.Errorf("%s: gate.auto_floor.commands[%d] %q must be a program's name", path, i, c)
 		}
 	}
 	if o.Temp.UnusedAfter == 0 {
@@ -1401,6 +1423,9 @@ func validate(p core.Profile) error {
 	}
 	if p.MessagePrefix != "" && !slices.Contains(core.Prefixes, p.MessagePrefix) {
 		return fmt.Errorf("message_prefix %q must be one of %s", p.MessagePrefix, strings.Join(core.Prefixes, ", "))
+	}
+	if err := core.CheckMode(p.Mode); err != nil {
+		return err
 	}
 	if p.Backend == "" {
 		return errors.New("backend is required")

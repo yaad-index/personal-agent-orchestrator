@@ -13,6 +13,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
@@ -200,6 +201,20 @@ type Gate struct {
 	// AskTimeout bounds how long the operator is waited for. An unanswered
 	// question is a denial: the gate fails closed.
 	AskTimeout time.Duration
+	// Mode is an agent's permission mode, read afresh at each call (ADR-0094).
+	// Nil runs every agent in ask mode.
+	Mode func(agent string) core.Mode
+	// Local says which tools are the agent's own actions, the only ones a mode
+	// reaches (ADR-0094 point 3). Nil is LocalTool. The exec tool never is.
+	Local func(tool string) bool
+	// Floor is what auto mode still asks about beyond what the gate always
+	// holds back (ADR-0094 point 4).
+	Floor Floor
+	// Paos says whether a path is in one of pao's own places and not one of
+	// the agent's own files, which auto mode does not let an action name
+	// unasked (ADR-0094 point 4); a relative path is from the agent's working
+	// directory. Nil names none.
+	Paos func(agent, path string) bool
 	// JudgeTimeout bounds how long a judge is waited for. A judge is an
 	// ordinary routed agent and can be wedged; one that does not answer in time
 	// counts as inconclusive, so the operator is asked instead of the decision
@@ -232,6 +247,13 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	if _, ask := g.Policy.Asks(req.Tool, canon); ask {
 		return g.ask(ctx, req, canon, nil)
 	}
+	// Plan mode refuses what does not read ahead of everything that would
+	// let it run unasked; only a deny or an ask rule comes first (ADR-0094
+	// point 2).
+	mode := g.mode(req)
+	if mode == core.ModePlan && !g.reads(ctx, req, act) {
+		return planRefuses()
+	}
 	if req.Tool == action.ExecAction {
 		// Ahead of standing authorization, which only says the task may use
 		// the tool: what the tool runs, and where, is the carried tags' to
@@ -247,7 +269,7 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 		}
 	}
 	if req.Tool == action.ShellTool {
-		return g.shell(ctx, req, act)
+		return g.shell(ctx, req, act, mode)
 	}
 	// An agent's own files are its own to work on. A deny or ask rule, and a
 	// task's refused standing, came first.
@@ -273,9 +295,15 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 			}
 			return Decision{Allow: true, Via: "rule", Reason: fmt.Sprintf("%s actions are allowed", rule.Risk)}
 		}
+		if mode == core.ModeAuto {
+			return g.auto(ctx, req, canon, nil, remember)
+		}
 		// A known but higher-risk action asks the operator directly: the policy
 		// has already classified it, so there is nothing fuzzy for a judge.
 		return g.ask(ctx, req, canon, remember)
+	}
+	if mode == core.ModeAuto {
+		return g.auto(ctx, req, canon, nil, remember)
 	}
 	return g.escalate(ctx, req, canon, remember)
 }
@@ -303,7 +331,7 @@ func (g *Gate) escalate(ctx context.Context, req Request, canon string, remember
 // resolve is never let through unasked; it goes to the operator with the
 // reason, and an unanswered question refuses it (point 4, ADR-0004 point 3).
 // An "always" remembers each command, never the line as a pattern.
-func (g *Gate) shell(ctx context.Context, req Request, act action.Action) Decision {
+func (g *Gate) shell(ctx context.Context, req Request, act action.Action, mode core.Mode) Decision {
 	if r := act.Refused; r != nil {
 		req.Note = "pao could not resolve the line, so no rule can allow it: " + r.Error()
 		return withNote(g.ask(ctx, req, act.Input, nil), req.Note)
@@ -321,6 +349,9 @@ func (g *Gate) shell(ctx context.Context, req Request, act action.Action) Decisi
 		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
 	} else {
 		req.Binaries = binaries(act.Commands)
+	}
+	if mode == core.ModeAuto {
+		return g.auto(ctx, req, act.Input, act.Commands, remember)
 	}
 	return g.escalate(ctx, req, act.Input, remember)
 }
