@@ -20,7 +20,7 @@ The operator wants to curate the store directly from the management UI: open and
 
 4. **A seed restores the harvest's current contents, marked changes included, and says so.** ADR-0089's seed-from-a-harvest reads the harvest as it now stands, so a curated harvest seeds its curated contents. Because point 3 marks every change, a seed is never silently different from what the run left; the difference is on the record. ADR-0089's seeded-agent instruction note, which told the agent its workdir is what that run left as it left it, is amended here: when the harvest was curated after its run, the note tells the agent so and when, so the note is never false against a curated harvest.
 
-5. **A label names a harvest; the id is unchanged.** The operator sets or clears a human-readable label. The harvest's id is what a seed and the lineage (point 6) refer to, so it never changes; the label is only for the operator to read, and renaming is relabeling.
+5. **A label names a harvest; the id is unchanged.** The operator sets or clears a human-readable label. The harvest's id is what a seed and the seed-parent (point 6) refer to, so it never changes; the label is only for the operator to read, and renaming is relabeling.
 
 6. **A harvest records the harvest it was seeded from (its seed-parent).** A spawn that seeds from a harvest records that harvest's id on the temporary agent (ADR-0051, 0093), and the kill writes it into the new harvest's manifest, so the store forms a tree by seeding: each harvest names the one it was harvested on top of. This seed-parent relation is **not** ADR-0089's lineage, which is the chain of a recipe's own harvests; they are different relations and this ADR does not call the seed-parent one "lineage". A harvest made before this records no seed-parent and reads as a root.
 
@@ -28,7 +28,7 @@ The operator wants to curate the store directly from the management UI: open and
 
 ## What this ADR deliberately does NOT decide
 
-- The store's on-disk manifest format and where the marks and the lineage id live (ADR-0006 deferred the store format); implementation.
+- The store's on-disk manifest format and where the marks and the seed-parent id live (ADR-0006 deferred the store format); implementation.
 - The read-in-page rendering rule (escaped text only, a size cap, never HTML, so agent content never renders as markup in the UI origin): a UI safety detail settled in the build, not here.
 - Cross-node curation over the mesh (point 7); a later ADR if wanted.
 - Whether operator-added files and run outputs are retained differently; they are kept alike until a harvest is pruned.
