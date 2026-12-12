@@ -2,6 +2,7 @@ package temp
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
@@ -22,9 +23,47 @@ var seedBlock = skills.Delims{Begin: "<!-- pao:seed:begin -->", End: "<!-- pao:s
 func seedNote(m harvest.Manifest) string {
 	return seedBlock.Begin + "\n" +
 		"<!-- Written by pao when this agent was launched. Edits inside this block are replaced. -->\n\n" +
-		fmt.Sprintf("Your working directory continues harvest %s of agent %s, from %s: what that run left is here, as it left it. Build on it.\n",
-			m.ID, m.Agent, m.Time.UTC().Format(time.RFC3339)) +
+		fmt.Sprintf("Your working directory continues harvest %s of agent %s, from %s: %s Build on it.\n",
+			m.ID, m.Agent, m.Time.UTC().Format(time.RFC3339), seedContents(m)) +
 		"\n" + seedBlock.End + "\n"
+}
+
+// seedContents says what of the harvest is here: what its run left, as it
+// left it, unless the operator changed it since (ADR-0095 point 4).
+func seedContents(m harvest.Manifest) string {
+	if !m.Curated() {
+		return "what that run left is here, as it left it."
+	}
+	var added, deleted []string
+	var last time.Time
+	for _, c := range m.Changes {
+		if c.Op != harvest.ChangeLabel {
+			last = c.Time
+		}
+		switch c.Op {
+		case harvest.ChangeAdd:
+			added = append(added, c.Path)
+		case harvest.ChangeDelete:
+			deleted = append(deleted, c.Path)
+		}
+	}
+	out := "what that run left is here, with the operator's changes since, the last at " + last.UTC().Format(time.RFC3339) + ":"
+	if len(added) > 0 {
+		out += " added " + list(added) + ";"
+	}
+	if len(deleted) > 0 {
+		out += " deleted " + list(deleted) + ";"
+	}
+	return strings.TrimSuffix(out, ";") + "."
+}
+
+// list names paths, the first few of them when there are many.
+func list(paths []string) string {
+	const show = 10
+	if len(paths) <= show {
+		return strings.Join(paths, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(paths[:show], ", "), len(paths)-show)
 }
 
 // seedFor is the harvest a launch from rec is seeded from, and whether there

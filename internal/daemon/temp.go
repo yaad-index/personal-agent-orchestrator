@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -122,14 +123,16 @@ func translate(err error) error {
 		return nil
 	case errors.Is(err, temp.ErrNotFound), errors.Is(err, temp.ErrNoRecipe), errors.Is(err, harvest.ErrNotFound):
 		return translated{local.ErrNotFound, err}
-	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource):
+	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource), errors.Is(err, harvest.ErrBadPath), errors.Is(err, harvest.ErrBadLabel):
 		return translated{local.ErrBadRequest, err}
-	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists), errors.Is(err, temp.ErrSessionLives):
+	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists), errors.Is(err, temp.ErrSessionLives), errors.Is(err, harvest.ErrExists):
 		return translated{local.ErrConflict, err}
 	case errors.Is(err, temp.ErrDenied):
 		return translated{local.ErrForbidden, err}
 	case errors.Is(err, errViewer), errors.Is(err, errTemporaryAgent):
 		return translated{local.ErrConflict, err}
+	case errors.Is(err, harvest.ErrTooBig):
+		return translated{local.ErrTooBig, err}
 	case errors.Is(err, errTooManyWatches):
 		return translated{local.ErrBusy, err}
 	}
@@ -276,6 +279,34 @@ func (a tempAPI) DeleteHarvest(ctx context.Context, id string) error {
 		return a.cmds.DeleteHarvest(ctx, node, rest)
 	}
 	return translate(a.store.Delete(access.Operator, id))
+}
+
+// errRemoteHarvest is a change to a harvest held on another node: a harvest
+// is changed only on its own node.
+var errRemoteHarvest = errors.New("a harvest on another node is changed on that node")
+
+func (a tempAPI) AddHarvestFile(_ context.Context, id, path string, r io.Reader) (harvest.Manifest, error) {
+	if _, _, ok := a.remote(id); ok {
+		return harvest.Manifest{}, translated{local.ErrBadRequest, errRemoteHarvest}
+	}
+	m, err := a.store.AddFile(access.Operator, id, path, r)
+	return m, translate(err)
+}
+
+func (a tempAPI) DeleteHarvestFile(_ context.Context, id, path string) (harvest.Manifest, error) {
+	if _, _, ok := a.remote(id); ok {
+		return harvest.Manifest{}, translated{local.ErrBadRequest, errRemoteHarvest}
+	}
+	m, err := a.store.DeleteFile(access.Operator, id, path)
+	return m, translate(err)
+}
+
+func (a tempAPI) LabelHarvest(_ context.Context, id, label string) (harvest.Manifest, error) {
+	if _, _, ok := a.remote(id); ok {
+		return harvest.Manifest{}, translated{local.ErrBadRequest, errRemoteHarvest}
+	}
+	m, err := a.store.SetLabel(access.Operator, id, label)
+	return m, translate(err)
 }
 
 // launchedBy reports whether s launched the temporary agent of that name, which

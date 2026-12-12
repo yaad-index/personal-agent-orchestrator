@@ -449,6 +449,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		}
 	}
 	info := registry.TempInfo{Created: m.now(), Channel: channel, Recipe: rec.Name, OneOff: req.OneOff, Launcher: req.Requester.String()}
+	if seeded {
+		info.Seed = seed.ID
+	} else {
+		info.Fresh = true
+	}
 	if answers {
 		info.Answers = channel
 	}
@@ -657,7 +662,7 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 
 	res := KillResult{NotCollected: req.NoCollect}
 	if !req.NoCollect {
-		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Recipe, view.Profile.Tags, view.Profile.Workdir, req.Requester)
+		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Recipe, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh}, view.Profile.Tags, view.Profile.Workdir, req.Requester)
 		if err != nil {
 			return KillResult{}, fmt.Errorf("harvest %q (its workdir and registration are kept, so the kill can be retried): %w", req.Name, err)
 		}

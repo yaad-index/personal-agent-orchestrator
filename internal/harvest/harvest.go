@@ -23,6 +23,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
@@ -49,6 +50,8 @@ type File struct {
 	// Path is slash-separated and relative to the harvested workdir.
 	Path string `json:"path"`
 	Size int64  `json:"size"`
+	// Added is when the operator added the file, nil for one the run left.
+	Added *time.Time `json:"added,omitempty"`
 }
 
 // Skip is a path that was not copied, and why.
@@ -64,8 +67,16 @@ type Manifest struct {
 	// Recipe is the recipe the agent was spawned from, empty where it is not
 	// known: a harvest from before harvests recorded it, or one a restart left
 	// (ADR-0089).
-	Recipe string   `json:"recipe,omitempty"`
-	Tags   []string `json:"tags"`
+	Recipe string `json:"recipe,omitempty"`
+	// Seed is the harvest the agent's working directory was made from, and
+	// Fresh says it was made fresh, from its recipe's source. With neither,
+	// what it was made from was not recorded.
+	Seed  string   `json:"seed,omitempty"`
+	Fresh bool     `json:"fresh,omitempty"`
+	Tags  []string `json:"tags"`
+	// Label is the operator's name for the harvest, empty for none. Its id
+	// stays what seeds and lineages name it by.
+	Label string `json:"label,omitempty"`
 	// Requester is who asked for the kill that caused the harvest.
 	Requester string    `json:"requester"`
 	Time      time.Time `json:"time"`
@@ -78,6 +89,34 @@ type Manifest struct {
 	// a limit), up to a bound; SkippedTotal counts all of them.
 	Skipped      []Skip `json:"skipped,omitempty"`
 	SkippedTotal int    `json:"skipped_total,omitempty"`
+	// Changes are what the operator changed in it since the run, oldest
+	// first, so what the run left stays told apart from them.
+	Changes []Change `json:"changes,omitempty"`
+}
+
+// The kinds of a change to a harvest.
+const (
+	ChangeAdd    = "add"
+	ChangeDelete = "delete"
+	ChangeLabel  = "label"
+)
+
+// Change is one change the operator made to a harvest.
+type Change struct {
+	Time time.Time `json:"time"`
+	By   string    `json:"by"`
+	// Op is ChangeAdd, ChangeDelete or ChangeLabel.
+	Op string `json:"op"`
+	// Path is the file added or deleted; Label is the label set, empty for
+	// one taken away.
+	Path  string `json:"path,omitempty"`
+	Label string `json:"label,omitempty"`
+}
+
+// Curated reports whether the operator added or deleted a file since the run,
+// so its files are no longer only what the run left.
+func (m Manifest) Curated() bool {
+	return slices.ContainsFunc(m.Changes, func(c Change) bool { return c.Op != ChangeLabel })
 }
 
 // Summary is the text a kill reports to whoever asked for it.
@@ -103,6 +142,9 @@ func (m Manifest) Summary() string {
 
 // Store is the harvest store rooted at one directory.
 type Store struct {
+	// mu keeps a change to a harvest whole: a manifest is read, changed and
+	// written under it, and read while no change is half done.
+	mu       sync.RWMutex
 	root     string
 	auth     access.Authorizer
 	now      func() time.Time
@@ -130,12 +172,19 @@ func New(root string, a access.Authorizer, opts ...Option) *Store {
 	return s
 }
 
+// Origin is what an agent's workdir was made from: the harvest Seed, or, when
+// Fresh, its recipe's source. Neither is not known.
+type Origin struct {
+	Seed  string
+	Fresh bool
+}
+
 // Harvest copies the files under workdir into a new harvest of agent, spawned
-// from recipe, and returns its manifest. The copy is staged and renamed into place, so a
+// from recipe with its workdir made from origin, and returns its manifest. The copy is staged and renamed into place, so a
 // harvest that fails or is interrupted is never listed. Symbolic links and
 // special files are not followed or copied. The directory is best read once
 // the agent has stopped writing.
-func (s *Store) Harvest(ctx context.Context, agent, recipe string, tags []string, workdir string, requester access.Subject) (Manifest, error) {
+func (s *Store) Harvest(ctx context.Context, agent, recipe string, origin Origin, tags []string, workdir string, requester access.Subject) (Manifest, error) {
 	if !idPattern.MatchString(agent) {
 		return Manifest{}, fmt.Errorf("harvest: bad agent name %q", agent)
 	}
@@ -148,7 +197,7 @@ func (s *Store) Harvest(ctx context.Context, agent, recipe string, tags []string
 		return Manifest{}, err
 	}
 	m := Manifest{
-		ID: id, Agent: agent, Recipe: recipe, Tags: slices.Clone(tags), Requester: requesterName(requester),
+		ID: id, Agent: agent, Recipe: recipe, Seed: origin.Seed, Fresh: origin.Fresh && origin.Seed == "", Tags: slices.Clone(tags), Requester: requesterName(requester),
 		Time: now, Complete: true, Files: []File{},
 	}
 
@@ -307,6 +356,12 @@ func (s *Store) allowed(who access.Subject, m Manifest) bool {
 
 // Get returns a harvest's manifest if who may read it.
 func (s *Store) Get(who access.Subject, id string) (Manifest, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.get(who, id)
+}
+
+func (s *Store) get(who access.Subject, id string) (Manifest, error) {
 	m, err := s.load(id)
 	if err != nil {
 		return Manifest{}, err
@@ -320,6 +375,8 @@ func (s *Store) Get(who access.Subject, id string) (Manifest, error) {
 // List returns the manifests who may read, newest first. A harvest who may
 // not read is left out, as if it were not there.
 func (s *Store) List(who access.Subject) ([]Manifest, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	entries, err := os.ReadDir(s.root)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -381,7 +438,9 @@ var generatedSuffix = regexp.MustCompile(`^[0-9a-f]{6}$`)
 // Read returns one harvested file if who may read the harvest. Only a path the
 // manifest lists can be read, so a path cannot reach outside the harvest.
 func (s *Store) Read(who access.Subject, id, path string) ([]byte, error) {
-	m, err := s.Get(who, id)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	m, err := s.get(who, id)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +456,9 @@ func (s *Store) Read(who access.Subject, id, path string) ([]byte, error) {
 // Nothing outside dst is written: a path the manifest lists that is not local
 // is refused, and dst is written through a root opened on it.
 func (s *Store) Restore(who access.Subject, id, dst string) (Manifest, error) {
-	m, err := s.Get(who, id)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	m, err := s.get(who, id)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -461,6 +522,8 @@ func (s *Store) Delete(who access.Subject, id string) error {
 	if who.Kind != access.KindOperator {
 		return ErrNotFound
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := s.load(id); err != nil {
 		return err
 	}

@@ -36,6 +36,12 @@ type TempInfo struct {
 	Channel string
 	// Recipe names the recipe the agent was spawned from, if any.
 	Recipe string
+	// Seed names the harvest the agent's workdir was made from (ADR-0089),
+	// and Fresh says it was made from its recipe's source, so its own harvest
+	// records what it was made on top of. A record from before either was
+	// kept has neither.
+	Seed  string
+	Fresh bool
 	// OneOff says the task dispatcher spawned the agent for a task: what it
 	// carries is its task's tags, not its recipe's (ADR-0065 point 8).
 	OneOff bool

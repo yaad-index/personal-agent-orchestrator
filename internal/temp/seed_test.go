@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,7 @@ func harvestOf(t *testing.T, e *env, agent, recipe string, files map[string]stri
 		seedFile(t, wd, rel, content, 0o600)
 	}
 	*e.now = e.now.Add(60e9)
-	m, err := e.store.Harvest(context.Background(), agent, recipe, nil, wd, access.Operator)
+	m, err := e.store.Harvest(context.Background(), agent, recipe, harvest.Origin{}, nil, wd, access.Operator)
 	require.NoError(t, err)
 	return m
 }
@@ -91,6 +92,35 @@ func TestASeededLaunchContinuesTheHarvestItIsSeededFrom(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(instr, "<!-- pao:seed:begin -->"), instr)
 	assert.Contains(t, instr, "continues harvest "+again.Harvest.ID+" of agent w2")
 	assert.NotContains(t, instr, killed.Harvest.ID)
+	assert.Empty(t, killed.Harvest.Seed, "a fresh launch's harvest is a root")
+	assert.True(t, killed.Harvest.Fresh, "and says it was made fresh")
+	assert.False(t, again.Harvest.Fresh)
+	assert.Equal(t, killed.Harvest.ID, again.Harvest.Seed, "a seeded one's names what it was made on top of")
+	assert.Contains(t, instr, "as it left it")
+}
+
+// A seed from a harvest the operator changed tells the agent what changed, so
+// it is never told it has what the run left when it has not (ADR-0095 point 4).
+func TestASeedFromAChangedHarvestSaysWhatTheOperatorChanged(t *testing.T) {
+	e := seedEnv(t, func(e *env) {
+		e.store = harvest.New(filepath.Join(filepath.Dir(e.prov.Root), "harvest"), nil, harvest.WithClock(func() time.Time { return *e.now }))
+	})
+	h := harvestOf(t, e, "writer-a1b2c3", "writer", map[string]string{"notes.md": "run", "old.md": "stale"})
+	_, err := e.store.AddFile(access.Operator, h.ID, "brief.md", strings.NewReader("from the operator"))
+	require.NoError(t, err)
+	cur, err := e.store.DeleteFile(access.Operator, h.ID, "old.md")
+	require.NoError(t, err)
+	*e.now = e.now.Add(time.Hour)
+	_, err = e.store.SetLabel(access.Operator, h.ID, "curated")
+	require.NoError(t, err)
+
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "writer", Name: "w1", Seed: h.ID, Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, "from the operator", readFile(t, filepath.Join(p.Workdir, "brief.md")), "the harvest as it stands")
+	assert.NoFileExists(t, filepath.Join(p.Workdir, "old.md"))
+	instr := readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
+	assert.Contains(t, instr, "with the operator's changes since, the last at "+cur.Changes[1].Time.Format(time.RFC3339)+": added brief.md; deleted old.md.")
+	assert.NotContains(t, instr, "as it left it")
 }
 
 // SeedLatest is the newest complete harvest of the recipe's lineage, an older

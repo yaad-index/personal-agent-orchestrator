@@ -187,3 +187,16 @@ func TestARecordThatCannotBeReadStopsTheStart(t *testing.T) {
 	require.NoError(t, err, "a missing file is no records")
 	assert.Empty(t, b.names())
 }
+
+// A seeded agent's record keeps its seed, so the harvest a restart makes of
+// it still names what it was made on top of (ADR-0095 point 6).
+func TestASeededAgentsRecordKeepsItsSeed(t *testing.T) {
+	e := seedEnv(t)
+	b := withBook(t, e)
+	h := harvestOf(t, e, "writer-a1b2c3", "writer", map[string]string{"notes.md": "run"})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "writer", Name: "w1", Seed: h.ID, Requester: access.Operator})
+	require.NoError(t, err)
+	rec, ok := reload(t, b).get("w1")
+	require.True(t, ok)
+	assert.Equal(t, h.ID, rec.Info.Seed)
+}
