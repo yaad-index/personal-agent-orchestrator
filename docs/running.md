@@ -305,7 +305,7 @@ tags:
     mode: plan
 ```
 
-A template or a recipe can't set a mode. When the agent's file and its tags set different modes, the most restrictive one wins: plan, then ask, then auto. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto mode: a launcher other than the operator that spawns an agent with one, its recipe's tags included, is refused. To change a running agent's mode, change its tags (**Edit tags** on the Agents page, or `pao agent tags`): the change applies from its next call. A mode in its file applies when pao next reads the file, at its start. The **Agents** page and `/pao agents` show a mode other than ask.
+A template or a recipe can't set a mode. When the agent's file and its tags set different modes, the most restrictive one wins: plan, then ask, then auto. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto mode: a launcher other than the operator that spawns an agent with one, its recipe's tags included, is refused. To change a running agent's mode, change its tags (**Edit tags** on the Agents page, or `pao agent tags`): the change applies from its next call. A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops; an edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
 
 In auto mode these are still asked, as in ask mode:
 - a shell command that reaches another host (`ssh`), escalates privilege (`sudo`), or runs through a wrapper (`nice`, `timeout`, `env`, `xargs`…);
