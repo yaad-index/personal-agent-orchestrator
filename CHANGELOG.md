@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.8.0...pao-v0.9.0) (2026-12-12)
+
+
+### Features
+
+* a temporary agent outlives a pao restart (ADR-0093) ([#412](https://github.com/yaad-index/personal-agent-orchestrator/issues/412)) ([b940fd8](https://github.com/yaad-index/personal-agent-orchestrator/commit/b940fd865e2d0b26e6f977bddef6126126e058cd)), closes [#385](https://github.com/yaad-index/personal-agent-orchestrator/issues/385)
+* an agent runs in a permission mode that sets the gate's default (ADR-0094) ([#415](https://github.com/yaad-index/personal-agent-orchestrator/issues/415)) ([c67e587](https://github.com/yaad-index/personal-agent-orchestrator/commit/c67e587fd10e8ffc79553d39bbeb8c10f7d7ccb2))
+
+
+### Bug Fixes
+
+* send an agent's long reply whole ([#410](https://github.com/yaad-index/personal-agent-orchestrator/issues/410)) ([014d5ea](https://github.com/yaad-index/personal-agent-orchestrator/commit/014d5ea02853f0e117c05940e2c53c97a1daf309))
+
 ## [0.8.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.7.0...pao-v0.8.0) (2026-12-09)
 
 
