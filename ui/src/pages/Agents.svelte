@@ -3,11 +3,14 @@
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
-  import { node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, type Agent, type KillResult, type Recipe, type Bundle, type Fence } from "../lib/api";
+  import { harvest, node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
 
-  let { onLost }: { onLost: (err: unknown) => void } = $props();
+  // seed is a harvest to launch from, as "Launch from this" on a harvest asks
+  // (ADR-0096): the form opens with it chosen
+  let { seed: launchFrom = "", onLost }: { seed?: string; onLost: (err: unknown) => void } = $props();
+  let preset = $state.raw<Harvest | null>(null);
   let agents: Agent[] = $state([]);
   // temporary agents a restart left behind, which pao ends on the operator's word
   let left: Left[] = $state([]);
@@ -72,6 +75,14 @@
 
   onMount(() => {
     load();
+    if (launchFrom) {
+      harvest(launchFrom)
+        .then((h) => (preset = h))
+        .catch((err) => {
+          onLost(err);
+          error = `Could not load harvest ${launchFrom} to launch from: ${err instanceof Error ? err.message : err}`;
+        });
+    }
     loadHolders();
     people()
       .then((ps) => (owners = ps.map((p) => p.name)))
@@ -158,6 +169,7 @@
       const continued = seed;
       const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed);
       name = "";
+      preset = null;
       seedKey++;
       const where = target && target !== "local" ? ` It answers in ${target}.` : "";
       takeOver = false;
@@ -254,7 +266,7 @@
     </div>
   {/if}
 
-  <details class="d-collapse d-collapse-arrow d-card-border bg-base-100">
+  <details class="d-collapse d-collapse-arrow d-card-border bg-base-100" open={!!launchFrom}>
     <summary class="d-collapse-title text-sm font-semibold">Start a temporary agent</summary>
     <div class="d-collapse-content flex flex-col gap-3">
       {#if recipeList.length === 0}
@@ -296,7 +308,7 @@
               </select>
             </label>
           {/if}
-          {#key seedKey}<SeedPicker {recipe} bind:seed id="ag-seed" />{/key}
+          {#key seedKey}<SeedPicker {recipe} {preset} bind:seed id="ag-seed" />{/key}
           <label class="d-fieldset p-0">
             <span class="d-fieldset-legend">Name (optional)</span>
             <input class="d-input w-full" bind:value={name} placeholder="made from the kind's name" />

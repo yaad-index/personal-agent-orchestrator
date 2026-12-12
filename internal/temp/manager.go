@@ -430,7 +430,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	}
 	prof.Provisioned = true
 	if seeded {
-		if _, err := skills.WriteBlock(dir, prof.Instructions, seedBlock, seedNote(seed)); err != nil {
+		if _, err := skills.WriteBlock(dir, prof.Instructions, seedBlock, seedNote(seed, rec.Name)); err != nil {
 			undo()
 			return core.Profile{}, fmt.Errorf("tell the agent what its working directory continues, in %s: %w", prof.Instructions, err)
 		}

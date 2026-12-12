@@ -73,9 +73,9 @@ type SpawnRequestJSON struct {
 	// when the channel's agent is put back; without it such a spawn is refused
 	// (ADR-0079).
 	TakeOver bool `json:"take_over,omitempty"`
-	// Seed makes its workdir from a harvest of its recipe's lineage, in place
-	// of the recipe's source: the harvest's id, or "latest". Empty starts it
-	// fresh (ADR-0089).
+	// Seed makes its workdir from a harvest, in place of the recipe's source:
+	// the id of any harvest the operator may read (ADR-0096), or "latest", the
+	// newest of the recipe's lineage. Empty starts it fresh (ADR-0089).
 	Seed string `json:"seed,omitempty"`
 }
 

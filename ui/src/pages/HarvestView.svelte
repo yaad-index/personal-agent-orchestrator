@@ -195,6 +195,13 @@
         {#if !h.complete}<span class="d-badge d-badge-warning">incomplete</span>{/if}
         {#if curated(h)}<span class="d-badge d-badge-info">changed since its run</span>{/if}
         {#if !remote && !naming}<button class="d-btn d-btn-xs d-btn-ghost" onclick={startNaming}>{h.label ? "Rename" : "Name it"}</button>{/if}
+        {#if !remote}
+          {#if h.complete}
+            <a class="d-btn d-btn-xs d-btn-primary" href={"#/agents?" + new URLSearchParams({ seed: h.id })} title="Start a temporary agent whose working directory is this harvest">Launch from this</a>
+          {:else}
+            <span class="d-btn d-btn-xs d-btn-disabled" title="Only in part, so a launch can't start from it">Launch from this</span>
+          {/if}
+        {/if}
       </div>
       {#if naming}
         <form

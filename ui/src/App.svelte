@@ -174,8 +174,8 @@
       <Advanced />
     {:else if page === "node"}
       <Node onLost={lost} />
-    {:else if page === "agents"}
-      <Agents onLost={lost} />
+    {:else if at.path === "agents"}
+      {#key page}<Agents seed={at.params.get("seed") ?? ""} onLost={lost} />{/key}
     {:else if page === "approvals"}
       <Approvals onLost={lost} />
     {:else if page === "watch"}
