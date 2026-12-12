@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.9.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.8.0...pao-v0.9.0) (2026-12-12)
+
+
+### Features
+
+* a harvest manager: the store as a tree, and the operator curates a harvest (ADR-0095) ([#419](https://github.com/yaad-index/personal-agent-orchestrator/issues/419)) ([efbe82e](https://github.com/yaad-index/personal-agent-orchestrator/commit/efbe82e7575ba2fae0c0c50a53e5b78e6d7b0704)), closes [#409](https://github.com/yaad-index/personal-agent-orchestrator/issues/409)
+* a temporary agent outlives a pao restart (ADR-0093) ([#412](https://github.com/yaad-index/personal-agent-orchestrator/issues/412)) ([b940fd8](https://github.com/yaad-index/personal-agent-orchestrator/commit/b940fd865e2d0b26e6f977bddef6126126e058cd)), closes [#385](https://github.com/yaad-index/personal-agent-orchestrator/issues/385)
+* an agent runs in a permission mode that sets the gate's default (ADR-0094) ([#415](https://github.com/yaad-index/personal-agent-orchestrator/issues/415)) ([c67e587](https://github.com/yaad-index/personal-agent-orchestrator/commit/c67e587fd10e8ffc79553d39bbeb8c10f7d7ccb2))
+* launch an agent from any harvest (ADR-0096) ([#424](https://github.com/yaad-index/personal-agent-orchestrator/issues/424)) ([214b3a5](https://github.com/yaad-index/personal-agent-orchestrator/commit/214b3a54cc9a7c4f0e32e838c4e3c127395e8e7a)), closes [#409](https://github.com/yaad-index/personal-agent-orchestrator/issues/409)
+* set an agent's permission mode from chat, the CLI and the API (ADR-0094) ([#428](https://github.com/yaad-index/personal-agent-orchestrator/issues/428)) ([8c25605](https://github.com/yaad-index/personal-agent-orchestrator/commit/8c2560580145e46c10856bb902b5bdf2e348f82f))
+* **ui:** group the Approvals lists by capability, with a filter ([#417](https://github.com/yaad-index/personal-agent-orchestrator/issues/417)) ([b2810e2](https://github.com/yaad-index/personal-agent-orchestrator/commit/b2810e2872b60b89706cc6afc376f67473e9a1b9)), closes [#376](https://github.com/yaad-index/personal-agent-orchestrator/issues/376)
+
+
+### Bug Fixes
+
+* auto mode lets a temporary agent work in its own workdir ([#427](https://github.com/yaad-index/personal-agent-orchestrator/issues/427)) ([78a2529](https://github.com/yaad-index/personal-agent-orchestrator/commit/78a25294ce0ab41f2e4aca30d2d89a0579934e96))
+* **harvest:** guard null tags so the list renders with untagged harvests ([#425](https://github.com/yaad-index/personal-agent-orchestrator/issues/425)) ([579c3c2](https://github.com/yaad-index/personal-agent-orchestrator/commit/579c3c204a37b114f4ce50234e3bd9934892ec6c))
+* **harvest:** the operator reads a harvest that carries no tags ([#422](https://github.com/yaad-index/personal-agent-orchestrator/issues/422)) ([cc7f07f](https://github.com/yaad-index/personal-agent-orchestrator/commit/cc7f07f6a162412acc357ea43f055108b750f978)), closes [#421](https://github.com/yaad-index/personal-agent-orchestrator/issues/421)
+* send an agent's long reply whole ([#410](https://github.com/yaad-index/personal-agent-orchestrator/issues/410)) ([014d5ea](https://github.com/yaad-index/personal-agent-orchestrator/commit/014d5ea02853f0e117c05940e2c53c97a1daf309))
+
 ## [0.8.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.7.0...pao-v0.8.0) (2026-12-09)
 
 
