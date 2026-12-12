@@ -155,7 +155,12 @@ func (o ownedFiles) Paos(agent, path string) bool {
 	real := realOrClean(path)
 	var roots []string
 	for _, r := range o.roots(agent) {
-		roots = append(roots, realOrClean(r))
+		// A relative root would be taken from the daemon's own directory,
+		// and resolved through a link could land anywhere: it exempts
+		// nothing, as placeIn owns nothing in it.
+		if filepath.IsAbs(r) {
+			roots = append(roots, realOrClean(r))
+		}
 	}
 	for _, f := range o.fences() {
 		if f == "" {

@@ -163,3 +163,21 @@ func TestPaosPlacesAreNamedFromTheWorkdirAndRealPaths(t *testing.T) {
 	assert.True(t, o.Paos("holds", "state/policy.json"), "nor is one of pao's places inside its workdir")
 	assert.True(t, o.Paos("nowd", "x"), "a relative path with no workdir to take it from is asked")
 }
+
+// A relative workdir is not one, whatever it resolves to from the daemon's own
+// directory: it exempts nothing inside pao's places from the floor.
+func TestARelativeWorkdirExemptsNothingInPaosPlaces(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	inState := filepath.Join(state, "temp", "x")
+	require.NoError(t, os.MkdirAll(inState, 0o700))
+	require.NoError(t, os.Symlink(inState, filepath.Join(dir, "link")))
+	t.Chdir(dir)
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "rel", Workdir: "link"}))
+	o := ownedFiles{roots: agentRoots(reg, ""), fences: func() []string { return []string{state} },
+		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
+
+	assert.True(t, o.Paos("rel", filepath.Join(inState, "f")))
+	assert.True(t, o.Paos("rel", "f"), "nor is a relative path taken from it")
+}
