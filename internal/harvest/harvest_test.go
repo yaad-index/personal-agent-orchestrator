@@ -546,3 +546,60 @@ func TestARestoreWritesNothingOutsideItsDirectory(t *testing.T) {
 	assert.Error(t, err, "a link in the store is not followed")
 	assert.NoFileExists(t, filepath.Join(dst, "f"))
 }
+
+// grantsOf is a fixed set of grants, as the node's grants file holds them.
+type grantsOf []access.Grant
+
+func (g grantsOf) Of(s access.Subject) []access.Grant {
+	var out []access.Grant
+	for _, x := range g {
+		if x.Subject == s {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// A harvest that carries no tags, as one a restart left of an agent pao had no
+// record of, is the operator's alone to read (ADR-0084): no grant can name it
+// by tag, so under the node's access matrix the operator reads it all the same,
+// and no one else does. A tagged one is read as its grants say.
+func TestAnUntaggedHarvestIsTheOperatorsToReadUnderTheAccessMatrix(t *testing.T) {
+	wd := workdir(t)
+	write(t, wd, "f", "x", 0o600)
+	auth := access.Matrix{Grants: grantsOf{
+		{Subject: access.Operator, Kind: access.ResourceAgent, Tag: "owner"},
+		{Subject: access.Agent("peer"), Kind: access.ResourceAgent, Tag: "owner"},
+	}}
+	s, _ := newStore(t, auth)
+	tagged := harvest(t, s, "tagged", []string{"owner"}, wd)
+	untagged := harvest(t, s, "left", nil, wd)
+	other := harvest(t, s, "other", []string{"elsewhere"}, wd)
+
+	list, err := s.List(access.Operator)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{tagged.ID, untagged.ID}, ids(list), "the untagged one is listed; a tag no grant names is not")
+	_, err = s.Get(access.Operator, untagged.ID)
+	assert.NoError(t, err)
+	_, err = s.Read(access.Operator, untagged.ID, "f")
+	assert.NoError(t, err)
+	dst := t.TempDir()
+	_, err = s.Restore(access.Operator, untagged.ID, dst)
+	assert.NoError(t, err)
+	_, err = s.Get(access.Operator, other.ID)
+	assert.ErrorIs(t, err, ErrNotFound, "the operator is granted no more than it was given (ADR-0012)")
+
+	peer, err := s.List(access.Agent("peer"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{tagged.ID}, ids(peer), "an agent never reads an untagged harvest")
+	_, err = s.Get(access.Agent("peer"), untagged.ID)
+	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+func ids(ms []Manifest) []string {
+	var out []string
+	for _, m := range ms {
+		out = append(out, m.ID)
+	}
+	return out
+}

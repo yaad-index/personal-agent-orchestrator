@@ -351,6 +351,12 @@ func (s *Store) load(id string) (Manifest, error) {
 }
 
 func (s *Store) allowed(who access.Subject, m Manifest) bool {
+	// A harvest that carries no tags, as one a restart left of an agent pao
+	// had no record of, is the operator's alone to read (ADR-0084): no grant
+	// names it by a tag, so a grant would never reach it.
+	if len(m.Tags) == 0 && who.Kind == access.KindOperator {
+		return true
+	}
 	return access.Allowed(s.auth, who, access.ReadHarvest, access.AgentResource(m.Agent, m.Tags))
 }
 
