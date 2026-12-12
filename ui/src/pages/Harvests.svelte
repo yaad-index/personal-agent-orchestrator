@@ -35,7 +35,7 @@
 
   const groups = $derived(
     byRecipe(
-      (list ?? []).filter((h) => matches(filter, [h.id, h.agent, h.recipe, h.label, h.seed, h.requester, ...h.tags])),
+      (list ?? []).filter((h) => matches(filter, [h.id, h.agent, h.recipe, h.label, h.seed, h.requester, ...(h.tags ?? [])])),
       filtering,
     ),
   );
@@ -122,7 +122,7 @@
                         <dt class="opacity-60">made</dt>
                         <dd class="wrap-any">{#if h.seed}made on top of <a class="d-link" href={"#/harvests/" + encodeURIComponent(h.seed)}>{h.seed}</a>{:else}{origin(h)}{/if}</dd>
                         <dt class="opacity-60">tags</dt>
-                        <dd class="flex flex-wrap gap-1">{#each h.tags as t (t)}<TagChip name={t} />{:else}<span class="opacity-60">none</span>{/each}</dd>
+                        <dd class="flex flex-wrap gap-1">{#each h.tags ?? [] as t (t)}<TagChip name={t} />{:else}<span class="opacity-60">none</span>{/each}</dd>
                         <dt class="opacity-60">ended by</dt><dd>{h.requester}</dd>
                       </dl>
                     {/if}
