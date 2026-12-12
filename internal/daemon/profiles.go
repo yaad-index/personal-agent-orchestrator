@@ -280,6 +280,18 @@ func (f *profileFiles) Save(file, text string) (local.ProfileJSON, error) {
 // and still waiting for it to stop is what the file holds, so it takes the
 // change too. Putting the tags on the running agent is the caller's.
 func (f *profileFiles) ChangeTags(name string, add, remove []string) (core.Profile, error) {
+	return f.rewrite(name, func(b []byte) ([]byte, error) { return config.ChangeAgentTags(b, add, remove) })
+}
+
+// SetMode sets the permission mode in name's agent file (ADR-0094 point 6),
+// keeping the rest of it, and returns the agent as the file now defines it.
+func (f *profileFiles) SetMode(name string, mode core.Mode) (core.Profile, error) {
+	return f.rewrite(name, func(b []byte) ([]byte, error) { return config.SetAgentMode(b, mode) })
+}
+
+// rewrite changes the agent file that defines name with change, and returns
+// the agent as the file now defines it.
+func (f *profileFiles) rewrite(name string, change func([]byte) ([]byte, error)) (core.Profile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	files, err := filepath.Glob(filepath.Join(f.dir, "*.yaml"))
@@ -294,7 +306,7 @@ func (f *profileFiles) ChangeTags(name string, add, remove []string) (core.Profi
 		if in, err := config.ParseInstance(b); err != nil || in.Name != name {
 			continue
 		}
-		nb, err := config.ChangeAgentTags(b, add, remove)
+		nb, err := change(b)
 		if err != nil {
 			return core.Profile{}, fmt.Errorf("%w: %s: %v", local.ErrInvalid, filepath.Base(path), err)
 		}

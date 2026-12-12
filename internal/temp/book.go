@@ -88,6 +88,22 @@ func (b *Book) retag(name string, tags []string) error {
 	return b.putLocked(r)
 }
 
+// remode keeps name's new permission mode in its record. On an error
+// nothing is changed.
+func (b *Book) remode(name string, mode core.Mode) error {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r, ok := b.m[name]
+	if !ok {
+		return nil
+	}
+	r.Profile.Mode = mode
+	return b.putLocked(r)
+}
+
 // drop forgets name's record. On an error nothing is changed.
 func (b *Book) drop(name string) error {
 	if b == nil {

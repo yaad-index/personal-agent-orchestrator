@@ -64,6 +64,20 @@ type Ops interface {
 	// a regular file inside the working directory, are both a refusal that
 	// says nothing about which.
 	File(ctx context.Context, agent, path string) (File, error)
+	// Mode reads an agent's permission mode, setting it to mode first where
+	// mode is not empty (ADR-0094 point 6).
+	Mode(ctx context.Context, agent, mode string) (AgentMode, error)
+}
+
+// AgentMode is an agent's permission mode as /pao mode shows it.
+type AgentMode struct {
+	// Set is the agent's own mode; empty for none, which is ask.
+	Set string
+	// Mode is the mode in effect.
+	Mode string
+	// From are the tags the mode in effect is taken from where it is not the
+	// agent's own.
+	From []string
 }
 
 // File is a file a command sends to its caller alone.
@@ -157,6 +171,7 @@ var table = []spec{
 	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", operator: true, run: runBindings},
 	{word: "spawn", args: "<recipe> [name] [--take-over] [--seed <harvest|latest>]", about: "start a temporary agent from a recipe that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the recipe's, or its latest; you are told when it is ready", operator: true, run: runSpawn},
 	{word: "kill", args: "<agent> [--no-collect]", about: "harvest a temporary agent's outputs, then remove it; --no-collect removes it with nothing kept", operator: true, run: runKill},
+	{word: "mode", args: "<agent> [ask|auto|plan]", about: "show an agent's permission mode, or set it: ask puts what nothing else allows to you, auto lets it through, plan lets only reads run; it applies from the agent's next action", operator: true, run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", operator: true, run: runView},
 	{word: "log", args: "<agent> pause|resume", about: "stop sending an agent's output to its log channel, or start again; what it says meanwhile is not sent later", operator: true, run: runLog},
@@ -489,6 +504,49 @@ func runKill(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (R
 		reply += "\nthe workdir was kept"
 	}
 	return Result{Reply: reply}, true
+}
+
+func runMode(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+	if len(args) < 1 || len(args) > 2 {
+		return Result{}, false
+	}
+	set := ""
+	if len(args) == 2 {
+		set = args[1]
+	}
+	m, err := ops.Mode(ctx, args[0], set)
+	if err != nil {
+		return Result{Reply: err.Error()}, true
+	}
+	return Result{Reply: ModeReply(args[0], m, set != "")}, true
+}
+
+// ModeReply says an agent's mode, and where the mode in effect is not the one
+// set on it, which tags it is taken from; changed says it was just set.
+func ModeReply(agent string, m AgentMode, changed bool) string {
+	var b strings.Builder
+	switch {
+	case changed:
+		fmt.Fprintf(&b, "%s is set to %s mode, from its next action", agent, m.Set)
+	case m.Set == "":
+		fmt.Fprintf(&b, "%s has no mode of its own", agent)
+	default:
+		fmt.Fprintf(&b, "%s is set to %s mode", agent, m.Set)
+	}
+	switch {
+	case len(m.From) > 0:
+		fmt.Fprintf(&b, "; in effect it is %s, from %s %s", m.Mode, plural(len(m.From), "tag", "tags"), strings.Join(m.From, ", "))
+	case m.Set == "":
+		b.WriteString(", so it asks")
+	}
+	return b.String()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // Streams a binding follows.

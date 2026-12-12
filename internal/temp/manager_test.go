@@ -1307,3 +1307,28 @@ func TestOnlyTheOperatorGivesAnAgentATagCarryingAuto(t *testing.T) {
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "c", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrBadRequest, "a recipe's own tag is given by its launcher too")
 }
+
+func TestOnlyTheOperatorLaunchesAnAgentInAutoMode(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e.m.Auth = allowAgents{}
+	e.m.Carries = carrying("boss", "research")
+	ctx := context.Background()
+
+	_, err := e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeAuto, Requester: access.Agent("boss")})
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.Contains(t, err.Error(), "only the operator launches an agent in auto mode")
+	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeAuto, Requester: access.Agent("boss"), Authorized: true})
+	require.ErrorIs(t, err, ErrBadRequest, "nor under a task's authorization")
+	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: "yolo", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrBadRequest)
+
+	p, err := e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModePlan, Requester: access.Agent("boss")})
+	require.NoError(t, err, "a mode that only narrows is the launcher's to give")
+	assert.Equal(t, core.ModePlan, p.Mode)
+	p, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "b", Mode: core.ModeAuto, Requester: access.Operator})
+	require.NoError(t, err, "the operator's")
+	assert.Equal(t, core.ModeAuto, p.Mode)
+	p, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "c", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, core.Mode(""), p.Mode, "none asked sets none")
+}

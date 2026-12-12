@@ -305,7 +305,19 @@ tags:
     mode: plan
 ```
 
-A template or a recipe can't set a mode. When the agent's file and its tags set different modes, the most restrictive one wins: plan, then ask, then auto. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto mode: a launcher other than the operator that spawns an agent with one, its recipe's tags included, is refused. To change a running agent's mode, change its tags (**Edit tags** on the Agents page, or `pao agent tags`): the change applies from its next call. A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops; an edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
+A template or a recipe can't set a mode. When the agent's own mode and its tags' modes differ, the most restrictive one wins: plan, then ask, then auto. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto mode: a launcher other than the operator that spawns an agent with one, its recipe's tags included, is refused.
+
+The operator sets an agent's own mode while it runs, temporary agents included, and it applies from the agent's next call. A question already pending stays as it was put.
+
+- From chat: `/pao mode <agent> [ask|auto|plan]`. Without a mode it shows the current one.
+- From the command line: `pao agent mode <agent> [ask|auto|plan]`.
+- Over the API: `GET` and `PUT /v1/agents/{name}/mode`, with `{"mode": "auto"}`.
+
+A configured agent's file is rewritten with its comments kept, so a restart keeps the mode. A temporary agent's record is kept the same way, so a restart takes it back in the mode it was set to. An agent on another node is set on that node.
+
+A temporary agent can be launched in a mode: `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto mode; an agent launching another may give ask or plan.
+
+Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops. An edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
 
 In auto mode these are still asked, as in ask mode:
 - a shell command that reaches another host (`ssh`), escalates privilege (`sudo`), or runs through a wrapper (`nice`, `timeout`, `env`, `xargs`…);

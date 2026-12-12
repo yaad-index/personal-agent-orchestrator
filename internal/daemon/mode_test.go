@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -106,6 +107,28 @@ func TestModeOfIsTheNarrowestOfTheAgentsFileAndItsTagsNow(t *testing.T) {
 	_, err := reg.SetTags("a", []string{"x", "slow"})
 	require.NoError(t, err)
 	assert.Equal(t, core.ModeAsk, mode("a"), "read afresh: a tag added narrows it")
+}
+
+func TestModeViewNamesTheTagsTheModeInEffectIsTakenFrom(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "own", Tags: []string{"x"}, Mode: core.ModeAuto}))
+	require.NoError(t, reg.Add(core.Profile{Name: "narrowed", Tags: []string{"fast", "slow", "look", "look2"}, Mode: core.ModeAuto}))
+	require.NoError(t, reg.Add(core.Profile{Name: "bytag", Tags: []string{"fast"}}))
+	require.NoError(t, reg.Add(core.Profile{Name: "asks", Tags: []string{"slow"}}))
+	view := modeView(reg, map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModeAsk}, "look": {Mode: core.ModePlan}, "look2": {Mode: core.ModePlan}, "x": {}})
+
+	for agent, want := range map[string]local.AgentModeJSON{
+		"own":      {Set: "auto", Mode: "auto"},
+		"narrowed": {Set: "auto", Mode: "plan", From: []string{"look", "look2"}},
+		"bytag":    {Mode: "auto", From: []string{"fast"}},
+		"asks":     {Mode: "ask"},
+	} {
+		got, ok := view(agent)
+		assert.True(t, ok)
+		assert.Equal(t, want, got, agent)
+	}
+	_, ok := view("nobody")
+	assert.False(t, ok)
 }
 
 func TestOnlyTheAgentsOwnToolsAreLocal(t *testing.T) {

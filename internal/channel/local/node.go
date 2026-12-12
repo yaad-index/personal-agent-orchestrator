@@ -32,6 +32,11 @@ type NodeAgentJSON struct {
 	// Mode is the agent's permission mode as it stands: ask, auto or plan
 	// (ADR-0094 point 6).
 	Mode string `json:"mode"`
+	// ModeSet is the agent's own mode; empty for none, which is ask.
+	ModeSet string `json:"mode_set,omitempty"`
+	// ModeFrom are the tags Mode is taken from where it is not the agent's
+	// own.
+	ModeFrom []string `json:"mode_from,omitempty"`
 }
 
 // Node reads what the node is and the agents it holds.

@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 )
 
@@ -127,6 +129,28 @@ func TestTheGovernorsProposeGrantIsKeptAndATaglessAgentGetsTags(t *testing.T) {
 	store, err := grants.Open(filepath.Join(dir, "state", "grants.json"))
 	require.NoError(t, err)
 	assert.Equal(t, []grants.Entry{{Subject: "agent:gov", Kind: "tool", Name: "propose_command"}}, store.Document().Grants)
+}
+
+func TestSetAgentModeKeepsTheRestOfTheFile(t *testing.T) {
+	in := "# the reports agent\nname: notes\nprofile: cc\nmode: plan # for now\ntags: [team]\n"
+	out, err := SetAgentMode([]byte(in), core.ModeAuto)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), "# the reports agent")
+	a, err := ParseInstance(out)
+	require.NoError(t, err)
+	assert.Equal(t, core.ModeAuto, a.Mode)
+	assert.Equal(t, []string{"team"}, a.Tags)
+
+	out, err = SetAgentMode([]byte("name: notes\nprofile: cc\n"), core.ModePlan)
+	require.NoError(t, err)
+	a, err = ParseInstance(out)
+	require.NoError(t, err)
+	assert.Equal(t, core.ModePlan, a.Mode, "a file with no mode gets one")
+
+	for _, m := range []core.Mode{"", "yolo"} {
+		_, err = SetAgentMode([]byte(in), m)
+		assert.Error(t, err, m)
+	}
 }
 
 func TestChangeAgentTagsKeepsTheRestOfTheFile(t *testing.T) {

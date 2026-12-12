@@ -193,7 +193,10 @@ type SpawnRequest struct {
 	// Seed names the harvest the agent's workdir is made from, in place of
 	// its recipe's source (ADR-0089): a harvest's id, or SeedLatest. Empty
 	// starts it fresh.
-	Seed      string
+	Seed string
+	// Mode is the agent's own permission mode (ADR-0094); empty sets none.
+	// Only the operator gives auto, the one that loosens (point 5).
+	Mode      core.Mode
 	Requester access.Subject
 	// OneOff says the task dispatcher spawns the agent for a task.
 	OneOff bool
@@ -349,6 +352,12 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
+	if err := core.CheckMode(req.Mode); err != nil {
+		return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+	}
+	if req.Mode == core.ModeAuto && req.Requester.Kind != access.KindOperator {
+		return core.Profile{}, fmt.Errorf("%w: only the operator launches an agent in auto mode", ErrBadRequest)
+	}
 	if req.Requester.Kind != access.KindOperator && m.Loosens != nil {
 		if t, ok := m.Loosens(append(slices.Clone(rec.Tags), extra...)); ok {
 			return core.Profile{}, fmt.Errorf("%w: tag %q carries auto mode, which only the operator gives an agent", ErrBadRequest, t)
@@ -436,6 +445,9 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		}
 	}
 	prof.Tags = append(prof.Tags, extra...)
+	if req.Mode != "" {
+		prof.Mode = req.Mode
+	}
 	// An agent of a user carries the user's owner tag (ADR-0065 point 6),
 	// passed on with the user (ADR-0078).
 	prof.User = user
@@ -751,4 +763,10 @@ func (m *Manager) forget(name string) {
 // A configured agent, or a name with no record, is left as it is.
 func (m *Manager) Retag(name string, tags []string) error {
 	return m.Book.retag(name, tags)
+}
+
+// Remode keeps a temporary agent's new permission mode in its record, so a
+// restart takes it back with it (ADR-0094 point 6).
+func (m *Manager) Remode(name string, mode core.Mode) error {
+	return m.Book.remode(name, mode)
 }

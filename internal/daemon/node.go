@@ -15,7 +15,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
@@ -28,7 +27,7 @@ import (
 
 // nodeInfo is what the node is and the agents it holds, for the management
 // UI's node page.
-func nodeInfo(node string, reg *registry.Registry, mode func(string) core.Mode) func() local.NodeJSON {
+func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.AgentModeJSON, bool)) func() local.NodeJSON {
 	build := buildRevision()
 	return func() local.NodeJSON {
 		out := local.NodeJSON{Node: node, Build: build, Agents: []local.NodeAgentJSON{}}
@@ -40,7 +39,9 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) core.Mode) 
 			na := local.NodeAgentJSON{
 				Name: a.Profile.Name, Tags: tags, Backend: a.Profile.Backend,
 				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User,
-				Mode: string(mode(a.Profile.Name)),
+			}
+			if m, ok := mode(a.Profile.Name); ok {
+				na.Mode, na.ModeSet, na.ModeFrom = m.Mode, m.Set, m.From
 			}
 			if a.Temp != nil {
 				na.LaunchedBy, na.Answers = a.Temp.Info.Launcher, a.Temp.Info.Answers
