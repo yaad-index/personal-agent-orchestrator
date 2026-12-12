@@ -238,3 +238,48 @@ func TestAOneOffWithoutASecretKeepsItsTranscript(t *testing.T) {
 	defer o.mu.Unlock()
 	assert.Empty(t, o.forgot)
 }
+
+func TestATaskWithACheckoutRunsOnlyOnAOneOffFromARecipeThatChecksOut(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{recipes: []Recipe{
+		{Name: "aaa-files", Tags: []string{"r"}, Account: "sub"},
+		{Name: "reviewer", Tags: []string{"r"}, Account: "sub", Checkouts: true},
+	}}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	n := newTask("r")
+	n.Attachments.Checkout = "pull/7/head"
+	tk, err := s.Create(context.Background(), access.Operator, n)
+	require.NoError(t, err)
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	assert.Equal(t, "reviewer-a", get(t, s, tk.ID).Assignee, "the free running agent is passed over, and so is the recipe with no git source")
+	spawned, _ := o.snapshot()
+	assert.Equal(t, []string{"operator reviewer -> reviewer-a at pull/7/head"}, spawned)
+	assert.Empty(t, fleet.sent("bee"))
+}
+
+func TestATaskWithACheckoutWaitsWhereNoRecipeChecksOut(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	n := newTask("r")
+	n.Attachments.Checkout = "pull/7/head"
+	tk, err := s.Create(context.Background(), access.Operator, n)
+	require.NoError(t, err)
+	d.Pass(context.Background())
+	got := get(t, s, tk.ID)
+	assert.Empty(t, got.Assignee)
+	spawned, _ := o.snapshot()
+	assert.Empty(t, spawned)
+	require.NotEmpty(t, got.Log)
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "it checks out pull/7/head, so it runs only on an agent started for it; it checks out pull/7/head, and no recipe a one-off could start from can: none has a git source with a dir")
+}
+
+func TestATaskChecksOutOnlyARef(t *testing.T) {
+	s, _ := service(t, grants{"operator": {tagGrant("operator", "r")}})
+	for _, bad := range []string{"a:b", "--upload-pack=x", "main..dev", "a b"} {
+		n := newTask("r")
+		n.Attachments.Checkout = bad
+		_, err := s.Create(context.Background(), access.Operator, n)
+		assert.Error(t, err, bad)
+	}
+}

@@ -226,6 +226,7 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 	line("tools", strings.Join(t.Attachments.Tools, ", "))
 	line("scripts", strings.Join(t.Attachments.Scripts, ", "))
 	line("secret", t.Attachments.Secret)
+	line("checkout", t.Attachments.Checkout)
 	if t.StillAsk {
 		line("still ask", "yes, every call goes to the gate")
 	}
@@ -274,6 +275,7 @@ type TasksCreateCmd struct {
 	Tool        []string `help:"A tool it uses. Repeat for more."`
 	Script      []string `help:"A script it runs. Repeat for more."`
 	Secret      string   `help:"The name of a secret the run needs, never its value."`
+	Checkout    string   `help:"A ref of the recipe's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit. The task then runs only on an agent started for it."`
 	StillAsk    bool     `help:"Ask before its calls even where it would run unattended."`
 }
 
@@ -289,7 +291,7 @@ func (c TasksCreateCmd) run(w io.Writer) error {
 	defer cancel()
 	t, err := cl.CreateTask(ctx, local.NewTaskJSON{
 		Title: c.Title, Description: c.Description, Done: c.Done, Tags: c.Tag, How: c.How, Parent: c.Parent,
-		Attachments: task.Attachments{Tools: c.Tool, Scripts: c.Script, Secret: c.Secret}, StillAsk: c.StillAsk,
+		Attachments: task.Attachments{Tools: c.Tool, Scripts: c.Script, Secret: c.Secret, Checkout: c.Checkout}, StillAsk: c.StillAsk,
 	})
 	if err != nil {
 		return err

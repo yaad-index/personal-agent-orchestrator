@@ -194,6 +194,12 @@ type SpawnRequest struct {
 	// its recipe's source (ADR-0089): a harvest's id, or SeedLatest. Empty
 	// starts it fresh.
 	Seed string
+	// Checkout is a ref its workdir checks out in place of its recipe's: a
+	// pull request's head (pull/<n>/head), a branch, a tag or a commit of the
+	// recipe's repository. Empty keeps the recipe's. It needs a recipe with a
+	// git source and a git dir, and can't go with a seed, which replaces the
+	// source.
+	Checkout string
 	// Mode is the agent's own permission mode (ADR-0094); empty sets none.
 	// Only the operator gives auto, the one that loosens (point 5).
 	Mode      core.Mode
@@ -363,6 +369,19 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			return core.Profile{}, fmt.Errorf("%w: tag %q carries auto mode, which only the operator gives an agent", ErrBadRequest, t)
 		}
 	}
+	if req.Checkout != "" {
+		switch {
+		case req.Seed != "":
+			return core.Profile{}, fmt.Errorf("%w: a seed and a checkout can't go together: a seed is the working directory in place of the recipe's source", ErrBadRequest)
+		case rec.Workdir.Git == nil:
+			return core.Profile{}, fmt.Errorf("%w: recipe %q has no git source to check %s out of", ErrBadRequest, rec.Name, req.Checkout)
+		case rec.Workdir.Git.Dir == "":
+			return core.Profile{}, fmt.Errorf("%w: recipe %q sets no git dir, so a checkout would land over the working directory's own files", ErrBadRequest, rec.Name)
+		}
+		if err := workdir.CheckRef(req.Checkout); err != nil {
+			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+		}
+	}
 	seed, seeded, err := m.seedFor(req, rec)
 	if err != nil {
 		return core.Profile{}, err
@@ -382,6 +401,9 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		}
 		if seeded {
 			detail["seed"] = seed.ID
+		}
+		if req.Checkout != "" {
+			detail["checkout"] = req.Checkout
 		}
 		if req.Requester.Kind == access.KindOperator {
 			// The operator holds every tag (ADR-0068 point 4); only a deny
@@ -425,7 +447,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			return err
 		})
 	} else {
-		dir, err = m.Workdirs.Provision(ctx, name, rec.Source())
+		src := rec.Source()
+		if req.Checkout != "" {
+			src.Git.Checkout = req.Checkout
+		}
+		dir, err = m.Workdirs.Provision(ctx, name, src)
 	}
 	if err != nil {
 		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
@@ -464,7 +490,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if seeded {
 		info.Seed = seed.ID
 	} else {
-		info.Fresh = true
+		info.Fresh, info.Checkout = true, req.Checkout
 	}
 	if answers {
 		info.Answers = channel
@@ -674,7 +700,7 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 
 	res := KillResult{NotCollected: req.NoCollect}
 	if !req.NoCollect {
-		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Recipe, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh}, view.Profile.Tags, view.Profile.Workdir, req.Requester)
+		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Recipe, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, req.Requester)
 		if err != nil {
 			return KillResult{}, fmt.Errorf("harvest %q (its workdir and registration are kept, so the kill can be retried): %w", req.Name, err)
 		}

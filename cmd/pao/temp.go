@@ -42,6 +42,7 @@ type SpawnCmd struct {
 	User     string   `help:"The person on the node the agent belongs to. Default: the node's owner."`
 	TakeOver bool     `help:"Take the channel from the agent that answers there, until this one ends, when it is put back. Without it, a channel that has an agent refuses the spawn." name:"take-over"`
 	Seed     string   `help:"Make its working directory from a harvest of the recipe's (see 'pao harvests'), or 'latest' for the newest one, in place of the recipe's source. Default: a fresh one."`
+	Checkout string   `help:"Check out this ref of the recipe's repository in place of its own: a pull request's head (pull/<n>/head), a branch, a tag or a commit."`
 	Mode     string   `enum:",ask,auto,plan" default:"" help:"Its permission mode: ask, auto or plan (ADR-0094). Default: none, which is ask unless a tag it carries sets one."`
 }
 
@@ -55,7 +56,7 @@ func (c SpawnCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Node: c.On, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed, Mode: c.Mode})
+	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Node: c.On, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed, Mode: c.Mode, Checkout: c.Checkout})
 	if name != "" {
 		// Even when it did not become ready the agent exists: say its name, so
 		// it can be inspected or killed.

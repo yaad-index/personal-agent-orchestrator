@@ -707,3 +707,46 @@ func TestAOneOffIsChosenByItsRecipesOwnAccountAndBudget(t *testing.T) {
 	assert.Equal(t, "own", got[0].Account, "the recipe's account over its template's")
 	assert.InDelta(t, 12.0, got[0].Budget.Floor, 0)
 }
+
+// TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff runs a checkout
+// on a node: from a launch, and from a task, whose one-off is made from the
+// recipe with a git source. The repository can't be reached, so where the
+// checkout went shows in what failed.
+func TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff(t *testing.T) {
+	no := false
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		files := strings.Replace(goodRecipe("files"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		git := strings.Replace(strings.Replace(files, "name: files", "name: rev", 1), "workdir:\n  files:\n    README.md: hello\n", "workdir:\n  git:\n    url: https://127.0.0.1:1/x.git\n    dir: repo\n", 1)
+		git = strings.Replace(git, "tags: [temp]", "tags: [review]", 1)
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "files.yaml"), []byte(strings.ReplaceAll(files, "@@SCRIPT@@", script)), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "rev.yaml"), []byte(strings.ReplaceAll(git, "@@SCRIPT@@", script)), 0o600))
+		// a git recipe with no dir, first by name: it can't check out, so a
+		// task's one-off is never made from it
+		nodir := strings.Replace(strings.Replace(git, "name: rev", "name: nodir", 1), "    dir: repo\n", "", 1)
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "nodir.yaml"), []byte(strings.ReplaceAll(nodir, "@@SCRIPT@@", script)), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
+	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
+	ctx := context.Background()
+
+	_, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "rev", Name: "r1", Checkout: "pull/7/head"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "git checkout pull/7/head of https://127.0.0.1:1/x.git", "the launch fetched the checkout")
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "files", Name: "f1", Checkout: "pull/7/head"})
+	assert.ErrorContains(t, err, "400")
+	assert.ErrorContains(t, err, "no git source")
+
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Review", Description: "Review it.", Done: "A review is posted.", Tags: []string{"review"},
+		Attachments: task.Attachments{Checkout: "pull/7/head"}})
+	require.NoError(t, err)
+	var got local.TaskJSON
+	require.Eventually(t, func() bool {
+		got, err = n.client.Task(ctx, created.ID)
+		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "could not be started")
+	}, 15*time.Second, 50*time.Millisecond)
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "a one-off from recipe rev could not be started")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "git checkout pull/7/head of", "the one-off fetched the task's checkout")
+	assert.Equal(t, "pull/7/head", got.Attachments.Checkout)
+}

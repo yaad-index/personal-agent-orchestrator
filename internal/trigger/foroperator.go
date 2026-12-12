@@ -337,6 +337,7 @@ func parts(t Trigger) []part {
 		{"tools", t.Task.Attachments.Tools},
 		{"scripts", t.Task.Attachments.Scripts},
 		{"secret", t.Task.Attachments.Secret},
+		{"checkout", t.Task.Attachments.Checkout},
 		{"still_ask", t.Task.StillAsk},
 	}
 }

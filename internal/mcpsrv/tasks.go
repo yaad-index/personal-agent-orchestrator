@@ -64,6 +64,7 @@ type createTaskInput struct {
 	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses; for a task an agent owns they are still bound by the running agent's own access and the gate"`
 	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
 	Secret      string   `json:"secret,omitempty" jsonschema:"the NAME of a secret the run needs, never its value"`
+	Checkout    string   `json:"checkout,omitempty" jsonschema:"a ref of the recipe's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit; the task then runs only on an agent started for it"`
 }
 
 type createOperatorTaskInput struct {
@@ -75,6 +76,7 @@ type createOperatorTaskInput struct {
 	Parent      string   `json:"parent,omitempty" jsonschema:"the id of a task you may see that this one is created from"`
 	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses"`
 	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
+	Checkout    string   `json:"checkout,omitempty" jsonschema:"a ref of the recipe's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit; the task then runs only on an agent started for it"`
 	StillAsk    bool     `json:"still_ask,omitempty" jsonschema:"keep every call of its run going to the gate, even where it would run unattended"`
 }
 
@@ -236,7 +238,7 @@ func folderOf(t task.Task) string {
 func (s *Server) createTask(ctx context.Context, req *mcp.CallToolRequest, in createTaskInput) (*mcp.CallToolResult, taskOutput, error) {
 	t, err := s.tasks.Create(ctx, subject(req), task.New{
 		Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags, Parent: in.Parent,
-		Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts, Secret: in.Secret},
+		Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts, Secret: in.Secret, Checkout: in.Checkout},
 	})
 	if err != nil {
 		return nil, taskOutput{}, taskError(err)
@@ -247,7 +249,7 @@ func (s *Server) createTask(ctx context.Context, req *mcp.CallToolRequest, in cr
 func (s *Server) createOperatorTask(ctx context.Context, req *mcp.CallToolRequest, in createOperatorTaskInput) (*mcp.CallToolResult, taskOutput, error) {
 	t, err := s.tasks.CreateForOperator(ctx, subject(req), task.New{
 		Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags, Parent: in.Parent,
-		Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk,
+		Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts, Checkout: in.Checkout}, StillAsk: in.StillAsk,
 	})
 	if err != nil {
 		return nil, taskOutput{}, taskError(err)

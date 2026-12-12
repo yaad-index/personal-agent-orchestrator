@@ -42,6 +42,9 @@ type TempInfo struct {
 	// kept has neither.
 	Seed  string
 	Fresh bool
+	// Checkout is the ref its fresh workdir checked out in place of its
+	// recipe's (a pull request's head, a commit); empty for the recipe's own.
+	Checkout string
 	// OneOff says the task dispatcher spawned the agent for a task: what it
 	// carries is its task's tags, not its recipe's (ADR-0065 point 8).
 	OneOff bool

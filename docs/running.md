@@ -590,6 +590,35 @@ A launch from a recipe can continue a harvest of it, instead of starting from th
 
 An agent may seed its own launch, with a harvest it may read; the gate is shown which. A task's one-off always starts fresh.
 
+#### Checking out a ref
+
+A launch from a recipe with a `git:` source can check out another ref of that repository in place of the recipe's own `ref`, for example a pull request's head to review it. The ref can be:
+- a branch or a tag;
+- a commit;
+- any ref the remote serves, such as `pull/<n>/head`, which also covers a pull request from a fork.
+
+pao fetches that ref alone, shallow, into an empty repository, and checks it out detached. The repository is still the recipe's; only the ref is the launch's.
+
+A recipe's `git:` can also set `dir:`, the directory inside the working directory the repository goes in, with or without a checkout:
+
+```yaml
+workdir:
+  git:
+    url: https://example.com/acme/app.git
+    dir: repo        # the clone is <workdir>/repo; the top is the agent's own
+```
+
+The working directory's top then holds only the agent's own files, the instructions file pao writes among them, apart from the repository's own. A checkout needs one. A `dir` must be a clean path inside the working directory, and none of its parts may be hidden (`.pao`, `.git`, `.claude`).
+- **Choosing it:** `pao spawn <recipe> --checkout pull/7/head`, or `checkout` in the spawn request. On a task it is an attachment: `pao tasks create --checkout pull/7/head`, `attachments.checkout` in the API, or `checkout` on `create_task`.
+- **A task with a checkout** runs only on a one-off started for it, never on a running agent, since a running agent's working directory isn't at that ref. Only a recipe with a git source can start one. Where none can, the task waits and its log says why.
+- **What's refused:**
+  - a checkout that isn't a plain ref: one that starts with `-`, or holds `:`, `+`, `..`, `^`, `~`, `*` or a space;
+  - a checkout with a seed, since the seed replaces the source;
+  - a checkout for a recipe with no git source, or one that sets no `dir`, since a checkout is routinely someone else's change and never lands over the working directory's own files;
+  - a checkout for a launch on another node.
+- **What it records:** the agent's record and its harvest name the ref it checked out. The end of a task's one-off still harvests it, as for any one-off. For a review that is small, and the review itself is on the code host.
+- **Who may:** whoever may launch from the recipe, or create the task; the gate is shown an agent's checkout. A ref of a private repository is fetched with the same access the recipe's clone has.
+
 ### Agents in the UI
 
 The UI's Profiles page lists every agent file in `agents_dir`, with the template it runs on, and what the node does with it:

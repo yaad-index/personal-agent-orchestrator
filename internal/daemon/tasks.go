@@ -174,13 +174,13 @@ func (o taskOneOffs) Recipes() []task.Recipe {
 	var out []task.Recipe
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)
-		out = append(out, task.Recipe{Name: n, Tags: r.Tags, Account: r.AccountName(), Budget: r.Budget})
+		out = append(out, task.Recipe{Name: n, Tags: r.Tags, Account: r.AccountName(), Budget: r.Budget, Checkouts: r.Workdir.Git != nil && r.Workdir.Git.Dir != ""})
 	}
 	return out
 }
 
-func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret string, tags []string) (agent, transcript string, err error) {
-	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: "local", OneOff: true, Tags: tags}
+func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (agent, transcript string, err error) {
+	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: "local", OneOff: true, Tags: tags, Checkout: checkout}
 	// The agent's name is chosen first, so its egress and its secret are in
 	// place before it starts: its environment is made once, at launch.
 	name, err := oneOffName(recipe)

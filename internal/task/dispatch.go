@@ -185,7 +185,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			}
 			if recipe != "" {
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
-					go d.spawnFor(ctx, t.ID, recipe, t.Attachments.Secret, t.Tags, owner)
+					go d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner)
 				}
 				continue
 			}
@@ -339,6 +339,11 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		// A running agent's environment cannot be made for one run alone, so a
 		// task with a secret runs on a one-off started for it (ADR-0036 point 3).
 		return "", "it names a secret, so it runs only on an agent started for it"
+	}
+	if t.Attachments.Checkout != "" {
+		// A running agent's working directory is not at the ref, so a task
+		// that checks one out runs on a one-off made from it.
+		return "", "it checks out " + t.Attachments.Checkout + ", so it runs only on an agent started for it"
 	}
 	var free, withHeadroom []Candidate
 	carriers := 0

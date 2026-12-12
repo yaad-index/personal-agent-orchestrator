@@ -55,6 +55,8 @@ type RecipeWorkdirJSON struct {
 type RecipeGitJSON struct {
 	URL string `json:"url"`
 	Ref string `json:"ref,omitempty"`
+	// Dir is the directory inside the working directory it is cloned into.
+	Dir string `json:"dir,omitempty"`
 }
 
 // WithRecipe serves one recipe at GET /v1/recipes/{name}. get returns an

@@ -19,6 +19,9 @@ type Recipe struct {
 	Tags    []string
 	Account string
 	Budget  core.BudgetRule
+	// Checkouts says it can check out a task's ref: its working directory is
+	// a git clone into a directory of its own.
+	Checkouts bool
 }
 
 // OneOffs spawns and kills the temporary agents pao starts for tasks
@@ -29,9 +32,10 @@ type OneOffs interface {
 	Recipes() []Recipe
 	// Spawn starts an agent from recipe and returns its name, and where its
 	// backend keeps its transcript, once it is ready. A secret, when named, is
-	// materialized for that agent's run alone.
+	// materialized for that agent's run alone; a checkout is the ref its
+	// working directory checks out.
 	// The agent carries the recipe's tags and tags (ADR-0068 point 6).
-	Spawn(ctx context.Context, owner access.Subject, recipe, secret string, tags []string) (name, transcript string, err error)
+	Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (name, transcript string, err error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.
 	Kill(ctx context.Context, owner access.Subject, agent string) (harvest string, gone bool, err error)
@@ -76,7 +80,12 @@ func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
 	var fits []fit
 	var unheld []string
 	var noTool string
+	noGit := false
 	for _, r := range d.OneOffs.Recipes() {
+		if t.Attachments.Checkout != "" && !r.Checkouts {
+			noGit = true
+			continue
+		}
 		carried := oneOffTags(r.Tags, t.Tags)
 		if tag, missing := holder.Unheld(owner, access.Spawn, carried); missing {
 			unheld = append(unheld, fmt.Sprintf("%s (%s)", r.Name, tag))
@@ -118,6 +127,8 @@ func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
 		return "", fmt.Sprintf("no recipe a one-off could start from carries a tag that reaches the attached tool %s", noTool), ""
 	case len(unheld) > 0:
 		return "", "its owner does not hold every tag of any recipe a one-off could start from", " (" + strings.Join(unheld, ", ") + ")"
+	case noGit:
+		return "", "it checks out " + t.Attachments.Checkout + ", and no recipe a one-off could start from can: none has a git source with a dir", ""
 	}
 	return "", "no recipe to start a one-off from", ""
 }
@@ -174,12 +185,13 @@ func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 // spawnFor starts a one-off agent from recipe for the task and assigns the task
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
-func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe, secret string, tags []string, owner access.Subject) {
+func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attachments, tags []string, owner access.Subject) {
 	defer func() {
 		d.end(d.spawning, id)
 		d.Kick()
 	}()
-	name, transcript, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, tags)
+	secret := att.Secret
+	name, transcript, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, att.Checkout, tags)
 	if err != nil {
 		d.mu.Lock()
 		d.spawnAt[id] = d.Svc.now().Add(retrySpawn)

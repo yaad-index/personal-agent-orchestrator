@@ -238,6 +238,13 @@ func TestSpawnSendsTheMode(t *testing.T) {
 	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"","mode":"auto"}`, s.body)
 }
 
+func TestSpawnSendsTheCheckout(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
+	var out bytes.Buffer
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Checkout: "pull/7/head"}.run(&out))
+	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"","checkout":"pull/7/head"}`, s.body)
+}
+
 func TestHarvestsListOfARecipeAsksForItsLineage(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, []harvest.Manifest{{ID: "w-1", Agent: "w", Recipe: "writer", Complete: true}})
