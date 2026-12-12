@@ -248,9 +248,10 @@ func TestAgents(t *testing.T) {
 	ops := &fakeOps{agents: []Agent{
 		{Name: "wasp", State: "stopped"},
 		{Name: "bee", Tags: []string{"ops", "team"}, State: "running"},
+		{Name: "ant", State: "running", Mode: "auto"},
 	}}
 	res := Run(context.Background(), ops, operator, "/pao agents")
-	assert.Equal(t, "agents you may reach:\nbee: running; tags ops, team\nwasp: stopped", res.Reply, "sorted by name, tags only where there are some")
+	assert.Equal(t, "agents you may reach:\nant: running; auto mode\nbee: running; tags ops, team\nwasp: stopped", res.Reply, "sorted by name, tags and a mode other than ask only where there are some")
 	assert.Nil(t, res.Address)
 	assert.Equal(t, []string{"agents"}, ops.calls)
 	assert.Equal(t, "wasp", ops.agents[0].Name, "the operation's own list is not reordered")

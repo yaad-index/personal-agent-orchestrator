@@ -93,6 +93,9 @@ type Profile struct {
 	// point 3): the template's. pao lists an agent's skills there. None: an
 	// agent of the template can carry no skills.
 	Instructions string `yaml:"instructions"`
+	// Mode is the agent's permission mode (ADR-0094): the agent's own, never a
+	// template's. Empty sets none.
+	Mode Mode `yaml:"mode"`
 }
 
 // The windows of an account's figure a budget rule may weigh.

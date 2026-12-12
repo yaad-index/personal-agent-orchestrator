@@ -526,9 +526,12 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	})
 	// An agent's own files, in its working directory and its inbox, are its
 	// own (ADR-0085, ADR-0086).
-	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids)}
+	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids),
+		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
-		Grants: execScopes, Owned: owned}
+		Grants: execScopes, Owned: owned,
+		Mode: modeOf(reg, cfg.Orchestrator.Tags), Local: localTool(mcpsrv.DefaultServerName),
+		Floor: floorOf(cfg.Orchestrator.Gate.AutoFloor), Paos: owned.Paos}
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err
@@ -538,6 +541,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
 	check := tempProfileCheck(cfg.Orchestrator)
 	mgr := &temp.Manager{
+		Loosens:  loosens(cfg.Orchestrator.Tags),
 		Registry: reg, Plane: plane, Starter: router, Channels: bindings{layer, hook.follow.views, saved},
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
 		Sessions: term.Sessions,
@@ -671,7 +675,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// request's delivery starts it again.
 		layer.SetGovernorReset(func(ctx context.Context) error { return life.Stop(ctx, g) })
 	}
-	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer})
+	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -754,7 +758,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
 		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
-		local.WithNode(nodeInfo(cfg.Orchestrator.Node, reg))}, localOpts...)...)
+		local.WithNode(nodeInfo(cfg.Orchestrator.Node, reg, gt.Mode))}, localOpts...)...)
 	if err != nil {
 		return err
 	}

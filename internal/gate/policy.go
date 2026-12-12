@@ -246,6 +246,20 @@ func (p *Policy) Lookup(tool, canonicalInput string) (Rule, bool) {
 	return Rule{}, false
 }
 
+// Reads reports whether the first rule that classifies the action's risk
+// reads it as a read. An allow says what runs, not what the action is, so it is
+// passed over.
+func (p *Policy) Reads(tool, canonicalInput string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for i := range p.rules {
+		if p.rules[i].Risk != "" && p.rules[i].matches(tool, canonicalInput) {
+			return p.rules[i].Risk == RiskRead
+		}
+	}
+	return false
+}
+
 // Denies returns the first deny rule matching the action, wherever it stands
 // in the order: a deny overrides every allow, a remembered approval included,
 // and binds the operator too (ADR-0062 point 5).

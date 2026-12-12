@@ -49,6 +49,7 @@ func TestTheTagRegistryRejects(t *testing.T) {
 		"bad match":       {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    policy:\n      - {tool: ha__TurnOff, match: \"(\", effect: deny}\n", "policy[0]"},
 		"per-tool tags":   {"mcp_upstreams:\n  - name: ha\n    url: https://ha.example/mcp\n    tools:\n      TurnOn: {tags: [ha]}\n", "pao config migrate"},
 		"unknown key":     {"tags:\n  ha:\n    tools: [ha__TurnOn]\n    allow: [x]\n", "allow"},
+		"unknown mode":    {"tags:\n  fast:\n    mode: yolo\n", `mode "yolo" is not one of`},
 	} {
 		body := c.body
 		if name != "per-tool tags" {

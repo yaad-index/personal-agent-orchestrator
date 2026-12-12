@@ -29,6 +29,9 @@ type NodeAgentJSON struct {
 	// Answers names the channel a temporary agent answers in because it was
 	// launched onto it (ADR-0079).
 	Answers string `json:"answers,omitempty"`
+	// Mode is the agent's permission mode as it stands: ask, auto or plan
+	// (ADR-0094 point 6).
+	Mode string `json:"mode"`
 }
 
 // Node reads what the node is and the agents it holds.

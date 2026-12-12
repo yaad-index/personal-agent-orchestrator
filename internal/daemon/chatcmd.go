@@ -34,6 +34,8 @@ type chatCommands struct {
 	logs interface {
 		PauseLog(agent string, pause bool) error
 	}
+	// mode is an agent's permission mode (ADR-0094); nil shows none.
+	mode func(agent string) core.Mode
 }
 
 // maxFile is the largest file a command reads from a working directory. A
@@ -80,7 +82,17 @@ func (c chatCommands) Agents(context.Context) ([]command.Agent, error) {
 		if !access.Allowed(c.auth, access.Operator, access.List, access.AgentResource(a.Name, a.Tags)) {
 			continue
 		}
-		out = append(out, command.Agent{Name: a.Name, Tags: a.Tags, State: a.State})
+		ca := command.Agent{Name: a.Name, Tags: a.Tags, State: a.State}
+		if c.mode == nil || c.profiles == nil {
+			out = append(out, ca)
+			continue
+		}
+		if p, _, ok := c.profiles(a.Name); ok && p.Node == "" {
+			if m := c.mode(a.Name); m != core.ModeAsk {
+				ca.Mode = string(m)
+			}
+		}
+		out = append(out, ca)
 	}
 	return out, nil
 }

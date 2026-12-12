@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
@@ -37,6 +38,10 @@ type Bundle struct {
 	// it lists and reads the tasks the operator may see, and may cancel one
 	// that is not over. A task may not carry it.
 	TaskAdmin bool `yaml:"task_admin"`
+	// Mode is the permission mode the tag carries (ADR-0094 point 1): an
+	// agent carrying it runs in the most restrictive of the modes its file and
+	// its tags set (point 5). Empty carries none.
+	Mode core.Mode `yaml:"mode"`
 }
 
 // BundleRule is a deny or an ask on one of the bundle's tools. A bundle never
@@ -70,6 +75,9 @@ func checkBundles(o Orchestrator) error {
 		at := fmt.Sprintf("tags.%s", name)
 		if !namePattern.MatchString(name) {
 			return fmt.Errorf("%s: a tag must be lowercase letters, digits, '-' or '_'", at)
+		}
+		if err := core.CheckMode(b.Mode); err != nil {
+			return fmt.Errorf("%s: %w", at, err)
 		}
 		carried, listed := map[string]bool{}, map[string]bool{}
 		if b.Exec != nil {
