@@ -125,6 +125,19 @@ func (r *Registry) SetTags(name string, tags []string) ([]string, error) {
 	return slices.Clone(before), nil
 }
 
+// SetMode sets the named agent's own permission mode (ADR-0094 point 6),
+// read afresh at its next call.
+func (r *Registry) SetMode(name string, mode core.Mode) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.agents[name]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrNotFound, name)
+	}
+	e.profile.Mode = mode
+	return nil
+}
+
 // Lookup returns the profile and state of the named agent.
 func (r *Registry) Lookup(name string) (core.Profile, core.State, bool) {
 	r.mu.RLock()

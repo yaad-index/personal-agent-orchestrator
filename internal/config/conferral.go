@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 )
 
@@ -251,6 +252,31 @@ func convertConferral(path string, confirmed []string) ([]Migration, error) {
 		return out, err
 	}
 	return out, nil
+}
+
+// SetAgentMode sets an agent file's permission mode (ADR-0094 point 6),
+// keeping everything else in the file, its comments included.
+func SetAgentMode(b []byte, mode core.Mode) ([]byte, error) {
+	if err := core.CheckMode(mode); err != nil || mode == "" {
+		return nil, fmt.Errorf("mode %q is not one of %s, %s, %s", mode, core.ModeAsk, core.ModeAuto, core.ModePlan)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("an agent file is a mapping")
+	}
+	top := doc.Content[0]
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		if top.Content[i].Value == "mode" {
+			v := top.Content[i+1]
+			v.Kind, v.Tag, v.Style, v.Value, v.Content = yaml.ScalarNode, "", 0, string(mode), nil
+			return encode(top)
+		}
+	}
+	top.Content = append(top.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "mode"}, &yaml.Node{Kind: yaml.ScalarNode, Value: string(mode)})
+	return encode(top)
 }
 
 // ChangeAgentTags removes remove from an agent file's tags and adds add, each

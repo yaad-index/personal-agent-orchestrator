@@ -536,6 +536,10 @@ func (noCommands) File(context.Context, string, string) (command.File, error) {
 	return command.File{}, errNoCommands
 }
 
+func (noCommands) Mode(context.Context, string, string) (command.AgentMode, error) {
+	return command.AgentMode{}, errNoCommands
+}
+
 // later is how a command's later answer reaches its sender: told to subject alone
 // on channel, or to the channel's one conversation when subject is empty.
 func (l *Layer) later(channel, subject string) func(context.Context, string) {

@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -23,6 +25,33 @@ func modeOf(reg *registry.Registry, tags map[string]config.Bundle) func(agent st
 			ms = append(ms, tags[t].Mode)
 		}
 		return core.Narrowest(ms...)
+	}
+}
+
+// modeView is an agent's permission mode as the operator is shown it (ADR-0094
+// point 6): its own, the one in effect, and the tags the one in effect is
+// taken from where it is not its own. ok is false for an agent the node does
+// not run.
+func modeView(reg *registry.Registry, tags map[string]config.Bundle) func(agent string) (local.AgentModeJSON, bool) {
+	return func(agent string) (local.AgentModeJSON, bool) {
+		p, _, ok := reg.Lookup(agent)
+		if !ok {
+			return local.AgentModeJSON{}, false
+		}
+		ms := []core.Mode{p.Mode}
+		for _, t := range p.Tags {
+			ms = append(ms, tags[t].Mode)
+		}
+		in := core.Narrowest(ms...)
+		out := local.AgentModeJSON{Set: string(p.Mode), Mode: string(in)}
+		if in != core.Narrowest(p.Mode) {
+			for _, t := range p.Tags {
+				if tags[t].Mode == in && !slices.Contains(out.From, t) {
+					out.From = append(out.From, t)
+				}
+			}
+		}
+		return out, true
 	}
 }
 

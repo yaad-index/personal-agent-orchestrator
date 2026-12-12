@@ -52,6 +52,11 @@ func (c *cmdOps) Spawn(_ context.Context, recipe, name, channel string, _ bool, 
 	return recipe + "-1", nil
 }
 
+func (c *cmdOps) Mode(_ context.Context, agent, mode string) (command.AgentMode, error) {
+	c.calls = append(c.calls, "mode "+agent+" "+mode)
+	return command.AgentMode{Set: mode, Mode: mode}, nil
+}
+
 func (c *cmdOps) Kill(_ context.Context, name string, _ bool) (command.Killed, error) {
 	c.calls = append(c.calls, "kill "+name)
 	return command.Killed{Harvest: "h1"}, nil

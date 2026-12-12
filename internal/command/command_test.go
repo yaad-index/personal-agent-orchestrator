@@ -32,6 +32,8 @@ type fakeOps struct {
 	untilDone bool
 	// file is what File returns.
 	file File
+	// mode is what Mode returns.
+	mode AgentMode
 }
 
 func (f *fakeOps) Agents(context.Context) ([]Agent, error) {
@@ -110,6 +112,11 @@ func (f *fakeOps) Kill(_ context.Context, name string, noCollect bool) (Killed, 
 func (f *fakeOps) File(_ context.Context, agent, path string) (File, error) {
 	f.calls = append(f.calls, "file|"+agent+"|"+path)
 	return f.file, f.err
+}
+
+func (f *fakeOps) Mode(_ context.Context, agent, mode string) (AgentMode, error) {
+	f.calls = append(f.calls, "mode|"+agent+"|"+mode)
+	return f.mode, f.err
 }
 
 func itoa(n int) string { return string(rune('0' + n)) }
@@ -587,4 +594,28 @@ func TestFileSendsAFileToWhoeverMayAddressTheAgent(t *testing.T) {
 	res = Run(context.Background(), &fakeOps{}, operator, "/pao file vault")
 	assert.Equal(t, "usage: /pao file <agent> <path>", res.Reply)
 	assert.Contains(t, Help(other), "/pao file", "listed for a caller who is not the operator too")
+}
+
+func TestModeShowsAndSetsAnAgentsMode(t *testing.T) {
+	ctx := context.Background()
+	ops := &fakeOps{mode: AgentMode{Set: "auto", Mode: "auto"}}
+	assert.Equal(t, "coder is set to auto mode", Run(ctx, ops, operator, "/pao mode coder").Reply)
+	assert.Equal(t, "coder is set to auto mode, from its next action", Run(ctx, ops, operator, "/pao mode coder auto").Reply)
+	assert.Equal(t, []string{"mode|coder|", "mode|coder|auto"}, ops.calls)
+
+	ops = &fakeOps{mode: AgentMode{Set: "auto", Mode: "ask", From: []string{"careful"}}}
+	assert.Equal(t, "coder is set to auto mode; in effect it is ask, from tag careful", Run(ctx, ops, operator, "/pao mode coder").Reply)
+	ops = &fakeOps{mode: AgentMode{Mode: "plan", From: []string{"a", "b"}}}
+	assert.Equal(t, "coder has no mode of its own; in effect it is plan, from tags a, b", Run(ctx, ops, operator, "/pao mode coder").Reply)
+	ops = &fakeOps{mode: AgentMode{Mode: "ask"}}
+	assert.Equal(t, "coder has no mode of its own, so it asks", Run(ctx, ops, operator, "/pao mode coder").Reply)
+
+	ops = &fakeOps{err: errors.New(`mode "yolo" is not one of ask, auto, plan`)}
+	assert.Equal(t, `mode "yolo" is not one of ask, auto, plan`, Run(ctx, ops, operator, "/pao mode coder yolo").Reply)
+
+	ops = &fakeOps{}
+	assert.Contains(t, Run(ctx, ops, operator, "/pao mode").Reply, "usage: /pao mode")
+	assert.Contains(t, Run(ctx, ops, operator, "/pao mode coder auto now").Reply, "usage: /pao mode")
+	Run(ctx, ops, other, "/pao mode coder auto")
+	assert.Empty(t, ops.calls, "only the operator")
 }

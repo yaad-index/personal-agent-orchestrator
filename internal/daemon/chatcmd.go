@@ -36,6 +36,29 @@ type chatCommands struct {
 	}
 	// mode is an agent's permission mode (ADR-0094); nil shows none.
 	mode func(agent string) core.Mode
+	// modes reads and sets an agent's own mode (ADR-0094 point 6).
+	modes local.AgentModer
+}
+
+// Mode is the operator surface's read, and with mode not empty set, of an
+// agent's permission mode.
+func (c chatCommands) Mode(ctx context.Context, agent, mode string) (command.AgentMode, error) {
+	if c.modes == nil {
+		return command.AgentMode{}, errors.New("this node does not set modes")
+	}
+	var (
+		m   local.AgentModeJSON
+		err error
+	)
+	if mode == "" {
+		m, err = c.modes.AgentMode(ctx, agent)
+	} else {
+		m, err = c.modes.SetAgentMode(ctx, agent, mode)
+	}
+	if err != nil {
+		return command.AgentMode{}, err
+	}
+	return command.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From}, nil
 }
 
 // maxFile is the largest file a command reads from a working directory. A

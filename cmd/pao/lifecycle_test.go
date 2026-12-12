@@ -47,3 +47,19 @@ func TestAgentTagsChangesAnAgentsTagsInOneCall(t *testing.T) {
 	assert.JSONEq(t, `{"add":["night"],"remove":["old"]}`, s.body)
 	assert.ErrorContains(t, AgentTagsCmd{NodeFlags: s.flags(t), Name: "b"}.run(&out), "give --add or --remove")
 }
+
+func TestAgentModeShowsOrSetsAnAgentsMode(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, local.AgentModeJSON{Set: "auto", Mode: "ask", From: []string{"careful"}})
+	})
+	var out bytes.Buffer
+	require.NoError(t, AgentModeCmd{NodeFlags: s.flags(t), Name: "b", Mode: "auto"}.run(&out))
+	assert.Equal(t, "b is set to auto mode, from its next action; in effect it is ask, from tag careful\n", out.String())
+	assert.Equal(t, "PUT /v1/agents/b/mode", s.path)
+	assert.JSONEq(t, `{"mode":"auto"}`, s.body)
+
+	out.Reset()
+	require.NoError(t, AgentModeCmd{NodeFlags: s.flags(t), Name: "b"}.run(&out))
+	assert.Equal(t, "GET /v1/agents/b/mode", s.path)
+	assert.Equal(t, "b is set to auto mode; in effect it is ask, from tag careful\n", out.String())
+}

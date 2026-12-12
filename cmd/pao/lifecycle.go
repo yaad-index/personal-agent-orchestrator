@@ -7,15 +7,17 @@ import (
 	"os"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 )
 
 // AgentCmd groups the commands that bring a configured agent up and down, and
-// change the tags an agent carries.
+// change the tags an agent carries and its permission mode.
 type AgentCmd struct {
 	Start   AgentStartCmd   `cmd:"" help:"Start a configured agent now, without waiting for a message."`
 	Stop    AgentStopCmd    `cmd:"" help:"Stop a configured agent; its next message starts it again."`
 	Restart AgentRestartCmd `cmd:"" help:"Stop a configured agent and start it again."`
 	Tags    AgentTagsCmd    `cmd:"" help:"Add or remove tags an agent carries, from its next call on, without a restart (ADR-0068)."`
+	Mode    AgentModeCmd    `cmd:"" help:"Show an agent's permission mode, or set it to ask, auto or plan, from its next call on (ADR-0094)."`
 }
 
 // AgentStartCmd starts an agent.
@@ -87,5 +89,36 @@ func (c AgentTagsCmd) run(w io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintf(w, "agent %s carries: %s\n", c.Name, tagList(tags))
+	return err
+}
+
+// AgentModeCmd shows or sets an agent's own permission mode (ADR-0094 point
+// 6). A configured agent's file is rewritten, so the mode outlasts a restart.
+type AgentModeCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"Agent whose mode to show or set, on this node."`
+	Mode string `arg:"" optional:"" enum:",ask,auto,plan" default:"" help:"The mode to set: ask, auto or plan. None shows the mode."`
+}
+
+// Run implements agent mode.
+func (c AgentModeCmd) Run() error { return c.run(os.Stdout) }
+
+func (c AgentModeCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	var m local.AgentModeJSON
+	if c.Mode == "" {
+		m, err = cl.AgentMode(ctx, c.Name)
+	} else {
+		m, err = cl.SetAgentMode(ctx, c.Name, c.Mode)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, command.ModeReply(c.Name, command.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From}, c.Mode != ""))
 	return err
 }

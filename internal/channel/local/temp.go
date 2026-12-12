@@ -73,6 +73,9 @@ type SpawnRequestJSON struct {
 	// when the channel's agent is put back; without it such a spawn is refused
 	// (ADR-0079).
 	TakeOver bool `json:"take_over,omitempty"`
+	// Mode is the agent's own permission mode, ask, auto or plan (ADR-0094);
+	// empty sets none, which is ask unless a tag it carries sets one.
+	Mode string `json:"mode,omitempty"`
 	// Seed makes its workdir from a harvest, in place of the recipe's source:
 	// the id of any harvest the operator may read (ADR-0096), or "latest", the
 	// newest of the recipe's lineage. Empty starts it fresh (ADR-0089).
