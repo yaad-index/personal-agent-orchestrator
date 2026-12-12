@@ -158,10 +158,6 @@ func TestASeedThatCannotBeHadRefusesTheLaunch(t *testing.T) {
 	}
 	assert.ErrorIs(t, try("writer", SeedLatest), ErrBadRequest, "no harvest of the lineage yet")
 	assert.ErrorIs(t, try("writer", "writer-20261209t120000z-abcdef"), harvest.ErrNotFound)
-	other := harvestOf(t, e, "r", "researcher", map[string]string{"f": "x"})
-	assert.ErrorIs(t, try("writer", other.ID), ErrBadRequest, "another recipe's harvest")
-	named := harvestOf(t, e, "scribe", "", map[string]string{"f": "x"})
-	assert.ErrorIs(t, try("writer", named.ID), ErrBadRequest, "a harvest of no recipe, not named from this one")
 	part := harvestOf(t, e, "w", "writer", map[string]string{"f": "x", "g": "y", "h": "z"})
 	assert.ErrorIs(t, try("writer", part.ID), ErrBadRequest, "a harvest in part")
 	assert.ErrorIs(t, try("writer", SeedLatest), ErrBadRequest, "the only harvest of the lineage is in part")
@@ -169,6 +165,38 @@ func TestASeedThatCannotBeHadRefusesTheLaunch(t *testing.T) {
 	err := try("researcher", mine.ID)
 	assert.ErrorIs(t, err, ErrBadRequest)
 	assert.ErrorContains(t, err, "no instructions file", "an agent that could not be told what it continues is not seeded")
+}
+
+// The operator may seed a launch from any harvest it may read, of another
+// recipe or of none, and the agent is told where it came from; an agent's seed
+// stays within its recipe's lineage (ADR-0096).
+func TestTheOperatorSeedsFromAnyHarvestAnAgentOnlyFromItsLineage(t *testing.T) {
+	e := seedEnv(t, func(e *env) { e.gate.allow = true })
+	other := harvestOf(t, e, "r", "researcher", map[string]string{"f": "another recipe's"})
+	none := harvestOf(t, e, "scribe", "", map[string]string{"f": "of no recipe"})
+
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "writer", Name: "a", Seed: other.ID, Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, "another recipe's", readFile(t, filepath.Join(p.Workdir, "f")))
+	assert.Contains(t, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), "continues harvest "+other.ID+" of agent r, from ")
+	assert.Contains(t, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), ", a run of recipe researcher, not of writer: ")
+	p, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "writer", Name: "b", Seed: none.ID, Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, "of no recipe", readFile(t, filepath.Join(p.Workdir, "f")))
+	assert.Contains(t, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), ", a run that records no recipe: ")
+
+	e.store = harvest.New(filepath.Join(t.TempDir(), "h"), allowAgents{})
+	e.m.Harvests, e.m.Auth, e.m.Carries = e.store, allowAgents{}, carrying("boss", "research")
+	other = harvestOf(t, e, "r", "researcher", map[string]string{"f": "x"})
+	none = harvestOf(t, e, "scribe", "", map[string]string{"f": "x"})
+	for _, id := range []string{other.ID, none.ID} {
+		_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "writer", Name: "c", Seed: id, Requester: access.Agent("boss")})
+		assert.ErrorIs(t, err, ErrBadRequest, "an agent's seed is of its recipe's lineage: %s", id)
+	}
+	own := harvestOf(t, e, "w", "writer", map[string]string{"f": "x"})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "writer", Name: "c", Seed: own.ID, Requester: access.Agent("boss")})
+	require.NoError(t, err)
+	assert.NotContains(t, readFile(t, filepath.Join(e.prov.Dir("c"), "CLAUDE.md")), "a run of recipe", "its own recipe's needs no word")
 }
 
 // An agent seeds its launch only from a harvest it may read, and the gate

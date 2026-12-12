@@ -52,9 +52,9 @@ type Ops interface {
 	// bound to channel, and returns its name. An empty name is generated from the
 	// recipe. On an agent created that did not become ready it returns the name
 	// with the error. The agent answers on channel too; with takeOver it may
-	// take a channel that has an agent until it ends (ADR-0079). A seed, a
-	// harvest's id or "latest", makes its workdir from that harvest of the
-	// recipe's lineage; empty starts it fresh (ADR-0089).
+	// take a channel that has an agent until it ends (ADR-0079). A seed makes
+	// its workdir from a harvest: any one's id (ADR-0096), or "latest", the
+	// newest of the recipe's lineage; empty starts it fresh (ADR-0089).
 	Spawn(ctx context.Context, recipe, name, channel string, takeOver bool, seed string) (string, error)
 	// Kill harvests a temporary agent's outputs and then removes it (ADR-0006
 	// point 4).
