@@ -153,6 +153,9 @@ type Manager struct {
 	// so a workdir a session from before a restart still works in is never
 	// reclaimed (ADR-0084). Nil lists none.
 	Sessions func(ctx context.Context) ([]string, error)
+	// Book keeps a record of each temporary agent while it exists, so a
+	// restart takes it back (ADR-0093). Nil keeps none.
+	Book *Book
 	// Thresholds flag idle and unused agents; DefaultThresholds if zero.
 	Thresholds registry.Thresholds
 	// Now is the clock; time.Now if nil.
@@ -458,6 +461,17 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			return core.Profile{}, fmt.Errorf("make %q the agent of channel %q: %w", name, channel, err)
 		}
 	}
+	// The record is kept before the session starts, so no session runs that
+	// a restart would not take back (ADR-0093).
+	if err := m.Book.put(Record{Profile: prof, Info: info}); err != nil {
+		if answers {
+			m.Answer.Release(channel, name)
+		}
+		m.Channels.Unbind(name)
+		_ = m.Registry.Remove(name)
+		undo()
+		return core.Profile{}, err
+	}
 
 	if _, err := m.Starter.Ensure(ctx, prof); err != nil {
 		if _, notReady := control.AsReadinessError(err); notReady {
@@ -473,6 +487,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		}
 		m.Channels.Unbind(name)
 		_ = m.Registry.Remove(name)
+		m.forget(name)
 		undo()
 		return core.Profile{}, err
 	}
@@ -650,6 +665,7 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	if err := m.Registry.Remove(req.Name); err != nil {
 		return res, err
 	}
+	m.forget(req.Name)
 
 	if m.Surface != nil && !req.NoReport {
 		m.Surface(ctx, req.Requester, m.report(req.Name, res))
@@ -705,4 +721,21 @@ func extraTags(recipe, asked []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// forget drops name's record once the agent is gone. A record that cannot be
+// dropped is only logged: it names an agent with no session, so the next start
+// harvests what is left of it, or drops it when nothing is (ADR-0093).
+func (m *Manager) forget(name string) {
+	if err := m.Book.drop(name); err != nil {
+		slog.Warn("the record of an ended temporary agent could not be dropped", "agent", name, "error", err)
+	}
+}
+
+// Retag keeps a temporary agent's changed tags in its record, so a restart
+// takes it back with the tags it carries now, never ones taken from it. It is
+// called before the change applies: a change that cannot be kept is refused.
+// A configured agent, or a name with no record, is left as it is.
+func (m *Manager) Retag(name string, tags []string) error {
+	return m.Book.retag(name, tags)
 }

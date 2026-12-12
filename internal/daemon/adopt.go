@@ -13,8 +13,11 @@ import (
 // adoption is what pao found running when it started: the agents it took back
 // and the sessions it has no record of (ADR-0051 point 2).
 type adoption struct {
-	// adopted are the configured agents taken back as they were.
+	// adopted are the agents taken back as they were: configured ones, and
+	// temporary ones pao keeps a record of (ADR-0093).
 	adopted []string
+	// temps are the adopted agents that are temporary.
+	temps []string
 	// tokenless are adopted agents whose token could not be restored: their calls
 	// to pao are refused until they are restarted.
 	tokenless []string
@@ -22,14 +25,20 @@ type adoption struct {
 	unknown []string
 }
 
-// adopter takes back the configured agents whose sessions outlived the last
-// run of pao, without starting them again.
+// adopter takes back the agents whose sessions outlived the last run of pao,
+// without starting them again: the configured agents, and the temporary agents
+// pao keeps a record of.
 type adopter struct {
 	sessions func(ctx context.Context) ([]string, error)
-	tokens   interface{ Restore(agent, token string) }
-	files    agentTokenFiles
-	follow   interface{ start(p core.Profile) }
-	running  func(agent string) error
+	// temps registers a recorded temporary agent again; ok is false for a
+	// name with no record. Nil knows no temporary agent.
+	temps interface {
+		Restore(name string) (p core.Profile, ok bool, err error)
+	}
+	tokens  interface{ Restore(agent, token string) }
+	files   agentTokenFiles
+	follow  interface{ start(p core.Profile) }
+	running func(agent string) error
 }
 
 func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, error) {
@@ -39,12 +48,23 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 	}
 	var out adoption
 	for _, name := range live {
-		i := slices.IndexFunc(profiles, func(p core.Profile) bool { return p.Name == name })
-		if i < 0 {
-			out.unknown = append(out.unknown, name)
-			continue
+		var p core.Profile
+		if i := slices.IndexFunc(profiles, func(p core.Profile) bool { return p.Name == name }); i >= 0 {
+			p = profiles[i]
+		} else {
+			tp, ok, err := a.restore(name)
+			if err != nil {
+				// A recorded agent that cannot be taken back is left
+				// running, as one pao has no record of.
+				slog.Warn("a temporary agent could not be taken back, so its session is left running", "agent", name, "error", err)
+			}
+			if !ok {
+				out.unknown = append(out.unknown, name)
+				continue
+			}
+			p = tp
+			out.temps = append(out.temps, name)
 		}
-		p := profiles[i]
 		if tok, err := a.files.read(name); err == nil {
 			a.tokens.Restore(name, tok)
 		} else {
@@ -57,9 +77,17 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 		out.adopted = append(out.adopted, name)
 	}
 	slices.Sort(out.adopted)
+	slices.Sort(out.temps)
 	slices.Sort(out.tokenless)
 	slices.Sort(out.unknown)
 	return out, nil
+}
+
+func (a adopter) restore(name string) (core.Profile, bool, error) {
+	if a.temps == nil {
+		return core.Profile{}, false, nil
+	}
+	return a.temps.Restore(name)
 }
 
 // keep is the agents whose token files stay: the adopted agents that hold one.
@@ -81,14 +109,14 @@ func (o adoption) notice(socket string) string {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart without its token, so its calls to pao are refused until it is restarted: %s.", strings.Join(o.tokenless, ", ")))
 	}
 	if len(o.unknown) > 0 {
-		parts = append(parts, fmt.Sprintf("Running sessions pao has no record of, left as they are (a temporary agent from before the restart is one): %s. End a temporary agent's with pao kill <name>, which also harvests and removes its workdir; any other with: tmux -L %s kill-session -t <pao-name>", strings.Join(o.unknown, ", "), socket))
+		parts = append(parts, fmt.Sprintf("Running sessions pao has no record of, left as they are (a temporary agent from an older pao, or one that could not be taken back, is one): %s. End a temporary agent's with pao kill <name>, which also harvests and removes its workdir; any other with: tmux -L %s kill-session -t <pao-name>", strings.Join(o.unknown, ", "), socket))
 	}
 	return strings.Join(parts, "\n")
 }
 
 func (o adoption) log() {
 	if len(o.adopted) > 0 {
-		slog.Info("took back agents still running from before", "agents", o.adopted)
+		slog.Info("took back agents still running from before", "agents", o.adopted, "temporary", o.temps)
 	}
 	if len(o.tokenless) > 0 {
 		slog.Warn("agents taken back without their token", "agents", o.tokenless)

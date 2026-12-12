@@ -30,6 +30,9 @@ type agentTagger struct {
 	// skills delivers the agent's skills again, for its new tags (ADR-0070
 	// point 6); nil delivers none.
 	skills func(ctx context.Context, agent string)
+	// retag keeps a temporary agent's new tags in its record before they
+	// apply, so a restart takes it back with them (ADR-0093); nil keeps none.
+	retag func(name string, tags []string) error
 }
 
 func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) ([]string, error) {
@@ -54,6 +57,11 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 		for _, t := range c.Add {
 			if !slices.Contains(after, t) {
 				after = append(after, t)
+			}
+		}
+		if a.retag != nil {
+			if err := a.retag(name, after); err != nil {
+				return nil, err
 			}
 		}
 	} else {
