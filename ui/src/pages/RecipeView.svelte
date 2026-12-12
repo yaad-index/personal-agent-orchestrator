@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { recipe, channels, channelDefaults, people, spawn, type RecipeDetail } from "../lib/api";
   import SeedPicker from "../components/SeedPicker.svelte";
+  import { modes, modeAbout, autoWarning } from "../lib/modes";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let r: RecipeDetail | null = $state(null);
@@ -24,6 +25,8 @@
   let seed = $state("");
   // remade after each spawn, so the harvests are read again
   let seedKey = $state(0);
+  // the spawned agent's own permission mode; empty sets none (ADR-0094)
+  let mode = $state("");
   const target = $derived(channelNames.length > 1 ? channel : (channelNames[0] ?? ""));
   const holder = $derived(target && target !== "local" ? (holders[target] ?? "") : "");
   function loadHolders() {
@@ -60,13 +63,15 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
+    if (mode === "auto" && !confirm(autoWarning(agentName.trim() || `the ${name} agent`))) return;
     busy = true;
     spawnError = "";
     spawned = "";
     try {
-      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed);
+      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed, mode);
       spawned = s.name;
       agentName = "";
+      mode = "";
       takeOver = false;
       seedKey++;
       loadHolders();
@@ -176,6 +181,11 @@
         </select>
       {/if}
       {#key seedKey}<SeedPicker recipe={name} bind:seed id="rs-seed" plain />{/key}
+      <label for="rs-mode">Mode</label>
+      <select id="rs-mode" bind:value={mode}>
+        <option value="">as its tags say (ask if none)</option>
+        {#each modes as m (m)}<option value={m}>{m}: {modeAbout[m]}</option>{/each}
+      </select>
       <label for="rs-name">Name (optional)</label>
       <input id="rs-name" bind:value={agentName} placeholder="made from the recipe's name" />
       <button type="submit" disabled={busy}>{busy ? "Spawning…" : "Spawn"}</button>
