@@ -2,7 +2,7 @@
 
 **Status:** Proposed (2026-12-12)
 
-**Builds on:** 0006, 0089, 0084, 0092, 0005, 0013. **Amends:** 0006 point 4 (a harvest is no longer only what the run left: the operator may add to, delete from and label it, and a seed restores its current contents; every operator change is marked, so what the run left stays distinguishable). **Supersedes:** nothing.
+**Builds on:** 0006, 0089, 0084, 0092, 0005, 0013. **Amends:** 0006 point 4 (a harvest is no longer only what the run left: the operator may add to, delete from and label it, and a seed restores its current contents; every operator change is marked, so what the run left stays distinguishable); 0089 (a seeded agent's instruction note no longer tells the agent its workdir is the run's output exactly as it left it: when the harvest was curated after the run, the note says so and when, point 4). **Supersedes:** nothing.
 
 ## Context
 
@@ -18,13 +18,13 @@ The operator wants to curate the store directly from the management UI: open and
 
 3. **Every operator change is marked on the harvest.** An add, a delete and a label each record who made the change and when, kept with the harvest. So a harvest carries both what the run left and what the operator changed, and the two never blur: a later reader, and a seed, can tell an operator-added file from a run's own.
 
-4. **A seed restores the harvest's current contents, marked changes included.** ADR-0089's seed-from-a-harvest reads the harvest as it now stands, so a curated harvest seeds its curated contents. Because point 3 marks every change, a seed is never silently different from what the run left; the difference is on the record.
+4. **A seed restores the harvest's current contents, marked changes included, and says so.** ADR-0089's seed-from-a-harvest reads the harvest as it now stands, so a curated harvest seeds its curated contents. Because point 3 marks every change, a seed is never silently different from what the run left; the difference is on the record. ADR-0089's seeded-agent instruction note, which told the agent its workdir is what that run left as it left it, is amended here: when the harvest was curated after its run, the note tells the agent so and when, so the note is never false against a curated harvest.
 
 5. **A label names a harvest; the id is unchanged.** The operator sets or clears a human-readable label. The harvest's id is what a seed and the lineage (point 6) refer to, so it never changes; the label is only for the operator to read, and renaming is relabeling.
 
-6. **A harvest records its lineage.** A spawn that seeds from a harvest records that harvest's id on the temporary agent (ADR-0051, 0093), and the kill writes it into the new harvest's manifest, so the store forms a tree: each harvest names the one it was harvested on top of. A harvest made before this records none and reads as a root.
+6. **A harvest records the harvest it was seeded from (its seed-parent).** A spawn that seeds from a harvest records that harvest's id on the temporary agent (ADR-0051, 0093), and the kill writes it into the new harvest's manifest, so the store forms a tree by seeding: each harvest names the one it was harvested on top of. This seed-parent relation is **not** ADR-0089's lineage, which is the chain of a recipe's own harvests; they are different relations and this ADR does not call the seed-parent one "lineage". A harvest made before this records no seed-parent and reads as a root.
 
-7. **Curation is this node's harvests only, for now.** Add, delete-file and label act on harvests held by the node that serves the request; they are not carried over the mesh (ADR-0013). Reading, downloading and deleting a whole harvest reach other nodes as before. Cross-node curation is deferred.
+7. **Curation is this node's harvests only, for now.** Add, delete-file and label act on harvests held by the node that serves the request; they are not carried over the mesh (ADR-0013). Reading, downloading and deleting a whole harvest reach other nodes as before. A harvest read over the mesh from another node comes back without its seed-parent, label and change log, which are the holding node's, so a remote harvest reads as an unlabeled root with no marked changes until the mesh carries those fields. Cross-node curation is deferred.
 
 ## What this ADR deliberately does NOT decide
 
@@ -35,6 +35,6 @@ The operator wants to curate the store directly from the management UI: open and
 
 ## Consequences
 
-The operator can curate the harvest store from the UI, fixing what a run left or seeding a next run from a hand-adjusted set, which is what the harvest manager needs. A harvest stops being only the record of a run, but it does not stop being auditable: every operator change is marked, an add never overwrites, and a seed reflects the current contents with the changes on the record, so ADR-0006 point 4's promise that a run's outputs are not lost still holds and nothing is silently rewritten under it. The lineage makes "what was harvested on top of what" answerable, which it was not before.
+The operator can curate the harvest store from the UI, fixing what a run left or seeding a next run from a hand-adjusted set, which is what the harvest manager needs. A harvest stops being only the record of a run, but it does not stop being auditable: every operator change is marked, an add never overwrites, and a seed reflects the current contents with the changes on the record, so ADR-0006 point 4's promise that a run's outputs are not lost still holds and nothing is silently rewritten under it. The seed-parent record makes "what was harvested on top of what" answerable, which it was not before.
 
-The cost is that the harvest store is now a mutable, operator-owned surface rather than an append-on-kill log, which is why curation is operator-only, marked, non-overwriting, size-bounded, atomic, and this-node-only. This builds on ADR-0006 (the harvest store), 0089 (seed-from-a-harvest), 0084 and 0092 (a restart's and an end's handling of a temporary agent and its harvest), 0005 (operator-only access) and 0013 (the mesh boundary); it amends ADR-0006 point 4 and supersedes nothing.
+The cost is that the harvest store is now a mutable, operator-owned surface rather than an append-on-kill log, which is why curation is operator-only, marked, non-overwriting, size-bounded, atomic, and this-node-only. This builds on ADR-0006 (the harvest store), 0089 (seed-from-a-harvest), 0084 and 0092 (a restart's and an end's handling of a temporary agent and its harvest), 0005 (operator-only access) and 0013 (the mesh boundary); it amends ADR-0006 point 4 and ADR-0089's seeded-agent note, and supersedes nothing.
