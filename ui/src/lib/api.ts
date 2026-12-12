@@ -62,8 +62,21 @@ export interface Agent {
   // answers names the channel a temporary agent answers in because it was
   // launched onto it (ADR-0079)
   answers?: string;
-  // mode is the agent's permission mode: ask, auto or plan (ADR-0094)
+  // mode is the agent's permission mode in effect: ask, auto or plan (ADR-0094)
   mode?: string;
+  // mode_set is the agent's own mode; absent for none, which is ask
+  mode_set?: string;
+  // mode_from are the tags the mode in effect is taken from where it is not
+  // the agent's own
+  mode_from?: string[];
+}
+
+// AgentMode is an agent's own mode, the mode in effect, and the tags the mode
+// in effect is taken from where they differ (ADR-0094 point 6).
+export interface AgentMode {
+  set: string;
+  mode: string;
+  from?: string[];
 }
 
 export interface NodeInfo {
@@ -350,8 +363,9 @@ export const agentAction = (name: string, action: "start" | "stop" | "restart") 
 // An empty channel leaves it to pao, which picks the node's only channel.
 // spawn starts a temporary agent; an empty user is the node's owner, whom the
 // operator acts for (ADR-0078). A seed, a harvest's id, makes its working
-// directory from that harvest; empty starts it fresh (ADR-0089).
-export const spawn = (recipe: string, name: string, channel = "", user = "", takeOver = false, seed = "") =>
+// directory from that harvest; empty starts it fresh (ADR-0089). A mode is
+// the agent's own permission mode; empty sets none (ADR-0094).
+export const spawn = (recipe: string, name: string, channel = "", user = "", takeOver = false, seed = "", mode = "") =>
   call<Spawned>("POST", "/v1/temp", {
     recipe,
     name,
@@ -359,6 +373,7 @@ export const spawn = (recipe: string, name: string, channel = "", user = "", tak
     ...(user ? { user } : {}),
     ...(takeOver ? { take_over: true } : {}),
     ...(seed ? { seed } : {}),
+    ...(mode ? { mode } : {}),
   });
 // kill ends a temporary agent, harvesting it first; with collect false it is
 // ended with nothing kept (ADR-0092).
@@ -859,6 +874,10 @@ const taskPath = (id: string) => `/v1/tasks/${encodeURIComponent(id)}`;
 
 export const changeAgentTags = (name: string, add: string[], remove: string[]) =>
   call<{ tags: string[] }>("PATCH", `/v1/agents/${encodeURIComponent(name)}/tags`, { add, remove });
+// setAgentMode sets an agent's own permission mode, from its next call
+// (ADR-0094 point 6).
+export const setAgentMode = (name: string, mode: string) =>
+  call<AgentMode>("PUT", `/v1/agents/${encodeURIComponent(name)}/mode`, { mode });
 export const commentTask = (id: string, comment: string) => call<Task>("POST", `${taskPath(id)}/comment`, { comment });
 export const editTask = (id: string, edit: TaskEdit) => call<Task>("PATCH", taskPath(id), edit);
 export const releaseTask = (id: string, reason: string) => call<Task>("POST", `${taskPath(id)}/release`, { reason });
