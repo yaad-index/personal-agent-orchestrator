@@ -58,6 +58,40 @@ func TestAnAgentsModeDecidesWhatNothingElseDid(t *testing.T) {
 	assert.Equal(t, map[string]string{"a": "auto", "b": "plan"}, modes)
 }
 
+// TestAnAutoAgentWhoseWorkdirIsInPaosStateWorksInItUnasked runs a temporary
+// agent's case on a real node: its workdir is inside pao's state, and auto
+// mode lets it name its workdir and the directories in it, while pao's state
+// beside them is still asked about.
+func TestAnAutoAgentWhoseWorkdirIsInPaosStateWorksInItUnasked(t *testing.T) {
+	var state string
+	n := startNodeWith(t, map[string]string{"t": ""}, func(_, _ string, cfg *config.Config) {
+		state = cfg.Orchestrator.StateDir
+		wd := filepath.Join(state, "temp", "t")
+		require.NoError(t, os.MkdirAll(filepath.Join(wd, "sub"), 0o700))
+		for i := range cfg.Profiles {
+			cfg.Profiles[i].Mode = core.ModeAuto
+			cfg.Profiles[i].Workdir = wd
+		}
+	})
+	ask := func(command string) gate.Decision {
+		in, err := json.Marshal(map[string]string{"command": command})
+		require.NoError(t, err)
+		d, err := gate.Ask(context.Background(), n.gateSock, gate.Request{Agent: "t", Tool: "Bash", Input: in})
+		require.NoError(t, err)
+		return d
+	}
+
+	for _, c := range []string{"cd sub && make build", "make -C sub", "make -C .", "touch sub/new"} {
+		d := ask(c)
+		assert.True(t, d.Allow, c)
+		assert.Equal(t, gate.ViaMode, d.Via, c)
+	}
+	d := ask("make -C ..")
+	assert.False(t, d.Allow, "pao's state beside its workdir is still asked about")
+	assert.Contains(t, d.Reason, "one of pao's own places")
+	assert.False(t, ask("touch "+filepath.Join(state, "policy.json")).Allow)
+}
+
 func TestModeOfIsTheNarrowestOfTheAgentsFileAndItsTagsNow(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "a", Tags: []string{"x"}, Mode: core.ModeAuto}))
@@ -116,5 +150,34 @@ func TestPaosPlacesAreNamedFromTheWorkdirAndRealPaths(t *testing.T) {
 	assert.False(t, o.Paos("a", "/tmp/x"))
 	assert.False(t, o.Paos("t", filepath.Join(own, "x")), "a temporary agent's own files inside pao's state")
 	assert.True(t, o.Paos("t", filepath.Join(state, "temp", "other", "x")), "not another's")
+	require.NoError(t, os.MkdirAll(filepath.Join(own, "sub"), 0o700))
+	assert.False(t, o.Paos("t", own), "its workdir itself")
+	assert.False(t, o.Paos("t", "."), "its workdir, named relatively")
+	assert.False(t, o.Paos("t", "sub"), "a directory in its workdir")
+	assert.False(t, o.Paos("t", "sub/new"), "a file not made yet")
+	assert.True(t, o.Paos("t", ".."), "the directory around its workdir")
+	assert.True(t, o.Paos("t", filepath.Join(state, "temp")))
+	require.NoError(t, reg.Add(core.Profile{Name: "is", Workdir: state}))
+	require.NoError(t, reg.Add(core.Profile{Name: "holds", Workdir: dir}))
+	assert.True(t, o.Paos("is", "x"), "a workdir that is one of pao's places is not the agent's there")
+	assert.True(t, o.Paos("holds", "state/policy.json"), "nor is one of pao's places inside its workdir")
 	assert.True(t, o.Paos("nowd", "x"), "a relative path with no workdir to take it from is asked")
+}
+
+// A relative workdir is not one, whatever it resolves to from the daemon's own
+// directory: it exempts nothing inside pao's places from the floor.
+func TestARelativeWorkdirExemptsNothingInPaosPlaces(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	inState := filepath.Join(state, "temp", "x")
+	require.NoError(t, os.MkdirAll(inState, 0o700))
+	require.NoError(t, os.Symlink(inState, filepath.Join(dir, "link")))
+	t.Chdir(dir)
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "rel", Workdir: "link"}))
+	o := ownedFiles{roots: agentRoots(reg, ""), fences: func() []string { return []string{state} },
+		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
+
+	assert.True(t, o.Paos("rel", filepath.Join(inState, "f")))
+	assert.True(t, o.Paos("rel", "f"), "nor is a relative path taken from it")
 }
