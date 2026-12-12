@@ -18,6 +18,21 @@ export class APIError extends Error {
   }
 }
 
+// mustBeOK throws for an answer that is not a success, with the node's reason
+// when it gave one.
+async function mustBeOK(res: Response): Promise<void> {
+  if (res.status === 401) throw new Unauthorized();
+  if (res.ok) return;
+  let msg = res.statusText;
+  try {
+    const j = await res.json();
+    if (j && typeof j.error === "string") msg = j.error;
+  } catch {
+    // not JSON: keep the status text
+  }
+  throw new APIError(res.status, msg);
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { "X-Pao-UI": "1" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -27,17 +42,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (res.status === 401) throw new Unauthorized();
-  if (!res.ok) {
-    let msg = res.statusText;
-    try {
-      const j = await res.json();
-      if (j && typeof j.error === "string") msg = j.error;
-    } catch {
-      // not JSON: keep the status text
-    }
-    throw new APIError(res.status, msg);
-  }
+  await mustBeOK(res);
   // An answer with no body, such as 204 or 202, has nothing to read.
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -547,6 +552,17 @@ export const clearDefault = (channel: string) =>
 export interface HarvestFile {
   path: string;
   size: number;
+  // when the operator added it; absent for a file the run left
+  added?: string;
+}
+
+// HarvestChange is one change the operator made to a harvest after its run.
+export interface HarvestChange {
+  time: string;
+  by: string;
+  op: "add" | "delete" | "label";
+  path?: string;
+  label?: string;
 }
 
 export interface HarvestSkip {
@@ -559,6 +575,12 @@ export interface Harvest {
   agent: string;
   // the recipe the agent was spawned from; absent where it is not known
   recipe?: string;
+  // the harvest its working directory was made from; fresh, made from its
+  // recipe's source; neither, not recorded
+  seed?: string;
+  fresh?: boolean;
+  // the operator's name for it
+  label?: string;
   tags: string[];
   requester: string;
   time: string;
@@ -567,6 +589,7 @@ export interface Harvest {
   bytes: number;
   skipped?: HarvestSkip[];
   skipped_total?: number;
+  changes?: HarvestChange[];
 }
 
 export interface Rejected {
@@ -592,6 +615,22 @@ export const deleteHarvest = (id: string) => call<void>("DELETE", `/v1/harvests/
 // A harvested file downloads; the node serves it as an attachment, never as a page.
 export const harvestFileURL = (id: string, path: string) =>
   `/v1/harvests/${encodeURIComponent(id)}/file?${new URLSearchParams({ path })}`;
+// harvestFileBytes reads a harvested file's bytes, for the page to show as
+// text; it is never handed to the browser as a page.
+export async function harvestFileBytes(id: string, path: string): Promise<ArrayBuffer> {
+  const res = await fetch(harvestFileURL(id, path), { credentials: "same-origin", headers: { "X-Pao-UI": "1" } });
+  await mustBeOK(res);
+  return res.arrayBuffer();
+}
+// addHarvestFile adds a file to a harvest, at a path it has no file at.
+export async function addHarvestFile(id: string, path: string, data: Blob): Promise<Harvest> {
+  const res = await fetch(harvestFileURL(id, path), { method: "PUT", credentials: "same-origin", headers: { "X-Pao-UI": "1" }, body: data });
+  await mustBeOK(res);
+  return res.json();
+}
+export const deleteHarvestFile = (id: string, path: string) => call<Harvest>("DELETE", harvestFileURL(id, path));
+// labelHarvest names a harvest; an empty label takes its name away.
+export const labelHarvest = (id: string, label: string) => call<Harvest>("PATCH", `/v1/harvests/${encodeURIComponent(id)}`, { label });
 export const rejected = () => call<Rejected[]>("GET", "/v1/inbound/rejected");
 
 export interface WatchLine {

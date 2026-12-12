@@ -267,3 +267,17 @@ func TestExtraTagsAreRefusedForASpawnOnAnotherNode(t *testing.T) {
 	assert.Contains(t, err.Error(), "not carried to another node")
 	assert.False(t, tmuxHasSession(t, b, "tmp-t"))
 }
+
+// A harvest on another node is read here but changed only on its own node
+// (ADR-0095 point 7): each change names why it is refused.
+func TestAHarvestOnAnotherNodeIsNotChangedFromThisOne(t *testing.T) {
+	_, a, _ := meshWithRecipes(t)
+	ctx := context.Background()
+	_, err := a.client.AddHarvestFile(ctx, "n-b:x-1", "f", []byte("x"))
+	assert.ErrorContains(t, err, "400")
+	assert.ErrorContains(t, err, "changed on that node")
+	_, err = a.client.DeleteHarvestFile(ctx, "n-b:x-1", "f")
+	assert.ErrorContains(t, err, "changed on that node")
+	_, err = a.client.LabelHarvest(ctx, "n-b:x-1", "x")
+	assert.ErrorContains(t, err, "changed on that node")
+}

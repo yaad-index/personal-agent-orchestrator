@@ -38,7 +38,7 @@ func workdir(t *testing.T) string {
 
 func harvest(t *testing.T, s *Store, agent string, tags []string, wd string) Manifest {
 	t.Helper()
-	m, err := s.Harvest(context.Background(), agent, "", tags, wd, access.Operator)
+	m, err := s.Harvest(context.Background(), agent, "", Origin{}, tags, wd, access.Operator)
 	require.NoError(t, err)
 	return m
 }
@@ -177,7 +177,7 @@ func TestAFailedHarvestIsNeverListedAndLeavesNoStaging(t *testing.T) {
 	write(t, wd, "z-locked", "x", 0o000)
 	s, root := newStore(t, nil)
 
-	_, err := s.Harvest(context.Background(), "a", "", nil, wd, access.Operator)
+	_, err := s.Harvest(context.Background(), "a", "", Origin{}, nil, wd, access.Operator)
 	require.Error(t, err, "a file that cannot be read is an error, not a silent gap")
 
 	list, err := s.List(access.Operator)
@@ -195,7 +195,7 @@ func TestCancelledContextAbortsCleanly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := s.Harvest(ctx, "a", "", nil, wd, access.Operator)
+	_, err := s.Harvest(ctx, "a", "", Origin{}, nil, wd, access.Operator)
 	require.Error(t, err)
 	entries, _ := os.ReadDir(root)
 	assert.Empty(t, entries)
@@ -204,7 +204,7 @@ func TestCancelledContextAbortsCleanly(t *testing.T) {
 func TestHarvestRefusesABadAgentName(t *testing.T) {
 	s, root := newStore(t, nil)
 	for _, name := range []string{"", "../x", "a/b", "A"} {
-		_, err := s.Harvest(context.Background(), name, "", nil, workdir(t), access.Operator)
+		_, err := s.Harvest(context.Background(), name, "", Origin{}, nil, workdir(t), access.Operator)
 		require.Error(t, err, name)
 	}
 	_, err := os.Stat(root)
@@ -213,7 +213,7 @@ func TestHarvestRefusesABadAgentName(t *testing.T) {
 
 func TestHarvestOfAMissingWorkdirFails(t *testing.T) {
 	s, _ := newStore(t, nil)
-	_, err := s.Harvest(context.Background(), "a", "", nil, filepath.Join(t.TempDir(), "nope"), access.Operator)
+	_, err := s.Harvest(context.Background(), "a", "", Origin{}, nil, filepath.Join(t.TempDir(), "nope"), access.Operator)
 	require.Error(t, err, "a workdir that is gone is an error, so a caller never believes it was harvested")
 }
 
@@ -239,10 +239,10 @@ func TestTagsAreCopiedNotShared(t *testing.T) {
 func TestRequesterIsRecorded(t *testing.T) {
 	wd := workdir(t)
 	s, _ := newStore(t, nil)
-	m, err := s.Harvest(context.Background(), "a", "", nil, wd, access.Agent("boss"))
+	m, err := s.Harvest(context.Background(), "a", "", Origin{}, nil, wd, access.Agent("boss"))
 	require.NoError(t, err)
 	assert.Equal(t, "agent:boss", m.Requester)
-	m, err = s.Harvest(context.Background(), "a", "", nil, wd, access.Subject{})
+	m, err = s.Harvest(context.Background(), "a", "", Origin{}, nil, wd, access.Subject{})
 	require.NoError(t, err)
 	assert.Equal(t, "unknown", m.Requester)
 }
@@ -419,7 +419,7 @@ func TestALineageIsTheHarvestsOfOneRecipeTheReaderMayRead(t *testing.T) {
 	s, _ := newStore(t, tagReader{agent: "reader", scope: "team"}, WithClock(func() time.Time { clock = clock.Add(time.Minute); return clock }))
 	of := func(agent, recipe string, tags ...string) Manifest {
 		t.Helper()
-		m, err := s.Harvest(context.Background(), agent, recipe, tags, wd, access.Operator)
+		m, err := s.Harvest(context.Background(), agent, recipe, Origin{}, tags, wd, access.Operator)
 		require.NoError(t, err)
 		return m
 	}
