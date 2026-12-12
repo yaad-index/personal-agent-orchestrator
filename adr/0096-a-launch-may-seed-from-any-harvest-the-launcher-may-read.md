@@ -2,7 +2,7 @@
 
 **Status:** Proposed (2026-12-12)
 
-**Builds on:** 0089, 0006, 0084, 0095, 0065, 0012. **Amends:** 0089 point 5 (a harvest not of the recipe's lineage is no longer refused as a seed) and point 2 (a launch may seed from any harvest the launcher may read, not only one of its recipe's lineage). **Supersedes:** nothing.
+**Builds on:** 0089, 0006, 0084, 0095, 0065, 0012. **Amends:** 0089 point 5 (a harvest not of the recipe's lineage is no longer refused as a seed), point 2 (a launch may seed from any harvest the launcher may read, not only one of its recipe's lineage), and point 4 (its seed note is extended by point 3 below to name a harvest of another recipe, or of none). **Supersedes:** nothing.
 
 ## Context
 
@@ -12,7 +12,7 @@ A harvest's files are just files. What refuses them across recipes is a rule abo
 
 ## Decision
 
-1. **Any harvest the launcher may read may seed any recipe's launch.** ADR-0089 point 5's refusal of a harvest "not of the recipe's lineage" is lifted: the seed need not belong to the launched recipe's lineage. The recipe still decides the profile, tags and account (ADR-0089 point 3); the harvest supplies only the working directory's files, so **no capability rides in from the harvest**, whatever recipe or agent it came from.
+1. **Any harvest the launcher may read may seed any recipe's launch.** ADR-0089 point 5's refusal of a harvest "not of the recipe's lineage" is lifted: the seed need not belong to the launched recipe's lineage. The recipe still decides the profile, tags and account (ADR-0089 point 3), so **no pao capability rides in from the harvest**, whatever recipe or agent it came from. Its **files** can, though: a harvest may hold a secret a run left in its working directory (a `.env`, a token in `.git/config`, a transcript), and across recipes those files land with an agent whose tools and egress may reach further than the agent that wrote them. That file-borne exposure, not any pao capability, is the new risk, and it is why point 4 keeps cross-lineage seeding operator-only.
 
 2. **What ADR-0089 keeps, it still keeps.** The seed must be a **complete** harvest (point 5); the recipe's template must name an instructions file or the launch is refused, since the agent is told what it continues (point 4); a seed is **not carried to another node** (point 5); and the harvest is **copied, never moved**, through a root opened on the new directory (point 3, ADR-0095). Only the lineage-match requirement is lifted.
 
@@ -30,6 +30,8 @@ A harvest's files are just files. What refuses them across recipes is a rule abo
 
 ## Consequences
 
-The operator can start an agent from any harvest, a recipe-less one a restart left included, through the launch dialog they already use, choosing the recipe that governs the new agent while the harvest only carries the files forward. ADR-0089's safety holds unchanged: the recipe decides capability, the harvest is copied not moved, an incomplete harvest is still refused, and the instructions block still tells the agent what it continues and now where it came from. The one rule lifted is lineage-matching, which bounded which files could feed which recipe and never bounded capability, so lifting it widens what the operator can seed without widening what a seeded agent may do.
+The operator can start an agent from any harvest, a recipe-less one a restart left included, through the launch dialog they already use, choosing the recipe that governs the new agent while the harvest only carries the files forward. ADR-0089's safety holds where it bounded pao capability: the recipe decides profile, tags and account, the harvest is copied not moved, an incomplete harvest is still refused, and the instructions block still tells the agent what it continues and now where it came from.
+
+What lineage-matching also did, though, was keep a recipe's files within that recipe, and lifting it lets the operator carry any harvest's files into any recipe. Those files may hold secrets a run left behind (a `.env`, a token, a transcript) that now reach an agent whose tools and egress may be wider than the one that wrote them. That file-borne exposure is the new risk: it rides in the files, not in any pao capability, and it is why cross-lineage seeding is the operator's alone for now.
 
 Cross-lineage seeding is operator-only for now, because an agent reaching another recipe's harvest is a wider reach than an agent reaching its own lineage, and that wider reach is a decision of its own. This builds on ADR-0089 (the seed it generalizes), 0006 and 0084 (the harvest, and the untagged one a restart leaves), 0095 (the curated harvest), 0065 and 0012 (recipe-as-template and operator authority); it amends ADR-0089 points 2 and 5 and supersedes nothing.
