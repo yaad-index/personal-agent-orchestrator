@@ -309,18 +309,20 @@ tags:
     tools: [github__pull_request_read, github__pull_request_review_write]
     policy:
       - {tool: github__pull_request_review_write, match: '(?i)"event":"(approve|request_changes)"', effect: deny}
+      - {tool: github__pull_request_review_write, match: '(?i)"method":"(delete_pending|resolve_thread|unresolve_thread)"', effect: deny}
   merger:
     tools: [github__merge_pull_request]
     policy:
       - {tool: github__merge_pull_request, effect: ask}
 ```
 
-- **The deny** refuses an approval or a change request. It is checked before anything else: an operator's "always" answer and a task's standing authorization don't reach past it.
-  - It matches the call's input as pao reads it, with keys sorted, escapes decoded and no spaces, so an escaped or reordered spelling is the same call.
-  - `(?i)` catches a lower-case value or key too.
-- **A comment**, or a review left pending with no event, isn't the rule's. It goes through the gate as any write does.
+- **The denies** are checked before anything else: an operator's "always" answer and a task's standing authorization don't reach past them.
+  - The first refuses an approval or a change request.
+  - The second keeps the tool to posting a review: deleting a pending review, and resolving or unresolving a thread, are refused. It lists the methods it refuses, so a method a later version of the server adds is not refused. Check the tool's methods when you upgrade the server.
+  - Each matches the call's input as pao reads it, with keys sorted, escapes decoded and no spaces, so an escaped or reordered spelling is the same call. `(?i)` catches a lower-case value or key too.
+- **A comment**, or a review left pending with no event, isn't the rules'. It goes through the gate as any write does. A task's standing authorization covers a tool, never one argument of it, so for a reviewer's task it covers every call of the tool the denies leave.
 - **The ask** puts every merge to the operator, even for a task under standing authorization. Answering "always" allows that merge once; the next one is asked again.
-- **Both rules** bind the tool for every caller, whichever tag gives it.
+- **Every rule** binds its tool for every caller, whichever tag gives it.
 - **The token:** give the server a fine-grained token scoped to the repositories it reviews. The server filters its tools by a token's scopes only for a classic token, so it is not confirmed that a fine-grained token covers every tool you offer. Check each one works when you set it up.
 
 ## An agent's permission mode

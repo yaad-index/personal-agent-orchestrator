@@ -169,8 +169,8 @@ func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.
 	want := []string{"review COMMENT", "review COMMENT", "review "}
 	require.Equal(t, want, seen())
 
-	// An approval or a change request is refused by the rule, with no
-	// question, however it is spelled.
+	// An approval or a change request, and a review deleted or a thread
+	// resolved, are refused by a rule, with no question, however spelled.
 	for _, args := range []string{
 		`{` + pr + `,"event":"APPROVE"}`,
 		`{` + pr + `,"event":"REQUEST_CHANGES","body":"no"}`,
@@ -181,6 +181,11 @@ func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.
 		`{` + pr + `,"event":"approve"}`,
 		`{` + pr + `,"Event":"APPROVE"}`,
 		`{` + pr + `,"event":"COMMENT","event":"APPROVE"}`,
+		`{"method":"delete_pending","owner":"o","repo":"r","pullNumber":7}`,
+		`{"method":"resolve_thread","owner":"o","repo":"r","pullNumber":7}`,
+		`{"method":"unresolve_thread","owner":"o","repo":"r","pullNumber":7}`,
+		`{"method":"` + u("0072") + `esolve_thread","owner":"o","repo":"r","pullNumber":7}`,
+		`{"Method":"DELETE_PENDING","owner":"o","repo":"r","pullNumber":7}`,
 	} {
 		res := wait(call(review, args))
 		assert.True(t, res.IsError, "%s is refused", args)
