@@ -390,7 +390,6 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// The layer routes by the defaults that belong to their channel's owner.
 	defaultsCtl := newDefaultsAPI(defaults, cfg.Orchestrator.Channels, router.Resolve)
 	defaultsCtl.logs = logChannels
-	defaultsCtl.releaseGone()
 	layer.SetDefaults(defaultsCtl)
 	layer.SetOperatorAccess(func(p core.Profile) bool {
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
@@ -558,6 +557,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			}
 		},
 		Thresholds: registry.Thresholds{UnusedAfter: cfg.Orchestrator.Temp.UnusedAfter, IdleAfter: cfg.Orchestrator.Temp.IdleAfter},
+	}
+	// Each temporary agent is kept on record while it exists, so a restart
+	// takes it back as it does a configured agent (ADR-0093).
+	if mgr.Book, err = temp.LoadBook(filepath.Join(cfg.Orchestrator.StateDir, "temps.json")); err != nil {
+		return err
 	}
 
 	tempOps := &tempAPI{auth: auth, reg: reg, mgr: mgr, store: harvests}
@@ -743,7 +747,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		files = profiles
 	}
 	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithRecipe(recipeOf(cfg.Orchestrator, reg, mgr)))
-	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh}))
+	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh}))
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{tasks}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
 		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy, tagFences(cfg.Orchestrator)),
 		local.WithMount("/mcp", mcpHandler),
@@ -765,6 +769,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// taken back are let go.
 	found, err := adopter{
 		sessions: term.Sessions,
+		temps:    mgr,
 		tokens:   tokens,
 		files:    tokenFiles,
 		follow:   hook.follow,
@@ -787,6 +792,12 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if channelConfig != nil {
 		channelConfig.providers = adapters
 	}
+	// Every channel is known now: the temporary agents taken back are bound to
+	// their channels again. Then each channel a launched agent took is given
+	// back if that agent is gone, and only then, so one taken back keeps the
+	// channel it answers on (ADR-0093).
+	mgr.Rebind()
+	defaultsCtl.releaseGone()
 	// Media an admitted person sends is fetched through the adapter that got it
 	// and kept for its agent (ADR-0045 point 5).
 	box := newInbox(cfg.Orchestrator.StateDir, adapters, reg)

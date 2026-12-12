@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -813,8 +814,8 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 	lineWith(t, svc, person, "scout is killed")
 	defaultIs(t, n, "chat", "bee")
 
-	// A temporary agent does not outlive a restart, so its kill never runs:
-	// the node gives the channel back as it starts.
+	// A temporary agent is taken back by a restart (ADR-0093): it keeps the
+	// channel it took, and answers there as before.
 	svc.push(chatUpdate(6, 15, person, "/pao spawn fake wasp --take-over"))
 	lineWith(t, svc, person, "wasp is ready")
 	defaultIs(t, n, "chat", "wasp")
@@ -822,6 +823,21 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
 	t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
 	n.restart(t)
+	defaultIs(t, n, "chat", "wasp")
+	svc.push(chatUpdate(7, 16, person, "still there"))
+	assert.Equal(t, "echo: [alice]: still there", lineWith(t, svc, person, "still there"), "it answers on the channel it took, across the restart")
+
+	// One whose session ended while pao was down is gone, so its kill never
+	// runs: the node gives the channel back as it starts.
+	stopAndEndSession := func(agent string) {
+		n.stop(t)
+		out, err := exec.Command("tmux", "-L", n.sock, "kill-session", "-t", "=pao-"+agent).CombinedOutput()
+		require.NoError(t, err, string(out))
+		t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
+		t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
+		n.run(t)
+	}
+	stopAndEndSession("wasp")
 	defaultIs(t, n, "chat", "bee")
 
 	// A channel taken free has nothing to put back, and is left with no agent:
@@ -829,9 +845,7 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 	_, err := n.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Recipe: "fake", Name: "moth", Channel: "team"})
 	require.NoError(t, err)
 	defaultIs(t, n, "team", "moth")
-	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
-	t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
-	n.restart(t)
+	stopAndEndSession("moth")
 	defaultIs(t, n, "team", "")
 }
 

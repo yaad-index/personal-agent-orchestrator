@@ -16,9 +16,9 @@ import (
 
 // TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain runs
 // ADR-0084 on a real node: a temporary agent outlives a restart as a session
-// pao has no record of, as ADR-0051 has it. Spawning its name again is refused
-// with how to end it; the operator's kill ends its session and harvests and
-// removes its workdir; the name then spawns afresh.
+// pao has no record of, as one an older pao spawned does (ADR-0093). Spawning
+// its name again is refused with how to end it; the operator's kill ends its
+// session and harvests and removes its workdir; the name then spawns afresh.
 func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
@@ -27,7 +27,9 @@ func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testin
 	workdir := filepath.Join(n.stateDir, "temp", "test")
 	require.NoError(t, os.WriteFile(filepath.Join(workdir, "notes.txt"), []byte("before the restart"), 0o600))
 
-	n.restart(t)
+	n.stop(t)
+	require.NoError(t, os.Remove(filepath.Join(n.stateDir, "temps.json")))
+	n.run(t)
 
 	_, err = exec.Command("tmux", "-L", n.sock, "has-session", "-t", "=pao-test").CombinedOutput()
 	require.NoError(t, err, "its session outlived the restart and was left running")

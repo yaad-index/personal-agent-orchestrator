@@ -67,10 +67,12 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 	} else if live {
 		return harvest.Manifest{}, false, fmt.Errorf("%w in its workdir %s; end it with pao kill %s, which harvests it, then spawn the name again", ErrSessionLives, dir, name)
 	}
-	// No one asked for this harvest: pao takes it on the operator's behalf. The
-	// agent's tags went with the process that spawned it, so the harvest is
-	// the operator's alone to read.
-	manifest, err := m.Harvests.Harvest(ctx, name, "", nil, dir, access.Operator)
+	// No one asked for this harvest: pao takes it on the operator's behalf,
+	// with the recipe and tags the agent's record keeps (ADR-0093). An agent
+	// with no record left its tags with the process that spawned it, so its
+	// harvest is the operator's alone to read.
+	rec, _ := m.Book.get(name)
+	manifest, err := m.Harvests.Harvest(ctx, name, rec.Info.Recipe, rec.Profile.Tags, dir, access.Operator)
 	if err != nil {
 		return harvest.Manifest{}, false, fmt.Errorf("harvest the workdir %s left by a restart (it is kept): %w", dir, err)
 	}
@@ -80,6 +82,7 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 	if err := m.Workdirs.Remove(name); err != nil {
 		return manifest, false, fmt.Errorf("harvested as %s, but the workdir %s could not be removed: %w", manifest.ID, dir, err)
 	}
+	m.forget(name)
 	slog.Info("a temporary agent's workdir left by a restart was harvested and removed", "agent", name, "harvest", manifest.ID)
 	return manifest, true, nil
 }
@@ -111,6 +114,8 @@ func (m *Manager) killOrphan(ctx context.Context, name string, noCollect bool) (
 		if err := m.Workdirs.Remove(name); err != nil {
 			slog.Warn("the workdir of an ended agent could not be removed", "agent", name, "error", err)
 			res.WorkdirKept = true
+		} else {
+			m.forget(name)
 		}
 		return res, nil
 	}
@@ -127,10 +132,7 @@ func (m *Manager) killOrphan(ctx context.Context, name string, noCollect bool) (
 // reclaimed is logged and left; it is tried again when its name is spawned.
 func (m *Manager) ReclaimOrphans(ctx context.Context) {
 	entries, err := os.ReadDir(m.Workdirs.Root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		slog.Warn("could not list the temporary agents' workdirs", "error", err)
 		return
 	}
@@ -144,9 +146,64 @@ func (m *Manager) ReclaimOrphans(ctx context.Context) {
 		lock.Unlock()
 		switch {
 		case errors.Is(err, ErrSessionLives):
-			// left as ADR-0051 point 2 leaves it, while its session runs
+			// left as ADR-0084 point 1 leaves it, while its session runs
 		case err != nil:
 			slog.Warn("a temporary agent's workdir left by a restart was kept", "agent", e.Name(), "error", err)
+		}
+	}
+	// A record whose agent has nothing left, no workdir and no session, is
+	// dropped: there is nothing to take back or harvest.
+	for _, name := range m.Book.names() {
+		lock := m.lockFor(name)
+		lock.Lock()
+		if m.spent(ctx, name) {
+			m.forget(name)
+		}
+		lock.Unlock()
+	}
+}
+
+// spent reports whether name's record names nothing left: no agent of the
+// node, no workdir and no session.
+func (m *Manager) spent(ctx context.Context, name string) bool {
+	if _, _, known := m.Registry.Lookup(name); known {
+		return false
+	}
+	if _, err := os.Stat(m.Workdirs.Dir(name)); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	live, err := m.sessionLives(ctx, name)
+	return err == nil && !live
+}
+
+// Restore takes back the temporary agent recorded under name, whose session
+// outlived the last run of pao (ADR-0093): it is registered as it was, with
+// its profile, tags, user, launcher and the channel it answers on, in the
+// Stopped state, for the caller to follow and mark running as it does a
+// configured agent it takes back. ok is false for a name with no record.
+//
+// Its channel is bound by Rebind, once the node's channels are wired.
+func (m *Manager) Restore(name string) (p core.Profile, ok bool, err error) {
+	rec, ok := m.Book.get(name)
+	if !ok {
+		return core.Profile{}, false, nil
+	}
+	lock := m.lockFor(name)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := m.Registry.AddTemp(rec.Profile, rec.Info); err != nil {
+		return core.Profile{}, false, fmt.Errorf("take back temporary agent %q: %w", name, err)
+	}
+	return rec.Profile, true, nil
+}
+
+// Rebind binds the output of every temporary agent taken back to the channel
+// it was launched onto, as its spawn did. One whose channel the node no longer
+// has is left unbound, and said so in the log.
+func (m *Manager) Rebind() {
+	for _, v := range m.Registry.Temps() {
+		if err := m.Channels.Bind(v.Profile.Name, v.Info.Channel); err != nil {
+			slog.Warn("a temporary agent taken back could not be bound to its channel", "agent", v.Profile.Name, "channel", v.Info.Channel, "error", err)
 		}
 	}
 }
