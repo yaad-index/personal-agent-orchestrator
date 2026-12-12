@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -133,10 +134,13 @@ func paoPlaces(o config.Orchestrator, configPath string, ids *identity.Store) fu
 	}
 }
 
-// Paos reports whether path is in one of pao's own places and not a file
-// agent owns: what an agent in auto mode is asked about naming (ADR-0094
-// point 4). A relative path is from the agent's working directory; with none
-// to take it from, it is reported, so the agent is asked.
+// Paos reports whether path is in one of pao's own places: what an agent in
+// auto mode is asked about naming (ADR-0094 point 4). A directory the agent
+// owns that is inside one of them, as a temporary agent's workdir and every
+// inbox are inside pao's state, is the agent's, all of it, directories
+// included: the same answer as for one outside them. A relative path is from
+// the agent's working directory; with none to take it from, it is reported,
+// so the agent is asked.
 func (o ownedFiles) Paos(agent, path string) bool {
 	if !filepath.IsAbs(path) {
 		if o.workdir == nil {
@@ -148,21 +152,27 @@ func (o ownedFiles) Paos(agent, path string) bool {
 		}
 		path = filepath.Join(wd, path)
 	}
-	real, ok := workfile.Real(path)
-	if !ok {
-		real = filepath.Clean(path)
+	real := realOrClean(path)
+	var roots []string
+	for _, r := range o.roots(agent) {
+		roots = append(roots, realOrClean(r))
 	}
 	for _, f := range o.fences() {
 		if f == "" {
 			continue
 		}
-		fence, ok := workfile.Real(f)
-		if !ok {
-			fence = filepath.Clean(f)
-		}
-		if under(fence, real) {
-			return !o.Owns(agent, path)
+		fence := realOrClean(f)
+		if under(fence, real) && !slices.ContainsFunc(roots, func(r string) bool { return strictlyUnder(fence, r) && under(r, real) }) {
+			return true
 		}
 	}
 	return false
+}
+
+// realOrClean is where p really is, or p cleaned where that cannot be said.
+func realOrClean(p string) string {
+	if real, ok := workfile.Real(p); ok {
+		return real
+	}
+	return filepath.Clean(p)
 }
