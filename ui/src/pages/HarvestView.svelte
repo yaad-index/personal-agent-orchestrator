@@ -235,7 +235,7 @@
           {#each onTop as o, i (o.id)}{i ? ", " : ""}<a class="d-link" href={"#/harvests/" + encodeURIComponent(o.id)}>{name(o)}</a>{/each}.
         {/if}
       </p>
-      {#if h.tags.length}<div class="flex flex-wrap gap-1.5">{#each h.tags as t (t)}<TagChip name={t} />{/each}</div>{/if}
+      {#if h.tags?.length}<div class="flex flex-wrap gap-1.5">{#each h.tags ?? [] as t (t)}<TagChip name={t} />{/each}</div>{/if}
       {#if remote}<p class="text-sm opacity-70">Another node holds this harvest: it is read here, and changed on its own node.</p>{/if}
     </div>
 
