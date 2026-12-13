@@ -283,6 +283,48 @@ tags:
 
 The registry is read at start: a change to it applies when pao restarts.
 
+### A code host's server under a person's identity
+
+A code host's MCP server, such as GitHub's `github-mcp-server`, acts as whoever its token belongs to. When that is a person, a review it posts is theirs, and an approval from it counts as their approval wherever a pull request needs one. So an agent that reviews through it must post comments only, and never merge unasked.
+
+Tags alone can't hold that line. Approving and commenting are the same tool, `pull_request_review_write`, told apart only by its `event` argument. A deny rule on that argument can:
+
+```yaml
+secrets:
+  - name: review-token
+    env: PAO_SECRET_REVIEW
+
+mcp_upstreams:
+  - name: github
+    command: [github-mcp-server, stdio, --toolsets, pull_requests]
+    secret: review-token
+    secret_env: GITHUB_PERSONAL_ACCESS_TOKEN
+    tools:
+      pull_request_read: {risk: read}
+      pull_request_review_write: {}
+      merge_pull_request: {}
+
+tags:
+  reviewer:
+    tools: [github__pull_request_read, github__pull_request_review_write]
+    policy:
+      - {tool: github__pull_request_review_write, match: '(?i)"event":"(approve|request_changes)"', effect: deny}
+      - {tool: github__pull_request_review_write, match: '(?i)"method":"(delete_pending|resolve_thread|unresolve_thread)"', effect: deny}
+  merger:
+    tools: [github__merge_pull_request]
+    policy:
+      - {tool: github__merge_pull_request, effect: ask}
+```
+
+- **The denies** are checked before anything else: an operator's "always" answer and a task's standing authorization don't reach past them.
+  - The first refuses an approval or a change request.
+  - The second keeps the tool to posting a review: deleting a pending review, and resolving or unresolving a thread, are refused. It lists the methods it refuses, so a method a later version of the server adds is not refused. Check the tool's methods when you upgrade the server.
+  - Each matches the call's input as pao reads it, with keys sorted, escapes decoded and no spaces, so an escaped or reordered spelling is the same call. `(?i)` catches a lower-case value or key too.
+- **A comment**, or a review left pending with no event, isn't the rules'. It goes through the gate as any write does. A task's standing authorization covers a tool, never one argument of it, so for a reviewer's task it covers every call of the tool the denies leave.
+- **The ask** puts every merge to the operator, even for a task under standing authorization. Answering "always" allows that merge once; the next one is asked again.
+- **Every rule** binds its tool for every caller, whichever tag gives it.
+- **The token:** give the server a fine-grained token scoped to the repositories it reviews. The server filters its tools by a token's scopes only for a classic token, so it is not confirmed that a fine-grained token covers every tool you offer. Check each one works when you set it up.
+
 ## An agent's permission mode
 
 An agent runs in one of three modes, which decide what the gate does with an action of the agent's own that nothing else decided (ADR-0094). Nothing else means no deny, ask or allow rule, no remembered "always", no task's standing authorization, not one of its own files and not a read.
