@@ -271,6 +271,11 @@ func TestExtraTagsAreRefusedForASpawnOnAnotherNode(t *testing.T) {
 	require.Error(t, err, "a mode too")
 	assert.Contains(t, err.Error(), "not carried to another node")
 	assert.False(t, tmuxHasSession(t, b, "tmp-t"))
+
+	_, err = a.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Recipe: "fake", Name: "tmp-t", Node: "n-b", Checkout: "pull/1/head"})
+	require.Error(t, err, "a checkout too")
+	assert.Contains(t, err.Error(), "not carried to another node")
+	assert.False(t, tmuxHasSession(t, b, "tmp-t"))
 }
 
 // A harvest on another node is read here but changed only on its own node

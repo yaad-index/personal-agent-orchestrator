@@ -47,6 +47,54 @@ type Git struct {
 	URL string
 	// Ref is a branch or tag to check out. Empty means the default branch.
 	Ref string
+	// Checkout is a ref to fetch and check out, detached, in place of Ref:
+	// any ref the remote serves, such as a pull request's head
+	// (pull/<n>/head), or a commit. It is a launch's, not the recipe's, and
+	// needs a Dir.
+	Checkout string
+	// Dir is the directory inside the workdir the repository goes in; empty
+	// is the workdir itself. With one, the workdir's own files, pao's
+	// instructions file among them, are apart from the repository's.
+	Dir string
+}
+
+// checkDir reports whether dir may hold a clone: a clean relative path,
+// below the workdir, none of whose parts is hidden, so it never lands in
+// .git or in a directory pao or a backend keeps (.pao, .claude).
+func checkDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if !filepath.IsLocal(dir) || filepath.Clean(dir) != dir || strings.Contains(dir, `\`) {
+		return fmt.Errorf("%w: git dir %q must be a clean path inside the working directory", ErrBadSource, dir)
+	}
+	for _, part := range strings.Split(filepath.ToSlash(dir), "/") {
+		if strings.HasPrefix(part, ".") {
+			return fmt.Errorf("%w: git dir %q must not be or be inside a hidden directory", ErrBadSource, dir)
+		}
+	}
+	return nil
+}
+
+// checkoutPattern is what a checkout may be: a refname's characters, so it
+// can't be read as an option or as a refspec that writes a local ref.
+var checkoutPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]*$`)
+
+// CheckRef reports whether ref may be fetched as a checkout: a branch, a
+// tag, a ref such as pull/<n>/head, or a commit, and nothing git could take
+// as an option, a refspec, a range or a pattern.
+func CheckRef(ref string) error {
+	switch {
+	case ref == "":
+		return fmt.Errorf("%w: the ref to check out is empty", ErrBadSource)
+	case len(ref) > 255:
+		return fmt.Errorf("%w: the ref to check out is longer than 255 characters", ErrBadSource)
+	case !checkoutPattern.MatchString(ref),
+		strings.Contains(ref, ".."), strings.Contains(ref, "//"), strings.Contains(ref, "/."),
+		strings.HasSuffix(ref, "/"), strings.HasSuffix(ref, "."), strings.HasSuffix(ref, ".lock"):
+		return fmt.Errorf("%w: %q is not a ref to check out: a branch, a tag, a ref such as pull/<n>/head, or a commit", ErrBadSource, ref)
+	}
+	return nil
 }
 
 // Source says what a workdir is made from. Exactly one of Git and Files is set.
@@ -160,6 +208,19 @@ func Validate(src Source) error {
 		if strings.HasPrefix(src.Git.URL, "-") || strings.HasPrefix(src.Git.Ref, "-") {
 			return fmt.Errorf("%w: git url and ref must not start with '-'", ErrBadSource)
 		}
+		if src.Git.Checkout != "" {
+			if err := CheckRef(src.Git.Checkout); err != nil {
+				return err
+			}
+			// A checkout is routinely another's change, a pull request's:
+			// it never lands over the working directory's own files.
+			if src.Git.Dir == "" {
+				return fmt.Errorf("%w: a checkout needs the recipe's git dir, the directory inside the working directory it goes in", ErrBadSource)
+			}
+		}
+		if err := checkDir(src.Git.Dir); err != nil {
+			return err
+		}
 	}
 	if src.Files != nil {
 		return checkFiles(src.Files)
@@ -178,13 +239,37 @@ func (p *Provisioner) clone(ctx context.Context, dir string, g Git) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	if g.Dir != "" {
+		dir = filepath.Join(dir, g.Dir)
+	}
+	if g.Checkout != "" {
+		// A ref that is not a branch or a tag, a pull request's head or a
+		// commit, can't be cloned by name: it is fetched alone into an empty
+		// repository and checked out detached.
+		for _, args := range [][]string{
+			{"init", "--quiet", dir},
+			{"-C", dir, "remote", "add", "origin", "--", g.URL},
+			{"-C", dir, "fetch", "--depth", "1", "--no-tags", "origin", "--", g.Checkout},
+			{"-C", dir, "checkout", "--quiet", "--detach", "FETCH_HEAD"},
+		} {
+			if err := p.git(ctx, g.URL, "checkout "+g.Checkout+" of", args); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	args := []string{"clone", "--depth", "1", "--no-tags"}
 	if g.Ref != "" {
 		args = append(args, "--branch", g.Ref)
 	}
 	args = append(args, "--", g.URL, dir)
-	cmd := exec.CommandContext(ctx, "git", args...)
+	return p.git(ctx, g.URL, "clone", args)
+}
 
+// git runs one git command against location, its errors naming what and
+// location without a password.
+func (p *Provisioner) git(ctx context.Context, location, what string, args []string) error {
+	cmd := exec.CommandContext(ctx, "git", args...)
 	protocols := "https:ssh:git"
 	if p.AllowLocal {
 		protocols += ":file"
@@ -195,13 +280,13 @@ func (p *Provisioner) clone(ctx context.Context, dir string, g Git) error {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		shown := redact(g.URL)
+		shown := redact(location)
 		if ctx.Err() != nil {
-			return fmt.Errorf("git clone %s: %w", shown, ctx.Err())
+			return fmt.Errorf("git %s %s: %w", what, shown, ctx.Err())
 		}
 		// git echoes the location it was given; keep a password out of the error.
-		msg := strings.ReplaceAll(strings.TrimSpace(out.String()), g.URL, shown)
-		return fmt.Errorf("git clone %s: %w: %s", shown, err, msg)
+		msg := strings.ReplaceAll(strings.TrimSpace(out.String()), location, shown)
+		return fmt.Errorf("git %s %s: %w: %s", what, shown, err, msg)
 	}
 	return nil
 }

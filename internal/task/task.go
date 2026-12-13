@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
 // Status is where a task is in its life. pao sets a new task open; the agent
@@ -53,6 +55,11 @@ type Attachments struct {
 	// Secret names the secret the run needs, resolved from the orchestrator
 	// config at run. The task holds only this name.
 	Secret string `yaml:"secret,omitempty" json:"secret,omitempty"`
+	// Checkout is a ref of the recipe's repository the run's working
+	// directory checks out in place of the recipe's own: a pull request's head
+	// (pull/<n>/head), a branch, a tag or a commit. A task with one runs only
+	// on a one-off started for it, from a recipe with a git source.
+	Checkout string `yaml:"checkout,omitempty" json:"checkout,omitempty"`
 }
 
 // Task is one task file.
@@ -233,6 +240,11 @@ func (t Task) Validate() error {
 	}
 	if s := t.Attachments.Secret; s != "" && !namePattern.MatchString(s) {
 		return fmt.Errorf("secret %q must be a name: lowercase letters, digits, '-' or '_'", s)
+	}
+	if c := t.Attachments.Checkout; c != "" {
+		if err := workdir.CheckRef(c); err != nil {
+			return err
+		}
 	}
 	if !t.Status.Valid() {
 		return fmt.Errorf("status %q is not a task status", t.Status)

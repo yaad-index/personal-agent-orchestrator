@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -297,4 +298,98 @@ func TestSeedFillsAFreshDirectoryOrLeavesNothing(t *testing.T) {
 		require.ErrorIs(t, err, ErrBadSource, bad)
 	}
 	assert.False(t, called)
+}
+
+// pullRef gives repo a commit only a pull request's head points at, as a
+// code host serves one from a fork, and returns that commit.
+func pullRef(t *testing.T, repo string) string {
+	t.Helper()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	git("checkout", "-q", "-b", "fork")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "pr.txt"), []byte("from a fork"), 0o600))
+	git("add", ".")
+	git("commit", "-q", "-m", "the pull request")
+	sha := git("rev-parse", "HEAD")
+	git("update-ref", "refs/pull/7/head", sha)
+	git("checkout", "-q", "main")
+	git("branch", "-q", "-D", "fork")
+	git("config", "uploadpack.allowAnySHA1InWant", "true")
+	return sha
+}
+
+func TestACheckoutFetchesARefThatIsNoBranchAndChecksItOutDetached(t *testing.T) {
+	repo := makeRepo(t)
+	sha := pullRef(t, repo)
+	p := newProv(t)
+	p.AllowLocal = true
+
+	for name, ref := range map[string]string{"a": "pull/7/head", "b": sha, "c": "feature"} {
+		dir, err := p.Provision(context.Background(), name, Source{Git: &Git{URL: repo, Ref: "main", Checkout: ref, Dir: "repo"}})
+		require.NoError(t, err, ref)
+		dir = filepath.Join(dir, "repo")
+		head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+		require.NoError(t, err)
+		branch, _ := exec.Command("git", "-C", dir, "symbolic-ref", "-q", "HEAD").Output()
+		assert.Empty(t, strings.TrimSpace(string(branch)), "%s is checked out detached", ref)
+		if ref == "feature" {
+			assert.FileExists(t, filepath.Join(dir, "b.txt"))
+			continue
+		}
+		assert.Equal(t, sha, strings.TrimSpace(string(head)), ref)
+		assert.FileExists(t, filepath.Join(dir, "pr.txt"), "the checkout, not the recipe's ref")
+		assert.NoFileExists(t, filepath.Join(dir, "b.txt"))
+	}
+}
+
+func TestACheckoutThatCannotBeFetchedLeavesNothingAndHidesThePassword(t *testing.T) {
+	repo := makeRepo(t)
+	p := newProv(t)
+	p.AllowLocal = true
+	_, err := p.Provision(context.Background(), "a", Source{Git: &Git{URL: repo, Checkout: "pull/99/head", Dir: "repo"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "checkout pull/99/head")
+	_, err = p.Provision(context.Background(), "a", Source{Git: &Git{URL: "https://user:hunter2@127.0.0.1:1/x.git", Checkout: "pull/1/head", Dir: "repo"}})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "hunter2")
+	assert.Empty(t, entries(t, p.Root))
+}
+
+func TestOnlyARefIsCheckedOut(t *testing.T) {
+	for _, ok := range []string{"main", "pull/7/head", "v1.2.0", "feature/x_y", "0123abcd", "refs/pull/7/merge"} {
+		assert.NoError(t, CheckRef(ok), ok)
+	}
+	for _, bad := range []string{"", "-x", "--upload-pack=x", "a:b", "+main:main", "main..dev", "a^", "a~1", "a*", "a b", "a//b", "a/", "a.", "a.lock", "a/.b", ".a", "a\nb", strings.Repeat("a", 256)} {
+		assert.ErrorIs(t, CheckRef(bad), ErrBadSource, "%q", bad)
+	}
+	assert.ErrorIs(t, Validate(Source{Git: &Git{URL: "https://example.com/x.git", Checkout: "a:b", Dir: "repo"}}), ErrBadSource)
+	assert.NoError(t, Validate(Source{Git: &Git{URL: "https://example.com/x.git", Checkout: "main", Dir: "repo"}}))
+	assert.ErrorIs(t, Validate(Source{Git: &Git{URL: "https://example.com/x.git", Checkout: "main"}}), ErrBadSource, "a checkout needs a dir")
+}
+
+func TestARepositoryGoesInItsDirInsideTheWorkdir(t *testing.T) {
+	repo := makeRepo(t)
+	pullRef(t, repo)
+	p := newProv(t)
+	p.AllowLocal = true
+
+	dir, err := p.Provision(context.Background(), "a", Source{Git: &Git{URL: repo, Dir: "repo"}})
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(dir, "repo", "a.txt"))
+	assert.Equal(t, []string{"repo"}, entries(t, dir), "the workdir's own top is the workdir's")
+
+	dir, err = p.Provision(context.Background(), "b", Source{Git: &Git{URL: repo, Checkout: "pull/7/head", Dir: "src/repo"}})
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(dir, "src", "repo", "pr.txt"), "a checkout goes there too")
+	assert.NoFileExists(t, filepath.Join(dir, "pr.txt"))
+
+	for _, bad := range []string{"..", "../x", "/abs", ".pao", "a/.git", ".claude/x", "./repo", "repo/", "a//b", `a\b`} {
+		_, err := p.Provision(context.Background(), "c", Source{Git: &Git{URL: repo, Dir: bad}})
+		assert.ErrorIs(t, err, ErrBadSource, "%q", bad)
+	}
+	assert.Equal(t, []string{"a", "b"}, entries(t, p.Root), "a refused dir leaves nothing")
 }

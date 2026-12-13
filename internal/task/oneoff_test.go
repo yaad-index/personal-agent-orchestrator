@@ -30,7 +30,7 @@ type fakeOneOffs struct {
 }
 
 func (f *fakeOneOffs) Recipes() []Recipe { return f.recipes }
-func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret string, tags []string) (string, string, error) {
+func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (string, string, error) {
 	if f.block != nil {
 		<-f.block
 	}
@@ -44,6 +44,9 @@ func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, sec
 	entry := owner.String() + " " + recipe + " -> " + name
 	if secret != "" {
 		entry += " with " + secret
+	}
+	if checkout != "" {
+		entry += " at " + checkout
 	}
 	f.spawned = append(f.spawned, entry)
 	if f.tags == nil {
@@ -483,11 +486,11 @@ type countingOneOffs struct {
 	spawns int
 }
 
-func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret string, tags []string) (string, string, error) {
+func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (string, string, error) {
 	c.mu.Lock()
 	c.spawns++
 	c.mu.Unlock()
-	return c.fakeOneOffs.Spawn(ctx, owner, recipe, secret, tags)
+	return c.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, tags)
 }
 
 func (c *countingOneOffs) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.spawns }

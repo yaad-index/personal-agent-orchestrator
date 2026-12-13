@@ -76,6 +76,9 @@ type SpawnRequestJSON struct {
 	// Mode is the agent's own permission mode, ask, auto or plan (ADR-0094);
 	// empty sets none, which is ask unless a tag it carries sets one.
 	Mode string `json:"mode,omitempty"`
+	// Checkout is a ref its workdir checks out in place of its recipe's: a
+	// pull request's head (pull/<n>/head), a branch, a tag or a commit.
+	Checkout string `json:"checkout,omitempty"`
 	// Seed makes its workdir from a harvest, in place of the recipe's source:
 	// the id of any harvest the operator may read (ADR-0096), or "latest", the
 	// newest of the recipe's lineage. Empty starts it fresh (ADR-0089).

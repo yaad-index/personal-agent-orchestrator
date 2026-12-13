@@ -150,19 +150,19 @@ func (a tempAPI) Spawn(ctx context.Context, sr local.SpawnRequestJSON) (string, 
 		}
 		switch {
 		case a.cmds.node.Knows(node):
-			if len(tags) > 0 || sr.User != "" || sr.TakeOver || sr.Seed != "" || sr.Mode != "" {
+			if len(tags) > 0 || sr.User != "" || sr.TakeOver || sr.Seed != "" || sr.Mode != "" || sr.Checkout != "" {
 				// Grants, tags, channel defaults, harvests and a mode are this
 				// node's own (single machine): another node would not carry
 				// them, so they are refused, not dropped. An agent spawned
 				// there is output only.
-				return "", translated{local.ErrBadRequest, errors.New("extra tags, a user, take over, a seed and a mode are not carried to another node; spawn without them, or on this node")}
+				return "", translated{local.ErrBadRequest, errors.New("extra tags, a user, take over, a seed, a mode and a checkout are not carried to another node; spawn without them, or on this node")}
 			}
 			return a.cmds.Spawn(ctx, node, recipe, name, channel)
 		case node != a.cmds.self:
 			return "", translated{local.ErrBadRequest, fmt.Errorf("no node %q in the mesh", node)}
 		}
 	}
-	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: recipe, Name: name, Channel: channel, Tags: tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Requester: access.Operator})
+	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: recipe, Name: name, Channel: channel, Tags: tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: access.Operator})
 	return p.Name, translate(err)
 }
 

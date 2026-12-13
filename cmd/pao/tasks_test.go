@@ -47,9 +47,9 @@ func TestTasksShowPrintsTheTask(t *testing.T) {
 func TestTasksCreateSendsTheTask(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, sampleTask) })
 	var out bytes.Buffer
-	require.NoError(t, TasksCreateCmd{NodeFlags: s.flags(t), Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tag: []string{"reports", "team"}, Secret: "report-api", Tool: []string{"Read"}}.run(&out))
+	require.NoError(t, TasksCreateCmd{NodeFlags: s.flags(t), Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tag: []string{"reports", "team"}, Secret: "report-api", Checkout: "pull/7/head", Tool: []string{"Read"}}.run(&out))
 	assert.Equal(t, "POST /v1/tasks", s.path)
-	assert.JSONEq(t, `{"title":"Weekly report","description":"Write it.","done":"Posted.","tags":["reports","team"],"attachments":{"tools":["Read"],"secret":"report-api"}}`, s.body)
+	assert.JSONEq(t, `{"title":"Weekly report","description":"Write it.","done":"Posted.","tags":["reports","team"],"attachments":{"tools":["Read"],"secret":"report-api","checkout":"pull/7/head"}}`, s.body)
 	assert.Equal(t, sampleTask.ID+"\n", out.String())
 }
 

@@ -71,9 +71,12 @@ type Manifest struct {
 	// Seed is the harvest the agent's working directory was made from, and
 	// Fresh says it was made fresh, from its recipe's source. With neither,
 	// what it was made from was not recorded.
-	Seed  string   `json:"seed,omitempty"`
-	Fresh bool     `json:"fresh,omitempty"`
-	Tags  []string `json:"tags"`
+	Seed  string `json:"seed,omitempty"`
+	Fresh bool   `json:"fresh,omitempty"`
+	// Checkout is the ref a fresh workdir checked out in place of its
+	// recipe's, as a review checks out a pull request's head; empty for none.
+	Checkout string   `json:"checkout,omitempty"`
+	Tags     []string `json:"tags"`
 	// Label is the operator's name for the harvest, empty for none. Its id
 	// stays what seeds and lineages name it by.
 	Label string `json:"label,omitempty"`
@@ -177,6 +180,9 @@ func New(root string, a access.Authorizer, opts ...Option) *Store {
 type Origin struct {
 	Seed  string
 	Fresh bool
+	// Checkout is the ref a fresh workdir checked out; empty for its
+	// recipe's own.
+	Checkout string
 }
 
 // Harvest copies the files under workdir into a new harvest of agent, spawned
@@ -197,7 +203,7 @@ func (s *Store) Harvest(ctx context.Context, agent, recipe string, origin Origin
 		return Manifest{}, err
 	}
 	m := Manifest{
-		ID: id, Agent: agent, Recipe: recipe, Seed: origin.Seed, Fresh: origin.Fresh && origin.Seed == "", Tags: slices.Clone(tags), Requester: requesterName(requester),
+		ID: id, Agent: agent, Recipe: recipe, Seed: origin.Seed, Fresh: origin.Fresh && origin.Seed == "", Checkout: origin.Checkout, Tags: slices.Clone(tags), Requester: requesterName(requester),
 		Time: now, Complete: true, Files: []File{},
 	}
 

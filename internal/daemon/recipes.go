@@ -44,7 +44,7 @@ func recipeOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager) fu
 			v.Tags = append(v.Tags, local.RecipeTagJSON{Name: t, Bundle: ok, Tools: nonNil(b.Tools), Skills: nonNil(b.Skills)})
 		}
 		if g := r.Workdir.Git; g != nil {
-			v.Workdir.Git = &local.RecipeGitJSON{URL: hideUserInfo(g.URL), Ref: g.Ref}
+			v.Workdir.Git = &local.RecipeGitJSON{URL: hideUserInfo(g.URL), Ref: g.Ref, Dir: g.Dir}
 		}
 		for f := range r.Workdir.Files {
 			v.Workdir.Files = append(v.Workdir.Files, f)

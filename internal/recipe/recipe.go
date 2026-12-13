@@ -86,6 +86,9 @@ type Workdir struct {
 type Git struct {
 	URL string `yaml:"url"`
 	Ref string `yaml:"ref"`
+	// Dir is the directory inside the working directory the repository is
+	// cloned into; empty is the working directory itself.
+	Dir string `yaml:"dir"`
 }
 
 // AccountName is the account a spawn draws on: the recipe's own, or else its
@@ -101,7 +104,7 @@ func (r Recipe) AccountName() string {
 func (r Recipe) Source() workdir.Source {
 	var src workdir.Source
 	if r.Workdir.Git != nil {
-		src.Git = &workdir.Git{URL: r.Workdir.Git.URL, Ref: r.Workdir.Git.Ref}
+		src.Git = &workdir.Git{URL: r.Workdir.Git.URL, Ref: r.Workdir.Git.Ref, Dir: r.Workdir.Git.Dir}
 	}
 	if r.Workdir.Files != nil {
 		src.Files = make(map[string][]byte, len(r.Workdir.Files))

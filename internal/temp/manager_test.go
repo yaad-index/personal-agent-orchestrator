@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1331,4 +1332,82 @@ func TestOnlyTheOperatorLaunchesAnAgentInAutoMode(t *testing.T) {
 	p, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "c", Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Equal(t, core.Mode(""), p.Mode, "none asked sets none")
+}
+
+// reviewRepo is a repository whose only commit with pr.txt is a pull
+// request's head, on no branch, as a code host serves a fork's; and a recipe
+// that clones it.
+func reviewRepo(t *testing.T) (repo, recipeBody string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo = t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q", "-b", "main")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("main"), 0o600))
+	git("add", ".")
+	git("commit", "-q", "-m", "one")
+	git("checkout", "-q", "-b", "fork")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "pr.txt"), []byte("the change"), 0o600))
+	git("add", ".")
+	git("commit", "-q", "-m", "the pull request")
+	git("update-ref", "refs/pull/7/head", "HEAD")
+	git("checkout", "-q", "main")
+	git("branch", "-q", "-D", "fork")
+	body := strings.Replace(recipeYAML, "name: researcher", "name: reviewer", 1)
+	body = strings.Replace(body, "workdir:\n  files:\n    README.md: hello\n", "workdir:\n  git:\n    url: "+repo+"\n    dir: repo\n", 1)
+	return repo, body
+}
+
+func TestALaunchChecksOutARefOfItsRecipesRepository(t *testing.T) {
+	_, body := reviewRepo(t)
+	nodir := strings.Replace(strings.Replace(body, "    dir: repo\n", "", 1), "name: reviewer", "name: nodir", 1)
+	e := newEnv(t, map[string]string{"reviewer": body, "researcher": recipeYAML, "nodir": nodir}, func(e *env) { e.prov.AllowLocal = true; e.gate.allow = true })
+	e.m.Auth = allowAgents{}
+	e.m.Carries = carrying("boss", "research")
+	ctx := context.Background()
+
+	p, err := e.m.Spawn(ctx, SpawnRequest{Recipe: "reviewer", Name: "r1", Checkout: "pull/7/head", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(p.Workdir, "repo", "pr.txt"), "the pull request's head, not the recipe's branch, in the recipe's dir")
+	view, ok := e.reg.TempOf("r1")
+	require.True(t, ok)
+	assert.Equal(t, "pull/7/head", view.Info.Checkout)
+	assert.True(t, view.Info.Fresh)
+
+	p, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "reviewer", Name: "r2", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(p.Workdir, "repo", "pr.txt"), "none asked is the recipe's own")
+	assert.FileExists(t, filepath.Join(p.Workdir, "repo", "README.md"))
+
+	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "reviewer", Name: "r3", Checkout: "pull/7/head", Requester: access.Agent("boss")})
+	require.NoError(t, err)
+	require.NotEmpty(t, e.gate.got)
+	assert.Contains(t, string(e.gate.got[len(e.gate.got)-1].Input), `"checkout":"pull/7/head"`, "the gate is shown what an agent's launch checks out")
+
+	res, err := e.m.Kill(ctx, KillRequest{Name: "r1", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, "pull/7/head", res.Harvest.Checkout, "its harvest records what it checked out")
+
+	for why, req := range map[string]SpawnRequest{
+		"a ref that is a refspec":  {Recipe: "reviewer", Name: "x1", Checkout: "a:b"},
+		"a ref that is an option":  {Recipe: "reviewer", Name: "x2", Checkout: "--upload-pack=x"},
+		"a recipe with no git":     {Recipe: "researcher", Name: "x3", Checkout: "main"},
+		"a seed with the checkout": {Recipe: "reviewer", Name: "x4", Checkout: "main", Seed: SeedLatest},
+		"a recipe with no git dir": {Recipe: "nodir", Name: "x5", Checkout: "main"},
+	} {
+		req.Requester = access.Operator
+		_, err := e.m.Spawn(ctx, req)
+		assert.ErrorIs(t, err, ErrBadRequest, why)
+		if req.Seed != "" {
+			assert.ErrorContains(t, err, "a seed and a checkout can't go together", why)
+		}
+		_, ok := e.reg.TempOf(req.Name)
+		assert.False(t, ok, why)
+	}
 }
