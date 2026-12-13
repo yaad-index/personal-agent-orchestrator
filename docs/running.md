@@ -325,6 +325,49 @@ tags:
 - **Every rule** binds its tool for every caller, whichever tag gives it.
 - **The token:** give the server a fine-grained token scoped to the repositories it reviews. The server filters its tools by a token's scopes only for a classic token, so it is not confirmed that a fine-grained token covers every tool you offer. Check each one works when you set it up.
 
+### A server that keeps a session per agent
+
+Some servers keep state for whoever uses them: a browser server keeps cookies, logins and passed bot checks. Mark such a server `per_agent` and each agent gets its own, with nothing to set up per agent beyond the tag (ADR-0100):
+
+```yaml
+mcp_upstreams:
+  - name: browser
+    url: http://browser.internal:8931/mcp
+    secret: browser-token
+    per_agent: true
+    tools:
+      browser_navigate: {}
+      browser_snapshot: {risk: read}
+
+tags:
+  browsing:
+    tools: [browser__browser_navigate, browser__browser_snapshot]
+```
+
+- **One session per agent.** pao opens a session for each agent that uses the server and names the agent on every request of it, in the `Pao-Agent` header. The value is the agent's *handle*:
+  - its name, cut to 46 characters, then `-` and 16 random hex digits, so it always matches `^[a-z0-9][a-z0-9_-]{0,62}$`;
+  - kept in `agent-handles.json` in the state directory, so the agent keeps it across restarts;
+  - never given to another agent. An agent created later under a name used before gets new random digits, so it never sees what the old one left.
+
+  The handle comes from the agent pao authenticated, never from anything the agent sends.
+- **Only agents use it.** The operator is no agent, so a call from the operator to a per-agent server's tool is refused. The server's tools are listed through the first agent that asks.
+- **A stopped agent** has its session closed. The server keeps its state, and the agent finds it again when it next starts.
+- **A removed agent** has its state dropped. pao sends `DELETE` to the server's URL, with the agent's handle in `Pao-Agent`, `Pao-Retire: 1` and the credential. A `2xx` answer, or a `404` for an agent the server keeps nothing for, counts as done. pao sends it:
+  - when a temporary agent's record is dropped;
+  - at start, for every agent with a handle that the node no longer has. A configured agent is removed by deleting its file while pao is down.
+
+  A server that does not confirm is asked again every ten minutes, and at each start. The handle is not given to anyone meanwhile, so the wait is safe.
+- **Only pao may reach the server**, because the handle is pao's word and whoever can reach the server can name any agent. pao refuses `per_agent` on a server that has neither of these:
+  - a credential pao holds (`secret` or `credential_env`);
+  - a URL on this host's loopback. Run no agent on that host: pao can't check it.
+
+  A server reached over the network with only the credential is allowed, but is the weaker setup: a leaked credential reaches every agent's state. Also restrict the server's port to pao's host with a firewall. That alone doesn't count as the protection, since it can't tell pao from an agent on the same host.
+- **What the server must do:**
+  - check the handle against the pattern above, and refuse any other value;
+  - keep each handle's state apart;
+  - drop a handle's state on the retirement request.
+- **Not yet:** `per_agent` is for an HTTP server. A local server started with `command` is refused.
+
 ## An agent's permission mode
 
 An agent runs in one of three modes, which decide what the gate does with an action of the agent's own that nothing else decided (ADR-0094). Nothing else means no deny, ask or allow rule, no remembered "always", no task's standing authorization, not one of its own files and not a read.

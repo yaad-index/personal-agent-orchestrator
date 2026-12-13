@@ -411,6 +411,11 @@ type MCPUpstream struct {
 	Header string `yaml:"header"`
 	// SecretEnv is the environment variable a local server takes the secret in.
 	SecretEnv string `yaml:"secret_env"`
+	// PerAgent marks a server that keeps state for each agent apart (ADR-0100):
+	// pao opens a session per agent and names the agent on it. It is for an HTTP
+	// server that only pao can use: one with a credential pao holds, or one on
+	// this host's loopback, with no agent on the host (the operator's to ensure).
+	PerAgent bool `yaml:"per_agent"`
 	// Tools are the server's tools pao offers, by the server's own tool name. A
 	// tool the server has and this does not name is not offered.
 	Tools map[string]UpstreamTool `yaml:"tools"`
@@ -1525,6 +1530,20 @@ var headerNamePattern = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 
 // checkUpstreamWay checks how pao reaches a server and how it gives it its
 // credential.
+// loopbackURL reports whether raw names this host's loopback.
+func loopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
 func checkUpstreamWay(u MCPUpstream) error {
 	switch {
 	case u.URL != "" && len(u.Command) > 0:
@@ -1550,7 +1569,16 @@ func checkUpstreamWay(u MCPUpstream) error {
 		if u.Header != "" && (u.Secret == "" || !headerNamePattern.MatchString(u.Header)) {
 			return errors.New("header must be a header name, and is given only with secret")
 		}
+		if slices.ContainsFunc([]string{"Pao-Agent", "Pao-Retire"}, func(h string) bool { return strings.EqualFold(h, u.Header) }) {
+			return fmt.Errorf("header %s is the one pao names an agent in", u.Header)
+		}
+		if u.PerAgent && u.Secret == "" && u.CredentialEnv == "" && !loopbackURL(u.URL) {
+			return errors.New("per_agent needs a server only pao can use: give it a secret or credential_env, or reach it on this host's loopback (ADR-0100 point 6)")
+		}
 		return nil
+	}
+	if u.PerAgent {
+		return errors.New("per_agent is for an HTTP server; a local server has no session per agent")
 	}
 	if u.Command[0] == "" {
 		return errors.New("command must name a program")

@@ -38,13 +38,15 @@ type fakeProxy struct {
 type proxyCall struct {
 	name string
 	args string
+	// agent is the agent the call was made for, as a per-agent upstream would be told it
+	agent string
 }
 
 func (p *fakeProxy) Tools(context.Context) []upstream.Tool { return p.tools }
 
-func (p *fakeProxy) Call(_ context.Context, name string, args json.RawMessage) (*mcp.CallToolResult, error) {
+func (p *fakeProxy) Call(ctx context.Context, name string, args json.RawMessage) (*mcp.CallToolResult, error) {
 	p.mu.Lock()
-	p.calls = append(p.calls, proxyCall{name, string(args)})
+	p.calls = append(p.calls, proxyCall{name, string(args), upstream.AgentOf(ctx)})
 	p.mu.Unlock()
 	if p.err != nil {
 		return nil, p.err
@@ -174,7 +176,7 @@ func TestAProxiedCallIsJudgedAsPaosActionThenForwardedWithTheCallersArguments(t 
 	failed, text := toolText(t, connect(t, url, "a"), "search__query", map[string]any{"q": "x"})
 	assert.False(t, failed, text)
 	assert.Equal(t, `upstream says {"q":"x"}`, text, "the server's result is passed on")
-	require.Equal(t, []proxyCall{{"search__query", `{"q":"x"}`}}, p.made())
+	require.Equal(t, []proxyCall{{"search__query", `{"q":"x"}`, "boss"}}, p.made())
 	qs := g.questions()
 	require.Len(t, qs, 1, "asked once")
 	assert.Equal(t, gate.Request{Agent: "boss", Tool: "pao.search__query", Input: json.RawMessage(`{"q":"x"}`)}, qs[0])
@@ -371,5 +373,20 @@ func TestADenyRuleRefusesTheOperatorsOwnCallAndOnlyThatOne(t *testing.T) {
 
 	failed, text = toolText(t, cs, "search__query", map[string]any{"q": "fine"})
 	assert.False(t, failed, text)
-	assert.Equal(t, []proxyCall{{"search__query", `{"q":"fine"}`}}, p.made(), "a call no deny matches goes through unasked, as before")
+	assert.Equal(t, []proxyCall{{"search__query", `{"q":"fine"}`, ""}}, p.made(), "a call no deny matches goes through unasked, as before")
+}
+
+func TestAProxiedCallIsMadeForTheAuthenticatedAgentAndForNoAgentForTheOperator(t *testing.T) {
+	p := &fakeProxy{tools: searchTools()}
+	url := proxyServer(t, p, grantList{bossResearch, opResearch}, &lockedGate{allow: true})
+
+	_, err := connect(t, url, "a").CallTool(context.Background(), &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "x"}})
+	require.NoError(t, err)
+	_, err = connect(t, url, "op").CallTool(context.Background(), &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "y"}})
+	require.NoError(t, err)
+
+	calls := p.made()
+	require.Len(t, calls, 2)
+	assert.Equal(t, "boss", calls[0].agent, "the agent pao authenticated by its token")
+	assert.Equal(t, "", calls[1].agent, "the operator is no agent")
 }

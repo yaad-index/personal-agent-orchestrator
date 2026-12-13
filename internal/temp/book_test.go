@@ -200,3 +200,38 @@ func TestASeededAgentsRecordKeepsItsSeed(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, h.ID, rec.Info.Seed)
 }
+
+func TestAnAgentIsReportedGoneOnceItsRecordIsDroppedAndNotBefore(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	withBook(t, e)
+	var gone []string
+	e.m.Gone = func(agent string) { gone = append(gone, agent) }
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.True(t, e.m.Recorded("tmp-a"))
+	assert.Empty(t, gone, "a living agent is not gone")
+
+	_, err = e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tmp-a"}, gone)
+	assert.False(t, e.m.Recorded("tmp-a"))
+}
+
+func TestAnAgentWhoseRecordCannotBeDroppedIsNotReportedGone(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anything")
+	}
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	b := withBook(t, e)
+	var gone []string
+	e.m.Gone = func(agent string) { gone = append(gone, agent) }
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	require.NoError(t, err)
+	dir := filepath.Dir(b.path)
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	e.m.forget("tmp-a")
+	assert.Empty(t, gone, "it stays on record, and the next start deals with it")
+	assert.True(t, e.m.Recorded("tmp-a"))
+}

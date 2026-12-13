@@ -80,3 +80,36 @@ func TestAServersSecretExistsIsNotInjectedAndIsOneServersAlone(t *testing.T) {
 	assert.False(t, o.BoundToUpstream("other"))
 	assert.False(t, o.BoundToUpstream(""), "a server with no secret binds nothing")
 }
+
+func TestAServerIsPerAgentOnlyWhereOnlyPaoCanUseIt(t *testing.T) {
+	tools := map[string]UpstreamTool{"q": {}}
+	ok := []MCPUpstream{
+		{URL: "https://browser.example", PerAgent: true, Secret: "key"},
+		{URL: "https://browser.example", PerAgent: true, CredentialEnv: "TOKEN"},
+		{URL: "https://browser.example", PerAgent: true, Secret: "key", Header: "X-Api-Key"},
+		{URL: "http://127.0.0.1:8931/mcp", PerAgent: true},
+		{URL: "http://[::1]:8931/mcp", PerAgent: true},
+		{URL: "http://localhost:8931/mcp", PerAgent: true},
+		{URL: "https://shared.example"},
+	}
+	for _, u := range ok {
+		u.Tools = tools
+		assert.NoError(t, checkUpstreamWay(u), "%+v", u)
+	}
+	bad := map[string]MCPUpstream{
+		"per_agent needs a server only pao can use":  {URL: "https://browser.example", PerAgent: true},
+		"reach it on this host's loopback":           {URL: "http://10.1.2.3:8931/mcp", PerAgent: true},
+		"per_agent is for an HTTP server":            {Command: []string{"server"}, PerAgent: true},
+		"header Pao-Agent is the one pao names":      {URL: "https://browser.example", Secret: "key", Header: "Pao-Agent"},
+		"header pao-retire is the one pao names":     {URL: "https://browser.example", Secret: "key", Header: "pao-retire"},
+		"a host name that only looks like localhost": {URL: "http://localhost.example:8931/mcp", PerAgent: true},
+	}
+	for want, u := range bad {
+		u.Tools = tools
+		err := checkUpstreamWay(u)
+		require.Error(t, err, want)
+		if want != "a host name that only looks like localhost" {
+			assert.Contains(t, err.Error(), want)
+		}
+	}
+}

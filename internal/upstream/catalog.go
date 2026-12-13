@@ -3,6 +3,7 @@ package upstream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -21,6 +22,9 @@ import (
 type Catalog struct {
 	entries []*entry
 	byName  map[string]offered
+	// Handles is the handle a per-agent server is told an agent by (ADR-0100
+	// point 4). Without it no per-agent server is used.
+	Handles func(agent string) (string, error)
 	// ListTimeout bounds listing one server's tools; Retry is how long after a
 	// failed listing a server is left alone. Zero means the default.
 	ListTimeout time.Duration
@@ -61,8 +65,41 @@ func NewCatalog(servers ...*Server) *Catalog {
 	return c
 }
 
+// agentKey carries the name of the agent pao acts for.
+type agentKey struct{}
+
+// WithAgent is ctx carrying the agent pao acts for: the authenticated agent
+// whose access reached the tool, never anything the agent said (ADR-0100 point 3).
+func WithAgent(ctx context.Context, agent string) context.Context {
+	return context.WithValue(ctx, agentKey{}, agent)
+}
+
+// AgentOf is the agent ctx carries, or "" for none.
+func AgentOf(ctx context.Context) string {
+	a, _ := ctx.Value(agentKey{}).(string)
+	return a
+}
+
+// forAgent is ctx carrying the handle s is told the agent of ctx by, for a
+// per-agent server; for any other server it is ctx unchanged.
+func (c *Catalog) forAgent(ctx context.Context, s *Server) (context.Context, error) {
+	if !s.PerAgent() {
+		return ctx, nil
+	}
+	agent := AgentOf(ctx)
+	if agent == "" || c.Handles == nil {
+		return nil, fmt.Errorf("upstream %q: %w", s.Name(), ErrNoAgent)
+	}
+	h, err := c.Handles(agent)
+	if err != nil {
+		return nil, fmt.Errorf("upstream %q: %w", s.Name(), err)
+	}
+	return withHandle(ctx, h), nil
+}
+
 // Tools lists the tools on offer from every server that could be listed, server
-// by server in configuration order.
+// by server in configuration order. A per-agent server is listed through the
+// session of the agent of ctx, so it is listed once some agent asks.
 func (c *Catalog) Tools(ctx context.Context) []Tool {
 	lists := make([][]Tool, len(c.entries))
 	var wg sync.WaitGroup
@@ -87,6 +124,15 @@ func (c *Catalog) list(ctx context.Context, e *entry) []Tool {
 	if e.listed {
 		return e.tools
 	}
+	// a per-agent server cannot be listed for no agent, and that is no failure
+	actx, err := c.forAgent(ctx, e.srv)
+	if err != nil {
+		if !errors.Is(err, ErrNoAgent) {
+			slog.Warn("an upstream server's tools could not be listed; it offers none until it can be", "upstream", e.srv.Name(), "error", err)
+		}
+		return nil
+	}
+	ctx = actx
 	retry := c.Retry
 	if retry == 0 {
 		retry = DefaultRetry
@@ -125,7 +171,41 @@ func (c *Catalog) Call(ctx context.Context, name string, args json.RawMessage) (
 	if len(args) > 0 {
 		a = args
 	}
+	ctx, err := c.forAgent(ctx, o.entry.srv)
+	if err != nil {
+		return nil, err
+	}
 	return o.entry.srv.Call(ctx, o.remote, a)
+}
+
+// Forget ends the agent's session on every per-agent server; what each keeps
+// for it is kept (an agent that stops is not an agent removed).
+func (c *Catalog) Forget(handle string) {
+	for _, e := range c.entries {
+		e.srv.Forget(handle)
+	}
+}
+
+// PerAgent reports whether any server keeps a session per agent.
+func (c *Catalog) PerAgent() bool {
+	for _, e := range c.entries {
+		if e.srv.PerAgent() {
+			return true
+		}
+	}
+	return false
+}
+
+// Retire asks every per-agent server to drop what it keeps for the agent of
+// that handle (ADR-0100 point 5). It fails if any server did not confirm.
+func (c *Catalog) Retire(ctx context.Context, handle string) error {
+	var errs []error
+	for _, e := range c.entries {
+		if err := e.srv.Retire(ctx, handle); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Close ends every server's session.

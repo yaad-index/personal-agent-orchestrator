@@ -152,6 +152,9 @@ type Manager struct {
 	// workdir: called after the agent is stopped and before its workdir is
 	// harvested, so the harvest takes it (ADR-0064 point 7).
 	EndRuns func(ctx context.Context, agent string)
+	// Gone is told each temporary agent whose record is dropped, the agent gone
+	// for good; nil tells no one.
+	Gone func(agent string)
 	// Sessions lists the agents that have a session on the node's multiplexer,
 	// so a workdir a session from before a restart still works in is never
 	// reclaimed (ADR-0084). Nil lists none.
@@ -780,7 +783,18 @@ func extraTags(recipe, asked []string) ([]string, error) {
 func (m *Manager) forget(name string) {
 	if err := m.Book.drop(name); err != nil {
 		slog.Warn("the record of an ended temporary agent could not be dropped", "agent", name, "error", err)
+		return
 	}
+	if m.Gone != nil {
+		m.Gone(name)
+	}
+}
+
+// Recorded reports whether name is a temporary agent pao keeps a record of:
+// one that exists, or that a restart can take back.
+func (m *Manager) Recorded(name string) bool {
+	_, ok := m.Book.get(name)
+	return ok
 }
 
 // Retag keeps a temporary agent's changed tags in its record, so a restart

@@ -312,7 +312,7 @@ func (s *Server) offerFor(who access.Subject) *offer {
 func (s *Server) sync(ctx context.Context, who access.Subject, o *offer) {
 	want := map[string]upstream.Tool{}
 	if s.proxy != nil {
-		for _, t := range s.proxy.Tools(ctx) {
+		for _, t := range s.proxy.Tools(asAgent(ctx, who)) {
 			if access.Allowed(s.auth, who, access.CallTool, access.ToolResource(t.Name, t.Tags)) {
 				want[t.Name] = t
 			}
@@ -409,12 +409,21 @@ func (s *Server) proxied(t upstream.Tool) mcp.ToolHandler {
 		if err := s.approve(ctx, who, ProxiedAction(name), args); err != nil {
 			return toolError(err), nil
 		}
-		res, err := s.proxy.Call(ctx, name, args)
+		res, err := s.proxy.Call(asAgent(ctx, who), name, args)
 		if err != nil {
 			return toolError(err), nil
 		}
 		return res, nil
 	}
+}
+
+// asAgent is ctx naming who to a per-agent upstream when who is an agent: the
+// agent pao authenticated, never a name the agent gave (ADR-0100 point 3).
+func asAgent(ctx context.Context, who access.Subject) context.Context {
+	if who.Kind != access.KindAgent {
+		return ctx
+	}
+	return upstream.WithAgent(ctx, who.Name)
 }
 
 // execCall runs an exec call's command for the caller: the caller's access
