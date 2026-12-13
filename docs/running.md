@@ -309,13 +309,14 @@ A template or a recipe can't set a mode. When the agent's own mode and its tags'
 
 The operator sets an agent's own mode while it runs, temporary agents included, and it applies from the agent's next call. A question already pending stays as it was put.
 
+- On the **Agents** page: the **Mode** on each agent. Auto asks you to confirm first.
 - From chat: `/pao mode <agent> [ask|auto|plan]`. Without a mode it shows the current one.
 - From the command line: `pao agent mode <agent> [ask|auto|plan]`.
 - Over the API: `GET` and `PUT /v1/agents/{name}/mode`, with `{"mode": "auto"}`.
 
 A configured agent's file is rewritten with its comments kept, so a restart keeps the mode. A temporary agent's record is kept the same way, so a restart takes it back in the mode it was set to. An agent on another node is set on that node.
 
-A temporary agent can be launched in a mode: `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto mode; an agent launching another may give ask or plan.
+A temporary agent can be launched in a mode: **Mode** on the launch form of the **Agents** page or a recipe's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto mode; an agent launching another may give ask or plan.
 
 Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops. An edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
 

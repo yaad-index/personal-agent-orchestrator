@@ -3,9 +3,10 @@
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
-  import { harvest, node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
+  import { harvest, node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
+  import { modes, modeAbout, modeNote, autoWarning } from "../lib/modes";
 
   // seed is a harvest to launch from, as "Launch from this" on a harvest asks
   // (ADR-0096): the form opens with it chosen
@@ -35,6 +36,8 @@
   let seed = $state("");
   // remade after each start, so the harvests are read again
   let seedKey = $state(0);
+  // the started agent's own permission mode; empty sets none (ADR-0094)
+  let mode = $state("");
   const target = $derived(channelNames.length > 1 ? channel : (channelNames[0] ?? ""));
   const holder = $derived(target && target !== "local" ? (holders[target] ?? "") : "");
   function loadHolders() {
@@ -163,19 +166,36 @@
     });
   }
 
+  // setMode sets an agent's own permission mode, from its next call
+  // (ADR-0094 point 6). Auto, the one that loosens, is confirmed first.
+  function setMode(a: Agent, to: string, sel: HTMLSelectElement) {
+    if (to === "auto" && !confirm(autoWarning(a.name))) {
+      sel.value = a.mode_set || "ask";
+      return;
+    }
+    run(a.name + "mode", async () => {
+      const m = await setAgentMode(a.name, to);
+      const note = modeNote(m.mode, m.from);
+      return `${a.name} is set to ${m.set} mode, from its next action${note ? `; ${note}` : ""}.`;
+    });
+  }
+
   function submit(e: SubmitEvent) {
     e.preventDefault();
+    if (mode === "auto" && !confirm(autoWarning(name.trim() || `the ${recipe} agent`))) return;
     run("spawn", async () => {
       const continued = seed;
-      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed);
+      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed, mode);
       name = "";
+      const inMode = mode ? ` It runs in ${mode} mode.` : "";
+      mode = "";
       preset = null;
       seedKey++;
       const where = target && target !== "local" ? ` It answers in ${target}.` : "";
       takeOver = false;
       loadHolders();
       const from = continued ? ` It continues harvest ${continued}.` : "";
-      return `${s.name} started from ${recipe}.${where}${from}`;
+      return `${s.name} started from ${recipe}.${where}${from}${inMode}`;
     });
   }
 
@@ -216,6 +236,21 @@
               {:else}
                 <span class="text-xs opacity-60">no tags</span>
               {/each}
+            </div>
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <label class="flex items-center gap-2">
+                <span class="opacity-70">Mode</span>
+                <select
+                  class="d-select d-select-xs w-auto"
+                  aria-label={`${a.name}'s mode`}
+                  value={a.mode_set || "ask"}
+                  disabled={!!busy}
+                  onchange={(e) => setMode(a, e.currentTarget.value, e.currentTarget)}
+                >
+                  {#each modes as m (m)}<option value={m}>{m}</option>{/each}
+                </select>
+              </label>
+              {#if a.mode_from?.length}<span class="text-xs opacity-70">{modeNote(a.mode, a.mode_from)}</span>{/if}
             </div>
             <div class="flex flex-wrap items-center gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>
@@ -309,6 +344,13 @@
             </label>
           {/if}
           {#key seedKey}<SeedPicker {recipe} {preset} bind:seed id="ag-seed" />{/key}
+          <label class="d-fieldset p-0">
+            <span class="d-fieldset-legend">Mode</span>
+            <select class="d-select w-full" bind:value={mode}>
+              <option value="">as its tags say (ask if none)</option>
+              {#each modes as m (m)}<option value={m}>{m}: {modeAbout[m]}</option>{/each}
+            </select>
+          </label>
           <label class="d-fieldset p-0">
             <span class="d-fieldset-legend">Name (optional)</span>
             <input class="d-input w-full" bind:value={name} placeholder="made from the kind's name" />
