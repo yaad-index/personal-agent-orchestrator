@@ -93,6 +93,15 @@ func (l *Ledger) Handle(agent string) (string, error) {
 	return h, nil
 }
 
+// Kept is agent's handle if it has one, never making one: an agent with none
+// has used no per-agent server.
+func (l *Ledger) Kept(agent string) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h, ok := l.st.Agents[agent]
+	return h, ok
+}
+
 // Retire marks agent gone: its handle is no longer its, and waits for its
 // servers to drop it. An agent with no handle has nothing to retire.
 func (l *Ledger) Retire(agent string) error {

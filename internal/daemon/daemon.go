@@ -687,7 +687,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// request's delivery starts it again.
 		layer.SetGovernorReset(func(ctx context.Context) error { return life.Stop(ctx, g) })
 	}
-	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, cfg.Orchestrator.Tags)}})
+	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, cfg.Orchestrator.Tags)}, views: browserViews{handles: handles, upstreams: proxy}})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()

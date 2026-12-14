@@ -34,6 +34,8 @@ type fakeOps struct {
 	file File
 	// mode is what Mode returns.
 	mode AgentMode
+	// link is what BrowserLink returns.
+	link BrowserLink
 }
 
 func (f *fakeOps) Agents(context.Context) ([]Agent, error) {
@@ -112,6 +114,11 @@ func (f *fakeOps) Kill(_ context.Context, name string, noCollect bool) (Killed, 
 func (f *fakeOps) File(_ context.Context, agent, path string) (File, error) {
 	f.calls = append(f.calls, "file|"+agent+"|"+path)
 	return f.file, f.err
+}
+
+func (f *fakeOps) BrowserLink(_ context.Context, agent string) (BrowserLink, error) {
+	f.calls = append(f.calls, "browser|"+agent)
+	return f.link, f.err
 }
 
 func (f *fakeOps) Mode(_ context.Context, agent, mode string) (AgentMode, error) {
@@ -594,6 +601,36 @@ func TestFileSendsAFileToWhoeverMayAddressTheAgent(t *testing.T) {
 	res = Run(context.Background(), &fakeOps{}, operator, "/pao file vault")
 	assert.Equal(t, "usage: /pao file <agent> <path>", res.Reply)
 	assert.Contains(t, Help(other), "/pao file", "listed for a caller who is not the operator too")
+}
+
+func TestBrowserSendsTheOperatorAFreshLinkPrivately(t *testing.T) {
+	ctx := context.Background()
+	link := "http://view.example:6080/v/00ff/"
+	ops := &fakeOps{link: BrowserLink{URL: link, Expires: time.Now().Add(10*time.Minute + 20*time.Second)}}
+	res := Run(ctx, ops, operator, "/pao browser vault")
+	assert.True(t, res.Private, "the link goes to the caller alone, never to a group")
+	assert.Contains(t, res.Reply, link)
+	assert.Contains(t, res.Reply, "vault's browser, for the next 10 minutes (until "+ops.link.Expires.UTC().Format("15:04")+" UTC)")
+	assert.Equal(t, []string{"browser|vault"}, ops.calls)
+
+	ops = &fakeOps{err: errors.New(`no browser of agent "vault" to show you`)}
+	res = Run(ctx, ops, operator, "/pao browser vault")
+	assert.Equal(t, ops.err.Error(), res.Reply, "the refusal is the operation's own words")
+	assert.False(t, res.Private, "a refusal carries no link, and is answered where it was asked")
+
+	ops = &fakeOps{link: BrowserLink{URL: link, Expires: time.Now().Add(time.Hour)}}
+	for _, text := range []string{"/pao browser", "/pao browser vault now"} {
+		res = Run(ctx, ops, operator, text)
+		assert.Equal(t, "usage: /pao browser <agent>", res.Reply)
+		assert.False(t, res.Private)
+	}
+	res = Run(ctx, ops, other, "/pao browser vault")
+	assert.NotContains(t, res.Reply, link, "only the operator may ask for one")
+	assert.Contains(t, res.Reply, `unknown command "browser"`)
+	assert.False(t, res.Private)
+	assert.Empty(t, ops.calls)
+	assert.Contains(t, Help(operator), "/pao browser <agent>")
+	assert.NotContains(t, Help(other), "/pao browser")
 }
 
 func TestModeShowsAndSetsAnAgentsMode(t *testing.T) {

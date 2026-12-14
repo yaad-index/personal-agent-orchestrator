@@ -416,6 +416,10 @@ type MCPUpstream struct {
 	// server that only pao can use: one with a credential pao holds, or one on
 	// this host's loopback, with no agent on the host (the operator's to ensure).
 	PerAgent bool `yaml:"per_agent"`
+	// View marks a per-agent server that shows each agent's session to a person,
+	// such as a browser's screen: the operator may ask it for a short link to one
+	// agent's (ADR-0101). At most one server is marked.
+	View bool `yaml:"view"`
 	// Tools are the server's tools pao offers, by the server's own tool name. A
 	// tool the server has and this does not name is not offered.
 	Tools map[string]UpstreamTool `yaml:"tools"`
@@ -764,6 +768,9 @@ func checkUpstreams(path string, us []MCPUpstream) error {
 			return fmt.Errorf("%s: name %q is pao's own exec tool's", at, u.Name)
 		}
 		names[u.Name] = true
+		if u.View && slices.ContainsFunc(us[:i], func(o MCPUpstream) bool { return o.View }) {
+			return fmt.Errorf("%s: view is already marked on another server; at most one shows agents' sessions", at)
+		}
 		if err := checkUpstreamWay(u); err != nil {
 			return fmt.Errorf("%s: %w", at, err)
 		}
@@ -1575,7 +1582,13 @@ func checkUpstreamWay(u MCPUpstream) error {
 		if u.PerAgent && u.Secret == "" && u.CredentialEnv == "" && !loopbackURL(u.URL) {
 			return errors.New("per_agent needs a server only pao can use: give it a secret or credential_env, or reach it on this host's loopback (ADR-0100 point 6)")
 		}
+		if u.View && !u.PerAgent {
+			return errors.New("view is for a per_agent server: it shows one agent's session")
+		}
 		return nil
+	}
+	if u.View {
+		return errors.New("view is for a per_agent server: it shows one agent's session")
 	}
 	if u.PerAgent {
 		return errors.New("per_agent is for an HTTP server; a local server has no session per agent")

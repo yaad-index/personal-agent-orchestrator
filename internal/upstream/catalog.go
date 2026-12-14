@@ -208,6 +208,18 @@ func (c *Catalog) Retire(ctx context.Context, handle string) error {
 	return errors.Join(errs...)
 }
 
+// ViewLink asks the server marked view for a fresh link to the session of the
+// agent of that handle (ADR-0101). ErrNoView when no server is marked, or it
+// shows no session of the agent.
+func (c *Catalog) ViewLink(ctx context.Context, handle string) (ViewLink, error) {
+	for _, e := range c.entries {
+		if e.srv.cfg.View {
+			return e.srv.ViewLink(ctx, handle)
+		}
+	}
+	return ViewLink{}, ErrNoView
+}
+
 // Close ends every server's session.
 func (c *Catalog) Close() error {
 	var first error

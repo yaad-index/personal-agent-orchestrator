@@ -6,12 +6,14 @@ import (
 	"fmt"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
@@ -38,6 +40,48 @@ type chatCommands struct {
 	mode func(agent string) core.Mode
 	// modes reads and sets an agent's own mode (ADR-0094 point 6).
 	modes local.AgentModer
+	// views gives links to an agent's browser view (ADR-0101); nil gives none.
+	views viewLinker
+}
+
+// viewLinker gives a fresh link to an agent's browser view.
+type viewLinker interface {
+	ViewLink(ctx context.Context, agent string) (upstream.ViewLink, error)
+}
+
+// browserViews asks the server marked view for a link, by the agent's handle.
+// An agent with no handle has used no per-agent server, so it has no browser:
+// asking makes no handle for it.
+type browserViews struct {
+	handles   *agenthandle.Ledger
+	upstreams *upstream.Catalog
+}
+
+func (b browserViews) ViewLink(ctx context.Context, agent string) (upstream.ViewLink, error) {
+	h, ok := b.handles.Kept(agent)
+	if !ok {
+		return upstream.ViewLink{}, upstream.ErrNoView
+	}
+	return b.upstreams.ViewLink(ctx, h)
+}
+
+// BrowserLink is a fresh link to the browser view of an agent of this node the
+// operator may address. Where there is none to give, the refusal does not say
+// whether the agent exists; a server that failed says so.
+func (c chatCommands) BrowserLink(ctx context.Context, agent string) (command.BrowserLink, error) {
+	refused := fmt.Errorf("no browser of agent %q to show you: it has not used one, or you may not address it", agent)
+	p, _, ok := c.profiles(agent)
+	if !ok || p.Node != "" || c.views == nil || !access.Allowed(c.auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags)) {
+		return command.BrowserLink{}, refused
+	}
+	l, err := c.views.ViewLink(ctx, agent)
+	switch {
+	case errors.Is(err, upstream.ErrNoView):
+		return command.BrowserLink{}, refused
+	case err != nil:
+		return command.BrowserLink{}, err
+	}
+	return command.BrowserLink{URL: l.URL, Expires: l.Expires}, nil
 }
 
 // Mode is the operator surface's read, and with mode not empty set, of an

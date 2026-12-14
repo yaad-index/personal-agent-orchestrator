@@ -444,6 +444,8 @@ func (a *Adapter) deliver(ctx context.Context, conv, sender string, automated bo
 		switch {
 		case res.File != nil:
 			a.deliverFile(ctx, reply, sender, in.Group, res)
+		case res.Private:
+			a.deliverPrivate(ctx, reply, sender, in.Group, res.Reply)
 		case res.Reply != "":
 			a.reply(ctx, reply, res.Reply)
 		}
@@ -468,6 +470,23 @@ func (a *Adapter) deliverFile(ctx context.Context, reply, sender string, group b
 		a.reply(ctx, reply, "the file could not be sent: "+err.Error())
 	}
 }
+
+// deliverPrivate sends a reply meant for the sender alone (ADR-0101) to their
+// private conversation with the bot, also when it was asked for in a group
+// channel. Nothing is said in a group channel but a failure, which carries none
+// of the reply.
+func (a *Adapter) deliverPrivate(ctx context.Context, reply, sender string, group bool, text string) {
+	to := reply
+	if group {
+		to = sender
+	}
+	if err := a.Announce(ctx, to, text); err != nil {
+		slog.Warn("channel could not send a private reply", "provider", a.name, "error", err)
+		a.reply(ctx, reply, replyNotSentPrivately)
+	}
+}
+
+const replyNotSentPrivately = "the answer could not be sent to you privately; write to the bot privately and ask again."
 
 func (a *Adapter) reply(ctx context.Context, conversation, text string) {
 	if err := a.Announce(ctx, conversation, text); err != nil {
