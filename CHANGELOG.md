@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.10.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.9.0...pao-v0.10.0) (2026-12-14)
+
+
+### Features
+
+* /pao browser sends the operator a fresh link to an agent's browser view, privately ([#446](https://github.com/yaad-index/personal-agent-orchestrator/issues/446)) ([2fadfd3](https://github.com/yaad-index/personal-agent-orchestrator/commit/2fadfd324e999435e174bf5d69ce6596c37c8104))
+* a launch or a task checks out a ref of its recipe's repository ([#432](https://github.com/yaad-index/personal-agent-orchestrator/issues/432)) ([787a4e8](https://github.com/yaad-index/personal-agent-orchestrator/commit/787a4e8005dfb785d9d7a9161a6370b17066917a))
+* a per-agent upstream gets a session per agent, named by a never-reused handle ([#442](https://github.com/yaad-index/personal-agent-orchestrator/issues/442)) ([374ed45](https://github.com/yaad-index/personal-agent-orchestrator/commit/374ed4523e19e2e134beb0004cf00186ab993e67)), closes [#441](https://github.com/yaad-index/personal-agent-orchestrator/issues/441)
+* an agent in auto mode runs confined, with a default-deny view of pao's home (ADR-0097) ([#447](https://github.com/yaad-index/personal-agent-orchestrator/issues/447)) ([ea657c0](https://github.com/yaad-index/personal-agent-orchestrator/commit/ea657c04b6e874f50981f819ec41915f48ed05dd)), closes [#414](https://github.com/yaad-index/personal-agent-orchestrator/issues/414)
+* **ui:** set an agent's permission mode, and launch in one (ADR-0094) ([#431](https://github.com/yaad-index/personal-agent-orchestrator/issues/431)) ([0478e83](https://github.com/yaad-index/personal-agent-orchestrator/commit/0478e83386ec2a7786fb8e79de51cbc36010261d)), closes [#428](https://github.com/yaad-index/personal-agent-orchestrator/issues/428)
+
+
+### Bug Fixes
+
+* **ui:** keep a long agent name readable on the Agents page ([#438](https://github.com/yaad-index/personal-agent-orchestrator/issues/438)) ([0b600b0](https://github.com/yaad-index/personal-agent-orchestrator/commit/0b600b01847b8414b189f275c5506c2a0c06f7c3))
+
+
+### Dependencies
+
+* bump github.com/klauspost/compress from 1.19.0 to 1.20.2 ([#433](https://github.com/yaad-index/personal-agent-orchestrator/issues/433)) ([51faed5](https://github.com/yaad-index/personal-agent-orchestrator/commit/51faed5935f004a930ebef40a50f832e6820495a))
+* bump the go-minor-patch group with 4 updates ([#444](https://github.com/yaad-index/personal-agent-orchestrator/issues/444)) ([ea321e1](https://github.com/yaad-index/personal-agent-orchestrator/commit/ea321e130468955fc14facf0f34520f3f28607bc))
+
 ## [0.9.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.8.0...pao-v0.9.0) (2026-12-12)
 
 
