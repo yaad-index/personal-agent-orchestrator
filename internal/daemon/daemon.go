@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
@@ -176,6 +177,15 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	proxy := upstream.NewCatalog(upstreams...)
 	defer func() { _ = proxy.Close() }()
+	// A per-agent upstream is told each agent by a handle kept in pao's state,
+	// never reused (ADR-0100 point 4); what it keeps for an agent that is gone
+	// is dropped at pao's asking (point 5).
+	handles, err := agenthandle.Load(filepath.Join(cfg.Orchestrator.StateDir, "agent-handles.json"))
+	if err != nil {
+		return err
+	}
+	proxy.Handles = handles.Handle
+	retirer := &agenthandle.Retirer{Ledger: handles, Upstreams: proxy}
 	for _, p := range cfg.Profiles {
 		if _, ok := readers[p.Transcript.Format]; !ok {
 			return fmt.Errorf("agent %q: unknown transcript format %q", p.Name, p.Transcript.Format)
@@ -369,6 +379,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 				slog.Warn("could not remove an agent's token", "agent", agent, "error", err)
 			}
 			forgetMCP(agent)
+			retirer.Stopped(agent)
 			if err := secrets.Wipe(agent); err != nil {
 				slog.Warn("could not wipe an agent's run secrets", "agent", agent, "error", err)
 			}
@@ -561,6 +572,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			}
 		},
 		Thresholds: registry.Thresholds{UnusedAfter: cfg.Orchestrator.Temp.UnusedAfter, IdleAfter: cfg.Orchestrator.Temp.IdleAfter},
+		Gone:       retirer.Gone,
 	}
 	// Each temporary agent is kept on record while it exists, so a restart
 	// takes it back as it does a configured agent (ADR-0093).
@@ -791,6 +803,14 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// The workdirs of temporary agents the restart ended, and whose sessions
 	// are gone, are harvested and removed (ADR-0084).
 	mgr.ReclaimOrphans(ctx)
+	// An agent with a handle that the node no longer has, configured or kept
+	// on record, was removed while pao was not running: its per-agent state is
+	// dropped too. Then waiting handles are tried, now and from time to time.
+	retirer.Sweep(func(agent string) bool {
+		_, _, registered := reg.Lookup(agent)
+		return registered || configured(agent) || mgr.Recorded(agent)
+	})
+	go retirer.Run(ctx)
 	adapters, err := wireChannels(cfg, creds, table, layer, ids, rejects)
 	if err != nil {
 		return err

@@ -3,6 +3,10 @@
 // credential, and offers the tools the configuration names; an agent never sees
 // the server or its credential.
 //
+// A server marked per-agent (ADR-0100) is connected to once per agent instead:
+// each agent's session names it, by its handle, in the AgentHeader of every
+// request, and the server keeps that agent's state apart from every other's.
+//
 // What the server says is not trusted: a tool's name, tags and risk come from the
 // configuration, never from the server; its description is capped and marked as
 // the server's; and a result larger than the cap is refused, not cut.
@@ -44,6 +48,30 @@ const (
 // ErrNotOffered is a tool the configuration does not name.
 var ErrNotOffered = errors.New("not a tool pao offers from this server")
 
+// ErrNoAgent is a per-agent server used for no agent: only an agent has a
+// session there.
+var ErrNoAgent = errors.New("this server keeps a session per agent, and only an agent can use it")
+
+// The headers a per-agent server is told the agent in (ADR-0100 point 2), and
+// asked to drop an agent's state with (point 5).
+const (
+	AgentHeader  = "Pao-Agent"
+	RetireHeader = "Pao-Retire"
+)
+
+// handleKey carries the handle of the agent a per-agent server is used for.
+type handleKey struct{}
+
+// withHandle is ctx carrying the handle of the agent a call is made for.
+func withHandle(ctx context.Context, handle string) context.Context {
+	return context.WithValue(ctx, handleKey{}, handle)
+}
+
+func handleFrom(ctx context.Context) string {
+	h, _ := ctx.Value(handleKey{}).(string)
+	return h
+}
+
 // ErrTooLarge is a result past MaxResult.
 var ErrTooLarge = errors.New("the result is larger than pao passes on")
 
@@ -72,8 +100,10 @@ type Server struct {
 	// secret reads the server's credential; nil for a server that needs none.
 	secret func() (string, error)
 
-	mu      sync.Mutex
-	session *mcp.ClientSession
+	// sessions are the open sessions by the handle of the agent each is for;
+	// a server that is not per-agent has at most one, under "".
+	mu       sync.Mutex
+	sessions map[string]*mcp.ClientSession
 
 	// value is the credential as last read, kept apart from mu: a request made
 	// while connecting needs it while mu is held.
@@ -87,10 +117,11 @@ type Server struct {
 func New(cfg config.MCPUpstream, secret func() (string, error)) *Server {
 	home := originOf(cfg.URL)
 	s := &Server{
-		cfg:     cfg,
-		client:  mcp.NewClient(&mcp.Implementation{Name: "pao", Version: "1"}, nil),
-		secret:  secret,
-		timeout: DefaultCallTimeout,
+		cfg:      cfg,
+		client:   mcp.NewClient(&mcp.Implementation{Name: "pao", Version: "1"}, nil),
+		secret:   secret,
+		timeout:  DefaultCallTimeout,
+		sessions: map[string]*mcp.ClientSession{},
 	}
 	header, prefix := "Authorization", "Bearer "
 	if cfg.Header != "" && !strings.EqualFold(cfg.Header, "Authorization") {
@@ -200,6 +231,9 @@ func originOf(raw string) string {
 // Name is the server's configured name.
 func (s *Server) Name() string { return s.cfg.Name }
 
+// PerAgent reports whether the server keeps a session per agent.
+func (s *Server) PerAgent() bool { return s.cfg.PerAgent }
+
 // Tools lists the configured tools the server has, in pao-side name order. A
 // configured tool the server does not have, or offers with an input schema that
 // is not a JSON object schema, is left out and named in missing.
@@ -270,28 +304,83 @@ func (s *Server) Call(ctx context.Context, remote string, args any) (*mcp.CallTo
 	return res, nil
 }
 
-// Close ends the session, if there is one.
+// Close ends every session.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.session == nil {
+	var first error
+	for h, cs := range s.sessions {
+		if err := cs.Close(); err != nil && first == nil {
+			first = err
+		}
+		delete(s.sessions, h)
+	}
+	return first
+}
+
+// Forget ends the session of the agent of that handle, if it has one. What the
+// server keeps for the agent is kept: the next use connects to it again.
+func (s *Server) Forget(handle string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cs, ok := s.sessions[handle]; ok && handle != "" {
+		_ = cs.Close()
+		delete(s.sessions, handle)
+	}
+}
+
+// Retire asks a per-agent server to drop everything it keeps for the agent of
+// that handle (ADR-0100 point 5), after ending the agent's session. A server
+// that keeps nothing for it answers as one that dropped it.
+func (s *Server) Retire(ctx context.Context, handle string) error {
+	if !s.cfg.PerAgent || handle == "" {
 		return nil
 	}
-	err := s.session.Close()
-	s.session = nil
-	return err
+	s.Forget(handle)
+	if err := s.read(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.cfg.URL, nil)
+	if err != nil {
+		return s.fail("retire an agent", err)
+	}
+	req.Header.Set(AgentHeader, handle)
+	req.Header.Set(RetireHeader, "1")
+	resp, err := s.httpc.Do(req)
+	if err != nil {
+		return s.fail("retire an agent", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("upstream %q could not retire an agent: it answered %s", s.cfg.Name, resp.Status)
+	}
+	return nil
 }
 
 func (s *Server) connect(ctx context.Context) (*mcp.ClientSession, error) {
+	handle := ""
+	if s.cfg.PerAgent {
+		if handle = handleFrom(ctx); handle == "" {
+			return nil, fmt.Errorf("upstream %q: %w", s.cfg.Name, ErrNoAgent)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.session != nil {
-		return s.session, nil
+	if cs, ok := s.sessions[handle]; ok {
+		return cs, nil
 	}
 	if err := s.read(); err != nil {
 		return nil, err
 	}
-	var t mcp.Transport = &mcp.StreamableClientTransport{Endpoint: s.cfg.URL, HTTPClient: s.httpc, MaxRetries: -1}
+	httpc := s.httpc
+	if handle != "" {
+		// the agent is named on every request of its session, the first included
+		httpc = &http.Client{Transport: named{handle: handle, next: s.httpc.Transport}, CheckRedirect: s.httpc.CheckRedirect}
+	}
+	var t mcp.Transport = &mcp.StreamableClientTransport{Endpoint: s.cfg.URL, HTTPClient: httpc, MaxRetries: -1}
 	if len(s.cfg.Command) > 0 {
 		t = &mcp.CommandTransport{Command: s.command()}
 	}
@@ -299,8 +388,20 @@ func (s *Server) connect(ctx context.Context) (*mcp.ClientSession, error) {
 	if err != nil {
 		return nil, s.fail("connect", err)
 	}
-	s.session = cs
+	s.sessions[handle] = cs
 	return cs, nil
+}
+
+// named tells a per-agent server which agent a session is for, on every request.
+type named struct {
+	handle string
+	next   http.RoundTripper
+}
+
+func (n named) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set(AgentHeader, n.handle)
+	return n.next.RoundTrip(r)
 }
 
 // command is the local server's process: its configured program, given only
@@ -324,9 +425,11 @@ func (s *Server) command() *exec.Cmd {
 func (s *Server) drop(cs *mcp.ClientSession) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.session == cs {
-		_ = cs.Close()
-		s.session = nil
+	for h, open := range s.sessions {
+		if open == cs {
+			_ = cs.Close()
+			delete(s.sessions, h)
+		}
 	}
 }
 
