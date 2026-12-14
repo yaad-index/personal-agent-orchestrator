@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-11-26)
 
+**Amended-by:** ADR-0099 points 1 and 2 (an agent ADR-0099 confines runs as its own host uid, so point 6's reasoning that agents share a uid does not hold for it)
+
 Draws driver plane 3 (Connectivity) of ADR-0039, the credential-injection half, consuming the Secrets interface of ADR-0037. Builds on ADR-0039 (the plane and its driver discipline), ADR-0037 (a task's secret reference and its per-run resolution), ADR-0024 (the MCP/tool half of connectivity), ADR-0025 point 4 (a guarantee pao cannot keep is never reported as kept), ADR-0012 (default-deny), ADR-0006 and ADR-0011 (the temporary agent and runtime it isolates), ADR-0015 (the profile), and ADR-0004 and ADR-0005 (the gate and matrix).
 
 ## Context
