@@ -4,6 +4,8 @@
 
 **Builds on:** 0024 (pao proxies upstream MCP servers), 0053 (a proxied MCP with a secret), 0044 (a tag is the capability primitive), 0012 (tag-scoped access), 0065 (profile/agent/tag), 0049 (credential injection at the proxy), 0097 (a confined agent) and 0099 (the per-agent-uid fence, proposed alongside this ADR), on which the forwarded identity's integrity rests. **Amends:** 0024 point 6 (pao calls upstream as itself and the upstream cannot attribute a call to an agent). That holds for a stateless or shared upstream and stays the default. For an upstream explicitly marked per-agent, this ADR has pao open a session per agent and tell the upstream which agent it is, while pao still holds the one credential and still makes the per-agent authorization.
 
+**Amended-by:** ADR-0101 points 1 and 4 (point 8's operator surface is reached by a short-lived link the server gives pao on the operator's asking, with pao's credential and the agent's handle; the link is the whole capability and selects the session itself, and the agent's identity does not appear in it)
+
 ## Context
 
 ADR-0024 makes pao a proxy in front of upstream MCP servers: pao holds one upstream credential, keeps one client session to the upstream, calls it as itself, and the upstream sees only pao and cannot tell pao's agents apart (point 6). For a stateless or shared upstream that is exactly right, one credential, one session, the matrix decides per agent inside pao.
