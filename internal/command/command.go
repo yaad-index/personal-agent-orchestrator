@@ -67,6 +67,11 @@ type Ops interface {
 	// Mode reads an agent's permission mode, setting it to mode first where
 	// mode is not empty (ADR-0094 point 6).
 	Mode(ctx context.Context, agent, mode string) (AgentMode, error)
+	// BrowserLink is a fresh link to the agent's browser view (ADR-0101): who
+	// holds it sees and drives that browser until it expires. An agent the
+	// caller may not address, and one with no browser to show, are both a
+	// refusal that says nothing about which.
+	BrowserLink(ctx context.Context, agent string) (BrowserLink, error)
 }
 
 // AgentMode is an agent's permission mode as /pao mode shows it.
@@ -84,6 +89,12 @@ type AgentMode struct {
 type File struct {
 	Name string
 	Data []byte
+}
+
+// BrowserLink is a link to an agent's browser view, and when it stops working.
+type BrowserLink struct {
+	URL     string
+	Expires time.Time
 }
 
 // Killed is what a kill reports.
@@ -147,6 +158,10 @@ type Result struct {
 	// File, when set, is sent to the caller alone with Reply (ADR-0052 point
 	// 1). A channel that can't carry files answers that instead.
 	File *File
+	// Private sends Reply to the caller alone, in their private conversation
+	// with pao, also when the command came from a group (ADR-0101): a group is
+	// told at most that it could not be sent, never the reply.
+	Private bool
 }
 
 // spec is one command of the table.
@@ -173,6 +188,7 @@ var table = []spec{
 	{word: "kill", args: "<agent> [--no-collect]", about: "harvest a temporary agent's outputs, then remove it; --no-collect removes it with nothing kept", operator: true, run: runKill},
 	{word: "mode", args: "<agent> [ask|auto|plan]", about: "show an agent's permission mode, or set it: ask puts what nothing else allows to you, auto lets it through, plan lets only reads run; it applies from the agent's next action", operator: true, run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
+	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", operator: true, run: runBrowser},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", operator: true, run: runView},
 	{word: "log", args: "<agent> pause|resume", about: "stop sending an agent's output to its log channel, or start again; what it says meanwhile is not sent later", operator: true, run: runLog},
 	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", operator: true, run: decide("allow")},
@@ -371,6 +387,19 @@ func runView(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (R
 		return Result{Reply: fmt.Sprintf("%s's view is paused", args[0])}, true
 	}
 	return Result{Reply: fmt.Sprintf("%s's view is resumed", args[0])}, true
+}
+
+func runBrowser(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+	if len(args) != 1 {
+		return Result{}, false
+	}
+	l, err := ops.BrowserLink(ctx, args[0])
+	if err != nil {
+		return Result{Reply: err.Error()}, true
+	}
+	mins := max(1, int(time.Until(l.Expires).Round(time.Minute)/time.Minute))
+	return Result{Reply: fmt.Sprintf("%s's browser, for the next %d minutes (until %s UTC); ask again for a new link:\n%s",
+		args[0], mins, l.Expires.UTC().Format("15:04"), l.URL), Private: true}, true
 }
 
 func runLog(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {

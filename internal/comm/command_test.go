@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,6 +64,10 @@ func (c *cmdOps) Kill(_ context.Context, name string, _ bool) (command.Killed, e
 }
 func (c *cmdOps) File(_ context.Context, agent, path string) (command.File, error) {
 	return command.File{Name: path, Data: []byte(agent)}, nil
+}
+
+func (c *cmdOps) BrowserLink(_ context.Context, agent string) (command.BrowserLink, error) {
+	return command.BrowserLink{URL: "http://view.example/v/" + agent + "/", Expires: time.Now().Add(10 * time.Minute)}, nil
 }
 
 func (c *cmdOps) Choose(_ context.Context, id, choice string) error {
@@ -257,5 +262,17 @@ func TestAFileCommandsFileReachesTheAdapter(t *testing.T) {
 	require.NotNil(t, res.File)
 	assert.Equal(t, "notes/x.md", res.File.Name)
 	assert.Equal(t, "a", string(res.File.Data))
+	assert.Empty(t, r.routed)
+}
+
+// A command's private reply reaches the adapter marked for the sender alone
+// (ADR-0101): the adapter sends it to the sender alone, from a group too.
+func TestABrowserLinkReachesTheAdapterMarkedPrivate(t *testing.T) {
+	l, r, _, _ := chanSetup(t)
+	l.SetCommands(&cmdOps{})
+	res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "op", Text: "/pao browser a"})
+	require.NoError(t, err)
+	assert.True(t, res.Private)
+	assert.Contains(t, res.Reply, "http://view.example/v/a/")
 	assert.Empty(t, r.routed)
 }

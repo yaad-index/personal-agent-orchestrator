@@ -546,6 +546,10 @@ func (b *Bot) deliver(ctx context.Context, at addr, group bool, from int64, send
 			b.deliverFile(ctx, at, group, from, res)
 			return
 		}
+		if res.Private {
+			b.deliverPrivate(ctx, at, group, from, res.Reply)
+			return
+		}
 		if res.Reply != "" {
 			b.reply(ctx, at, res.Reply)
 		}
@@ -568,6 +572,31 @@ func (b *Bot) deliverFile(ctx context.Context, at addr, group bool, from int64, 
 		}
 		b.reply(ctx, at, "the file could not be sent: "+err.Error())
 	}
+}
+
+// deliverPrivate sends a reply meant for the sender alone (ADR-0101) to their
+// private chat with the bot, also when the command was typed in a group, with no
+// link preview, so the service fetches nothing it names. Nothing is said in a
+// group but a failure, which carries none of the reply.
+func (b *Bot) deliverPrivate(ctx context.Context, at addr, group bool, from int64, text string) {
+	to := at
+	if group {
+		to = addr{chat: from}
+	}
+	if err := b.sendPrivate(ctx, to, text); err != nil {
+		b.reply(ctx, at, replyNotSentPrivately)
+	}
+}
+
+// sendPrivate posts text as it is, with no formatting and no link preview.
+func (b *Bot) sendPrivate(ctx context.Context, to addr, text string) error {
+	off := true
+	_, err := b.api.SendMessage(ctx, &api.SendMessageParams{ChatID: to.chat, MessageThreadID: to.topic, Text: text,
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: &off}})
+	if err != nil {
+		slog.Warn("channel could not send a private reply", "provider", b.name, "error", b.describe(err))
+	}
+	return err
 }
 
 // notice hands the layer a group's service report, if m is one, and reports whether
@@ -786,6 +815,8 @@ var errFileTooLarge = fmt.Errorf("it is larger than this channel carries (%d MB)
 
 // fileNotSentPrivately is said in a group when a file asked for there could not
 // reach the sender's private chat: it names no file.
+const replyNotSentPrivately = "the answer could not be sent to you privately; start a private chat with the bot and ask again."
+
 const fileNotSentPrivately = "the file could not be sent to you privately; start a private chat with the bot and ask again."
 
 // sendFile posts f to a chat as a document, with caption under it.
@@ -948,6 +979,14 @@ func (b *Bot) press(ctx context.Context, q *models.CallbackQuery) {
 		slog.Error("channel could not record a rejected inbound", "provider", b.name, "error", err)
 	case err != nil:
 		answer = err.Error()
+	case res.Private:
+		// a press's answer is a short notice; the reply goes to the presser's
+		// private chat
+		if b.sendPrivate(ctx, addr{chat: q.From.ID}, res.Reply) != nil {
+			answer = replyNotSentPrivately
+		} else {
+			answer = pressAnsweredPrivately
+		}
 	case res.File != nil:
 		// A file goes to the presser's private chat, whoever else saw the
 		// button (ADR-0052 point 4).

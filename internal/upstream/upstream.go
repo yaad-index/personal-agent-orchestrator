@@ -360,6 +360,67 @@ func (s *Server) Retire(ctx context.Context, handle string) error {
 	return nil
 }
 
+// ViewLink is a link to one agent's session as a person sees it, and when it
+// stops working.
+type ViewLink struct {
+	URL     string
+	Expires time.Time
+}
+
+// ErrNoView is an agent the server shows no session of: it keeps none for it,
+// or it shows none at all.
+var ErrNoView = errors.New("no session of this agent to show")
+
+// ViewLink asks a server marked view for a fresh link to the session of the agent
+// of that handle (ADR-0101). It POSTs to "view" beside the server's URL, with the
+// handle and the credential, as retiring does, and takes the link the server
+// gives: its address is the server's to know, not pao's.
+func (s *Server) ViewLink(ctx context.Context, handle string) (ViewLink, error) {
+	if !s.cfg.View || handle == "" {
+		return ViewLink{}, ErrNoView
+	}
+	if err := s.read(); err != nil {
+		return ViewLink{}, err
+	}
+	base, err := url.Parse(s.cfg.URL)
+	if err != nil {
+		return ViewLink{}, s.fail("ask for a view link", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.ResolveReference(&url.URL{Path: "view"}).String(), nil)
+	if err != nil {
+		return ViewLink{}, s.fail("ask for a view link", err)
+	}
+	req.Header.Set(AgentHeader, handle)
+	resp, err := s.httpc.Do(req)
+	if err != nil {
+		return ViewLink{}, s.fail("ask for a view link", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return ViewLink{}, s.fail("ask for a view link", err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return ViewLink{}, ErrNoView
+	case resp.StatusCode != http.StatusOK:
+		return ViewLink{}, fmt.Errorf("upstream %q gave no view link: it answered %s", s.cfg.Name, resp.Status)
+	}
+	var got struct {
+		URL     string `json:"url"`
+		Expires int64  `json:"expires"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		return ViewLink{}, fmt.Errorf("upstream %q gave no view link: its answer is not one", s.cfg.Name)
+	}
+	if u, err := url.Parse(got.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || got.Expires <= 0 {
+		return ViewLink{}, fmt.Errorf("upstream %q gave no view link: its answer is not one", s.cfg.Name)
+	}
+	return ViewLink{URL: got.URL, Expires: time.Unix(got.Expires, 0)}, nil
+}
+
 func (s *Server) connect(ctx context.Context) (*mcp.ClientSession, error) {
 	handle := ""
 	if s.cfg.PerAgent {

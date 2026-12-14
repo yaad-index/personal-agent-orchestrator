@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -91,6 +92,7 @@ func TestAServerIsPerAgentOnlyWhereOnlyPaoCanUseIt(t *testing.T) {
 		{URL: "http://[::1]:8931/mcp", PerAgent: true},
 		{URL: "http://localhost:8931/mcp", PerAgent: true},
 		{URL: "https://shared.example"},
+		{URL: "https://browser.example", PerAgent: true, Secret: "key", View: true},
 	}
 	for _, u := range ok {
 		u.Tools = tools
@@ -103,13 +105,27 @@ func TestAServerIsPerAgentOnlyWhereOnlyPaoCanUseIt(t *testing.T) {
 		"header Pao-Agent is the one pao names":      {URL: "https://browser.example", Secret: "key", Header: "Pao-Agent"},
 		"header pao-retire is the one pao names":     {URL: "https://browser.example", Secret: "key", Header: "pao-retire"},
 		"a host name that only looks like localhost": {URL: "http://localhost.example:8931/mcp", PerAgent: true},
+		"view is for a per_agent server":             {URL: "https://shared.example", View: true},
+		"view is for a per_agent server ":            {Command: []string{"server"}, View: true},
 	}
 	for want, u := range bad {
 		u.Tools = tools
 		err := checkUpstreamWay(u)
 		require.Error(t, err, want)
 		if want != "a host name that only looks like localhost" {
-			assert.Contains(t, err.Error(), want)
+			assert.Contains(t, err.Error(), strings.TrimSpace(want))
 		}
 	}
+}
+
+func TestAtMostOneServerShowsAgentsSessions(t *testing.T) {
+	view := func(name string) MCPUpstream {
+		return MCPUpstream{Name: name, URL: "http://127.0.0.1:8931/mcp", PerAgent: true, View: true, Tools: map[string]UpstreamTool{"q": {}}}
+	}
+	plain := view("plain")
+	plain.View = false
+	require.NoError(t, checkUpstreams("pao.yaml", []MCPUpstream{view("browser"), plain}))
+	err := checkUpstreams("pao.yaml", []MCPUpstream{view("browser"), plain, view("other")})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "mcp_upstreams[2]: view is already marked on another server")
 }

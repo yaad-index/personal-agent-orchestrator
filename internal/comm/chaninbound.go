@@ -225,6 +225,10 @@ type ChannelResult struct {
 	// adapter sends it to the sender's own conversation, or answers that the
 	// channel can't carry files.
 	File *command.File
+	// Private is a reply for the sender alone (ADR-0101): the adapter sends it
+	// to the sender's own conversation, also from a group, and says in a group
+	// at most that it could not.
+	Private bool
 }
 
 // Defaults is each channel's default agent (ADR-0023 point 5).
@@ -450,7 +454,7 @@ func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subjec
 	if command.Is(in.Text) {
 		res := command.Run(ctx, l.commandOps(), command.Caller{Channel: in.Channel, Operator: true, Later: l.later(in.Channel, subject)}, in.Text)
 		if res.Address == nil {
-			return ChannelResult{Reply: res.Reply, File: res.File}, nil
+			return ChannelResult{Reply: res.Reply, File: res.File, Private: res.Private}, nil
 		}
 		addressed = res.Address
 		in.Target, in.Text = *res.Address, res.Text
@@ -512,6 +516,9 @@ type noCommands struct{}
 
 func (noCommands) SetStream(context.Context, string, string, int) error { return errNoCommands }
 func (noCommands) View(context.Context, string, string) error           { return errNoCommands }
+func (noCommands) BrowserLink(context.Context, string) (command.BrowserLink, error) {
+	return command.BrowserLink{}, errNoCommands
+}
 func (noCommands) Log(context.Context, string, string) error            { return errNoCommands }
 func (noCommands) Decide(context.Context, string, string, string) error { return errNoCommands }
 

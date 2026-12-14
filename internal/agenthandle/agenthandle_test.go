@@ -53,6 +53,25 @@ func TestANameUsedAgainIsNeverGivenTheOldHandle(t *testing.T) {
 	assert.Equal(t, map[string]string{old: "boss"}, l.Retiring(), "the old handle waits to be dropped")
 }
 
+func TestKeptFindsAHandleAndNeverMakesOne(t *testing.T) {
+	l, path := ledger(t)
+	_, ok := l.Kept("boss")
+	assert.False(t, ok)
+	assert.Empty(t, l.Agents(), "looking made no handle")
+	h, err := l.Handle("boss")
+	require.NoError(t, err)
+	got, ok := l.Kept("boss")
+	assert.True(t, ok)
+	assert.Equal(t, h, got)
+	require.NoError(t, l.Retire("boss"))
+	_, ok = l.Kept("boss")
+	assert.False(t, ok, "a retired agent's handle is no longer its")
+	reloaded, err := Load(path)
+	require.NoError(t, err)
+	_, ok = reloaded.Kept("boss")
+	assert.False(t, ok)
+}
+
 func TestEveryHandleIsOneAServerCanTakeAsAName(t *testing.T) {
 	l, _ := ledger(t)
 	long := strings.Repeat("a", 200)
