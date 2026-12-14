@@ -23,6 +23,9 @@ type adoption struct {
 	tokenless []string
 	// unknown are sessions of agents pao has no record of, left running.
 	unknown []string
+	// cutOff are adopted agents started confined whose network could not be
+	// served again: they reach nothing until they are restarted.
+	cutOff []string
 }
 
 // adopter takes back the agents whose sessions outlived the last run of pao,
@@ -39,6 +42,11 @@ type adopter struct {
 	files   agentTokenFiles
 	follow  interface{ start(p core.Profile) }
 	running func(agent string) error
+	// egress serves again the network of an agent started confined; nil
+	// serves none.
+	egress interface {
+		adopt(p core.Profile) (bool, error)
+	}
 }
 
 func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, error) {
@@ -70,6 +78,12 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 		} else {
 			out.tokenless = append(out.tokenless, name)
 		}
+		if a.egress != nil {
+			if _, err := a.egress.adopt(p); err != nil {
+				slog.Warn("an agent started confined was taken back, but its network could not be served again", "agent", name, "error", err)
+				out.cutOff = append(out.cutOff, name)
+			}
+		}
 		a.follow.start(p)
 		if err := a.running(name); err != nil {
 			return out, fmt.Errorf("adopt %q: %w", name, err)
@@ -80,6 +94,7 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 	slices.Sort(out.temps)
 	slices.Sort(out.tokenless)
 	slices.Sort(out.unknown)
+	slices.Sort(out.cutOff)
 	return out, nil
 }
 
@@ -107,6 +122,9 @@ func (o adoption) notice(socket string) string {
 	var parts []string
 	if len(o.tokenless) > 0 {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart without its token, so its calls to pao are refused until it is restarted: %s.", strings.Join(o.tokenless, ", ")))
+	}
+	if len(o.cutOff) > 0 {
+		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its network could not be served again, so it reaches nothing, its model included, until it is restarted: %s.", strings.Join(o.cutOff, ", ")))
 	}
 	if len(o.unknown) > 0 {
 		parts = append(parts, fmt.Sprintf("Running sessions pao has no record of, left as they are (a temporary agent from an older pao, or one that could not be taken back, is one): %s. End a temporary agent's with pao kill <name>, which also harvests and removes its workdir; any other with: tmux -L %s kill-session -t <pao-name>", strings.Join(o.unknown, ", "), socket))

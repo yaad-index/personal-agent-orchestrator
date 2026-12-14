@@ -18,6 +18,9 @@ type AgentModeJSON struct {
 	// From are the tags the mode in effect is taken from where it is not the
 	// agent's own; none where it is.
 	From []string `json:"from,omitempty"`
+	// Unconfined is set where Mode is auto but the agent's session was not
+	// started confined, so it is asked as in ask mode (ADR-0097 point 4).
+	Unconfined bool `json:"unconfined,omitempty"`
 }
 
 // ModeChangeJSON sets an agent's mode: ask, auto or plan.

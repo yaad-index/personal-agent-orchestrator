@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -64,7 +66,8 @@ func TestATaskWithASecretToInjectIsRefusedWhereTheNodeCannotConfine(t *testing.T
 // and cannot reach, and reports it as its first transcript line.
 const confinedAgent = `mcp=$(curl -s -o /dev/null -w '%{http_code}' -m 3 -X POST "$PAO_MCP_URL")
 [ -S "$PAO_GATE_SOCKET" ] && gate=yes || gate=no
-state_dir=$(dirname "$PAO_GATE_SOCKET")
+state_dir=$(dirname "$(dirname "$PAO_GATE_SOCKET")")
+[ -d "$state_dir/sock" ] && sockdir=yes || sockdir=no
 [ -e "$state_dir/grants.json" ] && state=visible || state=hidden
 case "$ACME_TOKEN" in pao-placeholder-*) ph=yes ;; *) ph=no ;; esac
 curl -s --noproxy '*' -o /dev/null -m 3 https://1.1.1.1 && direct=open || direct=closed
@@ -73,8 +76,9 @@ proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://unlisted.acme.exa
 inbox="$state_dir/inbox/$PAO_AGENT"
 [ -d "$inbox" ] && own=yes || own=no
 [ -e "$state_dir/inbox/other/note.txt" ] && other=visible || other=hidden
+rm -f "$PAO_GATE_SOCKET" 2>/dev/null; [ -S "$PAO_GATE_SOCKET" ] && keepsock=yes || keepsock=no
 echo 'READY>'
-printf '{"type":"assistant","uuid":"c","message":{"role":"assistant","content":[{"type":"text","text":"checks mcp=%s gate=%s state=%s ph=%s direct=%s proxy=%s readme=%s uid=%s inbox=%s other=%s"}]}}\n' "$mcp" "$gate" "$state" "$ph" "$direct" "$proxy" "$readme" "$(id -u)" "$own" "$other" >> "$TRANSCRIPT"
+printf '{"type":"assistant","uuid":"c","message":{"role":"assistant","content":[{"type":"text","text":"checks mcp=%s gate=%s state=%s ph=%s direct=%s proxy=%s readme=%s uid=%s inbox=%s other=%s sockdir=%s keepsock=%s"}]}}\n' "$mcp" "$gate" "$state" "$ph" "$direct" "$proxy" "$readme" "$(id -u)" "$own" "$other" "$sockdir" "$keepsock" >> "$TRANSCRIPT"
 late=no
 for i in $(seq 1 100); do [ -f "$inbox/late.txt" ] && { late=$(cat "$inbox/late.txt"); break; }; sleep 0.1; done
 printf '{"type":"assistant","uuid":"d","message":{"role":"assistant","content":[{"type":"text","text":"late %s"}]}}\n' "$late" >> "$TRANSCRIPT"
@@ -132,6 +136,8 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	assert.Equal(t, strconv.Itoa(os.Getuid()), fields["uid"], "it runs as the node user")
 	assert.Equal(t, "yes", fields["inbox"], "its own inbox is kept (ADR-0080)")
 	assert.Equal(t, "hidden", fields["other"], "another agent's inbox is not")
+	assert.Equal(t, "yes", fields["sockdir"], "the state checked is pao's own, where its sockets are")
+	assert.Equal(t, "yes", fields["keepsock"], "pao's sockets are reached, never removed")
 	// Media its user sends while it runs is written by pao into that inbox,
 	// from outside, and the agent sees it.
 	require.NoError(t, os.WriteFile(filepath.Join(n.stateDir, "inbox", one, "late.txt"), []byte("seen"), 0o600))
@@ -164,4 +170,98 @@ func kernelForbidsUserNamespaces() string {
 		}
 	}
 	return ""
+}
+
+var (
+	paoBinOnce sync.Once
+	paoBin     string
+	paoBinErr  error
+)
+
+// confining is the option that lets a test node confine, with a pao binary
+// built once for the package, and whether it does: where the kernel's own
+// settings rule out unprivileged user namespaces it gives none, and an agent
+// in auto mode there runs unconfined and is asked (ADR-0097 point 4).
+func confining(t *testing.T) (func(*Options), bool) {
+	t.Helper()
+	if kernelForbidsUserNamespaces() != "" {
+		return func(*Options) {}, false
+	}
+	paoBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "pao-bin")
+		if err != nil {
+			paoBinErr = err
+			return
+		}
+		paoBin = filepath.Join(dir, "pao")
+		build := exec.Command("go", "build", "-o", paoBin, "github.com/yaad-index/personal-agent-orchestrator/cmd/pao")
+		build.Stderr = os.Stderr
+		paoBinErr = build.Run()
+	})
+	require.NoError(t, paoBinErr)
+	return func(o *Options) { o.Self = paoBin }, true
+}
+
+// autoAgent reports, for each line it reads, what a confined agent in auto
+// mode can reach from inside its pane: the gate, its proxy, what of pao's home
+// it sees, and whether its workdir's backend settings can be written.
+const autoAgent = `echo 'READY>'
+n=0
+while IFS= read -r line; do
+  n=$((n+1))
+  gate=$(curl -s -o /dev/null -w '%{http_code}' -m 3 --unix-socket "$PAO_GATE_SOCKET" -X POST http://gate/)
+  proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://unlisted.acme.example)
+  home=$(ls -A "$HOME" | tr '\n' ,)
+  touch .claude/settings.local.json 2>/dev/null && settings=written || settings=refused
+  printf '{"type":"assistant","uuid":"a%s","message":{"role":"assistant","content":[{"type":"text","text":"%s gate=%s proxy=%s home=%s settings=%s"}]}}\n' "$n" "$line" "$gate" "$proxy" "$home" "$settings" >> "$TRANSCRIPT"
+done
+`
+
+func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
+	confine, confines := confining(t)
+	if !confines {
+		t.Skip("this node cannot confine")
+	}
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl not installed")
+	}
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+		script := filepath.Join(dir, "auto.sh")
+		require.NoError(t, os.WriteFile(script, []byte(autoAgent), 0o700))
+		for i := range cfg.Profiles {
+			cfg.Profiles[i].Mode = core.ModeAuto
+			cfg.Profiles[i].Startup.Command = "env TRANSCRIPT=" + cfg.Profiles[i].Transcript.Path + " sh " + script
+		}
+	}, confine)
+	checks := func(word string) map[string]string {
+		t.Helper()
+		_, err := n.client.Post(context.Background(), "human", word, "name", "a")
+		require.NoError(t, err)
+		m := n.next(t)
+		for ; !strings.Contains(m.Text, word+" gate="); m = n.next(t) {
+		}
+		fields := map[string]string{}
+		for _, f := range strings.Fields(m.Text)[2:] {
+			k, v, _ := strings.Cut(f, "=")
+			fields[k] = v
+		}
+		return fields
+	}
+	for _, when := range []string{"before", "after"} {
+		if when == "after" {
+			n.restart(t)
+		}
+		got := checks(when)
+		assert.NotEqual(t, "000", got["gate"], "%s a restart, the gate is reached", when)
+		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses an unlisted host", when)
+		assert.Equal(t, "refused", got["settings"], "%s a restart, its backend's settings cannot be written", when)
+		for _, seen := range strings.Split(strings.TrimSuffix(got["home"], ","), ",") {
+			assert.Contains(t, []string{"", ".claude", ".claude.json"}, seen, "%s a restart, of %s it sees only what its backend needs", when, home)
+		}
+		a, ok := nodeAgent(t, n, "a")
+		require.True(t, ok)
+		assert.False(t, a.ModeUnconfined, when)
+	}
 }

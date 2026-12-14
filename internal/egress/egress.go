@@ -134,7 +134,7 @@ func (d *Driver) Open(_ context.Context, agent string, p core.EgressPolicy) (cor
 	if _, ok := d.runs[agent]; ok {
 		return core.Egress{}, fmt.Errorf("egress for %s is already open", agent)
 	}
-	r, env, err := d.open(agent, p)
+	r, env, err := d.open(agent, p, false)
 	if err != nil {
 		return core.Egress{}, err
 	}
@@ -144,7 +144,40 @@ func (d *Driver) Open(_ context.Context, agent string, p core.EgressPolicy) (cor
 	return core.Egress{Env: env, Socket: r.ln.Addr().String()}, nil
 }
 
-func (d *Driver) open(agent string, p core.EgressPolicy) (r *run, env []string, err error) {
+// Reopen serves the agent's egress again in the directory a previous run of
+// the node left for it, so a confined command started then, which still sees
+// that directory, reaches the new proxy at the socket it already knew. Only a
+// policy with nothing to inject can be served again: an injected secret's
+// placeholder and authority were the previous run's.
+func (d *Driver) Reopen(_ context.Context, agent string, p core.EgressPolicy) (core.Egress, error) {
+	if !namePattern.MatchString(agent) {
+		return core.Egress{}, fmt.Errorf("agent name %q", agent)
+	}
+	if len(p.Inject) > 0 {
+		return core.Egress{}, fmt.Errorf("egress for %s: a policy that injects a secret cannot be served again", agent)
+	}
+	if err := validate(p); err != nil {
+		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.runs == nil {
+		d.runs = map[string]*run{}
+	}
+	if _, ok := d.runs[agent]; ok {
+		return core.Egress{}, fmt.Errorf("egress for %s is already open", agent)
+	}
+	r, env, err := d.open(agent, p, true)
+	if err != nil {
+		return core.Egress{}, err
+	}
+	d.runs[agent] = r
+	r.wg.Add(1)
+	go d.serve(r)
+	return core.Egress{Env: env, Socket: r.ln.Addr().String()}, nil
+}
+
+func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, env []string, err error) {
 	r = &run{agent: agent, pass: map[string]bool{}, inject: map[string]*rule{}, conns: map[net.Conn]struct{}{}}
 	for _, h := range p.Pass {
 		r.pass[h] = true
@@ -173,11 +206,13 @@ func (d *Driver) open(agent string, p core.EgressPolicy) (r *run, env []string, 
 		}
 		env = append(env, ir.Env+"="+ph)
 	}
+	// The run being made, held apart from r, which a failure returns as nil.
+	made := r
 	defer func() {
 		if err != nil {
-			r.wipe()
-			if r.dir != "" {
-				_ = os.RemoveAll(r.dir)
+			made.wipe()
+			if made.dir != "" {
+				_ = os.RemoveAll(made.dir)
 			}
 		}
 	}()
@@ -185,7 +220,18 @@ func (d *Driver) open(agent string, p core.EgressPolicy) (r *run, env []string, 
 		return nil, nil, err
 	}
 	r.dir = filepath.Join(d.Dir, agent)
-	if err := os.Mkdir(r.dir, 0o700); err != nil {
+	if again {
+		fi, err := os.Lstat(r.dir)
+		if err != nil || !fi.IsDir() {
+			r.dir = ""
+			return nil, nil, fmt.Errorf("egress for %s: no directory to serve it in again", agent)
+		}
+		// The proxy's socket of the run before, if it is still there.
+		if err := os.Remove(filepath.Join(r.dir, "proxy.sock")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			r.dir = ""
+			return nil, nil, fmt.Errorf("egress for %s: %w", agent, err)
+		}
+	} else if err := os.Mkdir(r.dir, 0o700); err != nil {
 		r.dir = ""
 		return nil, nil, fmt.Errorf("egress for %s: %w", agent, err)
 	}

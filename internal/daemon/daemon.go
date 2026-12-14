@@ -276,7 +276,12 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if opts.PollInterval > 0 {
 		ctlOpts = append(ctlOpts, control.WithPollInterval(opts.PollInterval))
 	}
-	gateSock := filepath.Join(cfg.Orchestrator.StateDir, "gate.sock")
+	// pao's sockets are in a directory of their own, which a confined agent
+	// keeps in sight whole: a socket made again when pao restarts is then
+	// still the one it reaches, where a socket kept alone would stay the old
+	// one. Their former places are links to them, for an agent from before.
+	sockDir := filepath.Join(cfg.Orchestrator.StateDir, socketsDir)
+	gateSock := filepath.Join(sockDir, "gate.sock")
 	// An agent calls pao as itself with a token minted when its session starts
 	// and revoked when the session ends; the MCP address is filled in once the
 	// node is listening.
@@ -312,8 +317,14 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// Every task-agent runs behind the egress plane where the node can confine
 	// it (ADR-0049); pao's MCP is also served on a socket, so a confined agent
 	// reaches it through its own network's forward.
-	mcpSock := filepath.Join(cfg.Orchestrator.StateDir, "mcp.sock")
-	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, core.SecretResolverFunc(resolveSecret(cfg.Orchestrator, secretValues)), gateSock, mcpSock, backends.Table().Pass)
+	mcpSock := filepath.Join(sockDir, "mcp.sock")
+	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, core.SecretResolverFunc(resolveSecret(cfg.Orchestrator, secretValues)), sockDir, mcpSock, backends.Table().Pass)
+	// An agent in auto mode runs confined too, with none of pao's home but
+	// what is bound back (ADR-0097).
+	egressPl.home, _ = os.UserHomeDir()
+	egressPl.binds = func(p core.Profile) (rw, ro []string) { return backends.Table().HomeBinds(p, egressPl.home) }
+	egressPl.kept = keptDirs
+	egressPl.mode = modeOf(reg, cfg.Orchestrator.Tags)
 	if err := egressPl.sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
@@ -541,10 +552,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
 		Grants: execScopes, Owned: owned,
-		Mode: modeOf(reg, cfg.Orchestrator.Tags), Local: localTool(mcpsrv.DefaultServerName),
+		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Local: localTool(mcpsrv.DefaultServerName),
 		Floor: floorOf(cfg.Orchestrator.Gate.AutoFloor), Paos: owned.Paos}
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
+		return err
+	}
+	if err := linkSocket(gateSock, filepath.Join(cfg.Orchestrator.StateDir, "gate.sock")); err != nil {
 		return err
 	}
 	gateSrv := &http.Server{Handler: (&gate.Server{Gate: gt}).Handler(), ReadHeaderTimeout: 10 * time.Second}
@@ -687,7 +701,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// request's delivery starts it again.
 		layer.SetGovernorReset(func(ctx context.Context) error { return life.Stop(ctx, g) })
 	}
-	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, cfg.Orchestrator.Tags)}, views: browserViews{handles: handles, upstreams: proxy}})
+	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, cfg.Orchestrator.Tags, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -763,7 +777,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		files = profiles
 	}
 	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithRecipe(recipeOf(cfg.Orchestrator, reg, mgr)))
-	modes := modeView(reg, cfg.Orchestrator.Tags)
+	modes := modeView(reg, cfg.Orchestrator.Tags, egressPl.confinedNow)
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modes}))
 	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh}))
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{tasks}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
@@ -792,9 +806,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		files:    tokenFiles,
 		follow:   hook.follow,
 		running:  func(agent string) error { return reg.SetState(agent, core.Running) },
+		egress:   egressPl,
 	}.adopt(ctx, cfg.Profiles)
 	if err != nil {
 		return fmt.Errorf("take back running agents: %w", err)
+	}
+	if err := egressPl.prune(func(agent string) bool { return slices.Contains(found.adopted, agent) }); err != nil {
+		return fmt.Errorf("sweep egress state: %w", err)
 	}
 	found.log()
 	if err := tokenFiles.prune(found.keep()); err != nil {
@@ -880,6 +898,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	mcpLn, err := gate.Listen(mcpSock)
 	if err != nil {
 		return fmt.Errorf("mcp socket: %w", err)
+	}
+	if err := linkSocket(mcpSock, filepath.Join(cfg.Orchestrator.StateDir, "mcp.sock")); err != nil {
+		return err
 	}
 	mcpMux := http.NewServeMux()
 	mcpMux.Handle("/mcp", mcpHandler)

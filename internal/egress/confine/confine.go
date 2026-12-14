@@ -34,6 +34,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -190,7 +191,21 @@ func fail(what string, err error) int {
 
 // setup readies the namespaces: nothing mounted here reaches the host, the
 // process table is the new one, the masked paths are hidden, loopback is up.
-func setup(s Spec) error {
+func setup(s Spec) (err error) {
+	// The working directory is taken again once everything is mounted: a
+	// directory held from before stays on the mount it was on, and a path
+	// named from it would pass under what was mounted over its place since.
+	wd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("working directory: %w", err)
+	}
+	defer func() {
+		if err == nil {
+			if err = os.Chdir(wd); err != nil {
+				err = fmt.Errorf("working directory: %w", err)
+			}
+		}
+	}()
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make mounts private: %w", err)
 	}
@@ -200,9 +215,10 @@ func setup(s Spec) error {
 	// A kept path is held open before the masks hide it, and mounted back
 	// over its own place afterwards.
 	type held struct {
-		path string
-		fd   int
-		dir  bool
+		path     string
+		fd       int
+		dir      bool
+		readOnly bool
 	}
 	var keeps []held
 	defer func() {
@@ -210,7 +226,9 @@ func setup(s Spec) error {
 			_ = unix.Close(k.fd)
 		}
 	}()
-	for _, p := range s.Keep {
+	// The read-only paths go back after every kept one, so one inside a kept
+	// directory is not covered by it.
+	for i, p := range slices.Concat(s.Keep, s.ReadOnly) {
 		fd, err := unix.Open(p, unix.O_PATH|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.ENOENT) {
 			continue
@@ -223,7 +241,7 @@ func setup(s Spec) error {
 			_ = unix.Close(fd)
 			return fmt.Errorf("keep %s: %w", p, err)
 		}
-		keeps = append(keeps, held{path: p, fd: fd, dir: st.Mode&unix.S_IFMT == unix.S_IFDIR})
+		keeps = append(keeps, held{path: p, fd: fd, dir: st.Mode&unix.S_IFMT == unix.S_IFDIR, readOnly: i >= len(s.Keep)})
 	}
 	// A masked path that does not exist yet must not show if it is made
 	// while the command runs, so its directory is shadowed first; the masks
@@ -237,8 +255,18 @@ func setup(s Spec) error {
 		}
 	}
 	for _, k := range keeps {
-		if err := putBack(k.path, k.fd, k.dir, unix.MS_BIND); err != nil {
-			return fmt.Errorf("keep %s: %w", k.path, err)
+		if !k.readOnly {
+			if err := putBack(k.path, k.fd, k.dir, unix.MS_BIND); err != nil {
+				return fmt.Errorf("keep %s: %w", k.path, err)
+			}
+			continue
+		}
+		// Recursive, so nothing mounted below it stays writable.
+		if err := putBack(k.path, k.fd, k.dir, unix.MS_BIND|unix.MS_REC); err != nil {
+			return fmt.Errorf("read-only %s: %w", k.path, err)
+		}
+		if err := unix.MountSetattr(-1, k.path, unix.AT_RECURSIVE|unix.AT_SYMLINK_NOFOLLOW, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+			return fmt.Errorf("read-only %s: %w", k.path, err)
 		}
 	}
 	return loopbackUp()

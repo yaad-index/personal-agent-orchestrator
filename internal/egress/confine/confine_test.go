@@ -4,6 +4,7 @@ package confine
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -165,6 +167,29 @@ func inside(act string) int {
 		return check(os.Getenv(stageEnv) == "", "the stage spec reached the command")
 	case "exit7":
 		return 7
+	case "read-only":
+		// named from the working directory, a kept directory with a
+		// read-only one in it, and by its full path
+		for _, f := range []string{filepath.Join(os.Getenv("RO_NAME"), "new"), filepath.Join(os.Getenv("RO_DIR"), "new"), os.Getenv("RO_FILE")} {
+			err := os.WriteFile(f, []byte("x"), 0o600)
+			if !errors.Is(err, syscall.EROFS) {
+				return check(false, "wrote %s in a read-only path: %v", f, err)
+			}
+		}
+		if err := os.Remove(os.Getenv("RO_SOCK")); !errors.Is(err, syscall.EROFS) {
+			return check(false, "removed a socket in a read-only directory: %v", err)
+		}
+		if err := os.WriteFile("written", []byte("x"), 0o600); err != nil {
+			return check(false, "the kept working directory is not writable: %v", err)
+		}
+		c, err := net.DialTimeout("unix", os.Getenv("RO_SOCK"), 2*time.Second)
+		if err != nil {
+			return check(false, "dial a socket in a read-only directory: %v", err)
+		}
+		defer func() { _ = c.Close() }()
+		_, _ = fmt.Fprintln(c, "ping")
+		line, err := bufio.NewReader(c).ReadString('\n')
+		return check(err == nil && line == "pong\n", "the socket answered %q, %v", line, err)
 	}
 	return check(false, "unknown act %q", act)
 }
@@ -285,6 +310,41 @@ func TestConfined(t *testing.T) {
 		kept := Spec{Socket: sock, Mask: []string{state}, Keep: []string{sock, own, filepath.Join(state, "absent")},
 			Forwards: []Forward{{Addr: "127.0.0.1:7778", Socket: sock}}}
 		assert.Equal(t, 0, run(t, self, kept, "kept", "HIDDEN_FILE="+other, "KEPT_FILE="+filepath.Join(own, "f"), "FORWARD_ADDR=127.0.0.1:7778"))
+	})
+	t.Run("a read-only path is seen and cannot be changed, however it is named", func(t *testing.T) {
+		home := t.TempDir()
+		work := filepath.Join(home, "work")
+		require.NoError(t, os.MkdirAll(filepath.Join(work, ".settings"), 0o700))
+		file := filepath.Join(home, "settings.json")
+		require.NoError(t, os.WriteFile(file, []byte("{}"), 0o600))
+		socks := filepath.Join(home, "sock")
+		require.NoError(t, os.Mkdir(socks, 0o700))
+		gate := filepath.Join(socks, "gate.sock")
+		ln, err := net.Listen("unix", gate)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer func() { _ = c.Close() }()
+					if _, err := bufio.NewReader(c).ReadString('\n'); err == nil {
+						_, _ = fmt.Fprintln(c, "pong")
+					}
+				}()
+			}
+		}()
+		t.Chdir(work)
+		ro := Spec{Socket: sock, Mask: []string{home}, Keep: []string{work},
+			ReadOnly: []string{filepath.Join(work, ".settings"), file, socks}}
+		assert.Equal(t, 0, run(t, self, ro, "read-only", "RO_NAME=.settings", "RO_DIR="+filepath.Join(work, ".settings"),
+			"RO_FILE="+file, "RO_SOCK="+gate))
+		assert.FileExists(t, filepath.Join(work, "written"))
+		assert.NoFileExists(t, filepath.Join(work, ".settings", "new"))
+		assert.FileExists(t, gate)
 	})
 	t.Run("masked paths are hidden and the rest is not", func(t *testing.T) {
 		assert.Equal(t, 0, run(t, self, spec, "masked", "MASKED_DIR="+maskedDir, "MASKED_FILE="+maskedFile, "OPEN_FILE="+openFile))

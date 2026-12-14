@@ -646,6 +646,8 @@ func TestModeShowsAndSetsAnAgentsMode(t *testing.T) {
 	assert.Equal(t, "coder has no mode of its own; in effect it is plan, from tags a, b", Run(ctx, ops, operator, "/pao mode coder").Reply)
 	ops = &fakeOps{mode: AgentMode{Mode: "ask"}}
 	assert.Equal(t, "coder has no mode of its own, so it asks", Run(ctx, ops, operator, "/pao mode coder").Reply)
+	ops = &fakeOps{mode: AgentMode{Set: "auto", Mode: "auto", Unconfined: true}}
+	assert.Equal(t, "coder is set to auto mode; its session was not started confined, so it is asked as in ask mode until it is", Run(ctx, ops, operator, "/pao mode coder").Reply)
 
 	ops = &fakeOps{err: errors.New(`mode "yolo" is not one of ask, auto, plan`)}
 	assert.Equal(t, `mode "yolo" is not one of ask, auto, plan`, Run(ctx, ops, operator, "/pao mode coder yolo").Reply)

@@ -27,19 +27,20 @@ func writeElsewhere(t *testing.T, n *node, agent string) gate.Decision {
 	return d
 }
 
-// TestATemporaryAgentIsLaunchedInAModeAndKeepsAChangedOneOverARestart pins
+// TestATempAgentKeepsAChangedModeOverARestart pins
 // ADR-0094 point 6 for a temporary agent: the operator launches it in a mode,
 // changes the mode while it runs, from its next call, and a restart takes the
 // agent back in the mode it was changed to. A tag that narrows is shown as
 // what the mode in effect is taken from.
-func TestATemporaryAgentIsLaunchedInAModeAndKeepsAChangedOneOverARestart(t *testing.T) {
+func TestATempAgentKeepsAChangedModeOverARestart(t *testing.T) {
+	confine, confines := confining(t)
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"careful": {Mode: core.ModeAsk}}
-	})
+	}, confine)
 	ctx := context.Background()
 	_, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "fake", Name: "tmp-a", Mode: "auto"})
 	require.NoError(t, err)
@@ -47,14 +48,17 @@ func TestATemporaryAgentIsLaunchedInAModeAndKeepsAChangedOneOverARestart(t *test
 	require.True(t, ok)
 	assert.Equal(t, "auto", a.Mode)
 	assert.Equal(t, "auto", a.ModeSet)
-	d := writeElsewhere(t, n, "tmp-a")
-	assert.True(t, d.Allow, "launched in auto")
-	assert.Equal(t, gate.ViaMode, d.Via)
+	assert.Equal(t, !confines, a.ModeUnconfined)
+	if confines {
+		d := writeElsewhere(t, n, "tmp-a")
+		assert.True(t, d.Allow, "launched in auto, confined")
+		assert.Equal(t, gate.ViaMode, d.Via)
+	}
 
 	m, err := n.client.SetAgentMode(ctx, "tmp-a", "plan")
 	require.NoError(t, err)
 	assert.Equal(t, local.AgentModeJSON{Set: "plan", Mode: "plan"}, m)
-	d = writeElsewhere(t, n, "tmp-a")
+	d := writeElsewhere(t, n, "tmp-a")
 	assert.False(t, d.Allow, "plan from its next call")
 	assert.Equal(t, gate.ViaMode, d.Via)
 
@@ -63,6 +67,13 @@ func TestATemporaryAgentIsLaunchedInAModeAndKeepsAChangedOneOverARestart(t *test
 	require.NoError(t, err)
 	assert.Equal(t, "plan", m.Set, "a restart takes it back in the mode it was changed to")
 	assert.False(t, writeElsewhere(t, n, "tmp-a").Allow)
+	if confines {
+		_, err = n.client.SetAgentMode(ctx, "tmp-a", "auto")
+		require.NoError(t, err)
+		d = writeElsewhere(t, n, "tmp-a")
+		assert.True(t, d.Allow, "taken back in the confinement it was started in, so auto is in effect")
+		assert.Equal(t, gate.ViaMode, d.Via)
+	}
 
 	_, err = n.client.SetAgentMode(ctx, "tmp-a", "auto")
 	require.NoError(t, err)
@@ -113,10 +124,11 @@ func TestAConfiguredAgentsModeIsSetInItsFile(t *testing.T) {
 
 	m, err = n.client.SetAgentMode(ctx, "b", "auto")
 	require.NoError(t, err)
-	assert.Equal(t, local.AgentModeJSON{Set: "auto", Mode: "auto"}, m)
+	assert.Equal(t, local.AgentModeJSON{Set: "auto", Mode: "auto", Unconfined: true}, m,
+		"a session started unconfined does not become an auto one (ADR-0097 point 4)")
 	d := writeElsewhere(t, n, "b")
-	assert.True(t, d.Allow, "auto from its next call")
-	assert.Equal(t, gate.ViaMode, d.Via)
+	assert.False(t, d.Allow, "so it is asked, from its next call as from any other")
+	assert.NotEqual(t, gate.ViaMode, d.Via)
 	b, err := os.ReadFile(filepath.Join(agents, "b.yaml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(b), "mode: auto", "written to its file, so a restart keeps it")
@@ -126,7 +138,7 @@ func TestAConfiguredAgentsModeIsSetInItsFile(t *testing.T) {
 func TestAnAgentOnAnotherNodeHasItsModeSetThere(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "far", Node: "n-b", Mode: core.ModeAuto}))
-	a := agentModer{reg: reg, view: modeView(reg, nil)}
+	a := agentModer{reg: reg, view: modeView(reg, nil, func(string) bool { return true })}
 	_, err := a.SetAgentMode(context.Background(), "far", "plan")
 	assert.ErrorContains(t, err, "set its mode there")
 	_, err = a.AgentMode(context.Background(), "far")
