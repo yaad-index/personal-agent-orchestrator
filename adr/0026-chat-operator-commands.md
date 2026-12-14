@@ -4,6 +4,8 @@
 
 **Superseded-by:** ADR-0046 (channel ownership, who may command a channel)
 
+**Amended-by:** ADR-0101 point 3 (a *private* answer goes to the sender's private conversation, also from a group channel, where point 5 would answer on the channel the command came from; a group is told at most a failure that carries none of it)
+
 Extends ADR-0005 (access and management surface), ADR-0009 (channels), ADR-0010 (message model), ADR-0022 (operator subjects), ADR-0023 (agent I/O and channel bindings).
 
 ## Context
