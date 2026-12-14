@@ -102,7 +102,7 @@ func (c chatCommands) Mode(ctx context.Context, agent, mode string) (command.Age
 	if err != nil {
 		return command.AgentMode{}, err
 	}
-	return command.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From}, nil
+	return command.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From, Unconfined: m.Unconfined}, nil
 }
 
 // maxFile is the largest file a command reads from a working directory. A

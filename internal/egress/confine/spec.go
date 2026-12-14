@@ -22,6 +22,10 @@ type Spec struct {
 	// as the sockets of pao's own surfaces and the agent's own working
 	// directory. A missing path is left alone.
 	Keep []string `json:"keep,omitempty"`
+	// ReadOnly lists paths that stay visible, as Keep does, but cannot be
+	// written: the command can neither change what is there nor put
+	// anything new in a directory. A missing path is left alone.
+	ReadOnly []string `json:"read_only,omitempty"`
 	// Forwards are further loopback addresses, inside, carried to sockets on
 	// the host: pao's own surfaces an agent reaches over TCP.
 	Forwards []Forward `json:"forwards,omitempty"`
@@ -46,6 +50,9 @@ func PaneCommand(self string, s Spec, inner string) string {
 	}
 	for _, k := range s.Keep {
 		b.WriteString(" --keep " + shell.Quote(k))
+	}
+	for _, r := range s.ReadOnly {
+		b.WriteString(" --read-only " + shell.Quote(r))
 	}
 	for _, f := range s.Forwards {
 		b.WriteString(" --forward " + shell.Quote(f.Addr+"="+f.Socket))

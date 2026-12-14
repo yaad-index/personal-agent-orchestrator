@@ -32,7 +32,7 @@ func modeOf(reg *registry.Registry, tags map[string]config.Bundle) func(agent st
 // point 6): its own, the one in effect, and the tags the one in effect is
 // taken from where it is not its own. ok is false for an agent the node does
 // not run.
-func modeView(reg *registry.Registry, tags map[string]config.Bundle) func(agent string) (local.AgentModeJSON, bool) {
+func modeView(reg *registry.Registry, tags map[string]config.Bundle, confined func(agent string) bool) func(agent string) (local.AgentModeJSON, bool) {
 	return func(agent string) (local.AgentModeJSON, bool) {
 		p, _, ok := reg.Lookup(agent)
 		if !ok {
@@ -43,7 +43,7 @@ func modeView(reg *registry.Registry, tags map[string]config.Bundle) func(agent 
 			ms = append(ms, tags[t].Mode)
 		}
 		in := core.Narrowest(ms...)
-		out := local.AgentModeJSON{Set: string(p.Mode), Mode: string(in)}
+		out := local.AgentModeJSON{Set: string(p.Mode), Mode: string(in), Unconfined: in == core.ModeAuto && !confined(agent)}
 		if in != core.Narrowest(p.Mode) {
 			for _, t := range p.Tags {
 				if tags[t].Mode == in && !slices.Contains(out.From, t) {

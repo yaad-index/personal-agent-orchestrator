@@ -71,6 +71,25 @@ type Keeper interface {
 	KeptDirs() []string
 }
 
+// Homer is an adapter whose backend keeps its own files in the node user's
+// home directory, which an agent confined with none of that home must still
+// see to run (ADR-0097 point 1).
+type Homer interface {
+	// HomeBinds are the paths in home the backend writes, and those it must
+	// only read: any setting there that could turn the gate hook off among
+	// them (point 2).
+	HomeBinds(home string) (rw, ro []string)
+}
+
+// HomeBinds returns what p's backend needs of home, nothing where its adapter
+// keeps nothing there.
+func (t Table) HomeBinds(p core.Profile, home string) (rw, ro []string) {
+	if h, ok := t[p.Backend].(Homer); ok {
+		return h.HomeBinds(home)
+	}
+	return nil, nil
+}
+
 // TranscriptReaders returns each adapter's transcript reader by its format.
 func (t Table) TranscriptReaders() map[string]core.TranscriptReader {
 	out := map[string]core.TranscriptReader{}

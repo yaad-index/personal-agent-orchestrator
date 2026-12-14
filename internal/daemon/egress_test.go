@@ -29,11 +29,12 @@ func testPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
 		}), SystemBundle: writeRoots(t)},
 		self:       "/opt/pao/bin/pao",
 		mask:       nodeMasks(o),
-		keep:       []string{filepath.Join(state, "gate.sock"), filepath.Join(state, "mcp.sock")},
-		mcpSock:    filepath.Join(state, "mcp.sock"),
+		keep:       []string{filepath.Join(state, socketsDir)},
+		mcpSock:    filepath.Join(state, socketsDir, "mcp.sock"),
 		runSecrets: filepath.Join(state, "run-secrets"),
 		inbox:      filepath.Join(state, inboxDir),
 		pending:    map[string]*core.InjectRule{},
+		confined:   map[string]bool{},
 		pass:       func(p core.Profile) []string { return p.Egress.Pass },
 	}
 	e.setListen("127.0.0.1:7433")
@@ -68,16 +69,18 @@ func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 	assert.True(t, strings.HasSuffix(cmd, " -- sh -c 'claude --x'"), cmd)
 	for _, want := range []string{
 		"--mask '" + o.StateDir + "'",
-		"--keep '" + filepath.Join(o.StateDir, "gate.sock") + "'",
-		"--keep '" + filepath.Join(o.StateDir, "mcp.sock") + "'",
+		"--read-only '" + filepath.Join(o.StateDir, socketsDir) + "'",
 		"--keep '" + workdir + "'",
-		"--keep '" + filepath.Join(o.StateDir, "egress", "one-1") + "'",
+		"--read-only '" + filepath.Join(o.StateDir, "egress", "one-1") + "'",
 		"--keep '" + filepath.Join(o.StateDir, "inbox", "one-1") + "'",
-		"--forward '127.0.0.1:7433=" + filepath.Join(o.StateDir, "mcp.sock") + "'",
+		"--forward '127.0.0.1:7433=" + filepath.Join(o.StateDir, socketsDir, "mcp.sock") + "'",
 	} {
 		assert.Contains(t, cmd, want)
 	}
-	assert.NotContains(t, cmd, "--keep '"+filepath.Join(o.StateDir, "egress")+"' ", "only the agent's own proxy, not every agent's")
+	assert.NotContains(t, cmd, "--read-only '"+filepath.Join(o.StateDir, "egress")+"' ", "only the agent's own proxy, not every agent's")
+	assert.NotContains(t, cmd, "--keep '"+filepath.Join(o.StateDir, socketsDir), "pao's sockets are reached, never changed")
+	assert.NotContains(t, cmd, "--mask '"+e.home+"'", "a task-agent not in auto mode keeps the masks alone")
+	assert.False(t, e.confinedNow("one-1"), "nor is it held in auto mode")
 	assert.NotContains(t, cmd, "--keep '"+filepath.Join(o.StateDir, "inbox")+"' ", "only the agent's own inbox, not every agent's")
 	assert.DirExists(t, filepath.Join(o.StateDir, "inbox", "one-1"), "made at launch, so there is something to keep")
 
@@ -170,4 +173,180 @@ func TestTheNodesMasksHideItsStateAndTheHostsSockets(t *testing.T) {
 	} {
 		assert.Contains(t, m, want)
 	}
+}
+
+// autoPlane is testPlane with an agent in auto mode, a home of its own and a
+// backend that keeps files in it.
+func autoPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
+	t.Helper()
+	e, o := testPlane(t)
+	e.home = t.TempDir()
+	e.kept = []string{".claude"}
+	e.binds = func(core.Profile) (rw, ro []string) {
+		return []string{filepath.Join(e.home, ".claude"), filepath.Join(e.home, ".claude.json")}, []string{filepath.Join(e.home, ".claude", "settings.json")}
+	}
+	e.mode = func(agent string) core.Mode {
+		if strings.HasPrefix(agent, "auto") {
+			return core.ModeAuto
+		}
+		return core.ModeAsk
+	}
+	return e, o
+}
+
+func TestAnAutoAgentSeesNoneOfPaosHomeButWhatItNeeds(t *testing.T) {
+	e, o := autoPlane(t)
+	workdir := t.TempDir()
+	cmd, env, err := e.wrap(core.Profile{Name: "auto-1", Workdir: workdir, Egress: core.EgressProfile{Pass: []string{"api.model.example"}}}, "claude --x", []string{"A=1"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.stop("auto-1") })
+
+	assert.True(t, strings.HasPrefix(cmd, "exec '/opt/pao/bin/pao' egress-exec --socket "), cmd)
+	for _, want := range []string{
+		"--mask '" + o.StateDir + "'",
+		"--mask '" + e.home + "'",
+		"--keep '" + workdir + "'",
+		"--keep '" + filepath.Join(e.home, ".claude") + "'",
+		"--keep '" + filepath.Join(e.home, ".claude.json") + "'",
+		"--read-only '/opt/pao/bin/pao'",
+		"--read-only '" + filepath.Join(e.home, ".claude", "settings.json") + "'",
+		"--read-only '" + filepath.Join(workdir, ".claude") + "'",
+		"--read-only '" + filepath.Join(o.StateDir, socketsDir) + "'",
+	} {
+		assert.Contains(t, cmd, want)
+	}
+	assert.DirExists(t, filepath.Join(workdir, ".claude"), "made, so that none can be made with settings in it")
+	assert.Contains(t, env, "HTTPS_PROXY=http://"+egress.BridgeAddr, "its network is its proxy's")
+	assert.Contains(t, env, "A=1")
+	assert.True(t, e.confinedNow("auto-1"))
+	assert.Equal(t, core.ModeAuto, e.modeInEffect(e.mode)("auto-1"))
+	assert.FileExists(t, filepath.Join(o.StateDir, "egress", "auto-1", againMarker), "served again if pao restarts")
+
+	require.NoError(t, e.stop("auto-1"))
+	assert.False(t, e.confinedNow("auto-1"))
+	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("auto-1"), "auto only while a confined session runs")
+}
+
+func TestAnAgentNotInAutoModeIsNotGivenTheHomeView(t *testing.T) {
+	e, _ := autoPlane(t)
+	cmd, _, err := e.wrap(core.Profile{Name: "careful", Workdir: t.TempDir()}, "claude", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "claude", cmd)
+	assert.False(t, e.confinedNow("careful"))
+}
+
+func TestAnAutoAgentWhoseWorkdirHoldsHomeIsRefused(t *testing.T) {
+	e, _ := autoPlane(t)
+	for _, wd := range []string{e.home, filepath.Dir(e.home), ""} {
+		_, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: wd}, "claude", nil)
+		require.Error(t, err, wd)
+		assert.Contains(t, err.Error(), "auto mode", wd)
+		assert.False(t, e.confinedNow("auto-1"))
+	}
+	inside := filepath.Join(e.home, "agents", "a")
+	require.NoError(t, os.MkdirAll(inside, 0o700))
+	cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: inside}, "claude", nil)
+	require.NoError(t, err, "a workdir inside home is bound back like any other")
+	t.Cleanup(func() { _ = e.stop("auto-1") })
+	assert.Contains(t, cmd, "--keep '"+inside+"'")
+}
+
+func TestAnAgentInAutoModeWhereTheNodeCannotConfineRunsAsBeforeAndIsAsked(t *testing.T) {
+	e, _ := autoPlane(t)
+	e.why = errors.New("no user namespaces")
+	cmd, env, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir()}, "claude", []string{"A=1"})
+	require.NoError(t, err)
+	assert.Equal(t, "claude", cmd)
+	assert.Equal(t, []string{"A=1"}, env)
+	assert.False(t, e.confinedNow("auto-1"))
+	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("auto-1"))
+	assert.Equal(t, core.ModePlan, e.modeInEffect(func(string) core.Mode { return core.ModePlan })("auto-1"), "a narrower mode needs no confinement")
+}
+
+func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
+	e, o := autoPlane(t)
+	p := core.Profile{Name: "auto-1", Workdir: t.TempDir()}
+	_, _, err := e.wrap(p, "claude", nil)
+	require.NoError(t, err)
+	require.NoError(t, e.register("one-1", nil))
+	_, _, err = e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir()}, "claude", nil)
+	require.NoError(t, err)
+	_, _, err = e.wrap(core.Profile{Name: "auto-2", Workdir: t.TempDir()}, "claude", nil)
+	require.NoError(t, err)
+	sock := filepath.Join(o.StateDir, "egress", "auto-1", "proxy.sock")
+	dirBefore, err := os.Stat(filepath.Dir(sock))
+	require.NoError(t, err)
+
+	// a restart: this run's proxies die with it, and the next run starts
+	for _, a := range []string{"auto-1", "one-1", "auto-2"} {
+		require.NoError(t, e.drv.Close(a))
+		require.NoError(t, os.MkdirAll(filepath.Join(o.StateDir, "egress", a), 0o700))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(o.StateDir, "egress", "auto-1", againMarker), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(o.StateDir, "egress", "auto-2", againMarker), nil, 0o600))
+	next, _ := autoPlane(t)
+	next.drv.Dir = e.drv.Dir
+	require.NoError(t, next.sweep())
+	assert.NoDirExists(t, filepath.Join(o.StateDir, "egress", "one-1"), "a task-agent's is not served again")
+	assert.DirExists(t, filepath.Join(o.StateDir, "egress", "auto-2"), "left until the agents still running are known")
+
+	ok, err := next.adopt(p)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	t.Cleanup(func() { _ = next.stop("auto-1") })
+	assert.True(t, next.confinedNow("auto-1"), "it runs in the confinement it was started in")
+	dirAfter, err := os.Stat(filepath.Dir(sock))
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(dirBefore, dirAfter), "the same directory, which the agent's confinement still sees")
+	fi, err := os.Stat(sock)
+	require.NoError(t, err)
+	assert.NotZero(t, fi.Mode()&os.ModeSocket, "its proxy is served there again")
+
+	ok, err = next.adopt(core.Profile{Name: "careful"})
+	require.NoError(t, err)
+	assert.False(t, ok, "an agent not started confined is not")
+	require.NoError(t, next.prune(func(a string) bool { return a == "auto-1" }))
+	assert.NoDirExists(t, filepath.Join(o.StateDir, "egress", "auto-2"), "not taken back, so not served again")
+	assert.DirExists(t, filepath.Join(o.StateDir, "egress", "auto-1"))
+}
+
+func TestASocketsFormerPlaceLinksToIt(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, socketsDir, "gate.sock")
+	require.NoError(t, os.MkdirAll(filepath.Dir(sock), 0o700))
+	old := filepath.Join(dir, "gate.sock")
+	require.NoError(t, linkSocket(sock, old))
+	require.NoError(t, linkSocket(sock, old), "made again on the next start")
+	got, err := os.Readlink(old)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(socketsDir, "gate.sock"), got, "relative, so it holds wherever the state is")
+
+	notMine := filepath.Join(dir, "mcp.sock")
+	require.NoError(t, os.WriteFile(notMine, []byte("x"), 0o600))
+	assert.Error(t, linkSocket(sock, notMine))
+	b, err := os.ReadFile(notMine)
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(b), "anything else is left alone")
+}
+
+func TestTheProgramAnAutoAgentStartsIsBoundBackReadOnlyButNeverHome(t *testing.T) {
+	home := t.TempDir()
+	versions := filepath.Join(home, ".local", "share", "tool", "versions")
+	bin := filepath.Join(home, ".local", "bin")
+	for _, d := range []string{versions, bin} {
+		require.NoError(t, os.MkdirAll(d, 0o700))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(versions, "1.2"), []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.Symlink(filepath.Join(versions, "1.2"), filepath.Join(bin, "tool")))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "loose"), []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.Symlink(filepath.Join(home, "loose"), filepath.Join(bin, "loose")))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	assert.Equal(t, []string{filepath.Join(bin, "tool"), versions},
+		program(core.Profile{Startup: core.Startup{Command: "tool --x"}}, home), "the name it is found by, and where it really is")
+	assert.Equal(t, []string{filepath.Join(bin, "loose"), filepath.Join(home, "loose")},
+		program(core.Profile{Startup: core.Startup{Command: "loose"}}, home), "a program in home itself is bound alone, never home")
+	assert.Empty(t, program(core.Profile{Startup: core.Startup{Command: "sh -c x"}}, home), "a program outside home needs nothing")
+	assert.Empty(t, program(core.Profile{Startup: core.Startup{Command: "no-such-tool"}}, home))
+	assert.Empty(t, program(core.Profile{}, home))
 }

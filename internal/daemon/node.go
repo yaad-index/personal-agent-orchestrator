@@ -41,7 +41,7 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.Agen
 				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User,
 			}
 			if m, ok := mode(a.Profile.Name); ok {
-				na.Mode, na.ModeSet, na.ModeFrom = m.Mode, m.Set, m.From
+				na.Mode, na.ModeSet, na.ModeFrom, na.ModeUnconfined = m.Mode, m.Set, m.From, m.Unconfined
 			}
 			if a.Temp != nil {
 				na.LaunchedBy, na.Answers = a.Temp.Info.Launcher, a.Temp.Info.Answers

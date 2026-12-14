@@ -69,6 +69,9 @@ export interface Agent {
   // mode_from are the tags the mode in effect is taken from where it is not
   // the agent's own
   mode_from?: string[];
+  // mode_unconfined is set where the mode in effect is auto but the agent's
+  // session was not started confined, so it is asked as in ask mode
+  mode_unconfined?: boolean;
 }
 
 // AgentMode is an agent's own mode, the mode in effect, and the tags the mode
@@ -77,6 +80,7 @@ export interface AgentMode {
   set: string;
   mode: string;
   from?: string[];
+  unconfined?: boolean;
 }
 
 export interface NodeInfo {

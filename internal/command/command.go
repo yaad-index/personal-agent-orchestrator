@@ -83,6 +83,9 @@ type AgentMode struct {
 	// From are the tags the mode in effect is taken from where it is not the
 	// agent's own.
 	From []string
+	// Unconfined is set where the mode in effect is auto but the agent's
+	// session was not started confined, so it is asked as in ask mode.
+	Unconfined bool
 }
 
 // File is a file a command sends to its caller alone.
@@ -567,6 +570,9 @@ func ModeReply(agent string, m AgentMode, changed bool) string {
 		fmt.Fprintf(&b, "; in effect it is %s, from %s %s", m.Mode, plural(len(m.From), "tag", "tags"), strings.Join(m.From, ", "))
 	case m.Set == "":
 		b.WriteString(", so it asks")
+	}
+	if m.Unconfined {
+		b.WriteString("; its session was not started confined, so it is asked as in ask mode until it is")
 	}
 	return b.String()
 }

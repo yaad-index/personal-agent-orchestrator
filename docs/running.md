@@ -413,7 +413,7 @@ Each of these shows the mode set on the agent and the mode in effect. Where a ta
 In auto mode these are still asked, as in ask mode:
 - a shell command that reaches another host (`ssh`), escalates privilege (`sudo`), or runs through a wrapper (`nice`, `timeout`, `env`, `xargs`…);
 - a line pao could not resolve: a variable, a substitution, an unquoted glob or tilde;
-- an action that names one of pao's own places: its state, its configuration's directory, its agents', profiles', recipes' and skills' directories, its secrets. A relative path counts from the working directory and from every directory a `cd` in the line names. The agent's own files there stay its own;
+- an action that names one of pao's own places: its state, its configuration's directory, its agents', profiles', recipes' and skills' directories, its secrets, and in the agent's working directory its backend's own directory (`.claude`) and `.git`. A relative path counts from the working directory and from every directory a `cd` in the line names. The agent's other files there stay its own;
 - a fetch of this host or its network;
 - what `gate.auto_floor` adds, by tool or by program name:
 
@@ -426,7 +426,14 @@ gate:
 
 An action auto mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
 
-The hard fence is the system's own users. An agent that runs as the same system user as pao can reach pao's places in ways no parse sees, so run an agent you put in auto mode as a user of its own where that matters.
+What a parse can't see, the confinement holds. An agent in auto mode runs confined, as a task-agent does: its network is its own proxy's, passing its backend's model host and the hosts its profile names, and pao's state is hidden from it. On top of that it sees none of pao's home but what it needs to run:
+- its working directory and its inbox;
+- what its backend keeps in that home (for Claude Code, `~/.claude` and `~/.claude.json`);
+- read-only: the `pao` binary its gate hook runs, the program its profile starts, its backend's user settings, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
+
+Everything else in pao's home is absent: dotfiles, `~/.ssh`, `~/.config` and the rest. So an agent in auto mode has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
+
+Auto is in effect only for a session that started confined. Where the node can't confine (no unprivileged user namespaces), or an agent is put in auto mode while it runs, it is asked as in ask mode until it is started confined. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a confined agent back with its proxy served again where it was.
 
 ## Attaching to an agent's terminal
 

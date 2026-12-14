@@ -37,6 +37,9 @@ type NodeAgentJSON struct {
 	// ModeFrom are the tags Mode is taken from where it is not the agent's
 	// own.
 	ModeFrom []string `json:"mode_from,omitempty"`
+	// ModeUnconfined is set where Mode is auto but the agent's session was
+	// not started confined, so it is asked as in ask mode.
+	ModeUnconfined bool `json:"mode_unconfined,omitempty"`
 }
 
 // Node reads what the node is and the agents it holds.

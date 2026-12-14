@@ -156,7 +156,7 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 
 	n := &node{
 		dir: dir, sock: sock, scriptPath: scriptPath,
-		gateSock: filepath.Join(cfg.Orchestrator.StateDir, "gate.sock"),
+		gateSock: filepath.Join(cfg.Orchestrator.StateDir, socketsDir, "gate.sock"),
 		stateDir: cfg.Orchestrator.StateDir,
 		cfg:      cfg, token: token, optFns: optFns,
 	}
@@ -365,6 +365,15 @@ func TestTheAgentIsStartedKnowingWhoItIsAndWhereTheGateIs(t *testing.T) {
 	// The fake agent reports its environment first, then echoes.
 	got := n.next(t)
 	assert.Equal(t, "agent=a gate="+n.gateSock, got.Text)
+
+	// An agent started before the sockets moved still reaches the gate where
+	// it was told it is, and pao's MCP too.
+	d, err := gate.Ask(context.Background(), filepath.Join(n.stateDir, "gate.sock"), gate.Request{Agent: "a", Tool: "Read", Input: json.RawMessage(`{"file_path":"/etc/hostname"}`)})
+	require.NoError(t, err)
+	assert.True(t, d.Allow, "through the link at its former place")
+	c, err := net.Dial("unix", filepath.Join(n.stateDir, "mcp.sock"))
+	require.NoError(t, err)
+	_ = c.Close()
 }
 
 func TestTheBackendAdapterStartsTheAgentWithOnlyPaosContext(t *testing.T) {

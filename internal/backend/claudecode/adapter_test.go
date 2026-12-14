@@ -282,3 +282,20 @@ func TestAProfilesDisabledToolsAreDeniedAndNothingElse(t *testing.T) {
 	}
 	var _ backend.ToolDisabler = Adapter{}
 }
+
+// An agent confined with none of the home directory is given back what Claude
+// Code writes there, and its user settings only to read: they can turn every
+// hook off, the gate's among them (ADR-0097 point 2).
+func TestClaudeCodeKeepsItsLoginAndStateInHomeAndItsSettingsAreOnlyRead(t *testing.T) {
+	rw, ro := Adapter{}.HomeBinds("/home/u")
+	assert.Equal(t, []string{"/home/u/.claude", "/home/u/.claude.json"}, rw)
+	assert.Equal(t, []string{"/home/u/.claude/settings.json"}, ro)
+
+	table := backend.Table{"claude-code": Adapter{}}
+	trw, tro := table.HomeBinds(core.Profile{Backend: "claude-code"}, "/home/u")
+	assert.Equal(t, rw, trw)
+	assert.Equal(t, ro, tro)
+	trw, tro = table.HomeBinds(core.Profile{Backend: "other"}, "/home/u")
+	assert.Empty(t, trw, "a backend with nothing in home is given nothing of it")
+	assert.Empty(t, tro)
+}

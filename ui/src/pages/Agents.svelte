@@ -6,7 +6,7 @@
   import { harvest, node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
-  import { modes, modeAbout, modeNote, autoWarning } from "../lib/modes";
+  import { modes, modeAbout, modeNote, autoWarning, unconfinedNote } from "../lib/modes";
 
   // seed is a harvest to launch from, as "Launch from this" on a harvest asks
   // (ADR-0096): the form opens with it chosen
@@ -175,7 +175,7 @@
     }
     run(a.name + "mode", async () => {
       const m = await setAgentMode(a.name, to);
-      const note = modeNote(m.mode, m.from);
+      const note = [modeNote(m.mode, m.from), m.unconfined ? unconfinedNote : ""].filter(Boolean).join("; ");
       return `${a.name} is set to ${m.set} mode, from its next action${note ? `; ${note}` : ""}.`;
     });
   }
@@ -251,6 +251,7 @@
                 </select>
               </label>
               {#if a.mode_from?.length}<span class="text-xs opacity-70">{modeNote(a.mode, a.mode_from)}</span>{/if}
+              {#if a.mode_unconfined}<span class="text-xs text-warning">{unconfinedNote}</span>{/if}
             </div>
             <div class="flex flex-wrap items-center gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>

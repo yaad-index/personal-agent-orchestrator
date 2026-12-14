@@ -138,9 +138,11 @@ func paoPlaces(o config.Orchestrator, configPath string, ids *identity.Store) fu
 // auto mode is asked about naming (ADR-0094 point 4). A directory the agent
 // owns that is inside one of them, as a temporary agent's workdir and every
 // inbox are inside pao's state, is the agent's, all of it, directories
-// included: the same answer as for one outside them. A relative path is from
-// the agent's working directory; with none to take it from, it is reported,
-// so the agent is asked.
+// included: the same answer as for one outside them; but for what a backend
+// keeps there, its settings among them, which can turn the gate hook off, and
+// .git, whose hooks and configuration run in whatever else works in it. A
+// relative path is from the agent's working directory; with none to take it
+// from, it is reported, so the agent is asked.
 func (o ownedFiles) Paos(agent, path string) bool {
 	if !filepath.IsAbs(path) {
 		if o.workdir == nil {
@@ -160,6 +162,13 @@ func (o ownedFiles) Paos(agent, path string) bool {
 		// nothing, as placeIn owns nothing in it.
 		if filepath.IsAbs(r) {
 			roots = append(roots, realOrClean(r))
+		}
+	}
+	for _, r := range roots {
+		for _, k := range append([]string{".git"}, o.kept...) {
+			if under(filepath.Join(r, k), real) {
+				return true
+			}
 		}
 	}
 	for _, f := range o.fences() {

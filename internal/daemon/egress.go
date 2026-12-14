@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,8 +42,22 @@ type egressPlane struct {
 	// pass gives a profile's pass hosts: its backend's own and its own.
 	pass func(core.Profile) []string
 
+	// home is pao's home directory, which an agent in auto mode sees none of
+	// but what is bound back in (ADR-0097); binds gives what of it a
+	// profile's backend needs to run, writable and read-only. kept are the
+	// directories a backend keeps in a working directory, its settings among
+	// them, which an agent in auto mode sees but cannot change.
+	home  string
+	binds func(core.Profile) (rw, ro []string)
+	kept  []string
+	// mode is an agent's permission mode as configured, read at its start.
+	mode func(agent string) core.Mode
+
 	mu      sync.Mutex
 	pending map[string]*core.InjectRule
+	// confined holds each agent whose session was started confined, until
+	// it stops: only there is auto mode in effect (ADR-0097 point 4).
+	confined map[string]bool
 }
 
 // setListen records the address pao's MCP is actually served on, which a
@@ -54,19 +72,42 @@ func (e *egressPlane) setListen(addr string) {
 // plane because the node cannot confine it.
 var errUnconfined = errors.New("this node cannot confine a task-agent")
 
+// socketsDir is the directory in pao's state its sockets are in.
+const socketsDir = "sock"
+
+// linkSocket makes old, where a socket used to be, a link to sock, so an agent
+// started before the sockets moved still reaches it. A link already there is
+// made again; anything else is left alone.
+func linkSocket(sock, old string) error {
+	if fi, err := os.Lstat(old); err == nil {
+		if fi.Mode()&(os.ModeSocket|os.ModeSymlink) == 0 {
+			return fmt.Errorf("%s exists and is neither a socket nor a link", old)
+		}
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+	}
+	rel, err := filepath.Rel(filepath.Dir(old), sock)
+	if err != nil {
+		return err
+	}
+	return os.Symlink(rel, old)
+}
+
 // newEgressPlane builds the plane. self is the pao binary a confined pane runs;
-// empty means the node does not confine.
-func newEgressPlane(o config.Orchestrator, self string, secrets core.SecretResolver, gateSock, mcpSock string, pass func(core.Profile) []string) *egressPlane {
+// empty means the node does not confine. sockDir holds pao's sockets.
+func newEgressPlane(o config.Orchestrator, self string, secrets core.SecretResolver, sockDir, mcpSock string, pass func(core.Profile) []string) *egressPlane {
 	e := &egressPlane{
 		pass:       pass,
 		drv:        &egress.Driver{Dir: filepath.Join(o.StateDir, "egress"), Secrets: secrets},
 		self:       self,
 		mask:       nodeMasks(o),
-		keep:       []string{gateSock, mcpSock},
+		keep:       []string{sockDir},
 		mcpSock:    mcpSock,
 		runSecrets: filepath.Join(o.StateDir, "run-secrets"),
 		inbox:      filepath.Join(o.StateDir, inboxDir),
 		pending:    map[string]*core.InjectRule{},
+		confined:   map[string]bool{},
 	}
 	if self == "" {
 		e.why = errors.New("no pao binary to confine with")
@@ -126,15 +167,23 @@ func (e *egressPlane) register(agent string, inject *core.InjectRule) error {
 	return nil
 }
 
-// wrap returns the pane command and environment for p: unchanged for an agent
-// that is not a registered task-agent, confined behind its own proxy for one
-// that is.
+// wrap returns the pane command and environment for p: confined behind its
+// own proxy for a registered task-agent, and for an agent in auto mode with a
+// default-deny view of pao's home besides (ADR-0097); unchanged for any other.
+// An agent in auto mode on a node that cannot confine runs as before, and the
+// gate asks it as in ask mode.
 func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string, []string, error) {
+	auto := e.mode != nil && e.mode(p.Name) == core.ModeAuto
 	e.mu.Lock()
-	inject, ok := e.pending[p.Name]
+	delete(e.confined, p.Name)
+	inject, task := e.pending[p.Name]
 	listen := e.listen
 	e.mu.Unlock()
-	if !ok {
+	if !task && auto && e.why != nil {
+		slog.Warn("an agent in auto mode runs unconfined, so it is asked as in ask mode", "agent", p.Name, "reason", e.why)
+		return command, env, nil
+	}
+	if !task && !auto {
 		return command, env, nil
 	}
 	if listen == "" {
@@ -151,30 +200,185 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	if err := os.MkdirAll(ownInbox, 0o700); err != nil {
 		return "", nil, fmt.Errorf("egress: make the agent's inbox: %w", err)
 	}
+	spec := confine.Spec{
+		Mask:     slices.Clone(e.mask),
+		Forwards: []confine.Forward{{Addr: listen, Socket: e.mcpSock}},
+	}
+	if auto {
+		if err := e.homeView(&spec, p); err != nil {
+			return "", nil, err
+		}
+	}
 	eg, err := e.drv.Open(context.Background(), p.Name, pol)
 	if err != nil {
 		return "", nil, err
 	}
-	spec := confine.Spec{
-		Socket:   eg.Socket,
-		Mask:     e.mask,
-		Keep:     append(append([]string{}, e.keep...), filepath.Dir(eg.Socket), p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox),
-		Forwards: []confine.Forward{{Addr: listen, Socket: e.mcpSock}},
+	spec.Socket = eg.Socket
+	spec.Keep = append([]string{p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox}, spec.Keep...)
+	// pao's sockets and the agent's proxy are reached, never changed: a
+	// socket is connected to on a read-only mount all the same.
+	spec.ReadOnly = append(append(slices.Clone(e.keep), filepath.Dir(eg.Socket)), spec.ReadOnly...)
+	if auto {
+		// The agent's proxy is served again for it if pao restarts while it
+		// runs; nothing else of its network would reach it then.
+		if err := os.WriteFile(filepath.Join(filepath.Dir(eg.Socket), againMarker), nil, 0o600); err != nil {
+			_ = e.drv.Close(p.Name)
+			return "", nil, fmt.Errorf("egress: %w", err)
+		}
+		e.mu.Lock()
+		e.confined[p.Name] = true
+		e.mu.Unlock()
 	}
 	return confine.PaneCommand(e.self, spec, command), append(env, eg.Env...), nil
+}
+
+// againMarker marks an agent's egress directory as one to serve again if pao
+// restarts while the agent runs: an agent in auto mode's, whose policy has
+// nothing to inject.
+const againMarker = "serve-again"
+
+// adopt serves again the proxy of an agent taken back after a restart, if its
+// session was started confined by the run before, and holds it confined: the
+// confinement it was started in is still the one it runs in. It reports
+// whether it did.
+func (e *egressPlane) adopt(p core.Profile) (bool, error) {
+	if _, err := os.Stat(filepath.Join(e.drv.Dir, p.Name, againMarker)); err != nil {
+		return false, nil
+	}
+	if _, err := e.drv.Reopen(context.Background(), p.Name, core.EgressPolicy{Pass: e.pass(p)}); err != nil {
+		return false, err
+	}
+	e.mu.Lock()
+	e.confined[p.Name] = true
+	e.mu.Unlock()
+	return true, nil
+}
+
+// homeView hides pao's home from an agent in auto mode but for what is bound
+// back (ADR-0097 points 1 and 2): writable, what its backend keeps of its
+// own there; read-only, the pao binary its gate hook runs, the program its
+// profile starts, what of its backend's settings could turn the hook off, and
+// the backend's directories in its working directory, made first where there
+// are none so that none can be made with settings in it. Its working
+// directory, its inbox and pao's sockets are kept as for every confined
+// agent.
+func (e *egressPlane) homeView(s *confine.Spec, p core.Profile) error {
+	home := filepath.Clean(e.home)
+	if !filepath.IsAbs(home) || home == "/" {
+		return fmt.Errorf("auto mode: no home directory to hide from %s", p.Name)
+	}
+	if p.Workdir == "" || under(filepath.Clean(p.Workdir), home) {
+		return fmt.Errorf("auto mode: %s's working directory %q holds pao's home, which an agent in auto mode may not see", p.Name, p.Workdir)
+	}
+	s.Mask = append(s.Mask, home)
+	var rw, ro []string
+	if e.binds != nil {
+		rw, ro = e.binds(p)
+	}
+	s.Keep = append(s.Keep, rw...)
+	s.ReadOnly = append(s.ReadOnly, e.self)
+	s.ReadOnly = append(s.ReadOnly, program(p, home)...)
+	s.ReadOnly = append(s.ReadOnly, ro...)
+	for _, k := range e.kept {
+		d := filepath.Join(p.Workdir, k)
+		if err := os.Mkdir(d, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("auto mode: make %s, to hold it read-only: %w", d, err)
+		}
+		s.ReadOnly = append(s.ReadOnly, d)
+	}
+	return nil
+}
+
+// program is what of the program p's startup command runs is in home, to be
+// bound back read-only: the name it is found by, and where that really is when
+// it is a link, with the directory it is in, which holds what it loads; but
+// never home itself, which would show all of it.
+func program(p core.Profile, home string) []string {
+	f := strings.Fields(p.Startup.Command)
+	if len(f) == 0 {
+		return nil
+	}
+	found, err := exec.LookPath(f[0])
+	if err != nil {
+		return nil
+	}
+	if found, err = filepath.Abs(found); err != nil {
+		return nil
+	}
+	var out []string
+	if strictlyUnder(home, found) {
+		out = append(out, found)
+	}
+	if real, err := filepath.EvalSymlinks(found); err == nil && real != found && strictlyUnder(home, real) {
+		if dir := filepath.Dir(real); strictlyUnder(home, dir) {
+			out = append(out, dir)
+		} else {
+			out = append(out, real)
+		}
+	}
+	return out
+}
+
+// confinedNow reports whether agent's live session was started confined.
+func (e *egressPlane) confinedNow(agent string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.confined[agent]
+}
+
+// modeInEffect is mode as the gate holds the agent to it: auto only for a
+// session started confined, ask otherwise (ADR-0097 point 4).
+func (e *egressPlane) modeInEffect(mode func(string) core.Mode) func(string) core.Mode {
+	return func(agent string) core.Mode {
+		m := mode(agent)
+		if core.Narrowest(m) == core.ModeAuto && !e.confinedNow(agent) {
+			return core.ModeAsk
+		}
+		return m
+	}
 }
 
 // stop closes the agent's egress when its session ends.
 func (e *egressPlane) stop(agent string) error {
 	e.mu.Lock()
 	delete(e.pending, agent)
+	delete(e.confined, agent)
 	e.mu.Unlock()
 	return e.drv.Close(agent)
 }
 
-// sweep removes what a previous run of the node left in the egress state.
+// sweep removes what a previous run of the node left in the egress state,
+// but for the directories of agents to serve again (see adopt). Those are for
+// prune, once the agents still running are known.
 func (e *egressPlane) sweep() error {
-	return os.RemoveAll(e.drv.Dir)
+	return e.remove(func(_ string, again bool) bool { return !again })
+}
+
+// prune removes the directories left to serve again of the agents that were
+// not taken back: adopted says which were.
+func (e *egressPlane) prune(adopted func(agent string) bool) error {
+	return e.remove(func(agent string, again bool) bool { return again && !adopted(agent) })
+}
+
+func (e *egressPlane) remove(drop func(agent string, again bool) bool) error {
+	ents, err := os.ReadDir(e.drv.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, ent := range ents {
+		dir := filepath.Join(e.drv.Dir, ent.Name())
+		_, err := os.Lstat(filepath.Join(dir, againMarker))
+		if !drop(ent.Name(), err == nil && ent.IsDir()) {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // injectRule is the rule for a secret the operator configured for injection,
