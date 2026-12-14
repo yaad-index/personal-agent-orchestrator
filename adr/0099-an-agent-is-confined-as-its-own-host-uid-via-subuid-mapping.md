@@ -2,7 +2,7 @@
 
 **Status:** Accepted (2026-12-14)
 
-**Builds on:** 0097 (an auto agent is confined; this is the separate-OS-identity hard fence it deferred, the work tracked as #414), 0049 (credential injection at the proxy), 0094 (permission modes), 0098 (`skip` requires this confinement), 0065 (a tag/profile carries the agent's shape), 0012 and 0007 (the operator). **Amends:** 0097 (its point-5 confinement and its Consequences deferred a separate OS user and said a default-deny home is as strong as one; for the privilege and ownership axis that is superseded here, the hard fence is a per-agent host uid from pao's subordinate-uid range, composed with 0097's default-deny home). 0049 (its point-6 reasoning that agents share pao's uid no longer holds for an agent this ADR confines; where this is in force each agent has its own uid). **Supersedes:** nothing.
+**Builds on:** 0097 (an auto agent is confined; this is the separate-OS-identity hard fence it deferred, the work tracked as #414), 0049 (credential injection at the proxy), 0094 (permission modes), 0098 (`skip` requires this confinement), 0065 (a tag/profile carries the agent's shape), 0012 and 0007 (the operator). **Amends:** 0097 (its point-1 confinement, which its Context and Consequences chose over a separate OS user; for the privilege and ownership axis that is superseded here, the hard fence is a per-agent host uid from pao's subordinate-uid range, composed with 0097's default-deny home). 0049 (its point-6 reasoning that agents share pao's uid no longer holds for an agent this ADR confines; where this is in force each agent has its own uid). **Supersedes:** nothing.
 
 ## Context
 
