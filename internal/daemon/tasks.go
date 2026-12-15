@@ -481,6 +481,39 @@ func upstreamCredential(u config.MCPUpstream, o config.Orchestrator, fromEnv map
 	return nil
 }
 
+// upstreamServer is the upstream server u, presenting its credential.
+func upstreamServer(u config.MCPUpstream, o config.Orchestrator, fromEnv map[string]string) *upstream.Server {
+	srv := upstream.New(u, upstreamCredential(u, o, fromEnv))
+	if u.OAuth != nil {
+		srv.WithOAuth(upstreamOAuth(*u.OAuth, o, fromEnv))
+	}
+	return srv
+}
+
+// upstreamOAuth reads and writes the secrets of an upstream's OAuth
+// credential (ADR-0102 points 1 and 3). The refresh token is a secret held in
+// a file, which configuration checking ensures.
+func upstreamOAuth(oa config.UpstreamOAuth, o config.Orchestrator, fromEnv map[string]string) upstream.OAuthSecrets {
+	read := readSecret(o, fromEnv)
+	reader := func(name string) func() (string, error) {
+		return func() (string, error) {
+			b, err := read(name)
+			return string(b), err
+		}
+	}
+	return upstream.OAuthSecrets{
+		ClientSecret: reader(oa.ClientSecret),
+		RefreshToken: reader(oa.RefreshToken),
+		SaveRefreshToken: func(v string) error {
+			s, ok := o.Secret(oa.RefreshToken)
+			if !ok || s.File == "" {
+				return fmt.Errorf("secret %q is not held in a file", oa.RefreshToken)
+			}
+			return upstream.SaveSecretFile(s.File, v)
+		},
+	}
+}
+
 // taskHasSecret says whether a task may name a secret: one that is configured
 // and is not a server's, a provider's or an exec host's credential, which to
 // a task is not configured (ADR-0053 point 1, ADR-0057 point 3, ADR-0064 point

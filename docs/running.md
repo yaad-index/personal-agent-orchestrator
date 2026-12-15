@@ -325,6 +325,39 @@ tags:
 - **Every rule** binds its tool for every caller, whichever tag gives it.
 - **The token:** give the server a fine-grained token scoped to the repositories it reviews. The server filters its tools by a token's scopes only for a classic token, so it is not confirmed that a fine-grained token covers every tool you offer. Check each one works when you set it up.
 
+### A server whose credential is an OAuth refresh token
+
+Some servers take only an OAuth 2.0 access token, which the provider makes valid for an hour or so. Give such a server an `oauth` credential and pao renews the access token itself (ADR-0102):
+
+```yaml
+secrets:
+  - name: events-client
+    file: secrets/events-client      # the OAuth client's secret
+  - name: events-refresh
+    file: secrets/events-refresh     # an empty file; pao writes it
+
+mcp_upstreams:
+  - name: events
+    url: https://mcp.provider.example/mcp
+    oauth:
+      auth_url: https://accounts.provider.example/auth
+      token_url: https://oauth.provider.example/token
+      client_id: 123-abc.apps.provider.example
+      client_secret: events-client
+      refresh_token: events-refresh
+      scopes: [events.readonly, events]
+    tools:
+      list_events: {risk: read}
+      create_event: {risk: private}
+```
+
+- **Authorize once**, as pao's user, from the command line: `pao upstream authorize pao.yaml events`. Open the printed link in your own browser and sign in as the account the server should act as. The browser then lands on `http://localhost:8976/callback?…`, which may not load: paste that address back. pao checks it, gets a refresh token, and writes it to the refresh token's file, readable by pao's user alone. It never prints the token. Register that address as the client's redirect URI at the provider, or set `redirect_url` to another loopback address.
+- **pao then gets an access token** with the refresh token whenever it has none, or one about to expire. It keeps the access token in memory and presents it as `Authorization: Bearer` to the server's origin alone. The client secret and the refresh token go only to the token endpoint, and a redirect from it is not followed.
+- **A provider that replaces the refresh token** gets the new one written to the file before pao uses the access token. If the file can't be written, the call fails.
+- **A refused refresh token** (revoked, expired, or a provider limit) fails the call with the provider's error code and a reminder to authorize again. pao asks once per connection, not in a loop. Authorize again, then restart pao if it was already connected.
+- **The refresh token is a file secret**, since pao writes it. The client secret may be a file or an environment variable; `pao upstream authorize` reads an environment variable from its own environment.
+- **Ask only for the scopes the offered tools need.** Whoever holds the refresh token and the client secret acts as that account within them until the account's owner revokes access.
+
 ### A server that keeps a session per agent
 
 Some servers keep state for whoever uses them: a browser server keeps cookies, logins and passed bot checks. Mark such a server `per_agent` and each agent gets its own, with nothing to set up per agent beyond the tag (ADR-0100):
@@ -358,7 +391,7 @@ tags:
 
   A server that does not confirm is asked again every ten minutes, and at each start. The handle is not given to anyone meanwhile, so the wait is safe.
 - **Only pao may reach the server**, because the handle is pao's word and whoever can reach the server can name any agent. pao refuses `per_agent` on a server that has neither of these:
-  - a credential pao holds (`secret` or `credential_env`);
+  - a credential pao holds (`secret`, `credential_env` or `oauth`);
   - a URL on this host's loopback. Run no agent on that host: pao can't check it.
 
   A server reached over the network with only the credential is allowed, but is the weaker setup: a leaked credential reaches every agent's state. Also restrict the server's port to pao's host with a firewall. That alone doesn't count as the protection, since it can't tell pao from an agent on the same host.

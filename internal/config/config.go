@@ -411,6 +411,10 @@ type MCPUpstream struct {
 	Header string `yaml:"header"`
 	// SecretEnv is the environment variable a local server takes the secret in.
 	SecretEnv string `yaml:"secret_env"`
+	// OAuth is an HTTP server's credential as an OAuth 2.0 refresh token that
+	// pao renews access tokens with (ADR-0102), in place of secret or
+	// credential_env.
+	OAuth *UpstreamOAuth `yaml:"oauth"`
 	// PerAgent marks a server that keeps state for each agent apart (ADR-0100):
 	// pao opens a session per agent and names the agent on it. It is for an HTTP
 	// server that only pao can use: one with a credential pao holds, or one on
@@ -423,6 +427,41 @@ type MCPUpstream struct {
 	// Tools are the server's tools pao offers, by the server's own tool name. A
 	// tool the server has and this does not name is not offered.
 	Tools map[string]UpstreamTool `yaml:"tools"`
+}
+
+// UpstreamOAuth is an upstream's OAuth 2.0 credential (ADR-0102 point 1).
+type UpstreamOAuth struct {
+	// AuthURL is the provider's authorization endpoint, where the operator
+	// grants access once.
+	AuthURL string `yaml:"auth_url"`
+	// TokenURL is the provider's token endpoint, where pao gets access tokens.
+	TokenURL string `yaml:"token_url"`
+	// Scopes are the scopes asked for.
+	Scopes []string `yaml:"scopes"`
+	// ClientID is the client's id. It is not a secret.
+	ClientID string `yaml:"client_id"`
+	// ClientSecret names one of the node's secrets as the client's secret.
+	ClientSecret string `yaml:"client_secret"`
+	// RefreshToken names one of the node's secrets, held in a file, as the
+	// refresh token. pao writes it when the operator authorizes and when the
+	// provider replaces it.
+	RefreshToken string `yaml:"refresh_token"`
+	// RedirectURL is the loopback address the provider sends the operator's
+	// browser back to. Empty is DefaultRedirectURL.
+	RedirectURL string `yaml:"redirect_url"`
+}
+
+// DefaultRedirectURL is where the provider sends the operator's browser back to
+// when an upstream names no redirect_url. Nothing need listen there: the
+// operator pastes the address the browser lands on.
+const DefaultRedirectURL = "http://localhost:8976/callback"
+
+// Secrets are the names of the node's secrets the credential is made of.
+func (o *UpstreamOAuth) Secrets() []string {
+	if o == nil {
+		return nil
+	}
+	return []string{o.ClientSecret, o.RefreshToken}
 }
 
 // UpstreamTool is how pao offers one upstream tool. Both fields are the
@@ -1559,6 +1598,15 @@ func checkUpstreamWay(u MCPUpstream) error {
 		return errors.New("give url or command")
 	case u.CredentialEnv != "" && u.Secret != "":
 		return errors.New("give credential_env or secret, not both")
+	case u.OAuth != nil && (u.CredentialEnv != "" || u.Secret != ""):
+		return errors.New("give oauth, secret or credential_env, only one")
+	case u.OAuth != nil && u.URL == "":
+		return errors.New("oauth is for an HTTP server; a local server takes its secret in secret_env")
+	}
+	if u.OAuth != nil {
+		if err := checkUpstreamOAuth(*u.OAuth); err != nil {
+			return fmt.Errorf("oauth: %w", err)
+		}
 	}
 	if u.Secret != "" && !namePattern.MatchString(u.Secret) {
 		return fmt.Errorf("secret %q is not a secret's name", u.Secret)
@@ -1579,8 +1627,8 @@ func checkUpstreamWay(u MCPUpstream) error {
 		if slices.ContainsFunc([]string{"Pao-Agent", "Pao-Retire"}, func(h string) bool { return strings.EqualFold(h, u.Header) }) {
 			return fmt.Errorf("header %s is the one pao names an agent in", u.Header)
 		}
-		if u.PerAgent && u.Secret == "" && u.CredentialEnv == "" && !loopbackURL(u.URL) {
-			return errors.New("per_agent needs a server only pao can use: give it a secret or credential_env, or reach it on this host's loopback (ADR-0100 point 6)")
+		if u.PerAgent && u.Secret == "" && u.CredentialEnv == "" && u.OAuth == nil && !loopbackURL(u.URL) {
+			return errors.New("per_agent needs a server only pao can use: give it a secret, credential_env or oauth, or reach it on this host's loopback (ADR-0100 point 6)")
 		}
 		if u.View && !u.PerAgent {
 			return errors.New("view is for a per_agent server: it shows one agent's session")
@@ -1611,35 +1659,78 @@ func checkUpstreamWay(u MCPUpstream) error {
 	return nil
 }
 
-// checkUpstreamSecrets checks each server's secret against the node's
-// secrets: it exists, it is not put into calls through the egress proxy, and
-// no two servers share it (ADR-0053 point 1).
-func checkUpstreamSecrets(path string, us []MCPUpstream, ss []Secret) error {
-	bound := map[string]string{}
-	for i, u := range us {
-		if u.Secret == "" {
-			continue
+// checkUpstreamOAuth checks an upstream's OAuth credential on its own; the
+// secrets it names are checked against the node's in checkUpstreamSecrets.
+func checkUpstreamOAuth(o UpstreamOAuth) error {
+	for _, e := range []struct{ field, url string }{{"auth_url", o.AuthURL}, {"token_url", o.TokenURL}} {
+		pu, err := url.Parse(e.url)
+		if err != nil || pu.Host == "" || (pu.Scheme != "https" && (pu.Scheme != "http" || !loopbackURL(e.url))) {
+			return fmt.Errorf("%s must be an https URL", e.field)
 		}
-		at := fmt.Sprintf("%s: mcp_upstreams[%d]", path, i)
-		i := slices.IndexFunc(ss, func(s Secret) bool { return s.Name == u.Secret })
-		if i < 0 {
-			return fmt.Errorf("%s: no secret named %q is configured", at, u.Secret)
+	}
+	switch {
+	case o.ClientID == "":
+		return errors.New("client_id must be given")
+	case !namePattern.MatchString(o.ClientSecret):
+		return errors.New("client_secret must name one of the node's secrets")
+	case !namePattern.MatchString(o.RefreshToken):
+		return errors.New("refresh_token must name one of the node's secrets")
+	case o.ClientSecret == o.RefreshToken:
+		return errors.New("client_secret and refresh_token must be two secrets")
+	case len(o.Scopes) == 0 || slices.ContainsFunc(o.Scopes, func(s string) bool { return s == "" || strings.ContainsAny(s, " \t\n") }):
+		return errors.New("scopes must name at least one scope, each without spaces")
+	}
+	if o.RedirectURL != "" {
+		pu, err := url.Parse(o.RedirectURL)
+		if err != nil || pu.Scheme != "http" || !loopbackURL(o.RedirectURL) {
+			return errors.New("redirect_url must be an http address on this host's loopback")
 		}
-		if ss[i].Inject != nil {
-			return fmt.Errorf("%s: secret %q is injected through the egress proxy; a server's secret is its own", at, u.Secret)
-		}
-		if other, ok := bound[u.Secret]; ok {
-			return fmt.Errorf("%s: secret %q is already the credential of server %q", at, u.Secret, other)
-		}
-		bound[u.Secret] = u.Name
 	}
 	return nil
 }
 
-// BoundToUpstream reports whether the secret named name is a server's
-// credential, which no task may name (ADR-0053 point 1).
+// upstreamSecrets are the names of the node's secrets u's credential is made of.
+func upstreamSecrets(u MCPUpstream) []string {
+	if u.Secret != "" {
+		return []string{u.Secret}
+	}
+	return u.OAuth.Secrets()
+}
+
+// checkUpstreamSecrets checks each server's secrets against the node's
+// secrets: each exists, is not put into calls through the egress proxy, and
+// belongs to one server alone (ADR-0053 point 1). An OAuth refresh token is
+// held in a file, since pao writes it (ADR-0102 point 3).
+func checkUpstreamSecrets(path string, us []MCPUpstream, ss []Secret) error {
+	bound := map[string]string{}
+	for i, u := range us {
+		at := fmt.Sprintf("%s: mcp_upstreams[%d]", path, i)
+		for _, name := range upstreamSecrets(u) {
+			i := slices.IndexFunc(ss, func(s Secret) bool { return s.Name == name })
+			if i < 0 {
+				return fmt.Errorf("%s: no secret named %q is configured", at, name)
+			}
+			if ss[i].Inject != nil {
+				return fmt.Errorf("%s: secret %q is injected through the egress proxy; a server's secret is its own", at, name)
+			}
+			if other, ok := bound[name]; ok {
+				return fmt.Errorf("%s: secret %q is already the credential of server %q", at, name, other)
+			}
+			bound[name] = u.Name
+		}
+		if u.OAuth != nil {
+			if i := slices.IndexFunc(ss, func(s Secret) bool { return s.Name == u.OAuth.RefreshToken }); i >= 0 && ss[i].File == "" {
+				return fmt.Errorf("%s: oauth refresh_token %q must be a secret held in a file: pao writes it", at, u.OAuth.RefreshToken)
+			}
+		}
+	}
+	return nil
+}
+
+// BoundToUpstream reports whether the secret named name is part of a server's
+// credential, which no task may name (ADR-0053 point 1, ADR-0102 point 1).
 func (o Orchestrator) BoundToUpstream(name string) bool {
-	return name != "" && slices.ContainsFunc(o.MCPUpstreams, func(u MCPUpstream) bool { return u.Secret == name })
+	return name != "" && slices.ContainsFunc(o.MCPUpstreams, func(u MCPUpstream) bool { return slices.Contains(upstreamSecrets(u), name) })
 }
 
 // ParseProfile reads a profile from its YAML text and checks it as loading the

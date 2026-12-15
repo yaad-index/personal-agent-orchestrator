@@ -45,6 +45,7 @@ type CLI struct {
 	Tasks    TasksCmd    `cmd:"" help:"Tasks: the units of work pao dispatches to agents."`
 	Triggers TriggersCmd `cmd:"" help:"Triggers: what fires a task, on a schedule or by hand."`
 	Hook     HookCmd     `cmd:"" help:"The backend's pre-tool-call hook: ask the node's gate about an action."`
+	Upstream UpstreamCmd `cmd:"" help:"Upstream MCP servers: authorize one whose credential is an OAuth refresh token."`
 
 	EgressExec EgressExecCmd `cmd:"" name:"egress-exec" hidden:"" help:"Run a command whose only way out is the egress proxy (the daemon's, not for typing)."`
 }
