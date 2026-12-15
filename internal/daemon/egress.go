@@ -52,6 +52,10 @@ type egressPlane struct {
 	kept  []string
 	// mode is an agent's permission mode as configured, read at its start.
 	mode func(agent string) core.Mode
+	// ssh gives an agent in auto or skip mode its own ssh (ADR-0104 point
+	// 5): the hosts its tags name and the node's key. Nil, or nil for p,
+	// gives none.
+	ssh func(p core.Profile) *core.SSHReach
 
 	mu      sync.Mutex
 	pending map[string]*core.InjectRule
@@ -193,6 +197,9 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	if inject != nil {
 		pol.Inject = []core.InjectRule{*inject}
 	}
+	if auto && e.ssh != nil {
+		pol.SSH = e.ssh(p)
+	}
 	// The agent's own inbox is made now, so it is there to keep: media its
 	// user sends while it runs lands in it, in its sight, while every other
 	// agent's stays hidden with the rest of pao's state (ADR-0080).
@@ -218,6 +225,10 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	// pao's sockets and the agent's proxy are reached, never changed: a
 	// socket is connected to on a read-only mount all the same.
 	spec.ReadOnly = append(append(slices.Clone(e.keep), filepath.Dir(eg.Socket)), spec.ReadOnly...)
+	if eg.SSHDir != "" {
+		// Where its ssh looks, in the home it otherwise does not see.
+		spec.Places = append(spec.Places, confine.Place{From: eg.SSHDir, At: filepath.Join(filepath.Clean(e.home), ".ssh")})
+	}
 	if auto {
 		// The agent's proxy is served again for it if pao restarts while it
 		// runs; nothing else of its network would reach it then.
@@ -245,7 +256,11 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 	if _, err := os.Stat(filepath.Join(e.drv.Dir, p.Name, againMarker)); err != nil {
 		return false, nil
 	}
-	if _, err := e.drv.Reopen(context.Background(), p.Name, core.EgressPolicy{Pass: e.pass(p)}); err != nil {
+	pol := core.EgressPolicy{Pass: e.pass(p)}
+	if e.ssh != nil {
+		pol.SSH = e.ssh(p)
+	}
+	if _, err := e.drv.Reopen(context.Background(), p.Name, pol); err != nil {
 		return false, err
 	}
 	e.mu.Lock()

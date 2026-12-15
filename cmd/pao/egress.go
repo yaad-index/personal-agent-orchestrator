@@ -15,6 +15,7 @@ type EgressExecCmd struct {
 	Mask     []string `sep:"none" help:"A host path the command does not see; repeat for more."`
 	Keep     []string `sep:"none" help:"A path kept visible inside a masked one; repeat for more."`
 	ReadOnly []string `name:"read-only" sep:"none" help:"A path kept visible but not writable; repeat for more."`
+	Place    []string `sep:"none" help:"A host path put, read-only, at another path inside, as from=at; repeat for more."`
 	Forward  []string `sep:"none" help:"A loopback address inside carried to a host socket, as addr=socket; repeat for more."`
 	Command  []string `arg:"" passthrough:"" help:"The command and its arguments."`
 }
@@ -29,6 +30,13 @@ func (c EgressExecCmd) Run() error {
 		return errors.New("egress-exec: no command")
 	}
 	spec := confine.Spec{Socket: c.Socket, Mask: c.Mask, Keep: c.Keep, ReadOnly: c.ReadOnly, Command: command}
+	for _, v := range c.Place {
+		pl, err := confine.ParsePlace(v)
+		if err != nil {
+			return err
+		}
+		spec.Places = append(spec.Places, pl)
+	}
 	for _, f := range c.Forward {
 		fw, err := confine.ParseForward(f)
 		if err != nil {

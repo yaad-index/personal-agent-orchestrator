@@ -130,6 +130,57 @@ func checkExecScope(s action.Scope, hosts map[string]action.Conn) error {
 	return nil
 }
 
+// SSHKey is the node's key for its confined agents' own ssh, served to each on
+// an agent socket and never given to one, and the host keys it trusts.
+type SSHKey struct {
+	// Key names the secret holding the private key.
+	Key string `yaml:"key"`
+	// KnownHosts are host key lines, in known_hosts form, trusted beside
+	// those of the hosts map. A host no line names is not reached: the first
+	// key a host offers is never trusted.
+	KnownHosts string `yaml:"known_hosts"`
+}
+
+// validateSSH checks the node's ssh key: a configured secret that is no
+// other credential, a host's key for the exec tool included.
+func validateSSH(o Orchestrator) error {
+	if o.SSH == nil {
+		return nil
+	}
+	switch sec, ok := o.Secret(o.SSH.Key); {
+	case o.SSH.Key == "":
+		return errors.New("key: no secret is named")
+	case !ok:
+		return fmt.Errorf("key: no secret named %q is configured", o.SSH.Key)
+	case sec.Inject != nil:
+		return fmt.Errorf("key: secret %q is injected through the egress proxy", o.SSH.Key)
+	case o.BoundToUpstream(o.SSH.Key) || o.BoundToProvider(o.SSH.Key) || o.BoundToGrant(o.SSH.Key):
+		return fmt.Errorf("key: secret %q is already another credential", o.SSH.Key)
+	}
+	return nil
+}
+
+// SSHKnownHosts are the host key lines a confined agent's ssh trusts: the
+// node's ssh known_hosts and every exec host's.
+func (o Orchestrator) SSHKnownHosts() string {
+	var lines []string
+	if o.SSH != nil && strings.TrimSpace(o.SSH.KnownHosts) != "" {
+		lines = append(lines, strings.TrimSpace(o.SSH.KnownHosts))
+	}
+	for _, name := range slices.Sorted(maps.Keys(o.Hosts)) {
+		if kh := strings.TrimSpace(o.Hosts[name].KnownHosts); kh != "" {
+			lines = append(lines, kh)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// BoundToSSH reports whether the secret named name is the node's ssh key,
+// which no task may name.
+func (o Orchestrator) BoundToSSH(name string) bool {
+	return name != "" && o.SSH != nil && o.SSH.Key == name
+}
+
 // BoundToGrant reports whether the secret named name is a host's key, which
 // no task may name and no run is given (ADR-0064 point 4).
 func (o Orchestrator) BoundToGrant(name string) bool {

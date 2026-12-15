@@ -488,11 +488,37 @@ The confinement is the fence. An agent in auto or skip mode runs confined, as a 
 - what its backend keeps in that home (for Claude Code, `~/.claude` and `~/.claude.json`);
 - read-only: the `pao` binary its gate hook runs, the program its profile starts, its backend's user settings, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
 
-Everything else in pao's home is absent: dotfiles, `~/.ssh`, `~/.config` and the rest. So an agent in auto or skip mode has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
+Everything else in pao's home is absent: dotfiles, `~/.ssh` (but see below), `~/.config` and the rest. So an agent in auto or skip mode has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
 
 Inside the confinement, only pao's own user is mapped, so host root is not: `sudo` and any other setuid-root program run without privilege, whatever the node's sudoers says. The groups pao's user is in are kept, though, so a group that is root by another road (`disk`, `lxd`, `libvirt`, or `docker` where its socket is reachable) would be root for the agent too. Don't give pao's user such a group.
 
 Auto and skip are in effect only for a session that started confined. Where the node can't confine (no unprivileged user namespaces), or an agent is put in auto or skip mode while it runs, it is asked as in ask mode until it is started confined. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a confined agent back with its proxy served again where it was.
+
+### An agent's own ssh
+
+An agent in auto or skip mode can run `ssh` itself, to the hosts its tags name (ADR-0104). Give the node a key for it, and name hosts on a tag:
+
+```yaml
+secrets:
+  - {name: agent-ssh, file: /etc/pao/agent-ssh-key}
+
+ssh:
+  key: agent-ssh
+  known_hosts: |
+    192.168.1.9 ssh-ed25519 AAAA...
+
+tags:
+  homelab:
+    ssh: [192.168.1.9, "nas.lan:2222"]
+```
+
+- `ssh.key` names a secret holding a private key, which is no other credential: not an exec host's key, not injected. pao holds it in memory and serves it to each agent on an agent socket, which only signs. The key itself is never in the agent's view. Authorize its public key on the hosts, for the user the agent should log in as.
+- `ssh.known_hosts` are the host keys the agent's ssh trusts, beside every exec host's under `hosts`. A host with no line here is not reached: the first key a host offers is never trusted. For a port other than 22, write the line as `[address]:port`.
+- A tag's `ssh` lists hosts by address, `address` or `address:port` (22 by default). It is apart from the tag's `exec` hosts, so an exec tag doesn't widen to a shell.
+
+Inside its view the agent's `~/.ssh` is pao's, read-only: a configuration that sends every host through the agent's proxy, the host keys, and the agent socket. A host one of its tags names is reached unasked. A host on port 22 that no tag names is put to you once, naming the agent and the host. An allow holds for that agent and that host for 30 minutes, in memory only. A deny, or no answer in time, refuses it, and the next try asks again. Any other port is refused.
+
+Once the agent is on a host, what it does there is the remote user's to bound: scope the key's account. What a line sends to a host that would destroy it or raise privilege is put to you in every mode (ADR-0104 point 7).
 
 ## Attaching to an agent's terminal
 

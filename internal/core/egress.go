@@ -30,6 +30,22 @@ type EgressPolicy struct {
 	Pass []string
 	// Inject lists the credentials put into the agent's calls on its behalf.
 	Inject []InjectRule
+	// SSH, when set, carries the agent's ssh (ADR-0104 point 5).
+	SSH *SSHReach
+}
+
+// SSHReach is the ssh an agent's proxy carries: to the hosts its tags name,
+// and to another host on port 22 the operator allows (point 6), with the
+// node's key served on an agent socket and its host keys.
+type SSHReach struct {
+	// Hosts are the hosts it reaches unasked, each address:port.
+	Hosts []string
+	// Key names the secret holding the private key the agent connects with.
+	Key string
+	// KnownHosts are the host key lines it trusts, in known_hosts form.
+	KnownHosts string
+	// Self is the pao binary the agent's ssh runs to reach the proxy.
+	Self string
 }
 
 // InjectRule puts one secret into the agent's calls to the hosts it names.
@@ -50,6 +66,10 @@ type Egress struct {
 	Env []string
 	// Socket is the Unix socket the agent's only route out connects to.
 	Socket string
+	// SSHDir, set where the policy carries ssh, is the directory to put at
+	// the agent's ~/.ssh, read-only: its configuration, its host keys and
+	// its key's agent socket.
+	SSHDir string
 }
 
 // Connectivity mediates an agent's outbound calls (the Connectivity plane of

@@ -325,6 +325,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	egressPl.binds = func(p core.Profile) (rw, ro []string) { return backends.Table().HomeBinds(p, egressPl.home) }
 	egressPl.kept = keptDirs
 	egressPl.mode = modeOf(reg, cfg.Orchestrator.Tags)
+	egressPl.ssh = sshOf(cfg.Orchestrator, opts.Self)
 	if err := egressPl.sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
@@ -559,6 +560,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	for _, u := range upstreams {
 		u.WithForms(formConfirmer{gate: gt})
 	}
+	egressPl.drv.AskSSH = askSSH(gt)
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err

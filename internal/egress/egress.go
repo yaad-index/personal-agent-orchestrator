@@ -36,6 +36,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/ssh/agent"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 )
@@ -88,9 +90,16 @@ type Driver struct {
 	// so the hosts it reaches through a tunnel still verify. Empty finds the
 	// system's.
 	SystemBundle string
+	// AskSSH puts to the operator an agent's ssh to a host on port 22 that
+	// no tag it carries names (ADR-0104 point 6). Nil refuses it.
+	AskSSH func(ctx context.Context, agent, host string) bool
+	// Now is the clock an operator's ssh allow is timed by. Nil is the
+	// system's.
+	Now func() time.Time
 
-	mu   sync.Mutex
-	runs map[string]*run
+	mu     sync.Mutex
+	runs   map[string]*run
+	grants map[string]time.Time
 }
 
 var _ core.Connectivity = (*Driver)(nil)
@@ -105,6 +114,12 @@ type run struct {
 	inject map[string]*rule
 	rules  []*rule
 	pairs  []pair
+	// ssh are the address:port hosts the run's ssh reaches unasked; nil
+	// where the run carries no ssh.
+	ssh     map[string]bool
+	sshDir  string
+	keyring agent.Agent
+	agentLn net.Listener
 
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
@@ -126,6 +141,9 @@ func (d *Driver) Open(_ context.Context, agent string, p core.EgressPolicy) (cor
 	if err := validate(p); err != nil {
 		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
 	}
+	if err := validateSSH(p.SSH); err != nil {
+		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.runs == nil {
@@ -139,9 +157,8 @@ func (d *Driver) Open(_ context.Context, agent string, p core.EgressPolicy) (cor
 		return core.Egress{}, err
 	}
 	d.runs[agent] = r
-	r.wg.Add(1)
-	go d.serve(r)
-	return core.Egress{Env: env, Socket: r.ln.Addr().String()}, nil
+	d.start(r)
+	return core.Egress{Env: env, Socket: r.ln.Addr().String(), SSHDir: r.sshDir}, nil
 }
 
 // Reopen serves the agent's egress again in the directory a previous run of
@@ -159,6 +176,9 @@ func (d *Driver) Reopen(_ context.Context, agent string, p core.EgressPolicy) (c
 	if err := validate(p); err != nil {
 		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
 	}
+	if err := validateSSH(p.SSH); err != nil {
+		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.runs == nil {
@@ -172,9 +192,18 @@ func (d *Driver) Reopen(_ context.Context, agent string, p core.EgressPolicy) (c
 		return core.Egress{}, err
 	}
 	d.runs[agent] = r
+	d.start(r)
+	return core.Egress{Env: env, Socket: r.ln.Addr().String(), SSHDir: r.sshDir}, nil
+}
+
+// start serves the run's proxy and, where it carries ssh, its key's agent.
+func (d *Driver) start(r *run) {
 	r.wg.Add(1)
 	go d.serve(r)
-	return core.Egress{Env: env, Socket: r.ln.Addr().String()}, nil
+	if r.agentLn != nil {
+		r.wg.Add(1)
+		go d.serveAgent(r)
+	}
 }
 
 func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, env []string, err error) {
@@ -267,6 +296,11 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 			env = append(env, v+"="+caFile)
 		}
 	}
+	if p.SSH != nil {
+		if err := d.openSSH(r, p.SSH); err != nil {
+			return nil, nil, err
+		}
+	}
 	if r.ln, err = net.Listen("unix", filepath.Join(r.dir, "proxy.sock")); err != nil {
 		return nil, nil, err
 	}
@@ -296,6 +330,9 @@ func (d *Driver) Close(agent string) error {
 		return nil
 	}
 	err := r.ln.Close()
+	if r.agentLn != nil {
+		_ = r.agentLn.Close()
+	}
 	r.mu.Lock()
 	for c := range r.conns {
 		_ = c.Close()
@@ -316,6 +353,12 @@ func (d *Driver) Close(agent string) error {
 func (r *run) wipe() {
 	for _, ru := range r.rules {
 		clear(ru.value)
+	}
+	if r.keyring != nil {
+		_ = r.keyring.RemoveAll()
+	}
+	if r.agentLn != nil {
+		_ = r.agentLn.Close()
 	}
 }
 
@@ -378,19 +421,18 @@ func (d *Driver) handle(r *run, c net.Conn) {
 		return
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	conn := &bufConn{Conn: c, r: br}
 	if port != "443" {
-		d.log().Warn("egress: refused a port", "agent", r.agent, "host", host, "port", port)
-		refuse(c, "only port 443 leaves this network")
+		d.connectSSH(r, conn, host, port)
 		return
 	}
-	conn := &bufConn{Conn: c, r: br}
 	switch {
 	case r.inject[host] != nil:
 		d.log().Info("egress: intercepting", "agent", r.agent, "host", host)
 		d.intercept(r, conn, host)
 	case r.pass[host]:
 		d.log().Info("egress: tunnelling", "agent", r.agent, "host", host)
-		d.tunnel(conn, host)
+		d.tunnelTo(conn, net.JoinHostPort(host, "443"))
 	default:
 		d.log().Warn("egress: refused a host", "agent", r.agent, "host", host)
 		refuse(c, "this host is not reachable from here")
@@ -403,9 +445,9 @@ func refuse(c net.Conn, why string) {
 
 const established = "HTTP/1.1 200 Connection Established\r\n\r\n"
 
-func (d *Driver) tunnel(c net.Conn, host string) {
+func (d *Driver) tunnelTo(c net.Conn, addr string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	up, err := d.dial(ctx, net.JoinHostPort(host, "443"))
+	up, err := d.dial(ctx, addr)
 	cancel()
 	if err != nil {
 		_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")

@@ -9,6 +9,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
@@ -42,6 +43,11 @@ type Bundle struct {
 	// agent carrying it runs in the most restrictive of the modes its file and
 	// its tags set (point 5). Empty carries none.
 	Mode core.Mode `yaml:"mode"`
+	// SSH are the hosts a confined agent carrying the tag reaches over its
+	// own ssh, unasked, each address[:port], 22 by default (ADR-0104 point
+	// 5). It is apart from Exec's hosts: an exec tag does not widen to a
+	// shell.
+	SSH []string `yaml:"ssh"`
 }
 
 // BundleRule is a deny or an ask on one of the bundle's tools. A bundle never
@@ -100,6 +106,14 @@ func checkBundles(o Orchestrator) error {
 			}
 			listed[t], carried[t] = true, true
 		}
+		for i, h := range b.SSH {
+			if _, err := egress.CheckSSHHost(h); err != nil {
+				return fmt.Errorf("%s.ssh[%d]: %w", at, i, err)
+			}
+			if o.SSH == nil {
+				return fmt.Errorf("%s.ssh: the node has no ssh key to connect with (ssh.key)", at)
+			}
+		}
 		named := map[string]bool{}
 		for _, s := range b.Skills {
 			if !skills.ValidName(s) {
@@ -124,6 +138,21 @@ func checkBundles(o Orchestrator) error {
 		}
 	}
 	return nil
+}
+
+// SSHHosts are the ssh hosts the tags name, each address:port, sorted and
+// each once (ADR-0104 point 5).
+func (o Orchestrator) SSHHosts(tags []string) []string {
+	var out []string
+	for _, t := range tags {
+		for _, h := range o.Tags[t].SSH {
+			if hp, err := egress.CheckSSHHost(h); err == nil && !slices.Contains(out, hp) {
+				out = append(out, hp)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // TaskAdmin reports whether the tag's bundle marks it a task-admin tag
