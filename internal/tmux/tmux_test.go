@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -192,4 +193,17 @@ func TestSessionsListsTheAgentsWithASession(t *testing.T) {
 	got, err = d.Sessions(ctx)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"a", "b-2"}, got, "only pao's sessions, by agent name")
+}
+
+func TestAServerThatIsGoneOrGoingHoldsNoSession(t *testing.T) {
+	for _, stderr := range []string{
+		"can't find session: pao-a",
+		"no server running on /tmp/tmux-1000/x",
+		"error connecting to /tmp/tmux-1000/x (No such file or directory)",
+		"server exited unexpectedly",
+	} {
+		assert.True(t, isNoSession(&runError{stderr: stderr, err: errors.New("exit status 1")}), stderr)
+	}
+	assert.False(t, isNoSession(&runError{stderr: "unknown option -- z", err: errors.New("exit status 1")}))
+	assert.False(t, isNoSession(errors.New("exit status 1")))
 }
