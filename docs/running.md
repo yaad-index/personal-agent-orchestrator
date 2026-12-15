@@ -475,9 +475,11 @@ gate:
     commands: [curl, "git*"]
 ```
 
-The list is checked against the programs pao resolves in the line, including those it follows into `sudo` and `sh -c` and the wrappers around them; for a line it can't resolve, against each word of the line. It is a seatbelt against the agent's mistakes, not a fence. Skip mode has no deny-list.
+The list is checked against the programs pao resolves in the line, including those it follows into `sudo` and `sh -c` and the wrappers around them; for a line it can't resolve, against each word of the line before its first `ssh`. It is a seatbelt against the agent's mistakes, not a fence. Skip mode has no deny-list.
 
-No agent raises privilege on this node, in any mode: a line that runs `sudo`, `su`, `doas` or `pkexec` here is refused. A command sent to another host over `ssh` is not this node's, and is decided as before.
+No agent raises privilege on this node, in any mode: a line that runs `sudo`, `su`, `doas` or `pkexec` here is refused.
+
+A line that sends a deny-list program, or `sudo`, `su`, `doas` or `pkexec`, to another host over `ssh` is put to you, in every mode, skip included. Only a deny or an ask rule comes before it; an allow rule, a remembered "always", a task's standing authorization and the mode do not let it run unasked. You answer it for this once, and nothing is remembered: the same line is asked again next time. For a line pao can't resolve, the words after its first `ssh` are checked. This is a seatbelt too: it can't see a command that reaches the host on stdin (`ssh host sh < script`, a heredoc), or a script copied over and then run by its name.
 
 An action auto or skip mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
 

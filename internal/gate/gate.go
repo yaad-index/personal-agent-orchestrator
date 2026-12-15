@@ -259,6 +259,19 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	if mode == core.ModePlan && !g.reads(ctx, req, act) {
 		return planRefuses()
 	}
+	// What a line runs on another host that would destroy it or raise
+	// privilege there is put to the operator, in every mode, for this once
+	// alone (ADR-0104 point 7).
+	if req.Tool == action.ShellTool {
+		if why := g.sends(act); why != "" {
+			req.Note, req.Once, req.Binaries = why, true, nil
+			d := withNote(g.ask(ctx, req, canon, nil), why)
+			if d.Allow {
+				d.Reason = "approved by the operator for this once"
+			}
+			return d
+		}
+	}
 	if req.Tool == action.ExecAction {
 		// Ahead of standing authorization, which only says the task may use
 		// the tool: what the tool runs, and where, is the carried tags' to
