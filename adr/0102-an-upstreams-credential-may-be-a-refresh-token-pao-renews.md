@@ -5,7 +5,7 @@
 **Builds on:** 0053 (a proxied MCP server whose credential is a secret pao holds), 0037 (secrets and where they live), 0024 (pao as the MCP proxy), 0049 (the scrub on the way back), 0012 (default-deny). **Amends:**
 - 0053 point 1: an upstream reached over HTTP may name an OAuth 2.0 credential instead of a single secret. The binding stays the operator's.
 - 0053 point 2: for such a credential, what pao presents is an access token it gets with the refresh token, renewed before it expires, not a value read once per connection.
-- 0053 point 3: the scrub covers every value of the credential, and every access token pao has presented.
+- 0053 point 3: the scrub covers every value of the credential, and every access token pao has presented that has not expired.
 - 0053's list of what it does not decide: OAuth flows are decided here for one case, a credential that is pao's own. A server that needs each user's own login stays undecided.
 
 **Supersedes:** nothing.
@@ -42,7 +42,7 @@ The account in this case is one the operator sets up for pao, not each user's ow
 
    Authorizing is the operator's, at the operator's own command line. No agent can start it, and no channel carries the link or the code. Authorizing again replaces the refresh token; revoking access at the provider ends it, and calls then fail as point 2 says.
 
-5. **The scrub covers the credential.** ADR-0053 point 3's scrub replaces, in everything a server sends back, the client secret, the refresh token, and every access token pao has presented to that server since it started.
+5. **The scrub covers the credential.** ADR-0053 point 3's scrub replaces, in everything a server sends back, the client secret, the refresh token, and every access token pao has presented to that server that has not expired. An expired token is no longer a credential, and keeping every one would make the scrub grow without end.
 
 6. **Everything else in ADR-0053 holds.** Granting the server's tools grants the tools, never the credential (point 4). Using them is not a run that resolved a secret (point 5). What the server sends back is its data, passed on as such (point 6). The gate decides each call as for any other upstream tool.
 
