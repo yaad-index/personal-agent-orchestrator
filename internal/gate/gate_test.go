@@ -20,6 +20,7 @@ type fakeAsker struct {
 	notes    []string
 	attached []string
 	binaries [][]string
+	once     []bool
 	ans      Answer
 	err      error
 	block    bool
@@ -31,6 +32,7 @@ func (f *fakeAsker) Ask(ctx context.Context, req Request, canon string) (Answer,
 	f.notes = append(f.notes, req.Note)
 	f.attached = append(f.attached, req.Attached)
 	f.binaries = append(f.binaries, req.Binaries)
+	f.once = append(f.once, req.Once)
 	f.mu.Unlock()
 	if f.block {
 		<-ctx.Done()

@@ -151,12 +151,63 @@ func runsHere(cmds []action.Command, line string, match func(string) bool) (stri
 			}
 		}
 	}
-	for _, w := range words(line) {
+	here, _ := atSSH(line)
+	for _, w := range here {
 		if b := filepath.Base(w); match(b) {
 			return b, true
 		}
 	}
 	return "", false
+}
+
+// sends says why a shell line is put to the operator for what it runs on
+// another host, in every mode, or "" when it runs nothing there that the
+// deny-list or the privilege programs name (ADR-0104 point 7). For a line pao
+// could not resolve, the words after its first ssh are checked.
+func (g *Gate) sends(act action.Action) string {
+	risky := func(name string) bool { return g.Floor.denies(name) || slices.Contains(privilege, name) }
+	for _, c := range act.Commands {
+		if local(c) {
+			continue
+		}
+		where := c.Host
+		if c.User != "" {
+			where = c.User + "@" + c.Host
+		}
+		if c.Sudo || c.SudoUser != "" {
+			return "it raises privilege on " + where
+		}
+		if b := filepath.Base(c.Binary); risky(b) {
+			return "it runs " + b + " on " + where
+		}
+		for _, w := range c.Via {
+			if b := filepath.Base(w.Name); risky(b) {
+				return "it runs " + b + " on " + where
+			}
+		}
+	}
+	if act.Refused == nil {
+		return ""
+	}
+	_, there := atSSH(act.Input)
+	for _, w := range there {
+		if b := filepath.Base(w); risky(b) {
+			return "it may run " + b + " on another host"
+		}
+	}
+	return ""
+}
+
+// atSSH splits a line's words at its first ssh: those before it, run on this
+// node, and those after it, which may be sent to another host.
+func atSSH(line string) (here, there []string) {
+	ws := words(line)
+	for i, w := range ws {
+		if filepath.Base(w) == "ssh" {
+			return ws[:i], ws[i+1:]
+		}
+	}
+	return ws, nil
 }
 
 // local reports whether c runs on this node.
