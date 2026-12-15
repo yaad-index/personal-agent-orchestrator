@@ -43,7 +43,7 @@ func (a agentModer) AgentMode(_ context.Context, name string) (local.AgentModeJS
 func (a agentModer) SetAgentMode(ctx context.Context, name, mode string) (local.AgentModeJSON, error) {
 	m := core.Mode(mode)
 	if err := core.CheckMode(m); err != nil || m == "" {
-		return local.AgentModeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("mode %q is not one of %s, %s, %s", mode, core.ModeAsk, core.ModeAuto, core.ModePlan)}
+		return local.AgentModeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("mode %q is not one of %s", mode, core.ModeNames)}
 	}
 	p, _, ok := a.reg.Lookup(name)
 	if !ok {

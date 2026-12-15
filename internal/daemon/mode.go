@@ -43,7 +43,7 @@ func modeView(reg *registry.Registry, tags map[string]config.Bundle, confined fu
 			ms = append(ms, tags[t].Mode)
 		}
 		in := core.Narrowest(ms...)
-		out := local.AgentModeJSON{Set: string(p.Mode), Mode: string(in), Unconfined: in == core.ModeAuto && !confined(agent)}
+		out := local.AgentModeJSON{Set: string(p.Mode), Mode: string(in), Unconfined: in.Confined() && !confined(agent)}
 		if in != core.Narrowest(p.Mode) {
 			for _, t := range p.Tags {
 				if tags[t].Mode == in && !slices.Contains(out.From, t) {
@@ -64,9 +64,13 @@ func localTool(server string) func(string) bool {
 	}
 }
 
-// floorOf is the node's floor for auto mode (ADR-0094 point 4).
+// floorOf is the node's deny-list for auto mode: pao's own and what the
+// node's configuration adds (ADR-0104 point 3).
 func floorOf(f config.AutoFloor) gate.Floor {
 	out := gate.Floor{Tools: map[string]bool{}, Commands: map[string]bool{}}
+	for _, c := range gate.DefaultDenyCommands {
+		out.Commands[c] = true
+	}
 	for _, t := range f.Tools {
 		out.Tools[t] = true
 	}
@@ -76,12 +80,12 @@ func floorOf(f config.AutoFloor) gate.Floor {
 	return out
 }
 
-// loosens names a tag among tags that carries auto mode: one only the operator
-// may give an agent (ADR-0094 point 5).
+// loosens names a tag among tags that carries auto or skip mode: one only the
+// operator may give an agent (ADR-0094 point 5, ADR-0104 point 2).
 func loosens(bundles map[string]config.Bundle) func([]string) (string, bool) {
 	return func(tags []string) (string, bool) {
 		for _, t := range tags {
-			if bundles[t].Mode == core.ModeAuto {
+			if bundles[t].Mode.Confined() {
 				return t, true
 			}
 		}

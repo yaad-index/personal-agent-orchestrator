@@ -43,7 +43,7 @@ type SpawnCmd struct {
 	TakeOver bool     `help:"Take the channel from the agent that answers there, until this one ends, when it is put back. Without it, a channel that has an agent refuses the spawn." name:"take-over"`
 	Seed     string   `help:"Make its working directory from a harvest of the recipe's (see 'pao harvests'), or 'latest' for the newest one, in place of the recipe's source. Default: a fresh one."`
 	Checkout string   `help:"Check out this ref of the recipe's repository in place of its own: a pull request's head (pull/<n>/head), a branch, a tag or a commit."`
-	Mode     string   `enum:",ask,auto,plan" default:"" help:"Its permission mode: ask, auto or plan (ADR-0094). Default: none, which is ask unless a tag it carries sets one."`
+	Mode     string   `enum:",ask,auto,skip,plan" default:"" help:"Its permission mode: ask, auto, skip or plan (ADR-0094, ADR-0104). Default: none, which is ask unless a tag it carries sets one."`
 }
 
 // Run implements spawn.

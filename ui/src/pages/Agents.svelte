@@ -6,7 +6,7 @@
   import { harvest, node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
-  import { modes, modeAbout, modeNote, autoWarning, unconfinedNote } from "../lib/modes";
+  import { modes, modeAbout, modeNote, loosens, looseWarning, unconfinedNote } from "../lib/modes";
 
   // seed is a harvest to launch from, as "Launch from this" on a harvest asks
   // (ADR-0096): the form opens with it chosen
@@ -167,9 +167,10 @@
   }
 
   // setMode sets an agent's own permission mode, from its next call
-  // (ADR-0094 point 6). Auto, the one that loosens, is confirmed first.
+  // (ADR-0094 point 6). Auto and skip, the ones that loosen, are confirmed
+  // first.
   function setMode(a: Agent, to: string, sel: HTMLSelectElement) {
-    if (to === "auto" && !confirm(autoWarning(a.name))) {
+    if (loosens(to) && !confirm(looseWarning(a.name, to))) {
       sel.value = a.mode_set || "ask";
       return;
     }
@@ -182,7 +183,7 @@
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (mode === "auto" && !confirm(autoWarning(name.trim() || `the ${recipe} agent`))) return;
+    if (loosens(mode) && !confirm(looseWarning(name.trim() || `the ${recipe} agent`, mode))) return;
     run("spawn", async () => {
       const continued = seed;
       const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed, mode);

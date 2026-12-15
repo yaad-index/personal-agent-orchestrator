@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { recipe, channels, channelDefaults, people, spawn, type RecipeDetail } from "../lib/api";
   import SeedPicker from "../components/SeedPicker.svelte";
-  import { modes, modeAbout, autoWarning } from "../lib/modes";
+  import { modes, modeAbout, loosens, looseWarning } from "../lib/modes";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let r: RecipeDetail | null = $state(null);
@@ -63,7 +63,7 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (mode === "auto" && !confirm(autoWarning(agentName.trim() || `the ${name} agent`))) return;
+    if (loosens(mode) && !confirm(looseWarning(agentName.trim() || `the ${name} agent`, mode))) return;
     busy = true;
     spawnError = "";
     spawned = "";

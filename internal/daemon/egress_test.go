@@ -189,6 +189,9 @@ func autoPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
 		if strings.HasPrefix(agent, "auto") {
 			return core.ModeAuto
 		}
+		if strings.HasPrefix(agent, "skip") {
+			return core.ModeSkip
+		}
 		return core.ModeAsk
 	}
 	return e, o
@@ -225,6 +228,24 @@ func TestAnAutoAgentSeesNoneOfPaosHomeButWhatItNeeds(t *testing.T) {
 	require.NoError(t, e.stop("auto-1"))
 	assert.False(t, e.confinedNow("auto-1"))
 	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("auto-1"), "auto only while a confined session runs")
+}
+
+func TestASkipAgentIsConfinedAsAnAutoAgentIs(t *testing.T) {
+	e, o := autoPlane(t)
+	cmd, _, err := e.wrap(core.Profile{Name: "skip-1", Workdir: t.TempDir()}, "claude", nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.stop("skip-1") })
+	assert.Contains(t, cmd, "--mask '"+e.home+"'")
+	assert.Contains(t, cmd, "--mask '"+o.StateDir+"'")
+	assert.Equal(t, core.ModeSkip, e.modeInEffect(e.mode)("skip-1"))
+	require.NoError(t, e.stop("skip-1"))
+	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("skip-1"), "skip only while a confined session runs")
+
+	e.why = errors.New("no user namespaces")
+	cmd, _, err = e.wrap(core.Profile{Name: "skip-1", Workdir: t.TempDir()}, "claude", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "claude", cmd)
+	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("skip-1"), "where the node cannot confine, it is asked")
 }
 
 func TestAnAgentNotInAutoModeIsNotGivenTheHomeView(t *testing.T) {

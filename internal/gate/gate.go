@@ -211,14 +211,9 @@ type Gate struct {
 	// Local says which tools are the agent's own actions, the only ones a mode
 	// reaches (ADR-0094 point 3). Nil is LocalTool. The exec tool never is.
 	Local func(tool string) bool
-	// Floor is what auto mode still asks about beyond what the gate always
-	// holds back (ADR-0094 point 4).
+	// Floor is the node's deny-list, which auto mode refuses (ADR-0104 point
+	// 3).
 	Floor Floor
-	// Paos says whether a path is in one of pao's own places and not one of
-	// the agent's own files, which auto mode does not let an action name
-	// unasked (ADR-0094 point 4); a relative path is from the agent's working
-	// directory. Nil names none.
-	Paos func(agent, path string) bool
 	// JudgeTimeout bounds how long a judge is waited for. A judge is an
 	// ordinary routed agent and can be wedged; one that does not answer in time
 	// counts as inconclusive, so the operator is asked instead of the decision
@@ -245,6 +240,12 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 
 	if _, denied := g.Policy.Denies(req.Tool, canon); denied {
 		return Decision{Via: "rule", Reason: "denied by policy"}
+	}
+	// No agent raises privilege on this node, in any mode (ADR-0104 point 4).
+	if req.Tool == action.ShellTool {
+		if why := raisesPrivilege(act); why != "" {
+			return Decision{Via: "privilege", Reason: why}
+		}
 	}
 	// An ask rule puts the action to the operator ahead of everything that
 	// would let it run unasked, a task's standing authorization included.
@@ -290,6 +291,8 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 		switch {
 		case rule.Effect == EffectAllow:
 			return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
+		case g.AutoAllow[rule.Risk] && mode.Confined():
+			return g.loose(req, mode, nil, "")
 		case g.AutoAllow[rule.Risk]:
 			// A fetch of this network's own addresses is not a read of the
 			// web (ADR-0090 point 4).
@@ -299,15 +302,15 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 			}
 			return Decision{Allow: true, Via: "rule", Reason: fmt.Sprintf("%s actions are allowed", rule.Risk)}
 		}
-		if mode == core.ModeAuto {
-			return g.auto(ctx, req, canon, nil, remember)
+		if mode.Confined() {
+			return g.loose(req, mode, nil, "")
 		}
 		// A known but higher-risk action asks the operator directly: the policy
 		// has already classified it, so there is nothing fuzzy for a judge.
 		return g.ask(ctx, req, canon, remember)
 	}
-	if mode == core.ModeAuto {
-		return g.auto(ctx, req, canon, nil, remember)
+	if mode.Confined() {
+		return g.loose(req, mode, nil, "")
 	}
 	return g.escalate(ctx, req, canon, remember)
 }
@@ -329,13 +332,22 @@ func (g *Gate) escalate(ctx context.Context, req Request, canon string, remember
 	return g.ask(ctx, req, canon, remember)
 }
 
-// shell decides a shell command line (ADR-0063 point 10). Only command rules
-// admit it, each command on its own: a regular expression or a risk level
-// never does, though a deny or ask rule still fences it. A line pao could not
-// resolve is never let through unasked; it goes to the operator with the
-// reason, and an unanswered question refuses it (point 4, ADR-0004 point 3).
-// An "always" remembers each command, never the line as a pattern.
+// shell decides a shell command line (ADR-0063 point 10). For an agent in auto
+// or skip mode, its mode decides, whether pao resolved the line or not
+// (ADR-0104 points 2 and 3). Otherwise only command rules admit it, each
+// command on its own: a regular expression or a risk level never does, though
+// a deny or ask rule still fences it. A line pao could not resolve is never
+// let through unasked; it goes to the operator with the reason, and an
+// unanswered question refuses it (point 4, ADR-0004 point 3). An "always"
+// remembers each command, never the line as a pattern.
 func (g *Gate) shell(ctx context.Context, req Request, act action.Action, mode core.Mode) Decision {
+	if mode.Confined() {
+		line := ""
+		if act.Refused != nil {
+			line = act.Input
+		}
+		return g.loose(req, mode, act.Commands, line)
+	}
 	if r := act.Refused; r != nil {
 		req.Note = "pao could not resolve the line, so no rule can allow it: " + r.Error()
 		return withNote(g.ask(ctx, req, act.Input, nil), req.Note)
@@ -353,9 +365,6 @@ func (g *Gate) shell(ctx context.Context, req Request, act action.Action, mode c
 		return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
 	} else {
 		req.Binaries = binaries(act.Commands)
-	}
-	if mode == core.ModeAuto {
-		return g.auto(ctx, req, act.Input, act.Commands, remember)
 	}
 	return g.escalate(ctx, req, act.Input, remember)
 }

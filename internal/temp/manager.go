@@ -106,8 +106,8 @@ type Surface func(ctx context.Context, who access.Subject, text string)
 // Surface, Locate and Now are required.
 type Manager struct {
 	Registry *registry.Registry
-	// Loosens names a tag among tags that carries auto mode, which only the
-	// operator confers (ADR-0094 point 5); nil names none.
+	// Loosens names a tag among tags that carries auto or skip mode, which
+	// only the operator confers (ADR-0094 point 5); nil names none.
 	Loosens  func(tags []string) (string, bool)
 	Plane    Plane
 	Starter  Starter
@@ -364,12 +364,12 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err := core.CheckMode(req.Mode); err != nil {
 		return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
-	if req.Mode == core.ModeAuto && req.Requester.Kind != access.KindOperator {
-		return core.Profile{}, fmt.Errorf("%w: only the operator launches an agent in auto mode", ErrBadRequest)
+	if req.Mode.Confined() && req.Requester.Kind != access.KindOperator {
+		return core.Profile{}, fmt.Errorf("%w: only the operator launches an agent in %s mode", ErrBadRequest, req.Mode)
 	}
 	if req.Requester.Kind != access.KindOperator && m.Loosens != nil {
 		if t, ok := m.Loosens(append(slices.Clone(rec.Tags), extra...)); ok {
-			return core.Profile{}, fmt.Errorf("%w: tag %q carries auto mode, which only the operator gives an agent", ErrBadRequest, t)
+			return core.Profile{}, fmt.Errorf("%w: tag %q carries auto or skip mode, which only the operator gives an agent", ErrBadRequest, t)
 		}
 	}
 	if req.Checkout != "" {

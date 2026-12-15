@@ -319,7 +319,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// reaches it through its own network's forward.
 	mcpSock := filepath.Join(sockDir, "mcp.sock")
 	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, core.SecretResolverFunc(resolveSecret(cfg.Orchestrator, secretValues)), sockDir, mcpSock, backends.Table().Pass)
-	// An agent in auto mode runs confined too, with none of pao's home but
+	// An agent in auto or skip mode runs confined too, with none of pao's home but
 	// what is bound back (ADR-0097).
 	egressPl.home, _ = os.UserHomeDir()
 	egressPl.binds = func(p core.Profile) (rw, ro []string) { return backends.Table().HomeBinds(p, egressPl.home) }
@@ -553,7 +553,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
 		Grants: execScopes, Owned: owned,
 		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Local: localTool(mcpsrv.DefaultServerName),
-		Floor: floorOf(cfg.Orchestrator.Gate.AutoFloor), Paos: owned.Paos}
+		Floor: floorOf(cfg.Orchestrator.Gate.AutoFloor)}
 	// An upstream's confirmation forms are put to the operator as the gate's
 	// questions, for this once alone (ADR-0103).
 	for _, u := range upstreams {

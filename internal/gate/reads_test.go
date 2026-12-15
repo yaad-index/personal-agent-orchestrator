@@ -28,7 +28,7 @@ func TestAShellLineThatOnlyReadsIsAllowedUnasked(t *testing.T) {
 func TestALineThatDoesMoreThanReadIsAsked(t *testing.T) {
 	asker := &fakeAsker{ans: Answer{Allow: true}}
 	g, _ := newGate(t, "", nil, asker)
-	for _, line := range []string{"ls > out", "cat f && make", "sort -o f f", "find . -delete", "sudo ls"} {
+	for _, line := range []string{"ls > out", "cat f && make", "sort -o f f", "find . -delete", "ssh h ls"} {
 		d := g.Decide(context.Background(), bash(line))
 		assert.Equal(t, "operator", d.Via, line)
 	}

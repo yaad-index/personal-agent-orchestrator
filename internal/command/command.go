@@ -83,7 +83,7 @@ type AgentMode struct {
 	// From are the tags the mode in effect is taken from where it is not the
 	// agent's own.
 	From []string
-	// Unconfined is set where the mode in effect is auto but the agent's
+	// Unconfined is set where the mode in effect is auto or skip but the agent's
 	// session was not started confined, so it is asked as in ask mode.
 	Unconfined bool
 }
@@ -189,7 +189,7 @@ var table = []spec{
 	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", operator: true, run: runBindings},
 	{word: "spawn", args: "<recipe> [name] [--take-over] [--seed <harvest|latest>]", about: "start a temporary agent from a recipe that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the recipe's, or its latest; you are told when it is ready", operator: true, run: runSpawn},
 	{word: "kill", args: "<agent> [--no-collect]", about: "harvest a temporary agent's outputs, then remove it; --no-collect removes it with nothing kept", operator: true, run: runKill},
-	{word: "mode", args: "<agent> [ask|auto|plan]", about: "show an agent's permission mode, or set it: ask puts what nothing else allows to you, auto lets it through, plan lets only reads run; it applies from the agent's next action", operator: true, run: runMode},
+	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode, or set it: ask puts what nothing else allows to you, auto lets it through but for the node's deny-list, skip lets it all through, plan lets only reads run; it applies from the agent's next action", operator: true, run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
 	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", operator: true, run: runBrowser},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", operator: true, run: runView},

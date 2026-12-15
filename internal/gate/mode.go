@@ -2,10 +2,11 @@ package gate
 
 import (
 	"context"
-	"encoding/json"
-	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -16,14 +17,23 @@ import (
 // (ADR-0094 point 2).
 const ViaMode = "mode"
 
-// Floor is what an agent in auto mode is still asked about, beyond the
-// crossings the gate always holds back (ADR-0094 point 4).
+// Floor is the node's deny-list: what an agent in auto mode is refused, not
+// asked (ADR-0104 point 3).
 type Floor struct {
 	// Tools are tools, by name.
 	Tools map[string]bool
-	// Commands are programs, by name, a shell command runs.
+	// Commands are programs a shell command runs on this node, by name or by
+	// a pattern on the name ("mkfs.*").
 	Commands map[string]bool
 }
+
+// DefaultDenyCommands are the programs that destroy a disk or a host, which
+// auto mode refuses on every node (ADR-0104 point 3).
+var DefaultDenyCommands = []string{"mkfs", "mkfs.*", "wipefs", "fdisk", "sfdisk", "parted", "dd", "shutdown", "reboot", "poweroff", "halt"}
+
+// privilege are the programs that raise privilege, which no mode lets run on
+// this node (ADR-0104 point 4).
+var privilege = []string{"sudo", "su", "doas", "pkexec"}
 
 // LocalTool reports whether tool is an action of the agent's own, one of its
 // backend's tools (ADR-0094 point 3). pao's actions, the exec tool and the
@@ -73,124 +83,91 @@ func planRefuses() Decision {
 	return Decision{Via: ViaMode, Reason: "the agent runs in plan mode, where only a read runs"}
 }
 
-// auto is the decision on an action nothing above decided, for an agent in
-// auto mode: allowed, unless the floor holds it back (point 4), when the
-// operator is asked as in ask mode. cmds are the shell line's commands, none
-// for another tool.
-func (g *Gate) auto(ctx context.Context, req Request, canon string, cmds []action.Command, remember func(Scope) error) Decision {
-	if why := g.floor(ctx, req, canon, cmds); why != "" {
-		req.Note = why
-		return withNote(g.ask(ctx, req, canon, remember), why)
+// loose is the decision on an action nothing above decided, for an agent in
+// auto or skip mode: allowed, unless it is auto and the action is a tool or
+// runs a program on this node that the deny-list names, when it is refused
+// (ADR-0104 points 2 and 3). cmds are the shell line's commands, none for
+// another tool; line is the text of a shell line pao could not resolve.
+func (g *Gate) loose(req Request, mode core.Mode, cmds []action.Command, line string) Decision {
+	if mode == core.ModeAuto {
+		if g.Floor.Tools[req.Tool] {
+			return Decision{Via: ViaMode, Reason: "the node refuses " + req.Tool + " in auto mode"}
+		}
+		if name, ok := runsHere(cmds, line, g.Floor.denies); ok {
+			return Decision{Via: ViaMode, Reason: "the node refuses " + name + " in auto mode"}
+		}
+		return Decision{Allow: true, Via: ViaMode, Reason: "the agent runs in auto mode"}
 	}
-	return Decision{Allow: true, Via: ViaMode, Reason: "the agent runs in auto mode"}
+	return Decision{Allow: true, Via: ViaMode, Reason: "the agent runs in skip mode"}
 }
 
-// namesPaos reports a path the action names in one of pao's own places: its
-// configuration, its state, its agents' files (ADR-0094 point 4). A file
-// tool's paths are read from its input. A shell line's are each command's
-// script, arguments, redirections and environment values: what the parser
-// resolved, since a line it could not resolve (a variable, a tilde, a glob, a
-// substitution) never reaches auto mode. A relative path is taken from the
-// working directory and from every directory a cd or pushd before it names,
-// each, so a change of directory, run or not, never hides one.
-func (g *Gate) namesPaos(req Request, cmds []action.Command) (string, bool) {
-	if g.Paos == nil {
-		return "", false
+// denies reports whether the deny-list names the program name.
+func (f Floor) denies(name string) bool {
+	if f.Commands[name] {
+		return true
 	}
-	var paths []string
-	if fields, ok := fileTools[req.Tool]; ok {
-		var in map[string]json.RawMessage
-		_ = json.Unmarshal(req.Input, &in)
-		for _, f := range fields {
-			var p string
-			if json.Unmarshal(in[f], &p) == nil {
-				paths = append(paths, p)
-			}
+	for p := range f.Commands {
+		if ok, _ := path.Match(p, name); ok {
+			return true
 		}
 	}
-	// "" is the working directory, which the node knows and the gate does not.
-	from := []string{""}
+	return false
+}
+
+// raisesPrivilege says why a shell line is refused for raising privilege on
+// this node, in every mode, or "" when it does not (ADR-0104 point 4). act is
+// the line as pao read it.
+func raisesPrivilege(act action.Action) string {
+	line := ""
+	if act.Refused != nil {
+		line = act.Input
+	}
+	escalates := func(name string) bool { return slices.Contains(privilege, name) }
+	for _, c := range act.Commands {
+		if local(c) && (c.Sudo || c.SudoUser != "") {
+			return "it raises privilege on this node, which no agent does"
+		}
+	}
+	if name, ok := runsHere(act.Commands, line, escalates); ok {
+		return "it runs " + name + " on this node, which no agent does"
+	}
+	return ""
+}
+
+// runsHere names a program a shell line runs on this node that match reports,
+// itself or a wrapper around it. For a line pao could not resolve, given as
+// line, each word of its text is taken as a program.
+func runsHere(cmds []action.Command, line string, match func(string) bool) (string, bool) {
 	for _, c := range cmds {
-		var named []string
-		for _, a := range c.Args {
-			named = append(named, a)
-			if _, v, ok := strings.Cut(a, "="); ok {
-				named = append(named, v)
-			}
+		if !local(c) {
+			continue
 		}
-		for _, e := range c.Env {
-			named = append(named, e.Value)
+		if b := filepath.Base(c.Binary); match(b) {
+			return b, true
 		}
-		for _, r := range c.Redirects {
-			named = append(named, r.Target)
-		}
-		if c.Script != "" {
-			named = append(named, c.Script)
-		}
-		var here []string
-		for _, n := range named {
-			here = append(here, under(from, n)...)
-		}
-		paths = append(paths, here...)
-		switch filepath.Base(c.Binary) {
-		case "cd", "pushd":
-			from = append(from, here...)
-			if len(c.Args) == 0 {
-				if home, err := os.UserHomeDir(); err == nil {
-					from = append(from, home)
-				}
+		for _, w := range c.Via {
+			if b := filepath.Base(w.Name); match(b) {
+				return b, true
 			}
 		}
 	}
-	for _, p := range paths {
-		if g.Paos(req.Agent, p) {
-			return p, true
+	for _, w := range words(line) {
+		if b := filepath.Base(w); match(b) {
+			return b, true
 		}
 	}
 	return "", false
 }
 
-// under is p as named from each of the directories in from: p itself when it
-// is absolute.
-func under(from []string, p string) []string {
-	if p == "" {
-		return nil
-	}
-	if filepath.IsAbs(p) {
-		return []string{filepath.Clean(p)}
-	}
-	out := make([]string, 0, len(from))
-	for _, d := range from {
-		out = append(out, filepath.Join(d, p))
-	}
-	return out
+// local reports whether c runs on this node.
+func local(c action.Command) bool {
+	return c.Host == "" && c.User == "" && len(c.Hops) == 0
 }
 
-// floor says why auto mode does not let the action through unasked, or ""
-// when it does. pao always holds back a command that crosses to another host,
-// escalates privilege or runs through a wrapper, and a fetch of this network's
-// own addresses; the node's floor adds tools and programs.
-func (g *Gate) floor(ctx context.Context, req Request, canon string, cmds []action.Command) string {
-	if g.Floor.Tools[req.Tool] {
-		return "the node asks about " + req.Tool + " in auto mode too"
-	}
-	if why := g.onThisNetwork(ctx, req.Tool, canon); why != "" {
-		return why
-	}
-	if p, ok := g.namesPaos(req, cmds); ok {
-		return "it names " + p + ", one of pao's own places, which auto mode does not let through unasked"
-	}
-	for _, c := range cmds {
-		switch {
-		case c.Host != "" || c.User != "" || len(c.Hops) > 0:
-			return "it reaches another host, which auto mode does not let through unasked"
-		case c.Sudo || c.SudoUser != "":
-			return "it escalates privilege, which auto mode does not let through unasked"
-		case len(c.Via) > 0:
-			return "it runs a command through another, which auto mode does not let through unasked"
-		case g.Floor.Commands[filepath.Base(c.Binary)]:
-			return "the node asks about " + filepath.Base(c.Binary) + " in auto mode too"
-		}
-	}
-	return ""
+// words are the words of a shell line's text, split at blanks and at the
+// shell's operators and quotes.
+func words(line string) []string {
+	return strings.FieldsFunc(line, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(";|&()<>{}`'\"$=\\", r)
+	})
 }
