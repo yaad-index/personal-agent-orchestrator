@@ -428,13 +428,14 @@ tags:
 
 ## An agent's permission mode
 
-An agent runs in one of three modes, which decide what the gate does with an action of the agent's own that nothing else decided (ADR-0094). Nothing else means no deny, ask or allow rule, no remembered "always", no task's standing authorization, not one of its own files and not a read.
+An agent runs in one of four modes, which decide what the gate does with an action of the agent's own that nothing else decided (ADR-0094, ADR-0104). Nothing else means no deny, ask or allow rule, no remembered "always", no task's standing authorization, not one of its own files and not a read.
 
 - **ask**, the default: the action goes to the judge, if there is one, then to the operator, as it always has.
-- **auto**: the action runs unasked. Deny and ask rules still come first, and some actions are still asked (see below).
+- **auto**: the action runs unasked, but for a short deny-list it is refused (see below). Deny and ask rules still come first.
+- **skip**: the action runs unasked, whatever it is. Deny and ask rules still come first.
 - **plan**: only a read runs. This is pao's gate, not a backend's own plan mode. Every other action of the agent's own is refused with the reason, even one an allow rule, a remembered "always", a task or its own working directory would let run. Deny and ask rules still come first, so an ask-ruled action is still asked.
 
-A mode reaches only the agent's own actions: its backend's tools and its shell. It never reaches pao's exec tool, a tool pao calls for it with pao's own credential, or pao's own operations such as spawning an agent, making a task for the operator or firing a trigger. Those are gated as before in every mode. pao's tools on files (`copy_file`, `move_file`, `remove_file`) run with pao's reach, so auto mode still asks about them; plan mode refuses them.
+A mode reaches only the agent's own actions: its backend's tools and its shell. It never reaches pao's exec tool, a tool pao calls for it with pao's own credential, or pao's own operations such as spawning an agent, making a task for the operator or firing a trigger. Those are gated as before in every mode. pao's tools on files (`copy_file`, `move_file`, `remove_file`) run with pao's reach, so auto and skip mode still ask about them; plan mode refuses them.
 
 Set the mode in the agent's file, or in a tag, so every agent carrying it shares it:
 
@@ -448,45 +449,48 @@ tags:
     mode: plan
 ```
 
-A template or a recipe can't set a mode. When the agent's own mode and its tags' modes differ, the most restrictive one wins: plan, then ask, then auto. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto mode: a launcher other than the operator that spawns an agent with one, its recipe's tags included, is refused.
+A template or a recipe can't set a mode. When the agent's own mode and its tags' modes differ, the most restrictive one wins: plan, then ask, then auto, then skip. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto or skip mode: a launcher other than the operator that spawns an agent with one, its recipe's tags included, is refused.
 
 The operator sets an agent's own mode while it runs, temporary agents included, and it applies from the agent's next call. A question already pending stays as it was put.
 
-- On the **Agents** page: the **Mode** on each agent. Auto asks you to confirm first.
-- From chat: `/pao mode <agent> [ask|auto|plan]`. Without a mode it shows the current one.
-- From the command line: `pao agent mode <agent> [ask|auto|plan]`.
+- On the **Agents** page: the **Mode** on each agent. Auto and skip ask you to confirm first.
+- From chat: `/pao mode <agent> [ask|auto|skip|plan]`. Without a mode it shows the current one.
+- From the command line: `pao agent mode <agent> [ask|auto|skip|plan]`.
 - Over the API: `GET` and `PUT /v1/agents/{name}/mode`, with `{"mode": "auto"}`.
 
 A configured agent's file is rewritten with its comments kept, so a restart keeps the mode. A temporary agent's record is kept the same way, so a restart takes it back in the mode it was set to. An agent on another node is set on that node.
 
-A temporary agent can be launched in a mode: **Mode** on the launch form of the **Agents** page or a recipe's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto mode; an agent launching another may give ask or plan.
+A temporary agent can be launched in a mode: **Mode** on the launch form of the **Agents** page or a recipe's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto or skip mode; an agent launching another may give ask or plan.
 
 Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops. An edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
 
-In auto mode these are still asked, as in ask mode:
-- a shell command that reaches another host (`ssh`), escalates privilege (`sudo`), or runs through a wrapper (`nice`, `timeout`, `env`, `xargs`…);
-- a line pao could not resolve: a variable, a substitution, an unquoted glob or tilde;
-- an action that names one of pao's own places: its state, its configuration's directory, its agents', profiles', recipes' and skills' directories, its secrets, and in the agent's working directory its backend's own directory (`.claude`) and `.git`. A relative path counts from the working directory and from every directory a `cd` in the line names. The agent's other files there stay its own;
-- a fetch of this host or its network;
-- what `gate.auto_floor` adds, by tool or by program name:
+An agent in auto or skip mode has its shell lines run whether or not pao can resolve them: `python3 -I`, a variable, a substitution or a glob is no longer put to you. pao reads the line only for two checks.
+
+Auto mode refuses, with the reason and without asking you, a command run on this node that runs a program on the deny-list, and a tool on it. pao's own list is the programs that destroy a disk or a host: `mkfs` and `mkfs.*`, `wipefs`, `fdisk`, `sfdisk`, `parted`, `dd`, `shutdown`, `reboot`, `poweroff` and `halt`. `gate.auto_floor` adds to it, by tool, or by program name or a pattern on one:
 
 ```yaml
 gate:
   auto_floor:
     tools: [WebSearch]
-    commands: [curl, git]
+    commands: [curl, "git*"]
 ```
 
-An action auto mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
+The list is checked against the programs pao resolves in the line, including those it follows into `sudo` and `sh -c` and the wrappers around them; for a line it can't resolve, against each word of the line. It is a seatbelt against the agent's mistakes, not a fence. Skip mode has no deny-list.
 
-What a parse can't see, the confinement holds. An agent in auto mode runs confined, as a task-agent does: its network is its own proxy's, passing its backend's model host and the hosts its profile names, and pao's state is hidden from it. On top of that it sees none of pao's home but what it needs to run:
+No agent raises privilege on this node, in any mode: a line that runs `sudo`, `su`, `doas` or `pkexec` here is refused. A command sent to another host over `ssh` is not this node's, and is decided as before.
+
+An action auto or skip mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
+
+The confinement is the fence. An agent in auto or skip mode runs confined, as a task-agent does: its network is its own proxy's, passing its backend's model host and the hosts its profile names, and pao's state is hidden from it. On top of that it sees none of pao's home but what it needs to run:
 - its working directory and its inbox;
 - what its backend keeps in that home (for Claude Code, `~/.claude` and `~/.claude.json`);
 - read-only: the `pao` binary its gate hook runs, the program its profile starts, its backend's user settings, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
 
-Everything else in pao's home is absent: dotfiles, `~/.ssh`, `~/.config` and the rest. So an agent in auto mode has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
+Everything else in pao's home is absent: dotfiles, `~/.ssh`, `~/.config` and the rest. So an agent in auto or skip mode has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
 
-Auto is in effect only for a session that started confined. Where the node can't confine (no unprivileged user namespaces), or an agent is put in auto mode while it runs, it is asked as in ask mode until it is started confined. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a confined agent back with its proxy served again where it was.
+Inside the confinement, only pao's own user is mapped, so host root is not: `sudo` and any other setuid-root program run without privilege, whatever the node's sudoers says. The groups pao's user is in are kept, though, so a group that is root by another road (`disk`, `lxd`, `libvirt`, or `docker` where its socket is reachable) would be root for the agent too. Don't give pao's user such a group.
+
+Auto and skip are in effect only for a session that started confined. Where the node can't confine (no unprivileged user namespaces), or an agent is put in auto or skip mode while it runs, it is asked as in ask mode until it is started confined. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a confined agent back with its proxy served again where it was.
 
 ## Attaching to an agent's terminal
 

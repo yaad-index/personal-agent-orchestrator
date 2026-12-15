@@ -924,17 +924,18 @@ type Gate struct {
 	// Exec caps the commands pao runs through its exec tool (ADR-0064 point
 	// 6).
 	Exec ExecCaps `yaml:"exec"`
-	// AutoFloor widens the floor an agent in auto mode may not cross
-	// (ADR-0094 point 4) beyond pao's own: what is listed here is still asked.
+	// AutoFloor adds to the deny-list an agent in auto mode is refused
+	// (ADR-0104 point 3) beyond pao's own.
 	AutoFloor AutoFloor `yaml:"auto_floor"`
 }
 
-// AutoFloor is what an agent in auto mode is still asked about, beyond the
-// crossings pao always holds back (ADR-0094 point 4).
+// AutoFloor is what an agent in auto mode is refused, beyond the programs
+// that destroy a disk or a host, which pao always refuses (ADR-0104 point 3).
 type AutoFloor struct {
 	// Tools are tools, by the name the agent's backend gives them.
 	Tools []string `yaml:"tools"`
-	// Commands are programs, by name, a shell command runs.
+	// Commands are programs a shell command runs, by name or by a pattern on
+	// the name ("mkfs.*").
 	Commands []string `yaml:"commands"`
 }
 
@@ -1079,8 +1080,8 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		}
 	}
 	for i, c := range o.Gate.AutoFloor.Commands {
-		if strings.TrimSpace(c) == "" || strings.ContainsAny(c, " \t/") {
-			return nil, fmt.Errorf("%s: gate.auto_floor.commands[%d] %q must be a program's name", path, i, c)
+		if _, err := filepath.Match(c, ""); strings.TrimSpace(c) == "" || strings.ContainsAny(c, " \t/") || err != nil {
+			return nil, fmt.Errorf("%s: gate.auto_floor.commands[%d] %q must be a program's name or a pattern on one", path, i, c)
 		}
 	}
 	if o.Temp.UnusedAfter == 0 {

@@ -49,7 +49,7 @@ func TestAnAlwaysForAnyArgumentsCoversThemAndOnlyThem(t *testing.T) {
 		}
 		assert.Equal(t, "rule", decided(g, line), line)
 	}
-	for _, line := range []string{"make test > out", "sudo make test", "nice make test", "A=1 make test", "ssh h make test", "/usr/bin/make test", "cmake test"} {
+	for _, line := range []string{"make test > out", "nice make test", "A=1 make test", "ssh h make test", "/usr/bin/make test", "cmake test"} {
 		assert.Equal(t, "operator", decided(g, line), line)
 	}
 }
@@ -125,7 +125,7 @@ func TestAScopeForAnythingButACommandAllowsItOnce(t *testing.T) {
 func TestTheQuestionNamesTheProgramsAWiderAlwaysCovers(t *testing.T) {
 	asker := &fakeAsker{ans: Answer{Allow: false}}
 	g, _ := newGate(t, `[{"tool":"Bash","match":"reboot","effect":"ask","source":"config"}]`, nil, asker)
-	for _, line := range []string{"cd x && make test && make lint", "./build.sh", "sudo reboot"} {
+	for _, line := range []string{"cd x && make test && make lint", "./build.sh", "systemctl reboot"} {
 		g.Decide(context.Background(), bash(line))
 	}
 	assert.Equal(t, [][]string{{"cd", "make"}, nil, nil}, asker.binaries,

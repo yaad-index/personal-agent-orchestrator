@@ -41,7 +41,7 @@ func TestADenyOrAskRuleStillFencesAShellCommand(t *testing.T) {
 	assert.Equal(t, "rule", d.Via)
 	assert.Empty(t, asker.asked())
 
-	d = g.Decide(context.Background(), bash("sudo reboot"))
+	d = g.Decide(context.Background(), bash("systemctl reboot"))
 	assert.True(t, d.Allow)
 	assert.Contains(t, d.Reason, "for this once", "an ask rule's always is not written back")
 	stored, err := os.ReadFile(path)
@@ -208,7 +208,7 @@ func TestTheShellCarriesNoScriptAlways(t *testing.T) {
 func TestAProgramRunByPathIsNeverRemembered(t *testing.T) {
 	asker := &fakeAsker{ans: Answer{Allow: true, Remember: true}}
 	g, path := newGate(t, `[{"tool":"Bash","command":{"binary":"./build"},"effect":"allow"}]`, nil, asker)
-	for _, line := range []string{"./build", "/tmp/x --y", "sudo ./build"} {
+	for _, line := range []string{"./build", "/tmp/x --y", "nice ./build"} {
 		d := g.Decide(context.Background(), bash(line))
 		assert.Contains(t, d.Reason, "for this once", line)
 	}

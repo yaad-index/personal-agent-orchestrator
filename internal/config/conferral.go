@@ -258,7 +258,7 @@ func convertConferral(path string, confirmed []string) ([]Migration, error) {
 // keeping everything else in the file, its comments included.
 func SetAgentMode(b []byte, mode core.Mode) ([]byte, error) {
 	if err := core.CheckMode(mode); err != nil || mode == "" {
-		return nil, fmt.Errorf("mode %q is not one of %s, %s, %s", mode, core.ModeAsk, core.ModeAuto, core.ModePlan)
+		return nil, fmt.Errorf("mode %q is not one of %s", mode, core.ModeNames)
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(b, &doc); err != nil {

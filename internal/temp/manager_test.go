@@ -1295,7 +1295,7 @@ func TestOnlyTheOperatorGivesAnAgentATagCarryingAuto(t *testing.T) {
 
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"fast"}, Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrBadRequest)
-	assert.Contains(t, err.Error(), `tag "fast" carries auto mode`)
+	assert.Contains(t, err.Error(), `tag "fast" carries auto or skip mode`)
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"fast"}, Requester: access.Agent("boss"), Authorized: true})
 	require.ErrorIs(t, err, ErrBadRequest, "nor under a task's authorization")
 
@@ -1318,6 +1318,9 @@ func TestOnlyTheOperatorLaunchesAnAgentInAutoMode(t *testing.T) {
 	_, err := e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeAuto, Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.Contains(t, err.Error(), "only the operator launches an agent in auto mode")
+	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeSkip, Requester: access.Agent("boss")})
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.Contains(t, err.Error(), "only the operator launches an agent in skip mode")
 	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeAuto, Requester: access.Agent("boss"), Authorized: true})
 	require.ErrorIs(t, err, ErrBadRequest, "nor under a task's authorization")
 	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: "yolo", Requester: access.Operator})

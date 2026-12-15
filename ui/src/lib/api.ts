@@ -62,7 +62,7 @@ export interface Agent {
   // answers names the channel a temporary agent answers in because it was
   // launched onto it (ADR-0079)
   answers?: string;
-  // mode is the agent's permission mode in effect: ask, auto or plan (ADR-0094)
+  // mode is the agent's permission mode in effect: ask, auto, skip or plan (ADR-0094)
   mode?: string;
   // mode_set is the agent's own mode; absent for none, which is ask
   mode_set?: string;

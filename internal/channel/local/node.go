@@ -29,7 +29,7 @@ type NodeAgentJSON struct {
 	// Answers names the channel a temporary agent answers in because it was
 	// launched onto it (ADR-0079).
 	Answers string `json:"answers,omitempty"`
-	// Mode is the agent's permission mode as it stands: ask, auto or plan
+	// Mode is the agent's permission mode as it stands: ask, auto, skip or plan
 	// (ADR-0094 point 6).
 	Mode string `json:"mode"`
 	// ModeSet is the agent's own mode; empty for none, which is ask.
@@ -37,7 +37,7 @@ type NodeAgentJSON struct {
 	// ModeFrom are the tags Mode is taken from where it is not the agent's
 	// own.
 	ModeFrom []string `json:"mode_from,omitempty"`
-	// ModeUnconfined is set where Mode is auto but the agent's session was
+	// ModeUnconfined is set where Mode is auto or skip but the agent's session was
 	// not started confined, so it is asked as in ask mode.
 	ModeUnconfined bool `json:"mode_unconfined,omitempty"`
 }

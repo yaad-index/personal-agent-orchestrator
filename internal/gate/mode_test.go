@@ -2,7 +2,6 @@ package gate
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -116,74 +115,103 @@ func TestAutoNeverReachesPaosOwnActionsOrItsExecTool(t *testing.T) {
 	assert.NotEqual(t, ViaMode, d.Via)
 }
 
-func TestTheFloorStillAsksUnderAuto(t *testing.T) {
+func TestAutoRunsWhatItOnceAskedAbout(t *testing.T) {
 	m := core.ModeAuto
-	g, _, asker := moded(t, "", &m)
-	g.Floor = Floor{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"curl": true}}
+	g, judge, asker := moded(t, `[{"tool":"WebFetch","risk":"read"}]`, &m)
+	g.Floor = Floor{Commands: map[string]bool{"dd": true}}
 	g.Resolve = resolving("192.168.1.5")
-	// agent a works in /w/a; pao's places are under /pao, a's own files there
-	// under /pao/state/temp/a
-	g.Paos = func(agent, path string) bool {
-		if !filepath.IsAbs(path) {
-			path = filepath.Join("/w", agent, path)
-		}
-		return (path == "/pao" || strings.HasPrefix(path, "/pao/")) && !strings.HasPrefix(path, "/pao/state/temp/"+agent+"/")
-	}
 	for _, r := range []Request{
 		bash("ssh web1 uptime"),
-		bash("sudo apt-get update"),
 		bash("nice -n 19 make"),
 		bash(`eval "$X"`),
+		bash("python3 -I tool.py"),
 		bash("curl -s https://example.org"),
-		bash("/usr/bin/curl -s https://example.org"),
 		bash("rm /pao/state/policy.json"),
-		bash("cp x --target-directory=/pao/agents"),
-		bash("echo mode: auto > /pao/agents/a.yaml"),
-		bash("rm ../../pao/state/policy.json"),
-		bash("cd ../.. && rm pao/state/policy.json"),
-		bash("(cd /tmp); rm ../pao/state/policy.json"),
-		bash("cd /pao && cd state && rm policy.json"),
-		bash("POLICY=/pao/state/policy.json make clean"),
-		bash("find /pao -name '*.json' -delete"),
+		bash("echo dd > notes.txt"),
 		req("Write", `{"file_path":"/pao/pao.yaml","content":"y"}`),
-		req("NotebookEdit", `{"notebook_path":"/n.ipynb","new_source":"x"}`),
 		req("WebFetch", `{"url":"http://router.lan/","prompt":"p"}`),
 	} {
 		d := g.Decide(context.Background(), r)
+		assert.True(t, d.Allow, string(r.Input))
+		assert.Equal(t, ViaMode, d.Via, string(r.Input))
+	}
+	assert.Empty(t, asker.asked(), "no question")
+	assert.Zero(t, judge.calls)
+}
+
+func TestAutoRefusesTheDenyListUnasked(t *testing.T) {
+	m := core.ModeAuto
+	g, judge, asker := moded(t, "", &m)
+	g.Floor = Floor{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"dd": true, "mkfs.*": true, "reboot": true, "curl": true, "nice": true}}
+	for _, r := range []Request{
+		bash("dd if=/dev/zero of=/dev/sda"),
+		bash("mkfs.ext4 /dev/sdb1"),
+		bash("/usr/sbin/mkfs.xfs /dev/sdb1"),
+		bash("sh -c 'reboot'"),
+		bash("timeout 5 reboot"),
+		bash("make && curl -s https://example.org"),
+		bash(`eval "$X"; dd if=x of=y`),
+		bash("xargs dd < list"),
+		bash("nice -n 19 make"),
+		req("NotebookEdit", `{"notebook_path":"/n.ipynb","new_source":"x"}`),
+	} {
+		d := g.Decide(context.Background(), r)
 		assert.False(t, d.Allow, string(r.Input))
-		assert.NotEqual(t, ViaMode, d.Via, string(r.Input))
+		assert.Equal(t, ViaMode, d.Via, string(r.Input))
+		assert.Contains(t, d.Reason, "refuses", string(r.Input))
 	}
-	assert.Len(t, asker.asked(), 18, "each asked, none refused outright")
+	assert.Empty(t, asker.asked(), "refused, never asked")
+	assert.Zero(t, judge.calls)
 
-	d := g.Decide(context.Background(), bash("rm /pao/state/temp/a/build.log"))
-	assert.True(t, d.Allow, "a file of its own in pao's state is its own")
-	assert.Equal(t, ViaMode, d.Via)
-	for _, line := range []string{"find . -name '*.o' -delete", "cd sub && rm -r build", "rm ../a/x"} {
-		d = g.Decide(context.Background(), bash(line))
-		assert.True(t, d.Allow, line)
-	}
+	d := g.Decide(context.Background(), bash("ssh web1 reboot"))
+	assert.NotContains(t, d.Reason, "refuses", "on another host it is not this node's list")
 }
 
-func TestAFetchOfThisNetworkIsAskedUnderAutoHoweverItIsClassified(t *testing.T) {
-	m := core.ModeAuto
-	g, _, asker := moded(t, `[{"tool":"WebFetch","risk":"private"}]`, &m)
-	g.Resolve = resolving("192.168.1.5")
-	d := g.Decide(context.Background(), req("WebFetch", `{"url":"http://router.lan/","prompt":"p"}`))
-	assert.False(t, d.Allow)
-	assert.Len(t, asker.asked(), 1)
-	g.Resolve = resolving("93.184.215.14")
-	d = g.Decide(context.Background(), req("WebFetch", `{"url":"https://example.org/","prompt":"p"}`))
-	assert.True(t, d.Allow, "a fetch of the web")
-	assert.Equal(t, ViaMode, d.Via)
+func TestSkipRunsEverythingOfTheAgentsOwn(t *testing.T) {
+	m := core.ModeSkip
+	g, judge, asker := moded(t, `[{"tool":"Edit","risk":"destructive"}]`, &m)
+	g.Floor = Floor{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"dd": true}}
+	for _, r := range []Request{
+		bash("dd if=/dev/zero of=disk.img bs=1M count=1"),
+		bash(`eval "$X"`),
+		bash("ssh web1 uptime"),
+		req("Edit", `{"file_path":"/x","old_string":"a","new_string":"b"}`),
+		req("NotebookEdit", `{"notebook_path":"/n.ipynb","new_source":"x"}`),
+	} {
+		d := g.Decide(context.Background(), r)
+		assert.True(t, d.Allow, string(r.Input))
+		assert.Equal(t, ViaMode, d.Via, string(r.Input))
+	}
+	assert.Empty(t, asker.asked())
+	assert.Zero(t, judge.calls)
+
+	d := g.Decide(context.Background(), req("pao.home__turn_on", `{"entity":"x"}`))
+	assert.False(t, d.Allow, "pao's own actions are gated as before")
+	assert.NotEqual(t, ViaMode, d.Via)
 }
 
-func TestAnAnsweredFloorQuestionRunsAsInAskMode(t *testing.T) {
-	m := core.ModeAuto
-	g, _, asker := moded(t, "", &m)
-	asker.ans = Answer{Allow: true}
-	d := g.Decide(context.Background(), bash("sudo apt-get update"))
-	assert.True(t, d.Allow)
-	assert.Equal(t, "operator", d.Via)
+func TestNoModeRaisesPrivilegeOnThisNode(t *testing.T) {
+	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip, core.ModePlan} {
+		g, judge, asker := moded(t, `[{"tool":"Bash","command":{"binary":"apt-get"},"effect":"allow"}]`, &m)
+		for _, line := range []string{
+			"sudo apt-get update",
+			"sudo -u www make",
+			"su -c 'make install'",
+			"doas reboot",
+			"pkexec true",
+			"make && /usr/bin/sudo true",
+			`eval "$X"; sudo true`,
+		} {
+			d := g.Decide(context.Background(), bash(line))
+			assert.False(t, d.Allow, "%s: %s", m, line)
+			assert.Equal(t, "privilege", d.Via, "%s: %s", m, line)
+		}
+		assert.Empty(t, asker.asked(), "refused, never asked")
+		assert.Zero(t, judge.calls)
+
+		d := g.Decide(context.Background(), bash("ssh web1 sudo apt-get update"))
+		assert.NotEqual(t, "privilege", d.Via, "%s: on another host it is not this node's", m)
+	}
 }
 
 func TestPlanRunsOnlyWhatReads(t *testing.T) {

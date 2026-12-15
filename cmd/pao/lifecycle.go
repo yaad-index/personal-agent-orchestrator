@@ -17,7 +17,7 @@ type AgentCmd struct {
 	Stop    AgentStopCmd    `cmd:"" help:"Stop a configured agent; its next message starts it again."`
 	Restart AgentRestartCmd `cmd:"" help:"Stop a configured agent and start it again."`
 	Tags    AgentTagsCmd    `cmd:"" help:"Add or remove tags an agent carries, from its next call on, without a restart (ADR-0068)."`
-	Mode    AgentModeCmd    `cmd:"" help:"Show an agent's permission mode, or set it to ask, auto or plan, from its next call on (ADR-0094)."`
+	Mode    AgentModeCmd    `cmd:"" help:"Show an agent's permission mode, or set it to ask, auto, skip or plan, from its next call on (ADR-0094, ADR-0104)."`
 }
 
 // AgentStartCmd starts an agent.
@@ -97,7 +97,7 @@ func (c AgentTagsCmd) run(w io.Writer) error {
 type AgentModeCmd struct {
 	NodeFlags
 	Name string `arg:"" help:"Agent whose mode to show or set, on this node."`
-	Mode string `arg:"" optional:"" enum:",ask,auto,plan" default:"" help:"The mode to set: ask, auto or plan. None shows the mode."`
+	Mode string `arg:"" optional:"" enum:",ask,auto,skip,plan" default:"" help:"The mode to set: ask, auto, skip or plan. None shows the mode."`
 }
 
 // Run implements agent mode.

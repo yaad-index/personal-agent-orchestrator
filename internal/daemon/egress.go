@@ -168,19 +168,19 @@ func (e *egressPlane) register(agent string, inject *core.InjectRule) error {
 }
 
 // wrap returns the pane command and environment for p: confined behind its
-// own proxy for a registered task-agent, and for an agent in auto mode with a
-// default-deny view of pao's home besides (ADR-0097); unchanged for any other.
-// An agent in auto mode on a node that cannot confine runs as before, and the
-// gate asks it as in ask mode.
+// own proxy for a registered task-agent, and for an agent in auto or skip mode
+// with a default-deny view of pao's home besides (ADR-0097, ADR-0104); unchanged
+// for any other. An agent in auto or skip mode on a node that cannot confine
+// runs as before, and the gate asks it as in ask mode.
 func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string, []string, error) {
-	auto := e.mode != nil && e.mode(p.Name) == core.ModeAuto
+	auto := e.mode != nil && e.mode(p.Name).Confined()
 	e.mu.Lock()
 	delete(e.confined, p.Name)
 	inject, task := e.pending[p.Name]
 	listen := e.listen
 	e.mu.Unlock()
 	if !task && auto && e.why != nil {
-		slog.Warn("an agent in auto mode runs unconfined, so it is asked as in ask mode", "agent", p.Name, "reason", e.why)
+		slog.Warn("an agent in auto or skip mode runs unconfined, so it is asked as in ask mode", "agent", p.Name, "reason", e.why)
 		return command, env, nil
 	}
 	if !task && !auto {
@@ -326,12 +326,13 @@ func (e *egressPlane) confinedNow(agent string) bool {
 	return e.confined[agent]
 }
 
-// modeInEffect is mode as the gate holds the agent to it: auto only for a
-// session started confined, ask otherwise (ADR-0097 point 4).
+// modeInEffect is mode as the gate holds the agent to it: auto or skip only for
+// a session started confined, ask otherwise (ADR-0097 point 4, ADR-0104 point
+// 2).
 func (e *egressPlane) modeInEffect(mode func(string) core.Mode) func(string) core.Mode {
 	return func(agent string) core.Mode {
 		m := mode(agent)
-		if core.Narrowest(m) == core.ModeAuto && !e.confinedNow(agent) {
+		if core.Narrowest(m).Confined() && !e.confinedNow(agent) {
 			return core.ModeAsk
 		}
 		return m

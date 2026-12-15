@@ -3,8 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -72,43 +70,43 @@ func TestAnAgentsModeDecidesWhatNothingElseDid(t *testing.T) {
 	assert.True(t, d.Allow, "plan reads")
 }
 
-// TestAnAutoAgentWhoseWorkdirIsInPaosStateWorksInItUnasked runs a temporary
-// agent's case on a real node: its workdir is inside pao's state, and auto
-// mode lets it name its workdir and the directories in it, while pao's state
-// beside them is still asked about.
-func TestAnAutoAgentWhoseWorkdirIsInPaosStateWorksInItUnasked(t *testing.T) {
+// TestAConfinedAgentsShellRunsUnasked runs auto and skip agents on a real
+// node: a line pao cannot resolve runs, auto refuses the deny-list, skip does
+// not, and neither raises privilege (ADR-0104 points 2 to 4).
+func TestAConfinedAgentsShellRunsUnasked(t *testing.T) {
 	confine, confines := confining(t)
 	if !confines {
-		t.Skip("auto mode is in effect only for a confined session, and this node cannot confine")
+		t.Skip("auto and skip are in effect only for a confined session, and this node cannot confine")
 	}
-	var state string
-	n := startNodeWith(t, map[string]string{"t": ""}, func(_, _ string, cfg *config.Config) {
-		state = cfg.Orchestrator.StateDir
-		wd := filepath.Join(state, "temp", "t")
-		require.NoError(t, os.MkdirAll(filepath.Join(wd, "sub"), 0o700))
+	n := startNodeWith(t, map[string]string{"au": "", "sk": ""}, func(_, _ string, cfg *config.Config) {
 		for i := range cfg.Profiles {
-			cfg.Profiles[i].Mode = core.ModeAuto
-			cfg.Profiles[i].Workdir = wd
+			cfg.Profiles[i].Mode = map[string]core.Mode{"au": core.ModeAuto, "sk": core.ModeSkip}[cfg.Profiles[i].Name]
 		}
 	}, confine)
-	started(t, n, "t")
-	ask := func(command string) gate.Decision {
+	started(t, n, "au")
+	started(t, n, "sk")
+	ask := func(agent, command string) gate.Decision {
 		in, err := json.Marshal(map[string]string{"command": command})
 		require.NoError(t, err)
-		d, err := gate.Ask(context.Background(), n.gateSock, gate.Request{Agent: "t", Tool: "Bash", Input: in})
+		d, err := gate.Ask(context.Background(), n.gateSock, gate.Request{Agent: agent, Tool: "Bash", Input: in})
 		require.NoError(t, err)
 		return d
 	}
 
-	for _, c := range []string{"cd sub && make build", "make -C sub", "make -C .", "touch sub/new"} {
-		d := ask(c)
-		assert.True(t, d.Allow, c)
-		assert.Equal(t, gate.ViaMode, d.Via, c)
+	for _, agent := range []string{"au", "sk"} {
+		for _, c := range []string{"python3 -I tool.py", "make -C ..", `eval "$X"`} {
+			d := ask(agent, c)
+			assert.True(t, d.Allow, agent+": "+c)
+			assert.Equal(t, gate.ViaMode, d.Via, agent+": "+c)
+		}
+		d := ask(agent, "sudo make install")
+		assert.False(t, d.Allow, agent)
+		assert.Equal(t, "privilege", d.Via, agent)
 	}
-	d := ask("make -C ..")
-	assert.False(t, d.Allow, "pao's state beside its workdir is still asked about")
-	assert.Contains(t, d.Reason, "one of pao's own places")
-	assert.False(t, ask("touch "+filepath.Join(state, "policy.json")).Allow)
+	d := ask("au", "dd if=/dev/zero of=/dev/sda")
+	assert.False(t, d.Allow, "auto refuses the deny-list, pao's own included")
+	assert.Equal(t, gate.ViaMode, d.Via)
+	assert.True(t, ask("sk", "dd if=/dev/zero of=/dev/sda").Allow, "skip does not")
 }
 
 func TestModeOfIsTheNarrowestOfTheAgentsFileAndItsTagsNow(t *testing.T) {
@@ -163,89 +161,12 @@ func TestATagCarryingAutoIsNamed(t *testing.T) {
 	tag, ok := l([]string{"slow", "fast"})
 	assert.True(t, ok)
 	assert.Equal(t, "fast", tag)
+	l = loosens(map[string]config.Bundle{"fast": {Mode: core.ModeSkip}})
+	_, ok = l([]string{"fast"})
+	assert.True(t, ok, "skip too")
+	l = loosens(map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModePlan}})
 	_, ok = l([]string{"slow", "other"})
 	assert.False(t, ok, "a tag that narrows is not")
-}
-
-func TestPaosPlacesAreNamedFromTheWorkdirAndRealPaths(t *testing.T) {
-	dir := t.TempDir()
-	state := filepath.Join(dir, "state")
-	wd := filepath.Join(dir, "work")
-	own := filepath.Join(state, "temp", "a")
-	for _, d := range []string{state, wd, own} {
-		require.NoError(t, os.MkdirAll(d, 0o700))
-	}
-	require.NoError(t, os.Symlink(state, filepath.Join(wd, "s")))
-	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Workdir: wd}))
-	require.NoError(t, reg.Add(core.Profile{Name: "t", Workdir: own}))
-	require.NoError(t, reg.Add(core.Profile{Name: "nowd"}))
-	o := ownedFiles{roots: agentRoots(reg, ""), fences: func() []string { return []string{state} },
-		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
-
-	assert.True(t, o.Paos("a", filepath.Join(state, "policy.json")))
-	assert.True(t, o.Paos("a", state))
-	assert.True(t, o.Paos("a", "../state/policy.json"), "relative, from its workdir")
-	assert.True(t, o.Paos("a", "s/policy.json"), "through a link")
-	assert.False(t, o.Paos("a", "build/out.o"))
-	assert.False(t, o.Paos("a", "/tmp/x"))
-	assert.False(t, o.Paos("t", filepath.Join(own, "x")), "a temporary agent's own files inside pao's state")
-	assert.True(t, o.Paos("t", filepath.Join(state, "temp", "other", "x")), "not another's")
-	require.NoError(t, os.MkdirAll(filepath.Join(own, "sub"), 0o700))
-	assert.False(t, o.Paos("t", own), "its workdir itself")
-	assert.False(t, o.Paos("t", "."), "its workdir, named relatively")
-	assert.False(t, o.Paos("t", "sub"), "a directory in its workdir")
-	assert.False(t, o.Paos("t", "sub/new"), "a file not made yet")
-	assert.True(t, o.Paos("t", ".."), "the directory around its workdir")
-	assert.True(t, o.Paos("t", filepath.Join(state, "temp")))
-	require.NoError(t, reg.Add(core.Profile{Name: "is", Workdir: state}))
-	require.NoError(t, reg.Add(core.Profile{Name: "holds", Workdir: dir}))
-	assert.True(t, o.Paos("is", "x"), "a workdir that is one of pao's places is not the agent's there")
-	assert.True(t, o.Paos("holds", "state/policy.json"), "nor is one of pao's places inside its workdir")
-	assert.True(t, o.Paos("nowd", "x"), "a relative path with no workdir to take it from is asked")
-}
-
-// What a backend keeps in a workdir, its settings among them, and .git are
-// pao's places for the floor (ADR-0097 point 2): a setting there can turn the
-// gate hook off, and a hook or configuration in .git runs in whatever else
-// works in the directory.
-func TestAWorkdirsBackendSettingsAndGitArePaosPlaces(t *testing.T) {
-	dir := t.TempDir()
-	wd := filepath.Join(dir, "work")
-	for _, d := range []string{".claude", ".git/hooks", "src/.claude"} {
-		require.NoError(t, os.MkdirAll(filepath.Join(wd, d), 0o700))
-	}
-	require.NoError(t, os.Symlink(".claude", filepath.Join(wd, "cfg")))
-	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Workdir: wd}))
-	o := ownedFiles{roots: agentRoots(reg, ""), kept: []string{".claude"}, fences: func() []string { return nil },
-		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
-
-	for _, p := range []string{".claude", ".claude/settings.local.json", filepath.Join(wd, ".claude", "settings.json"),
-		"cfg/settings.json", ".git", ".git/hooks/pre-commit", ".git/config", "src/../.git/config"} {
-		assert.True(t, o.Paos("a", p), p)
-	}
-	for _, p := range []string{"src/x.go", "src/.claude/notes.md", ".gitignore", ".claude-notes", "."} {
-		assert.False(t, o.Paos("a", p), p)
-	}
-}
-
-// A relative workdir is not one, whatever it resolves to from the daemon's own
-// directory: it exempts nothing inside pao's places from the floor.
-func TestARelativeWorkdirExemptsNothingInPaosPlaces(t *testing.T) {
-	dir := t.TempDir()
-	state := filepath.Join(dir, "state")
-	inState := filepath.Join(state, "temp", "x")
-	require.NoError(t, os.MkdirAll(inState, 0o700))
-	require.NoError(t, os.Symlink(inState, filepath.Join(dir, "link")))
-	t.Chdir(dir)
-	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "rel", Workdir: "link"}))
-	o := ownedFiles{roots: agentRoots(reg, ""), fences: func() []string { return []string{state} },
-		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
-
-	assert.True(t, o.Paos("rel", filepath.Join(inState, "f")))
-	assert.True(t, o.Paos("rel", "f"), "nor is a relative path taken from it")
 }
 
 // started starts each agent with a first message, and waits for its answer: a
