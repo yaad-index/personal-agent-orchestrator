@@ -195,6 +195,9 @@ func (e *runError) Error() string {
 
 func (e *runError) Unwrap() error { return e.err }
 
+// isNoSession reports whether err says the server holds no such session: it
+// has none by that name, or there is no server, including one that is exiting
+// as its last session ends.
 func isNoSession(err error) bool {
 	var re *runError
 	if !errors.As(err, &re) {
@@ -203,7 +206,8 @@ func isNoSession(err error) bool {
 	s := re.stderr
 	return strings.Contains(s, "can't find session") ||
 		strings.Contains(s, "no server running") ||
-		strings.Contains(s, "error connecting to")
+		strings.Contains(s, "error connecting to") ||
+		strings.Contains(s, "server exited unexpectedly")
 }
 
 func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string) ([]byte, error) {
