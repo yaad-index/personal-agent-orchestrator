@@ -69,6 +69,11 @@ func oauthConfig(o config.UpstreamOAuth, clientSecret string) *oauth2.Config {
 	}
 }
 
+// replacedFor is how long a refresh token the provider replaced is still
+// scrubbed: long enough for an answer in flight, and bounded, so a provider
+// that replaces it at every renewal does not grow the scrub without end.
+const replacedFor = time.Hour
+
 // tokens renews an upstream's access token with its refresh token.
 type tokens struct {
 	name string
@@ -112,6 +117,7 @@ func (t *tokens) token() (string, error) {
 			// the old token may no longer work, so the new one must be kept first
 			return "", fmt.Errorf("upstream %q could not keep the refresh token the provider replaced its old one with: %w", t.name, err)
 		}
+		t.seen(t.refresh, time.Now().Add(replacedFor))
 		t.refresh = tok.RefreshToken
 	}
 	if tok.AccessToken == "" {

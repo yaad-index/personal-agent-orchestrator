@@ -1719,7 +1719,7 @@ func checkUpstreamSecrets(path string, us []MCPUpstream, ss []Secret) error {
 			bound[name] = u.Name
 		}
 		if u.OAuth != nil {
-			if i := slices.IndexFunc(ss, func(s Secret) bool { return s.Name == u.OAuth.RefreshToken }); ss[i].File == "" {
+			if i := slices.IndexFunc(ss, func(s Secret) bool { return s.Name == u.OAuth.RefreshToken }); i >= 0 && ss[i].File == "" {
 				return fmt.Errorf("%s: oauth refresh_token %q must be a secret held in a file: pao writes it", at, u.OAuth.RefreshToken)
 			}
 		}

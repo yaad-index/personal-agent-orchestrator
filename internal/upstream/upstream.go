@@ -112,7 +112,8 @@ type Server struct {
 	// value is the credential as last read, kept apart from mu: a request made
 	// while connecting needs it while mu is held. tok renews an OAuth
 	// credential's access token instead, and known is every value of it to
-	// scrub, each until it expires (zero for never).
+	// scrub, each until it expires. Zero is never: the client secret and the
+	// refresh token in use; a replaced refresh token and an access token expire.
 	vmu   sync.RWMutex
 	value string
 	tok   *tokens

@@ -385,3 +385,32 @@ func TestASecretFileIsReplacedWholeAndKeptFromOthers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, entries, 1, "no temporary file is left behind")
 }
+
+func TestARefreshTokenReplacedAtEveryRenewalDoesNotGrowTheScrub(t *testing.T) {
+	e := newTokenEndpoint(t)
+	e.expiresIn = 5
+	f := newOAuthUpstream(t, e)
+	saved := &savedTokens{value: refreshValue}
+	s := newOAuthServer(t, e, f, saved)
+
+	for i := range 5 {
+		e.mu.Lock()
+		e.rotate = fmt.Sprintf("refresh-token-r%d-77", i)
+		e.mu.Unlock()
+		_, err := echo(t, s, "x")
+		require.NoError(t, err)
+	}
+	s.vmu.RLock()
+	forever := 0
+	for v, until := range s.known {
+		if until.IsZero() {
+			forever++
+			assert.Contains(t, []string{clientSecretValue, saved.value}, v, "only the client secret and the refresh token in use are kept for good")
+		}
+	}
+	s.vmu.RUnlock()
+	assert.Equal(t, 2, forever)
+	got, err := echo(t, s, "refresh-token-r3-77")
+	require.NoError(t, err)
+	assert.Equal(t, "[credential removed]", got, "a replaced one is still scrubbed for a while")
+}
