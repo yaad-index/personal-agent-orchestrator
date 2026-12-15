@@ -554,6 +554,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		Grants: execScopes, Owned: owned,
 		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Local: localTool(mcpsrv.DefaultServerName),
 		Floor: floorOf(cfg.Orchestrator.Gate.AutoFloor), Paos: owned.Paos}
+	// An upstream's confirmation forms are put to the operator as the gate's
+	// questions, for this once alone (ADR-0103).
+	for _, u := range upstreams {
+		u.WithForms(formConfirmer{gate: gt})
+	}
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err

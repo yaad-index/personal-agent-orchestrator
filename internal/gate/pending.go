@@ -150,10 +150,20 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 			{Label: "DENY", Command: "/pao deny " + id},
 		}
 	}
+	what := "wants to run"
+	if req.Once {
+		// an upstream's form is answered for this once alone (ADR-0103)
+		answer = fmt.Sprintf("answer:  /pao allow %s  (this once)   |   /pao deny %s [reason]", id, id)
+		actions = []core.Action{
+			{Label: "ALLOW ONCE", Command: "/pao allow " + id},
+			{Label: "DENY", Command: "/pao deny " + id},
+		}
+		what = "has called"
+	}
 	q := Question{
 		ID:       id,
 		Agent:    req.Agent,
-		Text:     fmt.Sprintf("agent %q wants to run %s: %s%s\n%s", req.Agent, req.Tool, clip(canonicalInput, 1000), note, answer),
+		Text:     fmt.Sprintf("agent %q %s %s: %s%s\n%s", req.Agent, what, req.Tool, clip(canonicalInput, 1000), note, answer),
 		Actions:  actions,
 		Binaries: req.Binaries,
 	}
@@ -172,6 +182,10 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 
 	select {
 	case ans := <-ch:
+		if req.Once {
+			// "always" on a question asked for this once allows it once
+			ans.Remember, ans.Scope = false, ScopeExact
+		}
 		p.notify.Settled(handle, outcome(ans))
 		return ans, nil
 	case <-ctx.Done():

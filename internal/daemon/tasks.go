@@ -19,6 +19,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/runsecret"
@@ -488,6 +490,21 @@ func upstreamServer(u config.MCPUpstream, o config.Orchestrator, fromEnv map[str
 		srv.WithOAuth(upstreamOAuth(*u.OAuth, o, fromEnv))
 	}
 	return srv
+}
+
+// formConfirmer puts an upstream server's confirmation form to the operator
+// as a gate question about the call it confirms, with the server's message
+// attached as its words (ADR-0103 points 3 and 8).
+type formConfirmer struct{ gate *gate.Gate }
+
+func (c formConfirmer) Confirm(ctx context.Context, f upstream.Form) bool {
+	return c.gate.Confirm(ctx, gate.Request{
+		Agent:    f.Agent,
+		Tool:     mcpsrv.ProxiedAction(f.Tool),
+		Input:    f.Args,
+		Note:     fmt.Sprintf("upstream %q asks the operator to confirm this call", f.Server),
+		Attached: f.Message,
+	}).Allow
 }
 
 // upstreamOAuth reads and writes the secrets of an upstream's OAuth
