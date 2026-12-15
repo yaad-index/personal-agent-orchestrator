@@ -168,7 +168,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// connects to it (ADR-0053 point 2).
 	var upstreams []*upstream.Server
 	for _, u := range cfg.Orchestrator.MCPUpstreams {
-		upstreams = append(upstreams, upstream.New(u, upstreamCredential(u, cfg.Orchestrator, secretValues)))
+		upstreams = append(upstreams, upstreamServer(u, cfg.Orchestrator, secretValues))
 	}
 	for _, u := range cfg.Orchestrator.MCPUpstreams {
 		if u.CredentialEnv != "" {

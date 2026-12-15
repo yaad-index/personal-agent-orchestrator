@@ -105,10 +105,18 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[string]*mcp.ClientSession
 
+	// oauth reads and writes an OAuth credential's secrets; nil for a server
+	// whose credential is presented as it is (ADR-0102).
+	oauth *OAuthSecrets
+
 	// value is the credential as last read, kept apart from mu: a request made
-	// while connecting needs it while mu is held.
+	// while connecting needs it while mu is held. tok renews an OAuth
+	// credential's access token instead, and known is every value of it to
+	// scrub, each until it expires (zero for never).
 	vmu   sync.RWMutex
 	value string
+	tok   *tokens
+	known map[string]time.Time
 }
 
 // New returns the server for cfg. secret reads its credential, and is nil for
@@ -128,7 +136,7 @@ func New(cfg config.MCPUpstream, secret func() (string, error)) *Server {
 		header, prefix = cfg.Header, ""
 	}
 	s.httpc = &http.Client{
-		Transport: &bearer{token: s.current, header: header, prefix: prefix, origin: home, next: capped{next: http.DefaultTransport, max: maxResponse}},
+		Transport: &bearer{token: s.presented, header: header, prefix: prefix, origin: home, next: capped{next: http.DefaultTransport, max: maxResponse}},
 		// A redirect to another origin is not followed: neither the credential
 		// nor what an agent sends the tool goes anywhere but the configured server.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -151,8 +159,69 @@ func (s *Server) current() string {
 	return s.value
 }
 
+// presented is the credential to put on a request: an OAuth access token,
+// renewed if need be, or the credential as last read.
+func (s *Server) presented() (string, error) {
+	s.vmu.RLock()
+	tok := s.tok
+	s.vmu.RUnlock()
+	if tok == nil {
+		return s.current(), nil
+	}
+	return tok.token()
+}
+
+// remember keeps v to scrub until it expires; zero until is never.
+func (s *Server) remember(v string, until time.Time) {
+	if v == "" {
+		return
+	}
+	s.vmu.Lock()
+	defer s.vmu.Unlock()
+	if s.known == nil {
+		s.known = map[string]time.Time{}
+	}
+	now := time.Now()
+	for k, u := range s.known {
+		if !u.IsZero() && u.Before(now) {
+			delete(s.known, k)
+		}
+	}
+	s.known[v] = until
+}
+
+// readOAuth reads an OAuth credential's secrets afresh, for a new connection,
+// and renews access tokens with them from now on.
+func (s *Server) readOAuth() error {
+	cs, err := s.oauth.ClientSecret()
+	if err != nil {
+		return fmt.Errorf("upstream %q could not read its client secret: %w", s.cfg.Name, err)
+	}
+	rt, err := s.oauth.RefreshToken()
+	if err != nil {
+		return fmt.Errorf("upstream %q could not read its refresh token: %w", s.cfg.Name, err)
+	}
+	cs, rt = strings.TrimSpace(cs), strings.TrimSpace(rt)
+	switch {
+	case cs == "":
+		return fmt.Errorf("upstream %q: its client secret is empty", s.cfg.Name)
+	case rt == "":
+		return fmt.Errorf("upstream %q: its refresh token is empty; authorize it with pao upstream authorize", s.cfg.Name)
+	}
+	s.remember(cs, time.Time{})
+	s.remember(rt, time.Time{})
+	t := newTokens(s.cfg.Name, *s.cfg.OAuth, cs, rt, s.oauth.SaveRefreshToken, s.remember)
+	s.vmu.Lock()
+	s.tok = t
+	s.vmu.Unlock()
+	return nil
+}
+
 // read reads the credential afresh, for a new connection.
 func (s *Server) read() error {
+	if s.oauth != nil && s.cfg.OAuth != nil {
+		return s.readOAuth()
+	}
 	if s.secret == nil {
 		return nil
 	}
@@ -178,17 +247,36 @@ const secretMarker = "[credential removed]"
 // marker: as it is, and as it reads inside a JSON string (ADR-0053 point 3).
 // A transformed credential (encoded, split) is not recognised.
 func (s *Server) scrub(text string) string {
-	v := s.current()
-	if v == "" {
-		return text
-	}
-	text = strings.ReplaceAll(text, v, secretMarker)
-	if b, err := json.Marshal(v); err == nil {
-		if quoted := string(b[1 : len(b)-1]); quoted != v {
-			text = strings.ReplaceAll(text, quoted, secretMarker)
+	for _, v := range s.toScrub() {
+		text = strings.ReplaceAll(text, v, secretMarker)
+		if b, err := json.Marshal(v); err == nil {
+			if quoted := string(b[1 : len(b)-1]); quoted != v {
+				text = strings.ReplaceAll(text, quoted, secretMarker)
+			}
 		}
 	}
 	return text
+}
+
+// toScrub is every value of the credential a server's answer may not carry:
+// the credential as last read, and each value of an OAuth credential that
+// has not expired (ADR-0102 point 5). The longest come first, so a value
+// inside another is not cut out of it first.
+func (s *Server) toScrub() []string {
+	s.vmu.RLock()
+	defer s.vmu.RUnlock()
+	var out []string
+	if s.value != "" {
+		out = append(out, s.value)
+	}
+	now := time.Now()
+	for v, until := range s.known {
+		if until.IsZero() || !until.Before(now) {
+			out = append(out, v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
 }
 
 // scrubJSON is v, marshalled, scrubbed and read back into out.
@@ -540,8 +628,9 @@ func (s *Server) describe(d string) string {
 
 // bearer presents the server's credential on every request.
 type bearer struct {
-	// token is the credential to send; empty sends none.
-	token func() string
+	// token is the credential to send; empty sends none. An error fails the
+	// request.
+	token func() (string, error)
 	// header and prefix are how it is sent: Authorization with "Bearer ", or a
 	// header of the server's own naming with the value as it is.
 	header, prefix string
@@ -551,8 +640,14 @@ type bearer struct {
 }
 
 func (b *bearer) RoundTrip(r *http.Request) (*http.Response, error) {
-	tok := b.token()
-	if tok == "" || b.origin == "" || originOf(r.URL.String()) != b.origin {
+	if b.origin == "" || originOf(r.URL.String()) != b.origin {
+		return b.next.RoundTrip(r)
+	}
+	tok, err := b.token()
+	if err != nil {
+		return nil, err
+	}
+	if tok == "" {
 		return b.next.RoundTrip(r)
 	}
 	r = r.Clone(r.Context())

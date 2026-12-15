@@ -25,7 +25,12 @@ described later: reads are not asked.
   never holds the credential. A credential named by `credential_env` is read
   once at start and its variable unset the same way. One bound as a server's
   `secret` is read from the node's secrets each time pao connects to the
-  server, and no task can name it. The credential goes only to the server's
+  server, and no task can name it. An `oauth` credential's client secret and
+  refresh token are bound the same way; pao renews the access token with them,
+  keeps it in memory only, and writes back a refresh token the provider
+  replaces, to its file, readable by pao's user alone. The client secret and
+  refresh token go only to the token endpoint, which is never followed on a
+  redirect. The credential goes only to the server's
   own origin, and a redirect to another origin is not followed. A local server
   pao starts gets only `PATH`, `HOME`, `LANG` and its secret from pao's
   environment. What a server sends back (results, errors, tool descriptions

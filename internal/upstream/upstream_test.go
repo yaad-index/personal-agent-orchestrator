@@ -234,7 +234,7 @@ func TestARedirectWithinTheServersOwnOriginIsFollowed(t *testing.T) {
 
 func TestTheTokenIsOnlyEverSentToTheConfiguredOrigin(t *testing.T) {
 	away := newRecorder(t)
-	b := &bearer{token: func() string { return "tok" }, header: "Authorization", prefix: "Bearer ", origin: originOf("https://mcp.example:443/x"), next: http.DefaultTransport}
+	b := &bearer{token: func() (string, error) { return "tok", nil }, header: "Authorization", prefix: "Bearer ", origin: originOf("https://mcp.example:443/x"), next: http.DefaultTransport}
 	req, err := http.NewRequest(http.MethodGet, away.url, nil)
 	require.NoError(t, err)
 	resp, err := b.RoundTrip(req)
