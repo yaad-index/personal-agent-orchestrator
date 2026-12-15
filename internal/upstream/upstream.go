@@ -109,6 +109,10 @@ type Server struct {
 	// whose credential is presented as it is (ADR-0102).
 	oauth *OAuthSecrets
 
+	// confirm puts the server's confirmation forms to the operator; nil
+	// declines every form (ADR-0103).
+	confirm Confirmer
+
 	// value is the credential as last read, kept apart from mu: a request made
 	// while connecting needs it while mu is held. tok renews an OAuth
 	// credential's access token instead, and known is every value of it to
@@ -127,11 +131,11 @@ func New(cfg config.MCPUpstream, secret func() (string, error)) *Server {
 	home := originOf(cfg.URL)
 	s := &Server{
 		cfg:      cfg,
-		client:   mcp.NewClient(&mcp.Implementation{Name: "pao", Version: "1"}, nil),
 		secret:   secret,
 		timeout:  DefaultCallTimeout,
 		sessions: map[string]*mcp.ClientSession{},
 	}
+	s.client = mcp.NewClient(&mcp.Implementation{Name: "pao", Version: "1"}, s.clientOptions())
 	header, prefix := "Authorization", "Bearer "
 	if cfg.Header != "" && !strings.EqualFold(cfg.Header, "Authorization") {
 		header, prefix = cfg.Header, ""
@@ -370,7 +374,16 @@ func (s *Server) Call(ctx context.Context, remote string, args any) (*mcp.CallTo
 	if _, ok := s.cfg.Tools[remote]; !ok {
 		return nil, fmt.Errorf("upstream %q, tool %q: %w", s.cfg.Name, remote, ErrNotOffered)
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	var cancel context.CancelFunc
+	if s.cfg.Forms != nil {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return nil, fmt.Errorf("upstream %q, tool %q: %w", s.cfg.Name, remote, err)
+		}
+		ctx, cancel = s.begin(ctx, remote, raw)
+	} else {
+		ctx, cancel = context.WithTimeout(ctx, s.timeout)
+	}
 	defer cancel()
 	cs, err := s.connect(ctx)
 	if err != nil {

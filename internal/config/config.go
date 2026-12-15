@@ -415,6 +415,10 @@ type MCPUpstream struct {
 	// pao renews access tokens with (ADR-0102), in place of secret or
 	// credential_env.
 	OAuth *UpstreamOAuth `yaml:"oauth"`
+	// Forms marks a server whose confirmation forms pao puts to the operator
+	// (ADR-0103), naming the server's answers to allow and to refuse one call.
+	// pao tells no other server it can answer a form.
+	Forms *UpstreamForms `yaml:"forms"`
 	// PerAgent marks a server that keeps state for each agent apart (ADR-0100):
 	// pao opens a session per agent and names the agent on it. It is for an HTTP
 	// server that only pao can use: one with a credential pao holds, or one on
@@ -427,6 +431,14 @@ type MCPUpstream struct {
 	// Tools are the server's tools pao offers, by the server's own tool name. A
 	// tool the server has and this does not name is not offered.
 	Tools map[string]UpstreamTool `yaml:"tools"`
+}
+
+// UpstreamForms are the answers, in the server's own form, that allow one call
+// and that refuse it (ADR-0103 point 1). A form that doesn't offer both, as
+// the choices of its one field, is declined.
+type UpstreamForms struct {
+	Allow string `yaml:"allow"`
+	Deny  string `yaml:"deny"`
 }
 
 // UpstreamOAuth is an upstream's OAuth 2.0 credential (ADR-0102 point 1).
@@ -1607,6 +1619,9 @@ func checkUpstreamWay(u MCPUpstream) error {
 		if err := checkUpstreamOAuth(*u.OAuth); err != nil {
 			return fmt.Errorf("oauth: %w", err)
 		}
+	}
+	if f := u.Forms; f != nil && (f.Allow == "" || f.Deny == "" || f.Allow == f.Deny) {
+		return errors.New("forms must name the server's answer to allow one call and its answer to refuse it, two different ones")
 	}
 	if u.Secret != "" && !namePattern.MatchString(u.Secret) {
 		return fmt.Errorf("secret %q is not a secret's name", u.Secret)

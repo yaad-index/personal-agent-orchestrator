@@ -35,6 +35,10 @@ type Request struct {
 	// when it may remember them more widely than exactly (ADR-0091); none for
 	// any other action. pao sets it from the parsed commands.
 	Binaries []string `json:"-"`
+	// Once marks a question the operator answers for this once alone, allow or
+	// deny, with nothing to remember: an upstream server's confirmation form
+	// (ADR-0103). pao sets it; it never comes from the agent.
+	Once bool `json:"-"`
 }
 
 // Verdict is a judge's answer.
@@ -521,6 +525,24 @@ func (g *Gate) ask(ctx context.Context, req Request, canon string, remember func
 		}
 	}
 	return Decision{Allow: true, Via: "operator", Reason: "approved by the operator"}
+}
+
+// Confirm puts an upstream server's confirmation form to the operator, for the
+// call req names, as a question answered for this once: allow or deny, never
+// remembered (ADR-0103 point 3). Attached carries the server's message. No
+// answer within the ask timeout refuses it.
+func (g *Gate) Confirm(ctx context.Context, req Request) Decision {
+	act, err := action.Of(req.Tool, req.Input)
+	if err != nil {
+		return closed("the action's input could not be read: " + err.Error())
+	}
+	req.Once = true
+	req.Binaries = nil
+	d := g.ask(ctx, req, act.Input, nil)
+	if d.Allow {
+		d.Reason = "approved by the operator for this once"
+	}
+	return d
 }
 
 // Denied reports whether a deny rule refuses the action, and why. It is the
