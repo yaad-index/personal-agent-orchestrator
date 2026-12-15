@@ -2,6 +2,8 @@
 
 **Status:** Proposed (2026-12-13)
 
+**Amended-by:** ADR-0104 points 2 and 4 (`skip` is built on this ADR's terms but no longer requires ADR-0099's separate uid: ADR-0097's confinement is its fence, with privilege held by the user namespace; point 5's refusal without the uid no longer applies, and privilege is refused on this node and asked on another in every mode, `skip` included)
+
 **Builds on:** 0094 (permission modes), 0097 (an auto agent is confined), 0063 and 0064 (the shell parser and local Bash), 0004 (the gate), 0062 (read afresh per call), 0065 (carried by a profile or a tag), 0012 (who may set it), 0049 (confinement substrate). **Amends:** 0094 (adds a fourth mode as its loosest; lifts ALL of its point-4 floor for this mode, each floor bullet replaced by the confinement piece in point 2, not only the unresolved-line bullet; and extends its point-5 note, `skip` is the loosest mode and conferring it is the operator's, a high-stakes tag per ADR-0065 point 8). 0097 (its point-5 confinement now underlies `skip`, not only `auto`; its Consequences note that a default-deny home is as strong as a separate OS user does NOT hold for `skip`, which requires the separate user; and its point-4 live-session rule carries over, point 5b below). **Supersedes:** nothing.
 
 ## Context
