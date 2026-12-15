@@ -2,7 +2,7 @@
 
 **Status:** Proposed (2026-12-12)
 
-**Amended-by:** ADR-0099 points 2 and 9 (the hard fence behind this ADR's confinement, for privilege and ownership, is a per-agent host uid from pao's subordinate-uid range, composed with this ADR's default-deny home; this ADR deferred a separate OS user, and its point 1 held a default-deny home as strong as one)
+**Amended-by:** ADR-0099 points 2 and 9 (the hard fence behind this ADR's confinement, for privilege and ownership, is a per-agent host uid from pao's subordinate-uid range, composed with this ADR's default-deny home; this ADR deferred a separate OS user, and its point 1 held a default-deny home as strong as one) ADR-0104 point 5 (the proxy also carries ssh to the hosts a tag names, so point 3's no-raw-egress holds except for that)
 
 **Builds on:** 0049, 0094, 0068, 0065, 0012, 0007, 0056, 0004. **Amends:** 0094 (its point-4 consequence: the hard fence behind the pao-places floor is namespace confinement with a default-deny home, not a separate OS user; and its point-2 auto bullet, which this confinement is the hard fence behind). **Supersedes:** nothing.
 
