@@ -27,6 +27,8 @@ type formServer struct {
 	// before the server acts on the last answer.
 	enum   []string
 	rounds int
+	// stall holds the server's answer to the call after the last form
+	stall time.Duration
 
 	mu      sync.Mutex
 	answers []any // each answer the server got: the choice, or the action
@@ -50,6 +52,7 @@ func newFormServer(t *testing.T) *formServer {
 			}
 			f.mu.Unlock()
 			if asked >= f.rounds {
+				time.Sleep(f.stall)
 				if r.Action == "accept" && r.Content["approval_choice"] == "ALLOW_ONCE" {
 					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "removed " + a.Q}}}, nil, nil
 				}
@@ -210,6 +213,46 @@ func TestAFormSentAsARequestOfItsOwnIsDeclined(t *testing.T) {
 	res, err := s.elicit(ctx, &mcp.ElicitRequest{ID: id, Params: &mcp.ElicitParams{Message: "ok?", RequestedSchema: map[string]any{
 		"type": "object", "properties": map[string]any{"c": map[string]any{"type": "string", "enum": []string{"ALLOW_ONCE", "DENY_ONCE"}}},
 	}}})
+	require.NoError(t, err)
+	assert.Equal(t, "decline", res.Action)
+	assert.Empty(t, op.asked())
+}
+
+func TestTheCallsWholeTimeLimitRunsAgainOnceTheOperatorAnswers(t *testing.T) {
+	f := newFormServer(t)
+	f.stall = 3 * time.Second
+	s := newFormsUpstream(t, formsConf(f.url), &operator{allow: true})
+	s.timeout = 300 * time.Millisecond
+	start := time.Now()
+	_, err := remove(s)
+	require.Error(t, err, "the server is slower than the limit after the answer")
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+func TestOnlyAFormWhoseOneFieldIsAChoiceOfBothAnswersIsAnswered(t *testing.T) {
+	choice := map[string]any{"type": "string", "enum": []string{"ALLOW_ONCE", "DENY_ONCE"}}
+	for name, c := range map[string]struct {
+		schema any
+		field  string
+	}{
+		"one choice":   {map[string]any{"type": "object", "properties": map[string]any{"pick": choice}}, "pick"},
+		"two fields":   {map[string]any{"type": "object", "properties": map[string]any{"pick": choice, "note": map[string]any{"type": "string"}}}, ""},
+		"not a string": {map[string]any{"type": "object", "properties": map[string]any{"pick": map[string]any{"type": "number", "enum": []string{"ALLOW_ONCE", "DENY_ONCE"}}}}, ""},
+		"no fields":    {map[string]any{"type": "object"}, ""},
+	} {
+		field, ok := choiceField(c.schema, "ALLOW_ONCE", "DENY_ONCE")
+		assert.Equal(t, c.field, field, name)
+		assert.Equal(t, c.field != "", ok, name)
+	}
+}
+
+func TestAFormThatSendsTheOperatorToAPageIsDeclined(t *testing.T) {
+	op := &operator{allow: true}
+	s := New(formsConf("https://forms.example/mcp"), nil).WithForms(op)
+	ctx, cancel := s.begin(WithAgent(context.Background(), "ana"), "remove", json.RawMessage(`{}`))
+	defer cancel()
+	res, err := s.elicit(ctx, &mcp.ElicitRequest{Params: &mcp.ElicitParams{Mode: "url", Message: "go here", URL: "https://forms.example/ok",
+		RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"c": map[string]any{"type": "string", "enum": []string{"ALLOW_ONCE", "DENY_ONCE"}}}}}})
 	require.NoError(t, err)
 	assert.Equal(t, "decline", res.Action)
 	assert.Empty(t, op.asked())

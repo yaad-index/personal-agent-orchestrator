@@ -358,6 +358,26 @@ mcp_upstreams:
 - **The refresh token is a file secret**, since pao writes it. The client secret may be a file or an environment variable; `pao upstream authorize` reads an environment variable from its own environment.
 - **Ask only for the scopes the offered tools need.** Whoever holds the refresh token and the client secret acts as that account within them until the account's owner revokes access.
 
+### A server that asks the operator to confirm a call
+
+Some servers stop a call that has an effect beyond the account pao acts as, such as inviting someone from outside it or deleting something others share, and send back a form asking a person to confirm it. Name the server's answers for allowing and refusing one call, and pao puts each form to the operator (ADR-0103):
+
+```yaml
+mcp_upstreams:
+  - name: events
+    url: https://mcp.provider.example/mcp
+    forms: {allow: ALLOW_ONCE, deny: DENY_ONCE}
+    tools:
+      delete_event: {risk: destructive}
+```
+
+- **Only a server with `forms` is told pao can answer one.** Any other gets no form answered, and a server that requires one refuses such a call.
+- **The operator gets a question** like any gate question, at the agent's stderr destinations: `agent "a" has called pao.events__delete_event: {…}`, with the server's message quoted under it. Answer `/pao allow <id>` or `/pao deny <id>`. It is for this once: nothing is remembered, and an answer that would set a standing rule at the provider is never sent. No answer within the gate's `ask_timeout` refuses the call.
+- **The agent never sees the form**, only the call's result, or the server's refusal as an error.
+- **pao answers only a form that comes back as the call's own answer** (MCP protocol version 2026-07-28), so it knows whose call it is. A form the server sends as a request of its own, one that sends the operator to a web page, one with any field but a choice holding both named answers, or a fourth on one call, is declined.
+- **The call's time limit stops while the operator is asked**, and starts again in full after the answer.
+- **A call may be asked twice:** once by pao's own gate before it is sent, by the tool's risk or a tag's ask rule, and once with the server's form, which can say what pao couldn't know, such as who would be told.
+
 ### A server that keeps a session per agent
 
 Some servers keep state for whoever uses them: a browser server keeps cookies, logins and passed bot checks. Mark such a server `per_agent` and each agent gets its own, with nothing to set up per agent beyond the tag (ADR-0100):

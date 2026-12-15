@@ -35,7 +35,12 @@ described later: reads are not asked.
   pao starts gets only `PATH`, `HOME`, `LANG` and its secret from pao's
   environment. What a server sends back (results, errors, tool descriptions
   and schemas) has the credential replaced before an agent sees it. A
-  credential the server sends back encoded or split up is not recognised.
+  credential the server sends back encoded or split up is not recognised. A
+  server configured with `forms` may ask the operator to confirm a call: the
+  form goes to the operator alone, scrubbed, as a question answered for that
+  call only, never to the agent; pao never sends an answer that sets a
+  standing rule at the provider, and declines a form it cannot tie to one
+  call.
   The same limit as above applies: this keeps the credential out of what
   agents inherit, not out of reach of another process of the user.
 - **Channel credentials.** A channel names its credential by `credential_env`
