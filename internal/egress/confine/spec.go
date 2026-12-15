@@ -26,11 +26,30 @@ type Spec struct {
 	// written: the command can neither change what is there nor put
 	// anything new in a directory. A missing path is left alone.
 	ReadOnly []string `json:"read_only,omitempty"`
+	// Places put a host path, read-only, at another path inside: what pao
+	// made for the command where the command looks for it, such as its ssh
+	// directory in a home it otherwise does not see.
+	Places []Place `json:"places,omitempty"`
 	// Forwards are further loopback addresses, inside, carried to sockets on
 	// the host: pao's own surfaces an agent reaches over TCP.
 	Forwards []Forward `json:"forwards,omitempty"`
 	// Command is the program and its arguments.
 	Command []string `json:"command"`
+}
+
+// Place puts the host path From, read-only, at At inside.
+type Place struct {
+	From string `json:"from"`
+	At   string `json:"at"`
+}
+
+// ParsePlace reads a place written from=at, each an absolute path.
+func ParsePlace(v string) (Place, error) {
+	from, at, ok := strings.Cut(v, "=")
+	if !ok || !strings.HasPrefix(from, "/") || !strings.HasPrefix(at, "/") {
+		return Place{}, fmt.Errorf("place %q is not from=at, each an absolute path", v)
+	}
+	return Place{From: from, At: at}, nil
 }
 
 // Forward carries a loopback address inside to a socket on the host.
@@ -53,6 +72,9 @@ func PaneCommand(self string, s Spec, inner string) string {
 	}
 	for _, r := range s.ReadOnly {
 		b.WriteString(" --read-only " + shell.Quote(r))
+	}
+	for _, pl := range s.Places {
+		b.WriteString(" --place " + shell.Quote(pl.From+"="+pl.At))
 	}
 	for _, f := range s.Forwards {
 		b.WriteString(" --forward " + shell.Quote(f.Addr+"="+f.Socket))

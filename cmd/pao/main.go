@@ -47,7 +47,8 @@ type CLI struct {
 	Hook     HookCmd     `cmd:"" help:"The backend's pre-tool-call hook: ask the node's gate about an action."`
 	Upstream UpstreamCmd `cmd:"" help:"Upstream MCP servers: authorize one whose credential is an OAuth refresh token."`
 
-	EgressExec EgressExecCmd `cmd:"" name:"egress-exec" hidden:"" help:"Run a command whose only way out is the egress proxy (the daemon's, not for typing)."`
+	EgressExec    EgressExecCmd    `cmd:"" name:"egress-exec" hidden:"" help:"Run a command whose only way out is the egress proxy (the daemon's, not for typing)."`
+	EgressConnect EgressConnectCmd `cmd:"" name:"egress-connect" hidden:"" help:"Carry ssh through a confined agent's proxy (its ssh configuration's, not for typing)."`
 }
 
 // ConfigCmd groups the configuration commands.

@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -370,4 +374,35 @@ func TestTheProgramAnAutoAgentStartsIsBoundBackReadOnlyButNeverHome(t *testing.T
 	assert.Empty(t, program(core.Profile{Startup: core.Startup{Command: "sh -c x"}}, home), "a program outside home needs nothing")
 	assert.Empty(t, program(core.Profile{Startup: core.Startup{Command: "no-such-tool"}}, home))
 	assert.Empty(t, program(core.Profile{}, home))
+}
+
+func TestAnAutoAgentsSSHDirectoryIsPutAtItsHomesSSH(t *testing.T) {
+	e, _ := autoPlane(t)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	require.NoError(t, err)
+	keyPEM := pem.EncodeToMemory(block)
+	e.drv.Secrets = core.SecretResolverFunc(func(string) ([]byte, error) { return append([]byte(nil), keyPEM...), nil })
+	e.ssh = sshOf(config.Orchestrator{SSH: &config.SSHKey{Key: "agent-ssh", KnownHosts: "h ssh-ed25519 A"},
+		Tags: map[string]config.Bundle{"lab": {SSH: []string{"192.168.1.9"}}}}, e.self)
+
+	cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.stop("auto-1") })
+	sshDir := filepath.Join(e.drv.Dir, "auto-1", "ssh")
+	assert.Contains(t, cmd, "--place '"+sshDir+"="+filepath.Join(e.home, ".ssh")+"'")
+	assert.FileExists(t, filepath.Join(sshDir, "config"))
+
+	cmd, _, err = e.wrap(core.Profile{Name: "careful", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "claude", cmd, "an agent in ask mode is given no ssh")
+
+	require.NoError(t, e.register("task-1", nil))
+	cmd, _, err = e.wrap(core.Profile{Name: "task-1", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.stop("task-1") })
+	assert.Contains(t, cmd, "egress-exec", "a task-agent runs confined")
+	assert.NotContains(t, cmd, "--place", "but is given no ssh")
+	assert.NoDirExists(t, filepath.Join(e.drv.Dir, "task-1", "ssh"))
 }

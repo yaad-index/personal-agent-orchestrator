@@ -227,10 +227,16 @@ func setup(s Spec) (err error) {
 		}
 	}()
 	// The read-only paths go back after every kept one, so one inside a kept
-	// directory is not covered by it.
-	for i, p := range slices.Concat(s.Keep, s.ReadOnly) {
+	// directory is not covered by it; a placed path, read-only, goes back at
+	// its own place, after both.
+	from := slices.Concat(s.Keep, s.ReadOnly)
+	at := slices.Clone(from)
+	for _, pl := range s.Places {
+		from, at = append(from, pl.From), append(at, pl.At)
+	}
+	for i, p := range from {
 		fd, err := unix.Open(p, unix.O_PATH|unix.O_CLOEXEC, 0)
-		if errors.Is(err, unix.ENOENT) {
+		if errors.Is(err, unix.ENOENT) && i < len(s.Keep)+len(s.ReadOnly) {
 			continue
 		}
 		if err != nil {
@@ -241,7 +247,7 @@ func setup(s Spec) (err error) {
 			_ = unix.Close(fd)
 			return fmt.Errorf("keep %s: %w", p, err)
 		}
-		keeps = append(keeps, held{path: p, fd: fd, dir: st.Mode&unix.S_IFMT == unix.S_IFDIR, readOnly: i >= len(s.Keep)})
+		keeps = append(keeps, held{path: at[i], fd: fd, dir: st.Mode&unix.S_IFMT == unix.S_IFDIR, readOnly: i >= len(s.Keep)})
 	}
 	// A masked path that does not exist yet must not show if it is made
 	// while the command runs, so its directory is shadowed first; the masks
