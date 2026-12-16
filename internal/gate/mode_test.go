@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -86,39 +87,97 @@ func TestAModeIsReadAfreshAtEachCall(t *testing.T) {
 	assert.True(t, g.Decide(context.Background(), write).Allow)
 }
 
-func TestAutoNeverReachesPaosOwnActionsOrItsExecTool(t *testing.T) {
-	m := core.ModeAuto
-	g, judge, asker := moded(t, "", &m)
-	g.Grants = &oneGrant{}
-	g.Owned = &ownedUnder{dirs: map[string]string{"a": "/wd/a"}}
-	for _, r := range []Request{
-		req("pao.home__turn_on", `{"entity":"x"}`),
-		req("pao.spawn_agent", `{"recipe":"r"}`),
-		req("pao.create_operator_task", `{"title":"t"}`),
-		req("pao.copy_file", `{"from":"/elsewhere/x","to":"/wd/a/x"}`),
-		execReq("uptime"),
-		execReq("free -m"),
+func TestTheModeReachesPaosOwnActionsAndTheExecToolByTheirLevel(t *testing.T) {
+	stored := `[{"tool":"pao.cal__list_events","risk":"read"}]`
+	for _, tc := range []struct {
+		mode     core.Mode
+		runs     []Request
+		notByMod []Request
+	}{
+		{core.ModeAuto,
+			[]Request{req("pao.cal__list_events", `{}`), req("pao.list_tasks", `{}`), execReq("uptime")},
+			[]Request{req("pao.home__turn_on", `{"entity":"x"}`), req("pao.route", `{"to":"b","text":"t"}`), req("pao.create_task", `{"title":"t"}`)}},
+		{core.ModeSkip,
+			[]Request{req("pao.cal__list_events", `{}`), req("pao.list_tasks", `{}`), execReq("uptime"), req("pao.home__turn_on", `{"entity":"x"}`), req("pao.route", `{"to":"b","text":"t"}`), req("pao.create_task", `{"title":"t"}`)},
+			nil},
 	} {
-		d := g.Decide(context.Background(), r)
-		assert.False(t, d.Allow, r.Tool+" "+string(r.Input))
-		assert.NotEqual(t, ViaMode, d.Via, r.Tool)
+		m := tc.mode
+		g, judge, asker := moded(t, stored, &m)
+		g.Levels = DefaultLevels()
+		g.Grants = &oneGrant{}
+		for _, r := range tc.runs {
+			d := g.Decide(context.Background(), r)
+			assert.True(t, d.Allow, "%s: %s %s", m, r.Tool, r.Input)
+			assert.Equal(t, ViaMode, d.Via, "%s: %s", m, r.Tool)
+		}
+		for _, r := range tc.notByMod {
+			d := g.Decide(context.Background(), r)
+			assert.False(t, d.Allow, "%s: %s: yellow is asked under auto", m, r.Tool)
+			assert.NotEqual(t, ViaMode, d.Via, "%s: %s", m, r.Tool)
+		}
+		assert.Equal(t, len(tc.notByMod), judge.calls+len(asker.asked()), m)
 	}
-	assert.Equal(t, 6, judge.calls+len(asker.asked()), "each to the judge or the operator as in ask mode; the exec tool, admitted or not, too")
+}
 
-	g.Local = func(string) bool { return true }
-	d := g.Decide(context.Background(), execReq("uptime"))
-	assert.NotEqual(t, ViaMode, d.Via, "the exec tool, even where the node would call every tool the agent's own")
+func TestAnUpstreamToolIsYellowUnlessTheNodeReadsItAsARead(t *testing.T) {
+	g, _ := newGate(t, `[{"tool":"pao.cal__list_events","risk":"read"},{"tool":"pao.cal__update_event","risk":"destructive"}]`, nil, nil)
+	for tool, want := range map[string]Level{
+		"pao.cal__list_events":  Green,
+		"pao.cal__update_event": Yellow,
+		"pao.neodb__mark":       Yellow,
+		"pao.list_tasks":        Green,
+		"Write":                 Green,
+	} {
+		r := req(tool, `{}`)
+		act, err := action.Of(r.Tool, r.Input)
+		require.NoError(t, err)
+		got, _ := g.level(r, act)
+		assert.Equal(t, want, got, tool)
+	}
+}
 
-	g.Local = func(tool string) bool { return !strings.HasPrefix(tool, "mcp__pao__") && LocalTool(tool) }
-	d = g.Decide(context.Background(), req("mcp__pao__send_message", `{}`))
-	assert.False(t, d.Allow, "a tool the node says is not the agent's own")
+func TestPaosControlPlaneAndFilesTheAgentDoesNotOwnAreRed(t *testing.T) {
+	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip} {
+		g, judge, asker := moded(t, `[{"tool":"pao.spawn","effect":"allow"}]`, &m)
+		g.Levels = DefaultLevels()
+		g.Owned = &ownedUnder{dirs: map[string]string{"a": "/wd/a"}}
+		g.Standing = coverAll{c: Covered}
+		red := []Request{
+			req("pao.spawn", `{"recipe":"r"}`),
+			req("pao.kill", `{"name":"b"}`),
+			req("pao.create_operator_task", `{"title":"t"}`),
+			req("pao.set_operator_trigger", `{"name":"t"}`),
+			req("pao.fire_trigger", `{"name":"t"}`),
+			req("pao.copy_file", `{"from":"/pao/secret.key","to":"/wd/a/x"}`),
+			req("pao.remove_file", `{"path":"/elsewhere/x"}`),
+		}
+		for _, r := range red {
+			d := g.Decide(context.Background(), r)
+			assert.False(t, d.Allow, "%s: %s", m, r.Tool)
+			assert.Equal(t, "operator", d.Via, "%s: %s: asked despite an allow rule and standing authorization", m, r.Tool)
+		}
+		assert.Len(t, asker.asked(), len(red), m)
+		assert.NotContains(t, asker.once, false, "for this once alone")
+		assert.Zero(t, judge.calls)
+
+		d := g.Decide(context.Background(), req("pao.copy_file", `{"from":"/wd/a/x","to":"/wd/a/y"}`))
+		assert.True(t, d.Allow, "%s: its own files", m)
+	}
+}
+
+func TestAHookCallOfPaosOwnToolIsNotTheModes(t *testing.T) {
+	m := core.ModeAuto
+	g, _, _ := moded(t, "", &m)
+	g.Rejudged = func(tool string) bool { return strings.HasPrefix(tool, "mcp__pao__") }
+	d := g.Decide(context.Background(), req("mcp__pao__send_message", `{}`))
+	assert.False(t, d.Allow, "judged again as pao's act, so not the mode's here")
 	assert.NotEqual(t, ViaMode, d.Via)
 }
 
 func TestAutoRunsWhatItOnceAskedAbout(t *testing.T) {
 	m := core.ModeAuto
 	g, judge, asker := moded(t, `[{"tool":"WebFetch","risk":"read"}]`, &m)
-	g.Floor = Floor{Commands: map[string]bool{"dd": true}}
+	g.Levels = Levels{Red: Set{Commands: map[string]bool{"dd": true}}}
 	g.Resolve = resolving("192.168.1.5")
 	for _, r := range []Request{
 		bash("ssh web1 uptime"),
@@ -127,7 +186,10 @@ func TestAutoRunsWhatItOnceAskedAbout(t *testing.T) {
 		bash("python3 -I tool.py"),
 		bash("curl -s https://example.org"),
 		bash("rm /pao/state/policy.json"),
+		bash("rm -r build"),
+		bash("rm -f stale.lock"),
 		bash("echo dd > notes.txt"),
+		bash("echo rm -rf /"),
 		req("Write", `{"file_path":"/pao/pao.yaml","content":"y"}`),
 		req("WebFetch", `{"url":"http://router.lan/","prompt":"p"}`),
 	} {
@@ -139,40 +201,96 @@ func TestAutoRunsWhatItOnceAskedAbout(t *testing.T) {
 	assert.Zero(t, judge.calls)
 }
 
-func TestAutoRefusesTheDenyListUnasked(t *testing.T) {
-	m := core.ModeAuto
-	g, judge, asker := moded(t, "", &m)
-	g.Floor = Floor{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"dd": true, "mkfs.*": true, "reboot": true, "curl": true, "nice": true}}
-	for _, r := range []Request{
-		bash("dd if=/dev/zero of=/dev/sda"),
-		bash("mkfs.ext4 /dev/sdb1"),
-		bash("/usr/sbin/mkfs.xfs /dev/sdb1"),
-		bash("sh -c 'reboot'"),
-		bash("timeout 5 reboot"),
-		bash("make && curl -s https://example.org"),
-		bash(`eval "$X"; dd if=x of=y`),
-		bash("xargs dd < list"),
-		bash("nice -n 19 make"),
-		req("NotebookEdit", `{"notebook_path":"/n.ipynb","new_source":"x"}`),
-	} {
-		d := g.Decide(context.Background(), r)
-		assert.False(t, d.Allow, string(r.Input))
-		assert.Equal(t, ViaMode, d.Via, string(r.Input))
-		assert.Contains(t, d.Reason, "refuses", string(r.Input))
-	}
-	assert.Empty(t, asker.asked(), "refused, never asked")
-	assert.Zero(t, judge.calls)
-
-	d := g.Decide(context.Background(), bash("ssh web1 reboot"))
-	assert.NotContains(t, d.Reason, "refuses", "on another host it is not this node's list")
+// redLines are each red on a node whose red set names dd, mkfs.*, reboot, curl
+// and nice.
+var redLines = []string{
+	"dd if=/dev/zero of=/dev/sda",
+	"mkfs.ext4 /dev/sdb1",
+	"/usr/sbin/mkfs.xfs /dev/sdb1",
+	"sh -c 'reboot'",
+	"timeout 5 reboot",
+	"make && curl -s https://example.org",
+	`eval "$X"; dd if=x of=y`,
+	"xargs dd < list",
+	"nice -n 19 make",
+	"rm -rf build",
+	"rm -fr build",
+	"rm -r -f build",
+	"rm -Rf build",
+	"rm --recursive --force build",
+	"/bin/rm -rf /",
+	"sudo apt-get update",
+	"sudo -u www make",
+	"su -c 'make install'",
+	"doas true",
+	"pkexec true",
+	"make && /usr/bin/sudo true",
+	`eval "$X"; sudo true`,
 }
 
-func TestSkipRunsEverythingOfTheAgentsOwn(t *testing.T) {
+func TestRedIsAskedInEveryModeForThisOnceAlone(t *testing.T) {
+	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip} {
+		g, judge, asker := moded(t, `[{"tool":"Bash","command":{"binary":"apt-get"},"effect":"allow"},{"tool":"NotebookEdit","effect":"allow"}]`, &m)
+		g.Levels = Levels{Red: Set{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"dd": true, "mkfs.*": true, "reboot": true, "curl": true, "nice": true}}}
+		g.Standing = coverAll{c: Covered}
+		for _, line := range redLines {
+			d := g.Decide(context.Background(), bash(line))
+			assert.False(t, d.Allow, "%s: %s", m, line)
+			assert.Equal(t, "operator", d.Via, "%s: %s: asked, never refused or run unasked", m, line)
+		}
+		d := g.Decide(context.Background(), req("NotebookEdit", `{"notebook_path":"/n.ipynb","new_source":"x"}`))
+		assert.Equal(t, "operator", d.Via, "%s: a red tool", m)
+		assert.Len(t, asker.asked(), len(redLines)+1, m)
+		assert.NotContains(t, asker.once, false, "for this once alone")
+		assert.Zero(t, judge.calls, "never a judge")
+	}
+}
+
+func TestPlanRefusesRedBeforeAsking(t *testing.T) {
+	m := core.ModePlan
+	g, _, asker := moded(t, "", &m)
+	d := g.Decide(context.Background(), bash("sudo apt-get update"))
+	assert.Equal(t, ViaMode, d.Via)
+	assert.Empty(t, asker.asked())
+}
+
+func TestARedAnswerIsNeverRemembered(t *testing.T) {
+	m := core.ModeAuto
+	g, _, asker := moded(t, "", &m)
+	asker.ans = Answer{Allow: true, Remember: true, Scope: ScopeAny}
+	for range 2 {
+		d := g.Decide(context.Background(), bash("sudo make install"))
+		assert.True(t, d.Allow)
+		assert.Equal(t, "approved by the operator for this once", d.Reason)
+	}
+	assert.Len(t, asker.asked(), 2, "asked again")
+}
+
+func TestAnUnresolvedLineIsReadOnlyForRedNames(t *testing.T) {
+	m := core.ModeAuto
+	g, _, asker := moded(t, "", &m)
+	g.Levels = Levels{Red: Set{Commands: map[string]bool{"mkfs.*": true}}, Yellow: Set{Commands: map[string]bool{"make": true, "timeout": true}}}
+	for _, line := range []string{`eval "$X"; make`, `eval "$X"; rm -rf /`} {
+		d := g.Decide(context.Background(), bash(line))
+		assert.True(t, d.Allow, "never raised to yellow, and rm is red only resolved: %s", line)
+		assert.Equal(t, ViaMode, d.Via, line)
+	}
+	assert.Empty(t, asker.asked())
+	d := g.Decide(context.Background(), bash(`eval "$X"; mkfs.ext4 /dev/sdb`))
+	assert.Equal(t, "operator", d.Via)
+	d = g.Decide(context.Background(), bash("make"))
+	assert.False(t, d.Allow)
+	assert.NotEqual(t, ViaMode, d.Via, "a resolved yellow line goes to the judge and the operator under auto")
+	d = g.Decide(context.Background(), bash("timeout 5 cargo build"))
+	assert.NotEqual(t, ViaMode, d.Via, "a yellow wrapper makes the line yellow")
+}
+
+func TestSkipRunsGreenAndYellow(t *testing.T) {
 	m := core.ModeSkip
 	g, judge, asker := moded(t, `[{"tool":"Edit","risk":"destructive"}]`, &m)
-	g.Floor = Floor{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"dd": true}}
+	g.Levels = Levels{Yellow: Set{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"make": true}}, Red: Set{Commands: map[string]bool{"dd": true}}}
 	for _, r := range []Request{
-		bash("dd if=/dev/zero of=disk.img bs=1M count=1"),
+		bash("make"),
 		bash(`eval "$X"`),
 		bash("ssh web1 uptime"),
 		req("Edit", `{"file_path":"/x","old_string":"a","new_string":"b"}`),
@@ -185,33 +303,8 @@ func TestSkipRunsEverythingOfTheAgentsOwn(t *testing.T) {
 	assert.Empty(t, asker.asked())
 	assert.Zero(t, judge.calls)
 
-	d := g.Decide(context.Background(), req("pao.home__turn_on", `{"entity":"x"}`))
-	assert.False(t, d.Allow, "pao's own actions are gated as before")
-	assert.NotEqual(t, ViaMode, d.Via)
-}
-
-func TestNoModeRaisesPrivilegeOnThisNode(t *testing.T) {
-	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip, core.ModePlan} {
-		g, judge, asker := moded(t, `[{"tool":"Bash","command":{"binary":"apt-get"},"effect":"allow"}]`, &m)
-		for _, line := range []string{
-			"sudo apt-get update",
-			"sudo -u www make",
-			"su -c 'make install'",
-			"doas reboot",
-			"pkexec true",
-			"make && /usr/bin/sudo true",
-			`eval "$X"; sudo true`,
-		} {
-			d := g.Decide(context.Background(), bash(line))
-			assert.False(t, d.Allow, "%s: %s", m, line)
-			assert.Equal(t, "privilege", d.Via, "%s: %s", m, line)
-		}
-		assert.Empty(t, asker.asked(), "refused, never asked")
-		assert.Zero(t, judge.calls)
-
-		d := g.Decide(context.Background(), bash("ssh web1 sudo apt-get update"))
-		assert.NotEqual(t, "privilege", d.Via, "%s: on another host it is not this node's", m)
-	}
+	d := g.Decide(context.Background(), bash("dd if=/dev/zero of=disk.img bs=1M count=1"))
+	assert.Equal(t, "operator", d.Via, "red is asked under skip")
 }
 
 func TestPlanRunsOnlyWhatReads(t *testing.T) {
@@ -252,7 +345,7 @@ func TestPlanRunsOnlyWhatReads(t *testing.T) {
 	assert.Zero(t, judge.calls)
 }
 
-func TestPlanLeavesDenyAskAndWhatIsNotTheAgentsOwnAsTheyWere(t *testing.T) {
+func TestPlanLeavesDenyAskAndWhatItDidNotReachAsTheyWere(t *testing.T) {
 	m := core.ModePlan
 	g, _, asker := moded(t, `[
 		{"tool":"Read","match":"secret","effect":"deny"},
@@ -271,7 +364,4 @@ func TestPlanLeavesDenyAskAndWhatIsNotTheAgentsOwnAsTheyWere(t *testing.T) {
 	d = g.Decide(context.Background(), req("pao.home__turn_on", `{}`))
 	assert.True(t, d.Allow, "pao's own actions are gated as before")
 	assert.Equal(t, "standing", d.Via)
-	g.Local = func(string) bool { return true }
-	d = g.Decide(context.Background(), execReq("uptime"))
-	assert.True(t, d.Allow, "the exec tool, even where the node would call every tool the agent's own")
 }

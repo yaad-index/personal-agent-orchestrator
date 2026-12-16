@@ -167,7 +167,12 @@ func TestGateSettings(t *testing.T) {
 	write(t, filepath.Join(dir, "floor.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\ngate:\n  auto_floor:\n    tools: [WebSearch]\n    commands: [curl, \"git*\"]\n")
 	cfg, err = Load(filepath.Join(dir, "floor.yaml"))
 	require.NoError(t, err)
-	assert.Equal(t, AutoFloor{Tools: []string{"WebSearch"}, Commands: []string{"curl", "git*"}}, cfg.Orchestrator.Gate.AutoFloor)
+	assert.Equal(t, LevelSet{Tools: []string{"WebSearch"}, Commands: []string{"curl", "git*"}}, cfg.Orchestrator.Gate.AutoFloor)
+	write(t, filepath.Join(dir, "levels.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\ngate:\n  ask_timeout: 0s\n  levels:\n    yellow:\n      tools: [\"pao.notes__*\"]\n      commands: [make]\n    red:\n      tools: [pao.route]\n      commands: [terraform]\n")
+	cfg, err = Load(filepath.Join(dir, "levels.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, Levels{Yellow: LevelSet{Tools: []string{"pao.notes__*"}, Commands: []string{"make"}}, Red: LevelSet{Tools: []string{"pao.route"}, Commands: []string{"terraform"}}}, cfg.Orchestrator.Gate.Levels)
+	assert.Equal(t, UnboundedAsk, cfg.Orchestrator.Gate.AskTimeout, "0 is as long as a hook can wait")
 
 	for name, body := range map[string]string{
 		"unknown risk":       "gate:\n  auto_allow: [spicy]\n",
@@ -175,6 +180,9 @@ func TestGateSettings(t *testing.T) {
 		"floor command path": "gate:\n  auto_floor:\n    commands: [/usr/bin/curl]\n",
 		"empty floor tool":   "gate:\n  auto_floor:\n    tools: [\"\"]\n",
 		"bad floor pattern":  "gate:\n  auto_floor:\n    commands: [\"mkfs.[\"]\n",
+		"red command path":   "gate:\n  levels:\n    red:\n      commands: [/sbin/reboot]\n",
+		"bad yellow tool":    "gate:\n  levels:\n    yellow:\n      tools: [\"pao.[\"]\n",
+		"timeout over a day": "gate:\n  ask_timeout: 25h\n",
 	} {
 		write(t, filepath.Join(dir, "bad.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\n"+body)
 		_, err := Load(filepath.Join(dir, "bad.yaml"))

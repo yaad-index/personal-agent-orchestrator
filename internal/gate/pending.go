@@ -152,12 +152,15 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 	}
 	what := "wants to run"
 	if req.Once {
-		// an upstream's form is answered for this once alone (ADR-0103)
+		// answered for this once alone: an upstream's form (ADR-0103), or a
+		// red action (ADR-0105)
 		answer = fmt.Sprintf("answer:  /pao allow %s  (this once)   |   /pao deny %s [reason]", id, id)
 		actions = []core.Action{
 			{Label: "ALLOW ONCE", Command: "/pao allow " + id},
 			{Label: "DENY", Command: "/pao deny " + id},
 		}
+	}
+	if req.Called {
 		what = "has called"
 	}
 	q := Question{

@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // oneGrant is the carried tags here: deploy@web1 and deploy@web2 reached,
@@ -74,7 +75,7 @@ func TestStandingAuthorizationNeverRunsACommandTheGrantDoesNotAdmit(t *testing.T
 	g, _ := newGate(t, "", judge, asker)
 	g.Grants = &oneGrant{}
 	g.Standing = coverAll{Covered}
-	d := g.Decide(context.Background(), execReq("rm -rf /"))
+	d := g.Decide(context.Background(), execReq("rm -r /srv/old"))
 	assert.False(t, d.Allow)
 	assert.Equal(t, "operator", d.Via, "the tool being in the task's scope does not admit what it runs")
 	assert.Zero(t, judge.calls, "nor does a judge")
@@ -409,4 +410,42 @@ func TestRulesForTheRemovedPerGrantExecToolsNeverLapseSilently(t *testing.T) {
 	again, err := LoadPolicy(path)
 	require.NoError(t, err)
 	assert.Empty(t, again.Dropped)
+}
+
+func TestARedExecCommandIsAskedOnceAfterTheGrantsFences(t *testing.T) {
+	m := core.ModeSkip
+	g, judge, asker := moded(t, `[{"tool":"pao.exec","command":{"binary":"uptime"},"effect":"allow"}]`, &m)
+	g.Levels = DefaultLevels()
+	g.Grants = &oneGrant{}
+	g.Standing = coverAll{Covered}
+
+	d := g.Decide(context.Background(), execOn("deploy@web9", "rm -rf /srv"))
+	assert.Equal(t, "grant", d.Via, "a host no tag reaches is refused, never put to the operator")
+	d = g.Decide(context.Background(), execReq("reboot"))
+	assert.Equal(t, "grant", d.Via, "what the grant refuses is refused, red or not")
+	assert.Empty(t, asker.asked())
+
+	d = g.Decide(context.Background(), execReq("rm -rf /srv/old"))
+	assert.False(t, d.Allow)
+	assert.Equal(t, "operator", d.Via, "red, asked despite standing authorization and skip")
+	require.Len(t, asker.notes, 1)
+	assert.Contains(t, asker.notes[0], "on deploy@web1")
+	assert.Equal(t, []bool{true}, asker.once)
+	assert.Zero(t, judge.calls)
+
+	d = g.Decide(context.Background(), execReq("uptime"))
+	assert.True(t, d.Allow, "green and admitted")
+}
+
+func TestAnAdmittedExecCommandIsTheModesAtALevelItRuns(t *testing.T) {
+	m := core.ModeAuto
+	g, _, asker := moded(t, "", &m)
+	g.Grants = &oneGrant{}
+	d := g.Decide(context.Background(), execReq("uptime"))
+	assert.True(t, d.Allow)
+	assert.Equal(t, ViaMode, d.Via)
+	d = g.Decide(context.Background(), execReq("free -m"))
+	assert.False(t, d.Allow, "not admitted: the grant is the fence, the mode does not widen it")
+	assert.NotEqual(t, ViaMode, d.Via)
+	assert.Len(t, asker.asked(), 1)
 }

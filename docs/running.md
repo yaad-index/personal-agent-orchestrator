@@ -428,14 +428,49 @@ tags:
 
 ## An agent's permission mode
 
-An agent runs in one of four modes, which decide what the gate does with an action of the agent's own that nothing else decided (ADR-0094, ADR-0104). Nothing else means no deny, ask or allow rule, no remembered "always", no task's standing authorization, not one of its own files and not a read.
+Every action carries a danger level, and an agent runs in one of four modes, which decide what the gate does with an action by its level (ADR-0094, ADR-0105). The level is green (no risk), yellow (some risk) or red (outright dangerous). It is a property of any action: a shell command, by the program it runs; a tool, by its name, pao's own and an upstream server's included; an exec call, by the command it runs on its host.
+
+| | green | yellow | red |
+|---|---|---|---|
+| **ask** | ask | ask | ask |
+| **auto** | run | ask | ask |
+| **skip** | run | run | ask |
 
 - **ask**, the default: the action goes to the judge, if there is one, then to the operator, as it always has.
-- **auto**: the action runs unasked, but for a short deny-list it is refused (see below). Deny and ask rules still come first.
-- **skip**: the action runs unasked, whatever it is. Deny and ask rules still come first.
-- **plan**: only a read runs. This is pao's gate, not a backend's own plan mode. Every other action of the agent's own is refused with the reason, even one an allow rule, a remembered "always", a task or its own working directory would let run. Deny and ask rules still come first, so an ask-ruled action is still asked.
+- **auto**, for an operator who is there: green runs unasked; yellow and red are asked.
+- **skip**, for an operator who is away: green and yellow run unasked; red is asked, and denied once `ask_timeout` passes with no answer.
+- **plan**: only a read runs. This is pao's gate, not a backend's own plan mode. Every other action of the agent's own, and pao's tools on files, are refused with the reason, even one an allow rule, a remembered "always", a task or its own working directory would let run. pao's other tools and its exec tool are gated by their level as in ask mode.
 
-A mode reaches only the agent's own actions: its backend's tools and its shell. It never reaches pao's exec tool, a tool pao calls for it with pao's own credential, or pao's own operations such as spawning an agent, making a task for the operator or firing a trigger. Those are gated as before in every mode. pao's tools on files (`copy_file`, `move_file`, `remove_file`) run with pao's reach, so auto and skip mode still ask about them; plan mode refuses them.
+A deny rule and an ask rule come first, in every mode. Then a red action is put to you, in every mode, ahead of an allow rule, a remembered "always" and a task's standing authorization: you answer it for this once, nothing is remembered, and the same action is asked again next time. A green or yellow action goes through what it always has (an allow rule, a remembered "always", a task's standing authorization, the agent's own files, the grants of an exec call, a read), and the mode decides what is left. An "ask" in the table is ask mode's road: the judge, then you.
+
+What is red and yellow is the node's to set; everything else is green.
+
+- **Red**, on every node:
+  - the programs that destroy a disk or a host: `mkfs` and `mkfs.*`, `wipefs`, `fdisk`, `sfdisk`, `parted`, `dd`, `shutdown`, `reboot`, `poweroff` and `halt`;
+  - `rm` with both `-r` (or `-R`, `--recursive`) and `-f` (`--force`), by its options, not `rm` alone;
+  - the programs that raise privilege, `sudo`, `su`, `doas` and `pkexec`, on this node or another host. These are red whatever the node sets;
+  - pao's control plane: `pao.spawn`, `pao.kill`, `pao.create_operator_task`, `pao.set_operator_trigger` and `pao.fire_trigger`;
+  - pao's tools on files (`pao.copy_file`, `pao.move_file`, `pao.remove_file`) on a file the agent doesn't own. They run with pao's reach, outside the agent's confinement. On the agent's own files they run as before.
+- **Yellow**, on every node:
+  - pao's other writes: `pao.route` and the task tools that create, edit, cancel, comment on, accept or release a task;
+  - every upstream server's tool, unless its `risk` in the server's configuration is `read`, which makes it green. Only the node's own `risk` counts, not what the server says of its tool.
+
+`gate.levels` adds to them, by tool, or by program name or a pattern on either:
+
+```yaml
+gate:
+  levels:
+    yellow:
+      tools: ["pao.notes__*"]
+      commands: [make]
+    red:
+      tools: [WebSearch]
+      commands: [curl, "git*"]
+```
+
+`gate.auto_floor`, the older setting, is read as more of `gate.levels.red`.
+
+Every question carries `gate.ask_timeout`: unanswered when it passes, it is denied, and the agent is told so and moves on. An answer after that does not bring the action back; let the agent try again. The default is `10m`. `0` waits a day, as long as pao lets a question wait: a backend gives the gate hook a finite time and lets the call through when the hook doesn't answer, so the wait is long, never endless.
 
 Set the mode in the agent's file, or in a tag, so every agent carrying it shares it:
 
@@ -464,22 +499,9 @@ A temporary agent can be launched in a mode: **Mode** on the launch form of the 
 
 Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops. An edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
 
-An agent in auto or skip mode has its shell lines run whether or not pao can resolve them: `python3 -I`, a variable, a substitution or a glob is no longer put to you. pao reads the line only for two checks.
+An agent in auto or skip mode has its shell lines run whether or not pao can resolve them: `python3 -I`, a variable, a substitution or a glob is not put to you for that. A line pao resolves takes the level of the programs it runs, including those it follows into `sudo`, `sh -c` and `ssh` and the wrappers around them. A line pao can't resolve is never raised to yellow; it is only checked for red program names, each word before its first `ssh` as run here and each word after it as sent to another host. So `eval "$X"; mkfs.ext4 /dev/sdb` and `eval "$X"; ssh web1 sudo reboot` are asked. `rm -rf` is red only in a line pao resolves.
 
-Auto mode refuses, with the reason and without asking you, a command run on this node that runs a program on the deny-list, and a tool on it. pao's own list is the programs that destroy a disk or a host: `mkfs` and `mkfs.*`, `wipefs`, `fdisk`, `sfdisk`, `parted`, `dd`, `shutdown`, `reboot`, `poweroff` and `halt`. `gate.auto_floor` adds to it, by tool, or by program name or a pattern on one:
-
-```yaml
-gate:
-  auto_floor:
-    tools: [WebSearch]
-    commands: [curl, "git*"]
-```
-
-The list is checked against the programs pao resolves in the line, including those it follows into `sudo` and `sh -c` and the wrappers around them; for a line it can't resolve, against each word of the line before its first `ssh`. It is a seatbelt against the agent's mistakes, not a fence. Skip mode has no deny-list.
-
-No agent raises privilege on this node, in any mode: a line that runs `sudo`, `su`, `doas` or `pkexec` here is refused.
-
-A line that sends a deny-list program, or `sudo`, `su`, `doas` or `pkexec`, to another host over `ssh` is put to you, in every mode, skip included. Only a deny or an ask rule comes before it; an allow rule, a remembered "always", a task's standing authorization and the mode do not let it run unasked. You answer it for this once, and nothing is remembered: the same line is asked again next time. For a line pao can't resolve, the words after its first `ssh` are checked. This is a seatbelt too: it can't see a command that reaches the host on stdin (`ssh host sh < script`, a heredoc), or a script copied over and then run by its name.
+The level is a seatbelt against the agent's mistakes, not a fence: it reads the text of a line, and an agent steered by what it reads can hide a red command in a line that reads green. Nor can it see a command that reaches a host on stdin (`ssh host sh < script`, a heredoc), or a script copied over and then run by its name.
 
 An action auto or skip mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
 
@@ -518,7 +540,7 @@ tags:
 
 Inside its view the agent's `~/.ssh` is pao's, read-only: a configuration that sends every host through the agent's proxy, the host keys, and the agent socket. A host one of its tags names is reached unasked. A host on port 22 that no tag names is put to you once, naming the agent and the host. An allow holds for that agent and that host for 30 minutes, in memory only. A deny, or no answer in time, refuses it, and the next try asks again. Any other port is refused.
 
-Once the agent is on a host, what it does there is the remote user's to bound: scope the key's account. What a line sends to a host that would destroy it or raise privilege is put to you in every mode (ADR-0104 point 7).
+Once the agent is on a host, what it does there is the remote user's to bound: scope the key's account. What a line sends to a host that would destroy it or raise privilege is red, and put to you in every mode (ADR-0105).
 
 ## Attaching to an agent's terminal
 

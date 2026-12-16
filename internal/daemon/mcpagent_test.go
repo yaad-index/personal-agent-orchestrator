@@ -164,6 +164,7 @@ func TestAnAgentsKillOfAPeerWaitsForTheOperatorsAnswer(t *testing.T) {
 	q := n.next(t)
 	require.Equal(t, "pao", q.Sender)
 	require.Contains(t, q.Text, `agent "tmp-a" wants to run pao.kill`)
+	require.Contains(t, q.Text, "(this once)", "red: answered for this once alone")
 	id := regexp.MustCompile(`/pao allow (q\d+)`).FindStringSubmatch(q.Text)
 	require.Len(t, id, 2, q.Text)
 	select {
@@ -351,10 +352,28 @@ func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
 	assert.Equal(t, "agent:tmp-a", list[0].Owner)
 	assert.Equal(t, []string{"temp"}, list[0].Tags)
 
+	// A spawn is pao's control plane, red, so asked despite the allow rule
+	// (ADR-0105): the operator allows each one it is asked.
 	spawn := func(name string, tags ...string) *mcp.CallToolResult {
-		res, err := a.CallTool(context.Background(), &mcp.CallToolParams{Name: "spawn_agent", Arguments: map[string]any{"recipe": "fake", "name": name, "tags": tags}})
-		require.NoError(t, err)
-		return res
+		done := make(chan *mcp.CallToolResult, 1)
+		go func() {
+			res, err := a.CallTool(context.Background(), &mcp.CallToolParams{Name: "spawn_agent", Arguments: map[string]any{"recipe": "fake", "name": name, "tags": tags}})
+			assert.NoError(t, err)
+			done <- res
+		}()
+		for {
+			select {
+			case res := <-done:
+				return res
+			case <-time.After(50 * time.Millisecond):
+				qs, err := n.client.Questions(context.Background())
+				require.NoError(t, err)
+				for _, q := range qs {
+					require.Equal(t, "pao.spawn", q.Tool)
+					require.NoError(t, n.client.Decide(context.Background(), q.ID, "allow", ""))
+				}
+			}
+		}
 	}
 	assert.True(t, spawn("tmp-c", "team").IsError, "nor launch an agent with a tag it does not carry")
 	require.False(t, spawn("tmp-d").IsError, "it launches with the recipe's temp, which it carries")

@@ -99,14 +99,12 @@ func TestAConfinedAgentsShellRunsUnasked(t *testing.T) {
 			assert.True(t, d.Allow, agent+": "+c)
 			assert.Equal(t, gate.ViaMode, d.Via, agent+": "+c)
 		}
-		d := ask(agent, "sudo make install")
-		assert.False(t, d.Allow, agent)
-		assert.Equal(t, "privilege", d.Via, agent)
+		for _, c := range []string{"sudo make install", "dd if=/dev/zero of=/dev/sda", "rm -rf /srv"} {
+			d := ask(agent, c)
+			assert.False(t, d.Allow, agent+": "+c)
+			assert.NotEqual(t, gate.ViaMode, d.Via, agent+": red, pao's own set, is asked in every mode: "+c)
+		}
 	}
-	d := ask("au", "dd if=/dev/zero of=/dev/sda")
-	assert.False(t, d.Allow, "auto refuses the deny-list, pao's own included")
-	assert.Equal(t, gate.ViaMode, d.Via)
-	assert.True(t, ask("sk", "dd if=/dev/zero of=/dev/sda").Allow, "skip does not")
 }
 
 func TestModeOfIsTheNarrowestOfTheAgentsFileAndItsTagsNow(t *testing.T) {
@@ -147,13 +145,32 @@ func TestModeViewNamesTheTagsTheModeInEffectIsTakenFrom(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestOnlyTheAgentsOwnToolsAreLocal(t *testing.T) {
-	local := localTool("pao")
-	assert.True(t, local("Write"))
-	assert.True(t, local("mcp__other__tool"))
-	assert.False(t, local("mcp__pao__send_message"), "the agent's call of pao's tool, judged again as pao's act")
-	assert.False(t, local("pao.ha__turn_on"))
-	assert.False(t, local("pao.exec"))
+func TestOnlyACallOfPaosOwnToolAtTheHookIsRejudged(t *testing.T) {
+	re := rejudged("pao")
+	assert.True(t, re("mcp__pao__send_message"), "the agent's call of pao's tool, judged again as pao's act")
+	assert.False(t, re("Write"))
+	assert.False(t, re("mcp__other__tool"))
+	assert.False(t, re("pao.ha__turn_on"))
+	assert.False(t, re("pao.exec"))
+}
+
+func TestLevelsAreTheNodesOnTopOfPaosOwn(t *testing.T) {
+	l := levelsOf(config.Gate{
+		AutoFloor: config.LevelSet{Tools: []string{"WebSearch"}, Commands: []string{"curl"}},
+		Levels:    config.Levels{Yellow: config.LevelSet{Tools: []string{"pao.notes__*"}, Commands: []string{"make"}}, Red: config.LevelSet{Commands: []string{"terraform"}}},
+	})
+	for _, c := range append([]string{"curl", "terraform"}, gate.DefaultRedCommands...) {
+		assert.True(t, l.Red.Commands[c], c)
+	}
+	for _, tool := range append([]string{"WebSearch"}, gate.DefaultRedTools...) {
+		assert.True(t, l.Red.Tools[tool], tool)
+	}
+	assert.True(t, l.Yellow.Commands["make"])
+	assert.True(t, l.Yellow.Tools["pao.notes__*"])
+	for _, tool := range gate.DefaultYellowTools {
+		assert.True(t, l.Yellow.Tools[tool], tool)
+	}
+	assert.False(t, gate.DefaultLevels().Red.Commands["terraform"], "a node's additions are its own")
 }
 
 func TestATagCarryingAutoIsNamed(t *testing.T) {
