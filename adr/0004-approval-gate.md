@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-11-13)
 
+**Amended-by:** ADR-0105 point 4 (an unanswered question no longer waits without bound: every ask auto-denies after a configurable timeout, default 10 minutes, `0` restoring the unbounded wait).
+
 ## Context
 
 pao drives coding agents that run real, side-effecting tools: writing files, shell commands, network calls, sending messages. Some of those actions are safe and some are not reversible. pao needs one place to decide, before an action runs, whether it may proceed. ADR-0001 fixed that every capability, including a judge, is a routable agent; this ADR fixes how actions are gated.
