@@ -553,8 +553,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
 		Grants: execScopes, Owned: owned,
-		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Local: localTool(mcpsrv.DefaultServerName),
-		Floor: floorOf(cfg.Orchestrator.Gate.AutoFloor)}
+		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Rejudged: rejudged(mcpsrv.DefaultServerName),
+		Levels: levelsOf(cfg.Orchestrator.Gate)}
 	// An upstream's confirmation forms are put to the operator as the gate's
 	// questions, for this once alone (ADR-0103).
 	for _, u := range upstreams {

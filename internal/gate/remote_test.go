@@ -20,14 +20,15 @@ var sentLines = []string{
 	"ssh web1 sh -c 'mkfs.ext4 /dev/sdb1'",
 	"ssh web1 timeout 5 shutdown -h now",
 	"ssh web1 nice -n 19 make",
+	"ssh web1 rm -rf /srv/data",
 	`ssh web1 su -c "make install"`,
 	`X=1; ssh web1 sudo systemctl restart "$SVC"`,
 }
 
-func TestWhatALineSendsToAnotherHostIsAskedInEveryMode(t *testing.T) {
+func TestWhatALineSendsToAnotherHostIsRed(t *testing.T) {
 	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip} {
 		g, judge, asker := moded(t, `[{"tool":"Bash","command":{"binary":"apt-get"},"effect":"allow"}]`, &m)
-		g.Floor = Floor{Commands: map[string]bool{"dd": true, "mkfs.*": true, "reboot": true, "shutdown": true, "nice": true}}
+		g.Levels = Levels{Red: Set{Commands: map[string]bool{"dd": true, "mkfs.*": true, "reboot": true, "shutdown": true, "nice": true}}}
 		g.Standing = coverAll{c: Covered}
 		for _, line := range sentLines {
 			d := g.Decide(context.Background(), bash(line))
@@ -66,7 +67,7 @@ func TestADenyOrAskRuleComesBeforeTheRemoteQuestion(t *testing.T) {
 func TestARemoteLineThatDoesNoHarmIsTheModes(t *testing.T) {
 	m := core.ModeAuto
 	g, _, asker := moded(t, "", &m)
-	g.Floor = Floor{Commands: map[string]bool{"reboot": true}}
+	g.Levels = Levels{Red: Set{Commands: map[string]bool{"reboot": true}}}
 	for _, line := range []string{"ssh web1 uptime", "ssh web1 docker compose pull", "ssh web1 echo sudo reboot", `ssh web1 "$CMD"`} {
 		d := g.Decide(context.Background(), bash(line))
 		assert.True(t, d.Allow, line)
@@ -78,16 +79,18 @@ func TestARemoteLineThatDoesNoHarmIsTheModes(t *testing.T) {
 func TestAnUnresolvedLineIsSplitAtItsSSH(t *testing.T) {
 	m := core.ModeAuto
 	g, _, asker := moded(t, "", &m)
-	g.Floor = Floor{Commands: map[string]bool{"reboot": true}}
+	g.Levels = Levels{Red: Set{Commands: map[string]bool{"reboot": true}}}
 
 	d := g.Decide(context.Background(), bash(`eval "$X"; ssh web1 sudo reboot`))
 	assert.Equal(t, "operator", d.Via, "what follows ssh is asked about, not refused here")
 	require.Len(t, asker.asked(), 1)
 
-	d = g.Decide(context.Background(), bash(`sudo true; ssh web1 uptime "$X"`))
-	assert.Equal(t, "privilege", d.Via, "what comes before it runs here")
-	d = g.Decide(context.Background(), bash(`reboot; ssh web1 uptime "$X"`))
-	assert.Equal(t, ViaMode, d.Via)
-	assert.False(t, d.Allow, "the deny-list, here")
-	assert.Len(t, asker.asked(), 1)
+	for _, line := range []string{`sudo true; ssh web1 uptime "$X"`, `reboot; ssh web1 uptime "$X"`} {
+		d = g.Decide(context.Background(), bash(line))
+		assert.Equal(t, "operator", d.Via, "what comes before it runs here, and is red: %s", line)
+		assert.Contains(t, d.Reason+asker.notes[len(asker.notes)-1], "on this node", line)
+	}
+	d = g.Decide(context.Background(), bash(`eval "$X"; ssh web1 uptime`))
+	assert.Equal(t, ViaMode, d.Via, "nothing red on either side")
+	assert.Len(t, asker.asked(), 3)
 }

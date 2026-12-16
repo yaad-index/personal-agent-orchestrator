@@ -58,3 +58,22 @@ func TestAnUpstreamsFormRefusedOrUnansweredRefusesTheCall(t *testing.T) {
 	assert.False(t, d.Allow)
 	assert.Equal(t, "no operator answer arrived in time", d.Reason)
 }
+
+func TestARedActionIsAskedForThisOnceAsOneAboutToRun(t *testing.T) {
+	b := newBoard()
+	g, _ := newGate(t, "", nil, NewPending(b))
+	g.Levels = DefaultLevels()
+	got := make(chan Decision, 1)
+	go func() {
+		got <- g.Decide(context.Background(), Request{Agent: "ana", Tool: "pao.kill", Input: json.RawMessage(`{"agent":"b"}`)})
+	}()
+	q := <-b.asked
+	assert.Contains(t, q.Text, `agent "ana" wants to run pao.kill`, "not yet called: it runs on the answer")
+	assert.Contains(t, q.Text, "pao.kill is in the red set")
+	assert.Equal(t, []core.Action{
+		{Label: "ALLOW ONCE", Command: "/pao allow q1"},
+		{Label: "DENY", Command: "/pao deny q1"},
+	}, q.Actions)
+	require.NoError(t, g.Asker.(*Pending).Answer("q1", Answer{}))
+	assert.False(t, (<-got).Allow)
+}

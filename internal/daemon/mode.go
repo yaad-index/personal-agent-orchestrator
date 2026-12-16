@@ -55,28 +55,29 @@ func modeView(reg *registry.Registry, tags map[string]config.Bundle, confined fu
 	}
 }
 
-// localTool is gate.LocalTool, less the agent's calls of pao's own tools at
-// its hook, which pao judges again as its own act (ADR-0094 point 3).
-func localTool(server string) func(string) bool {
+// rejudged reports whether a tool is the agent's call of one of pao's own
+// tools at its hook, which pao judges again as its own act (ADR-0094 point 3):
+// the mode does not reach it there.
+func rejudged(server string) func(string) bool {
 	prefix := "mcp__" + server + "__"
-	return func(tool string) bool {
-		return gate.LocalTool(tool) && !strings.HasPrefix(tool, prefix)
-	}
+	return func(tool string) bool { return strings.HasPrefix(tool, prefix) }
 }
 
-// floorOf is the node's deny-list for auto mode: pao's own and what the
-// node's configuration adds (ADR-0104 point 3).
-func floorOf(f config.AutoFloor) gate.Floor {
-	out := gate.Floor{Tools: map[string]bool{}, Commands: map[string]bool{}}
-	for _, c := range gate.DefaultDenyCommands {
-		out.Commands[c] = true
+// levelsOf is the node's yellow and red sets: pao's own and what the node's
+// configuration adds, the older auto_floor among the red (ADR-0105 point 6).
+func levelsOf(g config.Gate) gate.Levels {
+	out := gate.DefaultLevels()
+	add := func(to gate.Set, from config.LevelSet) {
+		for _, t := range from.Tools {
+			to.Tools[t] = true
+		}
+		for _, c := range from.Commands {
+			to.Commands[c] = true
+		}
 	}
-	for _, t := range f.Tools {
-		out.Tools[t] = true
-	}
-	for _, c := range f.Commands {
-		out.Commands[c] = true
-	}
+	add(out.Red, g.AutoFloor)
+	add(out.Red, g.Levels.Red)
+	add(out.Yellow, g.Levels.Yellow)
 	return out
 }
 

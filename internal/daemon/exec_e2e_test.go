@@ -88,7 +88,7 @@ func TestAnAgentRunsACommandOnAHostItsTagNamesAsTheGateDecides(t *testing.T) {
 	// not admitted: put to the operator, with the reason
 	done := make(chan *mcp.CallToolResult, 1)
 	go func() {
-		r, _ := call(map[string]any{"command": "rm -rf /srv"})
+		r, _ := call(map[string]any{"command": "rm -r /srv/old"})
 		done <- r
 	}()
 	id := nextQuestion(t, n)

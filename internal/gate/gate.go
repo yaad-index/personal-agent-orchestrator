@@ -39,6 +39,10 @@ type Request struct {
 	// deny, with nothing to remember: an upstream server's confirmation form
 	// (ADR-0103). pao sets it; it never comes from the agent.
 	Once bool `json:"-"`
+	// Called marks a question about a call already made at an upstream
+	// server, which asks to confirm it (ADR-0103), rather than an action the
+	// agent is about to take. pao sets it; it never comes from the agent.
+	Called bool `json:"-"`
 }
 
 // Verdict is a judge's answer.
@@ -202,24 +206,30 @@ type Gate struct {
 	// Resolve looks a fetched URL's host up, to tell a fetch of the web from
 	// one of this network (ADR-0090 point 4). Nil uses the system's resolver.
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
-	// AskTimeout bounds how long the operator is waited for. An unanswered
-	// question is a denial: the gate fails closed.
+	// AskTimeout bounds how long the operator is waited for, on every
+	// question in every mode (ADR-0105 point 4). An unanswered question is a
+	// denial: the gate fails closed. Zero is DefaultAskTimeout.
 	AskTimeout time.Duration
 	// Mode is an agent's permission mode, read afresh at each call (ADR-0094).
 	// Nil runs every agent in ask mode.
 	Mode func(agent string) core.Mode
-	// Local says which tools are the agent's own actions, the only ones a mode
-	// reaches (ADR-0094 point 3). Nil is LocalTool. The exec tool never is.
-	Local func(tool string) bool
-	// Floor is the node's deny-list, which auto mode refuses (ADR-0104 point
-	// 3).
-	Floor Floor
+	// Rejudged says which tools are calls of pao's own tools at the agent's
+	// hook, which pao judges again as its own act: the mode does not reach
+	// them there. Nil is none.
+	Rejudged func(tool string) bool
+	// Levels are the node's yellow and red sets (ADR-0105 point 6); an action
+	// in neither is green.
+	Levels Levels
 	// JudgeTimeout bounds how long a judge is waited for. A judge is an
 	// ordinary routed agent and can be wedged; one that does not answer in time
 	// counts as inconclusive, so the operator is asked instead of the decision
 	// stalling. Zero means DefaultJudgeTimeout.
 	JudgeTimeout time.Duration
 }
+
+// DefaultAskTimeout is how long the operator is waited for when none is set
+// (ADR-0105 point 4).
+const DefaultAskTimeout = 10 * time.Minute
 
 // DefaultJudgeTimeout is how long a judge is waited for when none is set.
 const DefaultJudgeTimeout = 30 * time.Second
@@ -241,12 +251,6 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	if _, denied := g.Policy.Denies(req.Tool, canon); denied {
 		return Decision{Via: "rule", Reason: "denied by policy"}
 	}
-	// No agent raises privilege on this node, in any mode (ADR-0104 point 4).
-	if req.Tool == action.ShellTool {
-		if why := raisesPrivilege(act); why != "" {
-			return Decision{Via: "privilege", Reason: why}
-		}
-	}
 	// An ask rule puts the action to the operator ahead of everything that
 	// would let it run unasked, a task's standing authorization included.
 	if _, ask := g.Policy.Asks(req.Tool, canon); ask {
@@ -256,27 +260,21 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	// let it run unasked; only a deny or an ask rule comes first (ADR-0094
 	// point 2).
 	mode := g.mode(req)
-	if mode == core.ModePlan && !g.reads(ctx, req, act) {
+	if mode == core.ModePlan && planReaches(req.Tool) && !g.reads(ctx, req, act) {
 		return planRefuses()
 	}
-	// What a line runs on another host that would destroy it or raise
-	// privilege there is put to the operator, in every mode, for this once
-	// alone (ADR-0104 point 7).
-	if req.Tool == action.ShellTool {
-		if why := g.sends(act); why != "" {
-			req.Note, req.Once, req.Binaries = why, true, nil
-			d := withNote(g.ask(ctx, req, canon, nil), why)
-			if d.Allow {
-				d.Reason = "approved by the operator for this once"
-			}
-			return d
-		}
-	}
+	// A red action is put to the operator, in every mode, for this once
+	// alone, ahead of an allow rule, a remembered "always" and a task's
+	// standing authorization (ADR-0105 point 2, ADR-0104 point 7).
+	level, why := g.level(req, act)
 	if req.Tool == action.ExecAction {
 		// Ahead of standing authorization, which only says the task may use
 		// the tool: what the tool runs, and where, is the carried tags' to
-		// admit.
-		return g.exec(ctx, req)
+		// admit, and their refusal comes before a red question.
+		return g.exec(ctx, req, mode, level, why)
+	}
+	if level == Red {
+		return g.askRed(ctx, req, canon, why)
 	}
 	if g.Standing != nil {
 		switch c, why := g.Standing.Covers(ctx, req.Agent, req.Tool); c {
@@ -287,7 +285,7 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 		}
 	}
 	if req.Tool == action.ShellTool {
-		return g.shell(ctx, req, act, mode)
+		return g.shell(ctx, req, act, mode, level)
 	}
 	// An agent's own files are its own to work on. A deny or ask rule, and a
 	// task's refused standing, came first.
@@ -304,8 +302,8 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 		switch {
 		case rule.Effect == EffectAllow:
 			return Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
-		case g.AutoAllow[rule.Risk] && mode.Confined():
-			return g.loose(req, mode, nil, "")
+		case Runs(mode, level):
+			return byMode(mode)
 		case g.AutoAllow[rule.Risk]:
 			// A fetch of this network's own addresses is not a read of the
 			// web (ADR-0090 point 4).
@@ -315,17 +313,26 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 			}
 			return Decision{Allow: true, Via: "rule", Reason: fmt.Sprintf("%s actions are allowed", rule.Risk)}
 		}
-		if mode.Confined() {
-			return g.loose(req, mode, nil, "")
-		}
 		// A known but higher-risk action asks the operator directly: the policy
 		// has already classified it, so there is nothing fuzzy for a judge.
 		return g.ask(ctx, req, canon, remember)
 	}
-	if mode.Confined() {
-		return g.loose(req, mode, nil, "")
+	if Runs(mode, level) {
+		return byMode(mode)
 	}
 	return g.escalate(ctx, req, canon, remember)
+}
+
+// askRed puts a red action to the operator for this once alone, with why it is
+// red: nothing is remembered, so the same action is asked again next time
+// (ADR-0105 point 2, ADR-0104 point 7).
+func (g *Gate) askRed(ctx context.Context, req Request, canon, why string) Decision {
+	req.Note, req.Once, req.Binaries = why, true, nil
+	d := withNote(g.ask(ctx, req, canon, nil), why)
+	if d.Allow {
+		d.Reason = "approved by the operator for this once"
+	}
+	return d
 }
 
 // escalate takes an action no rule covers to a judge first, if there is one,
@@ -345,21 +352,17 @@ func (g *Gate) escalate(ctx context.Context, req Request, canon string, remember
 	return g.ask(ctx, req, canon, remember)
 }
 
-// shell decides a shell command line (ADR-0063 point 10). For an agent in auto
-// or skip mode, its mode decides, whether pao resolved the line or not
-// (ADR-0104 points 2 and 3). Otherwise only command rules admit it, each
-// command on its own: a regular expression or a risk level never does, though
-// a deny or ask rule still fences it. A line pao could not resolve is never
-// let through unasked; it goes to the operator with the reason, and an
+// shell decides a shell command line (ADR-0063 point 10). The agent's mode
+// runs it when it runs the line's level, whether pao resolved the line or not
+// (ADR-0105 point 2, ADR-0104 point 3). Otherwise only command rules admit it,
+// each command on its own: a regular expression or a risk level never does,
+// though a deny or ask rule still fences it. A line pao could not resolve is
+// never let through unasked; it goes to the operator with the reason, and an
 // unanswered question refuses it (point 4, ADR-0004 point 3). An "always"
 // remembers each command, never the line as a pattern.
-func (g *Gate) shell(ctx context.Context, req Request, act action.Action, mode core.Mode) Decision {
-	if mode.Confined() {
-		line := ""
-		if act.Refused != nil {
-			line = act.Input
-		}
-		return g.loose(req, mode, act.Commands, line)
+func (g *Gate) shell(ctx context.Context, req Request, act action.Action, mode core.Mode, level Level) Decision {
+	if Runs(mode, level) {
+		return byMode(mode)
 	}
 	if r := act.Refused; r != nil {
 		req.Note = "pao could not resolve the line, so no rule can allow it: " + r.Error()
@@ -406,7 +409,7 @@ func unpinned(cmds []action.Command) bool {
 // the first only under a task's standing authorization, admitted again by the
 // tags cleared for it (point 6); otherwise the operator is asked, as for any
 // action.
-func (g *Gate) exec(ctx context.Context, req Request) Decision {
+func (g *Gate) exec(ctx context.Context, req Request, mode core.Mode, level Level, why string) Decision {
 	act, err := action.OfExec(req.Tool, req.Input)
 	if err != nil {
 		return closed("the action's input could not be read: " + err.Error())
@@ -428,6 +431,9 @@ func (g *Gate) exec(ctx context.Context, req Request) Decision {
 	o := g.Grants.Scope(who, act.Commands, false)
 	if o.Effect == action.Denied {
 		return Decision{Via: "grant", Reason: o.Reason.Error()}
+	}
+	if level == Red {
+		return g.askRed(ctx, req, act.Input, why)
 	}
 	remember := func(scope Scope) error { return g.Policy.RememberCommands(req.Tool, act.Commands, scope) }
 	var caveat string
@@ -463,6 +469,11 @@ func (g *Gate) exec(ctx context.Context, req Request) Decision {
 		case Refused:
 			return Decision{Via: "standing", Reason: orDefault(why, "its task's standing authorization no longer holds")}
 		}
+	}
+	// Admitted by a grant, which is its fence: the mode runs it at a level it
+	// runs (ADR-0105 point 2).
+	if Runs(mode, level) {
+		return byMode(mode)
 	}
 	return g.escalate(ctx, req, act.Input, remember)
 }
@@ -520,7 +531,7 @@ func (g *Gate) ask(ctx context.Context, req Request, canon string, remember func
 	}
 	timeout := g.AskTimeout
 	if timeout <= 0 {
-		timeout = 5 * time.Minute
+		timeout = DefaultAskTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -558,7 +569,7 @@ func (g *Gate) Confirm(ctx context.Context, req Request) Decision {
 	if err != nil {
 		return closed("the action's input could not be read: " + err.Error())
 	}
-	req.Once = true
+	req.Once, req.Called = true, true
 	req.Binaries = nil
 	d := g.ask(ctx, req, act.Input, nil)
 	if d.Allow {

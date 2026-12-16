@@ -921,25 +921,71 @@ type Temp struct {
 type Gate struct {
 	// AutoAllow lists the risk levels that need no question. Default [read].
 	AutoAllow []string `yaml:"auto_allow"`
-	// AskTimeout bounds how long the operator is waited for; an unanswered
-	// question is a denial. Default 5m.
-	AskTimeout time.Duration `yaml:"ask_timeout"`
+	// Ask is ask_timeout as written: how long the operator is waited for on
+	// every question, after which it is denied (ADR-0105 point 4). Default
+	// 10m; 0 waits UnboundedAsk, as long as a backend's gate hook can be made
+	// to wait, since a hook the backend gives up on lets the call through.
+	Ask Wait `yaml:"ask_timeout"`
+	// AskTimeout is Ask resolved: what the gate waits.
+	AskTimeout time.Duration `yaml:"-"`
 	// Exec caps the commands pao runs through its exec tool (ADR-0064 point
 	// 6).
 	Exec ExecCaps `yaml:"exec"`
-	// AutoFloor adds to the deny-list an agent in auto mode is refused
-	// (ADR-0104 point 3) beyond pao's own.
-	AutoFloor AutoFloor `yaml:"auto_floor"`
+	// Levels add to pao's own yellow and red sets (ADR-0105 points 1 and 6).
+	Levels Levels `yaml:"levels"`
+	// AutoFloor is the older name for what Levels.Red adds (ADR-0104 point
+	// 3): what it names is red.
+	AutoFloor LevelSet `yaml:"auto_floor"`
 }
 
-// AutoFloor is what an agent in auto mode is refused, beyond the programs
-// that destroy a disk or a host, which pao always refuses (ADR-0104 point 3).
-type AutoFloor struct {
+// Wait is a duration that knows whether it was written.
+type Wait struct {
+	D   time.Duration
+	Set bool
+}
+
+// UnmarshalYAML reads a duration ("15m"), and marks it written.
+func (w *Wait) UnmarshalYAML(n *yaml.Node) error {
+	var d time.Duration
+	if err := n.Decode(&d); err != nil {
+		return err
+	}
+	w.D, w.Set = d, true
+	return nil
+}
+
+// Levels are what the node adds to pao's own yellow and red sets.
+type Levels struct {
+	Yellow LevelSet `yaml:"yellow"`
+	Red    LevelSet `yaml:"red"`
+}
+
+// LevelSet is one level's members, beyond pao's own.
+type LevelSet struct {
 	// Tools are tools, by the name the agent's backend gives them.
 	Tools []string `yaml:"tools"`
 	// Commands are programs a shell command runs, by name or by a pattern on
 	// the name ("mkfs.*").
 	Commands []string `yaml:"commands"`
+}
+
+// check refuses an empty tool or a command that is not a program's name or a
+// pattern on one.
+func (s LevelSet) check() error {
+	for i, t := range s.Tools {
+		if strings.TrimSpace(t) == "" {
+			return fmt.Errorf("tools[%d] is empty", i)
+		}
+		if _, err := filepath.Match(t, ""); err != nil {
+			return fmt.Errorf("tools[%d] %q is not a valid pattern", i, t)
+		}
+	}
+	for i, c := range s.Commands {
+		if _, err := filepath.Match(c, ""); strings.TrimSpace(c) == "" || strings.ContainsAny(c, " \t/") || err != nil {
+			return fmt.Errorf("commands[%d] %q must be a program's name or a pattern on one", i, c)
+		}
+	}
+	return nil
 }
 
 // ExecCaps caps an exec run; zero takes the default. A run past a cap is
@@ -955,8 +1001,14 @@ type ExecCaps struct {
 	Concurrent int `yaml:"concurrent"`
 }
 
-// DefaultAskTimeout is the gate's default time to wait for the operator.
-const DefaultAskTimeout = 5 * time.Minute
+// DefaultAskTimeout is the gate's default time to wait for the operator
+// (ADR-0105 point 4).
+const DefaultAskTimeout = gate.DefaultAskTimeout
+
+// UnboundedAsk is how long the gate waits for the operator when ask_timeout is
+// 0: a day. A backend gives its gate hook a finite time and lets the call
+// through when the hook does not answer, so the wait is long, never endless.
+const UnboundedAsk = 24 * time.Hour
 
 // Defaults for when a temporary agent is flagged.
 const (
@@ -1080,14 +1132,12 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 			return nil, fmt.Errorf("%s: gate.auto_allow: unknown risk %q", path, r)
 		}
 	}
-	for i, t := range o.Gate.AutoFloor.Tools {
-		if strings.TrimSpace(t) == "" {
-			return nil, fmt.Errorf("%s: gate.auto_floor.tools[%d] is empty", path, i)
-		}
-	}
-	for i, c := range o.Gate.AutoFloor.Commands {
-		if _, err := filepath.Match(c, ""); strings.TrimSpace(c) == "" || strings.ContainsAny(c, " \t/") || err != nil {
-			return nil, fmt.Errorf("%s: gate.auto_floor.commands[%d] %q must be a program's name or a pattern on one", path, i, c)
+	for _, set := range []struct {
+		name string
+		set  LevelSet
+	}{{"gate.auto_floor", o.Gate.AutoFloor}, {"gate.levels.yellow", o.Gate.Levels.Yellow}, {"gate.levels.red", o.Gate.Levels.Red}} {
+		if err := set.set.check(); err != nil {
+			return nil, fmt.Errorf("%s: %s.%w", path, set.name, err)
 		}
 	}
 	if o.Temp.UnusedAfter == 0 {
@@ -1099,14 +1149,19 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	if o.Temp.UnusedAfter < 0 || o.Temp.IdleAfter < 0 {
 		return nil, fmt.Errorf("%s: temp.unused_after and temp.idle_after must be positive", path)
 	}
-	if o.Gate.AskTimeout == 0 {
+	switch {
+	case !o.Gate.Ask.Set:
 		o.Gate.AskTimeout = DefaultAskTimeout
+	case o.Gate.Ask.D == 0:
+		o.Gate.AskTimeout = UnboundedAsk
+	default:
+		o.Gate.AskTimeout = o.Gate.Ask.D
 	}
 	if err := checkTools(o.ProfileDefaults.Tools); err != nil {
 		return nil, fmt.Errorf("%s: profile_defaults.tools: %w", path, err)
 	}
-	if o.Gate.AskTimeout < 0 {
-		return nil, fmt.Errorf("%s: gate.ask_timeout must be positive", path)
+	if o.Gate.AskTimeout < 0 || o.Gate.AskTimeout > UnboundedAsk {
+		return nil, fmt.Errorf("%s: gate.ask_timeout must be 0, or positive and at most %s", path, UnboundedAsk)
 	}
 	if c := o.Gate.Exec; c.Timeout < 0 || c.MaxOutput < 0 || c.Concurrent < 0 {
 		return nil, fmt.Errorf("%s: gate.exec caps must be positive", path)
