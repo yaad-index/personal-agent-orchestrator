@@ -2,6 +2,8 @@
 
 **Status:** Proposed (2026-12-15)
 
+**Amended-by:** ADR-0105 point 6 (point 7's "what a line sends to another host that destroys it or raises privilege is asked in every mode" becomes the red danger level; a local privilege raise, refused here in every mode, becomes red: asked when the operator is present, asked-then-denied-on-timeout when away).
+
 **Builds on:** 0094 (permission modes), 0097 (an auto agent is confined), 0098 (`skip`), 0049 (the egress proxy), 0063 and 0064 (the shell parser, local Bash), 0074 (exec hosts on a tag), 0065 and 0012 (tags, the operator). **Amends:** 0094 (point 4's floor is replaced by point 3 below; its point 3, what a mode reaches, is unchanged). 0097 (point 3: the proxy also carries ssh, point 5 below). 0098 (`skip` is built as point 2 says; its point 5 no longer requires ADR-0099's separate uid, and the default-deny home of ADR-0097 is its fence). 0099 (it becomes hardening that `skip` does not wait on). **Supersedes:** nothing.
 
 ## Context

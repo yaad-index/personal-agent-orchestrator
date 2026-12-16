@@ -2,7 +2,7 @@
 
 **Status:** Proposed (2026-12-12)
 
-**Amended-by:** ADR-0104 point 3 (auto's point-4 floor is replaced by a short deny-list that refuses; an unresolved line is no longer asked under `auto`)
+**Amended-by:** ADR-0104 point 3 (auto's point-4 floor is replaced by a short deny-list that refuses; an unresolved line is no longer asked under `auto`). ADR-0105 (a mode no longer decides only the fallthrough for the agent's own local actions: every action carries a danger level green/yellow/red and the mode gates by that level across ALL actions, the agent's own and pao's tools and control-plane alike; point 4's floor becomes the shipped red/yellow sets).
 
 **Builds on:** 0004, 0062, 0063, 0064, 0090, 0065, 0012, 0068, 0007, 0009, 0056. **Amends:** 0004 (the gate's uncovered-action fallthrough is no longer always an ask: an agent's mode chooses what becomes of an action nothing else decided). **Supersedes:** nothing.
 
