@@ -541,3 +541,12 @@ func taskHasSecret(o config.Orchestrator) func(name string) bool {
 		return ok && !o.BoundToUpstream(name) && !o.BoundToProvider(name) && !o.BoundToGrant(name) && !o.BoundToSSH(name)
 	}
 }
+
+// taskSecretTags are the tags a task must carry one of to name a secret
+// (ADR-0044 point 2); none for a secret that sets none.
+func taskSecretTags(o config.Orchestrator) func(name string) []string {
+	return func(name string) []string {
+		s, _ := o.Secret(name)
+		return s.Tags
+	}
+}

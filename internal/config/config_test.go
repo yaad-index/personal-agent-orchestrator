@@ -782,11 +782,20 @@ func TestSecretsRejects(t *testing.T) {
 		"both":           {"secrets:\n  - name: a\n    env: X\n    file: f\n", "exactly one of env and file"},
 		"bad env":        {"secrets:\n  - name: a\n    env: \"has space\"\n", "env must name"},
 		"value in place": {"secrets:\n  - name: a\n    value: hunter2\n", "value"},
+		"bad tag":        {"secrets:\n  - name: a\n    env: X\n    tags: [Review]\n", `tags: tag "Review"`},
 	} {
 		_, err := accountsConfig(t, c.body, "")
 		require.Error(t, err, name)
 		assert.Contains(t, err.Error(), c.want, name)
 	}
+}
+
+func TestASecretCarriesTheTagsThatMayNameIt(t *testing.T) {
+	cfg, err := accountsConfig(t, "secrets:\n  - name: review-token\n    file: secrets/review\n    tags: [review]\n", "")
+	require.NoError(t, err)
+	s, ok := cfg.Orchestrator.Secret("review-token")
+	require.True(t, ok)
+	assert.Equal(t, []string{"review"}, s.Tags)
 }
 
 func TestASecretCarriesTheHostsItMayBeInjectedFor(t *testing.T) {

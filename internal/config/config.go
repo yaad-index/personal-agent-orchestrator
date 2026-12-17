@@ -176,6 +176,10 @@ type Secret struct {
 	// it may go to are set here, by the operator, never by the task that names
 	// the secret: a task can be written by an agent.
 	Inject *SecretInject `yaml:"inject"`
+	// Tags, when set, are the tags that give the right to name the secret: a
+	// task may name it only if it carries one of them (ADR-0044 point 2).
+	// Empty leaves it to any task.
+	Tags []string `yaml:"tags"`
 }
 
 // SecretInject is where an injected secret may go and how the agent names it.
@@ -901,6 +905,11 @@ func checkSecrets(path string, ss []Secret) error {
 			}
 			if err := egress.CheckEnv(in.Env); err != nil {
 				return fmt.Errorf("%s: inject.env: %w", at, err)
+			}
+		}
+		for _, t := range s.Tags {
+			if !namePattern.MatchString(t) {
+				return fmt.Errorf("%s: tags: tag %q must be lowercase letters, digits, '-' or '_'", at, t)
 			}
 		}
 	}

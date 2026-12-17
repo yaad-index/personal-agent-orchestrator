@@ -625,7 +625,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		}},
 	}
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
-		HasSecret: taskHasSecret(cfg.Orchestrator), TaskAdmin: cfg.Orchestrator.TaskAdmin}
+		HasSecret: taskHasSecret(cfg.Orchestrator), SecretTags: taskSecretTags(cfg.Orchestrator), TaskAdmin: cfg.Orchestrator.TaskAdmin}
 	taskTags = func(agent string) ([]string, bool) {
 		t, ok := tasks.RunOf(agent)
 		return t.Tags, ok
