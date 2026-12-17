@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.11.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.10.0...pao-v0.11.0) (2026-12-17)
+
+
+### Features
+
+* **egress:** a confined agent's own ssh reaches the hosts its tags name (ADR-0104 points 5 and 6) ([#456](https://github.com/yaad-index/personal-agent-orchestrator/issues/456)) ([1747fdf](https://github.com/yaad-index/personal-agent-orchestrator/commit/1747fdf192c92cc6eacf069c41d7654568df912b)), closes [#414](https://github.com/yaad-index/personal-agent-orchestrator/issues/414)
+* **gate:** an action carries a danger level and the mode gates by it (ADR-0105) ([#459](https://github.com/yaad-index/personal-agent-orchestrator/issues/459)) ([47def93](https://github.com/yaad-index/personal-agent-orchestrator/commit/47def9302708ac137579eee31a6968da666834d5))
+* **gate:** skip mode, auto's deny-list, no privilege on this node (ADR-0104 slice 1) ([#454](https://github.com/yaad-index/personal-agent-orchestrator/issues/454)) ([2bf1743](https://github.com/yaad-index/personal-agent-orchestrator/commit/2bf1743af07655e3f1efdf16075c78e8ab4c152c)), closes [#414](https://github.com/yaad-index/personal-agent-orchestrator/issues/414)
+* **gate:** what a line sends to another host that destroys it or raises privilege is asked, in every mode (ADR-0104 point 7) ([#455](https://github.com/yaad-index/personal-agent-orchestrator/issues/455)) ([9eeda6e](https://github.com/yaad-index/personal-agent-orchestrator/commit/9eeda6e166751950119d6199001e8adb08fe9897)), closes [#414](https://github.com/yaad-index/personal-agent-orchestrator/issues/414)
+* **upstream:** an OAuth refresh-token credential pao renews (ADR-0102) ([#449](https://github.com/yaad-index/personal-agent-orchestrator/issues/449)) ([053949b](https://github.com/yaad-index/personal-agent-orchestrator/commit/053949ba4649d06833026c047be1420c423c8086))
+* **upstream:** the operator answers an upstream's confirmation form (ADR-0103) ([#452](https://github.com/yaad-index/personal-agent-orchestrator/issues/452)) ([ad69052](https://github.com/yaad-index/personal-agent-orchestrator/commit/ad69052bffddf5721ad8304307a6bada8d400ed2))
+
+
+### Bug Fixes
+
+* **egress:** an agent's own ssh reads the node's ssh key through a resolver of its own ([#460](https://github.com/yaad-index/personal-agent-orchestrator/issues/460)) ([d5ca578](https://github.com/yaad-index/personal-agent-orchestrator/commit/d5ca578f63b29bbae7ecf6148afa78cc98da3cf8))
+* **tmux:** a server exiting as its last session ends holds no session ([#457](https://github.com/yaad-index/personal-agent-orchestrator/issues/457)) ([2b55737](https://github.com/yaad-index/personal-agent-orchestrator/commit/2b557376b5311d4380cbb46071390b259d86bae8))
+
 ## [0.10.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.9.0...pao-v0.10.0) (2026-12-14)
 
 
