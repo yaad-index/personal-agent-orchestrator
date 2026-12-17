@@ -269,6 +269,16 @@ secrets:
     env: PAO_SECRET_REPORT        # or: file: /path/to/file
 ```
 
+- **Who may name it.** A secret with `tags` may be named only by a task that carries one of them, the operator's tasks and a trigger's included. Without `tags`, any task may name it, so set them on any secret that acts as someone. A task carries only tags its creator holds, so the tags bound who can put the secret to work.
+
+  ```yaml
+  secrets:
+    - name: review-token
+      file: secrets/review
+      tags: [review]
+  ```
+
+  A task already created is not checked again when you add `tags`.
 - **Only on a one-off.** A task with a secret runs only on a one-off started for it.
 - **The file and its path.** pao puts the value in a file only the node user can read, outside the agent's working directory. The agent's brief names that file's path, which is also in `PAO_SECRET_<NAME>`. The value itself is never in the brief, the task file or any channel.
 - **Wiped.** The file is removed when the agent's session ends, and any left over is removed when the node starts.

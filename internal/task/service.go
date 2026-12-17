@@ -66,6 +66,10 @@ type Service struct {
 	// HasSecret says whether the orchestrator config holds a secret of that
 	// name. A task naming one it does not is refused. Nil holds none.
 	HasSecret func(name string) bool
+	// SecretTags are the tags that give the right to name a secret (ADR-0044
+	// point 2): a task naming it must carry one of them. None leaves it to
+	// any task. It may be nil.
+	SecretTags func(name string) []string
 	// Proxied says whether a tool is one of pao's proxied tools. It may be nil.
 	Proxied func(tool string) bool
 	// TaskAdmin says whether a tag's bundle marks it a task-admin tag, read
@@ -121,6 +125,11 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	if sec := t.Attachments.Secret; sec != "" && (s.HasSecret == nil || !s.HasSecret(sec)) {
 		return Task{}, fmt.Errorf("%w: no secret named %q is configured", ErrBadRequest, sec)
+	}
+	if sec := t.Attachments.Secret; sec != "" && s.SecretTags != nil {
+		if want := s.SecretTags(sec); len(want) > 0 && !slices.ContainsFunc(want, func(tag string) bool { return slices.Contains(t.Tags, tag) }) {
+			return Task{}, fmt.Errorf("%w: secret %q may be named only by a task carrying one of the tags %s", ErrBadRequest, sec, strings.Join(want, ", "))
+		}
 	}
 	if t.Attachments.Secret != "" && s.Proxied != nil {
 		for _, tool := range t.Attachments.Tools {

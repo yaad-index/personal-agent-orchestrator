@@ -388,3 +388,36 @@ func TestTheOperatorGivesATaskAnyTag(t *testing.T) {
 	_, missing := s.Unauthorized(got)
 	assert.False(t, missing, "and still holds them at every dispatch")
 }
+
+// TestASecretWithTagsIsNamedOnlyByATaskCarryingOne pins ADR-0044 point 2: a
+// secret that sets tags may be named only by a task carrying one of them, the
+// operator's included; one that sets none is any task's.
+func TestASecretWithTagsIsNamedOnlyByATaskCarryingOne(t *testing.T) {
+	s, fg := service(t, grants{"agent:bee": {tagGrant("agent:bee", "reports"), tagGrant("agent:bee", "review")}})
+	s.SecretTags = func(name string) []string {
+		if name == "report-api" {
+			return []string{"review", "audit"}
+		}
+		return nil
+	}
+	ctx := context.Background()
+	n := newTask("reports")
+	n.Attachments.Secret = "report-api"
+	_, err := s.Create(ctx, access.Agent("bee"), n)
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.Contains(t, err.Error(), `secret "report-api" may be named only by a task carrying one of the tags review, audit`)
+	_, err = s.Create(ctx, access.Operator, n)
+	assert.ErrorIs(t, err, ErrBadRequest, "the operator holds every tag, but the task must still carry one")
+	assert.Empty(t, fg.asked, "refused before the gate is asked")
+
+	n = newTask("reports", "review")
+	n.Attachments.Secret = "report-api"
+	_, err = s.Create(ctx, access.Agent("bee"), n)
+	require.NoError(t, err, "carries review")
+
+	s.SecretTags = func(string) []string { return nil }
+	n = newTask("reports")
+	n.Attachments.Secret = "report-api"
+	_, err = s.Create(ctx, access.Agent("bee"), n)
+	assert.NoError(t, err, "a secret that sets no tags is any task's")
+}
