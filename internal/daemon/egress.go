@@ -99,11 +99,13 @@ func linkSocket(sock, old string) error {
 }
 
 // newEgressPlane builds the plane. self is the pao binary a confined pane runs;
-// empty means the node does not confine. sockDir holds pao's sockets.
-func newEgressPlane(o config.Orchestrator, self string, secrets core.SecretResolver, sockDir, mcpSock string, pass func(core.Profile) []string) *egressPlane {
+// empty means the node does not confine. fromEnv are the secrets' values read
+// from the environment at start. sockDir holds pao's sockets.
+func newEgressPlane(o config.Orchestrator, self string, fromEnv map[string]string, sockDir, mcpSock string, pass func(core.Profile) []string) *egressPlane {
 	e := &egressPlane{
-		pass:       pass,
-		drv:        &egress.Driver{Dir: filepath.Join(o.StateDir, "egress"), Secrets: secrets},
+		pass: pass,
+		drv: &egress.Driver{Dir: filepath.Join(o.StateDir, "egress"),
+			Secrets: core.SecretResolverFunc(resolveSecret(o, fromEnv)), SSHKey: sshKey(o, fromEnv)},
 		self:       self,
 		mask:       nodeMasks(o),
 		keep:       []string{sockDir},

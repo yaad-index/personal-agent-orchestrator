@@ -318,7 +318,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// it (ADR-0049); pao's MCP is also served on a socket, so a confined agent
 	// reaches it through its own network's forward.
 	mcpSock := filepath.Join(sockDir, "mcp.sock")
-	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, core.SecretResolverFunc(resolveSecret(cfg.Orchestrator, secretValues)), sockDir, mcpSock, backends.Table().Pass)
+	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, backends.Table().Pass)
 	// An agent in auto or skip mode runs confined too, with none of pao's home but
 	// what is bound back (ADR-0097).
 	egressPl.home, _ = os.UserHomeDir()

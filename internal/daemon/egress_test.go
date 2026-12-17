@@ -382,10 +382,14 @@ func TestAnAutoAgentsSSHDirectoryIsPutAtItsHomesSSH(t *testing.T) {
 	require.NoError(t, err)
 	block, err := ssh.MarshalPrivateKey(priv, "")
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(block)
-	e.drv.Secrets = core.SecretResolverFunc(func(string) ([]byte, error) { return append([]byte(nil), keyPEM...), nil })
-	e.ssh = sshOf(config.Orchestrator{SSH: &config.SSHKey{Key: "agent-ssh", KnownHosts: "h ssh-ed25519 A"},
-		Tags: map[string]config.Bundle{"lab": {SSH: []string{"192.168.1.9"}}}}, e.self)
+	keyFile := filepath.Join(t.TempDir(), "agent-ssh")
+	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(block), 0o600))
+	node := config.Orchestrator{StateDir: t.TempDir(), Secrets: []config.Secret{{Name: "agent-ssh", File: keyFile}},
+		SSH: &config.SSHKey{Key: "agent-ssh", KnownHosts: "h ssh-ed25519 A"}, Tags: map[string]config.Bundle{"lab": {SSH: []string{"192.168.1.9"}}}}
+	// The key is read as the daemon's own plane reads it.
+	built := newEgressPlane(node, e.self, nil, t.TempDir(), "", nil).drv
+	e.drv.Secrets, e.drv.SSHKey = built.Secrets, built.SSHKey
+	e.ssh = sshOf(node, e.self)
 
 	cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
 	require.NoError(t, err)
@@ -405,4 +409,23 @@ func TestAnAutoAgentsSSHDirectoryIsPutAtItsHomesSSH(t *testing.T) {
 	assert.Contains(t, cmd, "egress-exec", "a task-agent runs confined")
 	assert.NotContains(t, cmd, "--place", "but is given no ssh")
 	assert.NoDirExists(t, filepath.Join(e.drv.Dir, "task-1", "ssh"))
+}
+
+func TestTheNodesSSHKeyIsResolvedForAnAgentsSSHAndForNoRun(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "agent-ssh")
+	require.NoError(t, os.WriteFile(keyFile, []byte("key"), 0o600))
+	o := config.Orchestrator{StateDir: t.TempDir(), Secrets: []config.Secret{{Name: "agent-ssh", File: keyFile}, {Name: "api", Env: "X_API"}},
+		SSH: &config.SSHKey{Key: "agent-ssh"}}
+	drv := newEgressPlane(o, "", map[string]string{"api": "v"}, t.TempDir(), "", nil).drv
+
+	v, err := drv.SSHKey.Resolve("agent-ssh")
+	require.NoError(t, err)
+	assert.Equal(t, "key", string(v))
+	_, err = drv.Secrets.Resolve("agent-ssh")
+	require.Error(t, err, "no inject rule is given the ssh key")
+	_, err = drv.SSHKey.Resolve("api")
+	require.Error(t, err, "the ssh key's resolver gives no other secret")
+	v, err = drv.Secrets.Resolve("api")
+	require.NoError(t, err)
+	assert.Equal(t, "v", string(v))
 }

@@ -79,6 +79,10 @@ var (
 type Driver struct {
 	Dir     string
 	Secrets core.SecretResolver
+	// SSHKey resolves the node's ssh key for an agent's own ssh (ADR-0104
+	// point 5). Secrets never gives that key, so no inject rule can name it.
+	// Nil gives an agent no ssh.
+	SSHKey core.SecretResolver
 	// Log receives one line per decision, by host. Nil is slog.Default.
 	Log *slog.Logger
 	// Dial reaches an upstream host. Nil is a plain dialer.

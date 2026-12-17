@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -24,6 +25,18 @@ func sshOf(o config.Orchestrator, self string) func(core.Profile) *core.SSHReach
 		}
 		return &core.SSHReach{Hosts: o.SSHHosts(p.Tags), Key: o.SSH.Key, KnownHosts: o.SSHKnownHosts(), Self: self}
 	}
+}
+
+// sshKey resolves the node's ssh key, and no other secret: resolveSecret
+// refuses that key to every run, so an agent's own ssh reads it here.
+func sshKey(o config.Orchestrator, fromEnv map[string]string) core.SecretResolver {
+	read := readSecret(o, fromEnv)
+	return core.SecretResolverFunc(func(name string) ([]byte, error) {
+		if !o.BoundToSSH(name) {
+			return nil, fmt.Errorf("%q is not the node's ssh key", name)
+		}
+		return read(name)
+	})
 }
 
 // askSSH puts an agent's ssh to host to the operator, for this once: the

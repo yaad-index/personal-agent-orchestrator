@@ -65,7 +65,7 @@ func newSSHFixture(t *testing.T) *sshFixture {
 	f := &sshFixture{pub: sshPub, now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
 	f.d = &egress.Driver{
 		Dir: dir,
-		Secrets: core.SecretResolverFunc(func(name string) ([]byte, error) {
+		SSHKey: core.SecretResolverFunc(func(name string) ([]byte, error) {
 			if name != "node-key" {
 				return nil, fmt.Errorf("no secret %q", name)
 			}
@@ -254,4 +254,12 @@ func TestCheckSSHHost(t *testing.T) {
 		_, err := egress.CheckSSHHost(in)
 		assert.Error(t, err, in)
 	}
+}
+
+func TestADriverThatResolvesNoSSHKeyGivesNoSSH(t *testing.T) {
+	f := newSSHFixture(t)
+	f.d.Secrets, f.d.SSHKey = f.d.SSHKey, nil
+	_, err := f.d.Open(context.Background(), "a", core.EgressPolicy{SSH: &core.SSHReach{Key: "node-key", Self: "/opt/pao/bin/pao"}})
+	t.Cleanup(func() { _ = f.d.Close("a") })
+	require.ErrorContains(t, err, "resolves no ssh key", "Secrets is never asked for the key")
 }
