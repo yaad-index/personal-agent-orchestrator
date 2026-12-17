@@ -73,7 +73,10 @@ func validateSSH(s *core.SSHReach) error {
 // configuration and host keys, and the key's agent socket in it. The key is
 // held in memory and never written.
 func (d *Driver) openSSH(r *run, s *core.SSHReach) error {
-	raw, err := d.Secrets.Resolve(s.Key)
+	if d.SSHKey == nil {
+		return fmt.Errorf("ssh key %q: the node resolves no ssh key", s.Key)
+	}
+	raw, err := d.SSHKey.Resolve(s.Key)
 	if err != nil {
 		return fmt.Errorf("ssh key %q: %w", s.Key, err)
 	}
