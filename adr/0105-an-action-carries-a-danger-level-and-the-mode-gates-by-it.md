@@ -2,6 +2,8 @@
 
 **Status:** Proposed (2026-12-16)
 
+**Amended-by:** ADR-0106 (point 1's single yellow/red-set knob and point 6's seeded defaults become named groups, each assigned a level, with every default editable and nothing a compiled-in or add-only floor; point 5's scan of an unresolved line for red program names is generalised to one rule for every line, a line's level is the highest level of any program it runs).
+
 **Builds on:** 0094 (permission modes), 0098 (`skip`), 0104 (a confined agent's shell and remote reach), 0097 (confinement), 0004 (the gate), 0090 (what only reads runs unasked), 0063 and 0064 (the shell parser and local Bash), 0065 and 0012 (a tag or profile carries it, the operator sets it), 0007 and 0056 (shown and set). **Amends:** 0094 (a mode no longer decides only the gate's fallthrough for the agent's own local actions: every action carries a danger level and the mode gates by that level across ALL actions, the agent's own and pao's alike; point 4's floor is replaced by the shipped red/yellow sets). 0098 (`skip` no longer runs every local action ungated: a red action is asked, with a timeout, then denied, even under `skip`; confinement stays required, now as the fence for green and yellow, not the whole gate). 0104 (point 7's "what a line sends to another host that destroys it or raises privilege is asked in every mode" becomes the red level; a local privilege raise, previously refused in every mode, becomes red: asked when present, asked-then-denied when away). 0004 (an unanswered question no longer waits without bound: every ask auto-denies after a configurable timeout). **Supersedes:** nothing.
 
 ## Context
