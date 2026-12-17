@@ -154,25 +154,6 @@ func TestOnlyACallOfPaosOwnToolAtTheHookIsRejudged(t *testing.T) {
 	assert.False(t, re("pao.exec"))
 }
 
-func TestLevelsAreTheNodesOnTopOfPaosOwn(t *testing.T) {
-	l := levelsOf(config.Gate{
-		AutoFloor: config.LevelSet{Tools: []string{"WebSearch"}, Commands: []string{"curl"}},
-		Levels:    config.Levels{Yellow: config.LevelSet{Tools: []string{"pao.notes__*"}, Commands: []string{"make"}}, Red: config.LevelSet{Commands: []string{"terraform"}}},
-	})
-	for _, c := range append([]string{"curl", "terraform"}, gate.DefaultRedCommands...) {
-		assert.True(t, l.Red.Commands[c], c)
-	}
-	for _, tool := range append([]string{"WebSearch"}, gate.DefaultRedTools...) {
-		assert.True(t, l.Red.Tools[tool], tool)
-	}
-	assert.True(t, l.Yellow.Commands["make"])
-	assert.True(t, l.Yellow.Tools["pao.notes__*"])
-	for _, tool := range gate.DefaultYellowTools {
-		assert.True(t, l.Yellow.Tools[tool], tool)
-	}
-	assert.False(t, gate.DefaultLevels().Red.Commands["terraform"], "a node's additions are its own")
-}
-
 func TestATagCarryingAutoIsNamed(t *testing.T) {
 	l := loosens(map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModePlan}})
 	tag, ok := l([]string{"slow", "fast"})

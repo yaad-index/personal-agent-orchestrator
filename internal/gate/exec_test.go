@@ -415,7 +415,7 @@ func TestRulesForTheRemovedPerGrantExecToolsNeverLapseSilently(t *testing.T) {
 func TestARedExecCommandIsAskedOnceAfterTheGrantsFences(t *testing.T) {
 	m := core.ModeSkip
 	g, judge, asker := moded(t, `[{"tool":"pao.exec","command":{"binary":"uptime"},"effect":"allow"}]`, &m)
-	g.Levels = DefaultLevels()
+	g.Groups = ShippedGroups()
 	g.Grants = &oneGrant{}
 	g.Standing = coverAll{Covered}
 

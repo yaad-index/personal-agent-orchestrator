@@ -28,7 +28,7 @@ var sentLines = []string{
 func TestWhatALineSendsToAnotherHostIsRed(t *testing.T) {
 	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip} {
 		g, judge, asker := moded(t, `[{"tool":"Bash","command":{"binary":"apt-get"},"effect":"allow"}]`, &m)
-		g.Levels = Levels{Red: Set{Commands: map[string]bool{"dd": true, "mkfs.*": true, "reboot": true, "shutdown": true, "nice": true}}}
+		g.Groups = WithGroups([]Group{{Name: "t", Level: Red, Commands: []string{"dd", "mkfs.*", "reboot", "shutdown", "nice"}}})
 		g.Standing = coverAll{c: Covered}
 		for _, line := range sentLines {
 			d := g.Decide(context.Background(), bash(line))
@@ -67,7 +67,7 @@ func TestADenyOrAskRuleComesBeforeTheRemoteQuestion(t *testing.T) {
 func TestARemoteLineThatDoesNoHarmIsTheModes(t *testing.T) {
 	m := core.ModeAuto
 	g, _, asker := moded(t, "", &m)
-	g.Levels = Levels{Red: Set{Commands: map[string]bool{"reboot": true}}}
+	g.Groups = []Group{{Name: "privilege", Level: Red, Commands: []string{"sudo"}}, {Name: "t", Level: Red, Commands: []string{"reboot"}}}
 	for _, line := range []string{"ssh web1 uptime", "ssh web1 docker compose pull", "ssh web1 echo sudo reboot", `ssh web1 "$CMD"`} {
 		d := g.Decide(context.Background(), bash(line))
 		assert.True(t, d.Allow, line)
@@ -79,7 +79,7 @@ func TestARemoteLineThatDoesNoHarmIsTheModes(t *testing.T) {
 func TestAnUnresolvedLineIsSplitAtItsSSH(t *testing.T) {
 	m := core.ModeAuto
 	g, _, asker := moded(t, "", &m)
-	g.Levels = Levels{Red: Set{Commands: map[string]bool{"reboot": true}}}
+	g.Groups = []Group{{Name: "privilege", Level: Red, Commands: []string{"sudo"}}, {Name: "t", Level: Red, Commands: []string{"reboot"}}}
 
 	d := g.Decide(context.Background(), bash(`eval "$X"; ssh web1 sudo reboot`))
 	assert.Equal(t, "operator", d.Via, "what follows ssh is asked about, not refused here")

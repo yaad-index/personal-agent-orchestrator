@@ -554,7 +554,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
 		Grants: execScopes, Owned: owned,
 		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Rejudged: rejudged(mcpsrv.DefaultServerName),
-		Levels: levelsOf(cfg.Orchestrator.Gate)}
+		Groups: cfg.Orchestrator.Gate.DangerGroups()}
 	// An upstream's confirmation forms are put to the operator as the gate's
 	// questions, for this once alone (ADR-0103).
 	for _, u := range upstreams {

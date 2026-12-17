@@ -940,11 +940,105 @@ type Gate struct {
 	// Exec caps the commands pao runs through its exec tool (ADR-0064 point
 	// 6).
 	Exec ExecCaps `yaml:"exec"`
-	// Levels add to pao's own yellow and red sets (ADR-0105 points 1 and 6).
+	// Groups are the node's danger groups by name (ADR-0106): each replaces
+	// pao's shipped group of its name, or adds one.
+	Groups map[string]DangerGroup `yaml:"groups"`
+	// Levels is the older setting (ADR-0105): what it names is yellow or red,
+	// on top of the groups.
 	Levels Levels `yaml:"levels"`
-	// AutoFloor is the older name for what Levels.Red adds (ADR-0104 point
-	// 3): what it names is red.
+	// AutoFloor is the oldest (ADR-0104 point 3): what it names is red, on
+	// top of the groups.
 	AutoFloor LevelSet `yaml:"auto_floor"`
+}
+
+// DangerGroup is a kind of danger and the level of what it names (ADR-0106
+// point 1).
+type DangerGroup struct {
+	// Level is green, yellow or red. A group naming nothing needs none.
+	Level string `yaml:"level"`
+	// Tools are tools, by the name the agent's backend gives them or a
+	// pattern on it.
+	Tools []string `yaml:"tools"`
+	// Commands are programs a shell command runs, by name or by a pattern on
+	// the name ("mkfs.*").
+	Commands []string `yaml:"commands"`
+	// Flagged are programs named only when they run with certain options.
+	Flagged []FlaggedCommand `yaml:"flagged"`
+}
+
+// FlaggedCommand is a program and the options it must carry to be named:
+// each entry of Flags is one option in its spellings, [-r, -R, --recursive],
+// and every entry must be present.
+type FlaggedCommand struct {
+	Command string     `yaml:"command"`
+	Flags   [][]string `yaml:"flags"`
+}
+
+// check refuses a level that is none of the three, a level missing on a group
+// that names something, and a member that is not well formed.
+func (d DangerGroup) check() error {
+	if d.Level == "" && (len(d.Tools) > 0 || len(d.Commands) > 0 || len(d.Flagged) > 0) {
+		return fmt.Errorf("level is required: green, yellow or red")
+	}
+	if _, ok := gate.ParseLevel(d.Level); !ok && d.Level != "" {
+		return fmt.Errorf("level %q must be green, yellow or red", d.Level)
+	}
+	if err := (LevelSet{Tools: d.Tools, Commands: d.Commands}).check(); err != nil {
+		return err
+	}
+	for i, f := range d.Flagged {
+		if f.Command == "" || strings.ContainsAny(f.Command, " \t/*?[") {
+			return fmt.Errorf("flagged[%d].command %q must be a program's name", i, f.Command)
+		}
+		if len(f.Flags) == 0 {
+			return fmt.Errorf("flagged[%d].flags is empty", i)
+		}
+		for j, spellings := range f.Flags {
+			if len(spellings) == 0 {
+				return fmt.Errorf("flagged[%d].flags[%d] is empty", i, j)
+			}
+			for _, o := range spellings {
+				if !optionPattern.MatchString(o) {
+					return fmt.Errorf("flagged[%d].flags[%d] %q must be an option, -x or --name", i, j, o)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// optionPattern is a one-letter option or a long one.
+var optionPattern = regexp.MustCompile(`^(-[A-Za-z0-9]|--[A-Za-z0-9][A-Za-z0-9-]*)$`)
+
+// DangerGroups are pao's shipped groups with the node's merged onto them, and
+// what the older settings name as groups of their own on top, so a node that
+// still sets them is classified no lower than before (ADR-0106).
+func (g Gate) DangerGroups() []gate.Group {
+	names := make([]string, 0, len(g.Groups))
+	for n := range g.Groups {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	configured := make([]gate.Group, 0, len(names)+3)
+	for _, n := range names {
+		d := g.Groups[n]
+		level, _ := gate.ParseLevel(d.Level)
+		gr := gate.Group{Name: n, Level: level, Tools: d.Tools, Commands: d.Commands}
+		for _, f := range d.Flagged {
+			gr.Flagged = append(gr.Flagged, gate.Flagged{Command: f.Command, Flags: f.Flags})
+		}
+		configured = append(configured, gr)
+	}
+	for _, old := range []struct {
+		name  string
+		level gate.Level
+		set   LevelSet
+	}{{"gate.auto_floor", gate.Red, g.AutoFloor}, {"gate.levels.red", gate.Red, g.Levels.Red}, {"gate.levels.yellow", gate.Yellow, g.Levels.Yellow}} {
+		if len(old.set.Tools) > 0 || len(old.set.Commands) > 0 {
+			configured = append(configured, gate.Group{Name: old.name, Level: old.level, Tools: old.set.Tools, Commands: old.set.Commands})
+		}
+	}
+	return gate.WithGroups(configured)
 }
 
 // Wait is a duration that knows whether it was written.
@@ -963,7 +1057,7 @@ func (w *Wait) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// Levels are what the node adds to pao's own yellow and red sets.
+// Levels are what the node names yellow and red in the older setting.
 type Levels struct {
 	Yellow LevelSet `yaml:"yellow"`
 	Red    LevelSet `yaml:"red"`
@@ -1147,6 +1241,14 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}{{"gate.auto_floor", o.Gate.AutoFloor}, {"gate.levels.yellow", o.Gate.Levels.Yellow}, {"gate.levels.red", o.Gate.Levels.Red}} {
 		if err := set.set.check(); err != nil {
 			return nil, fmt.Errorf("%s: %s.%w", path, set.name, err)
+		}
+	}
+	for name, d := range o.Gate.Groups {
+		if !namePattern.MatchString(name) {
+			return nil, fmt.Errorf("%s: gate.groups: group %q must be lowercase letters, digits, '-' or '_'", path, name)
+		}
+		if err := d.check(); err != nil {
+			return nil, fmt.Errorf("%s: gate.groups.%s: %w", path, name, err)
 		}
 	}
 	if o.Temp.UnusedAfter == 0 {
