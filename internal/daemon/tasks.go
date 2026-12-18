@@ -23,7 +23,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/runsecret"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
@@ -152,8 +151,7 @@ func (f taskFleet) Deliver(ctx context.Context, agent, owner, text string) error
 // through the temporary-agent manager, with the task's owner as requester: the
 // access matrix and the gate judge each as the owner's own spawn or kill.
 type taskOneOffs struct {
-	mgr     *temp.Manager
-	secrets *runsecret.Store
+	mgr *temp.Manager
 	// egress puts each one-off behind the egress plane; orch says which
 	// secrets are injected; warn tells the operators a one-off runs
 	// unconfined.
@@ -191,11 +189,7 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, se
 	}
 	req.Name = name
 	if o.egress != nil {
-		var inject *core.InjectRule
-		if secret != "" {
-			inject = injectRule(o.orch, secret)
-		}
-		switch err := o.egress.register(name, inject); {
+		switch err := o.egress.register(name); {
 		case errors.Is(err, errUnconfined):
 			if o.warn != nil {
 				o.warn(fmt.Sprintf("one-off %s runs unconfined, with the node's open network: %v", name, err))
@@ -209,11 +203,6 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, se
 			}
 		}()
 	}
-	if secret != "" && injectRule(o.orch, secret) == nil {
-		if _, err = o.secrets.Materialize(name, secret); err != nil {
-			return "", "", err
-		}
-	}
 	// A task's one-off speaks on the local channel, the operator's own, whatever
 	// other channels the node has.
 	p, err := o.mgr.Spawn(ctx, req)
@@ -221,9 +210,6 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, se
 		if p.Name != "" {
 			// Registered but not ready: it cannot take the task, so it goes.
 			_, _ = o.mgr.Kill(ctx, temp.KillRequest{Name: p.Name, Requester: owner, NoReport: true})
-		}
-		if werr := o.secrets.Wipe(req.Name); werr != nil {
-			slog.Warn("dispatch: could not wipe the secret of a one-off that did not start", "agent", req.Name, "error", werr)
 		}
 		return "", "", err
 	}
@@ -537,8 +523,7 @@ func upstreamOAuth(oa config.UpstreamOAuth, o config.Orchestrator, fromEnv map[s
 // 4).
 func taskHasSecret(o config.Orchestrator) func(name string) bool {
 	return func(name string) bool {
-		_, ok := o.Secret(name)
-		return ok && !o.BoundToUpstream(name) && !o.BoundToProvider(name) && !o.BoundToGrant(name) && !o.BoundToSSH(name)
+		return o.ForAgents(name)
 	}
 }
 

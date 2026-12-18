@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,22 +13,31 @@ import (
 
 const value = "sk-THE-SECRET-VALUE"
 
-func store(t *testing.T) *Store {
-	t.Helper()
-	return &Store{Dir: filepath.Join(t.TempDir(), "run-secrets"), Resolve: func(name string) ([]byte, error) {
-		switch name {
-		case "report-api":
-			return []byte(value), nil
-		case "empty":
-			return nil, nil
-		}
-		return nil, errors.New("no secret " + name)
-	}}
+type values struct {
+	mu sync.Mutex
+	m  map[string]string
 }
 
-func TestASecretIsAFileOnlyTheNodeUserReadsAndTheAgentGetsItsPath(t *testing.T) {
-	s := store(t)
-	path, err := s.Materialize("tmp-a", "report-api")
+func (v *values) resolve(name string) ([]byte, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if x, ok := v.m[name]; ok {
+		return []byte(x), nil
+	}
+	return nil, errors.New("no secret " + name)
+}
+
+func store(t *testing.T) (*Store, *values) {
+	t.Helper()
+	v := &values{m: map[string]string{"report-api": value, "deploy-key": "KEY", "empty": ""}}
+	return &Store{Dir: filepath.Join(t.TempDir(), "run-secrets"), Resolve: v.resolve}, v
+}
+
+func TestASecretIsAFileOnlyTheNodeUserReadsWhileTheAgentCarriesItsTag(t *testing.T) {
+	s, _ := store(t)
+	require.NoError(t, s.Open("tmp-a"))
+	require.NoError(t, s.Sync("tmp-a", []string{"report-api"}))
+	path, err := s.Path("tmp-a", "report-api")
 	require.NoError(t, err)
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -37,76 +47,93 @@ func TestASecretIsAFileOnlyTheNodeUserReadsAndTheAgentGetsItsPath(t *testing.T) 
 		require.NoError(t, err)
 		assert.Equal(t, mode, info.Mode().Perm(), p)
 	}
-	assert.Equal(t, []string{"PAO_SECRET_REPORT_API=" + path}, s.Env("tmp-a"), "the path, never the value")
-	assert.Empty(t, s.Env("tmp-b"))
+
+	// Granted another, revoked the first: in step, no relaunch.
+	require.NoError(t, s.Sync("tmp-a", []string{"deploy-key"}))
+	assert.NoFileExists(t, path, "revoked: gone")
+	assert.FileExists(t, filepath.Join(filepath.Dir(path), "deploy-key"), "granted: there")
+	entries, err := os.ReadDir(filepath.Dir(path))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temporary file is left")
+}
+
+func TestTheAgentIsGivenEveryPathAtLaunchWhetherTheFileIsThereOrNot(t *testing.T) {
+	s, _ := store(t)
+	env := s.Env("tmp-a", []string{"report-api", "deploy-key"})
+	assert.Equal(t, []string{
+		"PAO_SECRET_DEPLOY_KEY=" + filepath.Join(s.Dir, "tmp-a", "deploy-key"),
+		"PAO_SECRET_REPORT_API=" + filepath.Join(s.Dir, "tmp-a", "report-api"),
+	}, env, "the paths, never the values")
 	assert.Equal(t, "PAO_SECRET_REPORT_API", EnvName("report-api"))
 }
 
-func TestARunsSecretsAreMadeOnceAndNeverAddedToAnothers(t *testing.T) {
-	s := store(t)
-	_, err := s.Materialize("tmp-a", "report-api")
+func TestAChangedValueIsWrittenAfresh(t *testing.T) {
+	s, v := store(t)
+	require.NoError(t, s.Open("tmp-a"))
+	require.NoError(t, s.Sync("tmp-a", []string{"report-api"}))
+	v.mu.Lock()
+	v.m["report-api"] = "rotated"
+	v.mu.Unlock()
+	require.NoError(t, s.Sync("tmp-a", []string{"report-api"}))
+	b, err := os.ReadFile(filepath.Join(s.Dir, "tmp-a", "report-api"))
 	require.NoError(t, err)
-	_, err = s.Materialize("tmp-a", "report-api")
-	assert.Error(t, err, "an agent that already has a run directory gets no second")
-	assert.Len(t, s.Env("tmp-a"), 1)
+	assert.Equal(t, "rotated", string(b))
 }
 
-func TestAFailedResolveLeavesNothing(t *testing.T) {
-	s := store(t)
-	for _, name := range []string{"unknown", "empty"} {
-		_, err := s.Materialize("tmp-a", name)
-		require.Error(t, err, name)
-		assert.NotContains(t, err.Error(), value)
-		assert.NoDirExists(t, filepath.Join(s.Dir, "tmp-a"), name)
-	}
+func TestASecretThatCannotBeResolvedHasNoFileAndTheOthersStill(t *testing.T) {
+	s, v := store(t)
+	require.NoError(t, s.Open("tmp-a"))
+	require.NoError(t, s.Sync("tmp-a", []string{"report-api"}))
+	v.mu.Lock()
+	delete(v.m, "report-api")
+	v.mu.Unlock()
+	err := s.Sync("tmp-a", []string{"report-api", "deploy-key", "empty"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), value)
+	assert.NoFileExists(t, filepath.Join(s.Dir, "tmp-a", "report-api"), "a value it cannot read now is not kept")
+	assert.NoFileExists(t, filepath.Join(s.Dir, "tmp-a", "empty"))
+	assert.FileExists(t, filepath.Join(s.Dir, "tmp-a", "deploy-key"))
+}
+
+func TestAnAgentNotRunningIsLeftAlone(t *testing.T) {
+	s, _ := store(t)
+	require.NoError(t, s.Sync("tmp-a", []string{"report-api"}))
+	assert.NoDirExists(t, filepath.Join(s.Dir, "tmp-a"), "no directory, no session: nothing written")
+	assert.Empty(t, s.Agents())
+	require.NoError(t, s.Open("tmp-a"))
+	assert.Equal(t, []string{"tmp-a"}, s.Agents())
+}
+
+func TestOpenStartsEmpty(t *testing.T) {
+	s, _ := store(t)
+	require.NoError(t, s.Open("tmp-a"))
+	require.NoError(t, s.Sync("tmp-a", []string{"report-api"}))
+	require.NoError(t, s.Open("tmp-a"))
+	assert.NoFileExists(t, filepath.Join(s.Dir, "tmp-a", "report-api"), "what an earlier session left is gone")
 }
 
 func TestNamesCannotNameAPathOutsideTheStore(t *testing.T) {
-	s := store(t)
-	for _, c := range [][2]string{{"../x", "report-api"}, {"tmp-a", "../x"}, {"", "report-api"}, {"tmp-a", ""}} {
-		_, err := s.Materialize(c[0], c[1])
-		assert.Error(t, err, "%v", c)
-	}
+	s, _ := store(t)
+	assert.Error(t, s.Open("../x"))
+	assert.Error(t, s.Sync("../x", nil))
+	require.NoError(t, s.Open("tmp-a"))
+	assert.Error(t, s.Sync("tmp-a", []string{"../x"}))
 	assert.Error(t, s.Wipe("../x"))
-	assert.Nil(t, s.Env("../x"))
+	assert.Empty(t, s.Env("../x", []string{"report-api"}))
+	assert.Empty(t, s.Env("tmp-a", []string{"../x"}))
 }
 
 func TestWipeAndSweepRemoveTheSecrets(t *testing.T) {
-	s := store(t)
-	a, err := s.Materialize("tmp-a", "report-api")
-	require.NoError(t, err)
-	b, err := s.Materialize("tmp-b", "report-api")
-	require.NoError(t, err)
+	s, _ := store(t)
+	for _, a := range []string{"tmp-a", "tmp-b"} {
+		require.NoError(t, s.Open(a))
+		require.NoError(t, s.Sync(a, []string{"report-api"}))
+	}
 	require.NoError(t, s.Wipe("tmp-a"))
-	assert.NoFileExists(t, a)
-	assert.FileExists(t, b, "only that agent's")
-	require.NoError(t, s.Wipe("tmp-a"), "wiping again is not an error")
-	require.NoError(t, s.Sweep())
-	assert.NoFileExists(t, b)
-	assert.DirExists(t, s.Dir)
-	require.NoError(t, (&Store{Dir: filepath.Join(t.TempDir(), "never-made")}).Sweep(), "nothing to sweep")
-}
-
-func TestASecretNameCannotNameAPathEvenIfItResolves(t *testing.T) {
-	root := t.TempDir()
-	s := &Store{Dir: filepath.Join(root, "run-secrets"), Resolve: func(string) ([]byte, error) { return []byte(value), nil }}
-	for _, name := range []string{"../../escaped", "a/b", "UPPER"} {
-		_, err := s.Materialize("tmp-a", name)
-		assert.Error(t, err, name)
-	}
-	assert.NoFileExists(t, filepath.Join(root, "escaped"))
 	assert.NoDirExists(t, filepath.Join(s.Dir, "tmp-a"))
-}
-
-func TestPathIsWhereMaterializePutsTheSecret(t *testing.T) {
-	s := store(t)
-	want, err := s.Path("tmp-a", "report-api")
-	require.NoError(t, err)
-	got, err := s.Materialize("tmp-a", "report-api")
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
-	for _, c := range [][2]string{{"../x", "report-api"}, {"tmp-a", "../x"}} {
-		_, err := s.Path(c[0], c[1])
-		assert.Error(t, err, "%v", c)
-	}
+	assert.DirExists(t, filepath.Join(s.Dir, "tmp-b"))
+	require.NoError(t, s.Wipe("tmp-a"), "wiping twice is not an error")
+	require.NoError(t, s.Sweep())
+	assert.NoDirExists(t, filepath.Join(s.Dir, "tmp-b"))
+	require.NoError(t, (&Store{Dir: filepath.Join(t.TempDir(), "never-made")}).Sweep(), "nothing to sweep")
 }

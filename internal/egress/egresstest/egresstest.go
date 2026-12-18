@@ -43,6 +43,8 @@ type Fixture struct {
 	SystemBundle string
 	// Log is where the driver writes what it logs.
 	Log io.Writer
+	// Carries gives the tags an agent carries now.
+	Carries func(agent string) []string
 }
 
 // The secret values the contract resolves. The second ends in a newline, as a
@@ -56,7 +58,14 @@ const (
 func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity) {
 	up := startUpstream(t)
 	var logBuf syncBuffer
+	var carriedMu sync.Mutex
+	carried := map[string][]string{}
 	f := Fixture{
+		Carries: func(agent string) []string {
+			carriedMu.Lock()
+			defer carriedMu.Unlock()
+			return carried[agent]
+		},
 		Dir: t.TempDir(),
 		Secrets: core.SecretResolverFunc(func(name string) ([]byte, error) {
 			switch name {
@@ -196,18 +205,76 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 	})
 	t.Run("a policy that does not hold together is refused", func(t *testing.T) {
 		for name, p := range map[string]core.EgressPolicy{
-			"a host on both lists":   {Pass: []string{"a.test"}, Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"a.test"}, Env: "T"}}},
-			"a host for two secrets": {Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"x.test"}, Env: "T"}, {Secret: "b", Hosts: []string{"x.test"}, Env: "U"}}},
-			"a wildcard host":        {Pass: []string{"*.test"}},
-			"a host with a port":     {Pass: []string{"x.test:443"}},
-			"a reserved variable":    {Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"x.test"}, Env: "HTTPS_PROXY"}}},
-			"a rule with no host":    {Inject: []core.InjectRule{{Secret: "a", Env: "T"}}},
-			"an unknown secret":      {Inject: []core.InjectRule{{Secret: "nope", Hosts: []string{"x.test"}, Env: "T"}}},
+			"a host on both lists": {Pass: []string{"a.test"}, Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"a.test"}, Env: "T"}}},
+			"a wildcard host":      {Pass: []string{"*.test"}},
+			"a host with a port":   {Pass: []string{"x.test:443"}},
+			"a reserved variable":  {Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"x.test"}, Env: "HTTPS_PROXY"}}},
+			"a rule with no host":  {Inject: []core.InjectRule{{Secret: "a", Env: "T"}}},
 		} {
 			_, err := drv.Open(context.Background(), "agent-3", p)
 			assert.Error(t, err, name)
 			_ = drv.Close("agent-3")
 		}
+	})
+	t.Run("two secrets may share a host; the placeholder says which is put in", func(t *testing.T) {
+		eg, err := drv.Open(context.Background(), "shared", core.EgressPolicy{Inject: []core.InjectRule{
+			{Secret: "a", Hosts: []string{"x.test"}, Env: "TA"},
+			{Secret: "b", Hosts: []string{"x.test"}, Env: "TB"},
+		}})
+		require.NoError(t, err)
+		defer func() { _ = drv.Close("shared") }()
+		env := envMap(eg.Env)
+		c := agentClient(t, eg, env)
+		assert.Equal(t, "Bearer "+ValueA, up.get(t, c, "https://x.test/echo", "Authorization", "Bearer "+env["TA"]).seen)
+		assert.Equal(t, strings.TrimSpace(ValueB), up.get(t, c, "https://x.test/echo", "X-Api-Key", env["TB"]).seen)
+		assert.Equal(t, "Bearer none", up.get(t, c, "https://x.test/echo", "Authorization", "Bearer none").seen, "a call with no placeholder goes out untouched")
+	})
+	t.Run("a secret that cannot be resolved fails the request, not the launch", func(t *testing.T) {
+		eg, err := drv.Open(context.Background(), "unknown", core.EgressPolicy{Inject: []core.InjectRule{{Secret: "nope", Hosts: []string{"x.test"}, Env: "T"}}})
+		require.NoError(t, err)
+		defer func() { _ = drv.Close("unknown") }()
+		env := envMap(eg.Env)
+		got := up.get(t, agentClient(t, eg, env), "https://x.test/echo", "Authorization", "Bearer "+env["T"])
+		assert.Equal(t, http.StatusBadGateway, got.status)
+		assert.Empty(t, got.seen, "nothing reached the upstream")
+	})
+	t.Run("a secret with tags is put in only while the agent carries one, read at each request", func(t *testing.T) {
+		eg, err := drv.Open(context.Background(), "tagged", core.EgressPolicy{Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"x.test"}, Env: "T", Tags: []string{"review", "ops"}}}})
+		require.NoError(t, err)
+		defer func() { _ = drv.Close("tagged") }()
+		env := envMap(eg.Env)
+		c := agentClient(t, eg, env)
+		got := up.get(t, c, "https://x.test/echo", "Authorization", "Bearer "+env["T"])
+		assert.Equal(t, http.StatusForbidden, got.status, "it carries none")
+		assert.Empty(t, got.seen)
+		carriedMu.Lock()
+		carried["tagged"] = []string{"ops"}
+		carriedMu.Unlock()
+		assert.Equal(t, "Bearer "+ValueA, up.get(t, c, "https://x.test/echo", "Authorization", "Bearer "+env["T"]).seen, "granted: at once, no relaunch")
+		carriedMu.Lock()
+		carried["tagged"] = nil
+		carriedMu.Unlock()
+		assert.Equal(t, http.StatusForbidden, up.get(t, c, "https://x.test/echo", "Authorization", "Bearer "+env["T"]).status, "revoked: at once")
+	})
+	t.Run("an open policy reaches every host, on loopback, and still puts a secret in", func(t *testing.T) {
+		eg, err := drv.Open(context.Background(), "unconfined", core.EgressPolicy{Open: true, Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"a.test"}, Env: "T"}}})
+		require.NoError(t, err)
+		defer func() { _ = drv.Close("unconfined") }()
+		env := envMap(eg.Env)
+		assert.Empty(t, eg.Socket)
+		assert.True(t, strings.HasPrefix(env["HTTPS_PROXY"], "http://127.0.0.1:"), env["HTTPS_PROXY"])
+		assert.Empty(t, env["HTTP_PROXY"], "plain http is not sent to it")
+		proxy, err := url.Parse(env["HTTPS_PROXY"])
+		require.NoError(t, err)
+		c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+			Proxy:             http.ProxyURL(proxy),
+			TLSClientConfig:   &tls.Config{RootCAs: trustPool(t, env), MinVersion: tls.VersionTLS12},
+			DisableKeepAlives: true,
+		}}
+		assert.Equal(t, "Bearer "+ValueA, up.get(t, c, "https://a.test/echo", "Authorization", "Bearer "+env["T"]).seen)
+		got := up.get(t, c, "https://anywhere.test/echo", "Authorization", "Bearer x")
+		assert.Equal(t, "Bearer x", got.seen, "any other host is tunnelled untouched")
+		assert.Equal(t, up.rootName, got.tls.PeerCertificates[0].Issuer.CommonName)
 	})
 	t.Run("after close the socket is gone", func(t *testing.T) {
 		require.NoError(t, drv.Close("agent-1"))

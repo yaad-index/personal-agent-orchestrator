@@ -267,33 +267,22 @@ The answer is `202` with the id of the task it made, `409` if the trigger's last
 
 ## Secrets
 
-A task can name a secret configured on the node:
+A secret's tags are its access (ADR-0109). Every agent that carries one of a secret's tags has the secret, whatever kind of agent it is and whatever its mode, and a secret with no tags is every agent's. A task that names a secret routes by its tags like any task: to a free agent that carries its tags and one of the secret's, or to a one-off from a recipe that does when none is free.
 
 ```yaml
 secrets:
-  - name: report-api
-    env: PAO_SECRET_REPORT        # or: file: /path/to/file
+  - name: review-token
+    env: PAO_SECRET_REVIEW        # or: file: /path/to/file
+    tags: [review]
 ```
 
-- **Who may name it.** A secret with `tags` may be named only by a task that carries one of them, the operator's tasks and a trigger's included. Without `tags`, any task may name it, so set them on any secret that acts as someone. A task carries only tags its creator holds, so the tags bound who can put the secret to work.
-
-  ```yaml
-  secrets:
-    - name: review-token
-      file: secrets/review
-      tags: [review]
-  ```
-
-  A task already created is not checked again when you add `tags`.
-- **Only on a one-off.** A task with a secret runs only on a one-off started for it.
-- **The file and its path.** pao puts the value in a file only the node user can read, outside the agent's working directory. The agent's brief names that file's path, which is also in `PAO_SECRET_<NAME>`. The value itself is never in the brief, the task file or any channel.
-- **Wiped.** The file is removed when the agent's session ends, and any left over is removed when the node starts.
-- **The recipe must grant a file-reading tool.** The agent reads the value from the file, so the one-off's recipe has to let it use one: the harness's Read tool, or a shell. A recipe that denies them all leaves the agent unable to use its secret, and it will report the task blocked.
-- **No proxied tool alongside.** A task with a secret can't also attach one of pao's proxied tools, because a new agent reaches none of them. Such a task is refused when it's created.
+- **Who may name it.** A secret with `tags` may be named only by a task that carries one of them, the operator's tasks and a trigger's included. A task carries only tags its creator holds, so the tags bound who can put the secret to work. A task already created is not checked again when you add `tags`.
+- **Grants and revocations hold at once.** Whether an agent has a secret follows the tags it carries now. Granting a tag, or taking one away, needs no restart. Adding a secret to the configuration does: an agent learns of the node's secrets when it starts.
+- **How it is given depends on the secret.** A secret that names hosts is put into the agent's calls at its egress, and the agent never holds the value. A secret that names none, such as an ssh key or a password a command line reads, is given as a file, and the agent holds the value.
 
 ### An injected secret
 
-A secret can instead be put into the agent's calls, so the agent never holds its value (ADR-0049). The operator names the hosts it may go to and the variable the agent gets a placeholder in:
+A secret that names hosts is put into the agent's calls (ADR-0049). The operator names the hosts it may go to and the variable the agent gets a placeholder in:
 
 ```yaml
 secrets:
@@ -302,11 +291,26 @@ secrets:
     inject:
       hosts: [api.acme.example, acme.example]
       env: ACME_TOKEN
+    tags: [acme]
 ```
 
-- **A placeholder, not the value.** The agent's `ACME_TOKEN` holds a placeholder. pao's proxy replaces it with the real value in a request header on its way to one of the listed hosts, and puts it back if a response echoes it. The placeholder works nowhere else. The brief names the variable and the hosts, never a file.
+- **A placeholder, not the value.** Every agent's `ACME_TOKEN` holds a placeholder from its start. pao's proxy replaces it with the real value in a request header on its way to one of the listed hosts, but only while the agent carries one of the secret's tags, checked at each request. It puts the placeholder back if a response echoes the value. The placeholder works nowhere else. The value is read for each request and held no longer. The brief names the variable and the hosts.
 - **The hosts are the operator's.** A task names only the secret. Where the value may go is set here, because a task can be written by another agent.
-- **Only where the node can confine.** Every one-off runs behind the egress plane when the node allows unprivileged user namespaces: its only way out is its own proxy, and pao's state is hidden from it. Where the node cannot confine, a task with an injected secret is refused, and any other one-off runs unconfined, and the operators are told so.
+- **Several secrets may share a host.** The placeholder a request carries says which one is put in.
+- **Every agent's https goes through its proxy.** A confined agent's only way out is its own proxy. An agent that isn't confined, because it is in ask mode or the node can't confine, has `HTTPS_PROXY` set to a proxy of its own on a loopback port. It reaches any host through that proxy, and only a call carrying a placeholder is touched. Its plain http goes out directly. While pao is down, such an agent's https doesn't work. When pao starts again, it serves the agent's proxy at the same port, with the same placeholders and trust, so the agent carries on without a restart. If the port was taken meanwhile, the agent needs a restart.
+- **The same user can use an unconfined agent's proxy.** Anything running as the node's user can read that agent's placeholder and send it through the proxy. This is the same reach that user already has over pao's own state.
+
+### A file-held secret
+
+A secret that names no hosts can't be put into calls, so it is given as a file:
+
+- **The file and its path.** pao puts the value in a file only the node user can read, in a directory of the agent's own outside its working directory. The file is there while the agent carries one of the secret's tags, and pao checks every few seconds. Every agent's environment names the path in `PAO_SECRET_<NAME>` from its start, whether the file is there or not. The brief names the path too. The value itself is never in the brief, the task file or any channel.
+- **The agent holds the value.** Unlike an injected secret, there is no placeholder to stand in for it.
+- **Wiped.** The directory is removed when the agent's session ends, and any left over is removed when the node starts.
+- **A file-reading tool is needed.** The agent reads the value from the file, so it needs the harness's Read tool or a shell. An agent that has neither can't use the secret, and it will report the task blocked.
+
+### What a one-off reaches
+
 - **What a one-off may reach.** Behind the plane a one-off reaches HTTPS on port 443, and only to its backend's own API, the hosts its recipe's profile names, and its secret's hosts. Anything else is refused, including git over ssh. Add a host the recipe's tasks need, a package registry say, under the profile:
 
 ```yaml

@@ -38,22 +38,42 @@ func (r toolReach) Reaches(agent, tool string) bool {
 	return false
 }
 
-func TestATaskWithASecretRunsOnlyOnAOneOffStartedWithIt(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
-	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
-	n := newTask("r")
+// TestASecretTaskRoutesByItsTagsLikeAnyTask pins ADR-0109 point 2: a task
+// naming a secret goes to a free running agent carrying its tags and one of
+// the secret's, told the variable its placeholder is in; a one-off only when
+// none does.
+func TestASecretTaskRoutesByItsTagsLikeAnyTask(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{
+		{Name: "a-plain", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Name: "b-vault", Tags: []string{"r", "vault"}, Account: "sub", Running: true},
+	}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r", "vault"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r", "vault"), fleet, headroomOf{"sub": true}, o)
+	d.Injected = func(string) (string, []string, bool) { return "ACME_TOKEN", []string{"api.acme.example"}, true }
+	s.SecretTags = func(string) []string { return []string{"vault"} }
+	n := newTask("r", "vault")
 	n.Attachments.Secret = "report-api"
 	tk, err := s.Create(context.Background(), access.Operator, n)
 	require.NoError(t, err)
-	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	assert.Equal(t, "writer-a", get(t, s, tk.ID).Assignee, "the free running agent is passed over")
+	d.Pass(context.Background())
+	assert.Equal(t, "b-vault", get(t, s, tk.ID).Assignee, "the running agent carrying its tags")
+	require.Len(t, fleet.sent("b-vault"), 1)
+	assert.Contains(t, fleet.sent("b-vault")[0], "Use $ACME_TOKEN as the credential in your requests to api.acme.example")
 	spawned, _ := o.snapshot()
-	assert.Equal(t, []string{"operator writer -> writer-a with report-api"}, spawned)
-	assert.Empty(t, fleet.sent("bee"))
+	assert.Empty(t, spawned, "no one-off for a task a running agent can take")
+
+	// The secret's tags change after the task was made: no running agent
+	// carries one now, so a one-off from a recipe that does takes the next.
+	s.SecretTags = func(string) []string { return []string{"other"} }
+	o.recipes = []Recipe{{Name: "writer", Tags: []string{"r", "vault", "other"}, Account: "sub"}}
+	next, err := s.Create(context.Background(), access.Operator, func() New { n := newTask("r", "vault", "other"); n.Attachments.Secret = "report-api"; return n }())
+	require.NoError(t, err)
+	fleet.candidates = append(fleet.candidates, Candidate{Name: "c-free", Tags: []string{"r", "vault"}, Account: "sub", Running: true})
+	passUntil(t, d, func() bool { return get(t, s, next.ID).Assignee != "" })
+	assert.Equal(t, "writer-a", get(t, s, next.ID).Assignee)
 }
 
-func TestAOneOffsBriefNamesTheFileItsSecretIsIn(t *testing.T) {
+func TestABriefNamesTheFileOfASecretThatNamesNoHosts(t *testing.T) {
 	fleet := &fakeFleet{}
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
@@ -64,14 +84,13 @@ func TestAOneOffsBriefNamesTheFileItsSecretIsIn(t *testing.T) {
 	require.NoError(t, err)
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
 	require.Eventually(t, func() bool { return len(fleet.sent("writer-a")) == 1 }, 5*time.Second, 10*time.Millisecond)
-	assert.Contains(t, fleet.sent("writer-a")[0], "the file /run-secrets/writer-a/report-api")
+	assert.Contains(t, fleet.sent("writer-a")[0], "the file /run-secrets/writer-a/report-api", "the agent's own file")
 }
 
 func TestAOneOffsBriefNamesThePlaceholderOfAnInjectedSecret(t *testing.T) {
 	fleet := &fakeFleet{}
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
-	d.SecretPath = func(agent, secret string) (string, error) { return "/run-secrets/" + agent + "/" + secret, nil }
 	d.Injected = func(secret string) (string, []string, bool) {
 		return "ACME_TOKEN", []string{"api.acme.example", "acme.example"}, secret == "report-api"
 	}
@@ -83,21 +102,27 @@ func TestAOneOffsBriefNamesThePlaceholderOfAnInjectedSecret(t *testing.T) {
 	require.Eventually(t, func() bool { return len(fleet.sent("writer-a")) == 1 }, 5*time.Second, 10*time.Millisecond)
 	brief := fleet.sent("writer-a")[0]
 	assert.Contains(t, brief, "Use $ACME_TOKEN as the credential in your requests to api.acme.example, acme.example")
-	assert.NotContains(t, brief, "/run-secrets/", "an injected secret has no file to name")
 	assert.NotContains(t, brief, "file-reading tool")
 }
 
-func TestASecretTaskWithNoRecipeWaitsAndSaysWhy(t *testing.T) {
+// TestASecretTaskNoAgentCarriesTheSecretsTagOfWaits: with no agent carrying
+// one of the secret's tags and no recipe, the task waits as any task does.
+func TestASecretTaskNoAgentCarriesTheSecretsTagOfWaits(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	n := newTask("r")
 	n.Attachments.Secret = "report-api"
 	tk, err := s.Create(context.Background(), access.Operator, n)
 	require.NoError(t, err)
+	s.SecretTags = func(string) []string { return []string{"vault"} }
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
-	assert.Equal(t, "waiting: it names a secret, so it runs only on an agent started for it", got.Log[len(got.Log)-1].Text)
+	assert.Equal(t, "waiting: no agent its owner may reach, and that reaches its tools, carries every tag of r and one of its secret report-api's, vault", got.Log[len(got.Log)-1].Text)
+
+	s.SecretTags = func(string) []string { return nil }
+	d.Pass(context.Background())
+	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "a secret with no tags excludes no agent")
 }
 
 func TestAnAttachedProxiedToolNarrowsTheAgentsAndGrantsNothing(t *testing.T) {
@@ -165,22 +190,16 @@ func TestAOneOffReachesAToolItsRecipesTagCarries(t *testing.T) {
 	assert.Equal(t, []string{"operator b-search -> b-search-a"}, spawned, "a-plain carries less beside the task's tags but reaches no search tool")
 }
 
-func TestATaskWithASecretAndAProxiedToolIsRefusedAtCreate(t *testing.T) {
+// TestATaskWithASecretAndAProxiedToolIsMade: a secret no longer sends a task
+// to a new agent alone (ADR-0109), so it may attach a proxied tool, and goes
+// to an agent that reaches it.
+func TestATaskWithASecretAndAProxiedToolIsMade(t *testing.T) {
 	s, _ := service(t, grants{"operator": {tagGrant("operator", "r")}})
-	s.Proxied = func(tool string) bool { return tool == "search__query" }
 	n := newTask("r")
 	n.Attachments.Secret = "report-api"
 	n.Attachments.Tools = []string{"Read", "search__query"}
 	_, err := s.Create(context.Background(), access.Operator, n)
-	require.ErrorIs(t, err, ErrBadRequest)
-	assert.Contains(t, err.Error(), "cannot reach the proxied tool search__query")
-
-	n.Attachments.Tools = []string{"Read"}
-	_, err = s.Create(context.Background(), access.Operator, n)
-	assert.NoError(t, err, "a secret with tools pao does not proxy is fine")
-	n.Attachments.Secret, n.Attachments.Tools = "", []string{"search__query"}
-	_, err = s.Create(context.Background(), access.Operator, n)
-	assert.NoError(t, err, "and so is a proxied tool without a secret")
+	assert.NoError(t, err)
 }
 
 func secretOneOff(t *testing.T, o *fakeOneOffs) (*Dispatcher, *Service, Task, *[]string) {
