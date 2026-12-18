@@ -8,13 +8,71 @@ import (
 	"time"
 )
 
-// BudgetCmd shows each account's budget as the running node last read it.
-type BudgetCmd struct{ NodeFlags }
+// BudgetCmd groups the budget commands.
+type BudgetCmd struct {
+	Show     BudgetShowCmd     `cmd:"" default:"withargs" help:"Each account's budget as the running node last read it (the default)."`
+	Override BudgetOverrideCmd `cmd:"" help:"Let a metered account whose budget cannot be read dispatch work for a while (ADR-0108); a readable budget still gates."`
+	Clear    BudgetClearCmd    `cmd:"" help:"End an account's budget override now."`
+}
 
-// Run implements budget.
-func (c BudgetCmd) Run() error { return c.run(os.Stdout) }
+// BudgetShowCmd shows each account's budget as the running node last read it.
+type BudgetShowCmd struct{ NodeFlags }
 
-func (c BudgetCmd) run(w io.Writer) error {
+// Run implements budget show.
+func (c BudgetShowCmd) Run() error { return c.run(os.Stdout) }
+
+// BudgetOverrideCmd places the operator's budget override on an account.
+type BudgetOverrideCmd struct {
+	NodeFlags
+	Account string        `arg:"" help:"The metered account."`
+	For     time.Duration `name:"for" help:"How long it lasts. Default: the node's budget.override_for, 1h unless set."`
+}
+
+// Run implements budget override.
+func (c BudgetOverrideCmd) Run() error { return c.run(os.Stdout) }
+
+func (c BudgetOverrideCmd) run(w io.Writer) error {
+	if c.For < 0 {
+		return fmt.Errorf("--for must be positive")
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	o, err := cl.SetBudgetOverride(ctx, c.Account, c.For)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "account %s: budget override until %s. While its budget cannot be read, work is dispatched to it without a budget read; a budget it reads still gates.\n", c.Account, o.Until.Format(time.RFC3339))
+	return err
+}
+
+// BudgetClearCmd ends an account's budget override.
+type BudgetClearCmd struct {
+	NodeFlags
+	Account string `arg:"" help:"The account."`
+}
+
+// Run implements budget clear.
+func (c BudgetClearCmd) Run() error { return c.run(os.Stdout) }
+
+func (c BudgetClearCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	if err := cl.ClearBudgetOverride(ctx, c.Account); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "account %s: budget override ended\n", c.Account)
+	return err
+}
+
+func (c BudgetShowCmd) run(w io.Writer) error {
 	cl, err := c.client()
 	if err != nil {
 		return err
@@ -49,6 +107,9 @@ func (c BudgetCmd) run(w io.Writer) error {
 		headroom := "no headroom"
 		if a.Headroom {
 			headroom = "headroom"
+		}
+		if a.Override != nil {
+			headroom += fmt.Sprintf(" (budget override until %s)", a.Override.Until.Format(time.RFC3339))
 		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.Account, a.State, line, headroom); err != nil {
 			return err

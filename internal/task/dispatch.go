@@ -48,9 +48,12 @@ type Tools interface {
 }
 
 // Headroom answers whether an agent on account, judged by its rule, may be
-// given work (ADR-0035).
+// given work (ADR-0035), and whether that is only through the operator's
+// budget override on an account whose figure cannot be read (ADR-0108), and
+// until when.
 type Headroom interface {
 	Headroom(account string, rule core.BudgetRule) bool
+	Overriding(account string) (until time.Time, ok bool)
 }
 
 // Dispatcher hands open tasks to agents (ADR-0036 point 3): an agent that
@@ -185,7 +188,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			}
 			if recipe != "" {
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
-					go d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner)
+					go d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, d.overridden(d.recipeAccount(recipe)))
 				}
 				continue
 			}
@@ -196,7 +199,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			d.wait(t.ID, why)
 			continue
 		}
-		if d.assign(ctx, t.ID, agent) {
+		if d.assign(ctx, t.ID, agent, d.overridden(candidateAccount(candidates, agent))) {
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
@@ -425,7 +428,12 @@ func (d *Dispatcher) wait(id, why string) {
 
 // assign gives the task to agent and tells the agent. If the agent cannot be
 // told, the assignment is taken back and the task is open again.
-func (d *Dispatcher) assign(ctx context.Context, id, agent string) bool {
+//
+// override, when not empty, says the agent's account has headroom only through
+// the operator's budget override: the task's log and the node's say so, so a
+// run without a real budget read is never invisible after it (ADR-0108 point
+// 6).
+func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) bool {
 	d.Svc.mu.Lock()
 	t, _, err := d.Svc.Store.Get(id)
 	if err != nil || t.Status != Open || t.Assignee != "" {
@@ -433,7 +441,7 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent string) bool {
 		return false
 	}
 	t.Assignee, t.Status = agent, Assigned
-	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: "assigned to " + agent})
+	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: "assigned to " + agent + override})
 	err = d.Svc.Store.Put(FolderOpen, t)
 	d.Svc.mu.Unlock()
 	if err != nil {
@@ -445,8 +453,39 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent string) bool {
 		d.unassign(id, agent, err)
 		return false
 	}
+	logOverride(id, agent, override)
 	d.pickedUp(ctx, t)
 	return true
+}
+
+// overridden is the note for a task's log that account has headroom only
+// through the operator's budget override, or empty when it has a real one.
+func (d *Dispatcher) overridden(account string) string {
+	if d.Budget == nil {
+		return ""
+	}
+	until, ok := d.Budget.Overriding(account)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339))
+}
+
+// logOverride logs a dispatch that ran under a budget override.
+func logOverride(id, agent, override string) {
+	if override != "" {
+		slog.Warn("dispatch: a task was dispatched under a budget override", "task", id, "agent", agent, "override", strings.TrimPrefix(override, ", "))
+	}
+}
+
+// candidateAccount is the account of the candidate named agent.
+func candidateAccount(candidates []Candidate, agent string) string {
+	for _, c := range candidates {
+		if c.Name == agent {
+			return c.Account
+		}
+	}
+	return ""
 }
 
 // pickedUp tells the task's owner it was handed to its agent: once, when the

@@ -140,7 +140,7 @@
         {#each accounts as b (b.account)}
           <tr>
             <td>{b.account}</td>
-            <td>{b.state}{#if b.fault}: {b.fault}{/if}</td>
+            <td>{b.state}{#if b.fault}: {b.fault}{/if}{#if b.override}<br /><span class="muted">budget override until {new Date(b.override.until).toLocaleString()}</span>{/if}</td>
             <td>{left(b.five_hour)}</td>
             <td>{left(b.week)}</td>
           </tr>

@@ -1,9 +1,13 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"time"
 
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
@@ -43,15 +47,55 @@ func newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, 
 			slog.Warn("could not tell the operator of a budget fault", "error", err)
 		}
 	}
-	return budget.New(cfg.Orchestrator.Accounts, reader, budget.WithMaxStale(cfg.Orchestrator.Budget.MaxStale),
-		budget.WithRecheck(cfg.Orchestrator.Budget.Recheck), budget.WithNotifyAfter(cfg.Orchestrator.Budget.NotifyAfter), budget.WithNotices(
+	var book *budget.Book
+	book = budget.New(cfg.Orchestrator.Accounts, reader, budget.WithMaxStale(cfg.Orchestrator.Budget.MaxStale),
+		budget.WithRecheck(cfg.Orchestrator.Budget.Recheck), budget.WithNotifyAfter(cfg.Orchestrator.Budget.NotifyAfter),
+		budget.WithOverrides(filepath.Join(cfg.Orchestrator.StateDir, budgetOverridesFile)), budget.WithNotices(
 			func(s budget.Status) {
-				tell(fmt.Sprintf("budget: account %q cannot be read (%s). No new work is dispatched to its agents until it reads again; running work is not stopped.", s.Account, s.Fault))
+				if until, ok := book.Overriding(s.Account); ok {
+					tell(fmt.Sprintf("budget: account %q cannot be read (%s). Your budget override holds until %s, so work is still dispatched to its agents without a budget read.", s.Account, s.Fault, until.UTC().Format(time.RFC3339)))
+					return
+				}
+				tell(fmt.Sprintf("budget: account %q cannot be read (%s). No new work is dispatched to its agents until it reads again, or until you place a budget override; running work is not stopped.", s.Account, s.Fault))
 			},
 			func(s budget.Status) {
 				tell(fmt.Sprintf("budget: account %q reads again: week %.0f%% left, five-hour %.0f%% left.", s.Account, s.Figure.Week.Left, s.Figure.FiveHour.Left))
 			},
 		))
+	return book
+}
+
+// budgetOverridesFile keeps the operator's budget overrides across a restart
+// (ADR-0108 point 2).
+const budgetOverridesFile = "budget-overrides.json"
+
+// budgetOverrides is the operator's control of budget overrides, served on the
+// local channel to the operator alone (ADR-0108 point 3).
+type budgetOverrides struct {
+	book *budget.Book
+	// def is how long an override lasts when the operator gives no time.
+	def time.Duration
+	now func() time.Time
+}
+
+func (o budgetOverrides) Set(account string, d time.Duration) (local.BudgetOverrideJSON, error) {
+	if d == 0 {
+		d = cmp.Or(o.def, config.DefaultBudgetOverride)
+	}
+	set, err := o.book.SetOverride(account, o.now().Add(d))
+	if err != nil {
+		return local.BudgetOverrideJSON{}, err
+	}
+	return local.BudgetOverrideJSON{SetAt: set.SetAt, Until: set.Until}, nil
+}
+
+func (o budgetOverrides) Clear(account string) error {
+	if err := o.book.ClearOverride(account); errors.Is(err, budget.ErrNoOverride) {
+		return fmt.Errorf("%w: %q", local.ErrNoBudgetOverride, account)
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // budgetJSON is every account's budget in the local channel's shape. Headroom
@@ -62,6 +106,9 @@ func budgetJSON(b *budget.Book) func() []local.BudgetJSON {
 		var out []local.BudgetJSON
 		for _, s := range b.All() {
 			j := local.BudgetJSON{Account: s.Account, State: string(s.State), Fault: s.Fault, Retrying: s.Retrying, RetryAt: s.RetryAt, Since: s.Since, Headroom: b.Headroom(s.Account, core.BudgetRule{})}
+			if s.Override != nil {
+				j.Override = &local.BudgetOverrideJSON{SetAt: s.Override.SetAt, Until: s.Override.Until}
+			}
 			if s.State == budget.Readable {
 				j.Week = &local.BudgetWindowJSON{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets}
 				j.FiveHour = &local.BudgetWindowJSON{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}

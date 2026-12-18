@@ -19,6 +19,7 @@ budget:
   max_stale: 15m
   recheck: 1m
   notify_after: 5
+  override_for: 1h
 ```
 
 - `metered` must be set on every account. `false` declares the account unmetered: its agents always have headroom, and it is never read.
@@ -27,6 +28,7 @@ budget:
 - `budget.max_stale` is how old the last good figure may grow while reads fail for a reason that passes, before the account is at fault. The default is 15m, and it is never less than `budget.poll`.
 - `budget.recheck` is how soon a failed read is tried again, until the operator is told. The default is 1m, or `budget.poll` if that is shorter, and it is never more than `budget.poll`.
 - `budget.notify_after` is how many reads in a row must fail before the operator is told. The default is 5; 1 tells at the first failed read.
+- `budget.override_for` is how long an operator's budget override lasts when no time is given (see [Overriding a fault](#overriding-a-fault)). The default is 1h.
 
 A profile names the account its agent draws on, and how its headroom is judged:
 
@@ -56,7 +58,29 @@ A failure that passes is not a fault at first: a rate limit (HTTP 429), a server
 
 The same rule covers an agent whose profile names no account, or an account the node does not have: it has no headroom. That is never treated as unmetered.
 
-Known limitation: the harness refreshes its token only while it runs. So an account with no agent running can be at fault once its token expires, which leaves it no headroom until an agent on that login runs again. Allowing work onto such an account would be a change to ADR-0035 point 3, not a change to this code.
+Known limitation: the harness refreshes its token only while it runs. So an account with no agent running can be at fault once its token expires, which leaves it no headroom until an agent on that login runs again. The operator can let work onto such an account for a while with a budget override.
+
+## Overriding a fault
+
+When a metered account's meter is down, the operator can let its work run for a while without a budget read (ADR-0108):
+
+```
+pao budget override sub --for 2h
+pao budget clear sub
+```
+
+- **What it does:** while the override holds, the account has headroom whenever its figure cannot be read, by any agent's rule. A figure that is read always gates, override or not. If the meter recovers inside the window and shows the budget is exhausted, work is held.
+- **What it reads:** it reads and invents no figure. The account is still polled, and `pao budget` shows the reader's own state beside the override.
+- **How long it lasts:** `--for` sets how long. Without it, the override lasts `budget.override_for`. Setting it again replaces it.
+- **How it ends:** it ends at its time or at `pao budget clear`, whichever comes first.
+- **Across a restart:** the override is kept in the state directory. A restart neither drops it nor resets its clock. One whose time ran out while the node was down ends at the start. So does one whose account is no longer a configured metered account.
+- **Which accounts take one:** only a configured, metered account. An unmetered account never lacks headroom. A name that is no configured account, and an agent that names no account, never gain headroom from one.
+- **Who may set it:** only the operator. It is served at `PUT` and `DELETE /v1/budget/{account}/override` on the local channel, to the operator's token and the management UI's session. No agent, task or user can set or clear one.
+- **What else still applies:** it is only about budget. Every other dispatch check still applies: tags, owner, tools, secrets (see [tasks.md](tasks.md)), and the gate on each call.
+- **What is logged:**
+  - Setting an override and its end are in the node's log.
+  - So is each dispatch that ran under one. The task's own log also says the agent was assigned under the operator's budget override, and until when.
+  - An operator told of a fault while an override holds is told that work still runs.
 
 ## Seeing it
 
@@ -64,4 +88,4 @@ Known limitation: the harness refreshes its token only while it runs. So an acco
 pao budget
 ```
 
-lists each account with its state, the share left of each window and when it was read, and whether it has headroom by the default rule. An agent's own rule may be stricter. The same is served at `GET /v1/budget` on the local channel.
+lists each account with its state, the share left of each window and when it was read, and whether it has headroom by the default rule. An agent's own rule may be stricter. An account under a budget override says until when. The same is served at `GET /v1/budget` on the local channel.
