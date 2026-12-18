@@ -20,6 +20,12 @@ The operator's decision is to remove the special cases, not to add more. A secre
 
 4. **This extends the injection mechanism to every tag-holder.** Making point 1 true with no exceptions requires that pao's egress substitution reach any agent that carries a secret's tag, not only a confined agent behind its own proxy as 0049 built it. The mechanism to do that (routing every such agent's egress through the substituting boundary, and materializing a file-held secret's placeholder the same uniform way) is pao's to build; this ADR fixes the behaviour, and the implementation must deliver it without reintroducing a carve-out. If a hard constraint makes a truly universal swap impossible, that constraint is brought back to the operator as its own decision, not shipped as a silent exception.
 
+## Resolved while implementing (2026-12-18), each toward the uniform rule with no carve-out
+
+- **A secret must declare the hosts it injects on.** A secret that declares none is refused at `config check`, and raw-file delivery of a secret to an agent is removed: a value that cannot be swapped at an HTTPS request header to a named host cannot be delivered to an agent secretly at all. (W1)
+- **An unconfined agent is not forced through the proxy.** It reaches the substituting proxy through `HTTPS_PROXY`; if it bypasses, the placeholder goes out raw, which leaks nothing. The residual, a same-uid process using the proxy plus the placeholder to get the real value, is accepted, because same-uid code already reaches pao's state. Confinement is not forced on every agent (that would be a separate, larger change). (W2)
+- **Every agent's https, model calls included, routes through its pao proxy**, so an agent depends on pao's proxy exactly as a confined agent already does; the proxy rebinds the same loopback port on restart so a running agent reconnects without a relaunch, and the operator is warned if the port was taken. (W3)
+
 ## What this ADR deliberately does NOT decide
 
 - Whether a standing agent *should* be granted a secret's tag: that stays the operator's choice (0044, 0068 point 7). This ADR only settles that an agent which holds the tag has the secret, with nothing else in the way.
