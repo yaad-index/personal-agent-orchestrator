@@ -111,10 +111,11 @@ func TestTheGovernorStillReachesItsProposeToolByGrant(t *testing.T) {
 // TestAOneOffReachesOnlyWhatItsTasksTagsCarry runs ADR-0065 point 8 on a real
 // node: one-offs from a recipe that carries ha are given the tools of ha only
 // when their task carries ha, never because their recipe does.
-// TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry pins ADR-0068 point 6
-// through the node: a one-off carries its recipe's tags and its task's, and
-// the recipe carrying the least beside the task is the one chosen, so a task
-// that does not ask for ha runs without it.
+// TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry pins ADR-0068 point 6, as
+// ADR-0107 amends it, through the node: a one-off carries its recipe's tags,
+// which include its task's, the recipe carrying the least beside the task is
+// the one chosen, so a task that does not ask for ha runs without it, and a
+// task no recipe carries every tag of waits.
 func TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
@@ -154,14 +155,15 @@ func TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry(t *testing.T) {
 	assert.NotContains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, plain))), "search__query", "bare carries temp and nothing beside it, so it is chosen, and reaches no ha tool")
 	opus := oneOffFor("fake", "temp", "opus")
 	assert.Contains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, opus))), "search__query", "opus picks fake, whose own ha the one-off carries, though its task does not ask for ha")
-	night := oneOffFor("bare", "temp", "night")
-	var tags []string
-	for _, a := range mcpCall[struct{ Agents []mcpsrv.AgentInfo }](t, mcpSession(t, n, token), "list_agents", nil).Agents {
-		if a.Name == night {
-			tags = a.Tags
-		}
-	}
-	assert.Equal(t, []string{"temp", "night", "alice"}, tags, "bare's temp, and its task's night beside it")
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Night", Description: "Look at night.", Done: "Looked.", Tags: []string{"temp", "night"}})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		got, err := n.client.Task(ctx, created.ID)
+		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "no recipe carries every one of its tags")
+	}, 15*time.Second, 50*time.Millisecond, "no recipe carries night, so the task waits rather than run on bare (ADR-0107)")
+	got, err := n.client.Task(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.Assignee)
 }
 
 func TestANodeWithUnconvertedConferralDoesNotStart(t *testing.T) {
