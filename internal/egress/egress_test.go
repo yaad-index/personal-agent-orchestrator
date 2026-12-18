@@ -26,6 +26,7 @@ func TestContract(t *testing.T) {
 			Dial:          f.Dial,
 			UpstreamRoots: f.UpstreamRoots,
 			SystemBundle:  f.SystemBundle,
+			Carries:       f.Carries,
 		}
 	})
 }
@@ -72,13 +73,46 @@ func TestAnAgentsEgressIsServedAgainInTheDirectoryItWasLeft(t *testing.T) {
 	assert.Error(t, err, "not twice")
 }
 
-func TestAnEgressThatInjectsIsNotServedAgain(t *testing.T) {
+// TestAnEgressThatInjectsIsServedAgainWithItsPlaceholdersAndTrust pins
+// ADR-0109 across a restart: a standing agent's variables and trust were set
+// at its launch, so the run served again keeps them.
+func TestAnEgressThatInjectsIsServedAgainWithItsPlaceholdersAndTrust(t *testing.T) {
 	dir := t.TempDir()
+	pol := core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}}
+	first, err := (&egress.Driver{Dir: dir, SystemBundle: os.DevNull}).Open(context.Background(), "a", pol)
+	require.NoError(t, err)
+	caBefore, err := os.ReadFile(filepath.Join(dir, "a", "ca.pem"))
+	require.NoError(t, err)
+	info, err := os.Stat(filepath.Join(dir, "a", "ca-key.pem"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the authority's key is its owner's alone")
+
+	// The node restarts: a new driver serves the run again in its directory.
+	d := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	again, err := d.Reopen(context.Background(), "a", pol)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close("a") })
+	assert.Equal(t, envOf(first.Env)["T"], envOf(again.Env)["T"], "the placeholder its variable holds")
+	caAfter, err := os.ReadFile(filepath.Join(dir, "a", "ca.pem"))
+	require.NoError(t, err)
+	assert.Equal(t, caBefore, caAfter, "the trust it already has")
+
+	other := core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example", "h2.example"}, Env: "T"}}}
+	d2 := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	require.NoError(t, d.Close("a"))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "a"), 0o700))
-	d := &egress.Driver{Dir: dir}
-	_, err := d.Reopen(context.Background(), "a", core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}})
-	assert.ErrorContains(t, err, "cannot be served again")
-	assert.DirExists(t, filepath.Join(dir, "a"))
+	_, err = d2.Reopen(context.Background(), "a", other)
+	require.NoError(t, err, "a run whose kept trust no longer fits is given a new one")
+	t.Cleanup(func() { _ = d2.Close("a") })
+}
+
+func envOf(env []string) map[string]string {
+	m := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		m[k] = v
+	}
+	return m
 }
 
 func TestAnEgressThatCannotBeOpenedSaysWhy(t *testing.T) {
@@ -89,4 +123,38 @@ func TestAnEgressThatCannotBeOpenedSaysWhy(t *testing.T) {
 	_, err := d.Open(context.Background(), "a", core.EgressPolicy{Pass: []string{"h.example"}})
 	require.Error(t, err)
 	assert.NoDirExists(t, filepath.Join(dir, "a"), "what was made for it is removed")
+}
+
+// TestAnOpenEgressIsServedAgainAtTheSameAddress pins ADR-0109 across a
+// restart for an agent that is not confined: its HTTPS_PROXY was set at its
+// launch, so the run served again listens where it points.
+func TestAnOpenEgressIsServedAgainAtTheSameAddress(t *testing.T) {
+	dir := t.TempDir()
+	pol := core.EgressPolicy{Open: true, Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}}
+	first := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	eg, err := first.Open(context.Background(), "a", pol)
+	require.NoError(t, err)
+	addr := envOf(eg.Env)["HTTPS_PROXY"]
+	// The node stops: its listener goes, its directory stays.
+	d := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	require.NoError(t, first.Close("a"))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "a"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "addr"), []byte(strings.TrimPrefix(addr, "http://")), 0o600))
+	again, err := d.Reopen(context.Background(), "a", pol)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close("a") })
+	assert.Equal(t, addr, envOf(again.Env)["HTTPS_PROXY"], "where the agent's variable already points")
+	c, err := net.Dial("tcp", strings.TrimPrefix(addr, "http://"))
+	require.NoError(t, err, "served")
+	_ = c.Close()
+
+	// A port taken meanwhile is an error, not a silent move.
+	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = blocker.Close() })
+	require.NoError(t, d.Close("a"))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "a"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "addr"), []byte(blocker.Addr().String()), 0o600))
+	_, err = d.Reopen(context.Background(), "a", pol)
+	assert.Error(t, err)
 }

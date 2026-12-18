@@ -37,9 +37,10 @@ func testPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
 		mcpSock:    filepath.Join(state, socketsDir, "mcp.sock"),
 		runSecrets: filepath.Join(state, "run-secrets"),
 		inbox:      filepath.Join(state, inboxDir),
-		pending:    map[string]*core.InjectRule{},
+		pending:    map[string]bool{},
 		confined:   map[string]bool{},
 		pass:       func(p core.Profile) []string { return p.Egress.Pass },
+		secrets:    o.Secrets,
 	}
 	e.setListen("127.0.0.1:7433")
 	return e, o
@@ -53,17 +54,38 @@ func writeRoots(t *testing.T) string {
 	return p
 }
 
-func TestAnAgentThatIsNotATaskAgentIsLaunchedAsBefore(t *testing.T) {
-	e, _ := testPlane(t)
+// TestAnAgentThatIsNotATaskAgentRunsBehindAnOpenEgress pins ADR-0109 point 1
+// for an agent not confined: its command is as before, and its https goes
+// through an open egress that gives it each secret's placeholder.
+func TestAnAgentThatIsNotATaskAgentRunsBehindAnOpenEgress(t *testing.T) {
+	e, o := testPlane(t)
 	cmd, env, err := e.wrap(core.Profile{Name: "standing"}, "claude --x", []string{"A=1"})
 	require.NoError(t, err)
-	assert.Equal(t, "claude --x", cmd)
-	assert.Equal(t, []string{"A=1"}, env)
+	t.Cleanup(func() { _ = e.stop("standing") })
+	assert.Equal(t, "claude --x", cmd, "not confined")
+	vars := envVars(env)
+	assert.Equal(t, "1", vars["A"])
+	assert.True(t, strings.HasPrefix(vars["HTTPS_PROXY"], "http://127.0.0.1:"), vars["HTTPS_PROXY"])
+	assert.Empty(t, vars["HTTP_PROXY"], "its plain http goes out as before")
+	require.NotEmpty(t, vars["ACME_TOKEN"], "the placeholder of the secret pao injects")
+	assert.NotContains(t, strings.Join(env, "\n"), "the-real-value")
+	marker, err := os.ReadFile(filepath.Join(o.StateDir, "egress", "standing", againMarker))
+	require.NoError(t, err)
+	assert.Equal(t, openMarker, string(marker), "served again, open, if pao restarts while it runs")
+}
+
+func envVars(env []string) map[string]string {
+	vars := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		vars[k] = v
+	}
+	return vars
 }
 
 func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 	e, o := testPlane(t)
-	require.NoError(t, e.register("one-1", injectRule(o, "token")))
+	require.NoError(t, e.register("one-1"))
 	t.Cleanup(func() { _ = e.stop("one-1") })
 	workdir := filepath.Join(o.StateDir, "temp", "one-1")
 	cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: workdir, Egress: core.EgressProfile{Pass: []string{"api.model.example"}}}, "claude --x", []string{"A=1"})
@@ -104,6 +126,7 @@ func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 	cmd, _, err = e.wrap(core.Profile{Name: "one-1"}, "claude --x", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "claude --x", cmd, "a stopped agent is no longer registered")
+	require.NoError(t, e.stop("one-1"))
 }
 
 func TestATaskAgentsPassHostsIncludeItsBackendsOwn(t *testing.T) {
@@ -113,24 +136,23 @@ func TestATaskAgentsPassHostsIncludeItsBackendsOwn(t *testing.T) {
 		asked = append(asked, p.Name)
 		return append([]string{"api.model.example"}, p.Egress.Pass...)
 	}
-	require.NoError(t, e.register("one-1", nil))
+	require.NoError(t, e.register("one-1"))
 	t.Cleanup(func() { _ = e.stop("one-1") })
-	// A pass host that is also an inject host is refused by the proxy, so the
-	// backend's own host reaching the policy shows as that refusal.
-	require.NoError(t, e.register("one-2", &core.InjectRule{Secret: "token", Hosts: []string{"api.model.example"}, Env: "T"}))
-	t.Cleanup(func() { _ = e.stop("one-2") })
 	_, _, err := e.wrap(core.Profile{Name: "one-1"}, "claude", nil)
 	require.NoError(t, err)
-	_, _, err = e.wrap(core.Profile{Name: "one-2"}, "claude", nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "api.model.example")
+	// A pass host a secret is put into calls to is intercepted instead: a
+	// call to it with no placeholder goes on untouched.
+	require.NoError(t, e.register("one-2"))
+	t.Cleanup(func() { _ = e.stop("one-2") })
+	_, _, err = e.wrap(core.Profile{Name: "one-2", Egress: core.EgressProfile{Pass: []string{"api.acme.example"}}}, "claude", nil)
+	require.NoError(t, err)
 	assert.Equal(t, []string{"one-1", "one-2"}, asked)
 }
 
 func TestATaskAgentWaitsForTheMCPAddress(t *testing.T) {
 	e, _ := testPlane(t)
 	e.setListen("")
-	require.NoError(t, e.register("one-1", nil))
+	require.NoError(t, e.register("one-1"))
 	_, _, err := e.wrap(core.Profile{Name: "one-1"}, "claude", nil)
 	assert.Error(t, err)
 }
@@ -139,16 +161,14 @@ func TestWhereTheNodeCannotConfine(t *testing.T) {
 	e, o := testPlane(t)
 	e.why = errors.New("no user namespaces")
 
-	err := e.register("one-1", injectRule(o, "token"))
-	require.Error(t, err)
-	assert.False(t, errors.Is(err, errUnconfined), "a secret to inject is refused, not run unconfined")
-	assert.Contains(t, err.Error(), `"token"`)
-
-	err = e.register("one-2", nil)
-	assert.ErrorIs(t, err, errUnconfined, "a task-agent with nothing to inject runs, declared unconfined")
-	cmd, _, err := e.wrap(core.Profile{Name: "one-2"}, "claude", nil)
+	err := e.register("one-1")
+	assert.ErrorIs(t, err, errUnconfined, "a task-agent runs, declared unconfined")
+	cmd, env, err := e.wrap(core.Profile{Name: "one-1"}, "claude", nil)
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.stop("one-1") })
 	assert.Equal(t, "claude", cmd)
+	assert.NotEmpty(t, envVars(env)["ACME_TOKEN"], "behind an open egress, its secrets still put in there (ADR-0109)")
+	_ = o
 }
 
 func TestAnInjectRuleIsTheSecretsOwnConfiguration(t *testing.T) {
@@ -281,8 +301,9 @@ func TestAnAgentInAutoModeWhereTheNodeCannotConfineRunsAsBeforeAndIsAsked(t *tes
 	e.why = errors.New("no user namespaces")
 	cmd, env, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir()}, "claude", []string{"A=1"})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.stop("auto-1") })
 	assert.Equal(t, "claude", cmd)
-	assert.Equal(t, []string{"A=1"}, env)
+	assert.Equal(t, "1", envVars(env)["A"])
 	assert.False(t, e.confinedNow("auto-1"))
 	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("auto-1"))
 	assert.Equal(t, core.ModePlan, e.modeInEffect(func(string) core.Mode { return core.ModePlan })("auto-1"), "a narrower mode needs no confinement")
@@ -293,7 +314,7 @@ func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
 	p := core.Profile{Name: "auto-1", Workdir: t.TempDir()}
 	_, _, err := e.wrap(p, "claude", nil)
 	require.NoError(t, err)
-	require.NoError(t, e.register("one-1", nil))
+	require.NoError(t, e.register("one-1"))
 	_, _, err = e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir()}, "claude", nil)
 	require.NoError(t, err)
 	_, _, err = e.wrap(core.Profile{Name: "auto-2", Workdir: t.TempDir()}, "claude", nil)
@@ -402,7 +423,7 @@ func TestAnAutoAgentsSSHDirectoryIsPutAtItsHomesSSH(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "claude", cmd, "an agent in ask mode is given no ssh")
 
-	require.NoError(t, e.register("task-1", nil))
+	require.NoError(t, e.register("task-1"))
 	cmd, _, err = e.wrap(core.Profile{Name: "task-1", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.stop("task-1") })
