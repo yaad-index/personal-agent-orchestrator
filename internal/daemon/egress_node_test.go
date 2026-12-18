@@ -59,8 +59,16 @@ func TestATaskWithASecretToInjectRunsAndIsNeverWrittenOut(t *testing.T) {
 		got, err := n.client.Task(ctx, created.ID)
 		return err == nil && got.Assignee != ""
 	}, 15*time.Second, 50*time.Millisecond)
-	left, _ := os.ReadDir(filepath.Join(n.stateDir, "run-secrets"))
-	assert.Empty(t, left, "an injected secret is never written out as a file")
+	// Each running agent has a directory there for file-held secrets; an
+	// injected secret is in none of them.
+	var written []string
+	_ = filepath.WalkDir(filepath.Join(n.stateDir, "run-secrets"), func(p string, e os.DirEntry, err error) error {
+		if err == nil && !e.IsDir() {
+			written = append(written, p)
+		}
+		return nil
+	})
+	assert.Empty(t, written, "an injected secret is never written out as a file")
 }
 
 // confinedAgent checks, from inside its pane, what a confined task-agent can
