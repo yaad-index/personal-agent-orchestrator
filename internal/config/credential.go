@@ -13,6 +13,20 @@ func (o Orchestrator) BoundToProvider(name string) bool {
 	return name != "" && slices.ContainsFunc(o.Providers, func(p Provider) bool { return p.CredentialSecret == name })
 }
 
+// BoundToSpeech reports whether the secret named name is the transcription
+// endpoint's credential, which is its own.
+func (o Orchestrator) BoundToSpeech(name string) bool {
+	return name != "" && o.Speech != nil && o.Speech.Secret == name
+}
+
+// ForAgents reports whether the secret named name is one an agent may be
+// given: a configured secret that no server, provider, grant, the node's ssh
+// or the transcription endpoint holds as its own.
+func (o Orchestrator) ForAgents(name string) bool {
+	_, ok := o.Secret(name)
+	return ok && !o.BoundToUpstream(name) && !o.BoundToProvider(name) && !o.BoundToGrant(name) && !o.BoundToSSH(name) && !o.BoundToSpeech(name)
+}
+
 // credentialPlace is where a credential's value is read from: an environment
 // variable of the daemon's, or a file.
 type credentialPlace struct {

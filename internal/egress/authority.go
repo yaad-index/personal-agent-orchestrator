@@ -10,6 +10,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -67,6 +70,61 @@ func newAuthority(agent string, hosts []string) (*authority, error) {
 		pem:   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		leafs: map[string]*tls.Certificate{},
 	}, nil
+}
+
+// caKeyFile is where a run's authority's key is kept, beside its certificate
+// in ca.pem, so the run served again after a restart keeps the trust the
+// agent already has. The run's directory is hidden from every agent.
+const caKeyFile = "ca-key.pem"
+
+func (a *authority) save(dir string) error {
+	der, err := x509.MarshalECPrivateKey(a.key)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, caKeyFile), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o600)
+}
+
+// loadAuthority returns the authority kept in dir, if it is there, vouches
+// for exactly hosts, and has a day of life left; nil otherwise.
+func loadAuthority(dir string, hosts []string) *authority {
+	cb, err := os.ReadFile(filepath.Join(dir, "ca.pem"))
+	if err != nil {
+		return nil
+	}
+	kb, err := os.ReadFile(filepath.Join(dir, caKeyFile))
+	if err != nil {
+		return nil
+	}
+	cblk, _ := pem.Decode(cb)
+	kblk, _ := pem.Decode(kb)
+	if cblk == nil || kblk == nil {
+		return nil
+	}
+	cert, err := x509.ParseCertificate(cblk.Bytes)
+	if err != nil {
+		return nil
+	}
+	key, err := x509.ParseECPrivateKey(kblk.Bytes)
+	if err != nil {
+		return nil
+	}
+	if !time.Now().Add(24*time.Hour).Before(cert.NotAfter) || !sameSet(cert.PermittedDNSDomains, hosts) {
+		return nil
+	}
+	return &authority{cert: cert, key: key, pem: cb, leafs: map[string]*tls.Certificate{}}
+}
+
+func sameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			return false
+		}
+	}
+	return true
 }
 
 // leaf returns the certificate the proxy shows the agent for host.

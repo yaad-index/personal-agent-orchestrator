@@ -307,13 +307,14 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			s.Forget(access.Agent(agent))
 		}
 	}
-	// A task's secret is put in place for the one run that needs it, and gone
-	// when that agent's session ends; at start no run is under way, so whatever
-	// is left is swept (ADR-0036 point 3).
+	// A secret that names no hosts is given as a file to each agent that
+	// carries one of its tags, while it does (ADR-0109 point 1); at start no
+	// session is under way, so whatever is left is swept.
 	secrets := &runsecret.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "run-secrets"), Resolve: resolveSecret(cfg.Orchestrator, secretValues)}
 	if err := secrets.Sweep(); err != nil {
 		return fmt.Errorf("sweep run secrets: %w", err)
 	}
+	fileSecrets := fileSecretsOf(cfg.Orchestrator)
 	// Every task-agent runs behind the egress plane where the node can confine
 	// it (ADR-0049); pao's MCP is also served on a socket, so a confined agent
 	// reaches it through its own network's forward.
@@ -321,6 +322,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, backends.Table().Pass)
 	// An agent in auto or skip mode runs confined too, with none of pao's home but
 	// what is bound back (ADR-0097).
+	// A secret with tags is put into an agent's calls only while the agent
+	// carries one of them, read at each request (ADR-0109).
+	egressPl.drv.Carries = carried
 	egressPl.home, _ = os.UserHomeDir()
 	egressPl.binds = func(p core.Profile) (rw, ro []string) { return backends.Table().HomeBinds(p, egressPl.home) }
 	egressPl.kept = keptDirs
@@ -341,7 +345,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			if u := mcpURL.Load(); u != nil {
 				env = append(env, backend.EnvMCPURL+"="+*u)
 			}
-			return append(env, secrets.Env(agent)...)
+			// Where each file-held secret is, there or not: whether it is
+			// follows the agent's tags, with no relaunch (ADR-0109).
+			return append(env, secrets.Env(agent, fileSecrets.names())...)
 		}),
 		control.WithCommand(func(p core.Profile) (string, []string, error) {
 			// The node's profile defaults apply to every agent, a temporary one's
@@ -350,6 +356,14 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			s, err := backends.Table().Command(p, launch.For(p))
 			if err != nil {
 				return "", nil, err
+			}
+			// Its secrets' directory is made before its confinement keeps it,
+			// and filled for the tags it carries now.
+			if err := secrets.Open(p.Name); err != nil {
+				return "", nil, fmt.Errorf("run secrets: %w", err)
+			}
+			if err := secrets.Sync(p.Name, fileSecrets.granted(carried(p.Name))); err != nil {
+				slog.Warn("an agent's file-held secrets could not all be put in place", "agent", p.Name, "error", err)
 			}
 			command, env, err := egressPl.wrap(p, s.Command, s.Env)
 			if err != nil {
@@ -727,7 +741,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			slog.Warn("could not warn the operator", "error", err)
 		}
 	}
-	dispatcher.OneOffs = taskOneOffs{mgr: mgr, secrets: secrets, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
+	dispatcher.OneOffs = taskOneOffs{mgr: mgr, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
 	dispatcher.SecretPath = secrets.Path
 	triggers.Warn, triggers.Tell = warnOperators, remindOwner(layer, notifyLabel)
 	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
@@ -741,7 +755,6 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	dispatcher.Warn = warnOperators
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
-	tasks.Proxied = taskToolReach.Proxied
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
@@ -836,6 +849,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return registered || configured(agent) || mgr.Recorded(agent)
 	})
 	go retirer.Run(ctx)
+	go keepSecretsInStep(ctx, secrets, fileSecrets, carried)
 	adapters, err := wireChannels(cfg, creds, table, layer, ids, rejects)
 	if err != nil {
 		return err

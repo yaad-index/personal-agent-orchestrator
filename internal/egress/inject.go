@@ -11,14 +11,17 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"slices"
 	"strings"
 	"sync"
 )
 
-// injector proxies the agent's requests for host on to the real host, with the
-// run's secret for host filled into their headers.
+// injector proxies the agent's requests for host on to the real host, with
+// the secret whose placeholder a request carries filled into its headers.
+// Each request's value is resolved for it alone, put in only if the agent
+// carries one of the secret's tags at that moment, and overwritten once the
+// response is passed on (ADR-0109).
 func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
-	ru := r.inject[host]
 	transport := &http.Transport{
 		DialContext: func(ctx contextT, _, _ string) (net.Conn, error) {
 			return d.dial(ctx, net.JoinHostPort(host, "443"))
@@ -26,67 +29,118 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 		TLSClientConfig:    &tls.Config{RootCAs: d.UpstreamRoots, ServerName: host, MinVersion: tls.VersionTLS12},
 		DisableCompression: true,
 	}
-	rp := &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme = "https"
-			pr.Out.URL.Host = host
-			pr.Out.Host = host
-			fill(pr.Out.Header, ru)
-			// An echo can be scrubbed only from a body that can be read.
-			pr.Out.Header.Set("Accept-Encoding", "identity")
-		},
-		Transport:      transport,
-		ModifyResponse: func(resp *http.Response) error { return scrub(resp, r.pairs) },
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			d.log().Warn("egress: upstream failed", "agent", r.agent, "host", host, "err", err)
-			w.WriteHeader(http.StatusBadGateway)
-		},
-		ErrorLog: discardLog,
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if foreign(req.Header, r, ru) {
-			d.log().Warn("egress: refused another secret's placeholder", "agent", r.agent, "host", host)
+		if foreign(req.Header, r, host) {
+			d.log().Warn("egress: refused another host's placeholder", "agent", r.agent, "host", host)
 			http.Error(w, "this placeholder is not for this host", http.StatusForbidden)
 			return
+		}
+		var pairs []pair
+		for _, ru := range r.inject[host] {
+			if !carries(req.Header, ru.placeholder) {
+				continue
+			}
+			if !d.mayResolve(r.agent, ru) {
+				d.log().Warn("egress: refused a secret the agent does not carry a tag of", "agent", r.agent, "host", host, "secret", ru.secret)
+				http.Error(w, "this agent does not carry a tag of secret "+ru.secret, http.StatusForbidden)
+				clearPairs(pairs)
+				return
+			}
+			value, err := d.Secrets.Resolve(ru.secret)
+			if err == nil {
+				value, err = headerValue(value)
+			}
+			if err != nil {
+				d.log().Warn("egress: a secret could not be resolved", "agent", r.agent, "host", host, "secret", ru.secret, "err", err)
+				http.Error(w, "secret "+ru.secret+" could not be resolved", http.StatusBadGateway)
+				clearPairs(pairs)
+				return
+			}
+			pairs = append(pairs, pair{value: value, placeholder: []byte(ru.placeholder)})
+		}
+		defer clearPairs(pairs)
+		rp := &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.Out.URL.Scheme = "https"
+				pr.Out.URL.Host = host
+				pr.Out.Host = host
+				for _, p := range pairs {
+					fill(pr.Out.Header, p)
+				}
+				// An echo can be scrubbed only from a body that can be read.
+				pr.Out.Header.Set("Accept-Encoding", "identity")
+			},
+			Transport:      transport,
+			ModifyResponse: func(resp *http.Response) error { return scrub(resp, pairs) },
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+				d.log().Warn("egress: upstream failed", "agent", r.agent, "host", host, "err", err)
+				w.WriteHeader(http.StatusBadGateway)
+			},
+			ErrorLog: discardLog,
 		}
 		rp.ServeHTTP(w, req)
 	}), transport
 }
 
-// fill replaces the rule's placeholder with its value in every header, and in
+// mayResolve reports whether agent may have ru's secret put in now: the
+// secret lists no tags, or the agent carries one of them, read afresh.
+func (d *Driver) mayResolve(agent string, ru *rule) bool {
+	if len(ru.tags) == 0 {
+		return true
+	}
+	if d.Carries == nil {
+		return false
+	}
+	have := d.Carries(agent)
+	return slices.ContainsFunc(ru.tags, func(t string) bool { return slices.Contains(have, t) })
+}
+
+// carries reports whether a header carries ph, as it is or in a Basic
+// authorization's decoded user:password.
+func carries(h http.Header, ph string) bool {
+	for _, vs := range h {
+		for _, v := range vs {
+			dec, _ := basic(v)
+			if strings.Contains(v, ph) || strings.Contains(dec, ph) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func clearPairs(pairs []pair) {
+	for _, p := range pairs {
+		clear(p.value)
+	}
+}
+
+// fill replaces the pair's placeholder with its value in every header, and in
 // a Basic authorization's decoded user:password. Only headers are filled: a
-// placeholder in the URL or the body goes out as it is. A copy of the value is
-// made only for a header that carries the placeholder; the filled header is
-// itself a string the runtime cannot clear, so clearing at Close covers the
-// run's own copy, not every request that used it.
-func fill(h http.Header, ru *rule) {
-	ph := ru.placeholder
+// placeholder in the URL or the body goes out as it is.
+func fill(h http.Header, p pair) {
+	ph := string(p.placeholder)
 	for k, vs := range h {
 		for i, v := range vs {
 			if strings.EqualFold(k, "Authorization") {
 				if dec, ok := basic(v); ok && strings.Contains(dec, ph) {
-					vs[i] = "Basic " + base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(dec, ph, string(ru.value))))
+					vs[i] = "Basic " + base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(dec, ph, string(p.value))))
 					continue
 				}
 			}
 			if strings.Contains(v, ph) {
-				vs[i] = strings.ReplaceAll(v, ph, string(ru.value))
+				vs[i] = strings.ReplaceAll(v, ph, string(p.value))
 			}
 		}
 	}
 }
 
-// foreign reports whether a header carries a placeholder of a rule other than
-// the host's own.
-func foreign(h http.Header, r *run, own *rule) bool {
-	for _, vs := range h {
-		for _, v := range vs {
-			dec, _ := basic(v)
-			for _, ru := range r.rules {
-				if ru != own && (strings.Contains(v, ru.placeholder) || strings.Contains(dec, ru.placeholder)) {
-					return true
-				}
-			}
+// foreign reports whether a header carries the placeholder of a secret that
+// is not for host.
+func foreign(h http.Header, r *run, host string) bool {
+	for _, ru := range r.rules {
+		if !slices.Contains(ru.hosts, host) && carries(h, ru.placeholder) {
+			return true
 		}
 	}
 	return false

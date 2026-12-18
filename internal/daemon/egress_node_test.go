@@ -24,7 +24,9 @@ import (
 const injectedValue = "sk-TEST-INJECTED-VALUE-7731"
 
 // injectNode starts a node with one recipe, a task-agent from which takes
-// tasks tagged team, and a secret configured for injection.
+// tasks tagged team and solo, and a secret configured for injection. The
+// configured agent carries team but not solo, so a task tagged solo runs on
+// a one-off.
 func injectNode(t *testing.T, recipe string, optFns ...func(*Options)) *node {
 	t.Helper()
 	t.Setenv("PAO_TEST_INJECT_SECRET", injectedValue)
@@ -33,7 +35,7 @@ func injectNode(t *testing.T, recipe string, optFns ...func(*Options)) *node {
 		rdir := filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(recipe, "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team]\n", 1)
+		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, solo]\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -45,21 +47,28 @@ func injectNode(t *testing.T, recipe string, optFns ...func(*Options)) *node {
 	}, append([]func(*Options){func(o *Options) { o.DispatchEvery = 50 * time.Millisecond }}, optFns...)...)
 }
 
-func TestATaskWithASecretToInjectIsRefusedWhereTheNodeCannotConfine(t *testing.T) {
+// TestATaskWithASecretToInjectRunsAndIsNeverWrittenOut pins ADR-0109
+// point 1: confinement is no condition. The agent runs behind an open egress
+// that puts the secret in, and the value is never written out as a file.
+func TestATaskWithASecretToInjectRunsAndIsNeverWrittenOut(t *testing.T) {
 	n := injectNode(t, goodRecipe("fake"))
 	ctx := context.Background()
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
-		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, `needs secret "acme" injected`)
+		return err == nil && got.Assignee != ""
 	}, 15*time.Second, 50*time.Millisecond)
-	got, err := n.client.Task(ctx, created.ID)
-	require.NoError(t, err)
-	assert.Empty(t, got.Assignee)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "refused rather than run unconfined")
-	left, _ := os.ReadDir(filepath.Join(n.stateDir, "run-secrets"))
-	assert.Empty(t, left, "an injected secret is never written out as a file")
+	// Each running agent has a directory there for file-held secrets; an
+	// injected secret is in none of them.
+	var written []string
+	_ = filepath.WalkDir(filepath.Join(n.stateDir, "run-secrets"), func(p string, e os.DirEntry, err error) error {
+		if err == nil && !e.IsDir() {
+			written = append(written, p)
+		}
+		return nil
+	})
+	assert.Empty(t, written, "an injected secret is never written out as a file")
 }
 
 // confinedAgent checks, from inside its pane, what a confined task-agent can
@@ -107,7 +116,7 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	require.NoError(t, os.MkdirAll(other, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(other, "note.txt"), []byte("not yours"), 0o600))
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "acme"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
 	require.Eventually(t, func() bool {
