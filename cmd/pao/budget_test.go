@@ -25,7 +25,7 @@ func TestBudgetShowsEachAccountsStateFigureAndHeadroom(t *testing.T) {
 		})
 	})
 	var out bytes.Buffer
-	require.NoError(t, BudgetCmd{NodeFlags: s.flags(t)}.run(&out))
+	require.NoError(t, BudgetShowCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Equal(t, "GET /v1/budget", s.path)
 	assert.Regexp(t, `local\s+unmetered\s+no budget\s+headroom`, out.String())
 	assert.Regexp(t, `sub\s+readable\s+week 93% left\s+five-hour 54% left\s+read 2026-11-21T18:00:00Z\s+headroom`, out.String())
@@ -37,6 +37,44 @@ func TestBudgetShowsEachAccountsStateFigureAndHeadroom(t *testing.T) {
 func TestBudgetWithNoAccountsSaysSo(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, []local.BudgetJSON{}) })
 	var out bytes.Buffer
-	require.NoError(t, BudgetCmd{NodeFlags: s.flags(t)}.run(&out))
+	require.NoError(t, BudgetShowCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Equal(t, "no accounts configured\n", out.String())
+}
+
+func TestBudgetShowsAnOverrideBesideTheFault(t *testing.T) {
+	at := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, []local.BudgetJSON{
+			{Account: "sub", State: "fault", Fault: "usage endpoint answered HTTP 429", Since: at, Headroom: true,
+				Override: &local.BudgetOverrideJSON{SetAt: at, Until: at.Add(time.Hour)}},
+		})
+	})
+	var out bytes.Buffer
+	require.NoError(t, BudgetShowCmd{NodeFlags: s.flags(t)}.run(&out))
+	assert.Regexp(t, `sub\s+fault\s+FAULT since 2026-12-18T18:00:00Z\s+usage endpoint answered HTTP 429\s+headroom \(budget override until 2026-12-18T19:00:00Z\)`, out.String())
+}
+
+func TestBudgetOverrideAsksTheNodeAndSaysUntilWhen(t *testing.T) {
+	at := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, local.BudgetOverrideJSON{SetAt: at, Until: at.Add(2 * time.Hour)})
+	})
+	var out bytes.Buffer
+	require.NoError(t, BudgetOverrideCmd{NodeFlags: s.flags(t), Account: "sub", For: 2 * time.Hour}.run(&out))
+	assert.Equal(t, "PUT /v1/budget/sub/override", s.path)
+	assert.JSONEq(t, `{"for":"2h0m0s"}`, s.body)
+	assert.Equal(t, "Bearer tok", s.auth)
+	assert.Contains(t, out.String(), "account sub: budget override until 2026-12-18T20:00:00Z.")
+
+	require.NoError(t, BudgetOverrideCmd{NodeFlags: s.flags(t), Account: "sub"}.run(&out))
+	assert.JSONEq(t, `{}`, s.body, "no time: the node's default")
+	assert.ErrorContains(t, BudgetOverrideCmd{NodeFlags: s.flags(t), Account: "sub", For: -time.Minute}.run(&out), "--for must be positive")
+}
+
+func TestBudgetClearEndsTheOverride(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	var out bytes.Buffer
+	require.NoError(t, BudgetClearCmd{NodeFlags: s.flags(t), Account: "sub"}.run(&out))
+	assert.Equal(t, "DELETE /v1/budget/sub/override", s.path)
+	assert.Equal(t, "account sub: budget override ended\n", out.String())
 }

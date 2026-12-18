@@ -64,6 +64,41 @@ func (h headroomOf) Headroom(account string, rule core.BudgetRule) bool {
 	return h[account] && rule.Floor <= 50
 }
 
+func (headroomOf) Overriding(string) (time.Time, bool) { return time.Time{}, false }
+
+// overridden is a headroom whose accounts in until have it only through the
+// operator's budget override (ADR-0108).
+type overridden struct {
+	headroomOf
+	until map[string]time.Time
+}
+
+func (o overridden) Overriding(account string) (time.Time, bool) {
+	u, ok := o.until[account]
+	return u, ok
+}
+
+// A dispatch that ran with no real budget read says so in the task's log, a
+// running agent's and a one-off's alike (ADR-0108 point 6).
+func TestADispatchUnderABudgetOverrideSaysSoInTheTasksLog(t *testing.T) {
+	until := time.Date(2026, 12, 18, 21, 0, 0, 0, time.UTC)
+	h := overridden{headroomOf{"sub": true, "other": true}, map[string]time.Time{"sub": until}}
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}, {Name: "wasp", Tags: []string{"s"}, Account: "other", Running: true}}}
+	d, s := dispatcher(t, opGrants("r", "s"), fleet, h)
+	under, plain := create(t, s, access.Operator, "r"), create(t, s, access.Operator, "s")
+	d.Pass(context.Background())
+	assert.Equal(t, "assigned to bee, under the operator's budget override on account sub until 2026-12-18T21:00:00Z: its budget cannot be read", last(get(t, s, under.ID)).Text)
+	assert.Equal(t, "assigned to wasp", last(get(t, s, plain.ID)).Text, "an account with a real read says nothing")
+
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"q", "temp"}, Account: "sub"}}}
+	d, s = oneOffDispatcher(t, opGrants("q"), &fakeFleet{}, h, o)
+	tk := create(t, s, access.Operator, "q")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	assert.Equal(t, "assigned to writer-a, a one-off from recipe writer, under the operator's budget override on account sub until 2026-12-18T21:00:00Z: its budget cannot be read", last(get(t, s, tk.ID)).Text)
+}
+
+func last(tk Task) LogEntry { return tk.Log[len(tk.Log)-1] }
+
 func dispatcher(t *testing.T, g grants, fleet *fakeFleet, h Headroom) (*Dispatcher, *Service) {
 	t.Helper()
 	s, _ := service(t, g)
@@ -347,7 +382,7 @@ func TestATaskTakenMeanwhileIsNotAssignedAgain(t *testing.T) {
 	taken := get(t, s, tk.ID)
 	taken.Assignee, taken.Status = "wasp", Assigned
 	require.NoError(t, s.Store.Put(FolderOpen, taken))
-	assert.False(t, d.assign(context.Background(), tk.ID, "bee"))
+	assert.False(t, d.assign(context.Background(), tk.ID, "bee", ""))
 	assert.Equal(t, "wasp", get(t, s, tk.ID).Assignee)
 	assert.Empty(t, fleet.sent("bee"))
 }

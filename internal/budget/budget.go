@@ -55,6 +55,10 @@ type Status struct {
 	RetryAt  time.Time
 	// Since is when the account entered its state.
 	Since time.Time
+	// Override is the operator's override on the account, when one holds
+	// (ADR-0108). It stands in only while State is Fault; the state shown is
+	// the reader's own either way.
+	Override *Override
 }
 
 // TransientError is a read that failed for a reason that passes; the last
@@ -102,6 +106,10 @@ type Book struct {
 	nextRead    map[string]time.Time
 	// told holds the accounts whose fault the operator was told of.
 	told map[string]bool
+	// overrides holds the operator's budget overrides (ADR-0108), kept in
+	// overrideFile when one is set.
+	overrides    map[string]Override
+	overrideFile string
 }
 
 // Option configures a Book.
@@ -153,7 +161,8 @@ func WithNotices(onFault, onClear func(Status)) Option {
 func New(accounts []config.Account, newReader func(config.Account) (Reader, error), opts ...Option) *Book {
 	b := &Book{readers: map[string]Reader{}, now: time.Now, statuses: map[string]Status{}, maxStale: DefaultMaxStale, every: time.Minute,
 		recheck: DefaultRecheck, notifyAfter: DefaultNotifyAfter,
-		failures: map[string]int{}, failedReads: map[string]int{}, nextRead: map[string]time.Time{}, told: map[string]bool{}}
+		failures: map[string]int{}, failedReads: map[string]int{}, nextRead: map[string]time.Time{}, told: map[string]bool{},
+		overrides: map[string]Override{}}
 	for _, o := range opts {
 		o(b)
 	}
@@ -171,6 +180,7 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 		b.readers[a.Name] = r
 		b.statuses[a.Name] = Status{Account: a.Name, State: Fault, Fault: "not read yet", Since: at}
 	}
+	b.loadOverrides()
 	return b
 }
 
@@ -189,6 +199,7 @@ func (b *Book) Poll(ctx context.Context) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	b.endOverrides()
 	for _, n := range names {
 		b.expire(n)
 		b.mu.Lock()
@@ -351,7 +362,7 @@ func (b *Book) Status(account string) Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if s, ok := b.statuses[account]; ok {
-		return b.aged(s)
+		return b.withOverride(b.aged(s))
 	}
 	if account == "" {
 		return Status{State: Fault, Fault: "the agent names no account"}
@@ -395,13 +406,23 @@ func (b *Book) expire(name string) {
 	}
 }
 
+// withOverride is s with the override that holds on its account, if any. The
+// caller holds b.mu.
+func (b *Book) withOverride(s Status) Status {
+	if o, ok := b.overrides[s.Account]; ok && b.now().Before(o.Until) {
+		s.Override = &o
+	}
+	return s
+}
+
 // All returns every account's status, by name.
 func (b *Book) All() []Status {
+	b.endOverrides()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := make([]Status, 0, len(b.statuses))
 	for _, s := range b.statuses {
-		out = append(out, b.aged(s))
+		out = append(out, b.withOverride(b.aged(s)))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Account < out[j].Account })
 	return out
@@ -410,8 +431,10 @@ func (b *Book) All() []Status {
 // Headroom reports whether work may be dispatched to an agent drawing on the
 // account, judged by the agent's own rule: an unmetered account always, a
 // readable one when every window the rule weighs keeps more than its floor, an
-// account at fault never (ADR-0035, ADR-0036 point 3).
+// account at fault only while the operator's override holds on it (ADR-0035,
+// ADR-0036 point 3, ADR-0108).
 func (b *Book) Headroom(account string, rule core.BudgetRule) bool {
+	b.endOverrides()
 	s := b.Status(account)
 	switch s.State {
 	case Unmetered:
@@ -424,6 +447,6 @@ func (b *Book) Headroom(account string, rule core.BudgetRule) bool {
 		}
 		return true
 	default:
-		return false
+		return s.Override != nil
 	}
 }

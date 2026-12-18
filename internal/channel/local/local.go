@@ -66,6 +66,7 @@ type Server struct {
 	identity   IdentityAPI
 	meshStatus func() MeshJSON
 	budget     func() []BudgetJSON
+	overrides  BudgetOverrides
 	tasks      TasksAPI
 	mounts     []mount
 	sessions   *webui.Sessions

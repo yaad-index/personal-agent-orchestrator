@@ -214,7 +214,10 @@ func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 // spawnFor starts a one-off agent from recipe for the task and assigns the task
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
-func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attachments, tags []string, owner access.Subject) {
+//
+// override is the note that the recipe's account has headroom only through the
+// operator's budget override, or empty (ADR-0108 point 6).
+func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attachments, tags []string, owner access.Subject, override string) {
 	defer func() {
 		d.end(d.spawning, id)
 		d.Kick()
@@ -244,7 +247,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 	if secret != "" {
 		t.Transcript = transcript
 	}
-	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from recipe %s", name, recipe)})
+	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from recipe %s%s", name, recipe, override)})
 	err = d.Svc.Store.Put(FolderOpen, t)
 	d.Svc.mu.Unlock()
 	if err != nil {
@@ -257,7 +260,18 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 		d.kill(ctx, owner, name)
 		return
 	}
+	logOverride(id, name, override)
 	d.pickedUp(ctx, t)
+}
+
+// recipeAccount is the account of the recipe named recipe.
+func (d *Dispatcher) recipeAccount(recipe string) string {
+	for _, r := range d.OneOffs.Recipes() {
+		if r.Name == recipe {
+			return r.Account
+		}
+	}
+	return ""
 }
 
 func (d *Dispatcher) injected(secret string) (string, []string, bool) {
