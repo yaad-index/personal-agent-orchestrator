@@ -92,6 +92,31 @@ func loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
 	return set, nil
 }
 
+// CheckRecipes checks the node's recipes as config check does: as they are
+// loaded, and each account a recipe names is one the node has. It returns a
+// note for each recipe that names no account: an agent may still be spawned
+// from it by hand, but no task's one-off starts from it, since an account
+// that cannot be read never has budget headroom.
+func CheckRecipes(o config.Orchestrator) ([]string, error) {
+	set, err := loadRecipes(o)
+	if err != nil {
+		return nil, err
+	}
+	var notes []string
+	for _, n := range set.Names() {
+		r, _ := set.Get(n)
+		account := r.AccountName()
+		if account == "" {
+			notes = append(notes, fmt.Sprintf("recipe %q (%s) names no account: no task's one-off will start from it", n, set.Path(n)))
+			continue
+		}
+		if err := o.CheckAccount(account); err != nil {
+			return nil, fmt.Errorf("%s: %w", set.Path(n), err)
+		}
+	}
+	return notes, nil
+}
+
 // tempAPI is the operator's view of the Manager and the harvest store, in the
 // shape the local channel serves. The channel's bearer token identifies the
 // operator, so every call is made as the operator.

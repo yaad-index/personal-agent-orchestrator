@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
@@ -97,7 +99,9 @@ type ConfigCheckCmd struct {
 }
 
 // Run implements config check.
-func (c ConfigCheckCmd) Run() error {
+func (c ConfigCheckCmd) Run() error { return c.run(os.Stdout) }
+
+func (c ConfigCheckCmd) run(w io.Writer) error {
 	cfg, err := config.Load(c.Path)
 	if err != nil {
 		return err
@@ -108,8 +112,17 @@ func (c ConfigCheckCmd) Run() error {
 	if err := checkSkills(cfg); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(os.Stdout, "ok: node %q, %d agent profile(s)\n", cfg.Orchestrator.Node, len(cfg.Profiles)); err != nil {
+	notes, err := daemon.CheckRecipes(cfg.Orchestrator)
+	if err != nil {
 		return err
+	}
+	if _, err := fmt.Fprintf(w, "ok: node %q, %d agent profile(s)\n", cfg.Orchestrator.Node, len(cfg.Profiles)); err != nil {
+		return err
+	}
+	for _, n := range notes {
+		if _, err := fmt.Fprintln(w, "note: "+n); err != nil {
+			return err
+		}
 	}
 	if m := cfg.Orchestrator.ManagedPath(); m != "" {
 		n := 0
@@ -119,7 +132,7 @@ func (c ConfigCheckCmd) Run() error {
 			}
 		}
 		// The file pao writes is named, so it is never a surprise (ADR-0055).
-		_, err = fmt.Fprintf(os.Stdout, "managed by pao: %s, %d channel(s)\n", m, n)
+		_, err = fmt.Fprintf(w, "managed by pao: %s, %d channel(s)\n", m, n)
 	}
 	return err
 }
