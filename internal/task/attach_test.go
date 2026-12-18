@@ -127,7 +127,7 @@ func TestAProxiedToolNoAgentReachesKeepsTheTaskWaitingAndOffOneOffs(t *testing.T
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "no recipe a one-off could start from carries a tag that reaches the attached tool search__query")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "every recipe that carries its tags is excluded: none reaches the attached tool search__query")
 	spawned, _ := o.snapshot()
 	assert.Empty(t, spawned)
 }
@@ -150,10 +150,11 @@ func TestAOneOffIsStartedForAProxiedToolItsTasksTagsCarry(t *testing.T) {
 
 // TestAOneOffReachesAToolItsRecipesTagCarries pins ADR-0068 point 6: a one-off
 // carries its recipe's tags as well as its task's, so a recipe whose own tag
-// carries the attached tool may start it.
+// carries the attached tool may start it, once it carries the task's too
+// (ADR-0107).
 func TestAOneOffReachesAToolItsRecipesTagCarries(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-plain", Tags: []string{"r"}, Account: "sub"}, {Name: "b-search", Tags: []string{"search"}, Account: "sub"}}}
-	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-plain", Tags: []string{"r"}, Account: "sub"}, {Name: "b-search", Tags: []string{"r", "search"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r", "search"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	d.Tools = toolReach{"search__query": {"#search"}}
 	n := newTask("r")
 	n.Attachments.Tools = []string{"search__query"}
@@ -161,7 +162,7 @@ func TestAOneOffReachesAToolItsRecipesTagCarries(t *testing.T) {
 	require.NoError(t, err)
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
 	spawned, _ := o.snapshot()
-	assert.Equal(t, []string{"operator b-search -> b-search-a"}, spawned, "a-plain covers more of the task but reaches no search tool")
+	assert.Equal(t, []string{"operator b-search -> b-search-a"}, spawned, "a-plain carries less beside the task's tags but reaches no search tool")
 }
 
 func TestATaskWithASecretAndAProxiedToolIsRefusedAtCreate(t *testing.T) {
@@ -271,7 +272,7 @@ func TestATaskWithACheckoutWaitsWhereNoRecipeChecksOut(t *testing.T) {
 	spawned, _ := o.snapshot()
 	assert.Empty(t, spawned)
 	require.NotEmpty(t, got.Log)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "it checks out pull/7/head, so it runs only on an agent started for it; it checks out pull/7/head, and no recipe a one-off could start from can: none has a git source with a dir")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "it checks out pull/7/head, so it runs only on an agent started for it; every recipe that carries its tags is excluded: none can check out pull/7/head: none has a git source with a dir")
 }
 
 func TestATaskChecksOutOnlyARef(t *testing.T) {

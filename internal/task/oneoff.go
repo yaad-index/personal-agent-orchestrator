@@ -34,7 +34,8 @@ type OneOffs interface {
 	// backend keeps its transcript, once it is ready. A secret, when named, is
 	// materialized for that agent's run alone; a checkout is the ref its
 	// working directory checks out.
-	// The agent carries the recipe's tags and tags (ADR-0068 point 6).
+	// The agent carries the recipe's tags and tags (ADR-0068 point 6), which
+	// the recipe already carries (ADR-0107).
 	Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (name, transcript string, err error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.
@@ -58,15 +59,15 @@ const (
 )
 
 // pickRecipe chooses the recipe to start a one-off from for t, or says why
-// there is none (ADR-0068 point 6): why for the task's log, which its owner
-// reads, and detail for the operator alone, since which recipes exist is not
-// an agent's to learn. Any recipe may start one: the one-off
-// carries the recipe's tags and t's, so a recipe need not already carry t's.
-// Only a recipe whose every such tag t's owner holds, and that reaches t's
-// attached tools, is a candidate. Among those it prefers the one carrying the
-// most of t's tags, so a selection tag on t picks the recipe that carries it,
-// then the one carrying the fewest tags t does not ask for, then the first by
-// name; the first of them with budget headroom is chosen.
+// there is none (ADR-0107, amending ADR-0068 point 6): why for the task's log,
+// which its owner reads, and detail for the operator alone, since which
+// recipes exist is not an agent's to learn. A recipe is a candidate only if it
+// already carries every one of t's tags, since its instructions and working
+// directory are what the one-off does, and adding t's tags does not change
+// them. A candidate must also be one whose every tag t's owner holds, that
+// reaches t's attached tools, and that carries one of the tags of t's attached
+// secret, if the secret lists any. Candidates are ranked by the fewest tags t
+// does not ask for, then by name; the first with budget headroom is chosen.
 func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
 	owner, err := access.ParseSubject(t.Owner)
 	if err != nil {
@@ -75,31 +76,36 @@ func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
 	holder := access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}
 	type fit struct {
 		Recipe
-		covered, extra int
+		extra int
 	}
 	var fits []fit
 	var unheld []string
-	var noTool string
-	noGit := false
+	var noTool, noSecret string
+	matched, noGit := false, false
 	for _, r := range d.OneOffs.Recipes() {
+		if !carries(r.Tags, t.Tags) {
+			continue
+		}
+		matched = true
 		if t.Attachments.Checkout != "" && !r.Checkouts {
 			noGit = true
 			continue
 		}
-		carried := oneOffTags(r.Tags, t.Tags)
-		if tag, missing := holder.Unheld(owner, access.Spawn, carried); missing {
+		if tag, missing := holder.Unheld(owner, access.Spawn, r.Tags); missing {
 			unheld = append(unheld, fmt.Sprintf("%s (%s)", r.Name, tag))
 			continue
 		}
-		if tool := d.unreached(carried, t); tool != "" {
+		if tool := d.unreached(r.Tags, t); tool != "" {
 			noTool = tool
+			continue
+		}
+		if !d.carriesSecret(r.Tags, t) {
+			noSecret = t.Attachments.Secret
 			continue
 		}
 		f := fit{Recipe: r}
 		for _, tag := range r.Tags {
-			if slices.Contains(t.Tags, tag) {
-				f.covered++
-			} else {
+			if !slices.Contains(t.Tags, tag) {
 				f.extra++
 			}
 		}
@@ -107,9 +113,6 @@ func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
 	}
 	sort.Slice(fits, func(i, j int) bool {
 		a, b := fits[i], fits[j]
-		if a.covered != b.covered {
-			return a.covered > b.covered
-		}
 		if a.extra != b.extra {
 			return a.extra < b.extra
 		}
@@ -120,17 +123,46 @@ func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
 			return f.Name, "", ""
 		}
 	}
-	switch {
-	case len(fits) > 0:
-		return "", "no recipe a one-off could start from has budget headroom", ""
-	case noTool != "":
-		return "", fmt.Sprintf("no recipe a one-off could start from carries a tag that reaches the attached tool %s", noTool), ""
-	case len(unheld) > 0:
-		return "", "its owner does not hold every tag of any recipe a one-off could start from", " (" + strings.Join(unheld, ", ") + ")"
-	case noGit:
-		return "", "it checks out " + t.Attachments.Checkout + ", and no recipe a one-off could start from can: none has a git source with a dir", ""
+	if len(fits) > 0 {
+		return "", "a recipe that carries its tags has no budget headroom", ""
 	}
-	return "", "no recipe to start a one-off from", ""
+	if !matched {
+		if len(d.OneOffs.Recipes()) == 0 {
+			return "", "no recipe to start a one-off from", ""
+		}
+		return "", "no recipe carries every one of its tags", ""
+	}
+	// Every recipe that carries its tags is excluded: each reason is named,
+	// so the operator knows which to fix.
+	var excluded []string
+	if len(unheld) > 0 {
+		excluded = append(excluded, "its owner does not hold every tag of any of them")
+	}
+	if noTool != "" {
+		excluded = append(excluded, "none reaches the attached tool "+noTool)
+	}
+	if noSecret != "" {
+		excluded = append(excluded, "none carries a tag of the attached secret "+noSecret)
+	}
+	if noGit {
+		excluded = append(excluded, "none can check out "+t.Attachments.Checkout+": none has a git source with a dir")
+	}
+	if len(unheld) > 0 {
+		detail = " (" + strings.Join(unheld, ", ") + ")"
+	}
+	return "", "every recipe that carries its tags is excluded: " + strings.Join(excluded, "; "), detail
+}
+
+// carriesSecret reports whether an agent carrying tags may resolve t's
+// attached secret: it carries one of the tags the secret lists, or the secret
+// lists none (ADR-0107 point 3, ADR-0044 point 2).
+func (d *Dispatcher) carriesSecret(tags []string, t Task) bool {
+	sec := t.Attachments.Secret
+	if sec == "" || d.Svc.SecretTags == nil {
+		return true
+	}
+	want := d.Svc.SecretTags(sec)
+	return len(want) == 0 || slices.ContainsFunc(want, func(tag string) bool { return slices.Contains(tags, tag) })
 }
 
 // unreached returns an attached proxied tool of t that an agent carrying tags
@@ -145,18 +177,6 @@ func (d *Dispatcher) unreached(tags []string, t Task) string {
 		}
 	}
 	return ""
-}
-
-// oneOffTags are the tags a one-off from a recipe carrying recipe carries for
-// a task carrying task: the recipe's, then the task's it lacks.
-func oneOffTags(recipe, task []string) []string {
-	out := slices.Clone(recipe)
-	for _, tag := range task {
-		if !slices.Contains(out, tag) {
-			out = append(out, tag)
-		}
-	}
-	return out
 }
 
 // begin marks id as having work in flight; it reports false if some already is.
