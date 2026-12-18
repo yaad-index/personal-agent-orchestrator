@@ -316,31 +316,40 @@ func paneEnv(t *testing.T, n *node, agent string) string {
 	return strings.ReplaceAll(string(b), "\x00", "\n")
 }
 
-func TestATasksSecretIsAFileForItsOneOffAloneAndGoneWithIt(t *testing.T) {
+// TestAHostlessSecretIsAFileForEachAgentCarryingItsTag pins ADR-0109 point
+// 1 for a secret that names no hosts: the agent carrying its tag takes the
+// task, as any task routes, and holds the value in a file of its own, named
+// by its path in a variable and in the brief, never by the value.
+func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 	const value = "sk-TEST-SECRET-VALUE-0451"
 	t.Setenv("PAO_TEST_REPORT_SECRET", value)
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		// The recipe carries "team", as the configured agent does: the secret
-		// is what sends the task to a one-off.
 		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
 		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team]\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
-		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET"}}
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"team"}}}
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Account = "local"
 		}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	// The configured agent is up and free, and would be preferred to a one-off.
 	_, err := n.client.Post(ctx, "human", "hello", "name", "a")
 	require.NoError(t, err)
 	for m := n.next(t); m.Sender != "a"; m = n.next(t) {
 	}
+
+	path := filepath.Join(n.stateDir, "run-secrets", "a", "report-api")
+	b, err := os.ReadFile(path)
+	require.NoError(t, err, "a carries team, so it has the secret from its launch, task or not")
+	assert.Equal(t, value, string(b))
+	env := paneEnv(t, n, "a")
+	assert.Contains(t, env, "PAO_SECRET_REPORT_API="+path+"\n", "the agent is given the path")
+	assert.NotContains(t, env, value, "never the value")
 
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Post the report", Description: "Post it.", Done: "Posted.", Tags: []string{"team"},
 		Attachments: task.Attachments{Secret: "report-api"}})
@@ -350,25 +359,14 @@ func TestATasksSecretIsAFileForItsOneOffAloneAndGoneWithIt(t *testing.T) {
 		got, err = n.client.Task(ctx, created.ID)
 		return err == nil && got.Assignee != ""
 	}, 15*time.Second, 50*time.Millisecond)
-	one := got.Assignee
-	assert.True(t, strings.HasPrefix(one, "fake-"), "not the configured agent a, though it carries team and is free: %s", one)
-
-	path := filepath.Join(n.stateDir, "run-secrets", one, "report-api")
-	b, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, value, string(b))
-	env := paneEnv(t, n, one)
-	assert.Contains(t, env, "PAO_SECRET_REPORT_API="+path+"\n", "the agent is given the path")
-	// And its brief names the file, for an agent that has no shell to read a
+	assert.Equal(t, "a", got.Assignee, "the running agent carrying its tag, not a one-off (ADR-0109 point 2)")
+	// Its brief names the file, for an agent that has no shell to read a
 	// variable with: the fake agent echoes each line it is given.
-	for m := n.next(t); m.Sender != one || !strings.Contains(m.Text, "the file "+path); m = n.next(t) {
+	for m := n.next(t); m.Sender != "a" || !strings.Contains(m.Text, "the file "+path); m = n.next(t) {
 		assert.NotContains(t, m.Text, value)
 	}
-	assert.NotContains(t, env, value, "never the value")
-	assert.NotContains(t, paneEnv(t, n, "a"), "PAO_SECRET_", "and no other agent is given anything")
-	assert.NotContains(t, paneEnv(t, n, "a"), value, "nor inherits the variable the node read it from")
 
-	// The value is in no task file, and in nothing the operator or a channel saw.
+	// The value is in no task file.
 	files, err := filepath.Glob(filepath.Join(n.stateDir, "tasks", "*", "*.yaml"))
 	require.NoError(t, err)
 	for _, f := range files {
@@ -376,20 +374,9 @@ func TestATasksSecretIsAFileForItsOneOffAloneAndGoneWithIt(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(fb), value, f)
 	}
-
 	_, err = n.client.CancelTask(ctx, created.ID, "")
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		got, err = n.client.Task(ctx, created.ID)
-		return err == nil && got.Removed
-	}, 15*time.Second, 50*time.Millisecond)
-	assert.NoFileExists(t, path, "gone with the agent")
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "its transcript was removed", "and so is its transcript")
-	assert.NoDirExists(t, filepath.Join(n.stateDir, "run-secrets", one))
-	hs, err := n.client.Harvests(ctx, "")
-	require.NoError(t, err)
-	require.Len(t, hs, 1)
-	assert.NotContains(t, fmt.Sprint(hs[0]), value)
+	assert.FileExists(t, path, "the task's end takes nothing from an agent that still carries the tag")
 }
 
 func TestLeftoverRunSecretsAreSweptAtStart(t *testing.T) {
@@ -432,20 +419,20 @@ func TestASecretIsWipedWhenItsOneOffFailsToStart(t *testing.T) {
 		// A transcript format the node has no reader for: the spawn is refused
 		// after the secret was put in place.
 		body := strings.Replace(tempRecipe("@@SCRIPT@@", "broken", "READY>", "no-such-format"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team]\n", 1)
+		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, solo]\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET"}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "report-api"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
 		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "a one-off from recipe broken could not be started")
 	}, 15*time.Second, 50*time.Millisecond)
-	left, err := os.ReadDir(filepath.Join(n.stateDir, "run-secrets"))
+	left, err := filepath.Glob(filepath.Join(n.stateDir, "run-secrets", "broken-*"))
 	require.NoError(t, err)
 	assert.Empty(t, left, "nothing of the secret is left behind")
 }

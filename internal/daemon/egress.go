@@ -34,13 +34,18 @@ type egressPlane struct {
 	// confined agent; listen is pao's MCP address, forwarded to mcpSock.
 	mask, keep      []string
 	listen, mcpSock string
-	runSecrets      string
+	// runSecrets holds each agent's file-held secrets, a directory per agent,
+	// which a confined agent keeps its own of (ADR-0109).
+	runSecrets string
 	// inbox holds each agent's media, one directory per agent (ADR-0066); a
 	// confined agent sees its own (ADR-0080).
 	inbox string
 
 	// pass gives a profile's pass hosts: its backend's own and its own.
 	pass func(core.Profile) []string
+	// secrets are the node's secrets; each one pao injects is given to every
+	// agent as a placeholder (ADR-0109).
+	secrets []config.Secret
 
 	// home is pao's home directory, which an agent in auto mode sees none of
 	// but what is bound back in (ADR-0097); binds gives what of it a
@@ -58,7 +63,7 @@ type egressPlane struct {
 	ssh func(p core.Profile) *core.SSHReach
 
 	mu      sync.Mutex
-	pending map[string]*core.InjectRule
+	pending map[string]bool
 	// confined holds each agent whose session was started confined, until
 	// it stops: only there is auto mode in effect (ADR-0097 point 4).
 	confined map[string]bool
@@ -103,7 +108,8 @@ func linkSocket(sock, old string) error {
 // from the environment at start. sockDir holds pao's sockets.
 func newEgressPlane(o config.Orchestrator, self string, fromEnv map[string]string, sockDir, mcpSock string, pass func(core.Profile) []string) *egressPlane {
 	e := &egressPlane{
-		pass: pass,
+		pass:    pass,
+		secrets: o.Secrets,
 		drv: &egress.Driver{Dir: filepath.Join(o.StateDir, "egress"),
 			Secrets: core.SecretResolverFunc(resolveSecret(o, fromEnv)), SSHKey: sshKey(o, fromEnv)},
 		self:       self,
@@ -112,7 +118,7 @@ func newEgressPlane(o config.Orchestrator, self string, fromEnv map[string]strin
 		mcpSock:    mcpSock,
 		runSecrets: filepath.Join(o.StateDir, "run-secrets"),
 		inbox:      filepath.Join(o.StateDir, inboxDir),
-		pending:    map[string]*core.InjectRule{},
+		pending:    map[string]bool{},
 		confined:   map[string]bool{},
 	}
 	if self == "" {
@@ -156,49 +162,56 @@ func nodeMasks(o config.Orchestrator) []string {
 	return m
 }
 
-// register records agent as a task-agent before it starts, with the secret to
-// inject into its calls, if any. Where the node cannot confine, a secret to
-// inject is refused and anything else returns errUnconfined: the agent runs
-// as before, and the caller says so.
-func (e *egressPlane) register(agent string, inject *core.InjectRule) error {
+// register records agent as a task-agent before it starts, so it is started
+// confined where the node can confine. Where the node cannot, it returns
+// errUnconfined: the agent runs behind an open egress, and the caller says
+// so.
+func (e *egressPlane) register(agent string) error {
 	if e.why != nil {
-		if inject != nil {
-			return fmt.Errorf("task needs secret %q injected, and %v; it is refused rather than run unconfined", inject.Secret, e.why)
-		}
 		return fmt.Errorf("%w: %v", errUnconfined, e.why)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.pending[agent] = inject
+	e.pending[agent] = true
 	return nil
 }
 
-// wrap returns the pane command and environment for p: confined behind its
-// own proxy for a registered task-agent, and for an agent in auto or skip mode
-// with a default-deny view of pao's home besides (ADR-0097, ADR-0104); unchanged
-// for any other. An agent in auto or skip mode on a node that cannot confine
-// runs as before, and the gate asks it as in ask mode.
+// wrap returns the pane command and environment for p. Every agent is given
+// a placeholder for each secret pao injects, put in at its egress while it
+// carries one of the secret's tags (ADR-0109). A registered task-agent, and an
+// agent in auto or skip mode, is confined behind its own proxy, the latter
+// with a default-deny view of pao's home besides (ADR-0097, ADR-0104); any
+// other agent, and every agent on a node that cannot confine, runs unconfined
+// behind an open egress, which only its https reaches. An agent in auto or
+// skip mode on a node that cannot confine is asked as in ask mode.
 func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string, []string, error) {
 	auto := e.mode != nil && e.mode(p.Name).Confined()
 	e.mu.Lock()
 	delete(e.confined, p.Name)
-	inject, task := e.pending[p.Name]
+	task := e.pending[p.Name]
 	listen := e.listen
 	e.mu.Unlock()
 	if !task && auto && e.why != nil {
 		slog.Warn("an agent in auto or skip mode runs unconfined, so it is asked as in ask mode", "agent", p.Name, "reason", e.why)
-		return command, env, nil
 	}
-	if !task && !auto {
-		return command, env, nil
+	if (!task && !auto) || e.why != nil {
+		eg, err := e.drv.Open(context.Background(), p.Name, core.EgressPolicy{Open: true, Inject: e.injectRules()})
+		if err != nil {
+			return "", nil, err
+		}
+		if !task {
+			if err := os.WriteFile(filepath.Join(e.drv.Dir, p.Name, againMarker), []byte(openMarker), 0o600); err != nil {
+				_ = e.drv.Close(p.Name)
+				return "", nil, fmt.Errorf("egress: %w", err)
+			}
+		}
+		return command, append(env, eg.Env...), nil
 	}
 	if listen == "" {
 		return "", nil, errors.New("egress: pao's MCP address is not known yet")
 	}
-	pol := core.EgressPolicy{Pass: e.pass(p)}
-	if inject != nil {
-		pol.Inject = []core.InjectRule{*inject}
-	}
+	pol := core.EgressPolicy{Inject: e.injectRules()}
+	pol.Pass = passLess(e.pass(p), pol.Inject)
 	if auto && e.ssh != nil {
 		pol.SSH = e.ssh(p)
 	}
@@ -246,19 +259,56 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 }
 
 // againMarker marks an agent's egress directory as one to serve again if pao
-// restarts while the agent runs: an agent in auto mode's, whose policy has
-// nothing to inject.
-const againMarker = "serve-again"
+// restarts while the agent runs: an agent in auto mode's, and an agent's that
+// runs unconfined, whose marker holds openMarker.
+const (
+	againMarker = "serve-again"
+	openMarker  = "open"
+)
+
+// injectRules are a rule for each secret pao injects, with the tags one of
+// which an agent must carry for it to be put in (ADR-0109).
+func (e *egressPlane) injectRules() []core.InjectRule {
+	var out []core.InjectRule
+	for _, s := range e.secrets {
+		if s.Inject == nil {
+			continue
+		}
+		out = append(out, core.InjectRule{Secret: s.Name, Hosts: slices.Clone(s.Inject.Hosts), Env: s.Inject.Env, Tags: slices.Clone(s.Tags)})
+	}
+	return out
+}
+
+// passLess is pass without the hosts a secret is put into calls to: such a
+// host is intercepted, and a call to it with no placeholder goes on
+// untouched.
+func passLess(pass []string, rules []core.InjectRule) []string {
+	var out []string
+	for _, h := range pass {
+		if !slices.ContainsFunc(rules, func(r core.InjectRule) bool { return slices.Contains(r.Hosts, h) }) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
 
 // adopt serves again the proxy of an agent taken back after a restart, if its
 // session was started confined by the run before, and holds it confined: the
 // confinement it was started in is still the one it runs in. It reports
 // whether it did.
 func (e *egressPlane) adopt(p core.Profile) (bool, error) {
-	if _, err := os.Stat(filepath.Join(e.drv.Dir, p.Name, againMarker)); err != nil {
+	marker, err := os.ReadFile(filepath.Join(e.drv.Dir, p.Name, againMarker))
+	if err != nil {
 		return false, nil
 	}
-	pol := core.EgressPolicy{Pass: e.pass(p)}
+	if string(marker) == openMarker {
+		if _, err := e.drv.Reopen(context.Background(), p.Name, core.EgressPolicy{Open: true, Inject: e.injectRules()}); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	pol := core.EgressPolicy{Inject: e.injectRules()}
+	pol.Pass = passLess(e.pass(p), pol.Inject)
 	if e.ssh != nil {
 		pol.SSH = e.ssh(p)
 	}

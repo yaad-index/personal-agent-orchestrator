@@ -32,6 +32,11 @@ type EgressPolicy struct {
 	Inject []InjectRule
 	// SSH, when set, carries the agent's ssh (ADR-0104 point 5).
 	SSH *SSHReach
+	// Open, for an agent that is not confined, reaches every host the policy
+	// does not intercept, at any port, and is served on loopback: only the
+	// agent's https is sent through it, and only a call carrying a
+	// placeholder is touched (ADR-0109).
+	Open bool
 }
 
 // SSHReach is the ssh an agent's proxy carries: to the hosts its tags name,
@@ -57,6 +62,10 @@ type InjectRule struct {
 	Secret string
 	Hosts  []string
 	Env    string
+	// Tags, when set, are the tags one of which the agent must carry, at
+	// the moment of each request, for the value to be put in (ADR-0044
+	// point 2, ADR-0109): a grant or a revocation holds at once.
+	Tags []string
 }
 
 // Egress is what the agent's launch needs from an opened policy.

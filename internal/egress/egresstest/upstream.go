@@ -61,7 +61,7 @@ func startUpstream(t *testing.T) *upstream {
 	require.NoError(t, err)
 	leafTmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "upstream"},
-		DNSNames:  []string{"a.test", "a2.test", "b.test", "pass.test", "other.test"},
+		DNSNames:  []string{"a.test", "a2.test", "b.test", "pass.test", "other.test", "x.test", "anywhere.test"},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

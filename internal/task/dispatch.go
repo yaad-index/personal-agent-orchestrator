@@ -66,18 +66,18 @@ type Dispatcher struct {
 	OneOffs OneOffs
 	// Liveness, when set, says whether an assignee has gone quiet.
 	Liveness Liveness
-	// Injected, when set, says whether a secret is put into a one-off's calls
-	// by the egress proxy, with the variable holding its placeholder and the
-	// hosts it is filled in for, so the brief says so instead of a file.
+	// Injected, when set, gives the variable an agent holds a secret's
+	// placeholder in and the hosts its value is put in at (ADR-0109), for
+	// the brief.
 	Injected func(secret string) (env string, hosts []string, ok bool)
-	// SecretPath, when set, says where a one-off's secret is put, so its brief
-	// can name the file as well as the variable: an agent with no shell cannot
-	// read a variable. The path is not the secret (ADR-0036 point 3).
-	SecretPath func(agent, secret string) (string, error)
 	// Warn, when set, tells the operator of something pao could not do that
 	// leaves a risk behind, such as a transcript of a run with a secret it
 	// could not remove.
 	Warn func(text string)
+	// SecretPath, when set, says where agent's file of a secret that names no
+	// hosts is, so the brief can name the file as well as the variable: an
+	// agent with no shell cannot read a variable. The path is not the secret.
+	SecretPath func(agent, secret string) (string, error)
 	// Tools, when set, says which attached tools are pao's proxied tools and
 	// who reaches them. An attachment grants nothing; such a tool only narrows
 	// the agents a task can go to (ADR-0036 point 2).
@@ -335,11 +335,6 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	if err != nil {
 		return "", fmt.Sprintf("its owner %q is not a subject", t.Owner)
 	}
-	if t.Attachments.Secret != "" {
-		// A running agent's environment cannot be made for one run alone, so a
-		// task with a secret runs on a one-off started for it (ADR-0036 point 3).
-		return "", "it names a secret, so it runs only on an agent started for it"
-	}
 	if t.Attachments.Checkout != "" {
 		// A running agent's working directory is not at the ref, so a task
 		// that checks one out runs on a one-off made from it.
@@ -348,7 +343,9 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	var free, withHeadroom []Candidate
 	carriers := 0
 	for _, c := range candidates {
-		if !carries(c.Tags, t.Tags) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
+		// A task's secret goes to an agent that carries one of its tags, as
+		// any agent that does holds its placeholder (ADR-0109 point 2).
+		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
 			continue
 		}
 		carriers++
@@ -361,6 +358,8 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		}
 	}
 	switch {
+	case carriers == 0 && d.secretTags(t) != nil:
+		return "", fmt.Sprintf("no agent its owner may reach, and that reaches its tools, carries every tag of %s and one of its secret %s's, %s", strings.Join(t.Tags, ", "), t.Attachments.Secret, strings.Join(d.secretTags(t), ", "))
 	case carriers == 0:
 		return "", fmt.Sprintf("no agent its owner may reach, and that reaches its tools, carries every tag of %s", strings.Join(t.Tags, ", "))
 	case len(free) == 0:
@@ -441,7 +440,7 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent string) bool {
 		slog.Warn("dispatch: could not assign a task", "task", id, "agent", agent, "error", err)
 		return false
 	}
-	if err := d.Fleet.Deliver(ctx, agent, t.Owner, Brief(t)); err != nil {
+	if err := d.Fleet.Deliver(ctx, agent, t.Owner, d.brief(t, agent)); err != nil {
 		slog.Warn("dispatch: could not tell the agent of its task", "task", id, "agent", agent, "error", err)
 		d.unassign(id, agent, err)
 		return false
@@ -480,8 +479,8 @@ func (d *Dispatcher) unassign(id, agent string, why error) {
 // Brief is the message an agent is given its task in.
 func Brief(t Task) string { return BriefWith(t, "") }
 
-// BriefWith is Brief naming secretPath, the file the task's secret is in for
-// this run, beside the variable that holds it.
+// BriefWith is Brief naming secretPath, the file the task's secret is in,
+// beside the variable that holds its path.
 func BriefWith(t Task, secretPath string) string {
 	return brief(t, func(sec string) string {
 		// The name and where to find it: a secret's value never crosses a
@@ -490,8 +489,25 @@ func BriefWith(t Task, secretPath string) string {
 		if secretPath != "" {
 			where = fmt.Sprintf("the file %s (its path is also in $%s)", secretPath, runsecret.EnvName(sec))
 		}
-		return fmt.Sprintf("Secret: %s. Its value is in %s, for this run only. Read it with a file-reading tool. Never print, log, commit or copy the value anywhere.\n", sec, where)
+		return fmt.Sprintf("Secret: %s. Its value is in %s. Read it with a file-reading tool. Never print, log, commit or copy the value anywhere.\n", sec, where)
 	})
+}
+
+// brief is the message agent is given t in: its secret, if any, as the
+// variable it holds the placeholder in and the hosts the value is put in at,
+// or, for a secret that names no hosts, as the file it is in (ADR-0109).
+func (d *Dispatcher) brief(t Task, agent string) string {
+	sec := t.Attachments.Secret
+	if env, hosts, ok := d.injected(sec); ok {
+		return BriefInjected(t, env, hosts)
+	}
+	path := ""
+	if sec != "" && d.SecretPath != nil {
+		if p, err := d.SecretPath(agent, sec); err == nil {
+			path = p
+		}
+	}
+	return BriefWith(t, path)
 }
 
 // BriefInjected is Brief for a task whose secret is put into the agent's calls

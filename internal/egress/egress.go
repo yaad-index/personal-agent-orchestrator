@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -50,10 +51,13 @@ const BridgeAddr = confine.BridgeAddr
 // The names the trust files and the proxy address are given in. Each runtime
 // reads its own, so all are set.
 var (
-	proxyVars   = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"}
-	bundleVars  = []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO"}
-	extraVars   = []string{"NODE_EXTRA_CA_CERTS"}
-	noProxyVars = []string{"NO_PROXY", "no_proxy"}
+	proxyVars = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"}
+	// httpsProxyVars are the variables an open run sets: only https goes to
+	// its proxy.
+	httpsProxyVars = []string{"HTTPS_PROXY", "https_proxy"}
+	bundleVars     = []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO"}
+	extraVars      = []string{"NODE_EXTRA_CA_CERTS"}
+	noProxyVars    = []string{"NO_PROXY", "no_proxy"}
 )
 
 const noProxy = "localhost,127.0.0.1,::1"
@@ -100,6 +104,10 @@ type Driver struct {
 	// Now is the clock an operator's ssh allow is timed by. Nil is the
 	// system's.
 	Now func() time.Time
+	// Carries gives the tags an agent carries now, read at each request
+	// that would put in a secret with tags (ADR-0109). Nil carries none, so
+	// only a secret with no tags is put in.
+	Carries func(agent string) []string
 
 	mu     sync.Mutex
 	runs   map[string]*run
@@ -115,9 +123,12 @@ type run struct {
 	ln     net.Listener
 	ca     *authority
 	pass   map[string]bool
-	inject map[string]*rule
+	inject map[string][]*rule
 	rules  []*rule
-	pairs  []pair
+	// open says the run reaches every host it does not intercept, as an
+	// agent that is not confined does: only its calls carrying a placeholder
+	// are touched.
+	open bool
 	// ssh are the address:port hosts the run's ssh reaches unasked; nil
 	// where the run carries no ssh.
 	ssh     map[string]bool
@@ -130,14 +141,22 @@ type run struct {
 	wg    sync.WaitGroup
 }
 
+// rule is one secret the run may put into the agent's calls. It holds no
+// value: the value is resolved for each request that carries the placeholder
+// and overwritten once the request is done (ADR-0109 point 3).
 type rule struct {
 	secret      string
 	placeholder string
-	value       []byte
+	hosts       []string
+	// tags, when set, are the tags one of which the agent must carry, at the
+	// moment of the request, for the value to be put in (ADR-0044 point 2).
+	tags []string
 }
 
-// Open validates p, resolves its secrets, and starts serving the agent's
-// egress. The agent must not have an open policy.
+// Open validates p and starts serving the agent's egress. The agent must not
+// have an open policy. A secret is not resolved here but at each request that
+// puts it in, so one that cannot be resolved fails that request, never the
+// agent's launch.
 func (d *Driver) Open(_ context.Context, agent string, p core.EgressPolicy) (core.Egress, error) {
 	if !namePattern.MatchString(agent) {
 		return core.Egress{}, fmt.Errorf("agent name %q", agent)
@@ -162,20 +181,28 @@ func (d *Driver) Open(_ context.Context, agent string, p core.EgressPolicy) (cor
 	}
 	d.runs[agent] = r
 	d.start(r)
-	return core.Egress{Env: env, Socket: r.ln.Addr().String(), SSHDir: r.sshDir}, nil
+	return r.egress(env), nil
+}
+
+// egress is what the agent's launch needs from r: a run that is not open is
+// reached at its Unix socket, an open one at its loopback address, which env
+// already names.
+func (r *run) egress(env []string) core.Egress {
+	eg := core.Egress{Env: env, SSHDir: r.sshDir}
+	if !r.open {
+		eg.Socket = r.ln.Addr().String()
+	}
+	return eg
 }
 
 // Reopen serves the agent's egress again in the directory a previous run of
 // the node left for it, so a confined command started then, which still sees
 // that directory, reaches the new proxy at the socket it already knew. Only a
-// policy with nothing to inject can be served again: an injected secret's
-// placeholder and authority were the previous run's.
+// run's placeholders and authority are kept in that directory, so the agent's
+// variables and its trust still hold for the run served again.
 func (d *Driver) Reopen(_ context.Context, agent string, p core.EgressPolicy) (core.Egress, error) {
 	if !namePattern.MatchString(agent) {
 		return core.Egress{}, fmt.Errorf("agent name %q", agent)
-	}
-	if len(p.Inject) > 0 {
-		return core.Egress{}, fmt.Errorf("egress for %s: a policy that injects a secret cannot be served again", agent)
 	}
 	if err := validate(p); err != nil {
 		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
@@ -197,7 +224,7 @@ func (d *Driver) Reopen(_ context.Context, agent string, p core.EgressPolicy) (c
 	}
 	d.runs[agent] = r
 	d.start(r)
-	return core.Egress{Env: env, Socket: r.ln.Addr().String(), SSHDir: r.sshDir}, nil
+	return r.egress(env), nil
 }
 
 // start serves the run's proxy and, where it carries ssh, its key's agent.
@@ -211,31 +238,29 @@ func (d *Driver) start(r *run) {
 }
 
 func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, env []string, err error) {
-	r = &run{agent: agent, pass: map[string]bool{}, inject: map[string]*rule{}, conns: map[net.Conn]struct{}{}}
+	r = &run{agent: agent, pass: map[string]bool{}, inject: map[string][]*rule{}, conns: map[net.Conn]struct{}{}, open: p.Open}
 	for _, h := range p.Pass {
 		r.pass[h] = true
 	}
+	kept := map[string]string{}
+	if again {
+		kept = readPlaceholders(filepath.Join(d.Dir, agent))
+	}
 	var injectHosts []string
 	for _, ir := range p.Inject {
-		value, err := d.Secrets.Resolve(ir.Secret)
-		if err == nil {
-			value, err = headerValue(value)
+		ph := kept[ir.Secret]
+		if ph == "" {
+			if ph, err = newPlaceholder(); err != nil {
+				return nil, nil, err
+			}
 		}
-		if err != nil {
-			r.wipe()
-			return nil, nil, fmt.Errorf("secret %q: %w", ir.Secret, err)
-		}
-		ph, err := newPlaceholder()
-		if err != nil {
-			r.wipe()
-			return nil, nil, err
-		}
-		ru := &rule{secret: ir.Secret, placeholder: ph, value: value}
+		ru := &rule{secret: ir.Secret, placeholder: ph, hosts: slices.Clone(ir.Hosts), tags: slices.Clone(ir.Tags)}
 		r.rules = append(r.rules, ru)
-		r.pairs = append(r.pairs, pair{value: value, placeholder: []byte(ph)})
 		for _, h := range ir.Hosts {
-			r.inject[h] = ru
-			injectHosts = append(injectHosts, h)
+			if len(r.inject[h]) == 0 {
+				injectHosts = append(injectHosts, h)
+			}
+			r.inject[h] = append(r.inject[h], ru)
 		}
 		env = append(env, ir.Env+"="+ph)
 	}
@@ -268,8 +293,10 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 		r.dir = ""
 		return nil, nil, fmt.Errorf("egress for %s: %w", agent, err)
 	}
-	for _, v := range proxyVars {
-		env = append(env, v+"=http://"+BridgeAddr)
+	if !r.open {
+		for _, v := range proxyVars {
+			env = append(env, v+"=http://"+BridgeAddr)
+		}
 	}
 	// Loopback inside the agent's network holds only pao's own forwards, which
 	// are reached directly, never through the proxy.
@@ -277,8 +304,16 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 		env = append(env, v+"="+noProxy)
 	}
 	if len(injectHosts) > 0 {
-		if r.ca, err = newAuthority(agent, injectHosts); err != nil {
-			return nil, nil, err
+		if again {
+			r.ca = loadAuthority(r.dir, injectHosts)
+		}
+		if r.ca == nil {
+			if r.ca, err = newAuthority(agent, injectHosts); err != nil {
+				return nil, nil, err
+			}
+			if err := r.ca.save(r.dir); err != nil {
+				return nil, nil, err
+			}
 		}
 		caFile := filepath.Join(r.dir, "ca.pem")
 		bundleFile := filepath.Join(r.dir, "bundle.pem")
@@ -304,6 +339,35 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 		if err := d.openSSH(r, p.SSH); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := writePlaceholders(r.dir, r.rules); err != nil {
+		return nil, nil, err
+	}
+	if r.open {
+		// An agent that is not confined reaches its proxy on loopback, at a
+		// port of the system's choosing; only its https is sent there, so
+		// its plain http goes out as before.
+		// Served again, it listens where the agent's variables already
+		// point; a port taken meanwhile is an error, and the agent needs
+		// restarting to be given a new one.
+		addr := "127.0.0.1:0"
+		if again {
+			b, err := os.ReadFile(filepath.Join(r.dir, portFile))
+			if err != nil {
+				return nil, nil, fmt.Errorf("egress for %s: no port kept to serve it at again: %w", agent, err)
+			}
+			addr = strings.TrimSpace(string(b))
+		}
+		if r.ln, err = net.Listen("tcp", addr); err != nil {
+			return nil, nil, fmt.Errorf("egress for %s: %w", agent, err)
+		}
+		if err := os.WriteFile(filepath.Join(r.dir, portFile), []byte(r.ln.Addr().String()), 0o600); err != nil {
+			return nil, nil, err
+		}
+		for _, v := range httpsProxyVars {
+			env = append(env, v+"=http://"+r.ln.Addr().String())
+		}
+		return r, env, nil
 	}
 	if r.ln, err = net.Listen("unix", filepath.Join(r.dir, "proxy.sock")); err != nil {
 		return nil, nil, err
@@ -353,17 +417,46 @@ func (d *Driver) Close(agent string) error {
 	return err
 }
 
-// wipe overwrites the run's secret values; the run is not used again.
+// wipe drops what the run holds of its key's agent; the run is not used
+// again. It holds no secret value: each is resolved for one request.
 func (r *run) wipe() {
-	for _, ru := range r.rules {
-		clear(ru.value)
-	}
 	if r.keyring != nil {
 		_ = r.keyring.RemoveAll()
 	}
 	if r.agentLn != nil {
 		_ = r.agentLn.Close()
 	}
+}
+
+// placeholdersFile keeps a run's placeholders, one "secret placeholder" a
+// line, so the run served again after a restart gives the agent the ones its
+// variables already hold. A placeholder is not the secret.
+const placeholdersFile = "placeholders"
+
+// portFile keeps the loopback address an open run is served at, so the run
+// served again listens where the agent's variables point.
+const portFile = "addr"
+
+func readPlaceholders(dir string) map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile(filepath.Join(dir, placeholdersFile))
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if name, ph, ok := strings.Cut(line, " "); ok && strings.HasPrefix(ph, "pao-placeholder-") {
+			out[name] = ph
+		}
+	}
+	return out
+}
+
+func writePlaceholders(dir string, rules []*rule) error {
+	var b strings.Builder
+	for _, ru := range rules {
+		fmt.Fprintf(&b, "%s %s\n", ru.secret, ru.placeholder)
+	}
+	return os.WriteFile(filepath.Join(dir, placeholdersFile), []byte(b.String()), 0o600)
 }
 
 func (d *Driver) log() *slog.Logger {
@@ -427,14 +520,18 @@ func (d *Driver) handle(r *run, c net.Conn) {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	conn := &bufConn{Conn: c, r: br}
 	if port != "443" {
+		if r.open {
+			d.tunnelTo(conn, net.JoinHostPort(host, port))
+			return
+		}
 		d.connectSSH(r, conn, host, port)
 		return
 	}
 	switch {
-	case r.inject[host] != nil:
+	case len(r.inject[host]) > 0:
 		d.log().Info("egress: intercepting", "agent", r.agent, "host", host)
 		d.intercept(r, conn, host)
-	case r.pass[host]:
+	case r.pass[host] || r.open:
 		d.log().Info("egress: tunnelling", "agent", r.agent, "host", host)
 		d.tunnelTo(conn, net.JoinHostPort(host, "443"))
 	default:
@@ -556,7 +653,12 @@ func validate(p core.EgressPolicy) error {
 			return fmt.Errorf("secret %q names no host", ir.Secret)
 		}
 		for _, h := range ir.Hosts {
-			if err := host(h, "inject for "+ir.Secret); err != nil {
+			// Several secrets may share a host: the placeholder a request
+			// carries says which is put in.
+			if seen[h] == "inject" {
+				continue
+			}
+			if err := host(h, "inject"); err != nil {
 				return err
 			}
 		}

@@ -70,8 +70,6 @@ type Service struct {
 	// point 2): a task naming it must carry one of them. None leaves it to
 	// any task. It may be nil.
 	SecretTags func(name string) []string
-	// Proxied says whether a tool is one of pao's proxied tools. It may be nil.
-	Proxied func(tool string) bool
 	// TaskAdmin says whether a tag's bundle marks it a task-admin tag, read
 	// afresh (ADR-0071 point 1). Nil marks none.
 	TaskAdmin func(tag string) bool
@@ -131,15 +129,7 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 			return Task{}, fmt.Errorf("%w: secret %q may be named only by a task carrying one of the tags %s", ErrBadRequest, sec, strings.Join(want, ", "))
 		}
 	}
-	if t.Attachments.Secret != "" && s.Proxied != nil {
-		for _, tool := range t.Attachments.Tools {
-			if s.Proxied(tool) {
-				// A secret runs only on an agent started for the task, and a
-				// new agent reaches no proxied tool: such a task could never run.
-				return Task{}, fmt.Errorf("%w: a task with a secret runs only on an agent started for it, which cannot reach the proxied tool %s; split it into two tasks", ErrBadRequest, tool)
-			}
-		}
-	}
+
 	if _, ok := s.unheld(who, t.Tags); ok {
 		return Task{}, ErrNotFound
 	}
