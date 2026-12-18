@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.12.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.11.0...pao-v0.12.0) (2026-12-18)
+
+
+### Features
+
+* a secret's tag is its access, for every agent (ADR-0109) ([#472](https://github.com/yaad-index/personal-agent-orchestrator/issues/472)) ([e8727f6](https://github.com/yaad-index/personal-agent-orchestrator/commit/e8727f6c6c004ed45154d06ab54436846ce0fad9))
+* **budget:** the operator may override an unreadable account's budget for a while (ADR-0108) ([#473](https://github.com/yaad-index/personal-agent-orchestrator/issues/473)) ([08d8a5b](https://github.com/yaad-index/personal-agent-orchestrator/commit/08d8a5bd293fe1ef8102049e57868932aae2c99c))
+* **gate:** danger levels come from named groups the operator owns ([#464](https://github.com/yaad-index/personal-agent-orchestrator/issues/464)) ([e773ff9](https://github.com/yaad-index/personal-agent-orchestrator/commit/e773ff91f39623f95d79dd967e9fdb50863379fa))
+* **task:** a one-off starts only from a recipe carrying the task's tags ([#467](https://github.com/yaad-index/personal-agent-orchestrator/issues/467)) ([cfc7bd0](https://github.com/yaad-index/personal-agent-orchestrator/commit/cfc7bd0795ab76edc7cb92d361571438beb3fd70))
+* **task:** a secret with tags is named only by a task carrying one of them ([#462](https://github.com/yaad-index/personal-agent-orchestrator/issues/462)) ([79a786c](https://github.com/yaad-index/personal-agent-orchestrator/commit/79a786ce7ac7ecf6c71e4b589eb36d8b863d63a6))
+
+
+### Bug Fixes
+
+* **config:** config check checks the recipes ([#465](https://github.com/yaad-index/personal-agent-orchestrator/issues/465)) ([d692743](https://github.com/yaad-index/personal-agent-orchestrator/commit/d692743ffb4487069d6e3df204a58df04474dfe5))
+
 ## [0.11.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.10.0...pao-v0.11.0) (2026-12-17)
 
 
