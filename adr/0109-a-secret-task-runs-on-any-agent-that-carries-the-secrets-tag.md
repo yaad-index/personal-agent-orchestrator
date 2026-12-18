@@ -1,6 +1,6 @@
 # ADR 0109: A secret's tag is its access — any agent carrying it gets the secret, with no exceptions
 
-**Status:** Proposed (2026-12-18)
+**Status:** Accepted (2026-12-18)
 
 **Builds on:** 0044 (a secret's tag grants the right to resolve it), 0049 (credential injection: the agent holds a placeholder, the real value is filled at egress), 0037 (a task's secret), 0036 point 3 and 0107 (a task routes by its tags to a running agent or a one-off), 0068 point 7 (an agent's tags). **Amends:** 0037 (drops the secret-forces-a-one-off rule) and 0049 (its placeholder-and-egress-substitution applies to any agent that carries a secret's tag, not only a confined one). **Supersedes:** nothing.
 
