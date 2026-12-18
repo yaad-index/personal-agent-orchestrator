@@ -1,4 +1,4 @@
-# ADR 0109: A secret's tag is its access — any agent carrying it gets the placeholder, pao substitutes at egress, with no exceptions
+# ADR 0109: A secret's tag is its access — any agent carrying it gets the secret, with no exceptions
 
 **Status:** Proposed (2026-12-18)
 
@@ -16,9 +16,9 @@ The operator's decision is to remove the special cases, not to add more. A secre
 
 2. **A secret task routes by its tags like any task.** A task that names a secret is dispatched by its tags (0036 point 3, 0107): to a running agent that carries the secret's tag and the task's tags, picked as any task is (first free match), or to a one-off when none does. The secret never forces a one-off; the one-off is only the ordinary fallback when nothing running carries the tag.
 
-3. **The placeholder-and-egress swap is the whole protection, and it holds for every agent.** The agent's process, transcript and logs hold only the placeholder; the real value lives only at the egress boundary and is scrubbed from what returns (0049). Because this holds for a standing agent exactly as for a one-off, a one-off adds nothing a tag-holding standing agent lacks, which is why 0037's secret-forces-a-one-off rule is dropped. Per-run resolution, no standing value in the task or on a channel (0037 point 3), still holds.
+3. **For an injected (HTTPS) secret the placeholder-and-egress swap is the whole protection, and it holds for every agent.** For that kind the agent's process, transcript and logs hold only the placeholder, the real value lives only at the egress boundary and is scrubbed from what returns (0049), and this holds for a standing agent exactly as for a one-off. A hostless (file) secret the agent necessarily holds as its actual value, standing or one-off alike (the W1 cost), so there too a one-off is no safer. Either way a one-off adds nothing a tag-holding standing agent lacks, which is why 0037's secret-forces-a-one-off rule is dropped. Per-run resolution, no standing value in the task or on a channel (0037 point 3), still holds for the injected kind.
 
-4. **This extends the injection mechanism to every tag-holder.** Making point 1 true with no exceptions requires that pao's egress substitution reach any agent that carries a secret's tag, not only a confined agent behind its own proxy as 0049 built it. The mechanism to do that (routing every such agent's egress through the substituting boundary, and materializing a file-held secret's placeholder the same uniform way) is pao's to build; this ADR fixes the behaviour, and the implementation must deliver it without reintroducing a carve-out. If a hard constraint makes a truly universal swap impossible, that constraint is brought back to the operator as its own decision, not shipped as a silent exception.
+4. **This extends the injection mechanism to every tag-holder.** Making point 1 true with no exceptions requires that pao's egress substitution reach any agent that carries a secret's tag, not only a confined agent behind its own proxy as 0049 built it. The mechanism to do that (routing every such agent's egress through the substituting boundary, and materializing a file-held secret's actual value in a file kept in step with the agent's tags) is pao's to build; this ADR fixes the behaviour, and the implementation must deliver it without reintroducing a carve-out. If a hard constraint makes a truly universal swap impossible, that constraint is brought back to the operator as its own decision, not shipped as a silent exception.
 
 ## Resolved while implementing (2026-12-18), each toward the uniform rule with no carve-out
 
@@ -35,7 +35,7 @@ The operator's decision is to remove the special cases, not to add more. A secre
 ## Consequences
 
 - The plain tag-match works for secret tasks with no special cases: a task whose tags a running agent carries runs on that agent, secret or not, and a one-off is only the fallback.
-- The rule is one sentence the operator can hold: carry the tag, have the secret, with the real value only ever at egress.
+- The rule is one sentence the operator can hold: carry the tag, have the secret (a placeholder swapped at egress for an injected secret, the actual value in a file for a hostless one).
 - It is a deeper change than a dispatcher tweak: it moves 0049's substitution from a confined-agent proxy to any tag-holding agent, which the implementation must carry (for example by routing those agents' egress through the substituting boundary). The gain is that every carve-out, confinement, file-vs-injected, relaunch, one-off, disappears.
 - Protection follows the secret's type, not the agent's shape: a swappable (HTTPS) secret is still withheld as a placeholder and filled only at egress (0049), per-run and never stored (0037 point 3); a non-swappable secret is delivered as its actual value, which the agent necessarily holds (the W1 cost). The change is that the tag decides access uniformly, and the delivery is the best the secret's type allows, never a reason to withhold it.
 - 0037's secret-forces-a-one-off is gone; the one-off is now purely the routing fallback of 0036 point 3 and 0107.
