@@ -82,6 +82,11 @@ type Dispatcher struct {
 	// who reaches them. An attachment grants nothing; such a tool only narrows
 	// the agents a task can go to (ADR-0036 point 2).
 	Tools Tools
+	// Secrets, when set, puts a task's secret into the calls of an agent
+	// already running, so a secret task may go to a running agent that
+	// carries the secret's tag rather than only to a one-off (ADR-0109).
+	// Without it, a secret task runs only on a one-off.
+	Secrets Secrets
 
 	kick chan struct{}
 
@@ -93,6 +98,24 @@ type Dispatcher struct {
 	spawnAt map[string]time.Time
 	// told are the tasks the operator was told no one-off can start for.
 	told map[string]bool
+	// attached are the tasks whose secret is put into a running agent's calls,
+	// by id: the agent and the secret, taken off when the task is over.
+	attached map[string]attachment
+}
+
+type attachment struct{ agent, secret string }
+
+// Secrets puts a task's secret into the calls of a running agent for one run
+// (ADR-0109, ADR-0049): the agent is given a placeholder, never the value.
+type Secrets interface {
+	// Ready reports whether secret can be put into agent's calls now.
+	Ready(agent, secret string) bool
+	// Attach puts secret into agent's calls and returns how the agent names
+	// it in its requests, and the hosts it is filled in for.
+	Attach(agent, secret string) (use string, hosts []string, err error)
+	// Detach takes secret out of agent's calls. Taking out one that is not
+	// in is not an error.
+	Detach(agent, secret string) error
 }
 
 // Pao is the name pao's own log entries are made under.
@@ -130,7 +153,7 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 // NewDispatcher returns a dispatcher whose Kick wakes its Run.
 func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
 	return &Dispatcher{Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
-		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}}
+		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}, attached: map[string]attachment{}}
 }
 
 // Pass dispatches the open tasks once, the oldest first.
@@ -139,6 +162,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	if err != nil {
 		slog.Warn("dispatch: some task files could not be read", "error", err)
 	}
+	d.release(all)
 	busy := map[string]bool{}
 	var open []Task
 	for _, e := range all {
@@ -335,9 +359,10 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	if err != nil {
 		return "", fmt.Sprintf("its owner %q is not a subject", t.Owner)
 	}
-	if t.Attachments.Secret != "" {
-		// A running agent's environment cannot be made for one run alone, so a
-		// task with a secret runs on a one-off started for it (ADR-0036 point 3).
+	sec := t.Attachments.Secret
+	if sec != "" && d.Secrets == nil {
+		// Without a way to put the secret into a running agent's calls, a
+		// task with a secret runs on a one-off started for it.
 		return "", "it names a secret, so it runs only on an agent started for it"
 	}
 	if t.Attachments.Checkout != "" {
@@ -351,6 +376,11 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		if !carries(c.Tags, t.Tags) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
 			continue
 		}
+		// A secret goes only to a running agent that carries one of its tags
+		// and can be given it now (ADR-0109 point 1).
+		if sec != "" && (!c.Running || !d.carriesSecret(c.Tags, t) || !d.Secrets.Ready(c.Name, sec)) {
+			continue
+		}
 		carriers++
 		if busy[c.Name] {
 			continue
@@ -361,6 +391,8 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		}
 	}
 	switch {
+	case carriers == 0 && sec != "":
+		return "", fmt.Sprintf("no running agent its owner may reach, and that reaches its tools, carries every tag of %s and can be given its secret %s", strings.Join(t.Tags, ", "), sec)
 	case carriers == 0:
 		return "", fmt.Sprintf("no agent its owner may reach, and that reaches its tools, carries every tag of %s", strings.Join(t.Tags, ", "))
 	case len(free) == 0:
@@ -441,13 +473,71 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent string) bool {
 		slog.Warn("dispatch: could not assign a task", "task", id, "agent", agent, "error", err)
 		return false
 	}
-	if err := d.Fleet.Deliver(ctx, agent, t.Owner, Brief(t)); err != nil {
+	text := Brief(t)
+	if sec := t.Attachments.Secret; sec != "" {
+		use, hosts, err := d.Secrets.Attach(agent, sec)
+		if err != nil {
+			slog.Warn("dispatch: could not give a running agent its task's secret", "task", id, "agent", agent, "error", err)
+			d.unassign(id, agent, fmt.Errorf("its secret could not be put into its calls: %w", err))
+			return false
+		}
+		d.mu.Lock()
+		d.attached[id] = attachment{agent: agent, secret: sec}
+		d.mu.Unlock()
+		text = briefUsing(t, use, hosts)
+	}
+	if err := d.Fleet.Deliver(ctx, agent, t.Owner, text); err != nil {
 		slog.Warn("dispatch: could not tell the agent of its task", "task", id, "agent", agent, "error", err)
 		d.unassign(id, agent, err)
+		d.detach(id)
 		return false
 	}
 	d.pickedUp(ctx, t)
 	return true
+}
+
+// release takes each attached secret out of its agent's calls once its task
+// no longer runs on that agent: over, paused, taken back, or gone.
+func (d *Dispatcher) release(all []Entry) {
+	d.mu.Lock()
+	if len(d.attached) == 0 {
+		d.mu.Unlock()
+		return
+	}
+	held := map[string]attachment{}
+	for id, a := range d.attached {
+		held[id] = a
+	}
+	d.mu.Unlock()
+	runs := map[string]bool{}
+	for _, e := range all {
+		if a, ok := held[e.Task.ID]; ok && !e.Task.stopped() && e.Task.Status != Open && e.Task.Assignee == a.agent {
+			runs[e.Task.ID] = true
+		}
+	}
+	for id := range held {
+		if !runs[id] {
+			d.detach(id)
+		}
+	}
+}
+
+// detach takes the secret of task id out of the running agent's calls it was
+// put into, if any: once the task is over, paused, or taken back.
+func (d *Dispatcher) detach(id string) {
+	d.mu.Lock()
+	a, ok := d.attached[id]
+	delete(d.attached, id)
+	d.mu.Unlock()
+	if !ok {
+		return
+	}
+	if err := d.Secrets.Detach(a.agent, a.secret); err != nil {
+		slog.Warn("dispatch: could not take a task's secret out of its agent's calls", "task", id, "agent", a.agent, "error", err)
+		if d.Warn != nil {
+			d.Warn(fmt.Sprintf("task %s: secret %s could not be taken out of agent %s's calls: %v. The agent may still use it until it is restarted.", id, a.secret, a.agent, err))
+		}
+	}
 }
 
 // pickedUp tells the task's owner it was handed to its agent: once, when the
@@ -498,8 +588,14 @@ func BriefWith(t Task, secretPath string) string {
 // by the egress proxy (ADR-0049): the agent is told the variable holding the
 // placeholder and the hosts it is filled in for, and never sees the value.
 func BriefInjected(t Task, env string, hosts []string) string {
+	return briefUsing(t, "$"+env, hosts)
+}
+
+// briefUsing is Brief for a task whose secret the agent names in its requests
+// as use: a variable holding the placeholder, or the placeholder itself.
+func briefUsing(t Task, use string, hosts []string) string {
 	return brief(t, func(sec string) string {
-		return fmt.Sprintf("Secret: %s. Use $%s as the credential in your requests to %s: it holds a placeholder that pao replaces with the real value on the way out, and only for those hosts. You never see the value, and the placeholder works nowhere else.\n", sec, env, strings.Join(hosts, ", "))
+		return fmt.Sprintf("Secret: %s. Use %s as the credential in your requests to %s: it is a placeholder that pao replaces with the real value on the way out, and only for those hosts. You never see the value, and the placeholder works nowhere else.\n", sec, use, strings.Join(hosts, ", "))
 	})
 }
 

@@ -739,6 +739,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return r.Env, r.Hosts, true
 	}
 	dispatcher.Warn = warnOperators
+	if egressPl.why == nil {
+		dispatcher.Secrets = runningSecrets{e: egressPl, orch: cfg.Orchestrator}
+	}
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
 	tasks.Proxied = taskToolReach.Proxied

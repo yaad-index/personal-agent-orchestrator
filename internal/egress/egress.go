@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -118,6 +119,9 @@ type run struct {
 	inject map[string]*rule
 	rules  []*rule
 	pairs  []pair
+	// standby are the hosts the run's authority vouches for: a secret for
+	// them may be attached while the run is open.
+	standby map[string]bool
 	// ssh are the address:port hosts the run's ssh reaches unasked; nil
 	// where the run carries no ssh.
 	ssh     map[string]bool
@@ -134,6 +138,9 @@ type rule struct {
 	secret      string
 	placeholder string
 	value       []byte
+	// conns are the agent's connections intercepted for the rule, closed
+	// when it is taken out (ADR-0109).
+	conns map[net.Conn]struct{}
 }
 
 // Open validates p, resolves its secrets, and starts serving the agent's
@@ -211,7 +218,7 @@ func (d *Driver) start(r *run) {
 }
 
 func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, env []string, err error) {
-	r = &run{agent: agent, pass: map[string]bool{}, inject: map[string]*rule{}, conns: map[net.Conn]struct{}{}}
+	r = &run{agent: agent, pass: map[string]bool{}, inject: map[string]*rule{}, standby: map[string]bool{}, conns: map[net.Conn]struct{}{}}
 	for _, h := range p.Pass {
 		r.pass[h] = true
 	}
@@ -230,7 +237,7 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 			r.wipe()
 			return nil, nil, err
 		}
-		ru := &rule{secret: ir.Secret, placeholder: ph, value: value}
+		ru := &rule{secret: ir.Secret, placeholder: ph, value: value, conns: map[net.Conn]struct{}{}}
 		r.rules = append(r.rules, ru)
 		r.pairs = append(r.pairs, pair{value: value, placeholder: []byte(ph)})
 		for _, h := range ir.Hosts {
@@ -275,6 +282,14 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 	// are reached directly, never through the proxy.
 	for _, v := range noProxyVars {
 		env = append(env, v+"="+noProxy)
+	}
+	for _, h := range p.Standby {
+		if !slices.Contains(injectHosts, h) {
+			injectHosts = append(injectHosts, h)
+		}
+	}
+	for _, h := range injectHosts {
+		r.standby[h] = true
 	}
 	if len(injectHosts) > 0 {
 		if r.ca, err = newAuthority(agent, injectHosts); err != nil {
@@ -351,6 +366,127 @@ func (d *Driver) Close(agent string) error {
 		err = nil
 	}
 	return err
+}
+
+// Ready reports whether a secret for hosts can be attached to agent's open
+// egress: its authority vouches for every one of them, and none has a secret
+// in already.
+func (d *Driver) Ready(agent string, hosts []string) bool {
+	d.mu.Lock()
+	r, ok := d.runs[agent]
+	d.mu.Unlock()
+	if !ok || r.ca == nil || len(hosts) == 0 {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, h := range hosts {
+		if !r.standby[h] || r.inject[h] != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Attach puts the secret ir names into agent's calls to ir's hosts while its
+// egress is open, for one task's run (ADR-0109), and returns the placeholder
+// the agent uses for it. The agent was given a trust for those hosts at launch
+// (EgressPolicy.Standby); a host with no trust, or with a secret in already,
+// is refused.
+func (d *Driver) Attach(agent string, ir core.InjectRule) (string, error) {
+	if len(ir.Hosts) == 0 {
+		return "", fmt.Errorf("secret %q names no host", ir.Secret)
+	}
+	if !d.Ready(agent, ir.Hosts) {
+		return "", fmt.Errorf("egress for %s cannot take secret %q: it is not open, or not trusted for %s, or one of them has a secret in already", agent, ir.Secret, strings.Join(ir.Hosts, ", "))
+	}
+	value, err := d.Secrets.Resolve(ir.Secret)
+	if err == nil {
+		value, err = headerValue(value)
+	}
+	if err != nil {
+		return "", fmt.Errorf("secret %q: %w", ir.Secret, err)
+	}
+	ph, err := newPlaceholder()
+	if err != nil {
+		clear(value)
+		return "", err
+	}
+	ru := &rule{secret: ir.Secret, placeholder: ph, value: value, conns: map[net.Conn]struct{}{}}
+	d.mu.Lock()
+	r, ok := d.runs[agent]
+	d.mu.Unlock()
+	if !ok {
+		clear(value)
+		return "", fmt.Errorf("egress for %s is not open", agent)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, h := range ir.Hosts {
+		if !r.standby[h] || r.inject[h] != nil {
+			clear(value)
+			return "", fmt.Errorf("egress for %s cannot take secret %q for %s", agent, ir.Secret, h)
+		}
+	}
+	r.rules = append(r.rules, ru)
+	r.pairs = append(r.pairs, pair{value: value, placeholder: []byte(ph)})
+	for _, h := range ir.Hosts {
+		r.inject[h] = ru
+	}
+	d.log().Info("egress: secret attached", "agent", agent, "secret", ir.Secret)
+	return ph, nil
+}
+
+// Detach takes secret out of agent's calls: its hosts are no longer
+// intercepted, the connections intercepted for it are closed, and its value
+// is overwritten. Nothing attached, or no egress open, is not an error.
+func (d *Driver) Detach(agent, secret string) error {
+	d.mu.Lock()
+	r, ok := d.runs[agent]
+	d.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	r.mu.Lock()
+	var gone []*rule
+	keep := r.rules[:0]
+	for _, ru := range r.rules {
+		if ru.secret == secret {
+			gone = append(gone, ru)
+			continue
+		}
+		keep = append(keep, ru)
+	}
+	r.rules = keep
+	pairs := r.pairs[:0]
+	for _, p := range r.pairs {
+		if !slices.ContainsFunc(gone, func(ru *rule) bool { return string(p.placeholder) == ru.placeholder }) {
+			pairs = append(pairs, p)
+		}
+	}
+	r.pairs = pairs
+	for h, ru := range r.inject {
+		if slices.Contains(gone, ru) {
+			delete(r.inject, h)
+		}
+	}
+	var conns []net.Conn
+	for _, ru := range gone {
+		for c := range ru.conns {
+			conns = append(conns, c)
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	for _, ru := range gone {
+		clear(ru.value)
+	}
+	if len(gone) > 0 {
+		d.log().Info("egress: secret detached", "agent", agent, "secret", secret)
+	}
+	return nil
 }
 
 // wipe overwrites the run's secret values; the run is not used again.
@@ -430,10 +566,19 @@ func (d *Driver) handle(r *run, c net.Conn) {
 		d.connectSSH(r, conn, host, port)
 		return
 	}
+	r.mu.Lock()
+	ru := r.inject[host]
+	if ru != nil {
+		ru.conns[c] = struct{}{}
+	}
+	r.mu.Unlock()
 	switch {
-	case r.inject[host] != nil:
+	case ru != nil:
 		d.log().Info("egress: intercepting", "agent", r.agent, "host", host)
-		d.intercept(r, conn, host)
+		d.intercept(r, conn, host, ru)
+		r.mu.Lock()
+		delete(ru.conns, c)
+		r.mu.Unlock()
 	case r.pass[host]:
 		d.log().Info("egress: tunnelling", "agent", r.agent, "host", host)
 		d.tunnelTo(conn, net.JoinHostPort(host, "443"))
@@ -561,12 +706,22 @@ func validate(p core.EgressPolicy) error {
 			}
 		}
 	}
+	// A standby host is intercepted once a secret is attached for it, so it
+	// is never a pass host, which is reached untouched.
+	for _, h := range p.Standby {
+		if err := CheckHost(h); err != nil {
+			return err
+		}
+		if seen[h] == "pass" {
+			return fmt.Errorf("host %q is both pass and standby", h)
+		}
+	}
 	return nil
 }
 
 // intercept ends the agent's TLS with a certificate from the run's authority
 // and proxies each request on to the real host with the secret filled in.
-func (d *Driver) intercept(r *run, c net.Conn, host string) {
+func (d *Driver) intercept(r *run, c net.Conn, host string, ru *rule) {
 	if _, err := io.WriteString(c, established); err != nil {
 		return
 	}
@@ -586,7 +741,7 @@ func (d *Driver) intercept(r *run, c net.Conn, host string) {
 	if err != nil {
 		return
 	}
-	h, transport := d.injector(r, host)
+	h, transport := d.injector(r, host, ru)
 	defer transport.CloseIdleConnections()
 	srv := &http.Server{
 		Handler:           h,

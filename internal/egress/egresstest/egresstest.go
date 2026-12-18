@@ -209,12 +209,71 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 			_ = drv.Close("agent-3")
 		}
 	})
+	if at, ok := drv.(Attacher); ok {
+		t.Run("a secret is attached to an open egress and taken out again", func(t *testing.T) {
+			attach(t, up, at)
+		})
+	}
 	t.Run("after close the socket is gone", func(t *testing.T) {
 		require.NoError(t, drv.Close("agent-1"))
 		_, err := net.Dial("unix", eg.Socket)
 		assert.Error(t, err)
 		require.NoError(t, drv.Close("agent-1"), "closing twice is not an error")
 	})
+}
+
+// Attacher is a driver that can put a secret into an open egress's calls and
+// take it out again, for one task's run (ADR-0109).
+type Attacher interface {
+	core.Connectivity
+	Ready(agent string, hosts []string) bool
+	Attach(agent string, ir core.InjectRule) (string, error)
+	Detach(agent, secret string) error
+}
+
+func attach(t *testing.T, up *upstream, drv Attacher) {
+	eg, err := drv.Open(context.Background(), "standing", core.EgressPolicy{Pass: []string{"pass.test"}, Standby: []string{"a.test", "b.test"}})
+	require.NoError(t, err)
+	defer func() { _ = drv.Close("standing") }()
+	env := envMap(eg.Env)
+	assert.NotEmpty(t, env["SSL_CERT_FILE"], "trusted at launch for the standby hosts")
+	client := agentClient(t, eg, env)
+
+	_, err = client.Get("https://a.test/echo")
+	require.Error(t, err, "nothing is intercepted before a secret is attached")
+	assert.True(t, drv.Ready("standing", []string{"a.test"}))
+	assert.False(t, drv.Ready("standing", []string{"other.test"}), "a host it was not trusted for at launch")
+	assert.False(t, drv.Ready("standing", []string{"pass.test"}))
+	assert.False(t, drv.Ready("nobody", []string{"a.test"}), "no egress open")
+	_, err = drv.Attach("standing", core.InjectRule{Secret: "a", Hosts: []string{"other.test"}})
+	require.Error(t, err)
+
+	ph, err := drv.Attach("standing", core.InjectRule{Secret: "a", Hosts: []string{"a.test"}})
+	require.NoError(t, err)
+	assert.NotContains(t, ph, strings.TrimSpace(ValueA))
+	got := up.get(t, client, "https://a.test/echo", "Authorization", "Bearer "+ph)
+	assert.Equal(t, "Bearer "+ValueA, got.seen, "filled once attached")
+	assert.NotContains(t, got.body, ValueA, "and the echo scrubbed")
+	assert.False(t, drv.Ready("standing", []string{"a.test"}), "a host with a secret in already")
+	_, err = drv.Attach("standing", core.InjectRule{Secret: "b", Hosts: []string{"a.test"}})
+	require.Error(t, err, "one secret per host")
+
+	phB, err := drv.Attach("standing", core.InjectRule{Secret: "b", Hosts: []string{"b.test"}})
+	require.NoError(t, err)
+	got = up.get(t, client, "https://a.test/echo", "Authorization", "Bearer "+phB)
+	assert.Equal(t, http.StatusForbidden, got.status, "another attached secret's placeholder is refused")
+
+	require.NoError(t, drv.Detach("standing", "a"))
+	_, err = client.Get("https://a.test/echo")
+	require.Error(t, err, "not intercepted once taken out")
+	got = up.get(t, client, "https://b.test/echo", "X-Api-Key", phB)
+	assert.Equal(t, strings.TrimSpace(ValueB), got.seen, "the other secret is still in")
+	assert.True(t, drv.Ready("standing", []string{"a.test"}), "and the host can take one again")
+	require.NoError(t, drv.Detach("standing", "a"), "taking out twice is not an error")
+	require.NoError(t, drv.Detach("nobody", "a"))
+
+	_, err = drv.Open(context.Background(), "bad", core.EgressPolicy{Pass: []string{"x.test"}, Standby: []string{"x.test"}})
+	require.Error(t, err, "a pass host is never standby")
 }
 
 func readLine(t *testing.T, c net.Conn) string {

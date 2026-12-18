@@ -11,14 +11,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"slices"
 	"strings"
 	"sync"
 )
 
 // injector proxies the agent's requests for host on to the real host, with the
 // run's secret for host filled into their headers.
-func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
-	ru := r.inject[host]
+func (d *Driver) injector(r *run, host string, ru *rule) (http.Handler, *http.Transport) {
 	transport := &http.Transport{
 		DialContext: func(ctx contextT, _, _ string) (net.Conn, error) {
 			return d.dial(ctx, net.JoinHostPort(host, "443"))
@@ -36,7 +36,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 			pr.Out.Header.Set("Accept-Encoding", "identity")
 		},
 		Transport:      transport,
-		ModifyResponse: func(resp *http.Response) error { return scrub(resp, r.pairs) },
+		ModifyResponse: func(resp *http.Response) error { return scrub(resp, r.pairsNow()) },
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			d.log().Warn("egress: upstream failed", "agent", r.agent, "host", host, "err", err)
 			w.WriteHeader(http.StatusBadGateway)
@@ -76,13 +76,27 @@ func fill(h http.Header, ru *rule) {
 	}
 }
 
+// rulesNow and pairsNow are the run's rules and pairs as of now: a secret may
+// be attached or taken out while the run is open (ADR-0109).
+func (r *run) rulesNow() []*rule {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.rules)
+}
+
+func (r *run) pairsNow() []pair {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.pairs)
+}
+
 // foreign reports whether a header carries a placeholder of a rule other than
 // the host's own.
 func foreign(h http.Header, r *run, own *rule) bool {
 	for _, vs := range h {
 		for _, v := range vs {
 			dec, _ := basic(v)
-			for _, ru := range r.rules {
+			for _, ru := range r.rulesNow() {
 				if ru != own && (strings.Contains(v, ru.placeholder) || strings.Contains(dec, ru.placeholder)) {
 					return true
 				}

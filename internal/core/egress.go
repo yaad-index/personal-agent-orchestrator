@@ -32,6 +32,10 @@ type EgressPolicy struct {
 	Inject []InjectRule
 	// SSH, when set, carries the agent's ssh (ADR-0104 point 5).
 	SSH *SSHReach
+	// Standby lists hosts a secret may be put into the agent's calls for
+	// later, for one task's run (ADR-0109): the agent is given a trust for
+	// them at launch, and nothing is injected until a secret is attached.
+	Standby []string
 }
 
 // SSHReach is the ssh an agent's proxy carries: to the hosts its tags name,

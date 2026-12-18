@@ -41,6 +41,10 @@ type egressPlane struct {
 
 	// pass gives a profile's pass hosts: its backend's own and its own.
 	pass func(core.Profile) []string
+	// standby gives the hosts of the injectable secrets a confined standing
+	// agent may be given for a task's run (ADR-0109): those of every secret
+	// one of its tags, or none, grants.
+	standby func(core.Profile) []string
 
 	// home is pao's home directory, which an agent in auto mode sees none of
 	// but what is bound back in (ADR-0097); binds gives what of it a
@@ -103,7 +107,8 @@ func linkSocket(sock, old string) error {
 // from the environment at start. sockDir holds pao's sockets.
 func newEgressPlane(o config.Orchestrator, self string, fromEnv map[string]string, sockDir, mcpSock string, pass func(core.Profile) []string) *egressPlane {
 	e := &egressPlane{
-		pass: pass,
+		pass:    pass,
+		standby: func(p core.Profile) []string { return standbyHosts(o, p.Tags) },
 		drv: &egress.Driver{Dir: filepath.Join(o.StateDir, "egress"),
 			Secrets: core.SecretResolverFunc(resolveSecret(o, fromEnv)), SSHKey: sshKey(o, fromEnv)},
 		self:       self,
@@ -199,6 +204,9 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	if inject != nil {
 		pol.Inject = []core.InjectRule{*inject}
 	}
+	if !task {
+		pol.Standby = e.standbyFor(p, pol.Pass)
+	}
 	if auto && e.ssh != nil {
 		pol.SSH = e.ssh(p)
 	}
@@ -245,6 +253,72 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	return confine.PaneCommand(e.self, spec, command), append(env, eg.Env...), nil
 }
 
+// standbyFor is the standby hosts of p's egress, less any it passes: a pass
+// host is reached untouched, so no secret is put into calls to it.
+func (e *egressPlane) standbyFor(p core.Profile, pass []string) []string {
+	if e.standby == nil {
+		return nil
+	}
+	var out []string
+	for _, h := range e.standby(p) {
+		if !slices.Contains(pass, h) && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// standbyHosts are the hosts of every injectable secret that a subject
+// carrying tags may name: one of its tags is the secret's, or the secret
+// lists none (ADR-0044 point 2).
+func standbyHosts(o config.Orchestrator, tags []string) []string {
+	var out []string
+	for _, s := range o.Secrets {
+		if s.Inject == nil {
+			continue
+		}
+		if len(s.Tags) > 0 && !slices.ContainsFunc(s.Tags, func(t string) bool { return slices.Contains(tags, t) }) {
+			continue
+		}
+		out = append(out, s.Inject.Hosts...)
+	}
+	return out
+}
+
+// runningSecrets puts a task's injectable secret into the calls of a
+// confined agent already running, for the task's run (ADR-0109). A secret
+// held in a file is put only into a one-off's view, at its launch, so it is
+// never ready here.
+type runningSecrets struct {
+	e    *egressPlane
+	orch config.Orchestrator
+}
+
+func (r runningSecrets) Ready(agent, secret string) bool {
+	rule := injectRule(r.orch, secret)
+	if rule == nil || r.e.why != nil {
+		return false
+	}
+	r.e.mu.Lock()
+	confined := r.e.confined[agent]
+	r.e.mu.Unlock()
+	return confined && r.e.drv.Ready(agent, rule.Hosts)
+}
+
+func (r runningSecrets) Attach(agent, secret string) (string, []string, error) {
+	rule := injectRule(r.orch, secret)
+	if rule == nil {
+		return "", nil, fmt.Errorf("secret %q is not one pao injects", secret)
+	}
+	ph, err := r.e.drv.Attach(agent, *rule)
+	if err != nil {
+		return "", nil, err
+	}
+	return ph, rule.Hosts, nil
+}
+
+func (r runningSecrets) Detach(agent, secret string) error { return r.e.drv.Detach(agent, secret) }
+
 // againMarker marks an agent's egress directory as one to serve again if pao
 // restarts while the agent runs: an agent in auto mode's, whose policy has
 // nothing to inject.
@@ -259,6 +333,7 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 		return false, nil
 	}
 	pol := core.EgressPolicy{Pass: e.pass(p)}
+	pol.Standby = e.standbyFor(p, pol.Pass)
 	if e.ssh != nil {
 		pol.SSH = e.ssh(p)
 	}
