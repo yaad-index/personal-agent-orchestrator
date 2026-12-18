@@ -7,7 +7,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
@@ -61,24 +60,6 @@ func modeView(reg *registry.Registry, tags map[string]config.Bundle, confined fu
 func rejudged(server string) func(string) bool {
 	prefix := "mcp__" + server + "__"
 	return func(tool string) bool { return strings.HasPrefix(tool, prefix) }
-}
-
-// levelsOf is the node's yellow and red sets: pao's own and what the node's
-// configuration adds, the older auto_floor among the red (ADR-0105 point 6).
-func levelsOf(g config.Gate) gate.Levels {
-	out := gate.DefaultLevels()
-	add := func(to gate.Set, from config.LevelSet) {
-		for _, t := range from.Tools {
-			to.Tools[t] = true
-		}
-		for _, c := range from.Commands {
-			to.Commands[c] = true
-		}
-	}
-	add(out.Red, g.AutoFloor)
-	add(out.Red, g.Levels.Red)
-	add(out.Yellow, g.Levels.Yellow)
-	return out
 }
 
 // loosens names a tag among tags that carries auto or skip mode: one only the

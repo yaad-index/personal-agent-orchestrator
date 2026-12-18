@@ -18,6 +18,7 @@ func moded(t *testing.T, stored string, mode *core.Mode) (*Gate, *fakeJudge, *fa
 	t.Helper()
 	judge, asker := &fakeJudge{v: VerdictDeny}, &fakeAsker{ans: Answer{Allow: false}}
 	g, _ := newGate(t, stored, judge, asker)
+	g.Groups = ShippedGroups()
 	g.Mode = func(agent string) core.Mode {
 		if agent == "a" {
 			return *mode
@@ -103,7 +104,7 @@ func TestTheModeReachesPaosOwnActionsAndTheExecToolByTheirLevel(t *testing.T) {
 	} {
 		m := tc.mode
 		g, judge, asker := moded(t, stored, &m)
-		g.Levels = DefaultLevels()
+		g.Groups = ShippedGroups()
 		g.Grants = &oneGrant{}
 		for _, r := range tc.runs {
 			d := g.Decide(context.Background(), r)
@@ -139,7 +140,7 @@ func TestAnUpstreamToolIsYellowUnlessTheNodeReadsItAsARead(t *testing.T) {
 func TestPaosControlPlaneAndFilesTheAgentDoesNotOwnAreRed(t *testing.T) {
 	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip} {
 		g, judge, asker := moded(t, `[{"tool":"pao.spawn","effect":"allow"}]`, &m)
-		g.Levels = DefaultLevels()
+		g.Groups = ShippedGroups()
 		g.Owned = &ownedUnder{dirs: map[string]string{"a": "/wd/a"}}
 		g.Standing = coverAll{c: Covered}
 		red := []Request{
@@ -177,7 +178,7 @@ func TestAHookCallOfPaosOwnToolIsNotTheModes(t *testing.T) {
 func TestAutoRunsWhatItOnceAskedAbout(t *testing.T) {
 	m := core.ModeAuto
 	g, judge, asker := moded(t, `[{"tool":"WebFetch","risk":"read"}]`, &m)
-	g.Levels = Levels{Red: Set{Commands: map[string]bool{"dd": true}}}
+	g.Groups = []Group{{Name: "t", Level: Red, Commands: []string{"dd"}}}
 	g.Resolve = resolving("192.168.1.5")
 	for _, r := range []Request{
 		bash("ssh web1 uptime"),
@@ -201,8 +202,8 @@ func TestAutoRunsWhatItOnceAskedAbout(t *testing.T) {
 	assert.Zero(t, judge.calls)
 }
 
-// redLines are each red on a node whose red set names dd, mkfs.*, reboot, curl
-// and nice.
+// redLines are each red on a node with the shipped groups and a red group
+// naming dd, mkfs.*, reboot, curl and nice.
 var redLines = []string{
 	"dd if=/dev/zero of=/dev/sda",
 	"mkfs.ext4 /dev/sdb1",
@@ -231,7 +232,7 @@ var redLines = []string{
 func TestRedIsAskedInEveryModeForThisOnceAlone(t *testing.T) {
 	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip} {
 		g, judge, asker := moded(t, `[{"tool":"Bash","command":{"binary":"apt-get"},"effect":"allow"},{"tool":"NotebookEdit","effect":"allow"}]`, &m)
-		g.Levels = Levels{Red: Set{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"dd": true, "mkfs.*": true, "reboot": true, "curl": true, "nice": true}}}
+		g.Groups = WithGroups([]Group{{Name: "t", Level: Red, Tools: []string{"NotebookEdit"}, Commands: []string{"dd", "mkfs.*", "reboot", "curl", "nice"}}})
 		g.Standing = coverAll{c: Covered}
 		for _, line := range redLines {
 			d := g.Decide(context.Background(), bash(line))
@@ -269,7 +270,7 @@ func TestARedAnswerIsNeverRemembered(t *testing.T) {
 func TestAnUnresolvedLineIsReadOnlyForRedNames(t *testing.T) {
 	m := core.ModeAuto
 	g, _, asker := moded(t, "", &m)
-	g.Levels = Levels{Red: Set{Commands: map[string]bool{"mkfs.*": true}}, Yellow: Set{Commands: map[string]bool{"make": true, "timeout": true}}}
+	g.Groups = []Group{{Name: "t-red", Level: Red, Commands: []string{"mkfs.*"}}, {Name: "t-yellow", Level: Yellow, Commands: []string{"make", "timeout"}}}
 	for _, line := range []string{`eval "$X"; make`, `eval "$X"; rm -rf /`} {
 		d := g.Decide(context.Background(), bash(line))
 		assert.True(t, d.Allow, "never raised to yellow, and rm is red only resolved: %s", line)
@@ -288,7 +289,7 @@ func TestAnUnresolvedLineIsReadOnlyForRedNames(t *testing.T) {
 func TestSkipRunsGreenAndYellow(t *testing.T) {
 	m := core.ModeSkip
 	g, judge, asker := moded(t, `[{"tool":"Edit","risk":"destructive"}]`, &m)
-	g.Levels = Levels{Yellow: Set{Tools: map[string]bool{"NotebookEdit": true}, Commands: map[string]bool{"make": true}}, Red: Set{Commands: map[string]bool{"dd": true}}}
+	g.Groups = []Group{{Name: "t-yellow", Level: Yellow, Tools: []string{"NotebookEdit"}, Commands: []string{"make"}}, {Name: "t-red", Level: Red, Commands: []string{"dd"}}}
 	for _, r := range []Request{
 		bash("make"),
 		bash(`eval "$X"`),

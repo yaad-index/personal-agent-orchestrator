@@ -443,32 +443,52 @@ Every action carries a danger level, and an agent runs in one of four modes, whi
 
 A deny rule and an ask rule come first, in every mode. Then a red action is put to you, in every mode, ahead of an allow rule, a remembered "always" and a task's standing authorization: you answer it for this once, nothing is remembered, and the same action is asked again next time. A green or yellow action goes through what it always has (an allow rule, a remembered "always", a task's standing authorization, the agent's own files, the grants of an exec call, a read), and the mode decides what is left. An "ask" in the table is ask mode's road: the judge, then you.
 
-What is red and yellow is the node's to set; everything else is green.
+What is red and yellow is the node's to set, in named groups, each with a level (ADR-0106). An action no group names is green. Several groups may share a level.
 
-- **Red**, on every node:
-  - the programs that destroy a disk or a host: `mkfs` and `mkfs.*`, `wipefs`, `fdisk`, `sfdisk`, `parted`, `dd`, `shutdown`, `reboot`, `poweroff` and `halt`;
-  - `rm` with both `-r` (or `-R`, `--recursive`) and `-f` (`--force`), by its options, not `rm` alone;
-  - the programs that raise privilege, `sudo`, `su`, `doas` and `pkexec`, on this node or another host. These are red whatever the node sets;
-  - pao's control plane: `pao.spawn`, `pao.kill`, `pao.create_operator_task`, `pao.set_operator_trigger` and `pao.fire_trigger`;
-  - pao's tools on files (`pao.copy_file`, `pao.move_file`, `pao.remove_file`) on a file the agent doesn't own. They run with pao's reach, outside the agent's confinement. On the agent's own files they run as before.
-- **Yellow**, on every node:
-  - pao's other writes: `pao.route` and the task tools that create, edit, cancel, comment on, accept or release a task;
-  - every upstream server's tool, unless its `risk` in the server's configuration is `read`, which makes it green. Only the node's own `risk` counts, not what the server says of its tool.
+pao ships these groups:
 
-`gate.levels` adds to them, by tool, or by program name or a pattern on either:
+| group | level | names |
+|---|---|---|
+| `disk-destructive` | red | `mkfs` and `mkfs.*`, `wipefs`, `fdisk`, `sfdisk`, `parted`, `dd`, and `rm` with both `-r` (or `-R`, `--recursive`) and `-f` (`--force`), not `rm` alone |
+| `power` | red | `shutdown`, `reboot`, `poweroff`, `halt` |
+| `privilege` | red | `sudo`, `su`, `doas`, `pkexec` |
+| `control-plane` | red | `pao.spawn`, `pao.kill`, `pao.create_operator_task`, `pao.set_operator_trigger`, `pao.fire_trigger` |
+| `public-writes` | yellow | nothing as shipped: the node's own tools that post publicly as you go here |
+| `pao-writes` | yellow | `pao.route` and the task tools that create, edit, cancel, comment on, accept or release a task |
+
+Two things are classified outside the groups:
+- Every upstream server's tool is yellow, unless its `risk` in the server's configuration is `read`, which makes it green. Only the node's own `risk` counts, not what the server says of its tool. A group naming the tool decides instead.
+- pao's tools on files (`pao.copy_file`, `pao.move_file`, `pao.remove_file`) on a file the agent doesn't own are red, and no setting changes that. They run with pao's reach, outside the agent's confinement. On the agent's own files they run as before.
+
+`gate.groups` changes them. Each group is loaded by its name: a group you write replaces the shipped group of that name, and a new name adds one. Nothing else changes; adding a group never removes another.
 
 ```yaml
 gate:
-  levels:
-    yellow:
+  groups:
+    privilege: {}            # removed: sudo and the rest are green, unless what they run is not
+    power:
+      level: yellow          # moved: asked under auto, run under skip
+      commands: [shutdown, reboot, poweroff, halt]
+    builds:
+      level: yellow
+      commands: [make, "cargo*"]
       tools: ["pao.notes__*"]
-      commands: [make]
-    red:
-      tools: [WebSearch]
-      commands: [curl, "git*"]
+    force-push:
+      level: red
+      flagged:               # git only with --force or -f
+        - command: git
+          flags: [[--force, -f]]
 ```
 
-`gate.auto_floor`, the older setting, is read as more of `gate.levels.red`.
+A group names tools (by name or a pattern), programs (by name or a pattern, `mkfs.*`), and `flagged` programs, named only when they run with every option listed. Each entry of `flags` is one option in its spellings: `[[-r, -R, --recursive], [-f, --force]]` is `rm -rf`, `rm -r -f` and `rm --recursive --force`. A one-letter option counts among others (`-rf`); a long one counts whole. Nothing after `--` is an option. A group that names something needs a `level`: `green`, `yellow` or `red`. A group with nothing in it, or level `green`, removes the shipped group of its name.
+
+A line's level is the highest of every program it runs, including those it runs through `sudo`, `sh -c`, `ssh` and the wrappers pao follows. So with `privilege` removed, `sudo make install` is green, and `sudo rm -rf /srv` is still red, from `disk-destructive`. A wrapper never makes a red program green. The same groups decide a line run here and one sent over ssh, and an exec call.
+
+The question says which group made an action red, so you can find it and change it.
+
+Removing a group whose programs are shell commands leaves the confinement as the fence for them, or for a line sent over ssh, the remote account and its key. Removing `control-plane` leaves no fence at all: those are pao's own tools, run by pao outside any confinement, so whether an agent may spawn, kill or fire a trigger unasked is then only your judgment.
+
+`gate.levels` and `gate.auto_floor`, the older settings, are still read: what they name is yellow (`gate.levels.yellow`) or red (`gate.levels.red`, `gate.auto_floor`) on top of the groups, as groups named after the setting.
 
 Every question carries `gate.ask_timeout`: unanswered when it passes, it is denied, and the agent is told so and moves on. An answer after that does not bring the action back; let the agent try again. The default is `10m`. `0` waits a day, as long as pao lets a question wait: a backend gives the gate hook a finite time and lets the call through when the hook doesn't answer, so the wait is long, never endless.
 
@@ -499,7 +519,7 @@ A temporary agent can be launched in a mode: **Mode** on the launch form of the 
 
 Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops. An edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
 
-An agent in auto or skip mode has its shell lines run whether or not pao can resolve them: `python3 -I`, a variable, a substitution or a glob is not put to you for that. A line pao resolves takes the level of the programs it runs, including those it follows into `sudo`, `sh -c` and `ssh` and the wrappers around them. A line pao can't resolve is never raised to yellow; it is only checked for red program names, each word before its first `ssh` as run here and each word after it as sent to another host. So `eval "$X"; mkfs.ext4 /dev/sdb` and `eval "$X"; ssh web1 sudo reboot` are asked. `rm -rf` is red only in a line pao resolves.
+An agent in auto or skip mode has its shell lines run whether or not pao can resolve them: `python3 -I`, a variable, a substitution or a glob is not put to you for that. A line pao resolves takes the level of the programs it runs, including those it follows into `sudo`, `sh -c` and `ssh` and the wrappers around them. A line pao can't resolve is never raised to yellow; it is only checked for red program names, each word before its first `ssh` as run here and each word after it as sent to another host. So `eval "$X"; mkfs.ext4 /dev/sdb` and `eval "$X"; ssh web1 sudo reboot` are asked. A flagged program, `rm -rf` among them, is red only in a line pao resolves: in a line it can't, pao reads words, not arguments.
 
 The level is a seatbelt against the agent's mistakes, not a fence: it reads the text of a line, and an agent steered by what it reads can hide a red command in a line that reads green. Nor can it see a command that reaches a host on stdin (`ssh host sh < script`, a heredoc), or a script copied over and then run by its name.
 

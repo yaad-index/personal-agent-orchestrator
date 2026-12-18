@@ -217,9 +217,9 @@ type Gate struct {
 	// hook, which pao judges again as its own act: the mode does not reach
 	// them there. Nil is none.
 	Rejudged func(tool string) bool
-	// Levels are the node's yellow and red sets (ADR-0105 point 6); an action
-	// in neither is green.
-	Levels Levels
+	// Groups are the node's danger groups, each with its level (ADR-0106);
+	// an action no group names is green. Nil names nothing.
+	Groups []Group
 	// JudgeTimeout bounds how long a judge is waited for. A judge is an
 	// ordinary routed agent and can be wedged; one that does not answer in time
 	// counts as inconclusive, so the operator is asked instead of the decision
@@ -265,7 +265,8 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	}
 	// A red action is put to the operator, in every mode, for this once
 	// alone, ahead of an allow rule, a remembered "always" and a task's
-	// standing authorization (ADR-0105 point 2, ADR-0104 point 7).
+	// standing authorization (ADR-0105 point 2), whether it runs here or on
+	// another host (ADR-0106 point 5).
 	level, why := g.level(req, act)
 	if req.Tool == action.ExecAction {
 		// Ahead of standing authorization, which only says the task may use
@@ -325,7 +326,7 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 
 // askRed puts a red action to the operator for this once alone, with why it is
 // red: nothing is remembered, so the same action is asked again next time
-// (ADR-0105 point 2, ADR-0104 point 7).
+// (ADR-0105 point 2).
 func (g *Gate) askRed(ctx context.Context, req Request, canon, why string) Decision {
 	req.Note, req.Once, req.Binaries = why, true, nil
 	d := withNote(g.ask(ctx, req, canon, nil), why)

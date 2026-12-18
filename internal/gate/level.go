@@ -3,7 +3,6 @@ package gate
 import (
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
@@ -15,11 +14,11 @@ import (
 type Level int
 
 const (
-	// Green is an action in neither the yellow nor the red set.
+	// Green is an action no yellow or red group names.
 	Green Level = iota
-	// Yellow is an action the node's yellow set names.
+	// Yellow is an action a yellow group names.
 	Yellow
-	// Red is an action the node's red set names.
+	// Red is an action a red group names.
 	Red
 )
 
@@ -33,75 +32,226 @@ func (l Level) String() string {
 	return "green"
 }
 
-// Set is one level's members: tools by name, and programs a command runs, each
-// by name or by a pattern on the name ("mkfs.*").
-type Set struct {
-	Tools    map[string]bool
-	Commands map[string]bool
-}
-
-// Levels are the node's yellow and red sets (ADR-0105 point 6). An action in
-// neither is green.
-type Levels struct {
-	Yellow Set
-	Red    Set
-}
-
-// DefaultRedCommands are the programs pao puts in the red set on every node:
-// those that destroy a disk or a host (ADR-0105 point 6). The programs that
-// raise privilege are red on every node whatever the set holds, and rm with -r
-// and -f is red by its arguments.
-var DefaultRedCommands = []string{
-	"mkfs", "mkfs.*", "wipefs", "fdisk", "sfdisk", "parted", "dd", "shutdown", "reboot", "poweroff", "halt",
-}
-
-// DefaultRedTools are pao's control-plane operations, red on every node
-// (ADR-0105 points 3 and 6).
-var DefaultRedTools = []string{
-	"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.set_operator_trigger", "pao.fire_trigger",
-}
-
-// DefaultYellowTools are pao's own writes that are not its control plane,
-// yellow on every node (ADR-0105 point 6).
-var DefaultYellowTools = []string{
-	"pao.route", "pao.create_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.release_task",
-}
-
-// DefaultLevels are the sets with pao's own members and nothing more.
-func DefaultLevels() Levels {
-	l := Levels{Yellow: Set{Tools: map[string]bool{}, Commands: map[string]bool{}}, Red: Set{Tools: map[string]bool{}, Commands: map[string]bool{}}}
-	for _, c := range DefaultRedCommands {
-		l.Red.Commands[c] = true
+// ParseLevel reads a level by its name.
+func ParseLevel(s string) (Level, bool) {
+	switch s {
+	case "green":
+		return Green, true
+	case "yellow":
+		return Yellow, true
+	case "red":
+		return Red, true
 	}
-	for _, t := range DefaultRedTools {
-		l.Red.Tools[t] = true
-	}
-	for _, t := range DefaultYellowTools {
-		l.Yellow.Tools[t] = true
-	}
-	return l
+	return Green, false
 }
 
-// privilege are the programs that raise privilege.
-var privilege = []string{"sudo", "su", "doas", "pkexec"}
-
-// red reports whether the program name is red: one that raises privilege, which
-// is red on every node, or one the red set names.
-func (g *Gate) red(name string) bool {
-	return slices.Contains(privilege, name) || g.Levels.Red.command(name)
+// Group is a kind of danger by name, and the level of what it names (ADR-0106
+// point 1). Several groups may share a level; what no group names is green.
+type Group struct {
+	Name  string
+	Level Level
+	// Tools are tools, each by name or by a pattern on the name.
+	Tools []string
+	// Commands are programs a shell command runs, each by name or by a
+	// pattern on the name ("mkfs.*").
+	Commands []string
+	// Flagged are programs the group names only when they run with certain
+	// options.
+	Flagged []Flagged
 }
 
-// tool reports whether the set names tool.
-func (s Set) tool(name string) bool { return matches(s.Tools, name) }
+// Flagged is a program, by name, with the options it must carry to be named:
+// each of Flags is one option in its spellings ("-r", "-R", "--recursive"),
+// and every one of them must be among its arguments. A one-letter option may
+// be among others ("-rf"); a long one is matched whole. Arguments after "--"
+// are not options.
+type Flagged struct {
+	Command string
+	Flags   [][]string
+}
 
-// command reports whether the set names the program name.
-func (s Set) command(name string) bool { return matches(s.Commands, name) }
-
-func matches(set map[string]bool, name string) bool {
-	if set[name] {
-		return true
+// ShippedGroups are pao's own groups, loaded on every node by name, each of
+// which the node's configuration may replace, move or empty (ADR-0106 points
+// 3 and 6).
+func ShippedGroups() []Group {
+	return []Group{
+		{Name: "disk-destructive", Level: Red,
+			Commands: []string{"mkfs", "mkfs.*", "wipefs", "fdisk", "sfdisk", "parted", "dd"},
+			Flagged:  []Flagged{{Command: "rm", Flags: [][]string{{"-r", "-R", "--recursive"}, {"-f", "--force"}}}}},
+		{Name: "power", Level: Red, Commands: []string{"shutdown", "reboot", "poweroff", "halt"}},
+		{Name: "privilege", Level: Red, Commands: []string{"sudo", "su", "doas", "pkexec"}},
+		{Name: "control-plane", Level: Red,
+			Tools: []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.set_operator_trigger", "pao.fire_trigger"}},
+		// The tools a node posts publicly with are its own upstream servers',
+		// which pao cannot name ahead of time; an upstream tool is yellow
+		// anyway unless the node reads it as a read.
+		{Name: "public-writes", Level: Yellow},
+		{Name: "pao-writes", Level: Yellow,
+			Tools: []string{"pao.route", "pao.create_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.release_task"}},
 	}
-	for p := range set {
+}
+
+// WithGroups is the shipped groups with configured merged onto them: a
+// configured group replaces the shipped group of its name, and one of a new
+// name is added. A shipped group is removed only by naming it.
+func WithGroups(configured []Group) []Group {
+	out := ShippedGroups()
+	for _, c := range configured {
+		replaced := false
+		for i := range out {
+			if out[i].Name == c.Name {
+				out[i], replaced = c, true
+			}
+		}
+		if !replaced {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// toolLevel is the highest level of a group naming tool, and that group.
+func (g *Gate) toolLevel(tool string) (Level, string) {
+	best, in := Green, ""
+	for _, gr := range g.Groups {
+		if gr.Level > best && anyMatch(gr.Tools, tool) {
+			best, in = gr.Level, gr.Name
+		}
+	}
+	return best, in
+}
+
+// programLevel is the highest level of a group naming the program by its
+// name, and that group. It does not see a group's flagged programs, which
+// need the arguments.
+func (g *Gate) programLevel(name string) (Level, string) {
+	best, in := Green, ""
+	for _, gr := range g.Groups {
+		if gr.Level > best && anyMatch(gr.Commands, name) {
+			best, in = gr.Level, gr.Name
+		}
+	}
+	return best, in
+}
+
+// commandLevel is the highest level of any program c runs (ADR-0106 point
+// 4): the program itself, with its arguments, each wrapper pao followed into
+// it, and sudo when it runs under sudo. It says why for a level above green.
+func (g *Gate) commandLevel(c action.Command) (Level, string) {
+	best, why := Green, ""
+	raise := func(l Level, w string) {
+		if l > best {
+			best, why = l, w
+		}
+	}
+	bin := filepath.Base(c.Binary)
+	if l, in := g.programLevel(bin); l > Green {
+		raise(l, "it runs "+bin+", in "+in)
+	}
+	for _, w := range c.Via {
+		b := filepath.Base(w.Name)
+		if l, in := g.programLevel(b); l > Green {
+			raise(l, "it runs "+b+", in "+in)
+		}
+	}
+	if c.Sudo || c.SudoUser != "" {
+		if l, in := g.programLevel("sudo"); l > Green {
+			raise(l, "it runs under sudo, in "+in)
+		}
+	}
+	for _, gr := range g.Groups {
+		if gr.Level <= best {
+			continue
+		}
+		for _, f := range gr.Flagged {
+			if f.matches(bin, c.Args) {
+				raise(gr.Level, "it runs "+bin+" with "+f.spelled()+", in "+gr.Name)
+				break
+			}
+		}
+	}
+	return best, why
+}
+
+// linesLevel is the highest level of any of cmds, and why, with where the
+// command that gives it runs, as at says.
+func (g *Gate) linesLevel(cmds []action.Command, at func(action.Command) string) (Level, string) {
+	best, why := Green, ""
+	for _, c := range cmds {
+		l, w := g.commandLevel(c)
+		if l <= best {
+			continue
+		}
+		best, why = l, w+" "+at(c)
+		if best == Red {
+			break
+		}
+	}
+	return best, why
+}
+
+// where says where c runs: on this node, or on the host it is sent to.
+func where(c action.Command) string {
+	if local(c) {
+		return "on this node"
+	}
+	if c.User != "" {
+		return "on " + c.User + "@" + c.Host
+	}
+	return "on " + c.Host
+}
+
+func (f Flagged) matches(bin string, args []string) bool {
+	if f.Command != bin {
+		return false
+	}
+	have := make([]bool, len(f.Flags))
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		for i, spellings := range f.Flags {
+			for _, s := range spellings {
+				if flagIs(a, s) {
+					have[i] = true
+				}
+			}
+		}
+	}
+	for _, h := range have {
+		if !h {
+			return false
+		}
+	}
+	return len(have) > 0
+}
+
+// flagIs reports whether the argument a carries the option s: a long option
+// whole, a one-letter one among the letters of a short argument.
+func flagIs(a, s string) bool {
+	if strings.HasPrefix(s, "--") {
+		return a == s
+	}
+	return strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a[1:], s[1:])
+}
+
+// spelled is the options as the question shows them: the first spelling of
+// each, "-r and -f".
+func (f Flagged) spelled() string {
+	names := make([]string, 0, len(f.Flags))
+	for _, s := range f.Flags {
+		if len(s) > 0 {
+			names = append(names, s[0])
+		}
+	}
+	return strings.Join(names, " and ")
+}
+
+func anyMatch(patterns []string, name string) bool {
+	for _, p := range patterns {
+		if p == name {
+			return true
+		}
 		if ok, _ := path.Match(p, name); ok {
 			return true
 		}
@@ -128,43 +278,36 @@ func upstream(tool string) bool {
 	return strings.HasPrefix(tool, "pao.") && strings.Contains(tool, "__")
 }
 
-// level is the action's danger level, and for red why (ADR-0105). act is the
-// action as pao read it.
+// level is the action's danger level, and for red why (ADR-0105, ADR-0106).
+// act is the action as pao read it. A command is classified by the same
+// groups whether it runs here or on another host.
 func (g *Gate) level(req Request, act action.Action) (Level, string) {
 	switch req.Tool {
 	case action.ShellTool:
-		if why := g.redLine(act); why != "" {
+		if why := g.redUnresolved(act); why != "" {
 			return Red, why
 		}
-		if g.yellowIn(act.Commands) {
-			return Yellow, ""
-		}
-		return Green, ""
+		return g.linesLevel(act.Commands, where)
 	case action.ExecAction:
 		ex, err := action.OfExec(req.Tool, req.Input)
 		if err != nil || ex.Target == nil {
 			return Green, ""
 		}
-		where := ex.Target.String()
-		for _, c := range ex.Commands {
-			if why := g.redCommand(c); why != "" {
-				return Red, why + " on " + where
-			}
-		}
-		if g.yellowIn(ex.Commands) {
-			return Yellow, ""
-		}
-		return Green, ""
+		// The exec tool's commands carry no host; the call names it.
+		on := "on " + ex.Target.String()
+		return g.linesLevel(ex.Commands, func(action.Command) string { return on })
 	}
-	if g.Levels.Red.tool(req.Tool) {
-		return Red, req.Tool + " is in the red set"
+	l, in := g.toolLevel(req.Tool)
+	if l == Red {
+		return Red, req.Tool + " is in " + in
 	}
 	// pao's own file tools reach what pao reaches, outside the agent's
-	// confinement: on a file the agent does not own they are red.
+	// confinement: on a file the agent does not own they are red, whatever
+	// the groups say (ADR-0106 point 7).
 	if _, file := fileTools[req.Tool]; file && strings.HasPrefix(req.Tool, "pao.") && !g.ownedFile(req) {
 		return Red, req.Tool + " names a file the agent does not own"
 	}
-	if g.Levels.Yellow.tool(req.Tool) {
+	if l == Yellow {
 		return Yellow, ""
 	}
 	// An upstream tool is yellow unless the node reads it as a read
@@ -175,98 +318,34 @@ func (g *Gate) level(req Request, act action.Action) (Level, string) {
 	return Green, ""
 }
 
-// yellowIn reports whether any of cmds runs a program the yellow set names.
-func (g *Gate) yellowIn(cmds []action.Command) bool {
-	for _, c := range cmds {
-		if g.Levels.Yellow.command(filepath.Base(c.Binary)) {
-			return true
-		}
-		for _, w := range c.Via {
-			if g.Levels.Yellow.command(filepath.Base(w.Name)) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// redCommand says why c is red, or "" when it is not: it raises privilege, or
-// runs a program the red set names, itself or under a wrapper, or removes
-// recursively and by force.
-func (g *Gate) redCommand(c action.Command) string {
-	if c.Sudo || c.SudoUser != "" {
-		return "it raises privilege"
-	}
-	if b := filepath.Base(c.Binary); g.red(b) {
-		return "it runs " + b
-	}
-	for _, w := range c.Via {
-		if b := filepath.Base(w.Name); g.red(b) {
-			return "it runs " + b
-		}
-	}
-	if forcedRecursive(c) {
-		return "it removes recursively and by force"
-	}
-	return ""
-}
-
-// forcedRecursive reports whether c is rm with -r and -f among its options.
-func forcedRecursive(c action.Command) bool {
-	if filepath.Base(c.Binary) != "rm" {
-		return false
-	}
-	var r, f bool
-	for _, a := range c.Args {
-		switch {
-		case a == "--":
-			return r && f
-		case a == "--recursive":
-			r = true
-		case a == "--force":
-			f = true
-		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--"):
-			r = r || strings.ContainsAny(a, "rR")
-			f = f || strings.ContainsRune(a, 'f')
-		}
-	}
-	return r && f
-}
-
-// redLine says why a shell line is red, or "" when it is not. A resolved
-// command is red as redCommand says, on this node or another host. A line pao
-// could not resolve is not raised for being unresolved; its words are only
-// checked for the red set's programs, those before its first ssh as run here
-// and those after it as sent to another host (ADR-0105 point 5, ADR-0104
-// points 3, 4 and 7).
-func (g *Gate) redLine(act action.Action) string {
-	for _, c := range act.Commands {
-		why := g.redCommand(c)
-		if why == "" {
-			continue
-		}
-		if local(c) {
-			return why + " on this node"
-		}
-		where := c.Host
-		if c.User != "" {
-			where = c.User + "@" + c.Host
-		}
-		return why + " on " + where
-	}
+// redUnresolved says why a line pao could not resolve is red, or "" when it
+// is not. It is not raised for being unresolved; its words are only checked
+// for programs a red group names, those before its first ssh as run here and
+// those after it as sent to another host (ADR-0105 point 5, ADR-0106 point
+// 4). A flagged program is not caught here: the words are not arguments pao
+// parsed. A line pao resolved is not read this way at all.
+func (g *Gate) redUnresolved(act action.Action) string {
 	if act.Refused == nil {
 		return ""
 	}
+	if l, why := g.linesLevel(act.Commands, where); l == Red {
+		return why
+	}
 	here, there := atSSH(act.Input)
 	for _, w := range here {
-		if b := filepath.Base(w); g.red(b) {
+		if b := filepath.Base(w); g.redProgram(b) {
 			return "it may run " + b + " on this node"
 		}
 	}
 	for _, w := range there {
-		if b := filepath.Base(w); g.red(b) {
+		if b := filepath.Base(w); g.redProgram(b) {
 			return "it may run " + b + " on another host"
 		}
 	}
 	return ""
+}
+
+func (g *Gate) redProgram(name string) bool {
+	l, _ := g.programLevel(name)
+	return l == Red
 }

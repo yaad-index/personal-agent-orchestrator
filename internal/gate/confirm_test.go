@@ -62,14 +62,14 @@ func TestAnUpstreamsFormRefusedOrUnansweredRefusesTheCall(t *testing.T) {
 func TestARedActionIsAskedForThisOnceAsOneAboutToRun(t *testing.T) {
 	b := newBoard()
 	g, _ := newGate(t, "", nil, NewPending(b))
-	g.Levels = DefaultLevels()
+	g.Groups = ShippedGroups()
 	got := make(chan Decision, 1)
 	go func() {
 		got <- g.Decide(context.Background(), Request{Agent: "ana", Tool: "pao.kill", Input: json.RawMessage(`{"agent":"b"}`)})
 	}()
 	q := <-b.asked
 	assert.Contains(t, q.Text, `agent "ana" wants to run pao.kill`, "not yet called: it runs on the answer")
-	assert.Contains(t, q.Text, "pao.kill is in the red set")
+	assert.Contains(t, q.Text, "pao.kill is in control-plane")
 	assert.Equal(t, []core.Action{
 		{Label: "ALLOW ONCE", Command: "/pao allow q1"},
 		{Label: "DENY", Command: "/pao deny q1"},

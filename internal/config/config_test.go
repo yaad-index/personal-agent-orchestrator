@@ -183,6 +183,14 @@ func TestGateSettings(t *testing.T) {
 		"red command path":   "gate:\n  levels:\n    red:\n      commands: [/sbin/reboot]\n",
 		"bad yellow tool":    "gate:\n  levels:\n    yellow:\n      tools: [\"pao.[\"]\n",
 		"timeout over a day": "gate:\n  ask_timeout: 25h\n",
+		"group bad name":     "gate:\n  groups:\n    Power:\n      level: red\n      commands: [reboot]\n",
+		"group bad level":    "gate:\n  groups:\n    power:\n      level: orange\n      commands: [reboot]\n",
+		"group no level":     "gate:\n  groups:\n    power:\n      commands: [reboot]\n",
+		"group command path": "gate:\n  groups:\n    power:\n      level: red\n      commands: [/sbin/reboot]\n",
+		"flagged glob":       "gate:\n  groups:\n    d:\n      level: red\n      flagged:\n        - command: \"r*\"\n          flags: [[-r]]\n",
+		"flagged no flags":   "gate:\n  groups:\n    d:\n      level: red\n      flagged:\n        - command: rm\n",
+		"flagged bad option": "gate:\n  groups:\n    d:\n      level: red\n      flagged:\n        - command: rm\n          flags: [[-rf]]\n",
+		"flagged no dash":    "gate:\n  groups:\n    d:\n      level: red\n      flagged:\n        - command: rm\n          flags: [[r]]\n",
 	} {
 		write(t, filepath.Join(dir, "bad.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\n"+body)
 		_, err := Load(filepath.Join(dir, "bad.yaml"))
@@ -1016,4 +1024,55 @@ func TestUnattendedTagsAreNoneUnlessListedAndMustBeTags(t *testing.T) {
 		_, err = load("unattended_tags: " + bad + "\n")
 		assert.ErrorContains(t, err, "unattended_tags: tag", bad)
 	}
+}
+
+func TestDangerGroupsMergeOntoTheShippedOnesByName(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "pao.yaml"), `node: n
+profiles_dir: p
+state_dir: s
+token_env: T
+gate:
+  groups:
+    privilege: {}
+    power:
+      level: yellow
+      commands: [reboot]
+    git-push:
+      level: red
+      flagged:
+        - command: git
+          flags: [[--force, -f]]
+`)
+	cfg, err := Load(filepath.Join(dir, "pao.yaml"))
+	require.NoError(t, err)
+	got := map[string]gate.Group{}
+	for _, g := range cfg.Orchestrator.Gate.DangerGroups() {
+		got[g.Name] = g
+	}
+	assert.Equal(t, gate.Group{Name: "privilege"}, got["privilege"], "emptied by naming it")
+	assert.Equal(t, gate.Group{Name: "power", Level: gate.Yellow, Commands: []string{"reboot"}}, got["power"])
+	assert.Equal(t, gate.Group{Name: "git-push", Level: gate.Red, Flagged: []gate.Flagged{{Command: "git", Flags: [][]string{{"--force", "-f"}}}}}, got["git-push"])
+	for _, shipped := range gate.ShippedGroups() {
+		if shipped.Name != "privilege" && shipped.Name != "power" {
+			assert.Equal(t, shipped, got[shipped.Name], "untouched: %s", shipped.Name)
+		}
+	}
+}
+
+// An 0.11.0 node's gate.levels and gate.auto_floor still classify what they
+// named, on top of every shipped group: the node comes up no lower.
+func TestTheOlderSettingsStillClassify(t *testing.T) {
+	g := Gate{
+		AutoFloor: LevelSet{Tools: []string{"WebSearch"}, Commands: []string{"curl"}},
+		Levels:    Levels{Yellow: LevelSet{Tools: []string{"pao.notes__*"}, Commands: []string{"make"}}, Red: LevelSet{Commands: []string{"terraform"}}},
+	}
+	got := g.DangerGroups()
+	assert.Equal(t, gate.ShippedGroups(), got[:len(gate.ShippedGroups())], "every shipped group, as shipped")
+	assert.Equal(t, []gate.Group{
+		{Name: "gate.auto_floor", Level: gate.Red, Tools: []string{"WebSearch"}, Commands: []string{"curl"}},
+		{Name: "gate.levels.red", Level: gate.Red, Commands: []string{"terraform"}},
+		{Name: "gate.levels.yellow", Level: gate.Yellow, Tools: []string{"pao.notes__*"}, Commands: []string{"make"}},
+	}, got[len(gate.ShippedGroups()):])
+	assert.Equal(t, gate.ShippedGroups(), Gate{}.DangerGroups(), "a node that sets nothing has the shipped groups")
 }
