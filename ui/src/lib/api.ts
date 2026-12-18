@@ -107,6 +107,14 @@ export interface Budget {
   fault?: string;
   retrying?: string;
   headroom: boolean;
+  // override is the operator's budget override, while one holds: it stands
+  // in for the figure only while state is "fault".
+  override?: BudgetOverride;
+}
+
+export interface BudgetOverride {
+  set_at: string;
+  until: string;
 }
 
 export interface Profile {

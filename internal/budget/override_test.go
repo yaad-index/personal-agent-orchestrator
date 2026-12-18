@@ -101,6 +101,7 @@ func TestAnOverrideEndsAtItsTimeOrWhenCleared(t *testing.T) {
 	c.add(time.Hour - time.Second)
 	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
 	c.add(time.Second)
+	assert.Nil(t, b.Status("sub").Override, "at its time it shows no longer, before anything ends it")
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}), "at its time it has ended")
 	assert.Nil(t, b.Status("sub").Override)
 	assert.ErrorIs(t, b.ClearOverride("sub"), ErrNoOverride, "an ended override is gone")
