@@ -205,3 +205,50 @@ func TestConfigCheckLooksUpSkillsInTheNodesSource(t *testing.T) {
 	agent("alice", "alice")
 	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "unless no agent carries a skill")
 }
+
+func TestConfigCheckChecksTheRecipes(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "skills")
+	require.NoError(t, os.MkdirAll(src, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "shelve.md"), []byte("# shelve\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: d}\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "recipes"), 0o755))
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: recipes\nskills: skills\n"+
+		"accounts:\n  - name: local\n    metered: false\n"+
+		"tags:\n  books:\n    skills: [shelve]\n  lights:\n    skills: [lights]\n"), 0o600))
+	recipe := func(extra string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "recipes", "r.yaml"), []byte("name: r\n"+extra+"profile:\n  backend: claude-code\n  instructions: CLAUDE.md\n"+
+			"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"), 0o600))
+	}
+	check := func() (string, error) {
+		var out strings.Builder
+		err := ConfigCheckCmd{Path: path}.run(&out)
+		return out.String(), err
+	}
+
+	recipe("tags: [books]\naccount: local\n")
+	out, err := check()
+	require.NoError(t, err)
+	assert.NotContains(t, out, "note:")
+
+	recipe("tags: [books]\n")
+	out, err = check()
+	require.NoError(t, err, "a recipe with no account may still be spawned from by hand")
+	assert.Contains(t, out, `note: recipe "r"`)
+	assert.Contains(t, out, "names no account: no task's one-off will start from it")
+
+	recipe("tags: [books]\naccount: nope\n")
+	_, err = check()
+	assert.ErrorContains(t, err, `account "nope" is not a configured account`)
+	assert.ErrorContains(t, err, "r.yaml")
+
+	recipe("tags: [lights]\naccount: local\n")
+	_, err = check()
+	assert.ErrorContains(t, err, `skill "lights"`, "a recipe's skills are looked up as an agent's are")
+
+	recipe("tags: [books]\naccount: local\nbogus: 1\n")
+	_, err = check()
+	assert.ErrorContains(t, err, "bogus", "a recipe is read strictly")
+}
