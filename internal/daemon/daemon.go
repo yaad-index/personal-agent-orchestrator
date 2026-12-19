@@ -347,6 +347,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	egressPl.kept = keptDirs
 	egressPl.mode = modeOf(reg, cfg.Orchestrator.Tags)
 	egressPl.ssh = sshOf(cfg.Orchestrator, opts.Self)
+	egressPl.mounts = newTagMounts(cfg.Orchestrator)
 	if err := egressPl.sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
@@ -851,7 +852,24 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithRecipe(recipeOf(cfg.Orchestrator, reg, mgr)))
 	modes := modeView(reg, cfg.Orchestrator.Tags, egressPl.confinedNow)
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modes}))
-	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh}))
+	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
+		unmount: func(ctx context.Context, agent string, tags []string) {
+			// A folder it no longer carries a tag for is taken back at once; if
+			// it cannot be, the agent does not keep it running (ADR-0112 point 6).
+			err := egressPl.retag(agent, tags)
+			if err == nil {
+				return
+			}
+			slog.Error("tag mounts: a folder could not be taken back from an agent that lost its tag; it is stopped", "agent", agent, "error", err)
+			if p, _, ok := reg.Lookup(agent); ok {
+				if kerr := plane.Kill(ctx, p); kerr != nil {
+					slog.Error("tag mounts: the agent could not be stopped", "agent", agent, "error", kerr)
+				} else {
+					_ = reg.SetState(agent, core.Stopped)
+				}
+			}
+			tellOperators(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
+		}}))
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{tasks}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
 		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy, tagFences(cfg.Orchestrator)),
 		local.WithMount("/mcp", mcpHandler),

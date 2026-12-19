@@ -33,6 +33,10 @@ type Spec struct {
 	// Forwards are further loopback addresses, inside, carried to sockets on
 	// the host: pao's own surfaces an agent reaches over TCP.
 	Forwards []Forward `json:"forwards,omitempty"`
+	// PidFile, when set, is where the host process writes the pid of the
+	// namespaces' first process once it runs: pao enters its namespaces there
+	// to change what the command sees while it runs (ADR-0112 point 6).
+	PidFile string `json:"pid_file,omitempty"`
 	// Command is the program and its arguments.
 	Command []string `json:"command"`
 }
@@ -78,6 +82,9 @@ func PaneCommand(self string, s Spec, inner string) string {
 	}
 	for _, f := range s.Forwards {
 		b.WriteString(" --forward " + shell.Quote(f.Addr+"="+f.Socket))
+	}
+	if s.PidFile != "" {
+		b.WriteString(" --pid-file " + shell.Quote(s.PidFile))
 	}
 	b.WriteString(" -- sh -c " + shell.Quote(inner))
 	return b.String()

@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -48,6 +50,139 @@ type Bundle struct {
 	// 5). It is apart from Exec's hosts: an exec tag does not widen to a
 	// shell.
 	SSH []string `yaml:"ssh"`
+	// Mounts are the folders a confined agent carrying the tag sees, each at
+	// its own path, in the mode the tag gives (ADR-0112). Every confined
+	// agent that carries no tag naming a folder sees it empty.
+	Mounts []TagMount `yaml:"mounts"`
+}
+
+// TagMount is a folder a tag mounts into the agents that carry it.
+type TagMount struct {
+	// Folder is the folder's absolute path. It is not under the config
+	// file's directory, which is one of pao's own places.
+	Folder string `yaml:"folder"`
+	// Mode is MountReadOnly or MountReadWrite.
+	Mode string `yaml:"mode"`
+	// Concurrent lets more than one agent hold a read-write folder at once.
+	// By default one agent holds it read-write at a time (ADR-0112 point 3).
+	Concurrent bool `yaml:"concurrent"`
+}
+
+// The modes a tag mounts a folder in.
+const (
+	MountReadOnly  = "ro"
+	MountReadWrite = "rw"
+)
+
+// Mount is one folder an agent sees, from the union of its tags' mounts.
+type Mount struct {
+	Folder string
+	// Write says it is mounted read-write: a tag the agent carries gives it so.
+	Write bool
+	// Concurrent says another agent may hold it read-write at the same time.
+	Concurrent bool
+	// Tags are the agent's tags that name the folder, sorted.
+	Tags []string
+}
+
+// Mounts are the folders the tags give an agent carrying them, sorted by
+// folder: each folder once, read-write if any of the tags mounts it so
+// (ADR-0112 point 2), concurrent only if every tag that mounts it read-write
+// allows that.
+func (o Orchestrator) Mounts(tags []string) []Mount {
+	by := map[string]*Mount{}
+	strict := map[string]bool{}
+	for _, t := range slices.Sorted(slices.Values(tags)) {
+		for _, m := range o.Tags[t].Mounts {
+			got := by[m.Folder]
+			if got == nil {
+				got = &Mount{Folder: m.Folder}
+				by[m.Folder] = got
+			}
+			if !slices.Contains(got.Tags, t) {
+				got.Tags = append(got.Tags, t)
+			}
+			if m.Mode == MountReadWrite {
+				got.Write = true
+				if !m.Concurrent {
+					strict[m.Folder] = true
+				}
+			}
+		}
+	}
+	out := make([]Mount, 0, len(by))
+	for _, f := range slices.Sorted(maps.Keys(by)) {
+		m := *by[f]
+		m.Concurrent = m.Write && !strict[f]
+		out = append(out, m)
+	}
+	return out
+}
+
+// MountFolders are every folder any tag mounts, sorted: each is hidden from a
+// confined agent that carries no tag naming it.
+func (o Orchestrator) MountFolders() []string {
+	seen := map[string]bool{}
+	for _, b := range o.Tags {
+		for _, m := range b.Mounts {
+			seen[m.Folder] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// checkMounts checks every tag's mounts: an absolute folder, a mode, concurrent only for read-write, no folder twice in
+// one tag, and no folder that holds, or is held in, one of pao's own places
+// (ADR-0112 point 7): its state, its config, its templates and agents, and
+// its secret files. A mount there would bind back into a confined agent what
+// confinement hides from it.
+func checkMounts(path string, o *Orchestrator) error {
+	own := []string{o.StateDir, filepath.Dir(path), o.ProfilesDir, o.AgentsDir}
+	for _, s := range o.Secrets {
+		if s.File != "" {
+			own = append(own, s.File)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
+		b := o.Tags[name]
+		seen := map[string]bool{}
+		for i := range b.Mounts {
+			m := &b.Mounts[i]
+			at := fmt.Sprintf("%s: tags.%s.mounts[%d]", path, name, i)
+			if !filepath.IsAbs(m.Folder) {
+				return fmt.Errorf("%s: folder must be an absolute path", at)
+			}
+			m.Folder = filepath.Clean(m.Folder)
+			switch {
+			case m.Folder == "/":
+				return fmt.Errorf("%s: folder may not be the root", at)
+			case m.Mode != MountReadOnly && m.Mode != MountReadWrite:
+				return fmt.Errorf("%s: mode must be %s or %s", at, MountReadOnly, MountReadWrite)
+			case m.Concurrent && m.Mode != MountReadWrite:
+				return fmt.Errorf("%s: concurrent is for a read-write folder", at)
+			case seen[m.Folder]:
+				return fmt.Errorf("%s: folder %s is mounted twice by the tag", at, m.Folder)
+			}
+			seen[m.Folder] = true
+			for _, p := range own {
+				if p == "" {
+					continue
+				}
+				p = filepath.Clean(p)
+				if within(m.Folder, p) || within(p, m.Folder) {
+					return fmt.Errorf("%s: folder %s overlaps %s, one of pao's own places, which no agent may be given", at, m.Folder, p)
+				}
+			}
+		}
+		o.Tags[name] = b
+	}
+	return nil
+}
+
+// within reports whether path is dir or under it.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
 // BundleRule is a deny or an ask on one of the bundle's tools. A bundle never

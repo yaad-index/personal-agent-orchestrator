@@ -1484,6 +1484,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	// The directories as paths the node can use after start, when the
 	// management UI reads and writes agents and templates there.
 	o.ProfilesDir, o.AgentsDir = dir, agentsDir
+	if err := checkMounts(path, &o); err != nil {
+		return nil, err
+	}
 	cfg := &Config{Orchestrator: o, Mesh: meshDoc}
 	seen := make(map[string]string)
 	for _, f := range files {
