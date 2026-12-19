@@ -65,6 +65,10 @@ type Headroom interface {
 // that holds no other task, and whose account has headroom. With none, the
 // task waits.
 type Dispatcher struct {
+	// inflight are the spawns and removals a pass started beside itself,
+	// which Wait waits for.
+	inflight sync.WaitGroup
+
 	Svc    *Service
 	Fleet  Fleet
 	Budget Headroom
@@ -198,7 +202,8 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			if recipe != "" {
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
 					account, rule := d.recipeBudget(recipe)
-					go d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, d.budgetNote(t, account, rule))
+					note := d.budgetNote(t, account, rule)
+					d.inflight.Go(func() { d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, note) })
 				}
 				continue
 			}
@@ -339,9 +344,21 @@ func (d *Dispatcher) startRemoval(ctx context.Context, id string) {
 	}
 	d.mu.Unlock()
 	if d.begin(d.removing, id) {
-		go d.remove(ctx, id)
+		d.inflight.Go(func() { d.remove(ctx, id) })
 	}
 }
+
+// Start runs the passes beside the caller, as Run does, until ctx is done.
+// Wait waits for them to end.
+func (d *Dispatcher) Start(ctx context.Context, every time.Duration) {
+	d.inflight.Go(func() { d.Run(ctx, every) })
+}
+
+// Wait waits for the passes Start runs, and the spawns and removals they
+// started beside themselves, to end. Once the context they were given is
+// done they stop early; the node waits for them before it stops, so none
+// writes a task after it has.
+func (d *Dispatcher) Wait() { d.inflight.Wait() }
 
 // pick chooses the agent for t, or says why there is none.
 func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) (string, string) {
