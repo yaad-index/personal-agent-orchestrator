@@ -149,6 +149,9 @@ type Orchestrator struct {
 	Accounts []Account `yaml:"accounts"`
 	// Budget is how the accounts' figures are kept read.
 	Budget Budget `yaml:"budget"`
+	// Priorities are the priorities a task may carry (ADR-0113). Empty is
+	// high (exempt from the budget), normal and low, normal the default.
+	Priorities Priorities `yaml:"priorities"`
 	// Secrets are the secrets a task may name, each held orchestrator-side and
 	// resolved only at run (ADR-0036 point 3, extending ADR-0015 point 4).
 	Secrets []Secret `yaml:"secrets"`
@@ -1376,6 +1379,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		if c := o.Accounts[i].Credentials; c != "" && !filepath.IsAbs(c) {
 			o.Accounts[i].Credentials = filepath.Join(filepath.Dir(path), c)
 		}
+	}
+	if err := checkPriorities(path, &o.Priorities); err != nil {
+		return nil, err
 	}
 	if err := checkLogins(path, o); err != nil {
 		return nil, err

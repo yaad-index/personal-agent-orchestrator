@@ -34,6 +34,9 @@ type Tasks interface {
 	// now, the one that may ask to set and fire the operator's triggers
 	// (ADR-0073 point 1).
 	IsTaskAdmin(who access.Subject) bool
+	// MayCarry checks that who may give a task the priority (ADR-0113
+	// point 4).
+	MayCarry(who access.Subject, priority string) error
 }
 
 // Engine fires triggers: their schedules on each pass, and a manual signal when
@@ -202,7 +205,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	}
 	n := task.New{
 		Title: t.Task.Title, Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
-		Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk,
+		Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk, Priority: t.Task.Priority,
 		// A task is as accepted as the trigger that fired it (ADR-0073 point 5).
 		Maker: f.maker, Unaccepted: t.Unaccepted,
 	}
@@ -336,6 +339,18 @@ func (e *Engine) checkTags(t Trigger) error {
 	}
 	if tag, ok := e.Tasks.AdminTag(t.Task.Tags); ok {
 		return fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a trigger's task may not carry", ErrInvalid, tag)
+	}
+	// Its owner gives each task it fires its priority: one exempt from the
+	// budget only an operator's trigger gives, and only one the operator has
+	// accepted fires a task with it (ADR-0113 point 4).
+	if p := t.Task.Priority; p != "" {
+		owner, err := access.ParseSubject(t.Owner)
+		if err != nil {
+			return fmt.Errorf("%w: owner %q", ErrInvalid, t.Owner)
+		}
+		if err := e.Tasks.MayCarry(owner, p); err != nil {
+			return fmt.Errorf("%w: %v", ErrForbidden, err)
+		}
 	}
 	return nil
 }

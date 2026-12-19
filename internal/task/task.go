@@ -89,6 +89,10 @@ type Task struct {
 	Trigger string `yaml:"trigger,omitempty" json:"trigger,omitempty"`
 	// Attachments are what an agent needs to run it.
 	Attachments Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
+	// Priority is one of the node's priorities (ADR-0113): it orders the
+	// queue, and one exempt from the budget is dispatched without headroom.
+	// Empty is the node's default.
+	Priority string `yaml:"priority,omitempty" json:"priority,omitempty"`
 	// StillAsk keeps every call of its run going to the gate, even where it
 	// would run under its standing authorization (ADR-0062 point 9): the
 	// owner's choice to watch this one task.
@@ -259,8 +263,8 @@ func (t Task) Validate() error {
 		switch {
 		case e.Kind != EntryComment && e.Kind != EntryStatus && e.Kind != EntryLog && e.Kind != EntryEdit:
 			return fmt.Errorf("log[%d]: kind %q is not comment, status, log or edit", i, e.Kind)
-		case e.Kind == EntryEdit && !slices.Contains(EditFields, e.Field):
-			return fmt.Errorf("log[%d]: an edit names a field of title, description, done or how, not %q", i, e.Field)
+		case e.Kind == EntryEdit && !slices.Contains(EditFields, e.Field) && e.Field != FieldPriority:
+			return fmt.Errorf("log[%d]: an edit names a field of title, description, done, how or priority, not %q", i, e.Field)
 		case e.Kind != EntryEdit && e.Field != "":
 			return fmt.Errorf("log[%d]: only an edit entry names a field", i)
 		case e.Kind == EntryEdit && len(e.Text) > MaxText:

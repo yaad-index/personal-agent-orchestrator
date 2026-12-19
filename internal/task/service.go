@@ -73,6 +73,9 @@ type Service struct {
 	// TaskAdmin says whether a tag's bundle marks it a task-admin tag, read
 	// afresh (ADR-0071 point 1). Nil marks none.
 	TaskAdmin func(tag string) bool
+	// Priorities are the node's task priorities (ADR-0113); empty is
+	// DefaultPriorities.
+	Priorities Priorities
 
 	// mu serialises read-modify-write of one task file.
 	mu sync.Mutex
@@ -91,6 +94,8 @@ type New struct {
 	Attachments Attachments
 	// StillAsk keeps the run's every call going to the gate.
 	StillAsk bool
+	// Priority is the task's priority; empty is the node's default.
+	Priority string
 	// Maker is the agent whose act made the operator's task, where one did
 	// (ADR-0073 point 6): a manual firing it asked for.
 	Maker string
@@ -117,6 +122,15 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		ID: id, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How,
 		Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
 		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, Status: Open, Created: at, Updated: at,
+		Priority: n.Priority,
+	}
+	// A priority the creator names is checked against what it may give; one
+	// it leaves out is the operator's configured default, which it takes
+	// (ADR-0113 points 4 and 6).
+	if t.Priority == "" {
+		t.Priority = s.priorities().Default
+	} else if err := s.mayCarry(who, t.Priority, t.Unaccepted); err != nil {
+		return Task{}, err
 	}
 	if err := t.Validate(); err != nil {
 		return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)

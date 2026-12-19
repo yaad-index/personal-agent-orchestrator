@@ -26,6 +26,14 @@ type NewTaskJSON struct {
 	Parent      string           `json:"parent,omitempty"`
 	Attachments task.Attachments `json:"attachments,omitzero"`
 	StillAsk    bool             `json:"still_ask,omitempty"`
+	// Priority is one of the node's priorities; empty is its default
+	// (ADR-0113).
+	Priority string `json:"priority,omitempty"`
+}
+
+// PriorityTaskJSON is a change of a task's priority.
+type PriorityTaskJSON struct {
+	Priority string `json:"priority"`
 }
 
 // TasksAPI is the operator's task operations, under the same checks as every
@@ -47,6 +55,8 @@ type TasksAPI interface {
 	// Accept accepts a task as it stands, turning its standing authorization
 	// back on (ADR-0072 point 6).
 	Accept(ctx context.Context, id string) (TaskJSON, error)
+	// SetPriority changes a task's priority (ADR-0113 point 5).
+	SetPriority(ctx context.Context, id, priority string) (TaskJSON, error)
 }
 
 // CommentTaskJSON is a comment on a task.
@@ -78,6 +88,7 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/tasks/{id}", s.auth(s.editTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/release", s.auth(s.releaseTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/accept", s.auth(s.acceptTask))
+	mux.HandleFunc("PUT /v1/tasks/{id}/priority", s.auth(s.priorityTask))
 }
 
 func (s *Server) commentTask(w http.ResponseWriter, r *http.Request) {
@@ -87,6 +98,15 @@ func (s *Server) commentTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.taskReply(w)(s.tasks.Comment(r.Context(), r.PathValue("id"), req.Comment))
+}
+
+func (s *Server) priorityTask(w http.ResponseWriter, r *http.Request) {
+	var req PriorityTaskJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&req); err != nil || req.Priority == "" {
+		writeError(w, http.StatusBadRequest, "a priority change is a JSON object naming the priority")
+		return
+	}
+	s.taskReply(w)(s.tasks.SetPriority(r.Context(), r.PathValue("id"), req.Priority))
 }
 
 func (s *Server) editTask(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +255,13 @@ func (c *Client) CancelTask(ctx context.Context, id, reason string) (TaskJSON, e
 func (c *Client) CommentTask(ctx context.Context, id, text string) (TaskJSON, error) {
 	var out TaskJSON
 	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/comment", CommentTaskJSON{Comment: text}, http.StatusOK, &out)
+	return out, err
+}
+
+// SetTaskPriority changes a task's priority as the operator.
+func (c *Client) SetTaskPriority(ctx context.Context, id, priority string) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPut, "/v1/tasks/"+url.PathEscape(id)+"/priority", PriorityTaskJSON{Priority: priority}, http.StatusOK, &out)
 	return out, err
 }
 

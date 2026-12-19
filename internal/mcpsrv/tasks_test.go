@@ -118,12 +118,12 @@ func TestTheTaskToolsCallTheServiceAsTheResolvedSubject(t *testing.T) {
 
 	out := structured[taskOutput](t, cs, ToolCreateTask, map[string]any{
 		"title": "Weekly report", "description": "Write it.", "done": "Posted.", "tags": []string{"reports"},
-		"how": "skill: report", "parent": "t-20261121-000000-000000", "tools": []string{"Read"}, "scripts": []string{"s.sh"}, "secret": "report-api",
+		"how": "skill: report", "parent": "t-20261121-000000-000000", "tools": []string{"Read"}, "scripts": []string{"s.sh"}, "secret": "report-api", "priority": "low",
 	})
 	assert.Equal(t, "agent:boss", out.Task.Owner)
 	assert.Equal(t, task.FolderOpen, out.Task.Folder)
 	assert.Equal(t, []task.New{{Title: "Weekly report", Description: "Write it.", Done: "Posted.", How: "skill: report", Tags: []string{"reports"}, Parent: "t-20261121-000000-000000",
-		Attachments: task.Attachments{Tools: []string{"Read"}, Scripts: []string{"s.sh"}, Secret: "report-api"}}}, *ft.news)
+		Attachments: task.Attachments{Tools: []string{"Read"}, Scripts: []string{"s.sh"}, Secret: "report-api"}, Priority: "low"}}, *ft.news)
 
 	list := structured[listTasksOutput](t, cs, ToolListTasks, nil)
 	require.Len(t, list.Tasks, 1)
@@ -238,14 +238,14 @@ func TestCreateOperatorTaskCallsTheServiceAsTheResolvedSubject(t *testing.T) {
 	cs := connect(t, url, "b")
 	out := structured[taskOutput](t, cs, ToolCreateOperatorTask, map[string]any{
 		"title": "Renew the insurance", "description": "Renew it.", "done": "Renewed.", "tags": []string{"home"},
-		"how": "skill: home", "parent": "t-20261121-000000-000000", "tools": []string{"Read"}, "scripts": []string{"s.sh"}, "still_ask": true,
+		"how": "skill: home", "parent": "t-20261121-000000-000000", "tools": []string{"Read"}, "scripts": []string{"s.sh"}, "still_ask": true, "priority": "normal",
 	})
 	assert.Equal(t, "operator", out.Task.Owner)
 	assert.Equal(t, "agent:boss", out.Task.Maker)
 	assert.Equal(t, task.FolderOpen, out.Task.Folder)
 	assert.Equal(t, []string{"create for the operator agent:boss"}, *ft.calls)
 	assert.Equal(t, []task.New{{Title: "Renew the insurance", Description: "Renew it.", Done: "Renewed.", How: "skill: home", Tags: []string{"home"}, Parent: "t-20261121-000000-000000",
-		Attachments: task.Attachments{Tools: []string{"Read"}, Scripts: []string{"s.sh"}}, StillAsk: true}}, *ft.news)
+		Attachments: task.Attachments{Tools: []string{"Read"}, Scripts: []string{"s.sh"}}, StillAsk: true, Priority: "normal"}}, *ft.news)
 
 	isErr, _ := toolText(t, cs, ToolCreateOperatorTask, map[string]any{"title": "x", "description": "y", "done": "z", "tags": []string{"r"}, "secret": "bank"})
 	assert.True(t, isErr, "the tool takes no secret")
