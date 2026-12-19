@@ -1,7 +1,10 @@
 // Package budget keeps each account's budget figure (ADR-0035): the account's
-// own limit and remaining, read from the provider, never estimated by pao. An
-// account is unmetered, readable, or at fault; a metered account whose figure
-// cannot be read is a fault, never a guess and never unlimited.
+// own limit and remaining, from the provider, never estimated by pao. An
+// account is unmetered, readable, unknown, or at fault. A metered account's
+// figure is either read by a reader, or reported by the account's own agents
+// (ADR-0110). A figure that cannot be read is a fault, never a guess and never
+// unlimited. A reported figure that is merely not known yet, or has grown
+// stale, is unknown: one dispatch per stale limit goes ahead to fetch one.
 package budget
 
 import (
@@ -29,6 +32,9 @@ const (
 	// Fault is a metered account whose figure cannot be read, or a name that
 	// is no configured account (ADR-0035 point 3).
 	Fault State = "fault"
+	// Unknown is an account whose figure its agents report, with none
+	// reported yet or the last grown stale (ADR-0110 point 6).
+	Unknown State = "unknown"
 )
 
 // Window, Figure and Reader are the account reading's shapes, which the
@@ -53,6 +59,12 @@ type Status struct {
 	// figure is kept meanwhile; RetryAt is when it is read again.
 	Retrying string
 	RetryAt  time.Time
+	// Unknown says why the figure is unknown, when State is Unknown. Figure
+	// and ReadAt then hold the last figure reported, if any.
+	Unknown string
+	// Bootstrap is when the last dispatch went ahead on the account with its
+	// figure unknown (ADR-0110 point 6).
+	Bootstrap time.Time
 	// Since is when the account entered its state.
 	Since time.Time
 	// Override is the operator's override on the account, when one holds
@@ -110,6 +122,13 @@ type Book struct {
 	// overrideFile when one is set.
 	overrides    map[string]Override
 	overrideFile string
+	// reported holds the accounts whose figure their agents report
+	// (ADR-0110), bootstrapAt when each last let a dispatch go ahead with its
+	// figure unknown, and figureFile where their figures are kept.
+	reported    map[string]bool
+	bootstrapAt map[string]time.Time
+	figureFile  string
+	savedAt     time.Time
 }
 
 // Option configures a Book.
@@ -157,12 +176,14 @@ func WithNotices(onFault, onClear func(Status)) Option {
 
 // New returns a book of the given accounts. A metered account starts at fault,
 // "not read yet", until its first read. newReader builds a metered account's
-// reader; an error from it leaves that account at fault for good, saying why.
+// reader; an error from it leaves that account at fault for good, saying why,
+// except ErrReported: that account's figure is reported by its agents, and it
+// starts unknown, or at the figure kept from before a restart.
 func New(accounts []config.Account, newReader func(config.Account) (Reader, error), opts ...Option) *Book {
 	b := &Book{readers: map[string]Reader{}, now: time.Now, statuses: map[string]Status{}, maxStale: DefaultMaxStale, every: time.Minute,
 		recheck: DefaultRecheck, notifyAfter: DefaultNotifyAfter,
 		failures: map[string]int{}, failedReads: map[string]int{}, nextRead: map[string]time.Time{}, told: map[string]bool{},
-		overrides: map[string]Override{}}
+		overrides: map[string]Override{}, reported: map[string]bool{}, bootstrapAt: map[string]time.Time{}}
 	for _, o := range opts {
 		o(b)
 	}
@@ -173,6 +194,11 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 			continue
 		}
 		r, err := newReader(a)
+		if errors.Is(err, ErrReported) {
+			b.reported[a.Name] = true
+			b.statuses[a.Name] = Status{Account: a.Name, State: Unknown, Unknown: "no figure reported yet", Since: at}
+			continue
+		}
 		if err != nil {
 			b.statuses[a.Name] = Status{Account: a.Name, State: Fault, Fault: err.Error(), Since: at}
 			continue
@@ -180,6 +206,7 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 		b.readers[a.Name] = r
 		b.statuses[a.Name] = Status{Account: a.Name, State: Fault, Fault: "not read yet", Since: at}
 	}
+	b.loadFigures()
 	b.loadOverrides()
 	return b
 }
@@ -374,6 +401,9 @@ func (b *Book) Status(account string) Status {
 // older than the stale limit is a fault from that moment, whether or not a read
 // has been tried since (ADR-0035 point 3). The caller holds b.mu.
 func (b *Book) aged(s Status) Status {
+	if s.State == Readable && b.reported[s.Account] {
+		return b.agedReport(s)
+	}
 	if s.State != Readable || s.Retrying == "" {
 		return s
 	}
@@ -412,6 +442,7 @@ func (b *Book) withOverride(s Status) Status {
 	if o, ok := b.overrides[s.Account]; ok && b.now().Before(o.Until) {
 		s.Override = &o
 	}
+	s.Bootstrap = b.bootstrapAt[s.Account]
 	return s
 }
 
@@ -432,21 +463,64 @@ func (b *Book) All() []Status {
 // account, judged by the agent's own rule: an unmetered account always, a
 // readable one when every window the rule weighs keeps more than its floor, an
 // account at fault only while the operator's override holds on it (ADR-0035,
-// ADR-0036 point 3, ADR-0108).
+// ADR-0036 point 3, ADR-0108). An account whose figure is unknown has headroom
+// while its bootstrap is free: one dispatch per stale limit (ADR-0110 point 6),
+// which the dispatch takes with Bootstrap.
 func (b *Book) Headroom(account string, rule core.BudgetRule) bool {
 	b.endOverrides()
+	switch b.judge(account, rule) {
+	case judgedHeadroom:
+		return true
+	case judgedUnknown:
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.bootstrapFree(account)
+	default:
+		return false
+	}
+}
+
+// judgement is what an account's status says of work under a rule.
+type judgement int
+
+const (
+	judgedNone judgement = iota
+	judgedHeadroom
+	// judgedUnknown is a figure not known well enough to judge: work may go
+	// ahead only as the account's bootstrap.
+	judgedUnknown
+)
+
+func (b *Book) judge(account string, rule core.BudgetRule) judgement {
 	s := b.Status(account)
 	switch s.State {
 	case Unmetered:
-		return true
+		return judgedHeadroom
 	case Readable:
+		at := b.now()
+		passed := false
 		for w, win := range map[string]Window{core.WindowWeek: s.Figure.Week, core.WindowFiveHour: s.Figure.FiveHour} {
-			if rule.Weighs(w) && win.Left <= rule.Floor {
-				return false
+			if !rule.Weighs(w) || win.Left > rule.Floor {
+				continue
 			}
+			// A reported window at its floor whose reset has passed is no longer
+			// known: its harness drops it at the reset (ADR-0110 point 6).
+			if b.reported[account] && !win.Resets.IsZero() && !at.Before(win.Resets) {
+				passed = true
+				continue
+			}
+			return judgedNone
 		}
-		return true
+		if passed {
+			return judgedUnknown
+		}
+		return judgedHeadroom
+	case Unknown:
+		return judgedUnknown
 	default:
-		return s.Override != nil
+		if s.Override != nil {
+			return judgedHeadroom
+		}
+		return judgedNone
 	}
 }

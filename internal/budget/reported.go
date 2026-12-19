@@ -1,0 +1,251 @@
+package budget
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+// ErrReported is what a reader constructor returns for an account whose
+// figure is reported by its own agents rather than read (ADR-0110): the book
+// then reads nothing for it, and takes the figure from Report.
+var ErrReported = errors.New("the account's figure is reported by its agents")
+
+// errNotReported is a report for an account whose figure is read, or that is
+// not configured.
+var errNotReported = errors.New("the account does not take its figure from its agents")
+
+// Report is what one of an account's agents reported of its budget: the
+// figure its backend gave it, if any, and whether the agent has made a model
+// call yet. An agent that has made a call and has no figure to give cannot
+// report one in principle (ADR-0110 point 7).
+type Report = core.BudgetReport
+
+// saveEvery is how often an unchanged figure is written again, so the time it
+// was reported at, kept across a restart, is never more than this behind.
+const saveEvery = time.Minute
+
+// noLimits is the fault of an account whose agents make model calls and are
+// given no limits for it.
+const noLimits = "its agent's model calls carry no rate limits: the login is not a subscription that has them, or this backend does not give them to pao"
+
+// WithFigures keeps the figures an account's agents report in path, so a
+// restart does not make a known account unknown (ADR-0110 point 5).
+func WithFigures(path string) Option { return func(b *Book) { b.figureFile = path } }
+
+// Reports says whether account's figure is reported by its agents.
+func (b *Book) Reports(account string) bool { return b.reported[account] }
+
+// Report records what one of account's agents reported. The account's figure
+// is the freshest any of its agents gave (point 5). An agent that made a model
+// call and was given no figure puts an account with no figure known at fault
+// (point 7); one that has not called yet tells nothing.
+func (b *Book) Report(account string, r Report) error {
+	if !b.reported[account] {
+		return fmt.Errorf("account %q: %w", account, errNotReported)
+	}
+	if r.Figure != nil {
+		for _, w := range []Window{r.Figure.Week, r.Figure.FiveHour} {
+			if w.Left < 0 || w.Left > 100 {
+				return fmt.Errorf("a share left of %v is outside 0-100", w.Left)
+			}
+		}
+		b.reportFigure(account, *r.Figure)
+		return nil
+	}
+	if r.Called {
+		b.reportNoLimits(account)
+	}
+	return nil
+}
+
+func (b *Book) reportFigure(account string, f Figure) {
+	b.mu.Lock()
+	at := b.now()
+	prev := b.aged(b.statuses[account])
+	next := Status{Account: account, State: Readable, Figure: f, ReadAt: at, Since: prev.Since}
+	if prev.State != Readable {
+		next.Since = at
+	}
+	b.statuses[account] = next
+	var err error
+	if prev.State != Readable || prev.Figure != f || at.Sub(b.savedAt) >= saveEvery {
+		err = b.saveFigures()
+	}
+	b.mu.Unlock()
+	if err != nil {
+		slog.Warn("budget: the reported figures could not be kept; a restart finds this account unknown", "account", account, "error", err)
+	}
+	switch prev.State {
+	case Readable:
+	case Fault:
+		slog.Info("budget: account figure reported again", "account", account)
+	default:
+		slog.Info("budget: account figure reported", "account", account, "week_left", f.Week.Left, "five_hour_left", f.FiveHour.Left)
+	}
+	b.notice(next)
+}
+
+func (b *Book) reportNoLimits(account string) {
+	b.mu.Lock()
+	prev := b.aged(b.statuses[account])
+	if prev.State != Unknown {
+		// A known figure stands, and a fault already said so.
+		b.mu.Unlock()
+		return
+	}
+	next := Status{Account: account, State: Fault, Fault: noLimits, Since: b.now()}
+	b.statuses[account] = next
+	b.told[account] = true
+	b.mu.Unlock()
+	slog.Warn("budget: account figure unreadable", "account", account, "why", next.Fault)
+	if b.onFault != nil {
+		b.onFault(next)
+	}
+}
+
+// agedReport is a reported figure as of now: one older than the stale limit
+// is unknown from that moment, the figure kept to show (point 6). The caller
+// holds b.mu.
+func (b *Book) agedReport(s Status) Status {
+	stale := s.ReadAt.Add(b.maxStale)
+	if !b.now().After(stale) {
+		return s
+	}
+	return Status{Account: s.Account, State: Unknown, Figure: s.Figure, ReadAt: s.ReadAt, Since: stale,
+		Unknown: fmt.Sprintf("the last figure, reported %s, is older than %s", s.ReadAt.UTC().Format(time.RFC3339), b.maxStale)}
+}
+
+// bootstrapFree reports whether account may let a dispatch go ahead with its
+// figure unknown: none has in the last stale limit. The caller holds b.mu.
+func (b *Book) bootstrapFree(account string) bool {
+	at, ok := b.bootstrapAt[account]
+	return !ok || b.now().Sub(at) >= b.maxStale
+}
+
+// Bootstrap takes account's bootstrap for a dispatch under rule, and reports
+// whether it did: the account's figure is not known well enough to judge, and
+// no dispatch went ahead on it in the last stale limit. The dispatch that
+// takes it is one that runs without a known figure, so its agent's calls
+// report one (ADR-0110 point 6); the next waits for that figure or for the
+// next stale limit. An account whose figure is known takes none.
+func (b *Book) Bootstrap(account string, rule core.BudgetRule) bool {
+	if b.judge(account, rule) != judgedUnknown {
+		return false
+	}
+	b.mu.Lock()
+	if !b.bootstrapFree(account) {
+		b.mu.Unlock()
+		return false
+	}
+	at := b.now()
+	b.bootstrapAt[account] = at
+	b.mu.Unlock()
+	slog.Warn("budget: a dispatch goes ahead with the account's figure unknown, to fetch one", "account", account, "next_at", at.Add(b.maxStale))
+	return true
+}
+
+// keptFigure is a reported figure as it is kept across a restart.
+type keptFigure struct {
+	Week     keptWindow `json:"week"`
+	FiveHour keptWindow `json:"five_hour"`
+	ReadAt   time.Time  `json:"read_at"`
+}
+
+type keptWindow struct {
+	Left   float64   `json:"left"`
+	Resets time.Time `json:"resets,omitzero"`
+}
+
+// loadFigures reads the kept figures of the accounts whose agents report
+// them. One for an account that no longer does is dropped. A file that
+// cannot be read leaves every such account unknown, which bootstraps.
+func (b *Book) loadFigures() {
+	if b.figureFile == "" {
+		return
+	}
+	raw, err := os.ReadFile(b.figureFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var kept map[string]keptFigure
+	if err == nil {
+		err = json.Unmarshal(raw, &kept)
+	}
+	if err != nil {
+		slog.Error("budget: the reported figures could not be read; those accounts start unknown", "file", b.figureFile, "error", err)
+		return
+	}
+	names := make([]string, 0, len(kept))
+	for n := range kept {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	dropped := false
+	for _, n := range names {
+		k := kept[n]
+		if !b.reported[n] {
+			dropped = true
+			continue
+		}
+		f := Figure{Week: Window{Left: k.Week.Left, Resets: k.Week.Resets}, FiveHour: Window{Left: k.FiveHour.Left, Resets: k.FiveHour.Resets}}
+		b.statuses[n] = Status{Account: n, State: Readable, Figure: f, ReadAt: k.ReadAt, Since: k.ReadAt}
+		slog.Info("budget: account figure kept from before the restart", "account", n, "read_at", k.ReadAt)
+	}
+	if dropped {
+		if err := b.saveFigures(); err != nil {
+			slog.Warn("budget: the reported figures could not be rewritten", "error", err)
+		}
+	}
+}
+
+// saveFigures writes the reported figures to their file, whole or not at all.
+// The caller holds b.mu.
+func (b *Book) saveFigures() error {
+	if b.figureFile == "" {
+		return nil
+	}
+	kept := map[string]keptFigure{}
+	for n := range b.reported {
+		s := b.statuses[n]
+		if s.ReadAt.IsZero() {
+			continue
+		}
+		kept[n] = keptFigure{Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
+			FiveHour: keptWindow{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}, ReadAt: s.ReadAt}
+	}
+	raw, err := json.Marshal(kept)
+	if err != nil {
+		return err
+	}
+	if err := writeWhole(b.figureFile, ".budget-figures-*", raw); err != nil {
+		return err
+	}
+	b.savedAt = b.now()
+	return nil
+}
+
+// writeWhole writes raw to path through a private temporary file beside it,
+// so the file is whole or not there at all.
+func writeWhole(path, pattern string, raw []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), pattern)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}

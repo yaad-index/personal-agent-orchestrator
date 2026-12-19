@@ -264,14 +264,14 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 	d.pickedUp(ctx, t)
 }
 
-// recipeAccount is the account of the recipe named recipe.
-func (d *Dispatcher) recipeAccount(recipe string) string {
+// recipeBudget is the account recipe's one-offs draw on, and their rule.
+func (d *Dispatcher) recipeBudget(recipe string) (string, core.BudgetRule) {
 	for _, r := range d.OneOffs.Recipes() {
 		if r.Name == recipe {
-			return r.Account
+			return r.Account, r.Budget
 		}
 	}
-	return ""
+	return "", core.BudgetRule{}
 }
 
 func (d *Dispatcher) injected(secret string) (string, []string, bool) {

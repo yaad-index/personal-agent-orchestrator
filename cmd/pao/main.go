@@ -51,6 +51,7 @@ type CLI struct {
 
 	EgressExec    EgressExecCmd    `cmd:"" name:"egress-exec" hidden:"" help:"Run a command whose only way out is the egress proxy (the daemon's, not for typing)."`
 	EgressConnect EgressConnectCmd `cmd:"" name:"egress-connect" hidden:"" help:"Carry ssh through a confined agent's proxy (its ssh configuration's, not for typing)."`
+	Statusline    StatuslineCmd    `cmd:"" hidden:"" help:"The status line pao installs on an agent: report its account's limits to the node (the backend's, not for typing)."`
 }
 
 // ConfigCmd groups the configuration commands.

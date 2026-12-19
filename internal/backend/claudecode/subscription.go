@@ -1,178 +1,97 @@
 package claudecode
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
-	"os"
-	"strconv"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// SubscriptionReader is the name an account's reader gives to read a Claude
-// Code subscription login.
+// SubscriptionReader is the name an account's reader gives to take a Claude
+// Code subscription login's figure.
 const SubscriptionReader = "claude-subscription"
 
-// UsageURL is where a Claude Code subscription account reports its usage.
-const UsageURL = "https://api.anthropic.com/api/oauth/usage"
-
-// Meters implements backend.Meterer: a subscription login's budget is read
-// from the credentials file the account names.
+// Meters implements backend.Meterer: a subscription login's figure is
+// reported by its agents, from the limits Claude Code gives the status line
+// pao installs (ADR-0110). pao calls no usage endpoint for it.
 func (Adapter) Meters() map[string]backend.Meter {
-	return map[string]backend.Meter{SubscriptionReader: {
-		Credentials: true,
-		New:         func(credentials string) core.AccountReader { return Subscription{Credentials: credentials} },
-	}}
+	return map[string]backend.Meter{SubscriptionReader: {Reported: true}}
 }
 
 var _ backend.Meterer = Adapter{}
 
-// Subscription reads a subscription account of Claude Code:
-// the share used of its weekly and five-hour windows, which the account reports
-// for the whole plan, every agent on that login together.
-//
-// It reads the login's access token from Claude Code's credentials file on
-// every read and never refreshes it: Claude Code refreshes its own token, and a
-// second refresher would rotate the refresh token out from under it. A token
-// the endpoint refuses is a fault until the file holds one it accepts.
-type Subscription struct {
-	// Credentials is the path of Claude Code's credentials file for the login.
-	Credentials string
-	// URL is the usage endpoint; empty means UsageURL.
-	URL string
-	// Client is the HTTP client; nil means one with a 15s timeout.
-	Client *http.Client
+var _ backend.StatusLiner = Adapter{}
+
+// statusInput is the part of what Claude Code gives a status-line command
+// that pao reads: the login's limits, which it gives only once a model call
+// has answered, and the time spent in model calls so far.
+type statusInput struct {
+	RateLimits *struct {
+		FiveHour *statusWindow `json:"five_hour"`
+		SevenDay *statusWindow `json:"seven_day"`
+	} `json:"rate_limits"`
+	Cost struct {
+		APIDurationMS float64 `json:"total_api_duration_ms"`
+	} `json:"cost"`
 }
 
-type usageWindow struct {
-	Utilization *float64 `json:"utilization"`
-	ResetsAt    string   `json:"resets_at"`
+type statusWindow struct {
+	UsedPercentage *float64 `json:"used_percentage"`
+	// ResetsAt is in seconds since the epoch.
+	ResetsAt *float64 `json:"resets_at"`
 }
 
-// Read returns the account's figure. Its errors name what failed, never the
-// token or the response body.
-func (c Subscription) Read(ctx context.Context) (core.BudgetFigure, error) {
-	token, err := c.token()
+// maxStatusInput bounds what is read of a status-line command's input.
+const maxStatusInput = 1 << 20
+
+// ParseStatusLine implements backend.StatusLiner. The share left of each
+// window is 100 minus the share used. Limits with a window missing, or a
+// share outside 0-100, are an error: nothing is assumed of a figure that was
+// not given (ADR-0035 point 1). No limits at all is no figure, with Called
+// saying whether a model call has been made.
+func (Adapter) ParseStatusLine(r io.Reader) (core.BudgetReport, error) {
+	var in statusInput
+	if err := json.NewDecoder(io.LimitReader(r, maxStatusInput)).Decode(&in); err != nil {
+		return core.BudgetReport{}, errors.New("the status line's input is not the expected JSON")
+	}
+	out := core.BudgetReport{Called: in.Cost.APIDurationMS > 0}
+	if in.RateLimits == nil {
+		return out, nil
+	}
+	week, err := statusWindowOf("seven_day", in.RateLimits.SevenDay)
 	if err != nil {
-		return core.BudgetFigure{}, err
+		return core.BudgetReport{}, err
 	}
-	endpoint := c.URL
-	if endpoint == "" {
-		endpoint = UsageURL
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	five, err := statusWindowOf("five_hour", in.RateLimits.FiveHour)
 	if err != nil {
-		return core.BudgetFigure{}, fmt.Errorf("usage request: %w", err)
+		return core.BudgetReport{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
-	client := c.Client
-	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		// The URL is the only part of the request in a transport error.
-		return core.BudgetFigure{}, &core.TransientReadError{Err: fmt.Errorf("usage request failed: %w", unwrapURL(err))}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		switch {
-		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-			return core.BudgetFigure{}, fmt.Errorf("usage endpoint refused the login's token (HTTP %d); it is read again from the credentials file on the next poll", resp.StatusCode)
-		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-			// A rate limit or a server error passes: the reading is kept while
-			// the read is tried again later.
-			return core.BudgetFigure{}, &core.TransientReadError{Err: fmt.Errorf("usage endpoint answered HTTP %d", resp.StatusCode), RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
-		}
-		return core.BudgetFigure{}, fmt.Errorf("usage endpoint answered HTTP %d", resp.StatusCode)
-	}
-	var body struct {
-		FiveHour *usageWindow `json:"five_hour"`
-		SevenDay *usageWindow `json:"seven_day"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return core.BudgetFigure{}, errors.New("usage response is not the expected JSON")
-	}
-	week, err := window("seven_day", body.SevenDay)
-	if err != nil {
-		return core.BudgetFigure{}, err
-	}
-	five, err := window("five_hour", body.FiveHour)
-	if err != nil {
-		return core.BudgetFigure{}, err
-	}
-	return core.BudgetFigure{Week: week, FiveHour: five}, nil
+	out.Figure = &core.BudgetFigure{Week: week, FiveHour: five}
+	out.Called = true
+	return out, nil
 }
 
-// window turns a reported window into the share left. A window the response
-// leaves out, or reports with no utilization, is a fault: nothing is assumed of
-// a figure that was not given (ADR-0035 point 1).
-func window(name string, w *usageWindow) (core.BudgetWindow, error) {
-	if w == nil || w.Utilization == nil {
-		return core.BudgetWindow{}, fmt.Errorf("usage response has no %s utilization", name)
+func statusWindowOf(name string, w *statusWindow) (core.BudgetWindow, error) {
+	if w == nil || w.UsedPercentage == nil {
+		return core.BudgetWindow{}, fmt.Errorf("the status line's limits have no %s share used", name)
 	}
-	u := *w.Utilization
+	u := *w.UsedPercentage
 	if u < 0 || u > 100 {
-		return core.BudgetWindow{}, fmt.Errorf("usage response %s utilization %v is outside 0-100", name, u)
+		return core.BudgetWindow{}, fmt.Errorf("the status line's %s share used %v is outside 0-100", name, u)
 	}
 	out := core.BudgetWindow{Left: 100 - u}
-	if w.ResetsAt != "" {
-		t, err := time.Parse(time.RFC3339Nano, w.ResetsAt)
-		if err != nil {
-			return core.BudgetWindow{}, fmt.Errorf("usage response %s resets_at is not a time", name)
-		}
-		out.Resets = t
+	if w.ResetsAt != nil && *w.ResetsAt > 0 {
+		out.Resets = time.Unix(int64(*w.ResetsAt), 0).UTC()
 	}
 	return out, nil
 }
 
-func (c Subscription) token() (string, error) {
-	b, err := os.ReadFile(c.Credentials)
-	if err != nil {
-		return "", fmt.Errorf("credentials file: %w", errors.Unwrap(err))
-	}
-	var f struct {
-		OAuth struct {
-			AccessToken string `json:"accessToken"`
-		} `json:"claudeAiOauth"`
-	}
-	if err := json.Unmarshal(b, &f); err != nil {
-		return "", errors.New("credentials file is not the expected JSON")
-	}
-	if f.OAuth.AccessToken == "" {
-		return "", errors.New("credentials file holds no access token")
-	}
-	return f.OAuth.AccessToken, nil
-}
-
-func unwrapURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
-	}
-	return err
-}
-
-// retryAfter reads a Retry-After header, in seconds or as an HTTP date, as a
-// wait from now. Anything else, or a time already past, is no wait.
-func retryAfter(v string, now time.Time) time.Duration {
-	if v == "" {
-		return 0
-	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
-	}
-	if t, err := http.ParseTime(v); err == nil && t.After(now) {
-		return t.Sub(now)
-	}
-	return 0
+// statusLine is the "statusLine" setting that installs command as the status
+// line. A command that fails draws nothing: the status line is never a gate.
+func statusLine(command string) map[string]any {
+	return map[string]any{"type": "command", "command": command, "padding": 0}
 }

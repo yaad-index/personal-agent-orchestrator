@@ -61,6 +61,10 @@ type Launch struct {
 	Hook string
 	// HookTimeout is how long the backend waits for the hook.
 	HookTimeout time.Duration
+	// StatusLine is the shell command a backend that has a status line runs
+	// to draw it: pao's, which reports the account's limits (ADR-0110). Empty
+	// installs none.
+	StatusLine string
 	// Home is the node user's home directory.
 	Home string
 }
@@ -70,6 +74,9 @@ type Launch struct {
 func (l Launch) For(p core.Profile) Launch {
 	if l.Hook != "" {
 		l.Hook += " --backend=" + ShellQuote(p.Backend)
+	}
+	if l.StatusLine != "" {
+		l.StatusLine += " --backend=" + ShellQuote(p.Backend)
 	}
 	return l
 }

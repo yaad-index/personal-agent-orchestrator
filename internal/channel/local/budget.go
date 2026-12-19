@@ -19,12 +19,19 @@ type BudgetWindowJSON struct {
 // BudgetJSON is one account's budget as last known (ADR-0035).
 type BudgetJSON struct {
 	Account string `json:"account"`
-	// State is "unmetered", "readable" or "fault".
+	// State is "unmetered", "readable", "unknown" or "fault".
 	State    string            `json:"state"`
 	Week     *BudgetWindowJSON `json:"week,omitempty"`
 	FiveHour *BudgetWindowJSON `json:"five_hour,omitempty"`
 	ReadAt   time.Time         `json:"read_at,omitzero"`
 	Fault    string            `json:"fault,omitempty"`
+	// Unknown says why the figure its agents report is unknown, when State is
+	// "unknown" (ADR-0110); Week, FiveHour and ReadAt are then the last
+	// figure reported, if any.
+	Unknown string `json:"unknown,omitempty"`
+	// Bootstrap is when a dispatch last went ahead on the account with its
+	// figure unknown.
+	Bootstrap time.Time `json:"bootstrap,omitzero"`
 	// Retrying says why the last read failed for a reason that passes, while
 	// the last good figure is kept; RetryAt is when it is read again.
 	Retrying string    `json:"retrying,omitempty"`

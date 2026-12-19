@@ -54,6 +54,10 @@ type Tools interface {
 type Headroom interface {
 	Headroom(account string, rule core.BudgetRule) bool
 	Overriding(account string) (until time.Time, ok bool)
+	// Bootstrap takes the account's one dispatch with its figure unknown,
+	// for a dispatch about to go ahead, and reports whether it did (ADR-0110
+	// point 6).
+	Bootstrap(account string, rule core.BudgetRule) bool
 }
 
 // Dispatcher hands open tasks to agents (ADR-0036 point 3): an agent that
@@ -188,7 +192,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			}
 			if recipe != "" {
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
-					go d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, d.overridden(d.recipeAccount(recipe)))
+					go d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, d.budgetNote(d.recipeBudget(recipe)))
 				}
 				continue
 			}
@@ -199,7 +203,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			d.wait(t.ID, why)
 			continue
 		}
-		if d.assign(ctx, t.ID, agent, d.overridden(candidateAccount(candidates, agent))) {
+		if d.assign(ctx, t.ID, agent, d.budgetNote(candidateBudget(candidates, agent))) {
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
@@ -458,34 +462,38 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) boo
 	return true
 }
 
-// overridden is the note for a task's log that account has headroom only
-// through the operator's budget override, or empty when it has a real one.
-func (d *Dispatcher) overridden(account string) string {
+// budgetNote is the note for a task's log of a dispatch about to go ahead on
+// account under rule without a real budget read: through the operator's
+// budget override, or as the account's bootstrap, which it takes. It is
+// empty when the account has a real figure that gives it headroom.
+func (d *Dispatcher) budgetNote(account string, rule core.BudgetRule) string {
 	if d.Budget == nil {
 		return ""
 	}
-	until, ok := d.Budget.Overriding(account)
-	if !ok {
-		return ""
+	if until, ok := d.Budget.Overriding(account); ok {
+		return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339))
 	}
-	return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339))
-}
-
-// logOverride logs a dispatch that ran under a budget override.
-func logOverride(id, agent, override string) {
-	if override != "" {
-		slog.Warn("dispatch: a task was dispatched under a budget override", "task", id, "agent", agent, "override", strings.TrimPrefix(override, ", "))
-	}
-}
-
-// candidateAccount is the account of the candidate named agent.
-func candidateAccount(candidates []Candidate, agent string) string {
-	for _, c := range candidates {
-		if c.Name == agent {
-			return c.Account
-		}
+	if d.Budget.Bootstrap(account, rule) {
+		return fmt.Sprintf(", with account %s's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", account)
 	}
 	return ""
+}
+
+// logOverride logs a dispatch that ran without a real budget read.
+func logOverride(id, agent, note string) {
+	if note != "" {
+		slog.Warn("dispatch: a task was dispatched without a real budget read", "task", id, "agent", agent, "why", strings.TrimPrefix(note, ", "))
+	}
+}
+
+// candidateBudget is the account of the candidate named agent, and its rule.
+func candidateBudget(candidates []Candidate, agent string) (string, core.BudgetRule) {
+	for _, c := range candidates {
+		if c.Name == agent {
+			return c.Account, c.Budget
+		}
+	}
+	return "", core.BudgetRule{}
 }
 
 // pickedUp tells the task's owner it was handed to its agent: once, when the

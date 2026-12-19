@@ -1,0 +1,75 @@
+{
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "transcript_path": "/home/pao/.claude/projects/-srv-agents-a/00000000-0000-0000-0000-000000000000.jsonl",
+  "cwd": "/srv/agents/a",
+  "scratchpad_dir": "/tmp/agent-scratch",
+  "prompt_id": "00000000-0000-0000-0000-000000000000",
+  "effort": {
+    "level": "medium"
+  },
+  "session_name": "a",
+  "model": {
+    "id": "claude-sonnet-5-5",
+    "display_name": "Sonnet 5.5"
+  },
+  "workspace": {
+    "current_dir": "/srv/agents/a",
+    "project_dir": "/srv/agents/a",
+    "added_dirs": []
+  },
+  "version": "2.1.345",
+  "output_style": {
+    "name": "default"
+  },
+  "cost": {
+    "total_cost_usd": 0.0644951,
+    "total_duration_ms": 30130,
+    "total_api_duration_ms": 2103,
+    "total_lines_added": 0,
+    "total_lines_removed": 0
+  },
+  "context_window": {
+    "total_input_tokens": 34761,
+    "total_output_tokens": 4,
+    "context_window_size": 1000000,
+    "current_usage": {
+      "input_tokens": 2,
+      "output_tokens": 4,
+      "cache_creation_input_tokens": 15602,
+      "cache_read_input_tokens": 19157
+    },
+    "used_percentage": 9,
+    "remaining_percentage": 91
+  },
+  "exceeds_200k_tokens": false,
+  "prompt_cache": {
+    "warm": true,
+    "caching_observed": true,
+    "ttl": "1h",
+    "expires_at": 1797691588,
+    "requests": 1,
+    "misses": 0,
+    "expected_rebuilds": 0,
+    "hit_ratio": 0.5511061246799575,
+    "cache_write_tokens": 15602,
+    "miss_recache_tokens": 0,
+    "last_miss_at": null,
+    "last_miss_cause": null,
+    "miss_causes": {},
+    "recache_tokens_if_cold": 34761
+  },
+  "fast_mode": false,
+  "thinking": {
+    "enabled": true
+  },
+  "rate_limits": {
+    "five_hour": {
+      "used_percentage": 10,
+      "resets_at": 1797700800
+    },
+    "seven_day": {
+      "used_percentage": 1,
+      "resets_at": 1798290000
+    }
+  }
+}
