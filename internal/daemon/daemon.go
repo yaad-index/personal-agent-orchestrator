@@ -787,6 +787,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// Set before any surface serves, so no create can race the hook.
 	fleet := taskFleet{reg: reg, turns: layer, governor: cfg.Orchestrator.Governor.Agent}
 	dispatcher := task.NewDispatcher(tasks, fleet, book)
+	// A one-off spawn or removal under way when the node stops is ended with
+	// the dispatch context and waited for, so none writes a task after Run
+	// returns.
+	defer func() {
+		stopBudget()
+		dispatcher.Wait()
+	}()
 	// A task's standing authorization (ADR-0062), set before any surface
 	// serves, so no call is decided without it.
 	gt.Standing = standingFor(cfg.Orchestrator, tasks, dispatcher.PauseRun)
@@ -1029,7 +1036,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		close(meshDone)
 	}
 	go book.Run(budgetCtx, cfg.Orchestrator.Budget.Poll)
-	go dispatcher.Run(budgetCtx, opts.DispatchEvery)
+	dispatcher.Start(budgetCtx, opts.DispatchEvery)
 	triggerEvery := opts.TriggerEvery
 	if triggerEvery <= 0 {
 		triggerEvery = time.Minute
