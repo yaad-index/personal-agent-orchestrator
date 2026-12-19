@@ -18,14 +18,16 @@ The planned "named agent" lifecycle class existed to give an agent a persistent 
 
 4. **The concurrency hazard is stated, not hidden.** Concurrent writers to a shared folder, especially a git working tree, can corrupt it or lose writes. The concurrent-write opt-in moves the no-collision responsibility to the operator and the agents that share the folder; it does not remove the hazard. It fits narrow, non-overlapping work, not two agents editing the same tree.
 
-5. **pao owns the mount lifecycle.** The mount is set up in the agent's mount namespace (0099) when the agent starts and carries the tag, and removed at teardown; a confined and an unconfined agent both get it, since pao controls the namespace either way. A leftover mount is cleaned up on teardown.
+5. **A mount tag requires a confined agent.** The mount is a bind into the agent's own mount namespace, which only a confined agent has; an unconfined agent runs directly on the node's filesystem with no private namespace, where a bind would touch the host, a read-only grant could not be enforced, and single-writer could not hold. So pao refuses to start an unconfined agent that carries a mount tag, naming the tag, and the operator either confines the agent or drops the tag. (An unconfined agent that needs a folder already sees the node filesystem; a mount tag is for giving a confined agent scoped access.)
 
-6. **A mount grants exactly the tag's access, no wider.** A bind mount preserves the source's ownership while the agent runs as its own uid (0099), so pao makes the mounted folder reachable by the agent's uid for the granted mode, a read-only mount readable and a read-write mount writable, without widening access beyond what the tag grants. The exact mechanism (an id-mapped mount, a chowned per-agent copy, or shared ownership) is the implementation's choice.
+6. **pao owns the mount lifecycle.** The mount is set up when a confined agent starts carrying the tag and is removed when the agent no longer holds the tag or at teardown, at once, consistent with how a removed tag pauses a run (0068) and how a secret ends (0109); a leftover mount is cleaned up on teardown.
+
+7. **A mount grants exactly the tag's access, no wider.** The mode is enforced by the bind-mount's own read-only or read-write flag inside the agent's namespace; the per-agent-uid model (0099) sharpens this when it is built, and until then the agent runs as pao's uid so the bind flag is the enforcement. A mount tag may NOT name a folder inside pao's own places (its state, config, or secret directories, which confinement hides from agents via its mount masks); such a tag is refused at config load, so a mount can never bind back in what confinement hides.
 
 ## What this ADR deliberately does NOT decide
 
 - The exact mount-path convention, and whether a tag may place a folder outside the agent's home.
-- The precise uid/access mechanism of point 6.
+- The precise uid/access mechanism of point 7 beyond the bind flag (the per-agent uid of 0099, an id-mapped vs chowned mount): settled when 0099's per-agent uid is built.
 - How a single-writer wait interacts with dispatch and task priority (relates to #481): whether a second agent waits, is refused, or falls back to read-only.
 - Whether a tag-mounted folder is the base for a per-task git worktree: that is the task-checkout half of the worktree model, deferred to that work.
 
@@ -34,4 +36,5 @@ The planned "named agent" lifecycle class existed to give an agent a persistent 
 - A durable resource (a repository clone, a shared data directory) belongs to a tag, so an agent stays disposable while its data persists; no new always-persistent agent class is needed for persistence.
 - **This reshapes the planned named-agent work:** persistence becomes a tag property, so ephemeral agents plus tag-carried folders cover the worktree-per-task model (the persistent clone is a tag's folder; a per-task worktree is created within it or in the agent's own space). The named-agent class, if still built, is then only about an agent's run lifecycle, not about holding durable data.
 - A folder's access is governed by which tag and mode an agent carries, reusing the existing tag-grant model (0065, 0068) rather than a new access path.
+- Mounts are a confinement feature: only a confined agent can take one, and a mount can never re-expose pao's own hidden places (point 7), so the feature adds no path around confinement. An unconfined agent that needs a folder uses the node filesystem it already sees.
 - Single-writer by default avoids the common corruption case; the concurrent-write opt-in is available, eyes-open, for the cases the operator accepts.
