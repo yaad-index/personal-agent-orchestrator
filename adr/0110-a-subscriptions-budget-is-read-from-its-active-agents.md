@@ -1,40 +1,48 @@
-# ADR 0110: A Claude subscription's budget is read on demand at pao's boundary, not a timed usage-endpoint poll
+# ADR 0110: A Claude subscription's budget is read on demand by pao, not a timed usage-endpoint poll
 
 **Status:** Proposed (2026-12-19)
 
-**Builds on:** 0035 (the budget figure is the provider's own limit and remaining, read by the account's method, the per-provider reader left open), 0014 (per-account budget), 0007 point 4 (usage and budget are read from the backend's own source, not the agent reporting on itself), 0049 and 0109 point W3 (every agent's https, model calls included, routes through pao's own egress proxy). **Relates to:** 0036 point 3 and 0108 (budget-gated dispatch). **Amends:** 0035 (fills in the subscription reader method it deferred, and narrows what makes a subscription read as a fault); 0108 (its "the reader keeps polling underneath" no longer describes a subscription).
+**Builds on:** 0035 (the budget figure is the provider's own limit and remaining, read by the account's method, the per-provider reader left open), 0014 (per-account budget), 0007 point 4 (usage and budget are read from the backend's own source, not the agent reporting on itself). **Relates to:** 0036 point 3 and 0108 (budget-gated dispatch). **Amends:** 0035 (fills in the subscription reader method it deferred, and narrows what makes a subscription read as a fault); 0108 (its "the reader keeps polling underneath" no longer describes a subscription).
 
 ## Context
 
 pao's current Claude-subscription reader polls the subscription usage endpoint on a timer. That endpoint rate-limits (HTTP 429), heavily on an account shared by many sessions, and under 0035 point 3 an unreadable figure becomes a fault that blocks all budget-gated dispatch to the account. Observed on 2026-12-18 and 2026-12-19: the endpoint 429'd persistently, across a weekly reset, stalling real work, with the poll itself adding to the load that trips the limit. So the flakiness is the reader method, not the account.
 
-We are subscription users, not pay-per-use API-key users. Every pao agent on the account is a Claude Code process whose model calls already route through pao's own egress proxy (0049, 0109 W3), and the backend returns its limit signal on those responses. So the backend's own figure is available to pao as a side effect of work the agents are already doing, read by pao at its own boundary, with no dedicated timed poll and nothing the agent itself reports.
+We are subscription users, not pay-per-use API-key users. The goal is to stop the constant timed poll that trips the limit, while still reading the figure from the backend's own source and never from the agent (0007 point 4).
 
 ## Decision
 
-1. **pao makes no timed poll of a usage endpoint for a subscription's budget.** The timed poll, which is what trips the 429, is removed.
+1. **pao makes no timed poll of a usage endpoint for a subscription's budget.** The timed poll, which is what trips the 429, is removed. A figure is read only when a dispatch actually needs one and the last figure is too old, never on a clock.
 
-2. **The figure is read by pao from the backend's own signal, never from the agent.** pao takes it from the backend's limit/usage response observed at pao's own egress proxy on the agents' calls (0049, 0109 W3), or from pao's own on-demand call to the usage endpoint (point 4), never from a file or hook the agent writes. This keeps 0007 point 4 intact (the backend's own source, not the agent reporting on itself) and means an agent cannot forge its own headroom, because the figure never passes through anything the agent controls.
+2. **The figure is read by pao from the backend, never from the agent.** pao makes its own call to the usage endpoint, on demand (point 3). It is never taken from a file, hook, or report the agent writes, so 0007 point 4 stands (the backend's own source, not the agent reporting on itself) and an agent cannot forge its own headroom.
 
-3. **While agents are active, reading rides their work.** Their responses refresh the figure at pao's boundary at no extra cost and no extra endpoint call.
+3. **A read happens only when a dispatch needs the figure and the last one is older than `max_stale` (or none exists).** pao makes ONE on-demand read. This is triggered by a waiting dispatch, never a timer, so in steady state there is no repeated call to trip the limit.
 
-4. **A stale or absent figure never deadlocks dispatch.** When a dispatch needs the figure and the last one is older than `max_stale` (or none exists), pao makes ONE on-demand read; if that read fails (for example a 429), ONE dispatch proceeds on the last figure so a real response refreshes the figure at the boundary. This read is on demand, triggered by a waiting dispatch, never a timer. It is the explicit answer to: a fault holds the one-offs, and holding them means no new figure would ever arrive.
+4. **A stale or absent figure never deadlocks dispatch, within limits that still honour a readable budget.** When the on-demand read of point 3 fails (for example a 429):
+   - **If the last figure showed the budget exhausted, no dispatch proceeds.** A readable "exhausted" always gates (0108 point 1); a 429 must never let work onto a spent account.
+   - **Otherwise ONE dispatch proceeds on the last figure** so a real response can occur, and pao records the attempt. **At most one such bootstrap per `max_stale` window**, so a persistent fault cannot be turned into a stream of un-gated dispatches, it yields one probe per window and then waits.
+   This bootstrap is the explicit answer to the deadlock: a fault holds the reads, and holding them with no escape hatch would mean no new figure ever arrives.
 
-5. **A subscription faults (0035 point 3) only on genuine absence**, when there is no usable figure and neither the on-demand read nor the one bootstrap dispatch of point 4 can produce one. A 429 by itself is no longer a fault, because there is no longer a timed poll to turn a 429 into one.
+5. **A subscription faults (0035 point 3) only on genuine absence**, when there is no usable figure at all and neither the on-demand read nor the one permitted bootstrap of point 4 can produce one. A 429 by itself is no longer a fault, because there is no longer a timed poll to turn a 429 into one.
 
 6. **This is the subscription method only.** Other account types (a pay-per-use API key, another provider) keep their own reader method, added when that provider is actually in use, not built as a general abstraction up front.
+
+## Considered and rejected: reading the figure off the active agents' traffic
+
+#480 framed the fix as reading the budget from whatever agent on the account is active, instead of a separate poll. The faithful form of that is for pao to read the backend's limit signal off the agents' own model-call responses at pao's egress boundary. That was rejected here because pao cannot see those responses without a new, invasive capability: the egress proxy terminates TLS only for the hosts it injects a secret into, and the model API host is a plain byte tunnel, so pao sees only encrypted bytes on a model call. Reading the figure there would require pao to TLS-intercept every subscription model call, sitting inside every streamed response, with the agent trusting pao's CA. That is a large architectural commitment for a marginal saving over point 3. The on-demand read achieves the actual goal (no constant poll, so no 429 in steady state) without it. If we later decide pao should intercept model-call TLS for other reasons, reading the figure there becomes free and this ADR can be revisited; until then, the on-demand read stands.
 
 ## What this ADR deliberately does NOT decide
 
 - Other providers' reader methods (API-key credit balance, rate-limit remaining): added per provider when it is used (0035 frames the reader as one-per-method, added as providers are).
-- The exact backend signal pao reads at its boundary (which response headers or fields carry the live 5 hour and weekly windows) and whether the on-demand refresh of point 4 reads those or the usage endpoint: the implementation's choice, so long as it is read by pao from the backend, never from the agent, and no timed poll is reintroduced.
-- Cold-start policy beyond point 4 (on first need, one on-demand read; if it fails, one bootstrap dispatch).
+- The exact endpoint and fields pao's on-demand read uses to get the live 5 hour and weekly windows: the implementation's choice, so long as it is pao reading the backend, never the agent, and no timed poll is reintroduced.
+- Cold-start policy beyond point 4 (on first need, one on-demand read; if it fails and the last figure was not exhausted, one bootstrap per `max_stale`).
 - How the budget gate or task priority acts on the figure: that is the task-priority work (#481); this ADR only changes how the figure is read.
 
 ## Consequences
 
-- The 429 fault flakiness goes away at its source: with no timed poll there is no repeated call to trip the limit, and a 429 on an on-demand read no longer becomes a fault because point 4 lets one dispatch bootstrap a fresh figure.
-- Reading the budget never itself spends or rate-limits in steady state: it rides work the agents were doing anyway; the only extra call is the occasional on-demand read when the figure has gone stale with a dispatch waiting.
-- The figure cannot be forged by an agent, because pao reads it from the backend at its own boundary, not from anything the agent writes (0007 point 4 upheld rather than amended).
-- On an account shared with sessions outside pao, those sessions may still spend while pao's own agents are idle, so a long-idle figure can be stale; point 4 refreshes it on the next dispatch rather than trusting an old number indefinitely.
+- The 429 fault flakiness goes away at its source: with no timed poll there is no repeated call to trip the limit, and a 429 on an on-demand read no longer becomes a fault because point 4 lets one bootstrap per window produce a fresh figure, except when the last figure was exhausted.
+- Reading the budget never rate-limits in steady state: the only call is the on-demand read when a dispatch needs a figure that has gone stale, bounded to one per `max_stale` window under a fault.
+- The figure cannot be forged by an agent, because pao reads it from the backend itself, not from anything the agent writes (0007 point 4 upheld rather than amended).
+- A readable "exhausted" still hard-gates through a fault (point 4), so the fix never loosens 0108 point 1.
+- On an account shared with sessions outside pao, those sessions may spend while pao's agents are idle, so a long-idle figure can be stale; the next dispatch refreshes it (point 3) rather than trusting an old number indefinitely.
 - 0108's operator override still stands for a genuine fault (point 5), but the common spurious-fault case it was there to paper over is removed, so the override becomes the rare exception it was meant to be; 0108's "the reader keeps polling underneath" is superseded for a subscription.
