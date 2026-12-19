@@ -27,6 +27,7 @@ func TestContract(t *testing.T) {
 			UpstreamRoots: f.UpstreamRoots,
 			SystemBundle:  f.SystemBundle,
 			Carries:       f.Carries,
+			Answered:      f.Answered,
 		}
 	})
 }

@@ -56,7 +56,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 				clearPairs(pairs)
 				return
 			}
-			pairs = append(pairs, pair{value: value, placeholder: []byte(ru.placeholder)})
+			pairs = append(pairs, pair{value: value, placeholder: []byte(ru.placeholder), secret: ru.secret})
 		}
 		defer clearPairs(pairs)
 		rp := &httputil.ReverseProxy{
@@ -70,8 +70,15 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 				// An echo can be scrubbed only from a body that can be read.
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			},
-			Transport:      transport,
-			ModifyResponse: func(resp *http.Response) error { return scrub(resp, pairs) },
+			Transport: transport,
+			ModifyResponse: func(resp *http.Response) error {
+				if d.Answered != nil {
+					for _, p := range pairs {
+						d.Answered(r.agent, p.secret, host, resp.StatusCode)
+					}
+				}
+				return scrub(resp, pairs)
+			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 				d.log().Warn("egress: upstream failed", "agent", r.agent, "host", host, "err", err)
 				w.WriteHeader(http.StatusBadGateway)

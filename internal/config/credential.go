@@ -20,11 +20,11 @@ func (o Orchestrator) BoundToSpeech(name string) bool {
 }
 
 // ForAgents reports whether the secret named name is one an agent may be
-// given: a configured secret that no server, provider, grant, the node's ssh
-// or the transcription endpoint holds as its own.
+// given: a configured secret that no server, provider, grant, the node's ssh,
+// the transcription endpoint or an account's login holds as its own.
 func (o Orchestrator) ForAgents(name string) bool {
 	_, ok := o.Secret(name)
-	return ok && !o.BoundToUpstream(name) && !o.BoundToProvider(name) && !o.BoundToGrant(name) && !o.BoundToSSH(name) && !o.BoundToSpeech(name)
+	return ok && !o.BoundToUpstream(name) && !o.BoundToProvider(name) && !o.BoundToGrant(name) && !o.BoundToSSH(name) && !o.BoundToSpeech(name) && !o.BoundToAccount(name)
 }
 
 // credentialPlace is where a credential's value is read from: an environment

@@ -189,6 +189,11 @@ func (Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) 
 	args = append(args, "--settings", string(sb))
 
 	var b strings.Builder
+	if l.Login {
+		// The shell the pane runs drops them before anything the profile
+		// starts: none can outrank the injected login (ADR-0111 point 5).
+		b.WriteString("unset " + strings.Join(loginScrub, " ") + "; ")
+	}
 	b.WriteString(strings.TrimRight(p.Startup.Command, " \t"))
 	for _, a := range args {
 		b.WriteByte(' ')

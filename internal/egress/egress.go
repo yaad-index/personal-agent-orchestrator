@@ -87,6 +87,11 @@ type Driver struct {
 	// point 5). Secrets never gives that key, so no inject rule can name it.
 	// Nil gives an agent no ssh.
 	SSHKey core.SecretResolver
+	// Answered, when set, is told of each response to a call a secret was
+	// filled into: the agent, the secret, the host and the status. A host
+	// that refuses a secret pao put in (an expired login, a revoked key) is
+	// seen here, at the boundary (ADR-0111 point 6).
+	Answered func(agent, secret, host string, status int)
 	// Log receives one line per decision, by host. Nil is slog.Default.
 	Log *slog.Logger
 	// Dial reaches an upstream host. Nil is a plain dialer.

@@ -19,7 +19,11 @@ type scrubber struct {
 	atEOF func()
 }
 
-type pair struct{ value, placeholder []byte }
+type pair struct {
+	value, placeholder []byte
+	// secret names whose value it is, never the value.
+	secret string
+}
 
 func newScrubber(src io.ReadCloser, pairs []pair) *scrubber {
 	return &scrubber{src: src, pairs: pairs}
