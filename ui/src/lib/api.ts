@@ -100,11 +100,14 @@ export interface BudgetWindow {
 
 export interface Budget {
   account: string;
-  // state is "unmetered", "readable" or "fault".
+  // state is "unmetered", "readable", "unknown" or "fault".
   state: string;
   week?: BudgetWindow;
   five_hour?: BudgetWindow;
   fault?: string;
+  // unknown says why the figure the account's agents report is unknown, when
+  // state is "unknown"; week and five_hour are then the last figure reported.
+  unknown?: string;
   retrying?: string;
   headroom: boolean;
   // override is the operator's budget override, while one holds: it stands

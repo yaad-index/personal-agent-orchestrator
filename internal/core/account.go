@@ -18,6 +18,14 @@ type BudgetFigure struct {
 	FiveHour BudgetWindow
 }
 
+// BudgetReport is what an agent's backend gave it of its account's budget
+// (ADR-0110): the figure, if the backend gave one, and whether the agent has
+// made a model call yet. A backend gives the figure only after a call.
+type BudgetReport struct {
+	Figure *BudgetFigure
+	Called bool
+}
+
 // AccountReader reads one account's figure. Its error never carries a
 // credential.
 type AccountReader interface {

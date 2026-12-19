@@ -48,14 +48,26 @@ type Hooker interface {
 	HookReply(allow bool, reason string) []byte
 }
 
-// Meter reads a metered account's figure (ADR-0035) for an account whose
-// reader names it.
+// Meter gives a metered account's figure (ADR-0035) for an account whose
+// reader names it: read by a reader, or reported by the account's agents.
 type Meter struct {
 	// Credentials says the reader reads the account's credential from a file,
 	// which the account must then name.
 	Credentials bool
+	// Reported says the figure is reported by the account's own agents, from
+	// what their backend gives the status-line command pao installs (ADR-0110):
+	// nothing is read, and New is nil.
+	Reported bool
 	// New returns the reader for an account, given its credentials path.
 	New func(credentials string) core.AccountReader
+}
+
+// StatusLiner is an adapter whose backend runs a status-line command pao
+// installs, and gives it the account's limits (ADR-0110 point 2).
+type StatusLiner interface {
+	// ParseStatusLine reads what the backend gave the command on standard
+	// input.
+	ParseStatusLine(r io.Reader) (core.BudgetReport, error)
 }
 
 // Meterer is an adapter whose backend's login has a budget pao can read, by
@@ -124,6 +136,12 @@ func (t Table) ContextReaders() map[string]core.ContextReader {
 		}
 	}
 	return out
+}
+
+// StatusLiner returns the status-line format of the named backend.
+func (t Table) StatusLiner(name string) (StatusLiner, bool) {
+	s, ok := t[name].(StatusLiner)
+	return s, ok
 }
 
 // Hooker returns the hook format of the named backend. An empty name is the

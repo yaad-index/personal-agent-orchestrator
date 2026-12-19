@@ -11,7 +11,6 @@ accounts:
   - name: sub
     metered: true
     reader: claude-subscription
-    credentials: /path/to/the/login/.credentials.json
   - name: local
     metered: false
 budget:
@@ -23,9 +22,9 @@ budget:
 ```
 
 - `metered` must be set on every account. `false` declares the account unmetered: its agents always have headroom, and it is never read.
-- A metered account names its `reader` and the `credentials` file that reader reads. The `claude-subscription` reader reads the coding-agent harness's credentials file for the login. A relative path is resolved against the config file's directory.
-- `budget.poll` is how often each metered account is read. The default is 5m.
-- `budget.max_stale` is how old the last good figure may grow while reads fail for a reason that passes, before the account is at fault. The default is 15m, and it is never less than `budget.poll`.
+- A metered account names its `reader`. A reader that reads a credentials file also needs `credentials`, the path of that file; a relative path is resolved against the config file's directory. The `claude-subscription` reader reads nothing: its agents report the figure (see [What is read](#what-is-read)), so it needs no `credentials`, and one given is not read.
+- `budget.poll` is how often each account with a reader that reads is read. The default is 5m. No reader in this build reads: `poll`, `recheck` and `notify_after` apply only to such a reader.
+- `budget.max_stale` is how old the last good figure may grow before it no longer counts. For a figure the account's agents report, it is how long the figure is known after the last report, and how often a dispatch may go ahead with the figure unknown. For a read figure, it is how long the last one is kept while reads fail for a reason that passes, before the account is at fault. The default is 15m, and it is never less than `budget.poll`.
 - `budget.recheck` is how soon a failed read is tried again, until the operator is told. The default is 1m, or `budget.poll` if that is shorter, and it is never more than `budget.poll`.
 - `budget.notify_after` is how many reads in a row must fail before the operator is told. The default is 5; 1 tells at the first failed read.
 - `budget.override_for` is how long an operator's budget override lasts when no time is given (see [Overriding a fault](#overriding-a-fault)). The default is 1h.
@@ -44,21 +43,32 @@ budget:
 
 ## What is read
 
-The `claude-subscription` reader reads the share used of the account's weekly and five-hour windows, as the account itself reports them. That figure covers the whole plan: every agent on the login counts toward it. pao shows and judges the share left, which is 100 minus the share used.
+A `claude-subscription` account's figure is the share used of its weekly and five-hour windows, as the harness is given them on its own model calls (ADR-0110). That figure covers the whole plan: every session on the login counts toward it, pao's agents and any other. pao shows and judges the share left, which is 100 minus the share used.
 
-The reader reads the access token from the credentials file on every read and never writes the file. The harness refreshes its own token. pao never refreshes it, because a second refresher would rotate the refresh token out from under the harness and log the login out.
+pao calls no usage endpoint for it. Each agent is started with pao's status line, given through the settings pao starts it with, which stand above any in its working directory and leave the operator's own settings alone. The harness runs the status line as it draws it, after each answer, and hands it the windows and when each resets. The status line sends them to the node on the gate socket, and draws them in the agent's pane: `week 64% left · five-hour 31% left`. If it cannot send them, it draws why.
+
+- **One figure per account:** the account's figure is the freshest any of its agents sent.
+- **Before any figure:** an agent sends none until its first model call has answered. An account none of whose agents has sent one is **unknown**, not at fault.
+- **Stale:** a figure no agent has refreshed for `budget.max_stale` is unknown from then on. `pao budget` still shows it, as the last one.
+- **A window at its floor:** it holds the account's work by each agent's rule until it resets. Once its reset has passed, the figure is unknown.
+- **Unknown:** one dispatch may go ahead on the account per `budget.max_stale`, by any rule. Its agent's calls send a figure, and from then on the figure decides. If the account is really spent, the figure that comes back says so and holds work. The task's own log says it was assigned with the account's figure unknown, and so does the node's.
+- **Across a restart:** the last figure, and when it was sent, are kept in `budget-figures.json` in the state directory. A restart neither forgets a known figure nor makes a stale one fresh.
+
+The status line runs as the agent's own user, in the agent's own confinement, so an agent that wanted to could send a figure of its own. pao does not treat the figure as tamper-proof. The provider enforces the real limit whatever pao believes: a false figure can only let pao start work the provider then refuses.
 
 ## Faults
 
-A metered account whose figure cannot be read is at fault. That covers a refused token, a window missing from the answer, an answer that isn't the expected one, or no reader for it in this build. Work already running on it keeps running. The account has no headroom from the first failed read until it reads again.
+A metered account whose figure cannot be read is at fault. For a `claude-subscription` account, that is an agent whose model calls have answered with no limits given while the account's figure is unknown: its login is not a subscription that has them, or the harness does not give them to its status line. The operator is told at once, and the next figure an agent sends clears it.
+
+An account whose reader is not in this build is at fault from the start. Work already running on an account at fault keeps running.
+
+The rest of this section is about a reader that reads, of which this build has none. For such a reader, a fault is a refused token, a window missing from the answer, or an answer that isn't the expected one. The account has no headroom from the first failed read until it reads again.
 
 A failed read is logged and tried again after `budget.recheck`. Each operator is told privately, never in a group, only once `budget.notify_after` reads in a row have failed: with the defaults, about four minutes after the first. They are told once, not at every read after that, and told again when the account reads again. A failure that clears before then is in the log only. After the operator is told, the account is read at `budget.poll` again.
 
 A failure that passes is not a fault at first: a rate limit (HTTP 429), a server error (5xx), or no connection. The last good figure is kept, and headroom is judged on it. `pao budget` shows the failure and when the account is read again. Such a failure is rechecked like any other, never sooner than a `Retry-After` the endpoint gives. Once the rechecks are spent, reads back off: each wait doubles from `budget.poll` up to 30 minutes, and is still never shorter than a `Retry-After`. No one is told while the kept figure is no older than `budget.max_stale`. The moment it is older, the account is at fault and grants no headroom, whether or not a read has been tried since. The operator is told at the next poll, however few reads were tried, since reads have failed for the whole of `budget.max_stale`; a `Retry-After` longer than that is still honoured before the next read. With no good figure at all, the account is at fault.
 
 The same rule covers an agent whose profile names no account, or an account the node does not have: it has no headroom. That is never treated as unmetered.
-
-Known limitation: the harness refreshes its token only while it runs. So an account with no agent running can be at fault once its token expires, which leaves it no headroom until an agent on that login runs again. The operator can let work onto such an account for a while with a budget override.
 
 ## Overriding a fault
 
@@ -70,7 +80,7 @@ pao budget clear sub
 ```
 
 - **What it does:** while the override holds, the account has headroom whenever its figure cannot be read, by any agent's rule. A figure that is read always gates, override or not. If the meter recovers inside the window and shows the budget is exhausted, work is held.
-- **What it reads:** it reads and invents no figure. The account is still polled, and `pao budget` shows the reader's own state beside the override.
+- **What it reads:** it reads and invents no figure. The account's figure is still read, or still taken from its agents, and `pao budget` shows its own state beside the override.
 - **How long it lasts:** `--for` sets how long. Without it, the override lasts `budget.override_for`. Setting it again replaces it.
 - **How it ends:** it ends at its time or at `pao budget clear`, whichever comes first.
 - **Across a restart:** the override is kept in the state directory. A restart neither drops it nor resets its clock. One whose time ran out while the node was down ends at the start. So does one whose account is no longer a configured metered account.
@@ -88,4 +98,4 @@ pao budget clear sub
 pao budget
 ```
 
-lists each account with its state, the share left of each window and when it was read, and whether it has headroom by the default rule. An agent's own rule may be stricter. An account under a budget override says until when. The same is served at `GET /v1/budget` on the local channel.
+lists each account with its state, the share left of each window and when it was read, and whether it has headroom by the default rule. An agent's own rule may be stricter. An unknown account says why, shows the last figure if there was one, and when a dispatch last went ahead with the figure unknown. An account under a budget override says until when. The same is served at `GET /v1/budget` on the local channel.

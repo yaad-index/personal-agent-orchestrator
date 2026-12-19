@@ -96,6 +96,11 @@ func (c BudgetShowCmd) run(w io.Writer) error {
 			if a.Retrying != "" {
 				line += fmt.Sprintf(" (last read failed: %s; again at %s)", a.Retrying, a.RetryAt.Format(time.RFC3339))
 			}
+		case a.State == "unknown":
+			line = fmt.Sprintf("UNKNOWN since %s\t%s\t", a.Since.Format(time.RFC3339), a.Unknown)
+			if a.Week != nil && a.FiveHour != nil {
+				line = fmt.Sprintf("UNKNOWN since %s\t%s\tlast: week %.0f%% left, five-hour %.0f%% left, read %s", a.Since.Format(time.RFC3339), a.Unknown, a.Week.Left, a.FiveHour.Left, a.ReadAt.Format(time.RFC3339))
+			}
 		case a.State == "fault":
 			line = fmt.Sprintf("FAULT since %s\t%s\t", a.Since.Format(time.RFC3339), a.Fault)
 			if !a.RetryAt.IsZero() {
@@ -110,6 +115,9 @@ func (c BudgetShowCmd) run(w io.Writer) error {
 		}
 		if a.Override != nil {
 			headroom += fmt.Sprintf(" (budget override until %s)", a.Override.Until.Format(time.RFC3339))
+		}
+		if a.State == "unknown" && !a.Bootstrap.IsZero() {
+			headroom += fmt.Sprintf(" (last dispatch with the figure unknown at %s)", a.Bootstrap.Format(time.RFC3339))
 		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.Account, a.State, line, headroom); err != nil {
 			return err

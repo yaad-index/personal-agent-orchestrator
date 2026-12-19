@@ -17,11 +17,15 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// accountReader builds the reader a metered account's figure is read by.
+// accountReader builds the reader a metered account's figure is read by, or
+// says the account's agents report it (ADR-0110).
 func accountReader(a config.Account) (budget.Reader, error) {
 	m, ok := backends.Table().Meters()[a.Reader]
 	if !ok {
 		return nil, fmt.Errorf("no reader %q in this build", a.Reader)
+	}
+	if m.Reported {
+		return nil, budget.ErrReported
 	}
 	return m.New(a.Credentials), nil
 }
@@ -50,7 +54,8 @@ func newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, 
 	var book *budget.Book
 	book = budget.New(cfg.Orchestrator.Accounts, reader, budget.WithMaxStale(cfg.Orchestrator.Budget.MaxStale),
 		budget.WithRecheck(cfg.Orchestrator.Budget.Recheck), budget.WithNotifyAfter(cfg.Orchestrator.Budget.NotifyAfter),
-		budget.WithOverrides(filepath.Join(cfg.Orchestrator.StateDir, budgetOverridesFile)), budget.WithNotices(
+		budget.WithOverrides(filepath.Join(cfg.Orchestrator.StateDir, budgetOverridesFile)),
+		budget.WithFigures(filepath.Join(cfg.Orchestrator.StateDir, budgetFiguresFile)), budget.WithNotices(
 			func(s budget.Status) {
 				if until, ok := book.Overriding(s.Account); ok {
 					tell(fmt.Sprintf("budget: account %q cannot be read (%s). Your budget override holds until %s, so work is still dispatched to its agents without a budget read.", s.Account, s.Fault, until.UTC().Format(time.RFC3339)))
@@ -65,9 +70,28 @@ func newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, 
 	return book
 }
 
+// agentAccount names the account each of this node's agents draws on, so the
+// limits its status line reports go to that account's figure (ADR-0110 point
+// 5). An agent of another node, or none by that name, has none.
+func agentAccount(reg interface {
+	Lookup(name string) (core.Profile, core.State, bool)
+}) func(string) (string, bool) {
+	return func(agent string) (string, bool) {
+		p, _, ok := reg.Lookup(agent)
+		if !ok || p.Node != "" {
+			return "", false
+		}
+		return p.Account, true
+	}
+}
+
 // budgetOverridesFile keeps the operator's budget overrides across a restart
 // (ADR-0108 point 2).
 const budgetOverridesFile = "budget-overrides.json"
+
+// budgetFiguresFile keeps the figures accounts' agents report across a
+// restart (ADR-0110 point 5).
+const budgetFiguresFile = "budget-figures.json"
 
 // budgetOverrides is the operator's control of budget overrides, served on the
 // local channel to the operator alone (ADR-0108 point 3).
@@ -105,11 +129,12 @@ func budgetJSON(b *budget.Book) func() []local.BudgetJSON {
 	return func() []local.BudgetJSON {
 		var out []local.BudgetJSON
 		for _, s := range b.All() {
-			j := local.BudgetJSON{Account: s.Account, State: string(s.State), Fault: s.Fault, Retrying: s.Retrying, RetryAt: s.RetryAt, Since: s.Since, Headroom: b.Headroom(s.Account, core.BudgetRule{})}
+			j := local.BudgetJSON{Account: s.Account, State: string(s.State), Fault: s.Fault, Unknown: s.Unknown, Bootstrap: s.Bootstrap,
+				Retrying: s.Retrying, RetryAt: s.RetryAt, Since: s.Since, Headroom: b.Headroom(s.Account, core.BudgetRule{})}
 			if s.Override != nil {
 				j.Override = &local.BudgetOverrideJSON{SetAt: s.Override.SetAt, Until: s.Override.Until}
 			}
-			if s.State == budget.Readable {
+			if s.State == budget.Readable || (s.State == budget.Unknown && !s.ReadAt.IsZero()) {
 				j.Week = &local.BudgetWindowJSON{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets}
 				j.FiveHour = &local.BudgetWindowJSON{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}
 				j.ReadAt = s.ReadAt

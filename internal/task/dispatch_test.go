@@ -66,6 +66,8 @@ func (h headroomOf) Headroom(account string, rule core.BudgetRule) bool {
 
 func (headroomOf) Overriding(string) (time.Time, bool) { return time.Time{}, false }
 
+func (headroomOf) Bootstrap(string, core.BudgetRule) bool { return false }
+
 // overridden is a headroom whose accounts in until have it only through the
 // operator's budget override (ADR-0108).
 type overridden struct {
@@ -95,6 +97,64 @@ func TestADispatchUnderABudgetOverrideSaysSoInTheTasksLog(t *testing.T) {
 	tk := create(t, s, access.Operator, "q")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
 	assert.Equal(t, "assigned to writer-a, a one-off from recipe writer, under the operator's budget override on account sub until 2026-12-18T21:00:00Z: its budget cannot be read", last(get(t, s, tk.ID)).Text)
+}
+
+// unknownFigure is a headroom whose accounts in unknown have no figure known:
+// each lets one dispatch ahead, which takes it (ADR-0110 point 6). rules
+// records the rule each was taken under.
+type unknownFigure struct {
+	headroomOf
+	unknown map[string]bool
+	rules   map[string]core.BudgetRule
+}
+
+func (u unknownFigure) Headroom(account string, rule core.BudgetRule) bool {
+	return u.unknown[account] || u.headroomOf.Headroom(account, rule)
+}
+
+func (u unknownFigure) Bootstrap(account string, rule core.BudgetRule) bool {
+	if !u.unknown[account] {
+		return false
+	}
+	u.unknown[account] = false
+	u.rules[account] = rule
+	return true
+}
+
+// A dispatch that goes ahead with its account's figure unknown says so in the
+// task's log, a running agent's and a one-off's alike, and takes the account's
+// one dispatch: the next task for it waits (ADR-0110 point 6).
+func TestADispatchWithTheFigureUnknownSaysSoAndTakesTheBootstrap(t *testing.T) {
+	rule := core.BudgetRule{Floor: 7}
+	h := unknownFigure{headroomOf{"other": true}, map[string]bool{"sub": true}, map[string]core.BudgetRule{}}
+	fleet := &fakeFleet{candidates: []Candidate{
+		{Name: "bee", Tags: []string{"r"}, Account: "sub", Budget: rule, Running: true},
+		{Name: "ant", Tags: []string{"r"}, Account: "sub", Budget: rule, Running: true},
+		{Name: "wasp", Tags: []string{"s"}, Account: "other", Running: true},
+	}}
+	d, s := dispatcher(t, opGrants("r", "s"), fleet, h)
+	one, other, plain := create(t, s, access.Operator, "r"), create(t, s, access.Operator, "r"), create(t, s, access.Operator, "s")
+	d.Pass(context.Background())
+	// Which of the two goes first is the pass's order, not this test's: two
+	// tasks made in the same instant are ordered by their ids.
+	ahead, waits := get(t, s, one.ID), get(t, s, other.ID)
+	if ahead.Assignee == "" {
+		ahead, waits = waits, ahead
+	}
+	assert.Equal(t, "assigned to ant, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(ahead).Text)
+	assert.Equal(t, rule, h.rules["sub"], "taken under the agent's own rule")
+	assert.Empty(t, waits.Assignee, "the bootstrap is taken: the next waits, though bee is free")
+	assert.Equal(t, "waiting: no agent that could run it has budget headroom", last(waits).Text)
+	assert.Equal(t, "assigned to wasp", last(get(t, s, plain.ID)).Text, "an account with a known figure takes none")
+
+	recipeRule := core.BudgetRule{Floor: 3}
+	h = unknownFigure{headroomOf{}, map[string]bool{"sub": true}, map[string]core.BudgetRule{}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"q", "temp"}, Account: "sub", Budget: recipeRule}}}
+	d, s = oneOffDispatcher(t, opGrants("q"), &fakeFleet{}, h, o)
+	tk := create(t, s, access.Operator, "q")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	assert.Equal(t, "assigned to writer-a, a one-off from recipe writer, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(get(t, s, tk.ID)).Text)
+	assert.Equal(t, recipeRule, h.rules["sub"])
 }
 
 func last(tk Task) LogEntry { return tk.Log[len(tk.Log)-1] }

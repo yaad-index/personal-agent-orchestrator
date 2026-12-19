@@ -708,6 +708,14 @@ func TestAProfileWithoutAnAccountLoads(t *testing.T) {
 	assert.NoError(t, cfg.Orchestrator.CheckAccount(""))
 }
 
+// A subscription account's figure is reported by its agents (ADR-0110), so
+// its reader reads no credentials file and needs none named.
+func TestASubscriptionAccountNeedsNoCredentials(t *testing.T) {
+	cfg, err := accountsConfig(t, "accounts:\n  - name: sub\n    metered: true\n    reader: claude-subscription\n", "account: sub\n")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Orchestrator.Accounts[0].Credentials)
+}
+
 func TestAccountsRejects(t *testing.T) {
 	for name, c := range map[string]struct{ accounts, profile, want string }{
 		"metered left out":       {"accounts:\n  - name: a\n    reader: claude-subscription\n", "", "metered must be set"},
@@ -717,7 +725,6 @@ func TestAccountsRejects(t *testing.T) {
 		"bad name":               {"accounts:\n  - name: \"A b\"\n    metered: false\n", "", "name"},
 		"duplicate name":         {"accounts:\n  - name: a\n    metered: false\n  - name: a\n    metered: false\n", "", `name "a" is already used`},
 		"credential in config":   {"accounts:\n  - name: a\n    metered: false\n    token: x\n", "", "token"},
-		"reader with no creds":   {"accounts:\n  - name: a\n    metered: true\n    reader: claude-subscription\n", "", "needs credentials"},
 		"unmetered with creds":   {"accounts:\n  - name: a\n    metered: false\n    credentials: c.json\n", "", "this one is unmetered"},
 		"negative poll":          {"budget:\n  poll: -1s\n", "", "budget.poll must be positive"},
 		"node-wide floor":        {"budget:\n  floor: 10\n", "", "floor"},

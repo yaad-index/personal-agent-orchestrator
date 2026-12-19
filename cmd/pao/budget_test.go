@@ -54,6 +54,24 @@ func TestBudgetShowsAnOverrideBesideTheFault(t *testing.T) {
 	assert.Regexp(t, `sub\s+fault\s+FAULT since 2026-12-18T18:00:00Z\s+usage endpoint answered HTTP 429\s+headroom \(budget override until 2026-12-18T19:00:00Z\)`, out.String())
 }
 
+// An account whose agents report its figure (ADR-0110) shows why the figure
+// is unknown, the last one reported if any, and when a dispatch last went
+// ahead without one.
+func TestBudgetShowsAnUnknownFigure(t *testing.T) {
+	at := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, []local.BudgetJSON{
+			{Account: "fresh", State: "unknown", Unknown: "no figure reported yet", Since: at, Headroom: true},
+			{Account: "idle", State: "unknown", Unknown: "the last figure, reported 2026-12-19T13:00:00Z, is older than 15m0s", Since: at,
+				Week: &local.BudgetWindowJSON{Left: 70}, FiveHour: &local.BudgetWindowJSON{Left: 12}, ReadAt: at.Add(-time.Hour), Bootstrap: at.Add(time.Minute)},
+		})
+	})
+	var out bytes.Buffer
+	require.NoError(t, BudgetShowCmd{NodeFlags: s.flags(t)}.run(&out))
+	assert.Regexp(t, `fresh\s+unknown\s+UNKNOWN since 2026-12-19T14:00:00Z\s+no figure reported yet\s+headroom\n`, out.String())
+	assert.Regexp(t, `idle\s+unknown\s+UNKNOWN since 2026-12-19T14:00:00Z\s+the last figure, reported 2026-12-19T13:00:00Z, is older than 15m0s\s+last: week 70% left, five-hour 12% left, read 2026-12-19T13:00:00Z\s+no headroom \(last dispatch with the figure unknown at 2026-12-19T14:01:00Z\)`, out.String())
+}
+
 func TestBudgetOverrideAsksTheNodeAndSaysUntilWhen(t *testing.T) {
 	at := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {

@@ -582,7 +582,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if err := linkSocket(gateSock, filepath.Join(cfg.Orchestrator.StateDir, "gate.sock")); err != nil {
 		return err
 	}
-	gateSrv := &http.Server{Handler: (&gate.Server{Gate: gt}).Handler(), ReadHeaderTimeout: 10 * time.Second}
+	// The gate socket also takes the limits agents' status lines report
+	// (ADR-0110), registered once the budget book exists, before it serves.
+	gateMux := http.NewServeMux()
+	gateMux.Handle("/", (&gate.Server{Gate: gt}).Handler())
+	gateSrv := &http.Server{Handler: gateMux, ReadHeaderTimeout: 10 * time.Second}
 
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
 	check := tempProfileCheck(cfg.Orchestrator)
@@ -727,6 +731,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
 	book := newBudget(budgetCtx, cfg, layer, opts.BudgetReader)
+	gateMux.Handle("POST "+budget.ReportPath, budget.ReportHandler(book, agentAccount(reg)))
 	// Set before any surface serves, so no create can race the hook.
 	fleet := taskFleet{reg: reg, turns: layer, governor: cfg.Orchestrator.Governor.Agent}
 	dispatcher := task.NewDispatcher(tasks, fleet, book)
@@ -1205,6 +1210,7 @@ func backendLaunch(askTimeout time.Duration) (backend.Launch, error) {
 		// through.
 		Hook:        backend.ShellQuote(exe) + " hook --within=" + (askTimeout + hookMargin/2).String(),
 		HookTimeout: askTimeout + hookMargin,
+		StatusLine:  backend.ShellQuote(exe) + " statusline",
 		Home:        home,
 	}, nil
 }

@@ -284,3 +284,64 @@ func TestTheNodeRechecksAFailedReadWithoutWaitingForThePoll(t *testing.T) {
 	got := n.next(t)
 	assert.Contains(t, got.Text, `account "sub" cannot be read (usage endpoint refused the login's token (HTTP 401))`, "three reads failed within the hour's poll")
 }
+
+// A subscription account's figure comes from its agents' status lines
+// (ADR-0110): the node reads nothing for it, starts it unknown, takes an
+// agent's report on the gate socket as the account's figure, and keeps it
+// across a restart.
+func TestASubscriptionsFigureIsTakenFromItsAgentsReports(t *testing.T) {
+	yes := true
+	var state string
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription"}}
+		cfg.Profiles[0].Account = "sub"
+		state = cfg.Orchestrator.StateDir
+	})
+	sub := budgetOf(t, n, "sub")
+	assert.Equal(t, "unknown", sub.State)
+	assert.Equal(t, "no figure reported yet", sub.Unknown)
+	assert.True(t, sub.Headroom, "one dispatch may go ahead to fetch a figure")
+
+	ctx := context.Background()
+	resets := time.Now().Add(3 * time.Hour).Truncate(time.Second).UTC()
+	f := budget.Figure{Week: budget.Window{Left: 64, Resets: resets}, FiveHour: budget.Window{Left: 31}}
+	require.NoError(t, budget.PostReport(ctx, n.gateSock, "a", budget.Report{Figure: &f, Called: true}))
+	sub = budgetOf(t, n, "sub")
+	assert.Equal(t, "readable", sub.State)
+	require.NotNil(t, sub.Week)
+	assert.InDelta(t, 64, sub.Week.Left, 1e-9)
+	assert.True(t, resets.Equal(sub.Week.Resets))
+	assert.InDelta(t, 31, sub.FiveHour.Left, 1e-9)
+	assert.True(t, sub.Headroom)
+	assert.ErrorContains(t, budget.PostReport(ctx, n.gateSock, "nobody", budget.Report{Figure: &f}), "HTTP 404")
+
+	info, err := os.Stat(filepath.Join(state, budgetFiguresFile))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	n.restart(t)
+	sub = budgetOf(t, n, "sub")
+	assert.Equal(t, "readable", sub.State, "the figure is kept across a restart")
+	assert.InDelta(t, 31, sub.FiveHour.Left, 1e-9)
+}
+
+// An agent's calls with no limits make its account's figure a fault the
+// operator is told of (ADR-0110 point 7).
+func TestCallsWithNoLimitsAreAFaultTheOperatorIsToldOf(t *testing.T) {
+	yes := true
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription"}}
+		cfg.Profiles[0].Account = "sub"
+	})
+	require.NoError(t, budget.PostReport(context.Background(), n.gateSock, "a", budget.Report{Called: true}))
+	got := n.next(t)
+	assert.Contains(t, got.Text, `account "sub" cannot be read (its agent's model calls carry no rate limits`)
+	assert.Equal(t, "fault", budgetOf(t, n, "sub").State)
+}
+
+// Every agent is started with pao's status line, which reports its limits.
+func TestEveryAgentIsGivenPaosStatusLine(t *testing.T) {
+	l, err := backendLaunch(time.Minute)
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(l.StatusLine, "' statusline"), l.StatusLine)
+	assert.True(t, strings.HasPrefix(l.StatusLine, "'/"), "this program, by its path")
+}
