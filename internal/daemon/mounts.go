@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,11 +79,12 @@ func (t *tagMounts) claim(agent string, ms []config.Mount) error {
 		if m.Concurrent {
 			continue
 		}
-		for other, oms := range t.held {
+		// By name, so the holder an error names is the same every time.
+		for _, other := range slices.Sorted(maps.Keys(t.held)) {
 			if other == agent {
 				continue
 			}
-			for _, om := range oms {
+			for _, om := range t.held[other] {
 				if om.Folder == m.Folder && om.Write {
 					return fmt.Errorf("folder %s is held read-write by agent %q, so agent %q cannot hold it read-write alone", m.Folder, other, agent)
 				}
