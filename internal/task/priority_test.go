@@ -58,6 +58,20 @@ func TestANodesOwnPrioritiesAreUsed(t *testing.T) {
 	_, err = s.Create(ctx, access.Agent("bee"), withPriority(newTask("r"), "high"))
 	assert.ErrorIs(t, err, ErrBadRequest, "the default set's labels are not this node's")
 
+	// A default the operator made exempt is taken by a task that names none,
+	// an agent's too: the operator's choice, which config check notes; naming
+	// it is still the operator's alone.
+	s.Priorities.Default = "p0"
+	got, err = s.Create(ctx, access.Agent("bee"), newTask("r"))
+	require.NoError(t, err)
+	assert.Equal(t, "p0", got.Priority)
+	got, err = s.CreateForOperator(ctx, access.Agent("boss"), newTask("r"))
+	require.NoError(t, err)
+	assert.Equal(t, "p0", got.Priority)
+	_, err = s.Create(ctx, access.Agent("bee"), withPriority(newTask("r"), "p0"))
+	assert.ErrorIs(t, err, ErrDenied)
+	s.Priorities.Default = "p1"
+
 	ps := s.priorities()
 	assert.Equal(t, 0, ps.Rank("p0"))
 	assert.Equal(t, 1, ps.Rank("gone"), "an unknown one ranks as the default")

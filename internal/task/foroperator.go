@@ -51,12 +51,12 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 		Tags: n.Tags, Owner: access.Operator.String(), Maker: who.String(), Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk,
 		Status: Open, Created: at, Updated: at, Priority: n.Priority,
 	}
+	// A priority the agent names is checked against what it may give: an
+	// exempt one is the operator's alone (ADR-0113 point 4). One it leaves out
+	// is the operator's configured default (point 6).
 	if t.Priority == "" {
 		t.Priority = s.priorities().Default
-	}
-	// The agent that makes it gives it its priority: an exempt one is the
-	// operator's alone to give (ADR-0113 point 4).
-	if err := s.mayCarry(who, t.Priority, false); err != nil {
+	} else if err := s.mayCarry(who, t.Priority, false); err != nil {
 		return Task{}, err
 	}
 	if err := t.Validate(); err != nil {

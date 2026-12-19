@@ -124,10 +124,12 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, Status: Open, Created: at, Updated: at,
 		Priority: n.Priority,
 	}
+	// A priority the creator names is checked against what it may give; one
+	// it leaves out is the operator's configured default, which it takes
+	// (ADR-0113 points 4 and 6).
 	if t.Priority == "" {
 		t.Priority = s.priorities().Default
-	}
-	if err := s.mayCarry(who, t.Priority, t.Unaccepted); err != nil {
+	} else if err := s.mayCarry(who, t.Priority, t.Unaccepted); err != nil {
 		return Task{}, err
 	}
 	if err := t.Validate(); err != nil {
