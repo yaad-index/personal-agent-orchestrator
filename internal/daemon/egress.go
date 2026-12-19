@@ -67,6 +67,9 @@ type egressPlane struct {
 	// 5): the hosts its tags name and the node's key. Nil, or nil for p,
 	// gives none.
 	ssh func(p core.Profile) *core.SSHReach
+	// mounts are the folders tags mount into confined agents (ADR-0112);
+	// nil mounts none.
+	mounts *tagMounts
 
 	mu      sync.Mutex
 	pending map[string]bool
@@ -200,7 +203,14 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	if !task && auto && e.why != nil {
 		slog.Warn("an agent in auto or skip mode runs unconfined, so it is asked as in ask mode", "agent", p.Name, "reason", e.why)
 	}
+	var ms []config.Mount
+	if e.mounts != nil {
+		ms = e.mounts.of(p.Tags)
+	}
 	if (!task && !auto) || e.why != nil {
+		if err := refuseUnconfined(p, ms); err != nil {
+			return "", nil, err
+		}
 		eg, err := e.drv.Open(context.Background(), p.Name, core.EgressPolicy{Open: true, Inject: e.rulesFor(p)})
 		if err != nil {
 			return "", nil, err
@@ -247,6 +257,17 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	}
 	spec.Socket = eg.Socket
 	spec.Keep = append([]string{p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox}, spec.Keep...)
+	if e.mounts != nil {
+		e.mu.Lock()
+		err := e.mounts.claim(p.Name, ms)
+		e.mu.Unlock()
+		if err != nil {
+			_ = e.drv.Close(p.Name)
+			return "", nil, err
+		}
+		e.mounts.apply(&spec, ms)
+		spec.PidFile = filepath.Join(filepath.Dir(eg.Socket), nsPidFile)
+	}
 	// pao's sockets and the agent's proxy are reached, never changed: a
 	// socket is connected to on a read-only mount all the same.
 	spec.ReadOnly = append(append(slices.Clone(e.keep), filepath.Dir(eg.Socket)), spec.ReadOnly...)
@@ -339,8 +360,27 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 	}
 	e.mu.Lock()
 	e.confined[p.Name] = true
+	if e.mounts != nil {
+		// It holds what it was started with; a folder another holds read-write
+		// as well is said, not taken from either (ADR-0112 point 3).
+		if err := e.mounts.claim(p.Name, e.mounts.of(p.Tags)); err != nil {
+			slog.Warn("tag mounts: an agent taken back holds a folder another holds read-write", "agent", p.Name, "error", err)
+			e.mounts.held[p.Name] = e.mounts.of(p.Tags)
+		}
+	}
 	e.mu.Unlock()
 	return true, nil
+}
+
+// retag takes back, at once, the folders a confined agent no longer carries a
+// tag for (ADR-0112 point 6).
+func (e *egressPlane) retag(agent string, tags []string) error {
+	if e.mounts == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.mounts.retag(agent, filepath.Join(e.drv.Dir, agent), tags)
 }
 
 // homeView hides pao's home from an agent in auto mode but for what is bound
@@ -433,6 +473,9 @@ func (e *egressPlane) stop(agent string) error {
 	e.mu.Lock()
 	delete(e.pending, agent)
 	delete(e.confined, agent)
+	if e.mounts != nil {
+		e.mounts.release(agent)
+	}
 	e.mu.Unlock()
 	return e.drv.Close(agent)
 }

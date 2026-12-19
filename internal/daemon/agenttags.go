@@ -33,6 +33,9 @@ type agentTagger struct {
 	// retag keeps a temporary agent's new tags in its record before they
 	// apply, so a restart takes it back with them (ADR-0093); nil keeps none.
 	retag func(name string, tags []string) error
+	// unmount takes back from a running agent the folders it no longer
+	// carries a tag for (ADR-0112 point 6); nil takes none back.
+	unmount func(ctx context.Context, agent string, tags []string)
 }
 
 func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) ([]string, error) {
@@ -92,6 +95,9 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 		if !slices.Contains(after, t) {
 			lost = append(lost, t)
 		}
+	}
+	if len(lost) > 0 && a.unmount != nil {
+		a.unmount(ctx, name, after)
 	}
 	if len(lost) > 0 && a.pause != nil {
 		a.pause(ctx, name, lost)

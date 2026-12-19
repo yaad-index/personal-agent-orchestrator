@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -126,6 +127,15 @@ func start(self string, st stage) (int, error) {
 	defer signal.Stop(sigs)
 	if err := cmd.Start(); err != nil {
 		return 0, err
+	}
+	if st.PidFile != "" {
+		if err := os.WriteFile(st.PidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
+			// Nothing could reach its namespaces to take a mount back, so it
+			// does not run.
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return 0, fmt.Errorf("pid file: %w", err)
+		}
 	}
 	go forward(sigs, cmd.Process)
 	return exitStatus(cmd.Wait())

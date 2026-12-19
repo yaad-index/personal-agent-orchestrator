@@ -562,6 +562,28 @@ Inside its view the agent's `~/.ssh` is pao's, read-only: a configuration that s
 
 Once the agent is on a host, what it does there is the remote user's to bound: scope the key's account. What a line sends to a host that would destroy it or raise privilege is red, and put to you in every mode (ADR-0105).
 
+### A tag's folders
+
+A tag can carry folders, which every confined agent carrying it sees (ADR-0112). A durable folder, such as a clone or a shared data directory, belongs to the tag, so the agents that use it can come and go:
+
+```yaml
+tags:
+  data-rw:
+    mounts:
+      - {folder: /srv/data, mode: rw}
+  data-ro:
+    mounts:
+      - {folder: /srv/data, mode: ro}
+      - {folder: /srv/reference, mode: ro}
+```
+
+- **Only a confined agent:** a folder is put into the agent's own view, which only a confined agent has: a task's one-off, or an agent in auto or skip mode on a node that can confine. An agent that would run unconfined does not start while it carries a tag with mounts, and the error names the tag. An unconfined agent already sees the node's whole filesystem as the node user, so neither a mode nor a single writer could hold for it.
+- **What a confined agent sees:** every folder any tag mounts is hidden from every confined agent, and an agent carrying a tag that names one sees it at its own path, read-write or read-only as the tag says. An agent whose tags name a folder more than once gets it read-write if any of them says so.
+- **One writer at a time:** a folder is held read-write by one agent at a time. An agent that would hold it read-write while another does, or that would hold it read-write alone while another holds it read-write at all, does not start, and the error names who holds it. Readers are never held back. `concurrent: true` on a read-write mount lets agents share it read-write, for as long as every tag that mounts it read-write allows that. Two agents writing the same folder, a git working tree above all, can corrupt it or lose writes; that is on the operator and the agents that share it.
+- **A tag taken away:** when an agent no longer carries a tag, pao takes its folder back at once, in the agent's own view while it runs: unmounted where no tag it still carries names it, made read-only where one gives it only so. If that cannot be done, the agent is stopped and each operator is told. A folder a tag it gains names is mounted at its next start.
+- **Where a folder may be:** `folder` is an absolute path. It may not hold, or be inside, one of pao's own places: its state directory, its config file's directory, its templates and agents directories, or a secret's file. The config is refused at load if it does.
+- **Harvest:** a tag's folder sits at its own path, never inside an agent's working directory, so a one-off's harvest never collects it.
+
 ## Attaching to an agent's terminal
 
 `pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for configured and temporary agents alike, and must run as the node's own user, since that user's tmux server holds the sessions. An agent on another node is attached to on that node itself; `pao watch` follows it read-only from the master.

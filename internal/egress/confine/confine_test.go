@@ -107,6 +107,33 @@ func inside(act string) int {
 		}
 		b, err = os.ReadFile(os.Getenv("SIBLING_LINK"))
 		return check(err == nil && string(b) == "sib", "a sibling link reads %q, %v", b, err)
+	case "taken-back":
+		// Ready, then wait for the host to take the mounts back.
+		marks := os.Getenv("MARK_DIR")
+		if b, err := os.ReadFile(os.Getenv("HELD_FILE")); err != nil || string(b) != "held" {
+			return check(false, "the held folder reads %q, %v, before", b, err)
+		}
+		if err := os.WriteFile(os.Getenv("WRITE_FILE"), []byte("w"), 0o600); err != nil {
+			return check(false, "the folder held read-write is not writable before: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(marks, "ready"), nil, 0o600); err != nil {
+			return check(false, "ready: %v", err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if _, err := os.Stat(filepath.Join(marks, "done")); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				return check(false, "the host never took the mounts back")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if _, err := os.Stat(os.Getenv("HELD_FILE")); err == nil {
+			return check(false, "the unmounted folder's file is still seen")
+		}
+		err := os.WriteFile(os.Getenv("WRITE_FILE"), []byte("again"), 0o600)
+		return check(err != nil, "the folder made read-only is still writable")
 	case "masked-socket":
 		c, err := net.DialTimeout("unix", os.Getenv("MASKED_SOCKET"), time.Second)
 		if c != nil {
@@ -458,4 +485,42 @@ func mountPoints(info string) []string {
 		}
 	}
 	return out
+}
+
+// A folder put back over its mask can be taken back while the command runs,
+// by entering its namespaces from the host: unmounted, the mask shows again;
+// remounted read-only, it can no longer be written (ADR-0112 point 6).
+func TestAMountIsTakenBackWhileTheCommandRuns(t *testing.T) {
+	self := available(t)
+	sock := proxy(t)
+	dir := t.TempDir()
+	held, rw := filepath.Join(dir, "held"), filepath.Join(dir, "rw")
+	require.NoError(t, os.Mkdir(held, 0o700))
+	require.NoError(t, os.Mkdir(rw, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(held, "f"), []byte("held"), 0o600))
+	marks := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "ns.pid")
+	spec := Spec{Socket: sock, Mask: []string{held, rw}, Keep: []string{held, rw, marks}, PidFile: pidFile}
+
+	done := make(chan int, 1)
+	go func() {
+		done <- run(t, self, spec, "taken-back", "MARK_DIR="+marks, "HELD_FILE="+filepath.Join(held, "f"), "WRITE_FILE="+filepath.Join(rw, "w"))
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(marks, "ready"))
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond)
+	raw, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(string(raw))
+	require.NoError(t, err)
+	require.NoError(t, Unmount(pid, held))
+	require.NoError(t, RemountReadOnly(pid, rw))
+	require.NoError(t, os.WriteFile(filepath.Join(marks, "done"), nil, 0o600))
+	assert.Equal(t, 0, <-done)
+	b, err := os.ReadFile(filepath.Join(rw, "w"))
+	require.NoError(t, err)
+	assert.Equal(t, "w", string(b), "the write before went to the folder itself")
+
+	assert.ErrorContains(t, Unmount(0, held), "no namespace to enter")
 }
