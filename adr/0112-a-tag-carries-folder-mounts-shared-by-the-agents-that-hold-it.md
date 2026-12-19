@@ -24,6 +24,8 @@ The planned "named agent" lifecycle class existed to give an agent a persistent 
 
 7. **A mount grants exactly the tag's access, no wider.** The mode is enforced by the bind-mount's own read-only or read-write flag inside the agent's namespace; the per-agent-uid model (0099) sharpens this when it is built, and until then the agent runs as pao's uid so the bind flag is the enforcement. A mount tag may NOT name a folder inside pao's own places (its state, config, or secret directories, which confinement hides from agents via its mount masks); such a tag is refused at config load, so a mount can never bind back in what confinement hides.
 
+8. **The teardown harvester does not collect a tag-mounted folder.** A mount is the tag's durable resource shared across agents, not the agent's own produced output, so pao removes the mount before the harvest runs (point 6 ordering: unmount, then harvest), and the shared folder is never copied into the agent's harvest. Only the agent's own files are harvested.
+
 ## What this ADR deliberately does NOT decide
 
 - The exact mount-path convention, and whether a tag may place a folder outside the agent's home.
