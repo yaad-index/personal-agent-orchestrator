@@ -1,7 +1,7 @@
 // What a tag gives and the rules on it, said plainly (ADR-0076 points 2 and
 // 3). The wording is simplified; the set of rules never is.
 
-import type { ExecAllow, ExecDeny, Fence } from "./api";
+import type { ExecAllow, ExecDeny, Fence, TagMount } from "./api";
 
 // action is a tool's name as the gate judges its calls.
 export const action = (tool: string) => "pao." + tool;
@@ -52,4 +52,11 @@ export function toolOf(f: { tool: string }): string {
   if (t === "Bash") return "The agent's own shell";
   const [srv, ...rest] = t.split("__");
   return rest.length ? `${rest.join("__")} from ${srv}` : t;
+}
+
+// mountText is a folder's mode as words: whether an agent carrying the tag
+// may change it there, and whether others may at the same time.
+export function mountText(m: TagMount): string {
+  if (m.mode === "ro") return "read-only";
+  return m.concurrent ? "read-write, shared" : "read-write, one agent at a time";
 }

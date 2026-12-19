@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { bundles, type Bundle, type Rule, type ToolInfo, type TagGrant } from "../lib/api";
+  import { mountText } from "../lib/capabilities";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let list: Bundle[] | null = $state(null);
@@ -35,8 +36,8 @@
 <section>
   <h1>Tags</h1>
   <p class="muted">
-    A tag is a bundle: the tools it carries, the rules on them and the skills that go with them. An agent carrying a tag has its tools and
-    skills; a task carrying one needs an agent that carries it. Tags are defined under <code>tags:</code> in the configuration, and a tag
+    A tag is a bundle: the tools it carries, the rules on them, the skills that go with them and the folders it mounts. An agent carrying a
+    tag has its tools, skills and folders; a task carrying one needs an agent that carries it. Tags are defined under <code>tags:</code> in the configuration, and a tag
     defined nowhere carries nothing. The operator holds every tag.
   </p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -80,6 +81,18 @@
                 {:else if s.description}
                   <span class="muted">{s.description}</span>
                 {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+
+        {#if b.mounts?.length}
+          <h3>Folders</h3>
+          <ul class="skills">
+            {#each b.mounts as m, i (i)}
+              <li>
+                <code>{m.folder}</code>
+                <span class="badge" class:warn={m.mode === "rw"} title="Mounted at the same path into each confined agent carrying this tag">{mountText(m)}</span>
               </li>
             {/each}
           </ul>

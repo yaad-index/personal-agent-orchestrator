@@ -74,6 +74,7 @@ func TestTheUIReadsOnlyFieldsTheNodeSends(t *testing.T) {
 		"Template":           reflect.TypeFor[local.TemplateJSON](),
 		"Bundle":             reflect.TypeFor[local.BundleJSON](),
 		"ExecScope":          reflect.TypeFor[local.ExecJSON](),
+		"TagMount":           reflect.TypeFor[local.MountJSON](),
 		"ExecAllow":          reflect.TypeFor[action.Allow](),
 		"ExecDeny":           reflect.TypeFor[action.Deny](),
 		"Fence":              reflect.TypeFor[local.FenceJSON](),

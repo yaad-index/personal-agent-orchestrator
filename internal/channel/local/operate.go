@@ -75,6 +75,17 @@ type BundleJSON struct {
 	// hosts carrying it reaches with the exec tool, and the commands it
 	// admits and refuses there.
 	Exec *ExecJSON `json:"exec,omitempty"`
+	// Mounts are the folders the tag mounts into the confined agents that
+	// carry it (ADR-0112), in the order the configuration names them.
+	Mounts []MountJSON `json:"mounts"`
+}
+
+// MountJSON is a folder a tag mounts: its path, its mode ("ro" or "rw"), and
+// whether more than one agent may hold it read-write at once.
+type MountJSON struct {
+	Folder     string `json:"folder"`
+	Mode       string `json:"mode"`
+	Concurrent bool   `json:"concurrent,omitempty"`
 }
 
 // ExecJSON is a tag's command scope: its hosts, each user@address, and the
