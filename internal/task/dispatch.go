@@ -161,7 +161,12 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			open = append(open, t)
 		}
 	}
+	// A higher priority goes first, then the older (ADR-0113 point 6).
+	ps := d.Svc.priorities()
 	sort.Slice(open, func(i, j int) bool {
+		if ri, rj := ps.Rank(ps.Of(open[i])), ps.Rank(ps.Of(open[j])); ri != rj {
+			return ri < rj
+		}
 		if !open[i].Created.Equal(open[j].Created) {
 			return open[i].Created.Before(open[j].Created)
 		}
@@ -192,7 +197,8 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			}
 			if recipe != "" {
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
-					go d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, d.budgetNote(d.recipeBudget(recipe)))
+					account, rule := d.recipeBudget(recipe)
+					go d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, d.budgetNote(t, account, rule))
 				}
 				continue
 			}
@@ -203,7 +209,8 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			d.wait(t.ID, why)
 			continue
 		}
-		if d.assign(ctx, t.ID, agent, d.budgetNote(candidateBudget(candidates, agent))) {
+		account, rule := candidateBudget(candidates, agent)
+		if d.assign(ctx, t.ID, agent, d.budgetNote(t, account, rule)) {
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
@@ -360,7 +367,7 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 			continue
 		}
 		free = append(free, c)
-		if d.Budget != nil && d.Budget.Headroom(c.Account, c.Budget) {
+		if d.headroom(t, c.Account, c.Budget) {
 			withHeadroom = append(withHeadroom, c)
 		}
 	}
@@ -381,6 +388,16 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		return withHeadroom[i].Name < withHeadroom[j].Name
 	})
 	return withHeadroom[0].Name, ""
+}
+
+// headroom reports whether t may be dispatched to an agent on account under
+// rule: the account has headroom, or t's priority is one the budget does not
+// hold back (ADR-0113 point 3).
+func (d *Dispatcher) headroom(t Task, account string, rule core.BudgetRule) bool {
+	if ps := d.Svc.priorities(); ps.IsExempt(ps.Of(t)) {
+		return true
+	}
+	return d.Budget != nil && d.Budget.Headroom(account, rule)
 }
 
 // reachesTools reports whether agent's own access reaches every attached tool
@@ -466,9 +483,12 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) boo
 // account under rule without a real budget read: through the operator's
 // budget override, or as the account's bootstrap, which it takes. It is
 // empty when the account has a real figure that gives it headroom.
-func (d *Dispatcher) budgetNote(account string, rule core.BudgetRule) string {
+func (d *Dispatcher) budgetNote(t Task, account string, rule core.BudgetRule) string {
 	if d.Budget == nil {
 		return ""
+	}
+	if ps := d.Svc.priorities(); ps.IsExempt(ps.Of(t)) && !d.Budget.Headroom(account, rule) {
+		return fmt.Sprintf(", under priority %s, which the budget does not hold back: account %s has no budget headroom", ps.Of(t), account)
 	}
 	if until, ok := d.Budget.Overriding(account); ok {
 		return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339))

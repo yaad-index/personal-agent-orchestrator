@@ -119,7 +119,7 @@ func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
 		return a.Name < b.Name
 	})
 	for _, f := range fits {
-		if d.Budget != nil && d.Budget.Headroom(f.Account, f.Budget) {
+		if d.headroom(t, f.Account, f.Budget) {
 			return f.Name, "", ""
 		}
 	}

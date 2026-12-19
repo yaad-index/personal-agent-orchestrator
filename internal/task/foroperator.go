@@ -49,7 +49,15 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	t := Task{
 		ID: id, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How,
 		Tags: n.Tags, Owner: access.Operator.String(), Maker: who.String(), Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk,
-		Status: Open, Created: at, Updated: at,
+		Status: Open, Created: at, Updated: at, Priority: n.Priority,
+	}
+	if t.Priority == "" {
+		t.Priority = s.priorities().Default
+	}
+	// The agent that makes it gives it its priority: an exempt one is the
+	// operator's alone to give (ADR-0113 point 4).
+	if err := s.mayCarry(who, t.Priority, false); err != nil {
+		return Task{}, err
 	}
 	if err := t.Validate(); err != nil {
 		return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
@@ -69,7 +77,7 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	// Whoever answers the gate sees the whole of the task, and whose it will be.
 	d, err := s.decide(ctx, who, ActionCreateForOperator, map[string]any{
 		"owner": t.Owner, "title": t.Title, "description": t.Description, "done": t.Done, "how": t.How,
-		"tags": t.Tags, "parent": t.Parent, "tools": t.Attachments.Tools, "scripts": t.Attachments.Scripts, "still_ask": t.StillAsk,
+		"tags": t.Tags, "parent": t.Parent, "tools": t.Attachments.Tools, "scripts": t.Attachments.Scripts, "still_ask": t.StillAsk, "priority": t.Priority,
 	})
 	if err != nil {
 		return Task{}, err

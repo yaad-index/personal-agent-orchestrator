@@ -14,6 +14,7 @@ pao tasks comment <id> "use the staging bucket"
 pao tasks edit <id> --description "Write it twice."
 pao tasks release <id> --reason "stuck"
 pao tasks accept <id>
+pao tasks priority <id> low
 ```
 
 Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`. Every tag a task carries must be one its creator's own access reaches. An agent with a task-admin tag can also ask to make your tasks and triggers (see "An agent that makes your tasks and triggers" below).
@@ -95,7 +96,7 @@ pao gives an open task to an agent that:
 - carries every one of its tags;
 - the task's owner may reach;
 - holds no other task;
-- has budget headroom by its own profile's rule, or, while its account cannot be read, under the operator's budget override (see [budget.md](budget.md)).
+- has budget headroom by its own profile's rule, or, while its account cannot be read, under the operator's budget override (see [budget.md](budget.md)), or the task's priority is one the budget does not hold back (see [Priority](#priority)).
 
 With no such agent, pao starts a one-off for it (ADR-0068, ADR-0107). A recipe is the one-off's whole profile: its instructions and working directory are what the one-off does. So a recipe is a candidate only if:
 - it already carries every one of the task's tags;
@@ -115,6 +116,26 @@ The recipe chosen is the first in that order whose account has headroom. A recip
 - every recipe that carries its tags is excluded, each reason named: the owner does not hold a recipe's tag, no recipe reaches an attached tool, none carries a tag of the attached secret, or none can check out the task's ref.
 
 Before it is given to any agent, a task's tags are checked again against what its owner holds now: an agent that owns a task must still carry each tag and be granted it. The operator holds every tag, so the operator's tasks are never paused this way. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
+
+## Priority
+
+A task carries a priority, one of the node's (ADR-0113). With none in the config, a node has `high`, `normal` and `low`, in that order, `normal` the default, and `high` exempt from the budget. A node can set its own:
+
+```yaml
+priorities:
+  values:
+    - {name: urgent, budget: exempt}
+    - {name: normal, budget: gated}
+    - {name: someday, budget: gated}
+  default: normal
+```
+
+- **The order:** the values are highest first. Among the open tasks, pao gives an agent the highest priority first, and the oldest first within one.
+- **`budget`:** `gated` holds the task back while its account has no budget headroom, as every task was held before. `exempt` lets it be dispatched to an account with none: at fault, or with its figure read and spent. It still spends. On a subscription whose window is used up, the provider itself refuses the calls, so such a task starts and runs into the limit. The task's log and the node's say when a task was dispatched only because of its priority.
+- **Who gives an exempt priority:** only you. A task you create, and one fired by a trigger of yours that you have accepted, may carry one. An agent, and a person who is not the operator, gives only a gated priority, at creation and at a change. That holds for a task an agent makes for you, and for an agent's trigger, which is refused when set. An exempt priority is leave to spend past the budget, which no agent has.
+- **The default:** a task made without a priority takes the default. `pao config check` notes a default that is exempt, since every task an agent makes without naming a priority would then take it.
+- **Changing it:** `pao tasks priority <id> <priority>` changes a task's priority, waiting or worked. It takes effect at the next dispatch; a run under way goes on. Whoever may edit the task may change it, within the rule above. The log keeps the earlier one. Over the local channel it is `PUT /v1/tasks/{id}/priority` with `{"priority": "..."}`. Agents give one at creation with `create_task`'s `priority`.
+- **A trigger's tasks:** a trigger's task can name a `priority`, which each task it fires takes.
 
 ## Running unattended
 

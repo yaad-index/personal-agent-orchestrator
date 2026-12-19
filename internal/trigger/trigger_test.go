@@ -38,6 +38,18 @@ func (f *fakeTasks) IsTaskAdmin(who access.Subject) bool {
 	return who.Kind == access.KindAgent && slices.Contains(f.admins, who.Name)
 }
 
+// MayCarry gives "high" only to the operator, as the node's default
+// priorities do.
+func (f *fakeTasks) MayCarry(who access.Subject, priority string) error {
+	if !slices.Contains([]string{"high", "normal", "low"}, priority) {
+		return errors.New("no such priority")
+	}
+	if priority == "high" && who.Kind != access.KindOperator {
+		return errors.New("high is the operator's to give")
+	}
+	return nil
+}
+
 func (f *fakeTasks) AdminTag(tags []string) (string, bool) {
 	for _, tag := range tags {
 		if slices.Contains(f.admin, tag) {
@@ -51,7 +63,7 @@ func (f *fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (t
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.n++
-	t := task.Task{ID: fmt.Sprintf("t-20300101-000000-%06x", f.n), Title: n.Title, Description: n.Description, Done: n.Done, Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Trigger: n.Trigger, StillAsk: n.StillAsk, Unaccepted: n.Unaccepted, Status: task.Open}
+	t := task.Task{ID: fmt.Sprintf("t-20300101-000000-%06x", f.n), Title: n.Title, Description: n.Description, Done: n.Done, Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Trigger: n.Trigger, StillAsk: n.StillAsk, Unaccepted: n.Unaccepted, Status: task.Open, Priority: n.Priority}
 	f.made = append(f.made, t)
 	f.state[t.ID] = task.Open
 	return t, nil

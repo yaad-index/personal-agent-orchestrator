@@ -94,6 +94,9 @@ func TestTasksCreateSendsStillAsk(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, TasksCreateCmd{NodeFlags: s.flags(t), Title: "Lights", Description: "Off at night.", Done: "Off.", Tag: []string{"ha"}, StillAsk: true}.run(&out))
 	assert.JSONEq(t, `{"title":"Lights","description":"Off at night.","done":"Off.","tags":["ha"],"still_ask":true}`, s.body)
+	out.Reset()
+	require.NoError(t, TasksCreateCmd{NodeFlags: s.flags(t), Title: "Lights", Description: "Off at night.", Done: "Off.", Tag: []string{"ha"}, Priority: "high"}.run(&out))
+	assert.JSONEq(t, `{"title":"Lights","description":"Off at night.","done":"Off.","tags":["ha"],"priority":"high"}`, s.body, "a priority is sent when given")
 }
 
 func TestTasksShowSaysATaskStillAsks(t *testing.T) {
@@ -125,6 +128,9 @@ func TestTheTaskActsOfADR0072SendWhatTheyWereGiven(t *testing.T) {
 		"accept": {func(f NodeFlags, w *bytes.Buffer) error {
 			return TasksAcceptCmd{NodeFlags: f, ID: sampleTask.ID}.run(w)
 		}, "POST /v1/tasks/" + sampleTask.ID + "/accept", ``},
+		"priority": {func(f NodeFlags, w *bytes.Buffer) error {
+			return TasksPriorityCmd{NodeFlags: f, ID: sampleTask.ID, Priority: "high"}.run(w)
+		}, "PUT /v1/tasks/" + sampleTask.ID + "/priority", `{"priority":"high"}`},
 	} {
 		s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, sampleTask) })
 		var out bytes.Buffer

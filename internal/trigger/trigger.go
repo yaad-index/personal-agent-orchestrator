@@ -70,6 +70,9 @@ type Spec struct {
 	// StillAsk keeps the calls of each task it fires going to the gate
 	// (ADR-0062 point 9).
 	StillAsk bool `yaml:"still_ask,omitempty" json:"still_ask,omitempty"`
+	// Priority is each fired task's priority; empty is the node's default
+	// (ADR-0113).
+	Priority string `yaml:"priority,omitempty" json:"priority,omitempty"`
 }
 
 // Entry is one thing that happened to a trigger.

@@ -42,7 +42,7 @@ func TestATaskAdminAgentCreatesTheOperatorsTaskAndTheOperatorsAnswerAcceptsIt(t 
 	require.NoError(t, json.Unmarshal(fg.asked[0].Input, &in))
 	assert.Equal(t, map[string]any{
 		"owner": "operator", "title": "Weekly report", "description": "Write the weekly report.", "done": "The report is posted.",
-		"how": "skill: weekly-report", "tags": []any{"r"}, "parent": parent.ID, "tools": []any{"Read"}, "scripts": []any{"scripts/report.sh"}, "still_ask": true,
+		"how": "skill: weekly-report", "tags": []any{"r"}, "parent": parent.ID, "tools": []any{"Read"}, "scripts": []any{"scripts/report.sh"}, "still_ask": true, "priority": "normal",
 	}, in, "the whole task is shown")
 	assert.Empty(t, h.owners.all(), "the operator saw it; nothing to tell")
 

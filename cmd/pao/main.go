@@ -117,6 +117,7 @@ func (c ConfigCheckCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
 	if _, err := fmt.Fprintf(w, "ok: node %q, %d agent profile(s)\n", cfg.Orchestrator.Node, len(cfg.Profiles)); err != nil {
 		return err
 	}

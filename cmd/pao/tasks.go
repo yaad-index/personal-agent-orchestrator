@@ -14,15 +14,34 @@ import (
 
 // TasksCmd groups the commands on tasks, the units of work pao dispatches.
 type TasksCmd struct {
-	List    TasksListCmd    `cmd:"" help:"List the tasks, newest first."`
-	Show    TasksShowCmd    `cmd:"" help:"Show one task."`
-	Create  TasksCreateCmd  `cmd:"" help:"Create a task, owned by the operator."`
-	Cancel  TasksCancelCmd  `cmd:"" help:"Cancel a task that is not over."`
-	Resume  TasksResumeCmd  `cmd:"" help:"Make a paused task open again, once its owner holds its tags."`
-	Comment TasksCommentCmd `cmd:"" help:"Comment on a task that is not over; its assignee is told."`
-	Edit    TasksEditCmd    `cmd:"" help:"Edit a task's title, description, definition of done or how."`
-	Release TasksReleaseCmd `cmd:"" help:"Take a task back from its assignee, to be dispatched afresh."`
-	Accept  TasksAcceptCmd  `cmd:"" help:"Accept a task as it stands, its text and comments, so its runs are under standing authorization again."`
+	List     TasksListCmd     `cmd:"" help:"List the tasks, newest first."`
+	Show     TasksShowCmd     `cmd:"" help:"Show one task."`
+	Create   TasksCreateCmd   `cmd:"" help:"Create a task, owned by the operator."`
+	Cancel   TasksCancelCmd   `cmd:"" help:"Cancel a task that is not over."`
+	Resume   TasksResumeCmd   `cmd:"" help:"Make a paused task open again, once its owner holds its tags."`
+	Comment  TasksCommentCmd  `cmd:"" help:"Comment on a task that is not over; its assignee is told."`
+	Edit     TasksEditCmd     `cmd:"" help:"Edit a task's title, description, definition of done or how."`
+	Release  TasksReleaseCmd  `cmd:"" help:"Take a task back from its assignee, to be dispatched afresh."`
+	Accept   TasksAcceptCmd   `cmd:"" help:"Accept a task as it stands, its text and comments, so its runs are under standing authorization again."`
+	Priority TasksPriorityCmd `cmd:"" help:"Change a task's priority, waiting or worked; it takes effect at the next dispatch."`
+}
+
+// TasksPriorityCmd changes a task's priority as the operator.
+type TasksPriorityCmd struct {
+	NodeFlags
+	ID       string `arg:"" help:"The task's id."`
+	Priority string `arg:"" help:"One of the node's priorities."`
+}
+
+// Run implements tasks priority.
+func (c TasksPriorityCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksPriorityCmd) run(w io.Writer) error {
+	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
+		ctx, cancel := opCtx()
+		defer cancel()
+		return cl.SetTaskPriority(ctx, c.ID, c.Priority)
+	})
 }
 
 // TasksCommentCmd comments on a task as the operator.
@@ -277,6 +296,7 @@ type TasksCreateCmd struct {
 	Secret      string   `help:"The name of a secret the run needs, never its value."`
 	Checkout    string   `help:"A ref of the recipe's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit. The task then runs only on an agent started for it."`
 	StillAsk    bool     `help:"Ask before its calls even where it would run unattended."`
+	Priority    string   `help:"One of the node's priorities; the node's default when left out."`
 }
 
 // Run implements tasks create.
@@ -292,6 +312,7 @@ func (c TasksCreateCmd) run(w io.Writer) error {
 	t, err := cl.CreateTask(ctx, local.NewTaskJSON{
 		Title: c.Title, Description: c.Description, Done: c.Done, Tags: c.Tag, How: c.How, Parent: c.Parent,
 		Attachments: task.Attachments{Tools: c.Tool, Scripts: c.Script, Secret: c.Secret, Checkout: c.Checkout}, StillAsk: c.StillAsk,
+		Priority: c.Priority,
 	})
 	if err != nil {
 		return err
