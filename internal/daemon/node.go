@@ -217,7 +217,7 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 			b, ok := by[name]
 			if !ok {
 				b = &local.BundleJSON{Name: name, Tools: []string{}, Rules: []local.RuleJSON{}, Agents: []string{}, Recipes: []string{}, Tasks: []local.TaskRefJSON{},
-					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
+					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
 			return b
@@ -252,6 +252,9 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 					}
 				}
 				b.Skills = append(b.Skills, ref)
+			}
+			for _, m := range def.Mounts {
+				b.Mounts = append(b.Mounts, local.MountJSON{Folder: m.Folder, Mode: m.Mode, Concurrent: m.Concurrent})
 			}
 			if len(def.Skills) > 0 {
 				switch {

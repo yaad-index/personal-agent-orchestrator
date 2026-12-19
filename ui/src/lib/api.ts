@@ -284,6 +284,16 @@ export interface Bundle {
   // exec is the tag's exec block, when it has one: the hosts carrying it
   // reaches with the exec tool, and the commands it admits and refuses there.
   exec?: ExecScope;
+  // mounts are the folders the tag mounts into the confined agents carrying
+  // it (ADR-0112), each with its mode.
+  mounts: TagMount[];
+}
+
+export interface TagMount {
+  folder: string;
+  mode: "ro" | "rw";
+  // concurrent says more than one agent may hold it read-write at once.
+  concurrent?: boolean;
 }
 
 export interface ExecScope {

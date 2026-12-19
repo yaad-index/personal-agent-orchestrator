@@ -1,6 +1,6 @@
 <script lang="ts">
   import { bundles, fences, type Bundle, type Fence } from "../lib/api";
-  import { allowText, toolOf } from "../lib/capabilities";
+  import { allowText, mountText, toolOf } from "../lib/capabilities";
   import { tagRules } from "../lib/tagrules";
   import { tagColour } from "../lib/tagcolor";
   import { tagView, closeTag } from "../lib/tagview.svelte";
@@ -31,6 +31,7 @@
       b?.tools.filter((t) => t !== "exec").length ? `${b.tools.filter((t) => t !== "exec").length} tools` : "",
       b?.exec?.hosts.length ? `${b.exec.hosts.length} ${b.exec.hosts.length === 1 ? "host" : "hosts"}` : "",
       b?.skills.length ? `${b.skills.length} ${b.skills.length === 1 ? "skill" : "skills"}` : "",
+      b?.mounts?.length ? `${b.mounts.length} ${b.mounts.length === 1 ? "folder" : "folders"}` : "",
     ].filter(Boolean),
   );
   // the commands an exec block refuses are listed with its hosts, not again here
@@ -139,6 +140,20 @@
               <ul class="flex flex-col gap-1">
                 {#each b.skills as s, i (i)}
                   <li><span class="font-medium">{s.name}</span>{#if s.missing}<span class="ml-1 text-xs text-warning">not found</span>{/if}{#if s.description}<div class="text-xs opacity-70">{s.description}</div>{/if}</li>
+                {/each}
+              </ul>
+            </div>
+          </details>
+        {/if}
+
+        {#if b.mounts?.length}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Folders <span class="font-normal opacity-60">· {b.mounts.length}</span></summary>
+            <div class="d-collapse-content text-sm">
+              <p class="mb-2 text-xs opacity-70">Mounted into each confined agent carrying this tag, at the same path.</p>
+              <ul class="flex flex-col gap-1">
+                {#each b.mounts as m, i (i)}
+                  <li class="flex items-baseline justify-between gap-2"><code class="wrap-any">{m.folder}</code><span class={["shrink-0 text-xs", m.mode === "rw" ? "text-warning" : "opacity-60"]}>{mountText(m)}</span></li>
                 {/each}
               </ul>
             </div>

@@ -84,6 +84,29 @@ func TestATagListsItsSkillsAsTheNodesSourceDescribesThem(t *testing.T) {
 	assert.Contains(t, by["books"].SkillsError, "keeps no skills source")
 }
 
+func TestATagListsTheFoldersItMountsAndTheirModes(t *testing.T) {
+	o := config.Orchestrator{Tags: map[string]config.Bundle{
+		"shelf": {Mounts: []config.TagMount{
+			{Folder: "/srv/books", Mode: config.MountReadWrite},
+			{Folder: "/srv/maps", Mode: config.MountReadOnly},
+			{Folder: "/srv/notes", Mode: config.MountReadWrite, Concurrent: true},
+		}},
+		"plain": {},
+	}}
+	by := bundlesByName(t, o, nil, nil)
+	assert.Equal(t, []local.MountJSON{
+		{Folder: "/srv/books", Mode: "rw"},
+		{Folder: "/srv/maps", Mode: "ro"},
+		{Folder: "/srv/notes", Mode: "rw", Concurrent: true},
+	}, by["shelf"].Mounts, "a tag whose only grant is mounts still shows them, in the configuration's order")
+	assert.Empty(t, by["shelf"].Tools)
+	assert.Equal(t, []local.MountJSON{}, by["plain"].Mounts, "no mounts is an empty list, not null")
+
+	raw, err := json.Marshal(by["plain"])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"mounts":[]`)
+}
+
 func TestATagSaysWhoReachesItWhoCarriesItAndWhetherItRunsUnattended(t *testing.T) {
 	gs, err := grants.Open(filepath.Join(t.TempDir(), "grants.json"))
 	require.NoError(t, err)
