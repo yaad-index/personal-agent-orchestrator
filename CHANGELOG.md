@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.12.0...pao-v0.13.0) (2026-12-19)
+
+
+### Features
+
+* **tags:** a tag carries folders, mounted into the confined agents that hold it (ADR-0112) ([#489](https://github.com/yaad-index/personal-agent-orchestrator/issues/489)) ([e007f2a](https://github.com/yaad-index/personal-agent-orchestrator/commit/e007f2a78aa4c3c7c17b05351c640e36ca354260))
+* **tasks:** a task carries a priority, and the config says which ones the budget holds back (ADR-0113) ([#494](https://github.com/yaad-index/personal-agent-orchestrator/issues/494)) ([e4674f0](https://github.com/yaad-index/personal-agent-orchestrator/commit/e4674f036cd9c856cc5036890245ab1bd71b1a61))
+
+
+### Bug Fixes
+
+* **tags:** a mount claim names the same holder every time ([#493](https://github.com/yaad-index/personal-agent-orchestrator/issues/493)) ([53827cd](https://github.com/yaad-index/personal-agent-orchestrator/commit/53827cd739cd648700fb5f61360c8adbd0078d07))
+* **tasks:** the node waits for dispatch to end before it stops ([#495](https://github.com/yaad-index/personal-agent-orchestrator/issues/495)) ([11e5408](https://github.com/yaad-index/personal-agent-orchestrator/commit/11e54080c9a4d38170efc8a5152b004b643da72f))
+
 ## [0.12.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.11.0...pao-v0.12.0) (2026-12-19)
 
 
