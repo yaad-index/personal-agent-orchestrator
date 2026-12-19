@@ -56,6 +56,37 @@ pao calls no usage endpoint for it. Each agent is started with pao's status line
 
 The status line runs as the agent's own user, in the agent's own confinement, so an agent that wanted to could send a figure of its own. pao does not treat the figure as tamper-proof. The provider enforces the real limit whatever pao believes: a false figure can only let pao start work the provider then refuses.
 
+## A subscription's login token
+
+A `claude-subscription` account can be given a long-lived login token in place of the interactive login (ADR-0111):
+
+```yaml
+secrets:
+  - name: claude-login
+    file: /path/to/claude-login.token
+accounts:
+  - name: sub
+    metered: true
+    reader: claude-subscription
+    login:
+      secret: claude-login
+      deliver: direct
+      issued: 2026-12-19
+```
+
+- **Making the token:** run `claude setup-token` once and sign in in the browser. Put the token it prints in the secret's file (mode 0600) or its environment variable, by hand. It never goes through a channel, and pao never signs in.
+- **`deliver`** must be set; there is no default.
+  - **`direct`:** each agent on the account is given the token itself in `CLAUDE_CODE_OAUTH_TOKEN`. pao writes it to a file in its state directory that only the node user can read, and the agent's session reads it into the agent's environment before the agent starts, so it is never on a command line. pao stays out of the connection to the model host:
+    - an agent that is not confined has `api.anthropic.com` in its `NO_PROXY` and reaches it itself;
+    - a confined agent, whose only network is its proxy, reaches it through the proxy's plain tunnel, which forwards the encrypted bytes and never reads them.
+    The token is in the agent's environment, so the agent can read it, and an agent that is not confined, running as the node user, can also read the secret's file. pao cannot see the model host refuse the token, so its expiry is known only from `issued`.
+  - **`proxy`:** each agent holds a placeholder in `CLAUDE_CODE_OAUTH_TOKEN`, and pao's egress proxy fills the real token into the `Authorization` header of calls to `api.anthropic.com`, and to no other host. The proxy ends the agent's TLS to the model host to do so; responses still stream. The agent's environment, configuration and transcript hold only the placeholder. When the model host refuses the token (HTTP 401), each operator is told once, with what to do, and told again once it is accepted.
+- **The secret is the account's alone:** no task can name it and no run is given it. It sets no `inject` or `tags` of its own; pao sets where it goes from the backend.
+- **No other credential in the agents' view, in either mode:** an agent on the account does not start while the node user's home holds `~/.claude/.credentials.json` (an interactive login, whose rotating refresh token every agent would refresh), a saved API key in `~/.claude.json`, or an `apiKeyHelper` in its settings or its working directory's. So once the token is in place, remove the interactive login from the node user's home. Every Claude agent on the node shares that home, so all of them move to the token together. An agent whose startup command names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` does not start either, and those variables are unset in every such agent's launch, so none it would inherit can outrank the token or move its calls elsewhere.
+- **No refresh:** the token has none, and pao does none.
+- **Its expiry:** a token lasts about a year from `issued`. Each operator is told, privately, from 30 days before, at the node's start and once a day after, and again once it has expired. To renew it: run `claude setup-token`, put the new token in the secret, set `issued` to the day, and restart the account's agents.
+- **Any injected secret:** a host's 401 on a call pao filled a secret into is told once, and its acceptance after.
+
 ## Faults
 
 A metered account whose figure cannot be read is at fault. For a `claude-subscription` account, that is an agent whose model calls have answered with no limits given while the account's figure is unknown: its login is not a subscription that has them, or the harness does not give them to its status line. The operator is told at once, and the next figure an agent sends clears it.

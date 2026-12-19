@@ -102,6 +102,10 @@ type Options struct {
 	// TriggerEvery is how often the triggers' schedules are checked; zero is
 	// once a minute (ADR-0060 point 2).
 	TriggerEvery time.Duration
+	// Home is the node user's home, where its agents' backends keep their own
+	// files: an account login's agents may hold no other credential there
+	// (ADR-0111). Empty is this user's.
+	Home string
 	// BudgetReader builds a metered account's reader; nil builds the reader the
 	// account's config names.
 	BudgetReader func(config.Account) (budget.Reader, error)
@@ -320,6 +324,19 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// reaches it through its own network's forward.
 	mcpSock := filepath.Join(sockDir, "mcp.sock")
 	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, backends.Table().Pass)
+	logins := accountLogins{o: cfg.Orchestrator, home: opts.Home}
+	if logins.home == "" {
+		logins.home, _ = os.UserHomeDir()
+	}
+	egressPl.login, egressPl.direct = logins.rule, logins.directHosts
+	// An account login delivered directly reaches its agent as the session's
+	// agent token does: through a file only the node user reads, read into the
+	// agent's environment before it starts (ADR-0111 point 3).
+	loginFiles := agentTokenFiles{dir: filepath.Join(cfg.Orchestrator.StateDir, "agent-logins")}
+	if err := loginFiles.prepare(); err != nil {
+		return fmt.Errorf("agent logins: %w", err)
+	}
+	loginValue := egressSecret(cfg.Orchestrator, secretValues)
 	// An agent in auto or skip mode runs confined too, with none of pao's home but
 	// what is bound back (ADR-0097).
 	// A secret with tags is put into an agent's calls only while the agent
@@ -353,7 +370,15 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			// The node's profile defaults apply to every agent, a temporary one's
 			// included, where its profile does not give its own (#179).
 			p = p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools)
-			s, err := backends.Table().Command(p, launch.For(p))
+			l := launch.For(p)
+			// An agent given its account's login at the proxy holds no other
+			// credential, or it does not start (ADR-0111).
+			login, err := logins.check(p)
+			if err != nil {
+				return "", nil, err
+			}
+			l.Login = login
+			s, err := backends.Table().Command(p, l)
 			if err != nil {
 				return "", nil, err
 			}
@@ -368,6 +393,16 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			command, env, err := egressPl.wrap(p, s.Command, s.Env)
 			if err != nil {
 				return "", nil, err
+			}
+			if secret, envName, _, ok := logins.direct(p); ok {
+				v, err := loginValue(secret)
+				if err != nil {
+					return "", nil, fmt.Errorf("account %q's login: %w", p.Account, err)
+				}
+				if err := loginFiles.write(p.Name, strings.TrimSpace(string(v))); err != nil {
+					return "", nil, fmt.Errorf("account %q's login could not be handed to agent %q: %w", p.Account, p.Name, err)
+				}
+				command = loginFiles.loadAs(envName, p.Name, command)
 			}
 			return tokenFiles.load(p.Name, command), env, nil
 		}),
@@ -404,6 +439,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			if err := tokenFiles.remove(agent); err != nil {
 				slog.Warn("could not remove an agent's token", "agent", agent, "error", err)
 			}
+			if err := loginFiles.remove(agent); err != nil {
+				slog.Warn("could not remove an agent's login", "agent", agent, "error", err)
+			}
 			forgetMCP(agent)
 			retirer.Stopped(agent)
 			if err := secrets.Wipe(agent); err != nil {
@@ -432,6 +470,14 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
 	})
 	hook.layer = layer
+	// A host that refuses a secret pao put in is told to the operator, an
+	// account's expired login among them (ADR-0111 point 6).
+	tellOperators := func(text string) {
+		if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+			slog.Warn("could not tell the operator", "error", err)
+		}
+	}
+	egressPl.drv.Answered = (&refusals{o: cfg.Orchestrator, tell: tellOperators}).answered
 	// An agent's skills are delivered as it starts and kept current while it
 	// runs (ADR-0070 points 4 to 7).
 	skillLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
@@ -730,6 +776,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
+	go watchLoginExpiries(budgetCtx, cfg.Orchestrator, tellOperators, time.Now)
 	book := newBudget(budgetCtx, cfg, layer, opts.BudgetReader)
 	gateMux.Handle("POST "+budget.ReportPath, budget.ReportHandler(book, agentAccount(reg)))
 	// Set before any surface serves, so no create can race the hook.
@@ -842,6 +889,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	found.log()
 	if err := tokenFiles.prune(found.keep()); err != nil {
 		return fmt.Errorf("agent tokens: %w", err)
+	}
+	if err := loginFiles.prune(found.keep()); err != nil {
+		return fmt.Errorf("agent logins: %w", err)
 	}
 	// The workdirs of temporary agents the restart ended, and whose sessions
 	// are gone, are harvested and removed (ADR-0084).

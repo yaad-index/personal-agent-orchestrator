@@ -217,6 +217,49 @@ type Account struct {
 	// of a backend's login, that backend's credentials file for the login. A
 	// relative path is resolved against the config file's directory.
 	Credentials string `yaml:"credentials"`
+	// Login, when set, is the account's long-lived login token, held as a
+	// node secret and put into its agents' calls at pao's egress proxy: each
+	// agent holds only a placeholder (ADR-0111).
+	Login *AccountLogin `yaml:"login"`
+}
+
+// AccountLogin is an account's long-lived login token.
+type AccountLogin struct {
+	// Secret names the node secret holding the token. It is the account's
+	// alone: no task names it and no run is given it.
+	Secret string `yaml:"secret"`
+	// Deliver is how its agents are given it, chosen explicitly (ADR-0111
+	// point 2): LoginDirect gives each the token and keeps pao out of the
+	// provider connection; LoginProxy gives each a placeholder and fills the
+	// token in at pao's egress proxy.
+	Deliver string `yaml:"deliver"`
+	// Issued is the day the token was issued, YYYY-MM-DD: its expiry is told
+	// to the operator ahead of time from it.
+	Issued string `yaml:"issued"`
+}
+
+// How an account's login is delivered (ADR-0111 points 3 and 4).
+const (
+	LoginDirect = "direct"
+	LoginProxy  = "proxy"
+)
+
+// LoginIssuedLayout is how an account login's issue day is written.
+const LoginIssuedLayout = "2006-01-02"
+
+// AccountLogin returns the login of the account named account, if it has one.
+func (o Orchestrator) AccountLogin(account string) (AccountLogin, bool) {
+	a, ok := o.Account(account)
+	if !ok || a.Login == nil {
+		return AccountLogin{}, false
+	}
+	return *a.Login, true
+}
+
+// BoundToAccount reports whether the secret named name is an account's login
+// token, which no task may name and no run is given (ADR-0111 point 2).
+func (o Orchestrator) BoundToAccount(name string) bool {
+	return name != "" && slices.ContainsFunc(o.Accounts, func(a Account) bool { return a.Login != nil && a.Login.Secret == name })
 }
 
 // Budget is how accounts' figures are kept read.
@@ -1334,6 +1377,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 			o.Accounts[i].Credentials = filepath.Join(filepath.Dir(path), c)
 		}
 	}
+	if err := checkLogins(path, o); err != nil {
+		return nil, err
+	}
 	if err := checkSecrets(path, o.Secrets); err != nil {
 		return nil, err
 	}
@@ -1970,6 +2016,51 @@ func checkProfile(p core.Profile, o Orchestrator) error {
 func CheckBackend(p core.Profile, o Orchestrator) error {
 	if err := builtin.Table().Check(p.WithToolDefaults(o.ProfileDefaults.Tools)); err != nil {
 		return fmt.Errorf("with profile_defaults: %w", err)
+	}
+	return nil
+}
+
+// checkLogins checks each account's login (ADR-0111): its reader can take one,
+// its secret is configured and the account's alone, not injected or named by
+// tags of its own, and its issue day is a day not in the future.
+func checkLogins(path string, o Orchestrator) error {
+	owner := map[string]string{}
+	for i, a := range o.Accounts {
+		if a.Login == nil {
+			continue
+		}
+		at := fmt.Sprintf("%s: accounts[%d].login", path, i)
+		l := a.Login
+		m := builtin.Table().Meters()[a.Reader]
+		switch {
+		case a.Metered == nil || !*a.Metered || m.Login == nil:
+			return fmt.Errorf("%s: the %q reader takes no login: only a metered account whose backend takes its login at pao's proxy has one", at, a.Reader)
+		case l.Secret == "":
+			return fmt.Errorf("%s: secret must name the node secret holding the token", at)
+		case l.Deliver != LoginDirect && l.Deliver != LoginProxy:
+			return fmt.Errorf("%s: deliver must be %s (the agent is given the token, pao stays out of the provider connection) or %s (the agent holds a placeholder, pao fills the token in at its proxy): there is no default", at, LoginDirect, LoginProxy)
+		case owner[l.Secret] != "":
+			return fmt.Errorf("%s: secret %q is already account %q's login", at, l.Secret, owner[l.Secret])
+		}
+		owner[l.Secret] = a.Name
+		s, ok := o.Secret(l.Secret)
+		switch {
+		case !ok:
+			return fmt.Errorf("%s: secret %q is not a configured secret", at, l.Secret)
+		case s.Inject != nil:
+			return fmt.Errorf("%s: secret %q sets its own inject: an account's login goes only where its backend's login goes", at, l.Secret)
+		case len(s.Tags) > 0:
+			return fmt.Errorf("%s: secret %q sets tags: an account's login is never named by a task", at, l.Secret)
+		case o.BoundToUpstream(l.Secret) || o.BoundToProvider(l.Secret) || o.BoundToGrant(l.Secret) || o.BoundToSSH(l.Secret) || o.BoundToSpeech(l.Secret):
+			return fmt.Errorf("%s: secret %q is already held by something else", at, l.Secret)
+		}
+		day, err := time.Parse(LoginIssuedLayout, l.Issued)
+		if err != nil {
+			return fmt.Errorf("%s: issued must be the day the token was issued, YYYY-MM-DD", at)
+		}
+		if day.After(time.Now()) {
+			return fmt.Errorf("%s: issued %s is in the future", at, l.Issued)
+		}
 	}
 	return nil
 }

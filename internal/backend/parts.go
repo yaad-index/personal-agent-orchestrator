@@ -5,6 +5,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -60,6 +61,33 @@ type Meter struct {
 	Reported bool
 	// New returns the reader for an account, given its credentials path.
 	New func(credentials string) core.AccountReader
+	// Login, when set, is how the account's agents can be given a long-lived
+	// login token at pao's egress proxy, never holding it themselves
+	// (ADR-0111).
+	Login *Login
+}
+
+// Login is how an account's long-lived login token is put into its agents'
+// calls: filled at the proxy for Host, the agent holding a placeholder in Env.
+type Login struct {
+	Host string
+	Env  string
+	// Lasts is how long a token lasts from when it was issued.
+	Lasts time.Duration
+}
+
+// LoginKeeper is an adapter whose backend can be given its login at pao's
+// proxy (ADR-0111). Such an agent must hold no other credential.
+type LoginKeeper interface {
+	// CheckLogin reports what in the agent's view would be a credential
+	// besides the injected token, or would turn the agent to another one: an
+	// interactive login's file, a saved API key, a key helper. home is the
+	// node user's home, workdir the agent's.
+	CheckLogin(home, workdir string) error
+	// LoginScrub names the environment variables that would outrank the
+	// injected token or send the agent's calls elsewhere: each is unset in
+	// the agent's launch.
+	LoginScrub() []string
 }
 
 // StatusLiner is an adapter whose backend runs a status-line command pao

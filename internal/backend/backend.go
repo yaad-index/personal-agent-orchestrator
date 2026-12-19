@@ -61,6 +61,9 @@ type Launch struct {
 	Hook string
 	// HookTimeout is how long the backend waits for the hook.
 	HookTimeout time.Duration
+	// Login says the agent is given its account's login at pao's proxy
+	// (ADR-0111): every variable that would outrank it is unset in its launch.
+	Login bool
 	// StatusLine is the shell command a backend that has a status line runs
 	// to draw it: pao's, which reports the account's limits (ADR-0110). Empty
 	// installs none.

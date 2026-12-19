@@ -98,6 +98,10 @@ func (f agentTokenFiles) remove(agent string) error {
 // agent starts with. If the token can't be read the agent is not started, so
 // the failure shows rather than an agent that pao refuses.
 func (f agentTokenFiles) load(agent, command string) string {
-	return fmt.Sprintf("%s=\"$(cat -- %s)\" && export %s && %s",
-		backend.EnvAgentToken, shell.Quote(f.path(agent)), backend.EnvAgentToken, command)
+	return f.loadAs(backend.EnvAgentToken, agent, command)
+}
+
+// loadAs is load into the variable env.
+func (f agentTokenFiles) loadAs(env, agent, command string) string {
+	return fmt.Sprintf("%s=\"$(cat -- %s)\" && export %s && %s", env, shell.Quote(f.path(agent)), env, command)
 }

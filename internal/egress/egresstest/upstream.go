@@ -116,6 +116,9 @@ func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Trailer", "X-Echo-Trailer")
 		_, _ = io.WriteString(w, "body\n")
 		w.Header().Set("X-Echo-Trailer", cred)
+	case "/refuse":
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		http.Error(w, "token expired", http.StatusUnauthorized)
 	case "/brotli":
 		w.Header().Set("Content-Encoding", "br")
 		_, _ = io.WriteString(w, "unreadable-body "+cred)

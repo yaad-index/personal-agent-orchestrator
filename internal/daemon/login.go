@@ -1,0 +1,225 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+// accountLogins puts an account's long-lived login token into its agents'
+// calls at pao's egress proxy, each agent holding only a placeholder, and
+// keeps every other credential out of their view (ADR-0111).
+type accountLogins struct {
+	o config.Orchestrator
+	// home is the node user's home, which every agent's backend sees its own
+	// files in.
+	home string
+}
+
+// login is the backend's way of taking p's account's login, and the
+// account's, when the account has one.
+func (l accountLogins) login(p core.Profile) (*backend.Login, config.AccountLogin, bool) {
+	al, ok := l.o.AccountLogin(p.Account)
+	if !ok {
+		return nil, config.AccountLogin{}, false
+	}
+	a, _ := l.o.Account(p.Account)
+	return backends.Table().Meters()[a.Reader].Login, al, true
+}
+
+// rule is the inject rule that fills p's account's login into its calls to
+// the backend's host, for an agent whose account's login is delivered at the
+// proxy (ADR-0111 point 4). It carries no tags: drawing on the account is the
+// grant.
+func (l accountLogins) rule(p core.Profile) (core.InjectRule, bool) {
+	bl, al, ok := l.login(p)
+	if !ok || bl == nil || al.Deliver != config.LoginProxy {
+		return core.InjectRule{}, false
+	}
+	return core.InjectRule{Secret: al.Secret, Hosts: []string{bl.Host}, Env: bl.Env}, true
+}
+
+// direct is how p's account's login is given to it directly (ADR-0111 point
+// 3): the secret, the variable the agent reads it from, and the backend's host,
+// which an unconfined agent reaches with pao out of the connection.
+func (l accountLogins) direct(p core.Profile) (secret, env, host string, ok bool) {
+	bl, al, ok := l.login(p)
+	if !ok || bl == nil || al.Deliver != config.LoginDirect {
+		return "", "", "", false
+	}
+	return al.Secret, bl.Env, bl.Host, true
+}
+
+// directHosts are the hosts an unconfined p reaches with pao out of the
+// connection: its backend's, when its account's login is delivered directly.
+func (l accountLogins) directHosts(p core.Profile) []string {
+	if _, _, host, ok := l.direct(p); ok {
+		return []string{host}
+	}
+	return nil
+}
+
+// withNoProxy is env with hosts added to the proxy's exceptions, in both the
+// spellings programs read.
+func withNoProxy(env, hosts []string) []string {
+	if len(hosts) == 0 {
+		return env
+	}
+	out := make([]string, 0, len(env)+2)
+	seen := map[string]bool{}
+	for _, e := range env {
+		k, v, _ := strings.Cut(e, "=")
+		if k == "NO_PROXY" || k == "no_proxy" {
+			seen[k] = true
+			if v != "" {
+				v += ","
+			}
+			e = k + "=" + v + strings.Join(hosts, ",")
+		}
+		out = append(out, e)
+	}
+	for _, k := range []string{"NO_PROXY", "no_proxy"} {
+		if !seen[k] {
+			out = append(out, k+"="+strings.Join(hosts, ","))
+		}
+	}
+	return out
+}
+
+// check reports why p, whose account has a login, may not start: its backend
+// cannot take a login at the proxy, or its view holds another credential
+// (ADR-0111 points 2 and 5). It reports whether p's account has a login.
+func (l accountLogins) check(p core.Profile) (bool, error) {
+	if _, _, ok := l.login(p); !ok {
+		return false, nil
+	}
+	k, ok := backends.Table()[p.Backend].(backend.LoginKeeper)
+	if !ok {
+		return true, fmt.Errorf("account %q has a login token, which backend %q cannot be given at pao's proxy", p.Account, p.Backend)
+	}
+	if err := k.CheckLogin(l.home, p.Workdir); err != nil {
+		return true, fmt.Errorf("account %q's agents are given its login token, so none may hold another credential: %w", p.Account, err)
+	}
+	// What the launch unsets is what the agent inherits; a variable its own
+	// command names would be set after, so the command may name none.
+	for _, v := range k.LoginScrub() {
+		if regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(v) + `($|[^A-Za-z0-9_])`).MatchString(p.Startup.Command) {
+			return true, fmt.Errorf("account %q's agents are given its login token, so none may hold another credential: agent %q's startup command names %s, which would outrank it", p.Account, p.Name, v)
+		}
+	}
+	return true, nil
+}
+
+// refusals tells each operator, privately, when a host refuses a secret pao
+// put into a call (HTTP 401): an expired account login or a revoked key, seen
+// at the boundary rather than guessed (ADR-0111 point 6). It tells once per
+// secret, and again once a call with it is answered otherwise.
+type refusals struct {
+	o    config.Orchestrator
+	tell func(text string)
+
+	mu      sync.Mutex
+	refused map[string]bool
+}
+
+func (r *refusals) answered(agent, secret, host string, status int) {
+	refused := status == http.StatusUnauthorized
+	r.mu.Lock()
+	if r.refused == nil {
+		r.refused = map[string]bool{}
+	}
+	was := r.refused[secret]
+	switch {
+	case refused && !was:
+		r.refused[secret] = true
+	case !refused && was && status < http.StatusBadRequest:
+		delete(r.refused, secret)
+	default:
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	account := r.loginOf(secret)
+	if refused {
+		slog.Warn("egress: a host refused a secret pao put in", "agent", agent, "secret", secret, "host", host, "status", status)
+		if account != "" {
+			r.tell(fmt.Sprintf("Account %q's login token was refused by %s (HTTP 401), on a call of agent %s: it has expired or been revoked, and its agents' calls fail until it is replaced. Run `claude setup-token`, put the new token in secret %q, set the account's login issued day, and restart its agents.", account, host, agent, secret))
+			return
+		}
+		r.tell(fmt.Sprintf("Secret %q was refused by %s (HTTP 401), on a call of agent %s: it may have expired or been revoked.", secret, host, agent))
+		return
+	}
+	slog.Info("egress: a host accepts a secret again", "secret", secret, "host", host)
+	what := fmt.Sprintf("Secret %q", secret)
+	if account != "" {
+		what = fmt.Sprintf("Account %q's login token", account)
+	}
+	r.tell(fmt.Sprintf("%s is accepted by %s again.", what, host))
+}
+
+// loginOf names the account whose login secret is, if any.
+func (r *refusals) loginOf(secret string) string {
+	for _, a := range r.o.Accounts {
+		if a.Login != nil && a.Login.Secret == secret {
+			return a.Name
+		}
+	}
+	return ""
+}
+
+// loginWarnAhead is how long before an account login's expiry the operator is
+// first told of it.
+const loginWarnAhead = 30 * 24 * time.Hour
+
+// loginExpiries are the notices for accounts whose login token expires within
+// loginWarnAhead of now, or has expired: the token carries no expiry pao can
+// read back, so it is reckoned from the day it was issued and how long the
+// backend's tokens last (ADR-0111 point 6).
+func loginExpiries(o config.Orchestrator, now time.Time) []string {
+	var out []string
+	for _, a := range o.Accounts {
+		if a.Login == nil {
+			continue
+		}
+		bl := backends.Table().Meters()[a.Reader].Login
+		issued, err := time.Parse(config.LoginIssuedLayout, a.Login.Issued)
+		if bl == nil || err != nil {
+			continue
+		}
+		ends := issued.Add(bl.Lasts)
+		renew := fmt.Sprintf("Run `claude setup-token`, put the new token in secret %q, set the account's login issued day, and restart its agents.", a.Login.Secret)
+		switch {
+		case !now.Before(ends):
+			out = append(out, fmt.Sprintf("Account %q's login token, issued %s, expired about %s. %s", a.Name, a.Login.Issued, ends.Format(config.LoginIssuedLayout), renew))
+		case ends.Sub(now) <= loginWarnAhead:
+			out = append(out, fmt.Sprintf("Account %q's login token, issued %s, expires about %s, in %d days. %s", a.Name, a.Login.Issued, ends.Format(config.LoginIssuedLayout), int(ends.Sub(now).Hours()/24), renew))
+		}
+	}
+	return out
+}
+
+// watchLoginExpiries tells the operator of each account login near or past
+// its expiry at start, and once a day after, until ctx ends.
+func watchLoginExpiries(ctx context.Context, o config.Orchestrator, tell func(string), now func() time.Time) {
+	for {
+		for _, text := range loginExpiries(o, now()) {
+			slog.Warn("an account's login token is near or past its expiry", "notice", text)
+			tell(text)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(24 * time.Hour):
+		}
+	}
+}

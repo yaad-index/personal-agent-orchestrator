@@ -46,6 +46,12 @@ type egressPlane struct {
 	// secrets are the node's secrets; each one pao injects is given to every
 	// agent as a placeholder (ADR-0109).
 	secrets []config.Secret
+	// login gives an agent's account's login rule, when the account's login
+	// is delivered at the proxy; direct gives the hosts an unconfined agent
+	// reaches with pao out of the connection, when it is delivered directly
+	// (ADR-0111).
+	login  func(core.Profile) (core.InjectRule, bool)
+	direct func(core.Profile) []string
 
 	// home is pao's home directory, which an agent in auto mode sees none of
 	// but what is bound back in (ADR-0097); binds gives what of it a
@@ -111,7 +117,7 @@ func newEgressPlane(o config.Orchestrator, self string, fromEnv map[string]strin
 		pass:    pass,
 		secrets: o.Secrets,
 		drv: &egress.Driver{Dir: filepath.Join(o.StateDir, "egress"),
-			Secrets: core.SecretResolverFunc(resolveSecret(o, fromEnv)), SSHKey: sshKey(o, fromEnv)},
+			Secrets: core.SecretResolverFunc(egressSecret(o, fromEnv)), SSHKey: sshKey(o, fromEnv)},
 		self:       self,
 		mask:       nodeMasks(o),
 		keep:       []string{sockDir},
@@ -195,7 +201,7 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 		slog.Warn("an agent in auto or skip mode runs unconfined, so it is asked as in ask mode", "agent", p.Name, "reason", e.why)
 	}
 	if (!task && !auto) || e.why != nil {
-		eg, err := e.drv.Open(context.Background(), p.Name, core.EgressPolicy{Open: true, Inject: e.injectRules()})
+		eg, err := e.drv.Open(context.Background(), p.Name, core.EgressPolicy{Open: true, Inject: e.rulesFor(p)})
 		if err != nil {
 			return "", nil, err
 		}
@@ -205,12 +211,16 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 				return "", nil, fmt.Errorf("egress: %w", err)
 			}
 		}
-		return command, append(env, eg.Env...), nil
+		env = append(env, eg.Env...)
+		if e.direct != nil {
+			env = withNoProxy(env, e.direct(p))
+		}
+		return command, env, nil
 	}
 	if listen == "" {
 		return "", nil, errors.New("egress: pao's MCP address is not known yet")
 	}
-	pol := core.EgressPolicy{Inject: e.injectRules()}
+	pol := core.EgressPolicy{Inject: e.rulesFor(p)}
 	pol.Pass = passLess(e.pass(p), pol.Inject)
 	if auto && e.ssh != nil {
 		pol.SSH = e.ssh(p)
@@ -266,6 +276,18 @@ const (
 	openMarker  = "open"
 )
 
+// rulesFor are p's inject rules: the node's, and its account's login when the
+// account has one (ADR-0111).
+func (e *egressPlane) rulesFor(p core.Profile) []core.InjectRule {
+	out := e.injectRules()
+	if e.login != nil {
+		if r, ok := e.login(p); ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // injectRules are a rule for each secret pao injects, with the tags one of
 // which an agent must carry for it to be put in (ADR-0109).
 func (e *egressPlane) injectRules() []core.InjectRule {
@@ -302,12 +324,12 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 		return false, nil
 	}
 	if string(marker) == openMarker {
-		if _, err := e.drv.Reopen(context.Background(), p.Name, core.EgressPolicy{Open: true, Inject: e.injectRules()}); err != nil {
+		if _, err := e.drv.Reopen(context.Background(), p.Name, core.EgressPolicy{Open: true, Inject: e.rulesFor(p)}); err != nil {
 			return false, err
 		}
 		return true, nil
 	}
-	pol := core.EgressPolicy{Inject: e.injectRules()}
+	pol := core.EgressPolicy{Inject: e.rulesFor(p)}
 	pol.Pass = passLess(e.pass(p), pol.Inject)
 	if e.ssh != nil {
 		pol.SSH = e.ssh(p)
