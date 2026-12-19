@@ -320,14 +320,20 @@ func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
 	_, _, err = e.wrap(core.Profile{Name: "auto-2", Workdir: t.TempDir()}, "claude", nil)
 	require.NoError(t, err)
 	sock := filepath.Join(o.StateDir, "egress", "auto-1", "proxy.sock")
-	dirBefore, err := os.Stat(filepath.Dir(sock))
-	require.NoError(t, err)
 
-	// a restart: this run's proxies die with it, and the next run starts
+	// a restart: this run's proxies die with it, and the next run starts.
+	// Closing removes a directory a dying process would leave, so it is made
+	// again, and that is the one the agent's confinement still sees: taken
+	// before it, the "same directory" check would hold only when the
+	// filesystem gave the new one the old one's inode.
 	for _, a := range []string{"auto-1", "one-1", "auto-2"} {
 		require.NoError(t, e.drv.Close(a))
 		require.NoError(t, os.MkdirAll(filepath.Join(o.StateDir, "egress", a), 0o700))
 	}
+	dirBefore, err := os.Stat(filepath.Dir(sock))
+	require.NoError(t, err)
+	kept := filepath.Join(filepath.Dir(sock), "kept")
+	require.NoError(t, os.WriteFile(kept, nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(o.StateDir, "egress", "auto-1", againMarker), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(o.StateDir, "egress", "auto-2", againMarker), nil, 0o600))
 	next, _ := autoPlane(t)
@@ -344,6 +350,7 @@ func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
 	dirAfter, err := os.Stat(filepath.Dir(sock))
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(dirBefore, dirAfter), "the same directory, which the agent's confinement still sees")
+	assert.FileExists(t, kept, "not one made anew: a new inode number cannot show that, since a filesystem reuses a freed one at once")
 	fi, err := os.Stat(sock)
 	require.NoError(t, err)
 	assert.NotZero(t, fi.Mode()&os.ModeSocket, "its proxy is served there again")
