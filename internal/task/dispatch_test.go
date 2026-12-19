@@ -133,12 +133,18 @@ func TestADispatchWithTheFigureUnknownSaysSoAndTakesTheBootstrap(t *testing.T) {
 		{Name: "wasp", Tags: []string{"s"}, Account: "other", Running: true},
 	}}
 	d, s := dispatcher(t, opGrants("r", "s"), fleet, h)
-	first, second, plain := create(t, s, access.Operator, "r"), create(t, s, access.Operator, "r"), create(t, s, access.Operator, "s")
+	one, other, plain := create(t, s, access.Operator, "r"), create(t, s, access.Operator, "r"), create(t, s, access.Operator, "s")
 	d.Pass(context.Background())
-	assert.Equal(t, "assigned to ant, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(get(t, s, first.ID)).Text)
+	// Which of the two goes first is the pass's order, not this test's: two
+	// tasks made in the same instant are ordered by their ids.
+	ahead, waits := get(t, s, one.ID), get(t, s, other.ID)
+	if ahead.Assignee == "" {
+		ahead, waits = waits, ahead
+	}
+	assert.Equal(t, "assigned to ant, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(ahead).Text)
 	assert.Equal(t, rule, h.rules["sub"], "taken under the agent's own rule")
-	assert.Empty(t, get(t, s, second.ID).Assignee, "the bootstrap is taken: the next waits, though bee is free")
-	assert.Equal(t, "waiting: no agent that could run it has budget headroom", last(get(t, s, second.ID)).Text)
+	assert.Empty(t, waits.Assignee, "the bootstrap is taken: the next waits, though bee is free")
+	assert.Equal(t, "waiting: no agent that could run it has budget headroom", last(waits).Text)
 	assert.Equal(t, "assigned to wasp", last(get(t, s, plain.ID)).Text, "an account with a known figure takes none")
 
 	recipeRule := core.BudgetRule{Floor: 3}
