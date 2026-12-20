@@ -472,9 +472,9 @@ pao ships these groups:
 | `disk-destructive` | red | `mkfs` and `mkfs.*`, `wipefs`, `fdisk`, `sfdisk`, `parted`, `dd`, and `rm` with both `-r` (or `-R`, `--recursive`) and `-f` (`--force`), not `rm` alone |
 | `power` | red | `shutdown`, `reboot`, `poweroff`, `halt` |
 | `privilege` | red | `sudo`, `su`, `doas`, `pkexec` |
-| `control-plane` | red | `pao.spawn`, `pao.kill`, `pao.create_operator_task`, `pao.set_operator_trigger`, `pao.fire_trigger` |
+| `control-plane` | red | `pao.spawn`, `pao.kill`, `pao.create_operator_task`, `pao.promote_operator_task`, `pao.set_operator_trigger`, `pao.fire_trigger` |
 | `public-writes` | yellow | nothing as shipped: the node's own tools that post publicly as you go here |
-| `pao-writes` | yellow | `pao.route` and the task tools that create, edit, cancel, comment on, accept or release a task |
+| `pao-writes` | yellow | `pao.route` and the task tools that create, promote, edit, cancel, comment on, accept or release a task |
 
 Two things are classified outside the groups:
 - Every upstream server's tool is yellow, unless its `risk` in the server's configuration is `read`, which makes it green. Only the node's own `risk` counts, not what the server says of its tool. A group naming the tool decides instead.

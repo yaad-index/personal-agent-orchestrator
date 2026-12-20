@@ -102,12 +102,17 @@ type New struct {
 	// Unaccepted starts the task unaccepted: one fired by a trigger the
 	// operator has not accepted (ADR-0073 point 5).
 	Unaccepted bool
+	// Draft records the task without dispatching it until it is promoted
+	// (ADR-0115): it needs only a description, and its title is the
+	// description's first line where it has none.
+	Draft bool
 }
 
-// Create makes an open task owned by who. Each of its tags must be one who may
-// send work to, so a task never reaches an agent its creator could not
-// (ADR-0036 point 2); a tag out of reach is refused as not found, as an agent
-// out of reach is. A parent must be a task who may see.
+// Create makes an open task owned by who, or a draft where n asks for one
+// (ADR-0115). Each of its tags must be one who may send work to, so a task
+// never reaches an agent its creator could not (ADR-0036 point 2); a tag out
+// of reach is refused as not found, as an agent out of reach is. A parent must
+// be a task who may see.
 func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, error) {
 	now := time.Now
 	if s.Now != nil {
@@ -119,9 +124,9 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		return Task{}, err
 	}
 	t := Task{
-		ID: id, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How,
+		ID: id, Title: n.title(), Description: n.Description, Done: n.Done, How: n.How,
 		Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
-		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, Status: Open, Created: at, Updated: at,
+		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, Status: n.status(), Created: at, Updated: at,
 		Priority: n.Priority,
 	}
 	// A priority the creator names is checked against what it may give; one
@@ -135,13 +140,8 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	if err := t.Validate(); err != nil {
 		return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
-	if sec := t.Attachments.Secret; sec != "" && (s.HasSecret == nil || !s.HasSecret(sec)) {
-		return Task{}, fmt.Errorf("%w: no secret named %q is configured", ErrBadRequest, sec)
-	}
-	if sec := t.Attachments.Secret; sec != "" && s.SecretTags != nil {
-		if want := s.SecretTags(sec); len(want) > 0 && !slices.ContainsFunc(want, func(tag string) bool { return slices.Contains(t.Tags, tag) }) {
-			return Task{}, fmt.Errorf("%w: secret %q may be named only by a task carrying one of the tags %s", ErrBadRequest, sec, strings.Join(want, ", "))
-		}
+	if err := s.secretFits(t); err != nil {
+		return Task{}, err
 	}
 
 	if _, ok := s.unheld(who, t.Tags); ok {
@@ -156,7 +156,11 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 			return Task{}, fmt.Errorf("%w: parent %s", ErrNotFound, t.Parent)
 		}
 	}
-	if err := s.approve(ctx, who, ActionCreate, map[string]string{"title": t.Title, "tags": strings.Join(t.Tags, ",")}); err != nil {
+	detail := map[string]string{"title": t.Title, "tags": strings.Join(t.Tags, ",")}
+	if n.Draft {
+		detail["draft"] = "true"
+	}
+	if err := s.approve(ctx, who, ActionCreate, detail); err != nil {
 		return Task{}, err
 	}
 	if t.Unaccepted {
@@ -167,6 +171,27 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	s.changed()
 	return t, nil
+}
+
+// secretFits checks the secret t names: one the orchestrator config holds,
+// and, once t is not a draft, named by a task carrying one of its tags
+// (ADR-0044 point 2). A draft may have no tags yet; it is checked again when
+// promoted (ADR-0115 point 3).
+func (s *Service) secretFits(t Task) error {
+	sec := t.Attachments.Secret
+	if sec == "" {
+		return nil
+	}
+	if s.HasSecret == nil || !s.HasSecret(sec) {
+		return fmt.Errorf("%w: no secret named %q is configured", ErrBadRequest, sec)
+	}
+	if t.Status == Draft || s.SecretTags == nil {
+		return nil
+	}
+	if want := s.SecretTags(sec); len(want) > 0 && !slices.ContainsFunc(want, func(tag string) bool { return slices.Contains(t.Tags, tag) }) {
+		return fmt.Errorf("%w: secret %q may be named only by a task carrying one of the tags %s", ErrBadRequest, sec, strings.Join(want, ", "))
+	}
+	return nil
 }
 
 func (s *Service) changed() {

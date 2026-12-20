@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
@@ -19,12 +20,14 @@ const (
 )
 
 // Edit is a change to a task's text: each field set is replaced. Nothing else
-// of a task is edited (ADR-0072 point 3).
+// of a task is edited (ADR-0072 point 3), but for a draft's tags, which are
+// filled in before it is promoted (ADR-0115 point 2).
 type Edit struct {
 	Title       *string
 	Description *string
 	Done        *string
 	How         *string
+	Tags        *[]string
 }
 
 // The fields an edit may change, as its log entries name them.
@@ -33,6 +36,9 @@ const (
 	FieldDescription = "description"
 	FieldDone        = "done"
 	FieldHow         = "how"
+	// FieldTags names a change of a draft's tags in its log, whose text is
+	// the tags it had before, comma-separated.
+	FieldTags = "tags"
 )
 
 // EditFields are the fields an edit may change, in a task's order.
@@ -146,7 +152,11 @@ func (s *Service) EditTask(ctx context.Context, who access.Subject, id string, e
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s: %s edited it. Work to the new text from now on.", head(t), by)
 	for _, f := range changed {
-		fmt.Fprintf(&b, "\nNew %s, quoted as written:\n%s", f, quoted(*fieldOf(&t, f)))
+		v := strings.Join(t.Tags, ", ")
+		if p := fieldOf(&t, f); p != nil {
+			v = *p
+		}
+		fmt.Fprintf(&b, "\nNew %s, quoted as written:\n%s", f, quoted(v))
 	}
 	s.tellAssignee(ctx, t, b.String())
 	s.notify(ctx, t, by, fmt.Sprintf("%s: %s edited its %s.", head(t), by, strings.Join(changed, ", ")))
@@ -183,11 +193,25 @@ func (s *Service) edit(ctx context.Context, who access.Subject, id string, e Edi
 		set[f.name] = *f.to
 		changed = append(changed, f.name)
 	}
+	if e.Tags != nil && !slices.Equal(*e.Tags, t.Tags) {
+		if t.Status != Draft {
+			return Task{}, nil, fmt.Errorf("%w: only a draft's tags are edited; a live task keeps the tags it was made with", ErrBadRequest)
+		}
+		was[FieldTags] = strings.Join(t.Tags, ",")
+		next.Tags = slices.Clone(*e.Tags)
+		set[FieldTags] = strings.Join(next.Tags, ",")
+		changed = append(changed, FieldTags)
+	}
 	if len(changed) == 0 {
-		return Task{}, nil, fmt.Errorf("%w: an edit changes the title, description, done or how", ErrBadRequest)
+		return Task{}, nil, fmt.Errorf("%w: an edit changes the title, description, done or how, or a draft's tags", ErrBadRequest)
 	}
 	if err := next.Validate(); err != nil {
 		return Task{}, nil, fmt.Errorf("%w: %v", ErrBadRequest, err)
+	}
+	if _, ok := set[FieldTags]; ok {
+		if err := s.ownerHolds(next); err != nil {
+			return Task{}, nil, err
+		}
 	}
 	// Whoever answers the gate sees what is being changed, and whose it is.
 	if err := s.approve(ctx, who, ActionEdit, map[string]any{"id": id, "title": t.Title, "owner": t.Owner, "changes": set}); err != nil {

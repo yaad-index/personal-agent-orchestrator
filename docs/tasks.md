@@ -15,9 +15,11 @@ pao tasks edit <id> --description "Write it twice."
 pao tasks release <id> --reason "stuck"
 pao tasks accept <id>
 pao tasks priority <id> low
+pao tasks create --draft --description "Look into the flaky backup."
+pao tasks promote <id>
 ```
 
-Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`. Every tag a task carries must be one its creator's own access reaches. An agent with a task-admin tag can also ask to make your tasks and triggers (see "An agent that makes your tasks and triggers" below).
+Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`, `promote_task`. Every tag a task carries must be one its creator's own access reaches. An agent with a task-admin tag can also ask to make your tasks and triggers (see "An agent that makes your tasks and triggers" below).
 
 In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; one no agent or recipe here carries is marked, since nothing would run it. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
 
@@ -26,7 +28,7 @@ In the UI, a task's or trigger's tags are picked from the ones you hold, not typ
 Whoever may cancel a task may also comment on it, edit it or release it while it is not over: its owner, you, and an agent with a task-admin tag for a task in its view (ADR-0072).
 
 - **Comment.** The comment goes into the task's log and, if the task has an assignee, to that agent's session as a labelled notice, starting the agent if it is stopped. This is how you answer a question an agent asked on a blocked task. The status stays the agent's to change: it reports running again when it goes on. A task with no assignee keeps the comment in its log only, and the next agent given it is briefed on its text, not its log, so put what it must know in an edit.
-- **Edit.** An edit changes the title, the description, the definition of done or the how, and nothing else: not the tags, attachments, still-ask setting, owner or parent. The edited task is checked as a new one is and refused whole if any field fails. The log keeps each changed field's earlier text. The assignee is told the new text.
+- **Edit.** An edit changes the title, the description, the definition of done or the how, and nothing else: not the tags (but a draft's, see [Drafts](#drafts)), attachments, still-ask setting, owner or parent. The edited task is checked as a new one is and refused whole if any field fails. The log keeps each changed field's earlier text. The assignee is told the new text.
 - **Release.** A release takes a task that has an assignee and is not paused back from its agent, which is told to stop. The task is open again and dispatched afresh. A one-off working it is removed first, as when a run ends, and the task is not handed out until it is gone. pao may give it to the same agent again.
 
 The task's owner is told of each act someone else makes. An agent's comment, edit and release go to the gate as `pao.comment_task`, `pao.edit_task` and `pao.release_task`, with the task's id, title and owner and what is said or changed. Your own are not asked, but deny rules still apply.
@@ -42,6 +44,19 @@ pao tasks accept <id>
 
 `pao tasks show` marks a task waiting to be accepted. Turning it off and accepting are both in the task's log.
 
+## Drafts
+
+A draft is a task kept for later and handed out to no one until it is promoted (ADR-0115). Use it to note an idea you do not want to lose but are not ready to run.
+
+- **Making one.** `pao tasks create --draft`, "Keep as a draft" on the New task page, or `draft` on `create_task` and `create_operator_task`. A draft needs only a description. Without a title it takes the description's first line. The definition of done and the tags can wait.
+- **While it is a draft.** No agent and no one-off picks it up, whatever its tags or priority. It holds no standing authorization and reaches no agent. Edit it as any task: an edit of a draft may also set its tags (`pao tasks edit <id> --tag reports`, `tags` on `edit_task`). Its tags must be ones its owner holds. A live task's tags are never edited.
+- **Promoting it.** `pao tasks promote <id>`, "Promote" on the Tasks page's Drafts tab or on the draft's page, or `promote_task`. The draft is then checked as a new task is: it needs a definition of done and tags, its owner must hold every tag now, its secret must fit its tags, and a priority exempt from the budget is yours alone to promote. A draft that fails stays a draft, and you are told why. Promoted, it is open and dispatched like any other task. The promotion is in its log, and its owner is told when someone else promotes it.
+- **Deleting one.** Cancel it. It goes to the archive like any canceled task.
+
+Who may cancel a task may do each of these to a draft: its owner, you, and an agent with a task-admin tag for a draft in its view. An agent never reaches another's draft. A draft with no tags yet is seen only by its owner, as visibility follows tags (an agent with a task-admin tag sees it only when it is yours).
+
+An agent's promotion goes to the gate as `pao.promote_task`, with the whole task. To promote one of your drafts, an agent with a task-admin tag uses `promote_operator_task`, judged as `pao.promote_operator_task`: red, like `pao.create_operator_task`, so it asks you in every mode. `promote_task` refuses your drafts, and `promote_operator_task` refuses anyone else's. A draft promoted by anyone but its owner starts unaccepted: its runs go to the gate until you accept it.
+
 ## An agent that looks after tasks
 
 An agent you talk to about your work can be given your view of tasks with a task-admin tag (ADR-0071). Mark a tag's bundle in `pao.yaml`, and put the tag on the agent's file or recipe:
@@ -56,7 +71,7 @@ An agent carrying it:
 - lists and reads every task you may see, open or archived: your own, and those whose tags your grants reach, as well as the tasks it would see anyway. It sees no further: a task whose tags your grants do not reach stays out of its sight;
 - may cancel any of those tasks that is not over. The cancel goes to the gate with the task's title and owner, is logged under the agent's name, and the task's owner and its assignee are told, as for any cancel;
 - may comment on, edit and release any of them, as above;
-- may ask to create your tasks and set and fire your triggers, as below;
+- may ask to create your tasks and drafts, promote your drafts, and set and fire your triggers, as below;
 - does nothing else to a task it does not own: it does not report on one, resume one or accept one.
 
 Your grants and the tags the agent carries are read on each call, so revoking a grant or removing the tag (`pao agent tags <name> --remove taskmaster`) narrows its view from its next call. The bundle itself is read at start, like every bundle, so marking a tag or removing the mark applies when pao restarts.
@@ -67,7 +82,8 @@ A task, and a trigger's task, may not carry a task-admin tag; pao refuses one th
 
 An agent with a task-admin tag can ask to make work that is yours, not its own (ADR-0073). Each of these is its own act at the gate, apart from an agent creating its own task, so an answer or rule for one never covers another:
 
-- **Create one of your tasks**, over `create_operator_task`, judged as `pao.create_operator_task`.
+- **Create one of your tasks**, over `create_operator_task`, judged as `pao.create_operator_task`. With `draft`, it makes one of your drafts.
+- **Promote one of your drafts**, over `promote_operator_task`, judged as `pao.promote_operator_task` (see [Drafts](#drafts)).
 - **Set one of your triggers**, over `set_operator_trigger`, judged as `pao.set_operator_trigger`: a new one, or a replace of one by its name. A replace keeps the trigger's history and does not resume a paused one.
 - **Fire one of your manual triggers**, over `fire_trigger`, judged as `pao.fire_trigger`, with an optional payload.
 

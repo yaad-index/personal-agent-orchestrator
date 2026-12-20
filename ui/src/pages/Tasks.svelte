@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { tasks, triggers, fireTrigger, resumeTrigger, bundles, fences, type Task, type Trigger } from "../lib/api";
+  import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, bundles, fences, type Task, type Trigger } from "../lib/api";
   import { terminal, warns, statusText } from "../lib/tasks";
   import { whenText } from "../lib/triggers";
   import TagChip from "../components/TagChip.svelte";
@@ -17,7 +17,7 @@
   // a payload for each by-hand start, by trigger name
   let payloads = $state<Record<string, string>>({});
   // the tab shown
-  let tab = $state<"tasks" | "schedules" | "ended">("tasks");
+  let tab = $state<"tasks" | "drafts" | "schedules" | "ended">("tasks");
   // the chips' deny and ask marks; the page works without them
   let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
   onMount(() => {
@@ -28,7 +28,10 @@
 
   const newest = (a: Task, b: Task) => b.updated.localeCompare(a.updated);
   const needs = (t: Task) => warns(t.status) || !!t.unaccepted;
-  const open = $derived((all ?? []).filter((t) => !terminal(t.status)).sort(newest));
+  // a draft is kept apart from the live queue: it is handed out to no one
+  // until it is promoted (ADR-0115 point 6)
+  const open = $derived((all ?? []).filter((t) => !terminal(t.status) && t.status !== "draft").sort(newest));
+  const drafts = $derived((all ?? []).filter((t) => t.status === "draft").sort(newest));
   const ended = $derived((all ?? []).filter((t) => terminal(t.status)).sort(newest));
   const asking = $derived(open.filter(needs));
   const going = $derived(open.filter((t) => !needs(t)));
@@ -78,6 +81,12 @@
       payloads[t.name] = "";
       made = task.id ?? "";
       return t.notify ? "The reminder was sent." : `Started ${t.task?.title ?? t.name}.`;
+    });
+
+  const promote = (t: Task) =>
+    run("promote" + t.id, async () => {
+      await promoteTask(t.id);
+      return `Promoted ${t.title}: it will be handed out.`;
     });
 
   const resume = (t: Trigger) =>
@@ -131,6 +140,7 @@
     </div>
     <div role="tablist" class="d-tabs d-tabs-box d-tabs-sm">
       <button role="tab" class={["d-tab", tab === "tasks" && "d-tab-active"]} aria-selected={tab === "tasks"} onclick={() => (tab = "tasks")}>Open <span class="ms-1 opacity-60">{open.length}</span></button>
+      <button role="tab" class={["d-tab", tab === "drafts" && "d-tab-active"]} aria-selected={tab === "drafts"} onclick={() => (tab = "drafts")}>Drafts <span class="ms-1 opacity-60">{drafts.length}</span></button>
       <button role="tab" class={["d-tab", tab === "schedules" && "d-tab-active"]} aria-selected={tab === "schedules"} onclick={() => (tab = "schedules")}>Schedules <span class="ms-1 opacity-60">{(starters ?? []).length}</span></button>
       <button role="tab" class={["d-tab", tab === "ended" && "d-tab-active"]} aria-selected={tab === "ended"} onclick={() => (tab = "ended")}>Ended <span class="ms-1 opacity-60">{ended.length}</span></button>
     </div>
@@ -151,6 +161,26 @@
       <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{#each going as t (t.id)}{@render taskCard(t)}{/each}</ul>
     {:else if !asking.length}
       <p class="text-sm opacity-70">No open tasks.</p>
+    {/if}
+  {:else if tab === "drafts"}
+    <p class="max-w-3xl text-sm opacity-70">Ideas kept for later. No agent picks a draft up until you promote it, and promoting checks it as a new task.</p>
+    {#if drafts.length === 0}
+      <p class="text-sm opacity-70">No drafts.</p>
+    {:else}
+      <ul class="flex flex-col gap-1.5">
+        {#each drafts as t (t.id)}
+          <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
+            <a class="wrap-any min-w-0 font-medium hover:underline" href={href(t.id)}>{t.title}</a>
+            {@render chips(t.tags)}
+            {#if t.owner !== "operator"}<span class="text-xs opacity-60">{maker(t.owner)}</span>{/if}
+            <span class="text-xs opacity-60">{when(t.updated)}</span>
+            <span class="ms-auto flex gap-1">
+              <a class="d-btn d-btn-xs d-btn-ghost" href={href(t.id)}>Edit</a>
+              <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => promote(t)}>{busy === "promote" + t.id ? "Promoting…" : "Promote"}</button>
+            </span>
+          </li>
+        {/each}
+      </ul>
     {/if}
   {:else if tab === "schedules"}
     <h2 class="text-sm font-semibold">On their own</h2>

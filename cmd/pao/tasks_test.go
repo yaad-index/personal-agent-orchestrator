@@ -131,6 +131,12 @@ func TestTheTaskActsOfADR0072SendWhatTheyWereGiven(t *testing.T) {
 		"priority": {func(f NodeFlags, w *bytes.Buffer) error {
 			return TasksPriorityCmd{NodeFlags: f, ID: sampleTask.ID, Priority: "high"}.run(w)
 		}, "PUT /v1/tasks/" + sampleTask.ID + "/priority", `{"priority":"high"}`},
+		"promote": {func(f NodeFlags, w *bytes.Buffer) error {
+			return TasksPromoteCmd{NodeFlags: f, ID: sampleTask.ID}.run(w)
+		}, "POST /v1/tasks/" + sampleTask.ID + "/promote", ``},
+		"edit a draft's tags": {func(f NodeFlags, w *bytes.Buffer) error {
+			return TasksEditCmd{NodeFlags: f, ID: sampleTask.ID, Tag: []string{"reports", "team"}}.run(w)
+		}, "PATCH /v1/tasks/" + sampleTask.ID, `{"tags":["reports","team"]}`},
 	} {
 		s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, sampleTask) })
 		var out bytes.Buffer
@@ -154,4 +160,16 @@ func TestTasksShowSaysATaskIsUnacceptedAndWhatAnEditReplaced(t *testing.T) {
 	require.NoError(t, TasksShowCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
 	assert.Contains(t, out.String(), "pao tasks accept "+sampleTask.ID)
 	assert.Contains(t, out.String(), "agent:boss  edited description, which was: Write it.")
+}
+
+// A draft needs only a description; anything else needs the whole task
+// (ADR-0115 point 2).
+func TestTasksCreateSendsADraftWithOnlyADescription(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, sampleTask) })
+	var out bytes.Buffer
+	require.NoError(t, TasksCreateCmd{NodeFlags: s.flags(t), Description: "An idea.", Draft: true}.run(&out))
+	assert.JSONEq(t, `{"title":"","description":"An idea.","done":"","tags":null,"draft":true}`, s.body)
+
+	err := TasksCreateCmd{NodeFlags: s.flags(t), Description: "An idea."}.run(&out)
+	assert.ErrorContains(t, err, "--title, --done and --tag are required, but on a --draft")
 }

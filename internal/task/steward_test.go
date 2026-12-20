@@ -468,7 +468,8 @@ func TestAnEditEntryIsValidated(t *testing.T) {
 		ok bool
 	}{
 		"an edit of a known field":        {LogEntry{By: "operator", Kind: EntryEdit, Field: FieldDone, Text: strings.Repeat("x", MaxText)}, true},
-		"an edit of an unknown field":     {LogEntry{By: "operator", Kind: EntryEdit, Field: "tags", Text: "r"}, false},
+		"an edit of an unknown field":     {LogEntry{By: "operator", Kind: EntryEdit, Field: "owner", Text: "r"}, false},
+		"an edit of a draft's tags":       {LogEntry{By: "operator", Kind: EntryEdit, Field: FieldTags, Text: "r"}, true},
 		"an edit with no field":           {LogEntry{By: "operator", Kind: EntryEdit}, false},
 		"an edit's text past MaxText":     {LogEntry{By: "operator", Kind: EntryEdit, Field: FieldDone, Text: strings.Repeat("x", MaxText+1)}, false},
 		"a comment naming a field":        {LogEntry{By: "operator", Kind: EntryComment, Field: FieldDone, Text: "x"}, false},

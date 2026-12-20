@@ -83,6 +83,9 @@ func (f fakeTasks) EditTask(_ context.Context, who access.Subject, id string, e 
 		}
 		set = append(set, *p)
 	}
+	if e.Tags != nil {
+		set = append(set, "tags="+strings.Join(*e.Tags, ","))
+	}
 	*f.calls = append(*f.calls, "edit "+who.String()+" "+id+" "+strings.Join(set, "|"))
 	return task.Task{ID: id, Status: task.Running}, f.err
 }
@@ -90,6 +93,16 @@ func (f fakeTasks) EditTask(_ context.Context, who access.Subject, id string, e 
 func (f fakeTasks) Release(_ context.Context, who access.Subject, id, reason string) (task.Task, error) {
 	*f.calls = append(*f.calls, "release "+who.String()+" "+id+" "+reason)
 	return task.Task{ID: id, Status: task.Open}, f.err
+}
+
+func (f fakeTasks) Promote(_ context.Context, who access.Subject, id string) (task.Task, error) {
+	*f.calls = append(*f.calls, "promote "+who.String()+" "+id)
+	return task.Task{ID: id, Status: task.Open}, f.err
+}
+
+func (f fakeTasks) PromoteForOperator(_ context.Context, who access.Subject, id string) (task.Task, error) {
+	*f.calls = append(*f.calls, "promote for the operator "+who.String()+" "+id)
+	return task.Task{ID: id, Owner: "operator", Status: task.Open}, f.err
 }
 
 func newFakeTasks() fakeTasks { return fakeTasks{calls: &[]string{}, news: &[]task.New{}} }
@@ -254,5 +267,45 @@ func TestCreateOperatorTaskCallsTheServiceAsTheResolvedSubject(t *testing.T) {
 func TestTheOperatorsCreatesAreAsked(t *testing.T) {
 	for _, r := range GateRules(DefaultServerName) {
 		assert.NotEqual(t, task.ActionCreateForOperator, r.Tool, "not classified, so it is asked")
+	}
+}
+
+// TestDraftsArePassedOnAndPromotedAsTheResolvedSubject pins ADR-0115 points 3
+// and 5 at the tools: create_task and create_operator_task pass draft on, an
+// edit passes a draft's tags, and each promote tool calls its own service
+// operation, so an operator's draft is promoted only under its own action.
+func TestDraftsArePassedOnAndPromotedAsTheResolvedSubject(t *testing.T) {
+	ft := newFakeTasks()
+	url := serve(t, sampleOps, staticResolver{"b": access.Agent("boss")}, WithTasks(ft))
+	cs := connect(t, url, "b")
+	id := "t-20261121-183000-abcdef"
+
+	structured[taskOutput](t, cs, ToolCreateTask, map[string]any{"description": "An idea.", "draft": true})
+	structured[taskOutput](t, cs, ToolCreateOperatorTask, map[string]any{"description": "The operator's idea.", "draft": true})
+	assert.Equal(t, []task.New{{Description: "An idea.", Draft: true}, {Description: "The operator's idea.", Draft: true}}, *ft.news)
+
+	structured[taskOutput](t, cs, ToolEditTask, map[string]any{"id": id, "tags": []string{"r", "s"}})
+	got := structured[taskOutput](t, cs, ToolPromoteTask, map[string]any{"id": id})
+	assert.Equal(t, task.FolderOpen, got.Task.Folder)
+	structured[taskOutput](t, cs, ToolPromoteOperatorTask, map[string]any{"id": id})
+	assert.Equal(t, []string{
+		"create agent:boss",
+		"create for the operator agent:boss",
+		"edit agent:boss " + id + " -|-|-|-|tags=r,s",
+		"promote agent:boss " + id,
+		"promote for the operator agent:boss " + id,
+	}, *ft.calls)
+
+	for _, tool := range []string{ToolPromoteTask, ToolPromoteOperatorTask} {
+		isErr, text := toolText(t, cs, tool, map[string]any{"id": ""})
+		assert.True(t, isErr, tool)
+		assert.Contains(t, text, "an id is required", tool)
+	}
+}
+
+func TestPromotionsAreAsked(t *testing.T) {
+	for _, r := range GateRules(DefaultServerName) {
+		assert.NotEqual(t, task.ActionPromote, r.Tool, "not classified, so it is asked")
+		assert.NotEqual(t, task.ActionPromoteForOperator, r.Tool, "not classified, so it is asked")
 	}
 }
