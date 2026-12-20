@@ -283,8 +283,8 @@ func TestAFileRefusedForItsSizeIsToldToItsSenderWhereItWasSent(t *testing.T) {
 		require.Len(t, posts, 2, name)
 		assert.Equal(t, "71", posts[0].Channel, name)
 		assert.Equal(t, "300", posts[1].Channel, name)
-		assert.Equal(t, res.Reply, posts[0].content(), name)
-		assert.Equal(t, res.Reply, posts[1].content(), name)
+		assert.Equal(t, paoSays(res.Reply), posts[0].content(), name)
+		assert.Equal(t, paoSays(res.Reply), posts[1].content(), name)
 	}
 }
 

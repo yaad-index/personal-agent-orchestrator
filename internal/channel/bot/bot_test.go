@@ -1175,8 +1175,8 @@ func TestAFileRefusedForItsSizeIsToldToItsSenderWhereItWasSent(t *testing.T) {
 		s.queue(photo, g)
 		start(t, s, h, nil)
 		waitFor(t, func() bool { return len(s.sentTo(900)) == 1 && len(s.sentTo(-500)) == 1 }, name)
-		assert.Equal(t, []string{res.Reply}, s.sentTo(900), name+": privately, to the sender")
-		assert.Equal(t, []string{res.Reply}, s.sentTo(-500), name+": in the group it was sent to")
+		assert.Equal(t, []string{core.FromPao(res.Reply)}, s.sentTo(900), name+": privately, to the sender")
+		assert.Equal(t, []string{core.FromPao(res.Reply)}, s.sentTo(-500), name+": in the group it was sent to")
 	}
 }
 
