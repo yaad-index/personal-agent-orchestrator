@@ -1,0 +1,164 @@
+# Getting started
+
+This page takes a new node from nothing to an agent that answers you, first from the command line and then from a chat. Each step links to the page that covers it in full. The concepts behind it are in [concepts.md](concepts.md).
+
+## What a node needs
+
+- **Linux**, with **tmux**: pao runs each agent in a session of its own tmux server.
+- **The backend's own program**, set up for the user pao runs as. This build has one backend, Claude Code, so `claude` must be installed and signed in, or given a login token ([credentials.md](credentials.md)).
+- **Unprivileged user namespaces**, if agents are to run confined. A task's one-off, and an agent in auto or skip mode, run confined. Without them a node still runs, and an agent in auto or skip mode is asked as in ask mode ([permissions.md](permissions.md)).
+- **git**, if a recipe clones its working directory from a repository.
+
+Run pao as a user of its own. Every agent runs as that user, so whatever that user can reach outside an agent's confinement, an unconfined agent can reach too.
+
+## Installing
+
+Each release carries the binary for `linux/amd64` and `linux/arm64`, named `pao_<version>_linux_<arch>`, with their checksums in `SHA256SUMS`. Download the binary and `SHA256SUMS` from the release into one directory and check it before you use it:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+install -m 0755 pao_<version>_linux_amd64 /usr/local/bin/pao
+pao version
+```
+
+To build from source instead, you need the Go version `go.mod` names. The management UI is built into the binary, so Go is all you need. `make build` writes `bin/pao` with its version stamped in: `git describe` of the checkout, its commit and the build time. `pao version` prints them, as `pao-v0.1.0-36-g13f6717 (commit 13f67178a640, built 2026-11-29T13:52:34Z)`. A plain `go build ./cmd/pao` works too, and reports Go's own module version with the commit and that commit's time.
+
+## Configuring a node
+
+A node is one directory: its configuration `pao.yaml`, a `profiles` directory of templates and an `agents` directory of agents. pao keeps its own records in the state directory.
+
+```yaml
+# pao.yaml
+node: home                 # this node's name
+owner: alice               # the person the operator acts for
+token_env: PAO_TOKEN       # the variable holding the operator's token
+state_dir: state           # relative paths are resolved against this file
+profiles_dir: profiles
+# listen: 127.0.0.1:7744   # the default: the API and the UI, on localhost
+profile_defaults:
+  tools:
+    disable: [AskUserQuestion, EnterPlanMode, ExitPlanMode]
+```
+
+`node`, `profiles_dir`, `state_dir` and `token_env` are required. `agents_dir` is `agents` beside the file unless you name another. Turning those three tools off is recommended for any node reached through a chat, since each waits for an answer in the agent's terminal ([agents.md](agents.md#turning-an-agents-own-tools-off)).
+
+A template says how to run a backend. An agent names one template and holds what is its own ([agents.md](agents.md#templates-and-agents)):
+
+```yaml
+# profiles/claude-code.yaml
+backend: claude-code
+startup:
+  command: claude
+  ready_pattern: 'for shortcuts|bypass permissions|Try "'
+  ready_timeout: 60s
+transcript:
+  format: claude-code
+instructions: CLAUDE.md
+```
+
+```yaml
+# agents/notes.yaml
+name: notes
+profile: claude-code
+user: alice                # every agent belongs to a person
+tags: [alice]              # its owner tag, the same person as user
+workdir: /srv/agents/notes
+transcript:
+  path: /home/pao/.claude/projects/-srv-agents-notes
+```
+
+Make the working directory before the agent starts. Claude Code writes an agent's transcripts under the node user's `~/.claude/projects/`, in a directory named after the working directory with every character that is not a letter or a digit replaced by `-`. The management UI's **New agent** fills that in for you.
+
+Check the whole configuration before you run it:
+
+```sh
+pao config check pao.yaml
+```
+
+It loads everything a start would, and every recipe as a spawn would, and says what it would refuse.
+
+## Running it
+
+pao reads the operator's token from the variable `token_env` names. Make one, keep it in a file only pao's user can read, and give it to pao in its environment, never on a command line:
+
+```sh
+umask 077
+head -c 32 /dev/urandom | base64 > /etc/pao/token
+```
+
+For a first try, from the node's directory:
+
+```sh
+PAO_TOKEN="$(cat /etc/pao/token)" pao run pao.yaml
+```
+
+To keep it running, run it as a service. With systemd, set `KillMode=process`, so that stopping pao leaves its agents running ([running.md](running.md)). Give the token through an `EnvironmentFile` holding `PAO_TOKEN=...`.
+
+At its first start pao adds the `owner` as a person and makes them an operator, and says so in its log.
+
+## Reaching the agent
+
+The command line talks to the running node, at `http://127.0.0.1:7744` unless you set `PAO_URL` or `--url`, with the token in `PAO_TOKEN` (or the variable `--token-env` names).
+
+The operator reaches an agent only by a grant. On a new node there is none, so give yourself every agent of the owner, by its owner tag:
+
+```sh
+pao access grant operator --tag alice
+```
+
+Then start the agent and talk to it:
+
+```sh
+pao agent start notes
+pao agents --all                 # notes  -  running ...
+pao message notes "hello"        # one message, without waiting for the answer
+pao chat --to notes              # a conversation on the node's local channel
+```
+
+A configured agent doesn't start when pao does: it starts at its first message, or with `pao agent start`. It then keeps running, across pao restarts too, until it is stopped. `pao attach notes --read-only` shows its terminal.
+
+The management UI is at `http://127.0.0.1:7744/ui/`. Sign in with the operator's token. It acts as the operator, so keep it on localhost and reach it from elsewhere over an SSH tunnel ([ui.md](ui.md)).
+
+## Reaching it from chat
+
+A chat platform is reached through a *provider*, the bot's connection, and each conversation on it is a *channel* that belongs to one person and is answered by one agent ([channels.md](channels.md)). Make a bot on the platform, then add the provider and the owner's private channel to `pao.yaml`:
+
+```yaml
+providers:
+  - name: bot
+    kind: bot
+    credential_env: PAO_BOT_TOKEN          # the bot's token, in pao's environment
+    options:
+      endpoint: "https://<bot API host>/bot{token}/{method}"
+channels:
+  - id: 1
+    name: chat
+    provider: bot
+    owner: alice
+    target: private                        # alice's private conversation with the bot
+```
+
+Give pao `PAO_BOT_TOKEN` as you gave it `PAO_TOKEN`, check the configuration, and restart pao. The channels in `pao.yaml` are read when it starts.
+
+pao acts only on a message from the channel's owner, so tell it which chat account is alice's. Make an invitation:
+
+```sh
+pao identity invite alice
+```
+
+It prints a secret once. Within its time, alice sends the bot privately `/register <secret>`. That binds her chat account to her, on that provider. An operator who knows the account's sender id can bind it directly with `pao identity bind bot <sender id> alice` instead.
+
+Last, make `notes` the channel's agent:
+
+```sh
+pao channel default chat notes
+```
+
+What alice writes to the bot now goes to `notes`, and its answers come back there. pao's own messages there start with `[pao]: `. pao asks its questions about her agents on her one channel, which is this one until she picks another. In the UI, the **Conversations** page shows each channel and the agent that answers it.
+
+## Next
+
+- Give the agent tools: an MCP server's tools reach an agent through a tag it carries ([tags.md](tags.md)).
+- Decide what it may do unasked: its permission mode and the danger groups ([permissions.md](permissions.md)).
+- Start temporary agents from recipes, and give pao tasks and triggers ([agents.md](agents.md#recipes), [tasks.md](tasks.md)).
+- Watch what each account has left ([budget.md](budget.md)).

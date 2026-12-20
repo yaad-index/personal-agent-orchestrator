@@ -91,7 +91,7 @@ tags: [web-pkg]
 
 An agent without such a tag is not offered the tool, and a call to it is answered as one to a tool that does not exist. A one-off reaches it when its task carries the tag.
 
-The hosts an agent reaches are those named by the tags it carries, and no others. A tag in the registry may list the tool, `tools: [exec]`, which offers it but reaches no host: only a tag's `exec` block names hosts ([running.md](running.md), "Tags"). A danger group naming `exec` on a tag, or a call of it by a `matches` entry, binds every call to the tool.
+The hosts an agent reaches are those named by the tags it carries, and no others. A tag in the registry may list the tool, `tools: [exec]`, which offers it but reaches no host: only a tag's `exec` block names hosts ([tags.md](tags.md)). A danger group naming `exec` on a tag, or a call of it by a `matches` entry, binds every call to the tool.
 
 ## What happens to a call
 

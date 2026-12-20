@@ -1,0 +1,184 @@
+# Channels and people
+
+pao is reached from chat through channels. A provider is the connection to a chat platform, a channel is one conversation on it that belongs to one person, and that conversation's default agent answers it. This page is how channels, the people who own them and what they send are set up. Adding a person and their chat account is under the People page in [ui.md](ui.md) and `pao identity` in [cli.md](cli.md).
+
+## A channel is one conversation of one owner
+
+A chat channel is one conversation and the one person it belongs to. pao acts on a message only when it comes from that conversation and from that person. Anything else, whoever sends it and wherever it is sent, reaches no agent and is answered with nothing. That covers a group the bot was added to, another topic of the same group, the owner writing somewhere else, and anyone else writing in the channel's own conversation. The one thing pao answers outside a channel is `/claim` with a token, by which an owner makes a conversation a channel defined in the UI (see the Conversations page in [ui.md](ui.md)); it reaches no agent either. Each such message is kept in the record of rejected messages, with its sender and its text, for you to read (`pao inbound rejected`, or the UI's rejected page). Everything the channel shows goes to that one conversation. pao's own questions and notices are the exception: they also go to the owner's private conversation with the bot, where nobody else reads them, and a button pressed there is the owner's answer.
+
+```yaml
+providers:                # platform connections, defined here only
+  - name: bot1
+    kind: bot
+    credential_env: PAO_BOT_TOKEN
+    options:
+      endpoint: "https://<bot API host>/bot{token}/{method}"
+  - name: bot2
+    kind: bot
+    credential_env: PAO_TEAM_BOT_TOKEN
+    options:
+      endpoint: "https://<bot API host>/bot{token}/{method}"
+channels:
+  - id: 1
+    name: chat
+    provider: bot1
+    owner: alice          # the subject the channel belongs to
+    target: private       # alice's private conversation with the bot
+  - id: 2
+    name: team
+    provider: bot2
+    owner: alice
+    target: "-1001234567890/42"   # topic 42 of the group, or just the group's id
+    groups:
+      - id: "-1001234567890"
+        name: team
+        members: operators
+```
+
+A channel whose target is a group lists that group, and only that group, under `groups`. A channel whose target is `private` lists none. Both `owner` and `target` are required: a configuration without them doesn't load.
+
+A provider is the connection a channel is carried on: its `kind`, its credential and the adapter's `options`. It is defined in `pao.yaml` only, never from the UI or in the file pao manages. Its credential follows the same rules a channel's did: it is named, as a variable or one of the node's secrets, never written in the file, and where it is read from is that provider's alone. A provider is one connection to its platform, with one bot, and carries every channel put on it: one bot can serve the owner's private conversation and a group's topics as separate channels. On one provider a conversation is one channel's, and an owner has at most one private channel.
+
+A provider of kind `bot` is a bot that polls an HTTP bot API for its messages and sends through the same API. It takes three options:
+
+```yaml
+options:
+  endpoint: "https://<bot API host>/bot{token}/{method}"   # required: the API's URL, as a template
+  poll_timeout: 30        # optional: how long one poll waits, in seconds; 0 to 60, 30 by default
+  message_limit: 4000     # optional: the longest message sent; 100 to 4096, 4000 by default
+```
+
+`endpoint` must end in `/bot{token}/{method}`, and must not hold either placeholder anywhere else. pao puts the provider's credential and the API method in their places, so the credential is never written in the file. A Bot API server of your own goes here too. Any other option is refused when the configuration loads.
+
+A provider of kind `gateway` is a bot that receives over a websocket gateway and sends through an HTTP API. It takes three options:
+
+```yaml
+providers:
+  - name: gw1
+    kind: gateway
+    credential_env: PAO_GATEWAY_BOT_TOKEN
+    options:
+      api: "https://<service>/api/v10"   # the HTTP API, with its version
+      gateway: "wss://<gateway host>"    # the gateway, without a query
+      message_limit: 2000                # optional: the longest message sent; 100 to 2000
+```
+
+Its channel's target is `private`, a group channel's id, or a thread's id. The bot is asked for messages in group channels and in private conversations, and for their text. The service makes the bot's owner turn on that last one, its message content intent, in the bot's settings. Without it the service closes the gateway, and pao logs that the intent is to be turned on and tries again every minute. A credential the service refuses is logged the same way. A person can write to the bot privately only where they share a group with it.
+
+The bot reads every group channel it is let into, and every message there that is not its channel's owner's is recorded as rejected. Let it into the channels it serves. A message from another bot, or one posted through a webhook, is recorded and never answered. Nothing pao sends there mentions anyone, whatever the text names, and a link in it shows no preview. A question's actions are buttons under it, up to 25. An action whose command is longer than 100 characters gets none and stays a typed command. A press is answered in a message only the presser sees, and once the question is settled its buttons are taken away and the outcome is shown under it. Photos, files and voice notes are taken as on any channel, each attachment of a message on its own, with the message's text as the first one's caption. A file asked for with `/pao file` goes to the person who asked, privately, also when they asked in a group channel, and a press of a file's button answers with the file where only the presser sees it. A link asked for with `/pao browser` goes to them privately in the same way. The bot sends a file of at most 10 MB.
+
+A person is bound on a provider, not on a channel: the sender id the platform gives is the connection's, whichever of its channels the person writes in, so `pao identity bind` takes the provider's name. pao places each message in the channel of the conversation it was written in, or for a private message, in the private channel of the person it comes from. A message that belongs to no channel is recorded as rejected under the provider's name. A node upgraded from a version that bound people on channels moves those bindings onto each channel's provider at its first start, after keeping a copy of the identity store beside it (`identity.db.pre-provider-<time>`); a person bound to two different subjects on one provider stops the start, naming both, with nothing changed. To get past it, put those channels on providers of their own again, start, revoke one of the two bindings, and put them back on one provider.
+
+A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Every line pao sends a person, in any channel, starts with `[pao]: `: a notice, a question, an error, the answer to a command or to a button, and a file's caption, so it is never taken for the agent's words. The mark is fixed. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none. Every agent belongs to a user, named in its profile (ADR-0078); an agent file without `user:` stops the node at start, naming the file:
+
+```yaml
+# agents/notes.yaml
+name: notes
+profile: claude-code-sonnet
+tags: [alice]    # its owner tag, the same person as user:
+user: alice      # only a channel alice owns may be this agent's
+```
+
+An agent carries exactly one owner tag, the tag of its user's name (ADR-0065). Any tag equal to a person's name is taken as an owner tag, so an agent carrying another person's name, or two people's names, stops the node at start, naming the agent; a save from the UI is refused the same way.
+
+A temporary agent belongs to a user too, found from whoever launched it, and carries their owner tag (ADR-0078). The operator acts for the node's owner, named in `pao.yaml`:
+
+```yaml
+# pao.yaml
+owner: alice    # the person the operator's agents belong to
+```
+
+At its first start, if no person of that name exists, pao adds the owner as a person and makes them an operator, and logs it. A person who already exists is left as they are. Until the owner has a channel of their own, pao asks and tells them on the local channel, which the UI shows.
+
+So an agent the operator spawns, from the command line, the UI, a chat command or a task the operator owns, is the owner's. `pao spawn --user <person>`, or the UI's "Belongs to", gives it to another person on the node instead; a name that is no person is refused. An agent an agent spawns is its launcher's user's. With no owner set and no user named, the operator's spawn is refused. Whoever launched a temporary agent reaches it while it exists, with no grant: it can message it, watch it and kill it, an agent's kill still asking the gate. The Access page lists it under its launcher.
+
+An agent the operator launches onto a chat channel is that channel's agent too, from the one launch: it answers what is written there, as well as talking there (ADR-0079). The local channel has no default agent, so a launch onto it binds output only. A launch onto a channel that isn't its user's, or that is a log channel, is refused before anything is made. A channel that already has an agent refuses the launch unless it says take over: `pao spawn --take-over`, `/pao spawn <recipe> [name] --take-over`, or Take over in the UI's form, which shows which agent answers there now. A launch that takes over answers on the channel until it ends, by its kill, or by its session ending while pao is down, and the agent it took the channel from then gets it back, unless the channel's default was changed in the meantime. An agent's launch, the master's for another node's agent, and a task's one-off stay output only.
+
+A person's name is a tag too: on an agent it marks the agent as theirs (ADR-0065). So a person can't be added under a name that an agent already carries as a tag, unless that agent's `user` is that person, nor under a name a recipe carries, since every agent spawned from it would carry that person's name beside its own user's. Rename the tag or pick another name for the person first. While a recipe can't be read, no one is added, since that recipe might carry the name.
+
+Setting a channel's default agent is refused unless the agent's `user` is the channel's `owner`, a temporary agent's included. An agent is the default of one channel at a time: making it another's moves it there. pao warns at start about a channel whose owner is no subject it knows, since that channel acts on nothing until the subject is added.
+
+An agent reads each message as its text alone. With one owner to a channel, who sent it is not in doubt. Where it would be, as when agents talk to each other, `message_prefix` puts the sender before it: `name` as `[alice]: text`, or `channel` as `[alice@chat]: text`, naming the channel the message came in on. `off` is the default. Set it for the node in `pao.yaml`, or for one agent in its profile, which wins. A message that came in on no channel, such as one from an agent on another node, shows the sender alone under `channel`. Before this setting, every agent read `[sender]: text`; set `message_prefix: name` in `pao.yaml` to keep that.
+
+pao reaches each person on one channel, whatever it has to tell them (ADR-0081): its questions and notices about their agents, a task's result, and the node's own messages to an operator. Each goes there once, not once per service the person is on.
+- **Choosing it:** it can be any channel the person owns, a group or a topic too. Set it when the person is added (`pao identity add <user> --permission <channel>`), later with `pao identity permission <user> [<channel>]`, or under **Edit** on the Access page.
+- **When none is chosen:** pao uses the first of the person's channels in `pao.yaml`'s order, a private one before a group's, and writes to them privately there, never into a group they didn't choose. `pao identity` and the Access page show which channel is in use.
+- **A channel that isn't theirs:** one that is not, or no longer, the person's own isn't used. pao warns and falls back to the first of theirs.
+- **Other people's agents:** only an operator answers a gate question, so a question about the agent of a person who is not an operator also goes to each operator, on their own one channel.
+- **What an agent says unprompted:** an agent's words with no conversation to answer, such as after a message from another agent, go to each person once (ADR-0087). That is their one channel, where it shows that agent's words, and otherwise the first of their channels that does, a private one before a group's. A channel shows only its own agent's words, so a person whose channels are all another agent's doesn't see them in chat. The local channel shows them too. A reply to a message still goes where the message came from, and an agent's bindings still add their own places.
+- **What an agent says working on a task:** pao's message about a task, its brief, a comment, a cancel, a trigger firing it, starts the agent's turn for the task's owner (ADR-0088). What the agent says then goes to the people the task is for, each once, in the same way: the user of the agent that owns it, or, for a task the operator owns, the operators. It never goes to the conversation that last spoke to the agent, a group included. The next message to the agent from a channel starts its turn there again.
+
+Some things are not affected:
+- an agent's stderr binding, where it has one, still decides where pao's messages about that agent go;
+- an answer to a command goes where the command was sent;
+- an agent's bindings still show its output where they name;
+- the local channel still shows the node's messages.
+
+An agent may have a log channel, off by default: name it in the agent's profile with `log_channel: <channel>`. It is shown everything the agent says at the `log` level, tool calls and detail its own channel is not shown, and what is sent to the agent too, for watching and debugging it. It must be a group or topic channel of the agent's user, and no other agent's: the user's private conversation is where pao asks its questions, and a log channel takes no input at all. Anything written there, the owner's words, a command or a button press, is rejected and recorded, and none of it reaches the agent. A log channel has no default agent, can't be the channel a person is reached on, and is shown only its agent's output, never another's or a message pao sends to every channel. `/pao log <agent> pause` (or `pao log pause <agent>`) stops sending to it, and `resume` starts again. What the agent says while it is paused is not sent later; it stays in the agent's transcript. A pause lasts until it is resumed or pao starts again.
+
+### Photos, files and voice
+
+A photo, a file, a video or an animation an admitted person sends goes to the channel's agent, or to the agent whose message it answers. pao fetches it through the channel's own connection, so the service's credential never reaches the agent, and keeps it in `<state_dir>/inbox/<agent>/`, readable by pao's user alone, never in the agent's working directory. The agent reads where it is, and the caption on the next line:
+
+```
+[photo: /var/lib/pao/state/inbox/notes/20261129T180000Z-1a2b3c4d-photo.jpg]
+what is this?
+```
+
+A file is named with its type and size: `[file report.pdf (application/pdf, 1.2 MB): <path>]`. The agent opens it by that path, which works because pao's gate allows its reads, and keeps it by copying it into its working directory with `copy_file` (see [permissions.md](permissions.md#an-agents-own-working-directory)). A caption is only ever the message's text: never a command, an address or a registration.
+
+A voice note or an audio file is transcribed, where the node has somewhere to send it. Name an OpenAI-compatible transcription endpoint, one with `/audio/transcriptions` under the URL given:
+
+```yaml
+speech:
+  url: http://stt.lan:8123/v1     # pao posts the recording to <url>/audio/transcriptions
+  language: en                    # optional: the language spoken; left out, the endpoint tells
+  secret: stt-token               # optional: a secret sent as the endpoint's bearer token
+  max_seconds: 600                # optional: the longest recording sent; 600 by default
+```
+
+The agent then reads what was said, and where the recording is kept:
+
+```
+[voice note, transcribed]: turn the hall lights off
+(recording: /var/lib/pao/state/inbox/notes/20261129T180000Z-1a2b3c4d-voice.ogg)
+```
+
+Without `speech`, a voice note or an audio file is refused, and the recording goes nowhere. A recording the endpoint can't transcribe is refused with why, and nothing is kept. Choose the endpoint knowing a person's voice goes there: one on your own network keeps it there.
+
+Kept media lasts `inbox_days`, 30 by default, and is removed at start and daily after that. An agent's empty inbox is removed with it only once the agent is gone. The management UI never serves it.
+
+Media is taken for any agent of this node, configured or temporary, and only from someone the channel admits (ADR-0080). An agent confined behind the egress plane, a task's one-off, sees its own inbox and no other agent's. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: voice without `speech`, a recording longer than `max_seconds`, a sticker or a location, media for an agent on another node, or one too large.
+
+The largest file taken is `inbox_max_mb`, 20 by default, at most 2000:
+
+```yaml
+inbox_max_mb: 100   # optional: the largest file taken, in megabytes; 20 by default
+```
+
+A file is read whole into memory before it is kept, so set it with the node's memory in mind. A channel whose service hands a bot less has the lower limit: Telegram's public Bot API hands a bot files of up to 20 MB, whatever `inbox_max_mb` says. Behind a Bot API server of your own (the provider's `endpoint`), the limit is that server's: one run in its local mode hands over more, and a file it refuses is refused with the reason it gives. Discord hands over whatever its sender could upload, so there `inbox_max_mb` is the limit.
+
+A file refused for its size is told to its sender where they sent it, with its size and the limit, and whose limit it is:
+
+```
+pao could not take the file, so it was not passed on: it is 25.3 MB, more than the 20 MB the channel hands a bot
+```
+
+Text sent with media that is refused still reaches the agent, after a note of what it was not given, and the sender is told it was passed on:
+
+```
+[a file was sent with this and not passed on: it is 25.3 MB, more than the 20 MB the channel hands a bot]
+what does rule 4 say?
+```
+
+## The file pao manages
+
+pao never writes `pao.yaml`. Settings the management UI sets go in a second file, `managed.yaml` beside `pao.yaml` unless you name another:
+
+```yaml
+managed: managed.yaml   # the default; relative to pao.yaml's directory, or an absolute path
+```
+
+With `managed: none`, pao writes no configuration and the UI changes none of those settings. The file is created on pao's first write; until then it holds nothing. It takes channels, written as in `pao.yaml`, and nothing else: any other setting in it is an error.
+
+At start, the channels of both files are joined. A channel, group or topic defined in both, by name or by number, stops pao from loading, and the error names both files; pao never picks one. pao writes the file only with content that loads and that this build's channel adapters accept, and writes it whole, so it is never half-written. Read it, back it up or delete it as you like, but don't edit it while pao runs: pao's next write replaces it. `pao config check` names it.
