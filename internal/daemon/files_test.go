@@ -5,12 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -230,4 +233,33 @@ func TestACopyRefusesAFileGivenASecondNameAfterItWasPlaced(t *testing.T) {
 	err = copyIn(rooted{dir, "a.txt", r}, rooted{dir, "b.txt", r})
 	require.Error(t, err)
 	assert.NoFileExists(t, filepath.Join(dir, "b.txt"))
+}
+
+// TestAHandedFileIsUsableByATemporaryAgentUnasked follows a file a person hands
+// a temporary agent, whose workdir is inside pao's state as a launched one's
+// is: kept in its inbox, it is the agent's own to read, and pao's copy brings
+// it into the workdir byte for byte, with nothing asked (issue #388).
+func TestAHandedFileIsUsableByATemporaryAgentUnasked(t *testing.T) {
+	state := t.TempDir()
+	work := filepath.Join(state, "temp", "tmp-x")
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-x", Workdir: work}, registry.TempInfo{Created: time.Now()}))
+	pdf := "%PDF-1.7\n\x00\xff\xfe\r\n\x1a binary"
+	b := newInbox(state, map[string]adapter.Adapter{"tg": &fetchAdapter{files: map[string]string{"f1": pdf}}}, reg, config.DefaultInboxMaxMB<<20)
+	in := mediaIn("file", "report.pdf")
+	in.Agent = "tmp-x"
+	got, err := b.Take(context.Background(), in)
+	require.NoError(t, err)
+	kept := got.Attachment.Ref
+
+	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(state, inboxDir)), kept: []string{".claude"}, fences: func() []string { return []string{state} }}
+	assert.True(t, owned.Owns("tmp-x", kept), "the kept file is its own, read unasked")
+	dst := filepath.Join(work, "incoming", "report.pdf")
+	assert.True(t, owned.Owns("tmp-x", dst), "and so is where it goes in its workdir")
+
+	require.NoError(t, ownFiles{owned}.Copy(context.Background(), access.Agent("tmp-x"), kept, dst))
+	data, err := os.ReadFile(dst)
+	require.NoError(t, err)
+	assert.Equal(t, pdf, string(data), "byte for byte")
 }
