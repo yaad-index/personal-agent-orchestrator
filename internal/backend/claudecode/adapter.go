@@ -78,23 +78,43 @@ var ownedPattern = func() []*regexp.Regexp {
 }()
 
 // The question Claude Code asks on starting in a working directory it has not
-// been told to trust, answered in two steps by where its cursor is: down from
-// "No, exit" to "Yes, I trust this folder", then confirm. Claude Code records
-// the yes for that directory alone. It may draw the question before it takes
-// keys, so a key can be lost; each step names the state it applies in, so it is
-// sent again until it takes, and Enter is only ever sent with the cursor on yes.
+// been told to trust, answered by where its cursor is: moved from the No option
+// to the Yes option next to it, then confirmed. Claude Code records the yes for
+// that directory alone.
+//
+// Its wording changes between versions ("Is this a project you created or one
+// you trust?", "Trust this folder?"), so it is known by its shape: a question
+// line about trust, then a menu of a Yes option and a No option on adjacent
+// lines, numbered or not, in either order. Each prompt names the cursor state
+// its key applies in, so the keys reach yes from either starting position,
+// Enter is only ever sent with the cursor on yes, and a key the dialog did not
+// take yet is sent again while the state stays shown.
+const (
+	trustQuestion = `(?i:trust)[^\n]*\?`
+	trustYes      = `(?:\d+\.\s*)?Yes\b`
+	trustNo       = `(?:\d+\.\s*)?No\b`
+	trustTries    = 10
+)
+
 var (
 	trustDown = backend.Prompt{
-		About:   "trust the working directory (to yes)",
-		Pattern: regexp.MustCompile(`(?ms)Is this a project you created or one you trust.*^\s*❯ No, exit\s*\n\s*Yes, I trust this folder`),
+		About:   "trust the working directory (down to yes)",
+		Pattern: regexp.MustCompile(`(?ms)` + trustQuestion + `.*^\s*❯\s*` + trustNo + `[^\n]*\n\s*` + trustYes),
 		Keys:    []string{"Down"},
-		Tries:   3,
+		Tries:   trustTries,
+	}
+	trustUp = backend.Prompt{
+		About:   "trust the working directory (up to yes)",
+		Pattern: regexp.MustCompile(`(?ms)` + trustQuestion + `.*^\s*` + trustYes + `[^\n]*\n\s*❯\s*` + trustNo),
+		Keys:    []string{"Up"},
+		Tries:   trustTries,
 	}
 	trustConfirm = backend.Prompt{
-		About:   "trust the working directory (confirm)",
-		Pattern: regexp.MustCompile(`(?ms)Is this a project you created or one you trust.*^\s*❯ Yes, I trust this folder`),
-		Keys:    []string{"Enter"},
-		Tries:   3,
+		About: "trust the working directory (confirm)",
+		Pattern: regexp.MustCompile(`(?ms)` + trustQuestion + `.*(?:^\s*❯\s*` + trustYes + `[^\n]*\n\s*` + trustNo +
+			`|^\s*` + trustNo + `[^\n]*\n\s*❯\s*` + trustYes + `)`),
+		Keys:  []string{"Enter"},
+		Tries: trustTries,
 	}
 )
 
@@ -111,7 +131,7 @@ const APIHost = "api.anthropic.com"
 func (Adapter) PassHosts(core.Profile) []string { return []string{APIHost} }
 
 func (Adapter) Prompts(core.Profile) []backend.Prompt {
-	return []backend.Prompt{trustDown, trustConfirm}
+	return []backend.Prompt{trustDown, trustUp, trustConfirm}
 }
 
 // Isolates implements backend.Adapter: Claude Code can shut out every category.
