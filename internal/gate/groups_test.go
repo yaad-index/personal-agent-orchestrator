@@ -181,3 +181,9 @@ func TestAnExecCommandIsClassifiedByTheSameGroups(t *testing.T) {
 	got, _ = levelOf(t, g, execReq("sudo rm -rf /srv"))
 	assert.Equal(t, Red, got)
 }
+
+func TestEveryShippedGroupSaysWhatAllowingItDoes(t *testing.T) {
+	for _, gr := range ShippedGroups() {
+		assert.NotEmpty(t, gr.Description, gr.Name)
+	}
+}
