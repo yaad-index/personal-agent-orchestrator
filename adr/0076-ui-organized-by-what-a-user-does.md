@@ -1,6 +1,6 @@
 # ADR 0076: The UI is organized around what a user does, not around pao's object model
 
-**Status:** Proposed (2026-12-07)
+**Status:** Implemented
 
 **Builds on:** 0047 (the UI is the primary surface for setup), 0039 (the UI is a core piece pao owns), 0056 (the UI answers the gate and watches agents), 0044 (the tag as the capability primitive), 0012 (the access matrix), 0058 (a channel is one owner's conversation). **Amends:** nothing in the model; it constrains how the existing UI presents it. **Supersedes:** nothing.
 

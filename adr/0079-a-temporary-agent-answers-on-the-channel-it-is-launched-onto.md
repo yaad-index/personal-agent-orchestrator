@@ -1,6 +1,6 @@
 # ADR 0079: A temporary agent answers on the channel it is launched onto
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented
 
 **Builds on:** 0006, 0023, 0038, 0058, 0078. **Amends:** 0006 point 1 (the channel a temporary agent is launched onto is its input as well as its output, for the operator's launch); 0023 point 3 (a channel's default agent is also set by such a launch, and taken back when the agent ends). **Supersedes:** nothing.
 

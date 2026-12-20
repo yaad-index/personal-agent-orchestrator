@@ -1,6 +1,6 @@
 # ADR 0018: On-demand remote output (Node.Watch)
 
-**Status:** Proposed (2026-11-14)
+**Status:** Implemented
 
 Extends ADR-0017.
 

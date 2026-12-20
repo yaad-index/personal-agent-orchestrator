@@ -1,6 +1,6 @@
 # ADR 0098: A skip mode runs a confined agent's local work ungated
 
-**Status:** Proposed (2026-12-13)
+**Status:** Implemented, amended by ADR-0104, ADR-0105
 
 **Amended-by:** ADR-0104 points 2 and 4 (`skip` is built on this ADR's terms but no longer requires ADR-0099's separate uid: ADR-0097's confinement is its fence, with privilege held by the user namespace; point 5's refusal without the uid no longer applies, and privilege is refused on this node and asked on another in every mode, `skip` included). ADR-0105 points 2 and 5 (`skip` no longer runs every local action ungated: a red action is asked, with a timeout, then denied, even under `skip`; confinement stays required per point 5, now the fence for green and yellow rather than the whole gate).
 

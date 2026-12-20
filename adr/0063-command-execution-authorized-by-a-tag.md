@@ -1,6 +1,6 @@
 # ADR 0063: Command execution is authorized by a tag binding a host, a user and a parsed-command scope
 
-**Status:** Accepted (2026-11-29)
+**Status:** Implemented, amended by ADR-0064, ADR-0074, ADR-0090, ADR-0091, ADR-0114
 
 **Builds on:** 0062, 0004, 0044, 0012, 0036 (point 2), 0037, 0060. **Amends:** 0004 (settles its deferred "how a denied action is surfaced back to the agent", and adds command parsing and matching to the gate), 0062 (point 3) and 0036 point 2 (point 10 below reverses their unbounded-Bash conclusion). **Supersedes:** nothing.
 

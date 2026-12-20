@@ -1,6 +1,6 @@
 # ADR 0112: A tag carries folder mounts, shared by the agents that hold it
 
-**Status:** Proposed (2026-12-19)
+**Status:** Implemented, amended by ADR-0116
 
 **Builds on:** 0065 (a tag is a named bundle an agent carries to gain a capability), 0068 (users and agents carry tags, a launch bounded by them), 0099 (an agent runs as its own uid in a mount namespace pao controls), 0006 (temporary agents), 0037 (per-agent run places pao sets up). **Relates to:** the planned "named agent" persistent-home work (track 2), whose persistence rationale this reshapes.
 

@@ -1,6 +1,6 @@
 # ADR 0094: An agent runs in a permission mode that sets the gate's default
 
-**Status:** Proposed (2026-12-12)
+**Status:** Implemented, amended by ADR-0097, ADR-0104, ADR-0105, ADR-0106
 
 **Amended-by:** ADR-0104 point 3 (auto's point-4 floor is replaced by a short deny-list that refuses; an unresolved line is no longer asked under `auto`). ADR-0105 (a mode no longer decides only the fallthrough for the agent's own local actions: every action carries a danger level green/yellow/red and the mode gates by that level across ALL actions, the agent's own and pao's tools and control-plane alike; point 4's floor becomes the shipped red/yellow sets).
 

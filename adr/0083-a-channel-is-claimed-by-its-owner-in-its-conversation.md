@@ -1,6 +1,6 @@
 # ADR 0083: A channel is claimed by its owner in its conversation
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented
 
 **Builds on:** 0058, 0020, 0055, 0019. **Amends:** 0058 point 3 (a channel defined in the UI is registered by its owner posting a one-time token in its conversation, not by a code pao sends there and the UI user enters); 0058 point 5 (a claim is answered in a conversation that is no channel, as a registration is taken there). **Supersedes:** nothing.
 

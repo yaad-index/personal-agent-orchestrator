@@ -1,6 +1,6 @@
 # ADR 0030: The governor, a natural-language front-end for operator commands
 
-**Status:** Accepted (2026-11-21)
+**Status:** Superseded by ADR-0031
 
 **Superseded-by:** ADR-0031 (the governor, shared per node and started on demand)
 

@@ -1,6 +1,6 @@
 # ADR 0108: The operator may override an account's budget status when its meter is unreadable
 
-**Status:** Accepted (2026-12-18)
+**Status:** Implemented
 
 **Builds on:** 0035 (the budget figure, the unmetered account, and the unreadable one), 0014 (budget and the gate exemption), 0068 and 0107 (one-off dispatch and recipe selection), 0062 (operator-owned tasks and standing authorization), 0022 (operator subjects), 0007 point 4 (budget in the control plane). **Amends:** 0035 (an unreadable figure is still a fault, but the operator may override the block for a bounded window). **Supersedes:** nothing.
 

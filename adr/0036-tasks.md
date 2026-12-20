@@ -1,6 +1,6 @@
 # ADR 0036: Tasks — the unit of work pao dispatches
 
-**Status:** Accepted (2026-11-21)
+**Status:** Superseded by ADR-0037
 
 **Superseded-by:** ADR-0037 (a task's secret leaves nothing in the harness's record)
 

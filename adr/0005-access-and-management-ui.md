@@ -1,6 +1,6 @@
 # ADR 0005: Access model and management UI
 
-**Status:** Accepted (2026-11-13)
+**Status:** Implemented
 
 ## Context
 

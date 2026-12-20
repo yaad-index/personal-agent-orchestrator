@@ -1,6 +1,6 @@
 # ADR 0034: The governor replies where it was asked
 
-**Status:** Accepted (2026-11-21)
+**Status:** Implemented; superseded by ADR-0048, whose removal of the governor is not built, so this is what runs
 
 **Superseded-by:** ADR-0048 (budgeting is pao-native, and the governor is removed)
 

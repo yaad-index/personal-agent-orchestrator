@@ -1,6 +1,6 @@
 # ADR 0019: Channel adapters and sender identity
 
-**Status:** Proposed (2026-11-14)
+**Status:** Implemented, superseded in part by ADR-0058
 
 **Superseded-by:** ADR-0058 (a channel is one conversation of one owner; changes points 4 and 6)
 

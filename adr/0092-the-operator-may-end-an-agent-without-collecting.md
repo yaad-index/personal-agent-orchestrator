@@ -1,6 +1,6 @@
 # ADR 0092: The operator may end a temporary agent without collecting it
 
-**Status:** Proposed (2026-12-09)
+**Status:** Implemented
 
 **Builds on:** 0006, 0084, 0089. **Amends:** 0006 point 4 (a kill always harvests before it destroys: unless the operator asks it not to). **Supersedes:** nothing.
 

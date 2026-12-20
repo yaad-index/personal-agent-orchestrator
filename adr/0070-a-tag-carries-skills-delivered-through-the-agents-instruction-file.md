@@ -1,6 +1,6 @@
 # ADR 0070: A tag carries skills, delivered through the agent's instruction file
 
-**Status:** Accepted (2026-11-30); point 3 corrected the same day: a node starting does not refuse an agent for a missing skill or an unreadable index.
+**Status:** Implemented
 
 **Builds on:** 0044 point 2 (a skill is something a tag carries, pao-provided and not one of the host-user context categories), 0065 (tags are bundles; templates and instances), 0068 (a user carries tags; a launch is bounded by them; runtime tag changes; refusal when accepted), 0025 and 0033 (what an agent's backend loads: its working directory's instructions, never the node user's skills), 0006 (temporary agents and their working directories), 0061 point 3 (an automated notice carries a label), 0069 point 2 (a setting that its template cannot serve is refused when it is accepted). **Amends:** 0065 point 1 (a bundle may also hold skills). **Supersedes:** nothing.
 

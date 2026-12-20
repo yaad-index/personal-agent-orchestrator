@@ -1,6 +1,6 @@
 # ADR 0020: Registration, adapter configuration, and the rejected-inbound record
 
-**Status:** Proposed (2026-11-16)
+**Status:** Implemented
 
 Extends ADR-0019.
 

@@ -1,6 +1,6 @@
 # ADR 0009: Communication channels (human ↔ pao)
 
-**Status:** Accepted (2026-11-13)
+**Status:** Implemented
 
 ## Context
 

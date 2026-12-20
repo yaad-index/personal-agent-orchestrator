@@ -1,6 +1,6 @@
 # ADR 0102: An upstream's credential may be a refresh token pao renews
 
-**Status:** Proposed (2026-12-15)
+**Status:** Implemented, amended by ADR-0103
 
 **Builds on:** 0053 (a proxied MCP server whose credential is a secret pao holds), 0037 (secrets and where they live), 0024 (pao as the MCP proxy), 0049 (the scrub on the way back), 0012 (default-deny). **Amends:**
 - 0053 point 1: an upstream reached over HTTP may name an OAuth 2.0 credential instead of a single secret. The binding stays the operator's.

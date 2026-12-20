@@ -1,6 +1,6 @@
 # ADR 0107: A one-off starts only from a recipe that carries the task's tags
 
-**Status:** Accepted (2026-12-18)
+**Status:** Implemented
 
 **Builds on:** 0068 point 6 (the one-off recipe selection this changes), 0036 point 3 and 0037 (a task dispatched by its tags, to a running agent or a one-off), 0006 (temporary agents and their recipes), 0044 (the tag as the single capability primitive; a secret's tag grants the right to resolve a task's secret reference), 0049 (credential injection fills the secret per run), 0060 point 3 (owner's tags read afresh). **Amends:** 0068 point 6. **Supersedes:** nothing.
 

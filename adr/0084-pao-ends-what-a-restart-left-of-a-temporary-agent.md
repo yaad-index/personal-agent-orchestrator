@@ -1,6 +1,6 @@
 # ADR 0084: pao ends what a restart left of a temporary agent
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented, amended by ADR-0093
 
 **Builds on:** 0051, 0006, 0007. **Amends:** 0051 point 2 (a temporary agent's session left by a restart is still never ended by pao on its own, but the operator ends it through pao; its working directory stays only while its session runs, and is harvested and removed once the session is gone). **Supersedes:** nothing.
 

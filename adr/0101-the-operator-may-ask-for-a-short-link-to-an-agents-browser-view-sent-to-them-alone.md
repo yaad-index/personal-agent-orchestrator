@@ -1,6 +1,6 @@
 # ADR 0101: The operator may ask for a short link to an agent's browser view, sent to them alone
 
-**Status:** Proposed (2026-12-14)
+**Status:** Implemented
 
 **Builds on:** 0100 (a per-agent upstream, and point 8, its operator surface), 0026 (operator commands from chat), 0052 (a command's file goes to its caller alone), 0012 (access), 0022 (operator subjects). **Amends:**
 - 0100 point 8. It said the operator surface is gated by an operator secret, with the agent's identity in the path as the selector. A person now reaches it by a short-lived link that pao asks for on the operator's behalf. The link is the whole capability and selects the session itself. The agent's identity does not appear in it.

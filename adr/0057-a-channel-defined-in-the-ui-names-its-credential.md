@@ -1,6 +1,6 @@
 # ADR 0057: A channel defined in the UI names its credential; the UI never handles one
 
-**Status:** Accepted
+**Status:** Implemented, superseded in part by ADR-0058
 
 **Superseded-by:** ADR-0058 (a channel is one conversation of one owner; the credential reference moves to the provider, points 2-3)
 

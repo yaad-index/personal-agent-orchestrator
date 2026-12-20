@@ -1,6 +1,6 @@
 # ADR 0015: Profile inheritance and the account
 
-**Status:** Accepted (2026-11-13)
+**Status:** Implemented, amended by ADR-0065
 
 ## Context
 

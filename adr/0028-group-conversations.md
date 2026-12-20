@@ -1,6 +1,6 @@
 # ADR 0028: Group conversations, operator-only first
 
-**Status:** Accepted (2026-11-20)
+**Status:** Superseded by ADR-0029
 
 **Superseded-by:** ADR-0029 (output routing), 2026-11-20
 

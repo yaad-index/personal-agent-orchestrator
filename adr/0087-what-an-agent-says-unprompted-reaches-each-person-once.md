@@ -1,6 +1,6 @@
 # ADR 0087: What an agent says unprompted reaches each person once
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented, amended by ADR-0088
 
 **Builds on:** 0029, 0058, 0081. **Amends:** 0029 point 2 (output with no origin goes to each person once, until it goes only to standing bindings); 0081 point 4 (an agent's own output follows its bindings and, with no origin, the one-channel rule). **Supersedes:** nothing.
 

@@ -1,6 +1,6 @@
 # ADR 0004: The approval gate
 
-**Status:** Accepted (2026-11-13)
+**Status:** Partially implemented; amended by ADR-0062, ADR-0063, ADR-0085, ADR-0094, ADR-0105
 
 **Amended-by:** ADR-0105 point 4 (an unanswered question no longer waits without bound: every ask auto-denies after a configurable timeout, default 10 minutes, `0` restoring the unbounded wait).
 

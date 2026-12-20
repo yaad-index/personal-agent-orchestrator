@@ -1,6 +1,6 @@
 # ADR 0082: A node starts with its owner as operator and manages its channels
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented
 
 **Builds on:** 0078, 0022, 0055, 0081. **Amends:** 0022 point 2 (the node's owner is created flagged operator at the node's first start); 0055 points 1 and 5 (the managed file is on unless turned off, not off unless named); 0081 point 3 (an operator with no channel pao can show a message in is reached on the channels no one owns). **Supersedes:** nothing.
 

@@ -1,6 +1,6 @@
 # ADR 0088: A task's turn belongs to its owner
 
-**Status:** Proposed (2026-12-09)
+**Status:** Implemented
 
 **Builds on:** 0029, 0061, 0081, 0087. **Amends:** 0029 point 2 (a turn pao starts with a message about a task has no origin, whatever conversation spoke to the agent before); 0087 (what an agent says in a task's turn reaches only the people the task is for). **Supersedes:** nothing.
 

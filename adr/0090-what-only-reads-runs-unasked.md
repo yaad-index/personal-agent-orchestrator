@@ -1,6 +1,6 @@
 # ADR 0090: What only reads runs unasked: plain calls of known readers, a web search, a fetch of the web
 
-**Status:** Proposed (2026-12-09)
+**Status:** Implemented
 
 **Builds on:** 0004, 0063, 0085. **Amends:** 0063 point 10 (a risk level never admits a shell command: a line of plain calls of known readers is a read). **Supersedes:** nothing.
 

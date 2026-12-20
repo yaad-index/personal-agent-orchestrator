@@ -1,6 +1,6 @@
 # ADR 0032: The governor's questions and notices go to its requester
 
-**Status:** Accepted (2026-11-21)
+**Status:** Superseded by ADR-0034
 
 **Superseded-by:** ADR-0034 (the governor replies where it was asked)
 
