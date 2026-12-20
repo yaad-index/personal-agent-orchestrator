@@ -26,9 +26,10 @@ func OperatorAnswered(d gate.Decision) bool { return d.Allow && d.Via == "operat
 // operator's tasks and triggers (ADR-0073 point 1).
 func (s *Service) IsTaskAdmin(who access.Subject) bool { return s.admin(who) }
 
-// CreateForOperator makes an open task the operator owns, at the asking of who,
-// an agent carrying a task-admin tag (ADR-0073). It is checked as a task the
-// operator makes is, never against who's own tags: the operator must hold each
+// CreateForOperator makes an open task the operator owns, or a draft where n
+// asks for one (ADR-0115), at the asking of who, an agent carrying a
+// task-admin tag (ADR-0073). It is checked as a task the operator makes is,
+// never against who's own tags: the operator must hold each
 // tag, it may not carry a task-admin tag, and a parent must be a task in who's
 // view (point 2). It carries no secret (point 3). The gate is always asked,
 // with the whole task (point 4); a task no operator answered for starts
@@ -47,9 +48,9 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 		return Task{}, err
 	}
 	t := Task{
-		ID: id, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How,
+		ID: id, Title: n.title(), Description: n.Description, Done: n.Done, How: n.How,
 		Tags: n.Tags, Owner: access.Operator.String(), Maker: who.String(), Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk,
-		Status: Open, Created: at, Updated: at, Priority: n.Priority,
+		Status: n.status(), Created: at, Updated: at, Priority: n.Priority,
 	}
 	// A priority the agent names is checked against what it may give: an
 	// exempt one is the operator's alone (ADR-0113 point 4). One it leaves out
@@ -75,10 +76,14 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 		}
 	}
 	// Whoever answers the gate sees the whole of the task, and whose it will be.
-	d, err := s.decide(ctx, who, ActionCreateForOperator, map[string]any{
+	detail := map[string]any{
 		"owner": t.Owner, "title": t.Title, "description": t.Description, "done": t.Done, "how": t.How,
 		"tags": t.Tags, "parent": t.Parent, "tools": t.Attachments.Tools, "scripts": t.Attachments.Scripts, "still_ask": t.StillAsk, "priority": t.Priority,
-	})
+	}
+	if n.Draft {
+		detail["draft"] = true
+	}
+	d, err := s.decide(ctx, who, ActionCreateForOperator, detail)
 	if err != nil {
 		return Task{}, err
 	}

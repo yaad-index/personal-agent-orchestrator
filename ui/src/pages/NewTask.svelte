@@ -23,12 +23,14 @@
   let error = $state("");
   // set once the operator tries to create it with something still missing
   let tried = $state(false);
+  // a draft is kept, not handed out, and needs only what to do (ADR-0115)
+  let asDraft = $state(false);
   const lacks = $derived(
     lacking([
-      [!title.trim(), { name: "a title", id: "t-title" }],
+      [!title.trim() && !asDraft, { name: "a title", id: "t-title" }],
       [!description.trim(), { name: "what to do", id: "t-desc" }],
-      [!done.trim(), { name: "when it is done", id: "t-done" }],
-      [tags.length === 0, { name: "a tag", id: "t-tags" }],
+      [!done.trim() && !asDraft, { name: "when it is done", id: "t-done" }],
+      [tags.length === 0 && !asDraft, { name: "a tag", id: "t-tags" }],
     ]),
   );
 
@@ -72,6 +74,7 @@
         parent: parent.trim() || undefined,
         attachments: { tools: list(tools), scripts: list(scripts), secret: secret.trim() || undefined },
         still_ask: stillAsk || undefined,
+        draft: asDraft || undefined,
       });
       location.hash = "#/tasks/" + encodeURIComponent(t.id);
     } catch (err) {
@@ -125,7 +128,8 @@
         </div>
       </details>
       <div class="mt-4 flex flex-wrap items-center gap-3">
-        <button class="d-btn d-btn-primary" type="submit" disabled={busy}>{busy ? "Creating…" : "Create task"}</button>
+        <button class="d-btn d-btn-primary" type="submit" disabled={busy}>{busy ? "Creating…" : asDraft ? "Save draft" : "Create task"}</button>
+        <label class="flex items-center gap-2 text-sm"><input class="d-checkbox d-checkbox-sm" type="checkbox" bind:checked={asDraft} /> Keep as a draft: no one picks it up until you promote it, and only what to do is needed</label>
         {#if lacks.length}<p class={["text-sm", tried ? "text-error" : "opacity-70"]} role="status">{stillNeeded(lacks)}</p>{/if}
       </div>
     </div>

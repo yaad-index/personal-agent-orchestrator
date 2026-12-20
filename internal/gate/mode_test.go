@@ -99,7 +99,7 @@ func TestTheModeReachesPaosOwnActionsAndTheExecToolByTheirLevel(t *testing.T) {
 			[]Request{req("pao.cal__list_events", `{}`), req("pao.list_tasks", `{}`), execReq("uptime")},
 			[]Request{req("pao.home__turn_on", `{"entity":"x"}`), req("pao.route", `{"to":"b","text":"t"}`), req("pao.create_task", `{"title":"t"}`)}},
 		{core.ModeSkip,
-			[]Request{req("pao.cal__list_events", `{}`), req("pao.list_tasks", `{}`), execReq("uptime"), req("pao.home__turn_on", `{"entity":"x"}`), req("pao.route", `{"to":"b","text":"t"}`), req("pao.create_task", `{"title":"t"}`)},
+			[]Request{req("pao.cal__list_events", `{}`), req("pao.list_tasks", `{}`), execReq("uptime"), req("pao.home__turn_on", `{"entity":"x"}`), req("pao.route", `{"to":"b","text":"t"}`), req("pao.create_task", `{"title":"t"}`), req("pao.promote_task", `{"id":"t-20261121-183000-abcdef"}`)},
 			nil},
 	} {
 		m := tc.mode
@@ -147,6 +147,7 @@ func TestPaosControlPlaneAndFilesTheAgentDoesNotOwnAreRed(t *testing.T) {
 			req("pao.spawn", `{"recipe":"r"}`),
 			req("pao.kill", `{"name":"b"}`),
 			req("pao.create_operator_task", `{"title":"t"}`),
+			req("pao.promote_operator_task", `{"id":"t-20261121-183000-abcdef","owner":"operator"}`),
 			req("pao.set_operator_trigger", `{"name":"t"}`),
 			req("pao.fire_trigger", `{"name":"t"}`),
 			req("pao.copy_file", `{"from":"/pao/secret.key","to":"/wd/a/x"}`),

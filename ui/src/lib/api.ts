@@ -423,7 +423,7 @@ export interface Left {
 }
 export const leftAgents = () => call<Left[]>("GET", "/v1/temp/left");
 
-export type TaskStatus = "open" | "paused" | "assigned" | "running" | "blocked" | "done" | "failed" | "canceled";
+export type TaskStatus = "draft" | "open" | "paused" | "assigned" | "running" | "blocked" | "done" | "failed" | "canceled";
 
 export interface TaskAttachments {
   tools?: string[];
@@ -478,6 +478,8 @@ export interface NewTask {
   parent?: string;
   attachments?: TaskAttachments;
   still_ask?: boolean;
+  // record it without handing it out until it is promoted (ADR-0115)
+  draft?: boolean;
 }
 
 export const tasks = () => call<Task[]>("GET", "/v1/tasks");
@@ -485,6 +487,7 @@ export const getTask = (id: string) => call<Task>("GET", `/v1/tasks/${encodeURIC
 export const createTask = (t: NewTask) => call<Task>("POST", "/v1/tasks", t);
 export const resumeTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/resume`);
 export const acceptTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/accept`);
+export const promoteTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/promote`);
 export const cancelTask = (id: string, reason: string) =>
   call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/cancel`, { reason });
 
@@ -903,6 +906,8 @@ export interface TaskEdit {
   description?: string;
   done?: string;
   how?: string;
+  // a draft's tags (ADR-0115 point 2)
+  tags?: string[];
 }
 
 const taskPath = (id: string) => `/v1/tasks/${encodeURIComponent(id)}`;

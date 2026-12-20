@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,6 +25,24 @@ type TasksCmd struct {
 	Release  TasksReleaseCmd  `cmd:"" help:"Take a task back from its assignee, to be dispatched afresh."`
 	Accept   TasksAcceptCmd   `cmd:"" help:"Accept a task as it stands, its text and comments, so its runs are under standing authorization again."`
 	Priority TasksPriorityCmd `cmd:"" help:"Change a task's priority, waiting or worked; it takes effect at the next dispatch."`
+	Promote  TasksPromoteCmd  `cmd:"" help:"Promote a draft into an open task, to be dispatched."`
+}
+
+// TasksPromoteCmd promotes a draft as the operator.
+type TasksPromoteCmd struct {
+	NodeFlags
+	ID string `arg:"" help:"The draft's id."`
+}
+
+// Run implements tasks promote.
+func (c TasksPromoteCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksPromoteCmd) run(w io.Writer) error {
+	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
+		ctx, cancel := opCtx()
+		defer cancel()
+		return cl.PromoteTask(ctx, c.ID)
+	})
 }
 
 // TasksPriorityCmd changes a task's priority as the operator.
@@ -66,11 +85,12 @@ func (c TasksCommentCmd) run(w io.Writer) error {
 // that field.
 type TasksEditCmd struct {
 	NodeFlags
-	ID          string  `arg:"" help:"The task's id."`
-	Title       *string `help:"The new title."`
-	Description *string `help:"The new description."`
-	Done        *string `help:"The new definition of done."`
-	How         *string `help:"The new how."`
+	ID          string   `arg:"" help:"The task's id."`
+	Title       *string  `help:"The new title."`
+	Description *string  `help:"The new description."`
+	Done        *string  `help:"The new definition of done."`
+	How         *string  `help:"The new how."`
+	Tag         []string `help:"A draft's tag, the tags given replacing its own. Repeat for more."`
 }
 
 // Run implements tasks edit.
@@ -80,7 +100,11 @@ func (c TasksEditCmd) run(w io.Writer) error {
 	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
-		return cl.EditTask(ctx, c.ID, local.EditTaskJSON{Title: c.Title, Description: c.Description, Done: c.Done, How: c.How})
+		e := local.EditTaskJSON{Title: c.Title, Description: c.Description, Done: c.Done, How: c.How}
+		if len(c.Tag) > 0 {
+			e.Tags = &c.Tag
+		}
+		return cl.EditTask(ctx, c.ID, e)
 	})
 }
 
@@ -285,10 +309,10 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 // TasksCreateCmd creates a task as the operator.
 type TasksCreateCmd struct {
 	NodeFlags
-	Title       string   `required:"" help:"A short one-line name."`
+	Title       string   `help:"A short one-line name; required but on a draft, whose title is otherwise its description's first line."`
 	Description string   `required:"" help:"What to do."`
-	Done        string   `required:"" help:"The definition of done."`
-	Tag         []string `required:"" help:"A tag of the agents that may run it. Repeat for more."`
+	Done        string   `help:"The definition of done; required but on a draft."`
+	Tag         []string `help:"A tag of the agents that may run it; required but on a draft. Repeat for more."`
 	How         string   `help:"The skill, tool or template it is done with."`
 	Parent      string   `help:"The task this one is created from."`
 	Tool        []string `help:"A tool it uses. Repeat for more."`
@@ -297,12 +321,16 @@ type TasksCreateCmd struct {
 	Checkout    string   `help:"A ref of the recipe's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit. The task then runs only on an agent started for it."`
 	StillAsk    bool     `help:"Ask before its calls even where it would run unattended."`
 	Priority    string   `help:"One of the node's priorities; the node's default when left out."`
+	Draft       bool     `help:"Record it as a draft, never dispatched until it is promoted (pao tasks promote)."`
 }
 
 // Run implements tasks create.
 func (c TasksCreateCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksCreateCmd) run(w io.Writer) error {
+	if !c.Draft && (c.Title == "" || c.Done == "" || len(c.Tag) == 0) {
+		return errors.New("--title, --done and --tag are required, but on a --draft")
+	}
 	cl, err := c.client()
 	if err != nil {
 		return err
@@ -312,7 +340,7 @@ func (c TasksCreateCmd) run(w io.Writer) error {
 	t, err := cl.CreateTask(ctx, local.NewTaskJSON{
 		Title: c.Title, Description: c.Description, Done: c.Done, Tags: c.Tag, How: c.How, Parent: c.Parent,
 		Attachments: task.Attachments{Tools: c.Tool, Scripts: c.Script, Secret: c.Secret, Checkout: c.Checkout}, StillAsk: c.StillAsk,
-		Priority: c.Priority,
+		Priority: c.Priority, Draft: c.Draft,
 	})
 	if err != nil {
 		return err

@@ -14,19 +14,26 @@ export const list = (v: string) =>
     .filter(Boolean);
 
 // editOf is the edit that takes a task's text to the draft: only the fields
-// that differ, so an edit never rewrites a field nobody changed.
-export function editOf(t: { title: string; description: string; done: string; how?: string }, d: { title: string; description: string; done: string; how: string }) {
-  const out: { title?: string; description?: string; done?: string; how?: string } = {};
+// that differ, so an edit never rewrites a field nobody changed. Tags are
+// edited only on a task that is itself a draft (ADR-0115 point 2).
+export function editOf(
+  t: { title: string; description: string; done: string; how?: string; tags?: string[] },
+  d: { title: string; description: string; done: string; how: string; tags?: string[] },
+) {
+  const out: { title?: string; description?: string; done?: string; how?: string; tags?: string[] } = {};
   if (d.title !== t.title) out.title = d.title;
   if (d.description !== t.description) out.description = d.description;
   if (d.done !== t.done) out.done = d.done;
   if (d.how !== (t.how ?? "")) out.how = d.how;
+  if (d.tags && d.tags.join(",") !== (t.tags ?? []).join(",")) out.tags = d.tags;
   return out;
 }
 
 // statusText says where a task stands, in words.
 export function statusText(s: TaskStatus, assignee?: string): string {
   switch (s) {
+    case "draft":
+      return "draft, not handed out";
     case "open":
       return "waiting for an agent";
     case "assigned":

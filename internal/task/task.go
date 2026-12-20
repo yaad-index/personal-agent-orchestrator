@@ -34,10 +34,13 @@ const (
 	// one-off's run paused this way keeps its assignee until the one-off is
 	// removed (ADR-0062 point 4).
 	Paused Status = "paused"
+	// Draft is a task recorded but never dispatched until it is promoted
+	// (ADR-0115 point 1): it reaches no agent and may be incomplete.
+	Draft Status = "draft"
 )
 
 // Statuses are every status, in a task's usual order.
-var Statuses = []Status{Open, Paused, Assigned, Running, Blocked, Done, Failed, Canceled}
+var Statuses = []Status{Draft, Open, Paused, Assigned, Running, Blocked, Done, Failed, Canceled}
 
 // Valid reports whether s is a known status.
 func (s Status) Valid() bool { return slices.Contains(Statuses, s) }
@@ -204,8 +207,12 @@ func NewID(at time.Time) (string, error) {
 // can never name a path outside the store.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
-// Validate reports whether the task is complete and well formed.
+// Validate reports whether the task is complete and well formed. A draft
+// need not carry a definition of done or tags (ADR-0115 point 2): the full
+// shape is checked when it is promoted, by Validate on it as open. Nor need a
+// canceled task, which may be a draft canceled: it runs nothing either.
 func (t Task) Validate() error {
+	draft := t.Status == Draft || t.Status == Canceled
 	if !ValidID(t.ID) {
 		return fmt.Errorf("id %q is not a task id", t.ID)
 	}
@@ -215,13 +222,13 @@ func (t Task) Validate() error {
 	if strings.TrimSpace(t.Description) == "" || len(t.Description) > MaxText {
 		return fmt.Errorf("description must be 1 to %d bytes", MaxText)
 	}
-	if strings.TrimSpace(t.Done) == "" || len(t.Done) > MaxText {
+	if (!draft && strings.TrimSpace(t.Done) == "") || len(t.Done) > MaxText {
 		return fmt.Errorf("done, the definition of done, must be 1 to %d bytes", MaxText)
 	}
 	if len(t.How) > MaxText {
 		return fmt.Errorf("how must be at most %d bytes", MaxText)
 	}
-	if len(t.Tags) == 0 {
+	if len(t.Tags) == 0 && !draft {
 		return errors.New("at least one tag is required: tags decide where a task runs")
 	}
 	if err := names("tag", t.Tags); err != nil {
@@ -263,8 +270,8 @@ func (t Task) Validate() error {
 		switch {
 		case e.Kind != EntryComment && e.Kind != EntryStatus && e.Kind != EntryLog && e.Kind != EntryEdit:
 			return fmt.Errorf("log[%d]: kind %q is not comment, status, log or edit", i, e.Kind)
-		case e.Kind == EntryEdit && !slices.Contains(EditFields, e.Field) && e.Field != FieldPriority:
-			return fmt.Errorf("log[%d]: an edit names a field of title, description, done, how or priority, not %q", i, e.Field)
+		case e.Kind == EntryEdit && !slices.Contains(EditFields, e.Field) && e.Field != FieldPriority && e.Field != FieldTags:
+			return fmt.Errorf("log[%d]: an edit names a field of title, description, done, how, tags or priority, not %q", i, e.Field)
 		case e.Kind != EntryEdit && e.Field != "":
 			return fmt.Errorf("log[%d]: only an edit entry names a field", i)
 		case e.Kind == EntryEdit && len(e.Text) > MaxText:

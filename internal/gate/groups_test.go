@@ -55,8 +55,8 @@ func TestTheShippedGroupsClassifyWhat0110Did(t *testing.T) {
 		assert.Equal(t, want, got, line)
 	}
 	for tool, want := range map[string]Level{
-		"pao.spawn": Red, "pao.kill": Red, "pao.create_operator_task": Red, "pao.set_operator_trigger": Red, "pao.fire_trigger": Red,
-		"pao.route": Yellow, "pao.create_task": Yellow, "pao.release_task": Yellow,
+		"pao.spawn": Red, "pao.kill": Red, "pao.create_operator_task": Red, "pao.promote_operator_task": Red, "pao.set_operator_trigger": Red, "pao.fire_trigger": Red,
+		"pao.route": Yellow, "pao.create_task": Yellow, "pao.promote_task": Yellow, "pao.release_task": Yellow,
 		"pao.list_tasks": Green,
 	} {
 		got, _ := levelOf(t, g, req(tool, `{}`))

@@ -29,6 +29,9 @@ type NewTaskJSON struct {
 	// Priority is one of the node's priorities; empty is its default
 	// (ADR-0113).
 	Priority string `json:"priority,omitempty"`
+	// Draft records it without dispatching it until it is promoted
+	// (ADR-0115).
+	Draft bool `json:"draft,omitempty"`
 }
 
 // PriorityTaskJSON is a change of a task's priority.
@@ -57,6 +60,8 @@ type TasksAPI interface {
 	Accept(ctx context.Context, id string) (TaskJSON, error)
 	// SetPriority changes a task's priority (ADR-0113 point 5).
 	SetPriority(ctx context.Context, id, priority string) (TaskJSON, error)
+	// Promote turns a draft into an open task (ADR-0115 point 3).
+	Promote(ctx context.Context, id string) (TaskJSON, error)
 }
 
 // CommentTaskJSON is a comment on a task.
@@ -70,6 +75,8 @@ type EditTaskJSON struct {
 	Description *string `json:"description,omitempty"`
 	Done        *string `json:"done,omitempty"`
 	How         *string `json:"how,omitempty"`
+	// Tags are a draft's new tags (ADR-0115 point 2).
+	Tags *[]string `json:"tags,omitempty"`
 }
 
 // WithTasks serves the task routes.
@@ -89,6 +96,11 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/tasks/{id}/release", s.auth(s.releaseTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/accept", s.auth(s.acceptTask))
 	mux.HandleFunc("PUT /v1/tasks/{id}/priority", s.auth(s.priorityTask))
+	mux.HandleFunc("POST /v1/tasks/{id}/promote", s.auth(s.promoteTask))
+}
+
+func (s *Server) promoteTask(w http.ResponseWriter, r *http.Request) {
+	s.taskReply(w)(s.tasks.Promote(r.Context(), r.PathValue("id")))
 }
 
 func (s *Server) commentTask(w http.ResponseWriter, r *http.Request) {
@@ -283,6 +295,13 @@ func (c *Client) ReleaseTask(ctx context.Context, id, reason string) (TaskJSON, 
 func (c *Client) AcceptTask(ctx context.Context, id string) (TaskJSON, error) {
 	var out TaskJSON
 	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/accept", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// PromoteTask turns a draft into an open task, as the operator.
+func (c *Client) PromoteTask(ctx context.Context, id string) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/promote", nil, http.StatusOK, &out)
 	return out, err
 }
 

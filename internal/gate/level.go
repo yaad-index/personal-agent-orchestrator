@@ -149,7 +149,7 @@ func ShippedGroups() []Group {
 			Commands:    []string{"sudo", "su", "doas", "pkexec"}},
 		{Name: "control-plane", Level: Red,
 			Description: "Starts or stops agents, or sets work and triggers that run as the operator.",
-			Tools:       []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.set_operator_trigger", "pao.fire_trigger"}},
+			Tools:       []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.promote_operator_task", "pao.set_operator_trigger", "pao.fire_trigger"}},
 		// The tools a node posts publicly with are its own upstream servers',
 		// which pao cannot name ahead of time; an upstream tool is yellow
 		// anyway unless the node reads it as a read.
@@ -157,7 +157,7 @@ func ShippedGroups() []Group {
 			Description: "Posts publicly as the operator: others can see it, and it may not be taken back."},
 		{Name: "pao-writes", Level: Yellow,
 			Description: "Sends a message on, or creates or changes a task, which another agent may then act on.",
-			Tools:       []string{"pao.route", "pao.create_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.release_task"}},
+			Tools:       []string{"pao.route", "pao.create_task", "pao.promote_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.release_task"}},
 	}
 }
 

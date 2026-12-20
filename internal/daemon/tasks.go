@@ -35,7 +35,7 @@ type taskAPI struct{ svc *task.Service }
 var _ local.TasksAPI = taskAPI{}
 
 func (a taskAPI) Create(ctx context.Context, n local.NewTaskJSON) (local.TaskJSON, error) {
-	t, err := a.svc.Create(ctx, access.Operator, task.New{Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority})
+	t, err := a.svc.Create(ctx, access.Operator, task.New{Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
 	if err != nil {
 		return local.TaskJSON{}, err
 	}
@@ -80,7 +80,7 @@ func (a taskAPI) Comment(ctx context.Context, id, text string) (local.TaskJSON, 
 }
 
 func (a taskAPI) Edit(ctx context.Context, id string, e local.EditTaskJSON) (local.TaskJSON, error) {
-	return entry(a.svc.EditTask(ctx, access.Operator, id, task.Edit{Title: e.Title, Description: e.Description, Done: e.Done, How: e.How}))
+	return entry(a.svc.EditTask(ctx, access.Operator, id, task.Edit{Title: e.Title, Description: e.Description, Done: e.Done, How: e.How, Tags: e.Tags}))
 }
 
 func (a taskAPI) Release(ctx context.Context, id, reason string) (local.TaskJSON, error) {
@@ -93,6 +93,10 @@ func (a taskAPI) Accept(ctx context.Context, id string) (local.TaskJSON, error) 
 
 func (a taskAPI) SetPriority(ctx context.Context, id, priority string) (local.TaskJSON, error) {
 	return entry(a.svc.SetPriority(ctx, access.Operator, id, priority))
+}
+
+func (a taskAPI) Promote(ctx context.Context, id string) (local.TaskJSON, error) {
+	return entry(a.svc.Promote(ctx, access.Operator, id))
 }
 
 // entry is a task that is not over, as the local channel serves it.

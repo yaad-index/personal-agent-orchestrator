@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getTask, cancelTask, resumeTask, acceptTask, commentTask, editTask, releaseTask, type Task } from "../lib/api";
+  import { getTask, cancelTask, resumeTask, acceptTask, promoteTask, commentTask, editTask, releaseTask, type Task } from "../lib/api";
   import { editOf, terminal, warns, statusText } from "../lib/tasks";
   import { lacking, showFirst, stillNeeded } from "../lib/forms";
+  import TagPicker from "../components/TagPicker.svelte";
 
   let { id, onLost }: { id: string; onLost: (err: unknown) => void } = $props();
   let t: Task | null = $state(null);
@@ -12,8 +13,9 @@
   let notice = $state("");
   let comment = $state("");
   let releaseReason = $state("");
-  // the text being edited; null when the edit form is closed
-  let draft = $state<{ title: string; description: string; done: string; how: string } | null>(null);
+  // the text being edited; null when the edit form is closed. It carries tags
+  // only when the task is a draft, which needs no definition of done yet.
+  let draft = $state<{ title: string; description: string; done: string; how: string; tags?: string[] } | null>(null);
   // set once the operator tries to save an edit with something missing
   let tried = $state(false);
 
@@ -22,7 +24,7 @@
       ? lacking([
           [!draft.title.trim(), { name: "a title", id: "e-title" }],
           [!draft.description.trim(), { name: "what to do", id: "e-description" }],
-          [!draft.done.trim(), { name: "when it is done", id: "e-done" }],
+          [!draft.done.trim() && !draft.tags, { name: "when it is done", id: "e-done" }],
         ])
       : [],
   );
@@ -50,6 +52,9 @@
       busy = false;
     }
   }
+
+  // promote hands a draft out as a new task: it is checked as one then
+  const promote = () => act(() => promoteTask(id), "Promoted: it is open and will be handed out.", "Could not promote the draft.");
 
   async function accept() {
     busy = true;
@@ -93,7 +98,7 @@
 
   function openEdit() {
     if (!t) return;
-    draft = { title: t.title, description: t.description, done: t.done, how: t.how ?? "" };
+    draft = { title: t.title, description: t.description, done: t.done, how: t.how ?? "", tags: t.status === "draft" ? [...t.tags] : undefined };
     tried = false;
   }
 
@@ -164,6 +169,14 @@
         <button class="d-btn d-btn-sm d-btn-warning" disabled={busy} onclick={accept}>{busy ? "Accepting…" : "Accept it"}</button>
       </div>
     {/if}
+    {#if t.status === "draft"}
+      <div class="flex flex-wrap items-center justify-between gap-3 rounded-box border-l-4 border-info bg-info/15 p-4">
+        <p class="max-w-3xl text-sm">
+          <strong>Draft.</strong> It is kept here and handed out to no one until you promote it. Promoting checks it as a new task: it needs when it is done and what it may use.
+        </p>
+        <button class="d-btn d-btn-sm d-btn-info" disabled={busy} onclick={promote}>{busy ? "Promoting…" : "Promote"}</button>
+      </div>
+    {/if}
     {#if t.status === "paused"}
       <div class="flex flex-wrap items-center justify-between gap-3 rounded-box border-l-4 border-warning bg-warning/15 p-4">
         <p class="max-w-3xl text-sm">
@@ -179,9 +192,9 @@
           <div class="d-card-body gap-3 p-5">
             <dl class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">
               <dt class="opacity-70">What to do</dt><dd class="wrap-any whitespace-pre-wrap">{t.description}</dd>
-              <dt class="opacity-70">Done when</dt><dd class="wrap-any whitespace-pre-wrap">{t.done}</dd>
+              <dt class="opacity-70">Done when</dt><dd class="wrap-any whitespace-pre-wrap">{t.done || "not set yet"}</dd>
               {#if t.how}<dt class="opacity-70">How</dt><dd class="wrap-any">{t.how}</dd>{/if}
-              <dt class="opacity-70">Uses</dt><dd>what {t.tags.join(", ")} allow{t.tags.length === 1 ? "s" : ""}</dd>
+              <dt class="opacity-70">Uses</dt><dd>{#if t.tags.length}what {t.tags.join(", ")} allow{t.tags.length === 1 ? "s" : ""}{:else}nothing set yet{/if}</dd>
               <dt class="opacity-70">Who works on it</dt>
               <dd>{t.assignee ?? "no one yet"}{t.one_off ? (t.removed ? " (started for it, now ended)" : " (started just for it)") : ""}</dd>
               {#if t.attachments?.tools?.length}<dt class="opacity-70">Also uses</dt><dd>{t.attachments.tools.join(", ")}</dd>{/if}
@@ -236,7 +249,7 @@
             <div class="d-card-body gap-2 p-5">
               <h2 class="d-card-title text-lg">Change it</h2>
               {#if !draft}
-                <p class="text-sm opacity-70">The title, what to do, when it is done, or how. The log keeps the earlier text{t.assignee ? `, and ${t.assignee} is told` : ""}.</p>
+                <p class="text-sm opacity-70">The title, what to do, when it is done, or how{t.status === "draft" ? ", and what it may use" : ""}. The log keeps the earlier text{t.assignee ? `, and ${t.assignee} is told` : ""}.</p>
                 <button class="d-btn d-btn-sm d-btn-outline self-start" disabled={busy} onclick={openEdit}>Change the text</button>
               {:else}
                 <form class="flex flex-col gap-2" novalidate onsubmit={saveEdit}>
@@ -248,6 +261,9 @@
                   <textarea class="d-textarea w-full" id="e-done" rows="3" bind:value={draft.done}></textarea>
                   {@render field("e-how", "How (optional): the skill, tool or template it is done with")}
                   <input class="d-input w-full" id="e-how" bind:value={draft.how} />
+                  {#if draft.tags}
+                    <div class="mt-1"><TagPicker bind:value={draft.tags} id="e-tags" mode="held" legend="What it may use: an agent carrying these can run it" {onLost} /></div>
+                  {/if}
                   {#if lacks.length}<p class={["text-sm", tried ? "text-error" : "opacity-70"]} role="status">{stillNeeded(lacks)}</p>{/if}
                   <div class="flex gap-2">
                     <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
