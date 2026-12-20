@@ -36,6 +36,13 @@ type agentTagger struct {
 	// unmount takes back from a running agent the folders it no longer
 	// carries a tag for (ADR-0112 point 6); nil takes none back.
 	unmount func(ctx context.Context, agent string, tags []string)
+	// memory is the memory folder tags give an agent, refused where they give
+	// more than one (ADR-0116 point 4); nil gives none.
+	memory func(tags []string) (string, error)
+	// remember restarts an agent whose memory folder its tags no longer give,
+	// so its session does not write memory where the folder is no longer
+	// mounted (ADR-0116 point 5); nil restarts none.
+	remember func(ctx context.Context, agent string)
 }
 
 func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) ([]string, error) {
@@ -54,14 +61,16 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 	if p.Node != "" {
 		return nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q runs on node %s; change its tags there", name, p.Node)}
 	}
+	if a.memory != nil {
+		// Refused before anything is written: the tags it would carry give it
+		// one memory folder at most (ADR-0116 point 4).
+		if _, err := a.memory(changedTags(p.Tags, c)); err != nil {
+			return nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
+		}
+	}
 	var after []string
 	if _, temp := a.reg.TempOf(name); temp {
-		after = slices.DeleteFunc(slices.Clone(p.Tags), func(t string) bool { return slices.Contains(c.Remove, t) })
-		for _, t := range c.Add {
-			if !slices.Contains(after, t) {
-				after = append(after, t)
-			}
-		}
+		after = changedTags(p.Tags, c)
 		if a.retag != nil {
 			if err := a.retag(name, after); err != nil {
 				return nil, err
@@ -102,5 +111,23 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 	if len(lost) > 0 && a.pause != nil {
 		a.pause(ctx, name, lost)
 	}
+	if len(lost) > 0 && a.memory != nil && a.remember != nil {
+		was, _ := a.memory(before)
+		now, _ := a.memory(after)
+		if was != "" && was != now {
+			a.remember(ctx, name)
+		}
+	}
 	return after, nil
+}
+
+// changedTags are tags with c's removals taken out and its additions put in.
+func changedTags(tags []string, c local.TagChangeJSON) []string {
+	out := slices.DeleteFunc(slices.Clone(tags), func(t string) bool { return slices.Contains(c.Remove, t) })
+	for _, t := range c.Add {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }

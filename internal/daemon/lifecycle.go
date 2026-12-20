@@ -79,6 +79,10 @@ func (l lifecycle) Restart(ctx context.Context, name string) error {
 	if v.Temp != nil {
 		return temporaryAgentError(fmt.Sprintf("%q is a temporary agent: killing it destroys its workdir, so it is not restarted", p.Name))
 	}
+	return l.restart(ctx, p)
+}
+
+func (l lifecycle) restart(ctx context.Context, p core.Profile) error {
 	if err := l.stop(ctx, p); err != nil {
 		return fmt.Errorf("restarting %q: stopping it failed, so it was not started again: %w", p.Name, err)
 	}
@@ -86,6 +90,18 @@ func (l lifecycle) Restart(ctx context.Context, name string) error {
 		return fmt.Errorf("restarting %q: it was stopped, then starting it again failed: %w", p.Name, err)
 	}
 	return nil
+}
+
+// restartSession starts a running agent's session again with what it carries
+// now, a temporary agent's too, in the working directory it has: nothing of
+// it is removed, only its session is new. An agent with no session is left as
+// it is.
+func (l lifecycle) restartSession(ctx context.Context, name string) error {
+	p, _, err := l.find(name)
+	if err != nil || !l.plane.Alive(ctx, name) {
+		return err
+	}
+	return l.restart(ctx, p)
 }
 
 func (l lifecycle) stop(ctx context.Context, p core.Profile) error {

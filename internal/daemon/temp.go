@@ -64,6 +64,9 @@ func tempProfileCheck(o config.Orchestrator) func(core.Profile) error {
 		if err := o.CheckSkillsDelivered(p); err != nil {
 			return err
 		}
+		if _, err := o.MemoryFolder(p.Tags); err != nil {
+			return err
+		}
 		return o.CheckAccount(p.Account)
 	}
 }
@@ -82,6 +85,11 @@ func loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
 			return err
 		}
 		if err := o.CheckSkillsDelivered(p); err != nil {
+			return err
+		}
+		// a recipe's own tags give one memory folder at most (ADR-0116
+		// point 4)
+		if _, err := o.MemoryFolder(p.Tags); err != nil {
 			return err
 		}
 		// a recipe's agents have no user of their own: the node's source

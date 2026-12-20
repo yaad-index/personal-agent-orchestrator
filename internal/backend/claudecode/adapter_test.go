@@ -299,3 +299,30 @@ func TestClaudeCodeKeepsItsLoginAndStateInHomeAndItsSettingsAreOnlyRead(t *testi
 	assert.Empty(t, trw, "a backend with nothing in home is given nothing of it")
 	assert.Empty(t, tro)
 }
+
+// An agent whose tags give it a memory folder keeps its auto-memory there,
+// given through --settings beside the hook; an agent with none is given no
+// memory directory at all (ADR-0116 point 2).
+func TestAMemoryFolderIsTheAgentsAutoMemoryDirectory(t *testing.T) {
+	p := core.Profile{Name: "a", Backend: Name, Workdir: "/srv/agents/a", Startup: core.Startup{Command: `printf '%s\0'`}}
+	l := launch
+	l.Memory = "/srv/reviewer/memory"
+	s, err := Adapter{}.Command(p, l)
+	require.NoError(t, err)
+	out, err := exec.Command("sh", "-c", s.Command).Output()
+	require.NoError(t, err)
+	args := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal([]byte(value(t, args, "--settings")), &raw))
+	assert.Equal(t, "/srv/reviewer/memory", raw["autoMemoryDirectory"])
+	assert.Equal(t, true, raw["autoMemoryEnabled"], "on, though the user's own memory is not inherited")
+	assert.Contains(t, raw, "hooks", "the gate's hook is still given")
+
+	for _, inherit := range [][]string{nil, {string(backend.Memory)}} {
+		p.Inherit = inherit
+		args, _ = launched(t, p)
+		raw = nil
+		require.NoError(t, json.Unmarshal([]byte(value(t, args, "--settings")), &raw))
+		assert.NotContains(t, raw, "autoMemoryDirectory", "no memory folder, no directory: %v", inherit)
+	}
+}

@@ -72,3 +72,9 @@ export function mountText(m: TagMount): string {
   if (m.mode === "ro") return "read-only";
   return m.concurrent ? "read-write, shared" : "read-write, one agent at a time";
 }
+
+// memoryText names a mount's memory folder (ADR-0116), or is empty where it
+// holds none.
+export function memoryText(m: TagMount): string {
+  return m.memory ? `memory folder: ${m.memory}` : "";
+}

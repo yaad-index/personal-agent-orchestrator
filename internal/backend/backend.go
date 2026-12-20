@@ -70,6 +70,10 @@ type Launch struct {
 	StatusLine string
 	// Home is the node user's home directory.
 	Home string
+	// Memory is the agent's memory folder, from its tags, as it sees it: a
+	// backend with an auto-memory of its own keeps it there (ADR-0116 point
+	// 2). Empty names none.
+	Memory string
 }
 
 // For is the launch of an agent of p: the gate hook told which backend runs

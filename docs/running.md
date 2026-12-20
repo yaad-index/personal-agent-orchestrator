@@ -612,6 +612,25 @@ tags:
 - **Where a folder may be:** `folder` is an absolute path. It may not hold, or be inside, one of pao's own places: its state directory, its config file's directory, its templates and agents directories, or a secret's file. The config is refused at load if it does.
 - **Harvest:** a tag's folder sits at its own path, never inside an agent's working directory, so a one-off's harvest never collects it.
 
+#### A memory folder
+
+A mount may also hold the memory of every agent that carries its tag (ADR-0116). `memory` names a folder within the mount, relative to it (`.` is the mount itself):
+
+```yaml
+tags:
+  reviewer:
+    mounts:
+      - {folder: /srv/reviewer, mode: rw, memory: memory}
+```
+
+An agent carrying `reviewer` keeps its memory in `/srv/reviewer/memory`, so what it learns outlives each disposable one-off. This is the backend's own auto-memory, relocated: for Claude Code, pao sets `autoMemoryDirectory` (and turns auto-memory on) in the settings it passes the agent, beside its status line and hooks, leaving the operator's own settings as they are. Another backend's memory is not relocated. pao's memory driver is not involved.
+
+- **Read-write only:** memory is read and written, so `memory` on an `ro` mount is refused at load. It must stay inside its mount: an absolute path, a `..`, or a link that leads out of the mount is refused at load.
+- **One memory folder per agent:** a tag names one at most, and an agent takes one at most. Two memory-naming tags on one agent are refused wherever its tags are put together: at load for an agent's own and its template's tags, and for a recipe's; at spawn, with a spawn's extra tags, refused with the reason; at a task's dispatch, where the one-off is refused and the task waits, its log saying why; at `pao agent tags --add`, refused with the reason; and at every start. Carry one of them only.
+- **Confined only, as every mount:** an agent that would run unconfined does not start while it carries a memory tag, as for any tag with mounts.
+- **Writers:** a memory folder follows the mount's write rules: one agent at a time unless the mount is `concurrent`, in which case several agents write one memory folder at once, at the risk that brings.
+- **A memory tag taken away:** the folder is unmounted at once, so the running session would write its memory to a path that is no longer the mount. pao restarts that agent's session, a temporary agent's too, in the working directory it has, and the new session's memory follows the tags it carries now. A task's one-off is not restarted, since a new session would not hold its task: its run is paused, the one-off removed, and you and the task's owner are told; resume the task to dispatch it again.
+
 ## Attaching to an agent's terminal
 
 `pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for configured and temporary agents alike, and must run as the node's own user, since that user's tmux server holds the sessions. An agent on another node is attached to on that node itself; `pao watch` follows it read-only from the master.

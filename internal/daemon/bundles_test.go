@@ -87,7 +87,7 @@ func TestATagListsItsSkillsAsTheNodesSourceDescribesThem(t *testing.T) {
 func TestATagListsTheFoldersItMountsAndTheirModes(t *testing.T) {
 	o := config.Orchestrator{Tags: map[string]config.Bundle{
 		"shelf": {Mounts: []config.TagMount{
-			{Folder: "/srv/books", Mode: config.MountReadWrite},
+			{Folder: "/srv/books", Mode: config.MountReadWrite, Memory: "memory"},
 			{Folder: "/srv/maps", Mode: config.MountReadOnly},
 			{Folder: "/srv/notes", Mode: config.MountReadWrite, Concurrent: true},
 		}},
@@ -95,7 +95,7 @@ func TestATagListsTheFoldersItMountsAndTheirModes(t *testing.T) {
 	}}
 	by := bundlesByName(t, o, nil, nil)
 	assert.Equal(t, []local.MountJSON{
-		{Folder: "/srv/books", Mode: "rw"},
+		{Folder: "/srv/books", Mode: "rw", Memory: "/srv/books/memory"},
 		{Folder: "/srv/maps", Mode: "ro"},
 		{Folder: "/srv/notes", Mode: "rw", Concurrent: true},
 	}, by["shelf"].Mounts, "a tag whose only grant is mounts still shows them, in the configuration's order")
@@ -105,6 +105,10 @@ func TestATagListsTheFoldersItMountsAndTheirModes(t *testing.T) {
 	raw, err := json.Marshal(by["plain"])
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"mounts":[]`)
+	raw, err = json.Marshal(by["shelf"].Mounts)
+	require.NoError(t, err)
+	assert.Equal(t, `[{"folder":"/srv/books","mode":"rw","memory":"/srv/books/memory"},{"folder":"/srv/maps","mode":"ro"},{"folder":"/srv/notes","mode":"rw","concurrent":true}]`, string(raw),
+		"the memory folder as its agents see it, only where the mount holds one (ADR-0116)")
 }
 
 func TestATagSaysWhoReachesItWhoCarriesItAndWhetherItRunsUnattended(t *testing.T) {

@@ -253,7 +253,7 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 				b.Skills = append(b.Skills, ref)
 			}
 			for _, m := range def.Mounts {
-				b.Mounts = append(b.Mounts, local.MountJSON{Folder: m.Folder, Mode: m.Mode, Concurrent: m.Concurrent})
+				b.Mounts = append(b.Mounts, local.MountJSON{Folder: m.Folder, Mode: m.Mode, Concurrent: m.Concurrent, Memory: m.MemoryPath()})
 			}
 			if len(def.Skills) > 0 {
 				switch {

@@ -155,7 +155,13 @@ func (Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) 
 		}
 		settings["claudeMdExcludes"] = Excludes(l.Home, p.Workdir)
 	}
-	if !inherits[backend.Memory] {
+	switch {
+	case l.Memory != "":
+		// The memory folder its tags give it is where its auto-memory is read
+		// and written, the user's own memory not among it (ADR-0116 point 2).
+		settings["autoMemoryEnabled"] = true
+		settings["autoMemoryDirectory"] = l.Memory
+	case !inherits[backend.Memory]:
 		settings["autoMemoryEnabled"] = false
 	}
 	sb, err := json.Marshal(settings)

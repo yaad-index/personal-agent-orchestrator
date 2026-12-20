@@ -372,6 +372,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			// included, where its profile does not give its own (#179).
 			p = p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools)
 			l := launch.For(p)
+			// Its tags give it one memory folder at most, or it does not start
+			// (ADR-0116 points 2 and 4).
+			memory, err := cfg.Orchestrator.MemoryFolder(p.Tags)
+			if err != nil {
+				return "", nil, err
+			}
+			l.Memory = memory
 			// An agent given its account's login at the proxy holds no other
 			// credential, or it does not start (ADR-0111).
 			login, err := logins.check(p)
@@ -880,7 +887,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 				}
 			}
 			tellOperators(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
-		}}))
+		},
+		memory:   cfg.Orchestrator.MemoryFolder,
+		remember: memoryLoss{reg: reg, pause: dispatcher.PauseRunOf, restart: life.restartSession, tell: tellOperators}.lost}))
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{tasks}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
 		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
 		local.WithMount("/mcp", mcpHandler),

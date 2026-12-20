@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -68,4 +69,67 @@ func TestATagsMountsAreChecked(t *testing.T) {
 	assert.True(t, within("/a", "/a"))
 	assert.False(t, within("/ab", "/a"))
 	assert.False(t, within("/a", "/a/b"))
+}
+
+// A mount's memory folder is on a read-write mount, inside it, and named once
+// in a tag (ADR-0116 points 3, 4 and 5).
+func TestAMountsMemoryFolderIsChecked(t *testing.T) {
+	outside := t.TempDir()
+	for name, c := range map[string]struct{ tags, want string }{
+		"on ro":        {"    mounts:\n      - {folder: MNT, mode: ro, memory: mem}\n", "only on a read-write mount"},
+		"absolute":     {"    mounts:\n      - {folder: MNT, mode: rw, memory: /srv/mem}\n", "must be a folder relative to the mount"},
+		"dot-dot":      {"    mounts:\n      - {folder: MNT, mode: rw, memory: mem/../../x}\n", `may not hold ".."`},
+		"bare dot-dot": {"    mounts:\n      - {folder: MNT, mode: rw, memory: ..}\n", `may not hold ".."`},
+		"link out":     {"    mounts:\n      - {folder: MNT, mode: rw, memory: out}\n", "outside the mount"},
+		"under a link": {"    mounts:\n      - {folder: MNT, mode: rw, memory: out/not/yet}\n", "outside the mount"},
+		"two in a tag": {"    mounts:\n      - {folder: MNT, mode: rw, memory: mem}\n      - {folder: /srv/other, mode: rw, memory: mem}\n", "already names a memory folder, in mounts[0]"},
+	} {
+		dir, mnt := t.TempDir(), t.TempDir()
+		require.NoError(t, os.Symlink(outside, filepath.Join(mnt, "out")))
+		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  data:\n"+strings.ReplaceAll(c.tags, "MNT", mnt))
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		_, err := Load(filepath.Join(dir, "pao.yaml"))
+		if assert.Error(t, err, name) {
+			assert.Contains(t, err.Error(), c.want, name)
+		}
+	}
+}
+
+func TestAMountsMemoryFolderIsLoaded(t *testing.T) {
+	dir, mnt := t.TempDir(), t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(mnt, "in"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(mnt, "in"), filepath.Join(mnt, "link")))
+	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  mem:\n    mounts:\n      - {folder: "+mnt+", mode: rw, memory: ./notes/}\n  linked:\n    mounts:\n      - {folder: "+mnt+", mode: rw, memory: link/notes}\n  whole:\n    mounts:\n      - {folder: /srv/not-there, mode: rw, memory: .}\n")
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	cfg, err := Load(filepath.Join(dir, "pao.yaml"))
+	require.NoError(t, err, "a link that stays inside the mount, and a mount not there yet, are fine")
+	o := cfg.Orchestrator
+	assert.Equal(t, "notes", o.Tags["mem"].Mounts[0].Memory, "clean")
+	got, err := o.MemoryFolder([]string{"mem", "plain"})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(mnt, "notes"), got, "as the agent sees it: the mount is at its own path")
+	got, err = o.MemoryFolder([]string{"whole"})
+	require.NoError(t, err)
+	assert.Equal(t, "/srv/not-there", got)
+	got, err = o.MemoryFolder([]string{"plain"})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	_, err = o.MemoryFolder([]string{"whole", "mem", "mem"})
+	assert.EqualError(t, err, "tags mem, whole each name a memory folder, and an agent takes one memory folder at most: carry only one of them")
+}
+
+// An agent whose own tags give it two memory folders is refused at load
+// (ADR-0116 point 4).
+func TestAnAgentWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  m1:\n    mounts:\n      - {folder: /srv/m1, mode: rw, memory: mem}\n  m2:\n    mounts:\n      - {folder: /srv/m2, mode: rw, memory: mem}\n")
+	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\nstartup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\n")
+	writeRaw(t, filepath.Join(dir, "agents", "a.yaml"), "name: a\nprofile: cc\ntags: [m2, m1]\ntranscript:\n  path: /t/a\n")
+	_, err := Load(path)
+	require.ErrorContains(t, err, "tags m1, m2 each name a memory folder")
+
+	writeRaw(t, filepath.Join(dir, "agents", "a.yaml"), "name: a\nprofile: cc\ntags: [m1]\ntranscript:\n  path: /t/a\n")
+	_, err = Load(path)
+	require.NoError(t, err, "one memory folder is fine")
 }

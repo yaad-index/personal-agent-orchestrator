@@ -547,6 +547,21 @@ func (s *Service) RunOf(agent string) (Task, bool) {
 // one-off, and is not dispatched again until the operator resumes it. It
 // reports false where there was no such run to pause.
 func (s *Service) PauseRun(id, tag string) (Task, bool, error) {
+	return s.pauseRun(id, func(t Task) string { return fmt.Sprintf("its owner %s no longer holds tag %q", t.Owner, tag) })
+}
+
+// PauseRunOf pauses the run of the task one-off agent is working, for why, as
+// PauseRun does. It reports false where agent works no run.
+func (s *Service) PauseRunOf(agent, why string) (Task, bool, error) {
+	t, ok := s.RunOf(agent)
+	if !ok {
+		return Task{}, false, nil
+	}
+	return s.pauseRun(t.ID, func(Task) string { return why })
+}
+
+// pauseRun pauses the run of task id, for the reason why gives.
+func (s *Service) pauseRun(id string, why func(Task) string) (Task, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, _, err := s.Store.Get(id)
@@ -559,7 +574,7 @@ func (s *Service) PauseRun(id, tag string) (Task, bool, error) {
 		return t, false, nil
 	}
 	t.Status = Paused
-	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: fmt.Sprintf("paused: its owner %s no longer holds tag %q; its one-off is stopped", t.Owner, tag)})
+	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: "paused: " + why(t) + "; its one-off is stopped"})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, false, err
 	}
