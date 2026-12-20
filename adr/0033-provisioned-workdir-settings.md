@@ -1,6 +1,6 @@
 # ADR 0033: A provisioned working directory's settings are not loaded, and trust is answered
 
-**Status:** Implemented; ADR-0117 amends it, not yet built
+**Status:** Implemented, amended by ADR-0117
 
 Supersedes ADR-0025 (an agent's context comes from its profile). Keeps its points 2 to 5 and its consequences unchanged. Changes point 1 for a temporary agent's working directory. Settles the item of its deferred list on a backend's first-run trust. Extends ADR-0006 (temporary agents).
 
