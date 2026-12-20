@@ -181,3 +181,22 @@ func TestABindingToAChannelThatIsNotRegisteredSendsNothingAndFailsNothing(t *tes
 	assert.Equal(t, map[string][]string{"op": {"x@1"}}, chat.take())
 	assert.Equal(t, []string{"x@2"}, local.texts())
 }
+
+func TestChannelsOfNamesTheChannelsADestinationReachesEachOnce(t *testing.T) {
+	l, _, _, _ := originSetup(t)
+	ids := l.identity.(*fakeIdentity)
+	ids.bound["chat\x00op2"] = "alice"
+	assert.Equal(t, []string{"chat"}, l.ChannelsOf(Dest{Kind: DestGroup, Name: "team"}))
+	assert.Equal(t, []string{"chat"}, l.ChannelsOf(Dest{Kind: DestPrivate, Name: "alice"}), "two senders on one channel are that channel once")
+	assert.Equal(t, []string{"local"}, l.ChannelsOf(Dest{Kind: DestChannel, Name: "local"}))
+	assert.Empty(t, l.ChannelsOf(Dest{Kind: DestGroup, Name: "other"}), "a group not admitted reaches nothing")
+	assert.Empty(t, l.ChannelsOf(Dest{Kind: DestChannel, Name: "gone"}))
+
+	l.AddChannel(&convChannel{name: "chat2", l: l, got: map[string][]string{}})
+	ids.bound["chat2\x00op9"] = "alice"
+	assert.Empty(t, l.ChannelsOf(Dest{Kind: DestPrivate, Name: "alice"}), "on several channels, unnamed, it reaches none")
+	assert.Equal(t, []string{"chat2"}, l.ChannelsOf(Dest{Kind: DestPrivate, Name: "alice", Channel: "chat2"}))
+
+	_, logged := l.unshown.Load("dest\x00group:other")
+	assert.False(t, logged, "asking where a destination lands logs nothing")
+}

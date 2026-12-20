@@ -209,3 +209,32 @@ func profilesIn(cfg *config.Config) func(string) bool {
 		return false
 	}
 }
+
+func TestTheBindingListingNamesTheChannelsEachStdoutBindingAnswersOn(t *testing.T) {
+	r := newBindingRig(t, config.Binding{Agent: "bee", Stream: "stdout", To: "group:team", Level: 2})
+	r.layer.SetGroups(map[string]map[string]comm.Group{"chat": {"-5": {Name: "team", Policy: comm.PolicyOperators}}})
+	_, err := r.set.add(config.Binding{Agent: "bee", Stream: "stderr", To: "channel:local"})
+	require.NoError(t, err)
+	_, err = r.set.add(config.Binding{Agent: "wasp", To: "channel:local"})
+	require.NoError(t, err)
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "bee"}))
+	require.NoError(t, reg.Add(core.Profile{Name: "wasp"}))
+
+	got, err := standingAPI{reg: reg, set: r.set}.Bindings(context.Background(), "")
+	require.NoError(t, err)
+	reach := map[string][]string{}
+	for _, b := range got.Bindings {
+		reach[b.Agent+" "+b.Stream+" "+b.To] = b.Channels
+	}
+	assert.Equal(t, map[string][]string{
+		"bee stdout group:team":     {"chat"},
+		"bee stderr channel:local":  nil,
+		"wasp stdout channel:local": {"local"},
+	}, reach, "a group's channel, the channel named, and nothing for errors, which answer nothing")
+
+	r.layer.SetGroups(nil)
+	got, err = standingAPI{reg: reg, set: r.set}.Bindings(context.Background(), "bee")
+	require.NoError(t, err)
+	assert.Empty(t, got.Bindings[0].Channels, "a group no longer admitted reaches no channel")
+}

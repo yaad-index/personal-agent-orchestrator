@@ -3,9 +3,10 @@
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
-  import { harvest, node, recipes, channels, channelDefaults, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
+  import { harvest, node, recipes, channels, channelDefaults, channelConfig, bindings, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
+  import { answerers, answersOn, defaultsByKey, how } from "../lib/answering";
   import { modes, modeAbout, modeNote, loosens, looseWarning, unconfinedNote } from "../lib/modes";
 
   // seed is a harvest to launch from, as "Launch from this" on a harvest asks
@@ -45,6 +46,14 @@
       .then((d) => (holders = Object.fromEntries(d.defaults.map((x) => [x.channel, x.agent]))))
       .catch(() => {});
   }
+  // the conversations each agent answers on, as its default agent or by a
+  // binding of its replies; unknown (null) when they could not be read
+  let answering: ReturnType<typeof answersOn> | null = $state(null);
+  function loadAnswering() {
+    Promise.all([channelConfig(), bindings(), channelDefaults()])
+      .then(([l, bs, ds]) => (answering = answersOn(answerers(l.channels, bs.bindings, defaultsByKey(ds.defaults)))))
+      .catch(() => {});
+  }
   let name = $state("");
   let busy = $state("");
   let error = $state("");
@@ -68,6 +77,7 @@
       channelNames = cs.map((c) => c.name);
       if (!channelNames.includes(channel) && channelNames.length) channel = channelNames[0];
       if (!recipe && r.length) recipe = r[0].name;
+      loadAnswering();
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the agents.";
@@ -238,6 +248,19 @@
                 <span class="text-xs opacity-60">no tags</span>
               {/each}
             </div>
+            {#if answering}
+              {@const on = answering[a.name] ?? []}
+              <div class="flex flex-wrap items-center gap-1.5 text-sm">
+                <span class="opacity-70">Answers on</span>
+                {#each on as o (o.channel)}
+                  <a class={["d-badge d-badge-sm h-auto min-h-5 max-w-full gap-1 py-0.5", o.isDefault ? "d-badge-primary d-badge-soft" : "d-badge-info d-badge-soft"]} href="#/conversations" title={`${o.channel}: ${how(o)}`}>
+                    <span class="wrap-any">{o.channel}</span><span class="opacity-70">{o.isDefault && o.bound ? "default, bound" : o.isDefault ? "default" : "bound"}</span>
+                  </a>
+                {:else}
+                  <span class="text-xs opacity-60">no conversation</span>
+                {/each}
+              </div>
+            {/if}
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
               <label class="flex items-center gap-2">
                 <span class="opacity-70">Mode</span>

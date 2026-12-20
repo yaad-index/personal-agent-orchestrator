@@ -23,6 +23,10 @@ type StandingJSON struct {
 	// From says where the binding was set, "config" or "runtime". It is set in a
 	// listing and ignored in a request.
 	From string `json:"from,omitempty"`
+	// Channels are the channels a stdout binding's destination reaches now, by
+	// name, none when it names no conversation. They are set in a listing and
+	// ignored in a request.
+	Channels []string `json:"channels,omitempty"`
 }
 
 // StandingListJSON is a listing of standing bindings.
