@@ -6,10 +6,6 @@ The design is recorded as Architecture Decision Records in [`adr/`](adr/README.m
 
 Status: early development. The single-node MVP is being built against the Accepted ADRs; see [AGENTS.md](AGENTS.md) for the layout and conventions.
 
-To drive pao in plain words, see [the governor](docs/governor.md).
-
-To run pao as a service so its agents outlive a restart, and to reach its management UI, see [running pao](docs/running.md).
-
-To let an agent run a bounded set of commands on a host, see [running commands on a host](docs/commands.md).
+To set up a node and use it, start with [getting started](docs/getting-started.md). Every page of the documentation is listed in [docs/README.md](docs/README.md).
 
 What pao does and does not promise about keeping an agent within bounds is in [SECURITY.md](SECURITY.md).

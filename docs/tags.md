@@ -1,0 +1,320 @@
+# Tags
+
+A tag is how pao gives an agent anything: tools, skills, folders, a memory folder, hosts to reach, danger groups and a mode. An agent carries tags, and a person holds them. This page is what a tag carries and who may put one on an agent, and how the servers a tag's tools come from are set up.
+
+## Tags: what each tool belongs to
+
+A tag is a bundle of capability, defined once in `pao.yaml` (ADR-0065): the tools it carries, and the danger groups that come with them (ADR-0114).
+
+```yaml
+mcp_upstreams:
+  - name: ha
+    command: [ha-mcp]
+    tools:
+      HassTurnOn: {}
+      HassTurnOff: {}
+      GetLiveContext: {risk: read}
+
+tags:
+  ha:
+    tools: [ha__HassTurnOn, ha__HassTurnOff, ha__GetLiveContext]
+    groups:
+      fridge:
+        level: red
+        description: Turns the fridge off; what is in it spoils.
+        matches:
+          - {tool: ha__HassTurnOff, match: 'fridge|kitchen plug'}
+  lights:
+    tools: [ha__HassTurnOn]
+```
+
+- **An agent reaches a tool by carrying a tag** whose bundle lists it, by the tool's pao-side name `<server>__<tool>`, or `exec` for pao's exec tool. No grant gives an agent a tool; `pao access grant agent:… --tool-tag …` is refused, and says which tag to put on the agent instead. What an agent carries depends on the agent:
+  - a configured agent: the tags in its file;
+  - a temporary agent: its recipe's tags and its spawn's extra tags;
+  - a one-off: while it works its task, its recipe's tags and its task's, every one of which the task's owner held when it was started (ADR-0068). Before it has a task, and once the task is no longer its, it carries nothing;
+  - an agent on another node: nothing here.
+
+  A configured agent's tags are read at start, so an edit to its file applies when it is restarted. To change the tags of an agent while it runs, configured or temporary, use `pao agent tags <name> --add <tag> --remove <tag>` (ADR-0068). The change applies from the agent's next call, without a restart:
+  - for a configured agent, it is written to the agent's file, held to the same checks as a save from the UI, so a restart keeps it;
+  - a task the agent is working that needs a tag it lost is paused, and the operator and the task's owner are told; a configured agent is told to stop and the task is taken back from it, ready for `pao tasks resume`;
+  - only the operator's command line and API change tags, and no agent changes its own.
+
+  A person carries tags too, kept on their record and changed the same way: `pao identity tags <user> --add <tag> --remove <tag>`.
+- **Who may put a tag on an agent** is the same for every tag, an owner tag such as `alice` as much as one that carries tools, since a tag on an agent decides which tasks it is given and which grants reach it:
+  - the operator, in an agent file or a recipe;
+  - a spawner, which may give an agent only tags it *holds*, the recipe's as well as the ones it adds, each on its own (ADR-0068). The operator holds every tag. An agent holds a tag only when it both carries the tag and has a grant of its own reaching agents that carry it. Carrying alone never counts, so an agent tagged `alice` cannot start a child tagged `alice` without such a grant. A grant alone never counts either, so an agent gives only tags it has;
+  - a one-off takes its recipe's tags and its task's, each of which the task's owner holds.
+
+  No one else may, and never the agent itself.
+- **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries. pao's own tools that no tag carries, such as the governor's `propose_command`, are still reached by a grant naming the tool.
+- **A tag with an `exec` block** carries the `exec` tool, and reaches the hosts its block names ([commands.md](commands.md)). Another tag may list `exec` too, which offers the tool and reaches no host: hosts come only from the `exec` blocks of the tags a subject carries.
+- **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.
+- **A task-admin tag** has `task_admin: true` in its bundle (ADR-0071). An agent carrying it sees the tasks you may see and may cancel them; see [tasks.md](tasks.md#an-agent-that-looks-after-tasks).
+- **A tag no bundle defines** is empty: it carries nothing. Owner tags such as `alice`, and `main`, need no entry. An empty one may still be written (`alice: {}`) to document it.
+- **Names:** a tag may not reuse an agent's name.
+- **Upgrading:** an agent used to reach a tool only by a grant, so carrying a tag starts to give its bundle's tools when you upgrade. pao converts once, and won't start until it has. `pao config migrate` turns each `agent:X → tool-tag B` grant into the tag `B` on agent X's file and removes the grant: X keeps exactly the tools it had. It refuses, listing each:
+  - a grant of one tool by name to an agent, which has no tag to become: put the tool in a tag's bundle and the tag on the agent, or revoke it;
+  - a grant to an agent that has no file here, such as a temporary agent long gone: revoke it;
+  - a tag an agent or recipe already carries that would now give tools nothing granted before. Rename the tag or the bundle, or confirm it with `--confer <agent-or-recipe>:<tag>`.
+
+  Once nothing is left, it records the conversion as `tags-0065` in the state directory, and pao starts. A node with nothing to convert records it at its first start. If the state directory is lost, the check runs again at the next start.
+- **Per-tool tags:** a config that still lists `tags:` under an upstream tool stops pao at start. `pao config migrate` moves each such tag into a bundle that lists the tool, keeping the config's other settings and comments, and leaves the original as `pao.yaml.pre-0065`. Every tool keeps exactly the tags it had.
+
+A tag's groups are danger groups like the node's ([permissions.md](permissions.md#an-agents-permission-mode)), naming the tag's own tools by their pao-side names, and programs. A group binds what it names for every caller, whichever tag gives the tool, and its name is the tag's own: `power` on a tag is a group of its own, and never stands for the node's or pao's `power`. So a tag only ever raises a level.
+
+A tag no longer holds deny and ask rules. A configuration that still gives a tag a `policy:` is refused at start; `pao config migrate <config>` turns each tag's rules into red groups, `denied` and `asked`, so what was refused or asked is asked in every mode, and keeps the original beside it as `.pre-0114`. To refuse a call outright, put a deny rule in the node's policy file ([tasks.md](tasks.md), "Running unattended").
+
+The registry is read at start: a change to it applies when pao restarts. Reloading it in place is not built yet ([#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507)).
+
+### An MCP server
+
+A tag's tools come from the MCP servers named under `mcp_upstreams`. pao connects to each server itself, and an agent reaches its tools only through pao:
+
+```yaml
+mcp_upstreams:
+  - name: notes                      # tools are offered as notes__<tool>
+    url: http://notes.lan:8080/mcp   # a streamable HTTP server
+    credential_env: PAO_NOTES_TOKEN  # optional: the bearer token pao presents
+    tools:
+      search: {risk: read}
+      write_note: {}
+  - name: files
+    command: [files-mcp, --root, /srv/files]   # a local server pao starts
+    secret: files-key                # optional: one of the node's secrets
+    secret_env: FILES_KEY            # the variable the local server reads it from
+    tools:
+      list: {risk: read}
+```
+
+- **`name`** begins every pao-side name of its tools, `<name>__<tool>`, so it holds no underscore.
+- **`url` or `command`**, never both. A local server is pao's own process, never an agent's, and is given only `PATH`, `HOME` and `LANG` from pao's environment, with its secret where `secret_env` says.
+- **Its credential** is one of: `credential_env`, a bearer token from pao's environment; `secret`, one of the node's secrets, sent to an HTTP server as `Authorization: Bearer <secret>` or as is in the header `header` names, or to a local server in `secret_env`; or `oauth` (below). A secret a server names is that server's alone. No agent is given the credential.
+- **`tools`** lists what pao offers, by the server's own names. A tool the server has and the list leaves out is not offered. `risk: read` makes a tool green; any other tool of a server is yellow, unless a danger group says otherwise ([permissions.md](permissions.md#an-agents-permission-mode)).
+
+### A code host's server under a person's identity
+
+A code host's MCP server, such as GitHub's `github-mcp-server`, acts as whoever its token belongs to. When that is a person, a review it posts is theirs, and an approval from it counts as their approval wherever a pull request needs one. So an agent that reviews through it must post comments only, and never merge unasked.
+
+Tags alone can't hold that line. Approving and commenting are the same tool, `pull_request_review_write`, told apart only by its `event` argument. A deny rule on that argument in the node's policy file, `policy.json` in the state directory, refuses it outright, and a tag's red group asks you about it every time:
+
+```yaml
+secrets:
+  - name: review-token
+    env: PAO_SECRET_REVIEW
+
+mcp_upstreams:
+  - name: github
+    command: [github-mcp-server, stdio, --toolsets, pull_requests]
+    secret: review-token
+    secret_env: GITHUB_PERSONAL_ACCESS_TOKEN
+    tools:
+      pull_request_read: {risk: read}
+      pull_request_review_write: {}
+      merge_pull_request: {}
+
+tags:
+  reviewer:
+    tools: [github__pull_request_read, github__pull_request_review_write]
+    groups:
+      housekeeping:
+        level: red
+        description: Deletes a pending review, or resolves or reopens a thread, as the token's owner.
+        matches:
+          - {tool: github__pull_request_review_write, match: '(?i)"method":"(delete_pending|resolve_thread|unresolve_thread)"'}
+  merger:
+    tools: [github__merge_pull_request]
+    groups:
+      merge:
+        level: red
+        description: Merges the pull request into its base branch, as the token's owner.
+        tools: [github__merge_pull_request]
+```
+
+```json
+[
+  {"tool": "pao.github__pull_request_review_write", "match": "(?i)\"event\":\"(approve|request_changes)\"", "effect": "deny"}
+]
+```
+
+- **The deny** is checked before anything else: an operator's answer and a task's standing authorization don't reach past it. It refuses an approval or a change request.
+- **The red groups** are asked in every mode, ahead of an "always" answer and a task's standing authorization, for that once alone; one no one answers within `ask_timeout` is refused.
+  - `housekeeping` keeps the tool to posting a review unless you say otherwise: deleting a pending review, and resolving or unresolving a thread, are asked. It lists the methods it names, so a method a later version of the server adds is not named. Check the tool's methods when you upgrade the server.
+  - `merge` puts every merge to you, even for a task under standing authorization.
+- **Each match** reads the call's input as pao reads it, with keys sorted, escapes decoded and no spaces, so an escaped or reordered spelling is the same call. `(?i)` catches a lower-case value or key too.
+- **A comment**, or a review left pending with no event, is neither's. It goes through the gate as any write does. A task's standing authorization covers a tool, never one argument of it, so for a reviewer's task it covers every call of the tool the deny and the groups leave.
+- **Every rule and group** binds its tool for every caller, whichever tag gives it.
+- **The token:** give the server a fine-grained token scoped to the repositories it reviews. The server filters its tools by a token's scopes only for a classic token, so it is not confirmed that a fine-grained token covers every tool you offer. Check each one works when you set it up.
+
+### A server whose credential is an OAuth refresh token
+
+Some servers take only an OAuth 2.0 access token, which the provider makes valid for an hour or so. Give such a server an `oauth` credential and pao renews the access token itself (ADR-0102):
+
+```yaml
+secrets:
+  - name: events-client
+    file: secrets/events-client      # the OAuth client's secret
+  - name: events-refresh
+    file: secrets/events-refresh     # an empty file; pao writes it
+
+mcp_upstreams:
+  - name: events
+    url: https://mcp.provider.example/mcp
+    oauth:
+      auth_url: https://accounts.provider.example/auth
+      token_url: https://oauth.provider.example/token
+      client_id: 123-abc.apps.provider.example
+      client_secret: events-client
+      refresh_token: events-refresh
+      scopes: [events.readonly, events]
+    tools:
+      list_events: {risk: read}
+      create_event: {risk: private}
+```
+
+- **Authorize once**, as pao's user, from the command line: `pao upstream authorize pao.yaml events`. Open the printed link in your own browser and sign in as the account the server should act as. The browser then lands on `http://localhost:8976/callback?…`, which may not load: paste that address back. pao checks it, gets a refresh token, and writes it to the refresh token's file, readable by pao's user alone. It never prints the token. Register that address as the client's redirect URI at the provider, or set `redirect_url` to another loopback address.
+- **pao then gets an access token** with the refresh token whenever it has none, or one about to expire. It keeps the access token in memory and presents it as `Authorization: Bearer` to the server's origin alone. The client secret and the refresh token go only to the token endpoint, and a redirect from it is not followed.
+- **A provider that replaces the refresh token** gets the new one written to the file before pao uses the access token. If the file can't be written, the call fails.
+- **A refused refresh token** (revoked, expired, or a provider limit) fails the call with the provider's error code and a reminder to authorize again. pao asks once per connection, not in a loop. Authorize again, then restart pao if it was already connected.
+- **The refresh token is a file secret**, since pao writes it. The client secret may be a file or an environment variable; `pao upstream authorize` reads an environment variable from its own environment.
+- **Ask only for the scopes the offered tools need.** Whoever holds the refresh token and the client secret acts as that account within them until the account's owner revokes access.
+
+### A server that asks the operator to confirm a call
+
+Some servers stop a call that has an effect beyond the account pao acts as, such as inviting someone from outside it or deleting something others share, and send back a form asking a person to confirm it. Name the server's answers for allowing and refusing one call, and pao puts each form to the operator (ADR-0103):
+
+```yaml
+mcp_upstreams:
+  - name: events
+    url: https://mcp.provider.example/mcp
+    forms: {allow: ALLOW_ONCE, deny: DENY_ONCE}
+    tools:
+      delete_event: {risk: destructive}
+```
+
+- **Only a server with `forms` is told pao can answer one.** Any other gets no form answered, and a server that requires one refuses such a call.
+- **The operator gets a question** like any gate question, at the agent's stderr destinations: `agent "a" has called pao.events__delete_event: {…}`, with the server's message quoted under it. Answer `/pao allow <id>` or `/pao deny <id>`. It is for this once: nothing is remembered, and an answer that would set a standing rule at the provider is never sent. No answer within the gate's `ask_timeout` refuses the call.
+- **The agent never sees the form**, only the call's result, or the server's refusal as an error.
+- **pao answers only a form that comes back as the call's own answer** (MCP protocol version 2026-07-28), so it knows whose call it is. A form the server sends as a request of its own, one that sends the operator to a web page, one with any field but a choice holding both named answers, or a fourth on one call, is declined.
+- **The call's time limit stops while the operator is asked**, and starts again in full after the answer.
+- **A call may be asked twice:** once by pao's own gate before it is sent, by the tool's level, and once with the server's form, which can say what pao couldn't know, such as who would be told.
+
+### A server that keeps a session per agent
+
+Some servers keep state for whoever uses them: a browser server keeps cookies, logins and passed bot checks. Mark such a server `per_agent` and each agent gets its own, with nothing to set up per agent beyond the tag (ADR-0100):
+
+```yaml
+mcp_upstreams:
+  - name: browser
+    url: http://browser.internal:8931/mcp
+    secret: browser-token
+    per_agent: true
+    tools:
+      browser_navigate: {}
+      browser_snapshot: {risk: read}
+
+tags:
+  browsing:
+    tools: [browser__browser_navigate, browser__browser_snapshot]
+```
+
+- **One session per agent.** pao opens a session for each agent that uses the server and names the agent on every request of it, in the `Pao-Agent` header. The value is the agent's *handle*:
+  - its name, cut to 46 characters, then `-` and 16 random hex digits, so it always matches `^[a-z0-9][a-z0-9_-]{0,62}$`;
+  - kept in `agent-handles.json` in the state directory, so the agent keeps it across restarts;
+  - never given to another agent. An agent created later under a name used before gets new random digits, so it never sees what the old one left.
+
+  The handle comes from the agent pao authenticated, never from anything the agent sends.
+- **Only agents use it.** The operator is no agent, so a call from the operator to a per-agent server's tool is refused. The server's tools are listed through the first agent that asks.
+- **A stopped agent** has its session closed. The server keeps its state, and the agent finds it again when it next starts.
+- **A removed agent** has its state dropped. pao sends `DELETE` to the server's URL, with the agent's handle in `Pao-Agent`, `Pao-Retire: 1` and the credential. A `2xx` answer, or a `404` for an agent the server keeps nothing for, counts as done. pao sends it:
+  - when a temporary agent's record is dropped;
+  - at start, for every agent with a handle that the node no longer has. A configured agent is removed by deleting its file while pao is down.
+
+  A server that does not confirm is asked again every ten minutes, and at each start. The handle is not given to anyone meanwhile, so the wait is safe.
+- **Only pao may reach the server**, because the handle is pao's word and whoever can reach the server can name any agent. pao refuses `per_agent` on a server that has neither of these:
+  - a credential pao holds (`secret`, `credential_env` or `oauth`);
+  - a URL on this host's loopback. Run no agent on that host: pao can't check it.
+
+  A server reached over the network with only the credential is allowed, but is the weaker setup: a leaked credential reaches every agent's state. Also restrict the server's port to pao's host with a firewall. That alone doesn't count as the protection, since it can't tell pao from an agent on the same host.
+- **What the server must do:**
+  - check the handle against the pattern above, and refuse any other value;
+  - keep each handle's state apart;
+  - drop a handle's state on the retirement request.
+- **Not yet:** `per_agent` is for an HTTP server. A local server started with `command` is refused.
+- **Seeing an agent's browser.** Mark the server `view: true` as well, if it can show a person an agent's session, as a browser server shows its screen. At most one server is marked. `/pao browser <agent>` then sends you a fresh link to that agent's browser (ADR-0101):
+  - pao asks the server with `POST` to `view` beside its URL (for `.../mcp`, `.../view`), with the agent's handle in `Pao-Agent` and the credential. The server answers `{"url": ..., "expires": <unix time>}`. A `404` means it has nothing to show for that agent.
+  - The link is the server's. It works for a few minutes, for whoever has it, and pao keeps no copy. Ask again for a new one.
+  - Only the operator may ask, and only for an agent of this node that you may address and that has used the server. Each of the other cases gets the same answer.
+  - The link goes to your private chat with the bot, also when you ask in a group, with no link preview. The group is told nothing unless the link could not be sent to you, and then it is told that without the link. A link anywhere an agent reads can be opened by that agent until it expires.
+
+## Skills
+
+A tag can carry skills: instruction files written for the tools it carries, which its agents read when the work calls for them (ADR-0070). Skills live in a source, a directory on the node with an `index.yaml` at its root:
+
+```yaml
+# /srv/skills/index.yaml
+skills:
+  - name: lights            # lowercase letters, digits and hyphens
+    file: lights.md         # inside the source, a regular file, never a link
+    description: Turning lights on and off; read before any light call.
+```
+
+A description is one line, at most 300 bytes, with no `<!--` or `-->`. An index that breaks any rule is refused whole.
+
+There are two layers of source. The node's own is the base:
+
+```yaml
+# pao.yaml
+skills: /srv/skills          # relative paths are resolved against this file
+tags:
+  ha:
+    tools: [ha__HassTurnOn, ha__HassTurnOff]
+    skills: [lights]
+```
+
+A person may also keep their own, which is looked up first for their agents:
+
+```sh
+pao identity skills alice /home/alice/skills   # set it; refused unless its index reads as valid
+pao identity skills alice                      # remove it: alice's agents use the node's alone
+```
+
+Each skill name a tag carries is looked up for the agent carrying it: in its user's source, and where it isn't there, in the node's. An agent whose user keeps no source uses the node's alone. So a person overrides one of the node's skills by keeping one of the same name, and inherits the rest.
+
+The template names the file its backend reads as instructions at the start of a session, where an agent's skills are listed:
+
+```yaml
+# in a template
+instructions: CLAUDE.md
+```
+
+An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. So is a skill in neither source it looks in, when the agent is saved in the UI, a recipe is loaded for a spawn, or `pao config check` runs. `pao config check` loads every recipe as a spawn would and refuses one that names an account the node doesn't have. It looks only in the node's source, since a person's source is on their record in the running node, so it checks agents with a user only as far as the node's source reading as valid. A node starting doesn't refuse an agent for a missing skill or a broken index: it logs each one and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down.
+
+Each time an agent starts, before its backend does, pao delivers its skills into its working directory:
+
+- it copies each skill's file to `.pao/skills/<name>` (keeping the file's extension). pao owns that directory: anything else put there is removed, and a copy edited by hand is put back;
+- it lists them, in order of name, in a block of the instructions file between two lines it alone writes:
+
+```markdown
+<!-- pao:skills:begin -->
+<!-- Written by pao from this agent's tags. Edits inside this block are replaced. -->
+
+You have these skills. When a skill's description fits the work at hand, read its file before you start.
+
+- `lights` (.pao/skills/lights.md): Turning lights on and off; read before any light call.
+
+<!-- pao:skills:end -->
+```
+
+The rest of the file is never changed. The first time, the block is added at the end after a blank line, and the file is created if there is none. After that it is replaced where it is, and written only when it would change. An agent whose tags carry no skills has the block, the blank line before it and `.pao/skills/` taken away. If the file holds the two lines in any other arrangement (one without the other, two of either, the closing one first), pao leaves the file alone, still updates `.pao/skills/`, and tells you. A link where `.pao`, `.pao/skills` or the instructions file would be is never followed. pao tells you, and doesn't write there.
+
+A skill in neither source is left out and you're told. A source whose index doesn't read leaves the agent's skills exactly as they were, since pao can't tell which source each name is now in, and you're told. Neither keeps the agent from starting.
+
+While an agent runs, pao delivers its skills again every minute, and at once when its tags are changed, so an edit to a source or a tag change reaches it without a restart. A skill that leaves your source but is in the node's switches to the node's. When what a running agent has changes, it gets one notice from pao, such as:
+
+```
+Your skills changed (added: water; updated: shelve). The list in CLAUDE.md is current; read a skill's file again before you use it.
+```
+
+A skill's file or description changing counts as updated. Nothing is sent when nothing changed, and an agent starting gets no notice, since its session reads the list fresh. Each problem is told to you once while the agent runs, and again only if it changes, comes back after it was gone, or the agent is started again. A removed skill's file and line are gone, so the agent can't open it again, but what it already read stays in its context until it compacts or restarts.
+
+A working directory under version control shows the block and `.pao/` as changes. Ignore `.pao/` there if you like, or name an instructions file the repository ignores. pao doesn't edit ignore files.

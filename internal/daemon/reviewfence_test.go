@@ -72,13 +72,13 @@ func codeHostUpstream(t *testing.T, token string) (url string, seen func() []str
 	}
 }
 
-// docsFence is the reviewer's fence as docs/running.md gives it: its example
+// docsFence is the reviewer's fence as docs/tags.md gives it: its example
 // configuration, loaded as pao loads one, and the deny rule it puts in the
 // node's policy file, so what is tested is what the docs tell an operator to
 // write.
 func docsFence(t *testing.T) (groups map[string]config.DangerGroup, policy string) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "running.md"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "tags.md"))
 	require.NoError(t, err)
 	doc := string(b)
 	at := strings.Index(doc, "### A code host's server under a person's identity")

@@ -1,0 +1,101 @@
+# The command line and chat commands
+
+`pao` is both the node and its client. `pao run` runs the node. Most other commands talk to a running node as the operator, and a few read the configuration files themselves. Each command's flags are in `pao <command> --help`.
+
+## Reaching the node
+
+A command that talks to the node reaches it at `http://127.0.0.1:7744` by default. `--url`, or `PAO_URL` in the environment, names another address. It sends the operator's token, read from the variable `--token-env` names, `PAO_TOKEN` by default. The token is never given on the command line.
+
+```sh
+export PAO_URL=http://127.0.0.1:7744
+export PAO_TOKEN="$(cat /etc/pao/token)"
+pao agents --all
+```
+
+## The commands
+
+**The node and its configuration.** These read the files named, and need no running node.
+
+| Command | What it does |
+|---|---|
+| `pao version` | Print the build version. |
+| `pao run <config>` | Run the node. |
+| `pao config check <config>` | Check the configuration, every template, agent and recipe, and every channel's options, as a start would. |
+| `pao config migrate <config>` | Convert an older configuration, keeping each original beside it. |
+| `pao recipes list <config>` | List the recipes to spawn from. |
+| `pao recipes pull <config> <url>` | Pull a set of recipes from a git repository. |
+| `pao mesh keygen <config>` | Make this node's mesh key and print its fingerprint. |
+| `pao mesh show <config>` | Show this node's identity and the nodes the mesh document lists. |
+| `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
+| `pao governor instructions <config>` | Print the governor's instructions, for its instructions file. |
+
+**Agents.**
+
+| Command | What it does |
+|---|---|
+| `pao agents [--all]` | List the temporary agents, and with `--all` the configured ones too. |
+| `pao agent start\|stop\|restart <name>` | Start, stop or restart a configured agent. A stopped agent starts again at its next message. |
+| `pao agent tags <name> --add <tag> --remove <tag>` | Change the tags an agent carries, from its next call. |
+| `pao agent mode <name> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode, from its next call. |
+| `pao spawn <recipe>` | Start a temporary agent from a recipe. |
+| `pao kill <name> [--no-collect]` | End a temporary agent, harvesting it first unless `--no-collect`. |
+| `pao message <agent> <text>` | Send one message as the operator, without waiting for the answer. |
+| `pao chat --to <agent>` | Talk to agents on the node's local channel. |
+| `pao watch <agent>` | Follow an agent's output, here or on another node. |
+| `pao attach <agent> [--read-only]` | Attach to an agent's terminal on this node. |
+| `pao view pause\|resume <agent>`, `pao view backtrack --level <n> <agent>` | Hold an agent's output back from the view, let it through, or show its recent past again at a higher level. |
+| `pao log pause\|resume <agent>` | Stop or start sending an agent's output to its log channel. |
+| `pao harvests list\|show\|cat\|rm` | Read and delete what killed temporary agents left. |
+
+**Channels and output.**
+
+| Command | What it does |
+|---|---|
+| `pao channel default <channel> [<agent>]`, `pao channel defaults` | Set, clear or list each channel's default agent. |
+| `pao bindings list\|add\|remove` | List, add and remove the standing places an agent's output goes. |
+| `pao stream <agent>` | Bind an agent's output to one channel, or clear it. |
+| `pao inbound rejected` | List the messages pao did not act on. |
+
+**People and access.**
+
+| Command | What it does |
+|---|---|
+| `pao identity subjects`, `add`, `remove` | List, add and remove people. |
+| `pao identity operator <name>` | Make a person act as the operator, or stop it. |
+| `pao identity invite <name>`, `invites`, `uninvite <id>` | Issue an invitation a person answers with `/register`, list them, and revoke one. |
+| `pao identity bind <provider> <sender> <name>`, `revoke`, `bindings` | Tie a chat account to a person directly, untie it, and list them. |
+| `pao identity permission <name> [<channel>]` | Set the one channel pao reaches a person on. |
+| `pao identity tags <name>` | Change the tags a person holds. |
+| `pao identity skills <name> [<dir>]` | Set or remove a person's own skills source. |
+| `pao access grants`, `grant <subject>`, `revoke <subject>` | List, give and take away what the operator or an agent may reach. |
+
+**Tasks, triggers and budget.**
+
+| Command | What it does |
+|---|---|
+| `pao tasks list\|show\|create\|cancel\|resume\|comment\|edit\|release\|accept\|priority\|promote` | Make and look after tasks ([tasks.md](tasks.md)). |
+| `pao triggers list\|show\|set\|remove\|fire\|resume\|key\|accept` | Make and look after triggers ([tasks.md](tasks.md#triggers)). |
+| `pao budget show\|override\|clear` | Show each account's budget, and override an unreadable one for a while ([budget.md](budget.md)). |
+| `pao mesh status` | Show the running node's view of the mesh. |
+
+`pao hook` is the backend's gate hook, which pao sets up for each agent. It is not for running by hand.
+
+## Chat commands
+
+In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run: a person who is not an operator may message an agent they reach and ask for a file, and the rest are the operator's.
+
+| Command | What it does |
+|---|---|
+| `/pao <agent> <message>`, `/pao tag <tag> <message>` | Message one agent, or every agent with a tag. |
+| `/pao agents` | List the agents you may reach. |
+| `/pao spawn <recipe> [name] [--take-over] [--seed <harvest\|latest>]` | Start a temporary agent that answers on this channel. |
+| `/pao kill <agent> [--no-collect]` | End a temporary agent. |
+| `/pao mode <agent> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode. |
+| `/pao allow\|always\|deny <question>` | Answer a gate question. The question's buttons do the same. |
+| `/pao choose <question> <option>\|leave\|stop` | Answer a menu an agent waits on. |
+| `/pao file <agent> <path>` | Get a file from an agent's working directory. |
+| `/pao browser <agent>` | Get a short-lived link to an agent's browser view. |
+| `/pao stream`, `bind`, `unbind`, `bindings` | Send an agent's output somewhere, and list where it goes. |
+| `/pao view <agent> pause\|resume`, `/pao log <agent> pause\|resume` | Hold or release an agent's output, or its log channel. |
+
+Three more are not `/pao` commands: `/register <secret>` answers an invitation, `/claim <token>` makes a conversation a channel defined in the UI, and `/gpao <request>` asks the governor ([governor.md](governor.md)).

@@ -37,6 +37,10 @@ Behaviour lives in `internal/<concern>`; `cmd/pao` only parses and wires.
   and docs. Everything else is described by its role.
 - ADRs are immutable once Accepted: a change is a new ADR that supersedes it.
   Detail the ADRs leave open is decided in code and captured afterwards.
+- The operator docs in `docs/` describe what is built. A change to what an
+  operator sees (a setting, a command, a UI page, a refusal, a default) updates
+  them in the same PR. A gap the docs name is an open issue, listed in
+  `docs/README.md`.
 - Code PRs merge on two reviews and green CI. An ADR change also needs the
   operator's approval.
 - A PR's title is a conventional-commit subject (`feat(comm): …`,

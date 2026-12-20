@@ -1,0 +1,203 @@
+# Agents, templates and recipes
+
+An agent is a backend, such as Claude Code, running in a tmux session that pao drives. A *configured* agent is a file you write and start and stop yourself. A *temporary* agent is spawned from a recipe and ends with its kill, which harvests what it made. A *one-off* is a temporary agent pao spawns to work one task. This page is how each is written. What an agent may do is in [permissions.md](permissions.md), and what it carries in [tags.md](tags.md).
+
+## Templates and agents
+
+A profile is a template, never an agent (ADR-0065). A template, a file in `profiles_dir` named by its file, holds how to run a backend: the backend, its start-up command and model, the ready pattern, the transcript format, the tools turned off, the inherited environment, egress and a default account. An agent is a file in `agents_dir` (default `agents`, beside the config) that names one template and holds what is its own: its name, its tags, its working directory and transcript path, its `user`, its log channel, message prefix, budget and levels, and an account if it differs from the template's.
+
+```yaml
+# profiles/claude-code-sonnet.yaml: a template
+backend: claude-code
+inherit: []
+startup:
+  command: claude --model sonnet
+  ready_pattern: 'for shortcuts|bypass permissions|Try "'
+  ready_timeout: 60s
+transcript:
+  format: claude-code
+```
+
+```yaml
+# agents/notes.yaml: an agent
+name: notes
+profile: claude-code-sonnet
+user: alice
+tags: [home, alice]
+workdir: /srv/agents/notes
+transcript:
+  path: /home/pao/.claude/projects/-srv-agents-notes
+```
+
+Several agents can run on one template. To vary a template, copy it under a new name.
+
+A template can also say how its backend gets past a question it stops at while it starts, where no one is at the terminal to answer. pao answers the questions its adapter knows by itself, such as Claude Code's whether to trust the working directory. A template adds the ones its backend asks beyond those. Claude Code's first-run theme picker, for one:
+
+```yaml
+prompts:
+  - about: choose the theme          # named in the log when it is answered
+    match: Choose the text style that looks best with your terminal
+    keys: [Enter]                    # the highlighted choice, "Auto (match terminal)"
+    tries: 2                         # sent again if the question is still shown a moment later
+```
+
+`match` is a regular expression over the agent's screen. `keys` are what answer it, in order: named keys (`Enter`, `Escape`, `Tab`, `Space`, the arrows, `Home`, `End`, `PageUp`, `PageDown`) or single letters and digits, never a line of text. A question is answered only for an agent the operator configured or one spawned from a recipe, and only while it starts.
+
+A menu no prompt answers is put to you instead, if the template says how its backend's menus look:
+
+```yaml
+blocking: '(?m)^\s*❯ '   # Claude Code marks the highlighted option with ❯
+```
+
+While the agent starts, a screen that matches `blocking`, isn't ready and matches no prompt is sent to you on the agent's channels and listed at `GET /v1/prompts`. You see the foot of the screen, quoted as it is, and pao's reading of the menu: each option with the keys that would choose it, worked out from where it sits relative to the highlighted one (`sends: Down Down Enter`), never from what the screen says. Answer with `/pao choose <question> <number>`, `leave` (send nothing; the agent stays not ready) or `stop` (end the agent), or with the buttons. Before sending, pao looks at the screen again: if the menu has changed or its highlight moved, nothing is sent and you're told, and the menu on screen now is asked about next. A question nobody answers expires when the agent's ready timeout runs out.
+
+The same holds once the agent is running. An agent that has gone quiet, with no message to it and no line in its transcript for 30 seconds, has its screen looked at every 5 seconds. If it matches `blocking` and pao can read one menu from it, you're asked the same way. A menu is asked about once while it stays on screen, and again if it goes and comes back. While running, a screen pao can't read a menu from isn't asked about, since the agent's own input line is the likelier match. Claude Code draws that line as `❯` and a no-break space, so the pattern above doesn't match it. Nor is a menu with the agent's `ready_pattern` matching below it: the agent has gone on past it, so it's a menu already answered that is still on screen. Choosing `stop` there stops the agent, as `pao agent stop` would.
+
+The screen is the agent's own output and can be made to look like a menu. That's why pao only shows it and never answers it by itself, and why the keys it sends are only arrows and Enter.
+
+## Compacting an agent
+
+An agent's context fills until its backend compacts it on its own, at the moment the window is full, perhaps mid-work and with nothing written down first. pao can do it earlier, when the agent is idle, after asking it to write out what it will need (ADR-0069). The template says how its backend is compacted and how its context is read:
+
+```yaml
+# in a template
+compact:
+  reader: claude-code   # reads the transcript pao already follows
+  window: 200000        # the context size in tokens, for the model and tier this template runs
+  command: /compact     # what pao types into the session
+```
+
+The window is not read from the backend, so set it to what the template's model and account really have. A wrong window misreads the usage by the same factor. The reader takes the most recent assistant turn's input, cache-creation and cache-read tokens as the context in use.
+
+Each agent that should be compacted carries its own policy:
+
+```yaml
+# in an agent, or at a recipe's top level
+compact_policy:
+  ok: 60      # % of the window: from here, compacting an idle agent is welcome
+  must: 85    # % of the window: compacting is due, idle or not
+  prep: Write what you are doing and what you need next to NOTES.md.
+```
+
+`ok` must be below `must`, and `must` at most 100. `prep` is optional. An agent with no policy is never compacted by pao. A policy on an agent whose template has no `compact` is refused when it is loaded or saved.
+
+pao reads the usage at each assistant turn. From `ok` up, it compacts the agent once it is idle: its last turn has ended and nothing has reached it or come from it for a minute. At `must`, it compacts whether or not the agent is idle. Either way it waits while a gate question or a menu question about the agent is open, or its screen matches `blocking`, since what it typed would land there.
+
+A compaction goes in a fixed order:
+1. If there is a `prep`, pao sends it as its own labelled notice, as it sends a task notice, and waits up to 10 minutes for that turn to end. If the turn hasn't ended by then, an ok-zone compaction is dropped until the next idle moment, and a must-limit one goes on.
+2. pao types `command`. Until the backend records its compaction, or the usage falls below `ok`, messages to the agent are held and delivered afterwards, in order.
+
+Before each thing it sends, pao checks again for open questions and a blocked screen, and sends nothing if either is there.
+
+Each compaction is a line in the node's log and in the agent's output at the log level, marked `[pao]: ` as pao's words rather than the agent's, with what started it, whether a prep turn ran, and the usage before and after. A compaction not seen within 5 minutes is told to you once, and the agent is not tried again until its usage moves, so a backend that doesn't compact is not sent the command over and over.
+
+Set `must` below the point where the backend compacts on its own, or it never fires. The command and the prompt only ever come from these files, never from the agent or its screen.
+
+A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Convert such files once with `pao config migrate /path/to/pao.yaml`. It splits each one into a template, named after the agent, and an agent file, keeping every setting and its comments, and leaves the original beside it as `<file>.pre-0065`. Templates that came out alike can be merged by hand afterwards.
+
+## Agents in the UI
+
+The UI's Profiles page lists every agent file in `agents_dir`, with the template it runs on, and what the node does with it:
+- **Loaded:** the node runs the profile as written.
+- **Restart to apply:** it was saved while its agent ran. The agent keeps the profile it started with until it's restarted, which the page offers.
+- **Not applied:** the file was changed outside pao since the node started. Saving it from the UI applies it.
+- **Invalid:** the node wouldn't load it. The page shows why.
+
+An agent is edited as the text of its file, so comments and layout stay as you wrote them. A save is checked exactly as loading the configuration checks it, resolved over its template, and refused if it wouldn't load. A saved agent applies without restarting pao: a new one is added at once, a stopped agent takes its new file at once, and a running agent takes it when it's restarted. An agent keeps its name; a new name is a new agent.
+
+The page also lists the templates, each with the backend it runs or why it wouldn't load, and shows each one's text read-only. Templates are edited as files. The node reads them when it starts, so a change to one applies when pao restarts, or to one agent when its file is saved again from the UI.
+
+"New agent" asks for a name, a working directory, a template and tags, and fills in a starting agent file for you to read and change before it's created, belonging to the node's `owner`. Only templates whose backend tells where a new agent's transcripts go are offered, and the node's only one is chosen for you. A model belongs to a template, so it is not asked for: pick the template that runs the model you want.
+
+## Turning an agent's own tools off
+
+A backend ships tools of its own. Some don't fit an agent that people talk to through a chat. Claude Code's multiple-choice question (`AskUserQuestion`) and plan mode (`EnterPlanMode`, `ExitPlanMode`) open a dialog in the agent's terminal and wait there for an answer. A chat can't give that answer, so the agent waits for good.
+
+Turn tools off for every agent in `pao.yaml`:
+
+```yaml
+profile_defaults:
+  tools:
+    disable: [AskUserQuestion, EnterPlanMode, ExitPlanMode]
+```
+
+This is the recommended default for any node whose agents are reached through a chat. pao turns nothing off on its own: without this block every agent has all its backend's tools. Turning them all off, or keeping only a few, is not built yet ([#370](https://github.com/yaad-index/personal-agent-orchestrator/issues/370)): name each one.
+
+A template, or a recipe's profile, can give its own list. That list replaces the default; it isn't added to it:
+
+```yaml
+# profiles/notes.yaml
+tools:
+  disable: [AskUserQuestion, EnterPlanMode, ExitPlanMode, Bash]
+```
+
+An empty list (`disable: []`) gives that agent every tool back. Tools are named as the backend names them. With Claude Code, a turned-off tool is removed from the agent's tool list, and nothing the agent's own settings say can give it back.
+
+A backend that can't turn its tools off refuses a profile that asks it to, whether the list comes from the profile or from `profile_defaults`. pao says so when it loads the configuration.
+
+## Recipes
+
+A recipe, which temporary agents and one-offs are spawned from, is a template that also says where a spawned agent's working directory comes from (ADR-0065 point 7). It stays one file, so a set of recipes pulled from git carries everything it needs. Its `profile:` is a template, held to the same rules: nothing of any one agent's own. What each spawned agent carries goes at the recipe's top level:
+
+```yaml
+# recipes/researcher.yaml
+name: researcher
+description: reads and reports
+tags: [research]            # every agent spawned from it carries these
+profile:                    # the template
+  backend: claude-code
+  startup:
+    command: "claude --model sonnet --allowedTools {tools}"
+    ready_pattern: 'for shortcuts'
+    ready_timeout: 60s
+  transcript:
+    format: claude-code
+workdir:
+  files:
+    README.md: hello
+tools: [Read, Grep]
+```
+
+Besides `tags`, the top level takes `levels`, `budget`, `message_prefix`, `compact_policy`, `transcript.path` (which may use `{name}`, `{workdir}` and `{tools}`), and an `account` that overrides the template's. A recipe that still sets one of these inside `profile:` is refused at start. `pao config migrate` moves them up, recipe by recipe, keeping comments, and leaves each original beside it as `<file>.pre-0065`. For a set pulled from git, change the set's repository too, or the next pull brings the old form back.
+
+### Continuing a harvest
+
+A launch from a recipe can continue a harvest of it, instead of starting from the recipe's source (ADR-0089). The harvest becomes the new agent's working directory, as the last run left it, `.git` included, and pao writes a block into the agent's instructions file saying which harvest it continues, of which agent, and from when.
+- **Choosing it:** `pao spawn <recipe> --seed <harvest>`, or `--seed latest` for the newest complete harvest of the recipe; `/pao spawn <recipe> [name] --seed <harvest|latest>` in chat; `seed` on the `spawn_agent` tool. On the Agents page and a recipe's page, **Starts from** lists the recipe's harvests, newest first, with the latest complete one chosen and a fresh directory one choice away. Without a seed, a launch starts fresh, as before.
+- **Which harvests:** those of agents spawned from the recipe. A harvest records its recipe; one from before it did counts when its agent's name was generated from the recipe (`<recipe>-` and six hex digits). `pao harvests list --recipe <name>` lists them.
+- **Any harvest, for the operator:** the operator may seed a launch from any harvest it may read, of another recipe or of none (ADR-0096). **Launch from this** on a harvest's page opens the Agents page's launch form with that harvest chosen; you pick the recipe, the name and the channel. The recipe decides how the agent runs, its tags and its account; the harvest gives only the files. Those files come with whatever they hold, a `.env` or a token a run left included, so choosing a recipe for another recipe's harvest is choosing what may read them. The note in the agent's instructions file says which recipe the harvest was a run of, or that it records none.
+- **What's refused:** a harvest only in part; one the launcher may not read, which is not found; and, for an agent's launch, one not of its recipe's lineage. So is a seed for a recipe whose template has no `instructions` file, since the agent couldn't be told, and a seed for a launch on another node.
+- **What isn't made:** the recipe's git clone or pushed files. A git working directory can still pull; a change to a recipe's pushed files reaches the next fresh launch.
+- **What it records:** the harvest the new agent leaves names the one it was seeded from, and one from a fresh launch says so.
+- **A changed harvest:** a seed restores a harvest as it stands, with the operator's changes. The note in the agent's instructions file then says it was changed since its run, when it was last changed, and which files were added and deleted.
+
+An agent may seed its own launch, with a harvest it may read; the gate is shown which. A task's one-off always starts fresh.
+
+### Checking out a ref
+
+A launch from a recipe with a `git:` source can check out another ref of that repository in place of the recipe's own `ref`, for example a pull request's head to review it. The ref can be:
+- a branch or a tag;
+- a commit;
+- any ref the remote serves, such as `pull/<n>/head`, which also covers a pull request from a fork.
+
+pao fetches that ref alone, shallow, into an empty repository, and checks it out detached. The repository is still the recipe's; only the ref is the launch's.
+
+A recipe's `git:` can also set `dir:`, the directory inside the working directory the repository goes in, with or without a checkout:
+
+```yaml
+workdir:
+  git:
+    url: https://example.com/acme/app.git
+    dir: repo        # the clone is <workdir>/repo; the top is the agent's own
+```
+
+The working directory's top then holds only the agent's own files, the instructions file pao writes among them, apart from the repository's own. A checkout needs one. A `dir` must be a clean path inside the working directory, and none of its parts may be hidden (`.pao`, `.git`, `.claude`).
+- **Choosing it:** `pao spawn <recipe> --checkout pull/7/head`, or `checkout` in the spawn request. On a task it is an attachment: `pao tasks create --checkout pull/7/head`, `attachments.checkout` in the API, or `checkout` on `create_task`.
+- **A task with a checkout** runs only on a one-off started for it, never on a running agent, since a running agent's working directory isn't at that ref. Only a recipe with a git source can start one. Where none can, the task waits and its log says why.
+- **What's refused:**
+  - a checkout that isn't a plain ref: one that starts with `-`, or holds `:`, `+`, `..`, `^`, `~`, `*` or a space;
+  - a checkout with a seed, since the seed replaces the source;
+  - a checkout for a recipe with no git source, or one that sets no `dir`, since a checkout is routinely someone else's change and never lands over the working directory's own files;
+  - a checkout for a launch on another node.
+- **What it records:** the agent's record and its harvest name the ref it checked out. The end of a task's one-off still harvests it, as for any one-off. For a review that is small, and the review itself is on the code host.
+- **Who may:** whoever may launch from the recipe, or create the task; the gate is shown an agent's checkout. A ref of a private repository is fetched with the same access the recipe's clone has.
