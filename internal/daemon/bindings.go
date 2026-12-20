@@ -185,6 +185,19 @@ func (s *bindingSet) list(agent string) []listedBinding {
 	return out
 }
 
+// reaches names the channels a stdout binding's output reaches now: none for a
+// stderr binding, which carries no answer.
+func (s *bindingSet) reaches(b config.Binding) []string {
+	if b.Stream != "" && b.Stream != config.StreamStdout {
+		return nil
+	}
+	d, err := config.ParseDestination(b.To)
+	if err != nil {
+		return nil
+	}
+	return s.layer.ChannelsOf(comm.Dest{Kind: d.Kind, Name: d.Name, Channel: d.Channel})
+}
+
 func (s *bindingSet) apply() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

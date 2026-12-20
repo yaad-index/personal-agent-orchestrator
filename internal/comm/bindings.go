@@ -88,16 +88,42 @@ func (l *Layer) bindingsOf(agent, stream string) []Binding {
 // admitted, a subject with no binding, or a subject on several channels when the
 // name does not say which, names none, and is logged once.
 func (l *Layer) resolve(d Dest) []origin {
+	out, why := l.lookup(d)
+	if len(out) == 0 {
+		l.warnUnresolved(d, why)
+	}
+	return out
+}
+
+// ChannelsOf names the channels a destination reaches now, each once, in the
+// order resolve finds them: none when it names no conversation. It logs nothing.
+func (l *Layer) ChannelsOf(d Dest) []string {
+	origins, _ := l.lookup(d)
+	var out []string
+	for _, o := range origins {
+		if !slices.Contains(out, o.channel) {
+			out = append(out, o.channel)
+		}
+	}
+	return out
+}
+
+// lookup is resolve without the log: the conversations a destination names now,
+// or none and why.
+func (l *Layer) lookup(d Dest) ([]origin, string) {
 	switch d.Kind {
 	case DestGroup:
 		for ch, gs := range l.groups {
 			for id, g := range gs {
 				if g.Name == d.Name && id != "" {
-					return []origin{{channel: ch, conversation: id}}
+					return []origin{{channel: ch, conversation: id}}, ""
 				}
 			}
 		}
 	case DestPrivate:
+		if l.identity == nil {
+			break
+		}
 		var out []origin
 		channels := l.Channels()
 		if d.Channel != "" {
@@ -114,24 +140,22 @@ func (l *Layer) resolve(d Dest) []origin {
 			}
 		}
 		if on > 1 {
-			l.warnUnresolved(d, "the subject is on several channels: name one")
-			return nil
+			return nil, "the subject is on several channels: name one"
 		}
 		if len(out) > 0 {
-			return out
+			return out, ""
 		}
 	case DestChannel:
 		if l.HasChannel(d.Name) {
 			// A chat channel whose one conversation is a group or a topic is
 			// that conversation (ADR-0058 point 2).
 			if s, ok := l.scopes[d.Name]; ok && s.Conversation != "" {
-				return []origin{{channel: d.Name, conversation: s.Conversation}}
+				return []origin{{channel: d.Name, conversation: s.Conversation}}, ""
 			}
-			return []origin{{channel: d.Name}}
+			return []origin{{channel: d.Name}}, ""
 		}
 	}
-	l.warnUnresolved(d, "it names no conversation")
-	return nil
+	return nil, "it names no conversation"
 }
 
 // warnSameConversation logs, once per pair, that two of an agent's bindings on a

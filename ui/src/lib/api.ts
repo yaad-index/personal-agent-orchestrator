@@ -573,6 +573,8 @@ export interface Binding {
   prefix?: string;
   // "config" or "runtime"; a config binding is changed in the configuration
   from?: string;
+  // the channels a stdout binding's output reaches now, by name; set in a listing
+  channels?: string[];
 }
 
 export interface BindingList {

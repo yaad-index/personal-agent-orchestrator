@@ -649,8 +649,8 @@ func TestABindingSetWhileTheNodeRunsFollowsTheAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []local.StandingJSON{
 		{Agent: "bee", Stream: "stderr", To: "private:alice", From: "config"},
-		{Agent: "bee", Stream: "stdout", To: "group:team", Level: "1", Prefix: "B:", From: "runtime"},
-	}, list.Bindings)
+		{Agent: "bee", Stream: "stdout", To: "group:team", Level: "1", Prefix: "B:", From: "runtime", Channels: []string{"team"}},
+	}, list.Bindings, "the group's channel is the one bee now answers on")
 
 	svc.push(chatUpdate(2, 11, person, "/pao agent bee hello"))
 	assert.Equal(t, "echo: [alice]: hello", lineWith(t, svc, person, "hello"), "the origin")

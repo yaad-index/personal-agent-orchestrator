@@ -1,6 +1,7 @@
 <script lang="ts">
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
+  import { answerers, defaultKey, defaultsByKey, how, type Answerer } from "../lib/answering";
   import { onDestroy, onMount } from "svelte";
   import {
     channelConfig,
@@ -10,6 +11,7 @@
     restartNode,
     node,
     channelDefaults,
+    bindings,
     setDefault,
     clearDefault,
     rejected as loadRejected,
@@ -54,9 +56,11 @@
   // the check for the claimed channel, while a token waits
   let watch: ReturnType<typeof setInterval> | undefined;
 
-  // who answers each conversation, by channel name; the agents that could;
-  // and the messages each turned away
-  let answers: Record<string, string> = $state({});
+  // the default agents by where they are stored, the agents that answer each
+  // conversation by channel name, the agents that could, and the messages each
+  // turned away
+  let defaults: Record<string, string> = $state({});
+  let answering: Record<string, Answerer[]> = $state({});
   let agents: Agent[] = $state([]);
   let turnedAway: Rejected[] = $state([]);
   // the people pao knows: a conversation whose owner is not one acts on nothing
@@ -64,10 +68,11 @@
 
   async function load() {
     try {
-      const [l, ds, info, rj, ps] = await Promise.all([channelConfig(), channelDefaults(), node(), loadRejected(), loadPeople()]);
+      const [l, ds, bs, info, rj, ps] = await Promise.all([channelConfig(), channelDefaults(), bindings().catch(() => ({ bindings: [] })), node(), loadRejected(), loadPeople()]);
       known = ps.map((p) => p.name);
       list = l;
-      answers = Object.fromEntries(ds.defaults.map((d) => [d.channel ?? "", d.agent]));
+      defaults = defaultsByKey(ds.defaults);
+      answering = answerers(l.channels, bs.bindings, defaults);
       agents = info.agents;
       turnedAway = rj;
     } catch (err) {
@@ -88,18 +93,22 @@
   let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
   const tagsOf = (agent: string) => agents.find((a) => a.name === agent)?.tags ?? [];
   const isGroup = (c: ChannelConfig) => c.target !== "private";
+  // the default agent that answers a conversation, set on its group or on the channel
+  const defaultOf = (c: ChannelConfig) => defaults[defaultKey(c, defaults)] ?? "";
 
-  // answer sets the agent that answers a conversation, or clears it.
+  // answer sets the agent that answers a conversation, or clears it, where its
+  // default is kept: on its group when the group has its own, else on the channel.
   async function answer(c: ChannelConfigEntry, agent: string) {
     busy = true;
     error = "";
     notice = "";
+    const key = defaultKey(c, defaults);
     try {
       if (agent) {
-        const r = await setDefault(c.name, agent);
+        const r = await setDefault(key, agent);
         notice = `${agent} now answers ${c.name}${r.previous && r.previous !== agent ? ` instead of ${r.previous}` : ""}${r.left ? `, and no longer answers ${r.left}` : ""}.`;
       } else {
-        await clearDefault(c.name);
+        await clearDefault(key);
         notice = `No agent answers ${c.name} now.`;
       }
     } catch (err) {
@@ -396,6 +405,8 @@
         {#each list.channels as c (c.name)}
           {@const away = awayFrom(c.name)}
           {@const unknown = known && !known.includes(c.owner)}
+          {@const answeredBy = defaultOf(c)}
+          {@const bound = (answering[c.name] ?? []).filter((a) => a.bound)}
           <li class="d-card d-card-border bg-base-100 shadow-xs">
             <div class="d-card-body gap-2.5 p-4">
               <div class="flex items-center justify-between gap-2">
@@ -416,22 +427,29 @@
                 <select
                   class="d-select d-select-xs w-auto"
                   aria-label={`Agent that answers ${c.name}`}
-                  value={answers[c.name] ?? ""}
+                  value={answeredBy}
                   disabled={busy}
                   onchange={(e) => answer(c, (e.currentTarget as HTMLSelectElement).value)}
                 >
                   <option value="">no agent</option>
                   {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
-                  {#if answers[c.name] && !agents.some((a) => a.name === answers[c.name])}<option value={answers[c.name]}>{answers[c.name]}</option>{/if}
+                  {#if answeredBy && !agents.some((a) => a.name === answeredBy)}<option value={answeredBy}>{answeredBy}</option>{/if}
                 </select>
-                {#each tagsOf(answers[c.name] ?? "") as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{/each}
+                {#each tagsOf(answeredBy) as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{/each}
               </div>
+              {#if bound.length}
+                <div class="flex flex-wrap items-center gap-2 text-sm">
+                  <span class="opacity-60">replies bound here</span>
+                  {#each bound as a (a.agent)}<a class="d-badge d-badge-sm d-badge-info d-badge-soft" href="#/bindings" title={`${a.agent}: ${how(a)}`}>{a.agent}</a>{/each}
+                </div>
+              {/if}
               <details class="d-collapse d-collapse-arrow border border-base-300">
                 <summary class="d-collapse-title min-h-0 py-2 text-xs opacity-80">details</summary>
                 <div class="d-collapse-content flex flex-col gap-2 text-sm">
                   <div class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
                     <span class="opacity-70">Where</span><span class="wrap-any">{whereText(c)}</span>
-                    <span class="opacity-70">Message</span><span>{answers[c.name] ? "goes to this agent unless it names another" : "must name the agent it is for"}</span>
+                    <span class="opacity-70">Message</span><span>{answeredBy ? `goes to ${answeredBy} unless it names another` : "must name the agent it is for"}</span>
+                    {#if defaultKey(c, defaults) !== c.name}<span class="opacity-70">Default</span><span class="wrap-any">set on {defaultKey(c, defaults).slice("group:".length)}</span>{/if}
                     <span class="opacity-70">Set in</span><span class="wrap-any">{c.managed ? list.managed_file : "pao.yaml"}</span>
                   </div>
                   {#if away.length}

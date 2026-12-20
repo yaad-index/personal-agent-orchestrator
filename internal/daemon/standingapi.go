@@ -47,7 +47,9 @@ func (a standingAPI) Bindings(_ context.Context, agent string) (local.StandingLi
 		if agent == "" && a.reach(b.Agent) != nil {
 			continue
 		}
-		out.Bindings = append(out.Bindings, standingJSON(b.Binding, b.From))
+		j := standingJSON(b.Binding, b.From)
+		j.Channels = a.set.reaches(b.Binding)
+		out.Bindings = append(out.Bindings, j)
 	}
 	return out, nil
 }
