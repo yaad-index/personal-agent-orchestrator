@@ -213,7 +213,28 @@ Without `speech`, a voice note or an audio file is refused, and the recording go
 
 Kept media lasts `inbox_days`, 30 by default, and is removed at start and daily after that. An agent's empty inbox is removed with it only once the agent is gone. The management UI never serves it.
 
-Media is taken for any agent of this node, configured or temporary, up to 20 MB, and only from someone the channel admits (ADR-0080). An agent confined behind the egress plane, a task's one-off, sees its own inbox and no other agent's. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: voice without `speech`, a recording longer than `max_seconds`, a sticker or a location, media for an agent on another node, or one too large.
+Media is taken for any agent of this node, configured or temporary, and only from someone the channel admits (ADR-0080). An agent confined behind the egress plane, a task's one-off, sees its own inbox and no other agent's. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: voice without `speech`, a recording longer than `max_seconds`, a sticker or a location, media for an agent on another node, or one too large.
+
+The largest file taken is `inbox_max_mb`, 20 by default, at most 2000:
+
+```yaml
+inbox_max_mb: 100   # optional: the largest file taken, in megabytes; 20 by default
+```
+
+A file is read whole into memory before it is kept, so set it with the node's memory in mind. A channel whose service hands a bot less has the lower limit: Telegram's public Bot API hands a bot files of up to 20 MB, whatever `inbox_max_mb` says. Behind a Bot API server of your own (the provider's `endpoint`), the limit is that server's: one run in its local mode hands over more, and a file it refuses is refused with the reason it gives. Discord hands over whatever its sender could upload, so there `inbox_max_mb` is the limit.
+
+A file refused for its size is told to its sender where they sent it, with its size and the limit, and whose limit it is:
+
+```
+pao could not take the file, so it was not passed on: it is 25.3 MB, more than the 20 MB the channel hands a bot
+```
+
+Text sent with media that is refused still reaches the agent, after a note of what it was not given, and the sender is told it was passed on:
+
+```
+[a file was sent with this and not passed on: it is 25.3 MB, more than the 20 MB the channel hands a bot]
+what does rule 4 say?
+```
 
 ## The file pao manages
 

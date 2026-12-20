@@ -30,6 +30,14 @@ const DefaultSpeechSeconds = 600
 // DefaultInboxDays is how long kept media stays, by default.
 const DefaultInboxDays = 30
 
+// DefaultInboxMaxMB is the largest file taken into the inbox by default, in
+// megabytes; MaxInboxMaxMB is the most it may be set to. A file is read whole
+// into memory before it is kept, so the cap bounds that too.
+const (
+	DefaultInboxMaxMB = 20
+	MaxInboxMaxMB     = 2000
+)
+
 // checkSpeech checks the transcription endpoint, and fills in its defaults.
 func checkSpeech(o Orchestrator) error {
 	s := o.Speech

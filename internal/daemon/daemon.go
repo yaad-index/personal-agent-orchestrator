@@ -961,7 +961,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	defaultsCtl.releaseGone()
 	// Media an admitted person sends is fetched through the adapter that got it
 	// and kept for its agent (ADR-0045 point 5).
-	box := newInbox(cfg.Orchestrator.StateDir, adapters, reg)
+	box := newInbox(cfg.Orchestrator.StateDir, adapters, reg, inboxMax(cfg.Orchestrator))
 	if sp := cfg.Orchestrator.Speech; sp != nil {
 		// voice goes only where the operator said, and only when they did
 		// (ADR-0066 point 4)

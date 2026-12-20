@@ -262,6 +262,32 @@ func TestTheLayersAnswerIsSaidWhereTheMessageWasWritten(t *testing.T) {
 	assert.Empty(t, s.opens(), "a known private conversation is not opened again")
 }
 
+func TestAFileRefusedForItsSizeIsToldToItsSenderWhereItWasSent(t *testing.T) {
+	t.Parallel()
+	refused := fmt.Sprintf(comm.ReplyMediaFailed, "file", "it is 60.0 MB, more than the 50 MB this node takes")
+	for name, res := range map[string]comm.ChannelResult{
+		"refused outright":            {Reply: refused},
+		"refused, its caption passed": {Reply: refused + comm.ReplyCaptionPassed, Delivery: &comm.Delivery{}},
+	} {
+		s, h := newService(t), newHandler()
+		h.set(res, nil)
+		start(t, s, h)
+		att := []any{map[string]any{"id": "5", "filename": "rules.pdf", "size": 60 << 20, "url": "https://cdn.example/f", "proxy_url": "https://cdn.example/f", "content_type": "application/pdf"}}
+		p := msg("1", "71", "42", "what does rule 4 say?")
+		p["attachments"] = att
+		s.push(p)
+		g := inGuild(msg("2", "300", "42", ""))
+		g["attachments"] = att
+		s.push(g)
+		posts := s.sentEventually(t, 2)
+		require.Len(t, posts, 2, name)
+		assert.Equal(t, "71", posts[0].Channel, name)
+		assert.Equal(t, "300", posts[1].Channel, name)
+		assert.Equal(t, res.Reply, posts[0].content(), name)
+		assert.Equal(t, res.Reply, posts[1].content(), name)
+	}
+}
+
 func TestTheLayersRefusalsAreAnswered(t *testing.T) {
 	t.Parallel()
 	s, h := newService(t), newHandler()

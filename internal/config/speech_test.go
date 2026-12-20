@@ -50,3 +50,19 @@ func TestInboxDaysDefaultsAndMustBePositive(t *testing.T) {
 	_, err = loadNode(t, "inbox_days: -1\n")
 	assert.ErrorContains(t, err, "inbox_days must be positive")
 }
+
+func TestInboxMaxMBDefaultsAndIsBounded(t *testing.T) {
+	cfg, err := loadNode(t, "")
+	require.NoError(t, err)
+	assert.Equal(t, 20, cfg.Orchestrator.InboxMaxMB, "the cap as it was")
+	cfg, err = loadNode(t, "inbox_max_mb: 100\n")
+	require.NoError(t, err)
+	assert.Equal(t, 100, cfg.Orchestrator.InboxMaxMB)
+	cfg, err = loadNode(t, "inbox_max_mb: 2000\n")
+	require.NoError(t, err)
+	assert.Equal(t, 2000, cfg.Orchestrator.InboxMaxMB)
+	for _, bad := range []string{"-1", "2001"} {
+		_, err = loadNode(t, "inbox_max_mb: "+bad+"\n")
+		assert.ErrorContains(t, err, "inbox_max_mb must be 1 to 2000", bad)
+	}
+}
