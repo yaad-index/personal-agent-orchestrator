@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -181,5 +183,42 @@ func started(t *testing.T, n *node, agents ...string) {
 	}
 	for len(waiting) > 0 {
 		delete(waiting, n.next(t).Text)
+	}
+}
+
+// TestATemporaryAgentInAutoWorksInItsOwnWorkdirUnasked runs a temporary agent,
+// whose workdir is inside pao's state, in auto mode on a real node: a line
+// naming its workdir or a directory in it runs unasked, as for an agent whose
+// workdir is outside pao's places (issue #426).
+func TestATemporaryAgentInAutoWorksInItsOwnWorkdirUnasked(t *testing.T) {
+	confine, confines := confining(t)
+	if !confines {
+		t.Skip("auto is in effect only for a confined session, and this node cannot confine")
+	}
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"temp": {Mode: core.ModeAuto}}
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+	}, confine)
+	ctx := context.Background()
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	require.NoError(t, err)
+	wd := filepath.Join(n.stateDir, "temp", "tmp-a")
+	require.NoError(t, os.MkdirAll(filepath.Join(wd, "sub"), 0o700))
+
+	a, ok := nodeAgent(t, n, "tmp-a")
+	require.True(t, ok)
+	require.Equal(t, "auto", a.Mode)
+	require.False(t, a.ModeUnconfined)
+
+	for _, c := range []string{"cd sub && make", "make -C sub", "git -C . status", "make -C " + filepath.Join(wd, "sub"), "ls " + wd} {
+		in, err := json.Marshal(map[string]string{"command": c})
+		require.NoError(t, err)
+		d, err := gate.Ask(ctx, n.gateSock, gate.Request{Agent: "tmp-a", Tool: "Bash", Input: in})
+		require.NoError(t, err)
+		assert.True(t, d.Allow, c)
+		assert.Equal(t, gate.ViaMode, d.Via, c)
 	}
 }
