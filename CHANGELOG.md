@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.15.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.14.0...pao-v0.15.0) (2026-12-20)
+
+
+### Features
+
+* **config:** a mount tag may hold the agent's memory folder (ADR-0116) ([#506](https://github.com/yaad-index/personal-agent-orchestrator/issues/506)) ([5d9f37e](https://github.com/yaad-index/personal-agent-orchestrator/commit/5d9f37eac55a5ac13f0eaf607a21048d0cf2ed23))
+* **gate:** the shipped yellow groups say what allowing them does ([#502](https://github.com/yaad-index/personal-agent-orchestrator/issues/502)) ([a59c64a](https://github.com/yaad-index/personal-agent-orchestrator/commit/a59c64a24c9b9fe986c63d5d701de7062a4112f3))
+* **task:** a task may be a draft, promoted to run (ADR-0115) ([#505](https://github.com/yaad-index/personal-agent-orchestrator/issues/505)) ([d27e649](https://github.com/yaad-index/personal-agent-orchestrator/commit/d27e6493e9da7753d4d8ced9e395a519d9f1dc73))
+
 ## [0.14.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.13.0...pao-v0.14.0) (2026-12-20)
 
 
