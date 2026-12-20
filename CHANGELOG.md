@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.15.2](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.15.1...pao-v0.15.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **channel:** every message pao sends a person is marked as pao's ([#539](https://github.com/yaad-index/personal-agent-orchestrator/issues/539)) ([871752a](https://github.com/yaad-index/personal-agent-orchestrator/commit/871752aff01847fab99ef1e44a793d4c4b3ce41a))
+* **daemon:** an agent adopted across a restart is flagged until its link is new ([#545](https://github.com/yaad-index/personal-agent-orchestrator/issues/545)) ([637762e](https://github.com/yaad-index/personal-agent-orchestrator/commit/637762eb6cb510738e5f9131d6cd8d9fa1e3e8f0))
+* **media:** a file refused for size is told to its sender ([#541](https://github.com/yaad-index/personal-agent-orchestrator/issues/541)) ([f106e32](https://github.com/yaad-index/personal-agent-orchestrator/commit/f106e32961a965c382d346aee69f49dcaeb708ce))
+* **ui:** channels show the agents that answer on them, and agents their channels ([#540](https://github.com/yaad-index/personal-agent-orchestrator/issues/540)) ([1f62b7d](https://github.com/yaad-index/personal-agent-orchestrator/commit/1f62b7d01877d150b8dd5d2b0d000c07ffbc7974))
+* **ui:** editing a trigger keeps its task's attachments ([#536](https://github.com/yaad-index/personal-agent-orchestrator/issues/536)) ([031b9a1](https://github.com/yaad-index/personal-agent-orchestrator/commit/031b9a19aa91062d0e1c34282bacd403434bd344))
+
 ## [0.15.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.15.0...pao-v0.15.1) (2026-12-20)
 
 
