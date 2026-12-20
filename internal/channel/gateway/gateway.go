@@ -223,9 +223,9 @@ func (f *Face) CloseActions(ctx context.Context, id, outcome string) error {
 
 // Announce sends text to one conversation, by the id the layer knows it by: a
 // person's private conversation by their sender id, a group channel or a thread
-// by its own id.
+// by its own id. The text is marked as pao's.
 func (a *Adapter) Announce(ctx context.Context, conversation, text string) error {
-	for _, p := range pieces(markdownless(text), a.limit) {
+	for _, p := range pieces(markdownless(core.FromPao(text)), a.limit) {
 		if _, _, err := a.send(ctx, conversation, p, nil); err != nil {
 			return err
 		}

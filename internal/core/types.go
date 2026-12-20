@@ -331,6 +331,19 @@ func (m Message) Shown() string {
 	return m.Line()
 }
 
+// Pao is the name pao speaks as. No agent may take it.
+const Pao = "pao"
+
+// FromPao renders a line of pao's own as a person is shown it, marked the way
+// every message pao sends a person is: `[pao]: text`. Empty text stays empty:
+// there is nothing to mark.
+func FromPao(text string) string {
+	if text == "" {
+		return ""
+	}
+	return Message{Sender: Pao, Text: text}.Shown()
+}
+
 // Launcher brings an agent up from its profile and returns once the agent is
 // ready to receive input, or with the reason it is not (ADR-0007 point 2).
 type Launcher interface {

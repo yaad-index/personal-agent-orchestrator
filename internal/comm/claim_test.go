@@ -29,7 +29,7 @@ func TestAClaimIsPassedOnWithItsConversationAndPersonAndKeptInNoRecord(t *testin
 
 	res, err := l.ReceiveFromChannel(ctx, ChannelInbound{Provider: "tg", Sender: "op", Group: true, Conversation: "-9/4", Claim: true, Text: "TOKEN"})
 	require.NoError(t, err)
-	assert.Equal(t, `pao: this conversation is channel "team" now. It applies when pao next starts.`, res.Reply)
+	assert.Equal(t, `this conversation is channel "team" now. It applies when pao next starts.`, res.Reply)
 	assert.Nil(t, res.Delivery, "a claim reaches no agent")
 	assert.Empty(t, r.routed, "and nothing is routed")
 	assert.Equal(t, []Claim{{Provider: "tg", Conversation: "-9/4", Subject: "alice", Token: "TOKEN"}}, cl.got,

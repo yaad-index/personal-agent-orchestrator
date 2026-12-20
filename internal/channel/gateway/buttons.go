@@ -180,9 +180,9 @@ func (a *Adapter) press(ctx context.Context, ci model.ComponentInteraction) {
 
 // answer writes the answer to a press into the acknowledgement only the presser
 // sees, and the rest of a long one after it. With no answer, the
-// acknowledgement is taken away.
+// acknowledgement is taken away. The answer is marked as pao's.
 func (a *Adapter) answer(ctx context.Context, ci model.ComponentInteraction, text string) {
-	ps := pieces(markdownless(text), a.limit)
+	ps := pieces(markdownless(core.FromPao(text)), a.limit)
 	if len(ps) == 0 {
 		if err := a.api.DeleteInteractionResponse(ci.ApplicationID(), ci.Token(), rest.WithCtx(ctx)); err != nil {
 			slog.Warn("channel could not take back a press's acknowledgement", "provider", a.name, "error", a.describe(err))

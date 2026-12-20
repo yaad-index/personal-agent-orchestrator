@@ -9,6 +9,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 var noteFile = comm.ChannelResult{Reply: "notes/a.md from vault", File: &command.File{Name: "a.md", Data: []byte("# A\nbody")}}
@@ -22,7 +23,7 @@ func TestAFileAskedForPrivatelyIsSentThereAsADocument(t *testing.T) {
 	assert.Equal(t, "42", d["chat_id"])
 	assert.Equal(t, "a.md", d["filename"])
 	assert.Equal(t, "# A\nbody", d["data"])
-	assert.Equal(t, "notes/a.md from vault", d["caption"])
+	assert.Equal(t, "[pao]: notes/a.md from vault", d["caption"], "the caption is pao's")
 	assert.Empty(t, s.snapshot(&s.sent), "the caption is the answer: no separate message")
 }
 
@@ -43,7 +44,7 @@ func TestAFileThatCannotReachTheSenderIsSaidInTheGroupWithoutItsName(t *testing.
 	waitFor(t, func() bool { return len(s.snapshot(&s.sent)) == 1 }, "the group is told")
 	m := s.snapshot(&s.sent)[0]
 	assert.Equal(t, "-500", m["chat_id"])
-	assert.Equal(t, fileNotSentPrivately, m["text"])
+	assert.Equal(t, core.FromPao(fileNotSentPrivately), m["text"])
 	assert.NotContains(t, m["text"], "a.md")
 	assert.Empty(t, s.snapshot(&s.documents))
 }
@@ -56,7 +57,7 @@ func TestAPressForAFileSendsItToThePressersPrivateChat(t *testing.T) {
 	docs := s.snapshot(&s.documents)
 	require.Len(t, docs, 1)
 	assert.Equal(t, "42", docs[0]["chat_id"])
-	assert.Equal(t, pressAnsweredPrivately, s.snapshot(&s.answers)[0]["text"])
+	assert.Equal(t, core.FromPao(pressAnsweredPrivately), s.snapshot(&s.answers)[0]["text"])
 	assert.Empty(t, s.snapshot(&s.sent))
 }
 

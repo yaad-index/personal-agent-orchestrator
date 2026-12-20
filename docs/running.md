@@ -134,7 +134,7 @@ The bot reads every group channel it is let into, and every message there that i
 
 A person is bound on a provider, not on a channel: the sender id the platform gives is the connection's, whichever of its channels the person writes in, so `pao identity bind` takes the provider's name. pao places each message in the channel of the conversation it was written in, or for a private message, in the private channel of the person it comes from. A message that belongs to no channel is recorded as rejected under the provider's name. A node upgraded from a version that bound people on channels moves those bindings onto each channel's provider at its first start, after keeping a copy of the identity store beside it (`identity.db.pre-provider-<time>`); a person bound to two different subjects on one provider stops the start, naming both, with nothing changed. To get past it, put those channels on providers of their own again, start, revoke one of the two bindings, and put them back on one provider.
 
-A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none. Every agent belongs to a user, named in its profile (ADR-0078); an agent file without `user:` stops the node at start, naming the file:
+A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Every line pao sends a person, in any channel, starts with `[pao]: `: a notice, a question, an error, the answer to a command or to a button, and a file's caption, so it is never taken for the agent's words. The mark is fixed. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none. Every agent belongs to a user, named in its profile (ADR-0078); an agent file without `user:` stops the node at start, naming the file:
 
 ```yaml
 # agents/notes.yaml
@@ -767,7 +767,7 @@ A compaction goes in a fixed order:
 
 Before each thing it sends, pao checks again for open questions and a blocked screen, and sends nothing if either is there.
 
-Each compaction is a line in the node's log and in the agent's output at the log level, with what started it, whether a prep turn ran, and the usage before and after. A compaction not seen within 5 minutes is told to you once, and the agent is not tried again until its usage moves, so a backend that doesn't compact is not sent the command over and over.
+Each compaction is a line in the node's log and in the agent's output at the log level, marked `[pao]: ` as pao's words rather than the agent's, with what started it, whether a prep turn ran, and the usage before and after. A compaction not seen within 5 minutes is told to you once, and the agent is not tried again until its usage moves, so a backend that doesn't compact is not sent the command over and over.
 
 Set `must` below the point where the backend compacts on its own, or it never fires. The command and the prompt only ever come from these files, never from the agent or its screen.
 

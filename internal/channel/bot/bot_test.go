@@ -463,7 +463,7 @@ func TestTheLayersAnswerToAGroupMessageGoesToTheGroup(t *testing.T) {
 	s.queue(grp(1, 1, 900, -500, "/pao help"))
 	start(t, s, h, nil)
 	waitFor(t, func() bool { return len(s.sentTo(-500)) == 1 }, "the answer")
-	assert.Equal(t, []string{"pao says"}, s.sentTo(-500))
+	assert.Equal(t, []string{"[pao]: pao says"}, s.sentTo(-500), "marked as pao's")
 	assert.Empty(t, s.sentTo(900), "not to the sender privately")
 }
 
@@ -545,7 +545,7 @@ func TestRegisterIsTheRegistrationEntryPointAndItsSecretIsNotARoutedMessage(t *t
 		assert.Equal(t, "AAAA-BBBB", in.Text, text)
 		assert.Zero(t, in.Target, text)
 		waitFor(t, func() bool { return len(s.sentTo(900)) == 1 }, "reply")
-		assert.Equal(t, []string{comm.ReplyRegistered}, s.sentTo(900))
+		assert.Equal(t, []string{core.FromPao(comm.ReplyRegistered)}, s.sentTo(900))
 	}
 	s, h := newServer(t), &handler{}
 	s.queue(priv(1, 1, 900, "/register"), priv(2, 2, 900, "/registered-nurse is not it"))
@@ -1027,7 +1027,7 @@ func TestAPressReachesTheLayerAsTheCommandFromThePresserAndIsAnsweredToThemAlone
 		"the press is the command, from the service's sender of the press, with no target and no sticky address, naming the message pressed")
 	a := s.snapshot(&s.answers)[0]
 	assert.Equal(t, "cb1", a["callback_query_id"])
-	assert.Equal(t, "q1: allow", a["text"])
+	assert.Equal(t, "[pao]: q1: allow", a["text"], "marked as pao's")
 	assert.Empty(t, s.snapshot(&s.sent), "the answer is the press's own, not a message to the chat")
 }
 
@@ -1040,7 +1040,7 @@ func TestAReplyThatDoesNotFitAPressAnswerIsSentToThePresserPrivately(t *testing.
 		"long":                 {strings.Repeat("y", 500), 42, "private"},
 		"several lines":        {"agents you may reach:\nbee: stopped", 42, "private"},
 		"pressed in a group":   {"agents you may reach:\nbee: stopped", -500, "group"},
-		"one line at the edge": {strings.Repeat("y", maxPressAnswer+1), 42, "private"},
+		"one line at the edge": {strings.Repeat("y", maxPressAnswer-len("[pao]: ")+1), 42, "private"},
 	} {
 		s, h := newServer(t), &handler{res: comm.ChannelResult{Reply: c.reply}}
 		start(t, s, h, nil)
@@ -1049,17 +1049,17 @@ func TestAReplyThatDoesNotFitAPressAnswerIsSentToThePresserPrivately(t *testing.
 		sent := s.snapshot(&s.sent)
 		require.Len(t, sent, 1, name)
 		assert.Equal(t, "42", sent[0]["chat_id"], "%s: the presser's private chat, never the chat pressed in", name)
-		assert.Equal(t, c.reply, sent[0]["text"], "%s: in full", name)
-		assert.Equal(t, pressAnsweredPrivately, s.snapshot(&s.answers)[0]["text"], name)
+		assert.Equal(t, "[pao]: "+c.reply, sent[0]["text"], "%s: in full, marked once", name)
+		assert.Equal(t, core.FromPao(pressAnsweredPrivately), s.snapshot(&s.answers)[0]["text"], name)
 	}
 }
 
 func TestAReplyThatFitsStaysThePressAnswer(t *testing.T) {
-	s, h := newServer(t), &handler{res: comm.ChannelResult{Reply: strings.Repeat("y", maxPressAnswer)}}
+	s, h := newServer(t), &handler{res: comm.ChannelResult{Reply: strings.Repeat("y", maxPressAnswer-len("[pao]: "))}}
 	start(t, s, h, nil)
 	s.queue(press(1, "cb1", 42, 42, "private", 101, "/pao allow q1"))
 	waitFor(t, func() bool { return len(s.snapshot(&s.answers)) == 1 }, "the press is answered")
-	assert.Len(t, s.snapshot(&s.answers)[0]["text"], maxPressAnswer)
+	assert.Len(t, s.snapshot(&s.answers)[0]["text"], maxPressAnswer, "the reply with its mark fills the answer")
 	assert.Empty(t, s.snapshot(&s.sent))
 }
 
@@ -1112,7 +1112,7 @@ func TestAFailureToHandleAPressIsItsAnswer(t *testing.T) {
 	start(t, s, h, nil)
 	s.queue(press(1, "cb1", 42, 42, "private", 101, "/pao allow q1"))
 	waitFor(t, func() bool { return len(s.snapshot(&s.answers)) == 1 }, "the press is answered")
-	assert.Equal(t, "no agent", s.snapshot(&s.answers)[0]["text"])
+	assert.Equal(t, "[pao]: no agent", s.snapshot(&s.answers)[0]["text"])
 
 	h.mu.Lock()
 	h.err = fmt.Errorf("%w: disk", comm.ErrRecord)
@@ -1169,4 +1169,21 @@ func TestMediaOfNamesEachKind(t *testing.T) {
 		assert.Equal(t, want, mediaOf(m), want)
 	}
 	assert.Equal(t, "location", mediaOf(&models.Message{Venue: &models.Venue{}}))
+}
+
+// Every line pao sends a person is marked as pao's, once: what it answers
+// directly, what it announces, and what reaches the channel as pao's message,
+// a gate question with its buttons among them (issue #372).
+func TestEveryLineOfPaosIsMarkedAsPaosOnce(t *testing.T) {
+	s, h := newServer(t), &handler{res: comm.ChannelResult{Reply: comm.ReplyNoAccess}, recipients: []string{"900"}}
+	b, _ := start(t, s, h, nil)
+	s.queue(priv(1, 1, 900, "/pao agents"))
+	waitFor(t, func() bool { return len(s.sentTo(900)) == 1 }, "the direct reply")
+	require.NoError(t, b.Announce(context.Background(), "900", "code 123"))
+	require.NoError(t, b.For("chat").Send(context.Background(), core.Message{ID: "n1", Sender: "pao", Text: "bee stopped"}))
+	require.NoError(t, b.For("chat").Send(context.Background(), core.Message{ID: "q1", Sender: "pao", Text: "may bee run Bash?", Actions: gateActions}))
+	assert.Equal(t, []string{"[pao]: " + comm.ReplyNoAccess, "[pao]: code 123", "[pao]: bee stopped", "[pao]: may bee run Bash?"}, s.sentTo(900))
+	for _, text := range s.sentTo(900) {
+		assert.Equal(t, 1, strings.Count(text, "[pao]"), "marked once: %q", text)
+	}
 }

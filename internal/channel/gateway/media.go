@@ -159,12 +159,12 @@ func (a *Adapter) mask(s string) string {
 }
 
 // upload is a file as the service takes it, with the first piece of its
-// caption, and the rest of the caption to send after it.
+// caption, marked as pao's, and the rest of the caption to send after it.
 func (a *Adapter) upload(f *command.File, caption string) (*model.File, string, []piece, error) {
 	if len(f.Data) > maxDocument {
 		return nil, "", nil, errFileTooLarge
 	}
-	ps := pieces(markdownless(caption), a.limit)
+	ps := pieces(markdownless(core.FromPao(caption)), a.limit)
 	first := ""
 	if len(ps) > 0 {
 		first, ps = ps[0].text, ps[1:]
