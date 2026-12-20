@@ -257,23 +257,70 @@ const trustPane = `────────────────────�
  Enter to confirm · Esc to cancel
 `
 
+// trustPane2_1_353 is the question as Claude Code 2.1.353 draws it, captured
+// from the real CLI with its working directory replaced.
+func trustPane2_1_353(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "trust-2.1.353.txt"))
+	require.NoError(t, err)
+	return string(b)
+}
+
+// cursorOn moves the menu's cursor in pane from the No option to the Yes one.
+func cursorOn(t *testing.T, pane string) string {
+	t.Helper()
+	out := strings.Replace(strings.Replace(pane, " ❯ No, exit", "   No, exit", 1), "   Yes, I trust this folder", " ❯ Yes, I trust this folder", 1)
+	require.NotEqual(t, pane, out)
+	return out
+}
+
+// answering returns the keys the prompts send for pane, and fails when more
+// than one prompt claims it.
+func answering(t *testing.T, ps []backend.Prompt, pane string) []string {
+	t.Helper()
+	var keys []string
+	n := 0
+	for _, q := range ps {
+		if q.Pattern.MatchString(pane) {
+			keys = q.Keys
+			n++
+		}
+	}
+	require.LessOrEqual(t, n, 1, "one state, one answer")
+	return keys
+}
+
 func TestTheTrustQuestionIsAnsweredWithYesByWhereTheCursorIs(t *testing.T) {
 	ps := Adapter{}.Prompts(core.Profile{Name: "a"})
-	require.Len(t, ps, 2)
-	down, confirm := ps[0], ps[1]
-	onYes := strings.Replace(strings.Replace(trustPane, " ❯ No, exit", "   No, exit", 1), "   Yes, I trust this folder", " ❯ Yes, I trust this folder", 1)
-	require.NotEqual(t, trustPane, onYes)
+	require.Len(t, ps, 3)
+	for name, pane := range map[string]string{"older wording": trustPane, "2.1.353": trustPane2_1_353(t)} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, []string{"Down"}, answering(t, ps, pane), "with the cursor on No, move down to Yes")
+			assert.Equal(t, []string{"Enter"}, answering(t, ps, cursorOn(t, pane)), "with the cursor on Yes, confirm")
+		})
+	}
 
-	assert.True(t, down.Pattern.MatchString(trustPane), "with the cursor on No, move down")
-	assert.Equal(t, []string{"Down"}, down.Keys)
-	assert.False(t, down.Pattern.MatchString(onYes), "never down from Yes")
-	assert.True(t, confirm.Pattern.MatchString(onYes), "with the cursor on Yes, confirm")
-	assert.Equal(t, []string{"Enter"}, confirm.Keys)
-	assert.False(t, confirm.Pattern.MatchString(trustPane), "never Enter with the cursor on No: that would exit")
+	t.Run("Yes above No", func(t *testing.T) {
+		pane := "Trust this folder?\n\n ❯ 1. Yes, proceed\n   2. No, exit\n"
+		assert.Equal(t, []string{"Enter"}, answering(t, ps, pane))
+		pane = "Trust this folder?\n\n   1. Yes, proceed\n ❯ 2. No, exit\n"
+		assert.Equal(t, []string{"Up"}, answering(t, ps, pane), "with the cursor on No below Yes, move up")
+	})
+
 	for _, q := range ps {
-		assert.Equal(t, 3, q.Tries, "a lost key is sent again")
-		assert.False(t, q.Pattern.MatchString("❯ Try \"refactor <filepath>\"\n  ⏵⏵ auto mode on"), "not the ready prompt")
-		assert.False(t, q.Pattern.MatchString("[alice]: Is this a project you created or one you trust? ❯ Yes, I trust this folder"), "not the question quoted in a message")
+		assert.Equal(t, 10, q.Tries, "a lost key is sent again")
+		assert.NotContains(t, q.Keys, "y", "never a key that types into the prompt")
+	}
+	for name, pane := range map[string]string{
+		"the ready prompt":                 "❯ Try \"refactor <filepath>\"\n  ⏵⏵ auto mode on",
+		"the question quoted in a message": "[alice]: Is this a project you created or one you trust? ❯ Yes, I trust this folder",
+		"a menu that is not about trust":   "Do you want to proceed?\n ❯ No, exit\n   Yes, go on\n",
+		"no question, only options":        " ❯ No, exit\n   Yes, I trust this folder\n",
+		"trust named, nothing asked":       "Trusted folders are listed in settings.\n ❯ No, exit\n   Yes, continue\n",
+		"an option that only starts as No": "Trust this folder?\n ❯ Notify me later\n   Yes, I trust this folder\n",
+		"a quoted menu inside a line":      "[alice]: Trust this folder? ❯ No, exit\n   Yes, I trust this folder\n",
+	} {
+		assert.Nil(t, answering(t, ps, pane), name)
 	}
 }
 
@@ -290,7 +337,7 @@ func TestAProvisionedDirectorysSettingsAreNotLoaded(t *testing.T) {
 	assert.NotContains(t, env, "CLAUDE_CODE_SYNC_PLUGINS=0")
 
 	ps := Adapter{}.Prompts(core.Profile{Name: "tmp", Provisioned: true})
-	assert.Len(t, ps, 2, "its trust question may be answered: nothing in the directory is loaded")
+	assert.Len(t, ps, 3, "its trust question may be answered: nothing in the directory is loaded")
 }
 
 func TestAConfiguredAgentStillLoadsItsOwnDirectorysSettings(t *testing.T) {
