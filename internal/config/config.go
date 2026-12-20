@@ -162,6 +162,11 @@ type Orchestrator struct {
 	// InboxDays is how long media kept for agents stays in the inbox
 	// (ADR-0066 point 2). Default 30.
 	InboxDays int `yaml:"inbox_days"`
+	// InboxMaxMB is the largest file, in megabytes, taken into the inbox; a
+	// larger one is refused and its sender told. A channel whose service
+	// hands a bot less refuses past its own limit. Default 20, at most
+	// MaxInboxMaxMB.
+	InboxMaxMB int `yaml:"inbox_max_mb"`
 }
 
 // Secret is one secret a task may name. Its value is in the daemon's
@@ -1448,6 +1453,12 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		return nil, fmt.Errorf("%s: inbox_days must be positive", path)
 	case o.InboxDays == 0:
 		o.InboxDays = DefaultInboxDays
+	}
+	switch {
+	case o.InboxMaxMB < 0 || o.InboxMaxMB > MaxInboxMaxMB:
+		return nil, fmt.Errorf("%s: inbox_max_mb must be 1 to %d", path, MaxInboxMaxMB)
+	case o.InboxMaxMB == 0:
+		o.InboxMaxMB = DefaultInboxMaxMB
 	}
 	if err := checkUpstreamSecrets(path, o.MCPUpstreams, o.Secrets); err != nil {
 		return nil, err

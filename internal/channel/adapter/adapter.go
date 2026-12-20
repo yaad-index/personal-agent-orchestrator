@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -78,6 +79,42 @@ type Adapter interface {
 // the content's name.
 type Fetcher interface {
 	Fetch(ctx context.Context, ref string, max int64) ([]byte, error)
+}
+
+// FetchLimiter is a Fetcher whose platform hands a bot files only up to a
+// size: FetchLimit is that size in bytes, 0 where the platform sets none pao
+// knows of. A file past it is refused before it is fetched.
+type FetchLimiter interface {
+	FetchLimit() int64
+}
+
+// TooLarge is the refusal of a file of size bytes, more than max, whose limit
+// whose names: both sizes told, the file's rounded up so it never reads as the
+// limit itself. A size of 0 or less is one not known.
+func TooLarge(size, max int64, whose string) error {
+	if size <= 0 {
+		return fmt.Errorf("it is more than the %s %s", Megabytes(max), whose)
+	}
+	return fmt.Errorf("it is %s, more than the %s %s", roundedUp(size), Megabytes(max), whose)
+}
+
+// Megabytes is a limit in bytes as whole megabytes, to one place where it is
+// not whole, or in bytes below one megabyte.
+func Megabytes(n int64) string {
+	switch {
+	case n < 1<<20:
+		return fmt.Sprintf("%d bytes", n)
+	case n%(1<<20) == 0:
+		return fmt.Sprintf("%d MB", n>>20)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+}
+
+func roundedUp(n int64) string {
+	if n < 1<<20 {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	return fmt.Sprintf("%.1f MB", math.Ceil(float64(n)*10/(1<<20))/10)
 }
 
 // Announcer is an adapter that can say a line of pao's own in any conversation

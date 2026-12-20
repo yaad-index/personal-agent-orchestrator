@@ -24,12 +24,22 @@ type fetchAdapter struct {
 	files map[string]string
 	err   error
 	asked []string
+	max   int64 // the most the last fetch was told to read
 }
+
+// limitedAdapter is a fetchAdapter whose service hands a bot files only up to
+// limit bytes.
+type limitedAdapter struct {
+	*fetchAdapter
+	limit int64
+}
+
+func (l limitedAdapter) FetchLimit() int64 { return l.limit }
 
 func (f *fetchAdapter) Run(context.Context) error { return nil }
 func (f *fetchAdapter) Channels() []comm.Channel  { return nil }
 func (f *fetchAdapter) Fetch(_ context.Context, ref string, max int64) ([]byte, error) {
-	f.asked = append(f.asked, ref)
+	f.asked, f.max = append(f.asked, ref), max
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -44,7 +54,7 @@ func inboxSetup(t *testing.T) (*inbox, *fetchAdapter, string) {
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-x"}, registry.TempInfo{Created: time.Now()}))
 	f := &fetchAdapter{files: map[string]string{"f1": "PNGDATA"}}
 	state := t.TempDir()
-	b := newInbox(state, map[string]adapter.Adapter{"tg": f}, reg)
+	b := newInbox(state, map[string]adapter.Adapter{"tg": f}, reg, config.DefaultInboxMaxMB<<20)
 	b.now = func() time.Time { return time.Date(2026, 11, 29, 18, 0, 0, 0, time.UTC) }
 	return b, f, state
 }
@@ -112,7 +122,7 @@ func TestMediaIsRefusedWhereItCannotBeTakenAndNothingIsFetched(t *testing.T) {
 		"a provider that cannot fetch":  {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Provider = "other"; return m }(), comm.ErrNoPreprocessor.Error()},
 		"an unknown agent":              {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "ghost"; return m }(), `agent "ghost" is not on this node`},
 		"an agent on another node":      {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "far"; return m }(), `agent "far" is not on this node`},
-		"too large":                     {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Size = maxMedia + 1; return m }(), "more than the 20 MB taken"},
+		"too large":                     {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Size = 20<<20 + 1; return m }(), "it is 20.1 MB, more than the 20 MB this node takes"},
 	} {
 		_, err := b.Take(context.Background(), c.in)
 		require.Error(t, err, name)
@@ -121,6 +131,46 @@ func TestMediaIsRefusedWhereItCannotBeTakenAndNothingIsFetched(t *testing.T) {
 	assert.Empty(t, f.asked, "nothing was fetched")
 	_, err := os.Stat(filepath.Join(state, "inbox"))
 	assert.True(t, os.IsNotExist(err), "and nothing kept")
+}
+
+func TestTheLargestFileTakenIsTheNodesOrItsChannelsIfLower(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "a"}))
+	open, limited := &fetchAdapter{files: map[string]string{"f1": "DATA"}}, &fetchAdapter{files: map[string]string{"f1": "DATA"}}
+	b := newInbox(t.TempDir(), map[string]adapter.Adapter{
+		"dc": open,
+		"tg": limitedAdapter{fetchAdapter: limited, limit: 20 << 20},
+	}, reg, 50<<20)
+
+	in := mediaIn("file", "rules.pdf")
+	in.Provider, in.Size = "dc", 30<<20
+	_, err := b.Take(context.Background(), in)
+	require.NoError(t, err, "past the old 20 MB, within the node's 50")
+	assert.Equal(t, int64(50<<20), open.max, "read up to the node's own cap")
+
+	in.Size = 50<<20 + 1
+	_, err = b.Take(context.Background(), in)
+	require.EqualError(t, err, "it is 50.1 MB, more than the 50 MB this node takes")
+
+	in.Provider, in.Size = "tg", 30<<20
+	_, err = b.Take(context.Background(), in)
+	require.EqualError(t, err, "it is 30.0 MB, more than the 20 MB the channel hands a bot")
+	assert.Empty(t, limited.asked, "refused before it is fetched")
+
+	in.Size = 0 // a size the service did not give
+	_, err = b.Take(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, int64(20<<20), limited.max, "read no further than the channel hands over")
+
+	small := newInbox(t.TempDir(), map[string]adapter.Adapter{"tg": limitedAdapter{fetchAdapter: limited, limit: 20 << 20}}, reg, 5<<20)
+	in.Size = 6 << 20
+	_, err = small.Take(context.Background(), in)
+	require.EqualError(t, err, "it is 6.0 MB, more than the 5 MB this node takes", "the node's own cap where it is the lower")
+}
+
+func TestTheNodesCapIsItsInboxMaxMB(t *testing.T) {
+	assert.Equal(t, int64(100<<20), inboxMax(config.Orchestrator{InboxMaxMB: 100}))
+	assert.Equal(t, int64(20<<20), inboxMax(config.Orchestrator{}), "unset, the default")
 }
 
 func TestATemporaryAgentTakesMediaAsAConfiguredOneDoes(t *testing.T) {

@@ -1158,6 +1158,38 @@ func TestAVoiceNoteOrPhotoReachesTheLayerAsMediaWithItsCaptionNeverItsContent(t 
 	assert.NotContains(t, got[0].Raw+got[1].Raw, "file", "the file id is never in what is recorded")
 }
 
+func TestAFileRefusedForItsSizeIsToldToItsSenderWhereItWasSent(t *testing.T) {
+	refused := fmt.Sprintf(comm.ReplyMediaFailed, "photo", "it is 25.0 MB, more than the 20 MB the channel hands a bot")
+	for name, res := range map[string]comm.ChannelResult{
+		"refused outright":            {Reply: refused},
+		"refused, its caption passed": {Reply: refused + comm.ReplyCaptionPassed, Delivery: &comm.Delivery{}},
+	} {
+		s, h := newServer(t), &handler{res: res}
+		photo := priv(1, 60, 900, "")
+		photo.Message.Photo = []struct {
+			FileID string `json:"file_id"`
+		}{{FileID: "p1"}}
+		photo.Message.Caption = "what is on page 3?"
+		g := grp(2, 61, 900, -500, "")
+		g.Message.Photo = photo.Message.Photo
+		s.queue(photo, g)
+		start(t, s, h, nil)
+		waitFor(t, func() bool { return len(s.sentTo(900)) == 1 && len(s.sentTo(-500)) == 1 }, name)
+		assert.Equal(t, []string{res.Reply}, s.sentTo(900), name+": privately, to the sender")
+		assert.Equal(t, []string{res.Reply}, s.sentTo(-500), name+": in the group it was sent to")
+	}
+}
+
+func TestThePublicServiceHandsABotFilesUpTo20MB(t *testing.T) {
+	assert.Equal(t, int64(20<<20), fetchLimitOf("https://api.telegram.org"))
+	assert.Equal(t, int64(20<<20), fetchLimitOf("https://API.telegram.org:443"))
+	assert.Zero(t, fetchLimitOf("http://bot-api.example:8081"), "a server of the operator's own sets its own")
+	b, err := newBot(spec(newServer(t), nil), &handler{})
+	require.NoError(t, err)
+	var _ adapter.FetchLimiter = b
+	assert.Zero(t, b.FetchLimit())
+}
+
 func TestMediaOfNamesEachKind(t *testing.T) {
 	for want, m := range map[string]*models.Message{
 		"voice note": {Voice: &models.Voice{}}, "audio file": {Audio: &models.Audio{}}, "photo": {Photo: []models.PhotoSize{{}}},

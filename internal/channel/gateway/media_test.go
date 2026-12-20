@@ -106,10 +106,10 @@ func TestAFetchPastTheLimitOrRefusedSaysSoWithoutTheAddress(t *testing.T) {
 
 	_, err = a.Fetch(ctx, a.keepRef(s.ts.URL+"/cdn/big?sig=SIGNED"), 10)
 	require.Error(t, err, "a stated length past the limit")
-	assert.Equal(t, "it is 0 MB, more than the 0 MB taken", err.Error(), "refused before it is read")
+	assert.Equal(t, "it is 50 bytes, more than the 10 bytes taken", err.Error(), "refused before it is read")
 	_, err = a.Fetch(ctx, a.keepRef(s.ts.URL+"/cdn/big?nolength=1&sig=SIGNED"), 10)
 	require.Error(t, err, "an unstated length read past the limit")
-	assert.Equal(t, "it is more than the 0 MB taken", err.Error())
+	assert.Equal(t, "it is more than the 10 bytes taken", err.Error())
 	_, err = a.Fetch(ctx, a.keepRef(s.ts.URL+"/cdn/gone?sig=SIGNED"), 10)
 	require.Error(t, err)
 	assert.Equal(t, "the file could not be read: the service answered 404", err.Error())
@@ -132,7 +132,7 @@ func TestAnEndlessAttachmentIsReadNoFurtherThanTheLimit(t *testing.T) {
 	defer cancel()
 	_, err = a.Fetch(ctx, a.keepRef(s.ts.URL+"/cdn/stream?endless=1"), 4096)
 	require.Error(t, err)
-	assert.Equal(t, "it is more than the 0 MB taken", err.Error())
+	assert.Equal(t, "it is more than the 4096 bytes taken", err.Error())
 }
 
 func TestOnlyTheNewestAttachmentsAreKeptForFetching(t *testing.T) {

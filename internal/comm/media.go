@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -50,6 +51,13 @@ const (
 	ReplyMediaNoAgent = "a %s goes to this channel's agent, and this channel has none, so it was not passed on."
 	// ReplyMediaFailed refuses media pao could not take, with why.
 	ReplyMediaFailed = "pao could not take the %s, so it was not passed on: %v"
+	// ReplyCaptionPassed follows a refusal when the text sent with the media
+	// still reached the agent; ReplyCaptionNotPassed when it could not.
+	ReplyCaptionPassed    = " Its text was passed on."
+	ReplyCaptionNotPassed = " Its text was not passed on either: %v"
+	// NoteMediaRefused is what the agent reads before the text sent with media
+	// it was not given, with why.
+	NoteMediaRefused = "[a %s was sent with this and not passed on: %s]"
 )
 
 // SetMedia gives the layer what takes media. Unset, every kind of media is
@@ -86,27 +94,49 @@ func (l *Layer) receiveMedia(ctx context.Context, in ChannelInbound, subject str
 		Channel: in.Channel, Provider: in.Provider, Agent: target.Value, Kind: in.Media,
 		Attachment: *in.Attachment, Size: in.Size, Seconds: in.Seconds, Caption: in.Text,
 	})
+	text, attachments := taken.Text, []core.Attachment{taken.Attachment}
+	var refused, reason string
 	switch {
 	case errors.Is(err, ErrNoPreprocessor):
-		return refuse(fmt.Sprintf(ReplyNoPreprocessor, in.Media), "no preprocessor for a "+in.Media)
+		refused, reason = fmt.Sprintf(ReplyNoPreprocessor, in.Media), "no preprocessor for a "+in.Media
 	case err != nil:
 		slog.Warn("media could not be taken", "channel", in.Channel, "kind", in.Media, "agent", target.Value, "error", err)
-		return refuse(fmt.Sprintf(ReplyMediaFailed, in.Media, err), in.Media+" not taken: "+err.Error())
+		refused, reason = fmt.Sprintf(ReplyMediaFailed, in.Media, err), in.Media+" not taken: "+err.Error()
+	}
+	if refused != "" {
+		// The media is refused, its sender told why. Text sent with it still
+		// reaches the agent, with a note of what was not passed on, so a
+		// message is never lost with its attachment.
+		caption := strings.TrimSpace(in.Text)
+		if caption == "" {
+			return refuse(refused, reason)
+		}
+		why := "pao cannot take one here yet"
+		if !errors.Is(err, ErrNoPreprocessor) {
+			why = err.Error()
+		}
+		text, attachments = fmt.Sprintf(NoteMediaRefused, in.Media, why)+"\n"+caption, nil
 	}
 	d, err := l.ReceiveAsOperator(ctx, Inbound{
 		Source:       in.Channel,
 		Sender:       subject,
-		Text:         taken.Text,
+		Text:         text,
 		Target:       target,
 		Reply:        reply,
 		ReplyQuote:   in.ReplyQuote,
 		Conversation: conversation,
-		Attachments:  []core.Attachment{taken.Attachment},
+		Attachments:  attachments,
 	})
-	if err != nil {
+	switch {
+	case err != nil && refused != "":
+		return refuse(refused+fmt.Sprintf(ReplyCaptionNotPassed, err), reason)
+	case err != nil:
 		return ChannelResult{}, err
 	}
 	l.noteComposite(in.Channel, in.Native, d.Message.ID)
+	if refused != "" {
+		return ChannelResult{Reply: refused + ReplyCaptionPassed, Delivery: &d}, l.reject(in, RecordMessage, reason, in.Raw)
+	}
 	return ChannelResult{Delivery: &d}, nil
 }
 

@@ -16,16 +16,13 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 // inboxDir is the inbox's directory in the state directory.
 const inboxDir = "inbox"
-
-// maxMedia is the largest attachment pao takes: what the chat service's bot
-// interface hands over at most.
-const maxMedia = 20 << 20
 
 // storedKinds are the kinds of media kept as a file and handed to the agent by
 // path; spokenKinds are transcribed as well, where the node has somewhere to
@@ -50,22 +47,46 @@ type inbox struct {
 	dir      string
 	fetchers map[string]adapter.Fetcher
 	reg      *registry.Registry
-	max      int64
-	now      func() time.Time
+	// max is the largest file this node takes (inbox_max_mb); limits are the
+	// largest each provider's service hands over, where it sets one.
+	max    int64
+	limits map[string]int64
+	now    func() time.Time
 	// speech transcribes voice and audio, nil where the node has no endpoint;
 	// maxSeconds is the longest recording it is sent.
 	speech     transcriber
 	maxSeconds int
 }
 
-func newInbox(stateDir string, adapters map[string]adapter.Adapter, reg *registry.Registry) *inbox {
-	f := map[string]adapter.Fetcher{}
+func newInbox(stateDir string, adapters map[string]adapter.Adapter, reg *registry.Registry, maxBytes int64) *inbox {
+	f, limits := map[string]adapter.Fetcher{}, map[string]int64{}
 	for name, a := range adapters {
 		if fa, ok := a.(adapter.Fetcher); ok {
 			f[name] = fa
 		}
+		if l, ok := a.(adapter.FetchLimiter); ok && l.FetchLimit() > 0 {
+			limits[name] = l.FetchLimit()
+		}
 	}
-	return &inbox{dir: filepath.Join(stateDir, inboxDir), fetchers: f, reg: reg, max: maxMedia, now: time.Now}
+	return &inbox{dir: filepath.Join(stateDir, inboxDir), fetchers: f, reg: reg, max: maxBytes, limits: limits, now: time.Now}
+}
+
+// inboxMax is the largest file the node takes, in bytes: its inbox_max_mb.
+func inboxMax(o config.Orchestrator) int64 {
+	mb := o.InboxMaxMB
+	if mb <= 0 {
+		mb = config.DefaultInboxMaxMB
+	}
+	return int64(mb) << 20
+}
+
+// limit is the largest file taken from a provider, and whose limit it is: the
+// node's own, or the lower one its service hands a bot.
+func (b *inbox) limit(provider string) (int64, string) {
+	if l, ok := b.limits[provider]; ok && l < b.max {
+		return l, "the channel hands a bot"
+	}
+	return b.max, "this node takes"
 }
 
 // Take implements comm.Media.
@@ -79,13 +100,14 @@ func (b *inbox) Take(ctx context.Context, in comm.MediaInbound) (comm.MediaTaken
 	if !ok || p.Node != "" {
 		return comm.MediaTaken{}, fmt.Errorf("agent %q is not on this node", in.Agent)
 	}
-	if in.Size > b.max {
-		return comm.MediaTaken{}, fmt.Errorf("it is %d MB, more than the %d MB taken", in.Size>>20, b.max>>20)
+	most, whose := b.limit(in.Provider)
+	if in.Size > most {
+		return comm.MediaTaken{}, adapter.TooLarge(in.Size, most, whose)
 	}
 	if spoken && in.Seconds > b.maxSeconds {
 		return comm.MediaTaken{}, fmt.Errorf("it is %d seconds long, more than the %d transcribed", in.Seconds, b.maxSeconds)
 	}
-	data, err := fetcher.Fetch(ctx, in.Attachment.Ref, b.max)
+	data, err := fetcher.Fetch(ctx, in.Attachment.Ref, most)
 	if err != nil {
 		return comm.MediaTaken{}, err
 	}

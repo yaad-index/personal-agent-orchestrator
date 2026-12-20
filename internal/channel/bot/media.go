@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	api "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -66,6 +69,25 @@ func attachmentOnly(m *models.Message) (*core.Attachment, int64) {
 	return nil, 0
 }
 
+// publicFetchLimit is the largest file the public Bot API hands a bot: its
+// getFile refuses a larger one. A Bot API server of the operator's own, run in
+// its local mode, hands over more, so behind any other endpoint the limit is
+// left to that server, and its refusal is told as it gives it.
+const (
+	publicHost       = "api.telegram.org"
+	publicFetchLimit = 20 << 20
+)
+
+func fetchLimitOf(server string) int64 {
+	if u, err := url.Parse(server); err == nil && strings.EqualFold(u.Hostname(), publicHost) {
+		return publicFetchLimit
+	}
+	return 0
+}
+
+// FetchLimit implements adapter.FetchLimiter.
+func (b *Bot) FetchLimit() int64 { return b.fetchLimit }
+
 // errNoFile is a file the service would not hand over.
 var errNoFile = errors.New("the channel did not hand the file over")
 
@@ -84,7 +106,7 @@ func (b *Bot) Fetch(ctx context.Context, ref string, max int64) ([]byte, error) 
 		return nil, errNoFile
 	}
 	if f.FileSize > max {
-		return nil, fmt.Errorf("it is %d MB, more than the %d MB taken", f.FileSize>>20, max>>20)
+		return nil, adapter.TooLarge(f.FileSize, max, "taken")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.api.FileDownloadLink(f), nil)
 	if err != nil {
@@ -108,7 +130,7 @@ func (b *Bot) Fetch(ctx context.Context, ref string, max int64) ([]byte, error) 
 		return nil, fmt.Errorf("%w: the download broke off", errNoFile)
 	}
 	if int64(len(data)) > max {
-		return nil, fmt.Errorf("it is more than the %d MB taken", max>>20)
+		return nil, adapter.TooLarge(0, max, "taken")
 	}
 	return data, nil
 }

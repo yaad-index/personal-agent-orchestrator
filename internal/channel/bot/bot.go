@@ -77,6 +77,9 @@ type Bot struct {
 	api      *api.Bot
 
 	self int64 // the bot's own user id, read from its credential; 0 if unknown
+	// fetchLimit is the largest file the service hands the bot, 0 where pao
+	// does not know it.
+	fetchLimit int64
 
 	mu     sync.Mutex
 	last   map[string]core.Target // the agent or tag each sender last addressed, by conversation and sender
@@ -160,6 +163,7 @@ func newBot(spec adapter.Spec, h adapter.Handler) (*Bot, error) {
 		name: spec.Name, channels: spec.Channels, token: spec.Credential, h: h,
 		poll: set.poll, limit: set.limit, last: map[string]core.Target{},
 		shown: map[string][]shown{}, self: selfID(spec.Credential),
+		fetchLimit: fetchLimitOf(set.server),
 	}
 	client := &http.Client{
 		Timeout:   b.poll + 15*time.Second,

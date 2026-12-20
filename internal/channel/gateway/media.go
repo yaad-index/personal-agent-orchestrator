@@ -16,6 +16,7 @@ import (
 	model "github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -138,14 +139,14 @@ func (a *Adapter) Fetch(ctx context.Context, ref string, max int64) ([]byte, err
 		return nil, fmt.Errorf("the file could not be read: the service answered %d", resp.StatusCode)
 	}
 	if resp.ContentLength > max {
-		return nil, fmt.Errorf("it is %d MB, more than the %d MB taken", resp.ContentLength>>20, max>>20)
+		return nil, adapter.TooLarge(resp.ContentLength, max, "taken")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
 		return nil, errors.New("the file could not be read in full")
 	}
 	if int64(len(data)) > max {
-		return nil, fmt.Errorf("it is more than the %d MB taken", max>>20)
+		return nil, adapter.TooLarge(0, max, "taken")
 	}
 	return data, nil
 }
