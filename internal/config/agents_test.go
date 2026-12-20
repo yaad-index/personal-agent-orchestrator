@@ -220,3 +220,32 @@ func TestAnAgentsModeIsItsOwn(t *testing.T) {
 	_, err = ParseAgent([]byte("name: a\nprofile: cc\nuser: alice\ntags: [alice]\nmode: yolo\ntranscript:\n  path: /p\n"), templates, Orchestrator{})
 	assert.ErrorContains(t, err, `mode "yolo" is not one of`)
 }
+
+// TestAnAgentThatRunsUnconfinedAndInheritsSettingsButNotSkillsIsRefused pins
+// ADR-0117 point 3 at the configuration check: an agent whose mode, with its
+// tags', is not auto or skip runs unconfined, where nothing keeps the user's
+// skills out once it inherits the user's settings. In auto or skip mode it is
+// confined, and the hidden folders do.
+func TestAnAgentThatRunsUnconfinedAndInheritsSettingsButNotSkillsIsRefused(t *testing.T) {
+	template := func(inherit string) core.Profile {
+		p, err := ParseTemplate([]byte(compactable + "inherit: " + inherit + "\n"))
+		require.NoError(t, err)
+		return p
+	}
+	templates := Templates{"cc": template("[settings]"), "both": template("[settings, skills]"), "none": template("[]")}
+	o := Orchestrator{Tags: map[string]Bundle{"loose": {Mode: core.ModeAuto}}}
+	agent := func(profile, extra string) error {
+		_, err := ParseAgent([]byte("name: a\nprofile: "+profile+"\nuser: alice\ntranscript:\n  path: /p\n"+extra), templates, o)
+		return err
+	}
+	err := agent("cc", "tags: [alice]\n")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "in ask mode it runs unconfined")
+	assert.ErrorContains(t, err, "cannot shut out skills")
+	assert.ErrorContains(t, agent("cc", "tags: [alice]\nmode: plan\n"), "cannot shut out skills")
+	assert.NoError(t, agent("cc", "tags: [alice]\nmode: auto\n"))
+	assert.NoError(t, agent("cc", "tags: [alice]\nmode: skip\n"))
+	assert.NoError(t, agent("cc", "tags: [alice, loose]\n"), "a tag that carries auto mode confines it")
+	assert.NoError(t, agent("both", "tags: [alice]\n"))
+	assert.NoError(t, agent("none", "tags: [alice]\n"))
+}

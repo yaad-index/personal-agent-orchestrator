@@ -26,6 +26,12 @@ type Spec struct {
 	// written: the command can neither change what is there nor put
 	// anything new in a directory. A missing path is left alone.
 	ReadOnly []string `json:"read_only,omitempty"`
+	// Hide lists paths hidden as Mask hides them, but after Keep, ReadOnly
+	// and Places are put back, so one inside a kept directory stays hidden: a
+	// folder of the user's that the agent's backend would load from, in a home
+	// directory it otherwise keeps (ADR-0117 point 2). A path that does not
+	// exist is left alone; nothing is shadowed for it.
+	Hide []string `json:"hide,omitempty"`
 	// Places put a host path, read-only, at another path inside: what pao
 	// made for the command where the command looks for it, such as its ssh
 	// directory in a home it otherwise does not see.
@@ -76,6 +82,9 @@ func PaneCommand(self string, s Spec, inner string) string {
 	}
 	for _, r := range s.ReadOnly {
 		b.WriteString(" --read-only " + shell.Quote(r))
+	}
+	for _, h := range s.Hide {
+		b.WriteString(" --hide " + shell.Quote(h))
 	}
 	for _, pl := range s.Places {
 		b.WriteString(" --place " + shell.Quote(pl.From+"="+pl.At))

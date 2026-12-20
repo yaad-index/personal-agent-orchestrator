@@ -12,6 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -186,6 +187,9 @@ func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, er
 	if err := checkProfile(p, o); err != nil {
 		return core.Profile{}, err
 	}
+	if err := o.CheckUnconfined(p); err != nil {
+		return core.Profile{}, err
+	}
 	if p.User == "" {
 		// Every agent belongs to a person (ADR-0078).
 		return core.Profile{}, errors.New("user is required: every agent belongs to a person; add user: with the person it belongs to, and their name as its owner tag")
@@ -213,6 +217,25 @@ func CheckOwnerTag(p core.Profile, human func(string) bool) error {
 		return fmt.Errorf("agent %q has user: %s but no owner tag; add the tag %q", p.Name, p.User, p.User)
 	case p.User != "" && owners[0] != p.User:
 		return fmt.Errorf("agent %q carries the owner tag %q but has user: %s; the two must name the same person", p.Name, owners[0], p.User)
+	}
+	return nil
+}
+
+// CheckUnconfined refuses an agent that runs unconfined, its permission mode
+// with its tags' not auto or skip (ADR-0097, ADR-0104), whose backend shuts a
+// category it does not inherit out only in a confined agent's namespace
+// (ADR-0117 point 3). It is checked as configured: an agent confined here is
+// still refused at start where the node cannot confine it.
+func (o Orchestrator) CheckUnconfined(p core.Profile) error {
+	ms := []core.Mode{p.Mode}
+	for _, t := range p.Tags {
+		ms = append(ms, o.Tags[t].Mode)
+	}
+	if core.Narrowest(ms...).Confined() {
+		return nil
+	}
+	if err := builtin.Table().CheckUnconfined(p); err != nil {
+		return fmt.Errorf("in %s mode it runs unconfined, and %w", core.Narrowest(ms...), err)
 	}
 	return nil
 }

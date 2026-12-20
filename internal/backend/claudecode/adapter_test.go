@@ -71,7 +71,7 @@ func TestByDefaultTheAgentLoadsOnlyItsProfileAndPao(t *testing.T) {
 	args, env := launched(t, p)
 
 	assert.Contains(t, args, "--strict-mcp-config", "mcp")
-	assert.Contains(t, args, "--disable-slash-commands", "skills")
+	assert.NotContains(t, args, "--disable-slash-commands", "slash commands stay on: pao compacts through one (ADR-0117 point 1)")
 	assert.Contains(t, env, "CLAUDE_CODE_SYNC_SKILLS=0", "skills synced from the account")
 	assert.Equal(t, "project,local", value(t, args, "--setting-sources"), "settings")
 	assert.Contains(t, env, "CLAUDE_CODE_SYNC_PLUGINS=0", "plugins synced from the account")
@@ -116,7 +116,7 @@ func TestEachInheritedCategoryDropsExactlyItsOwnOption(t *testing.T) {
 	signals := map[string]signal{
 		"claudeMdExcludes":           {backend.Instructions, func(a, _ []string) bool { return settingsOf(t, a).Excludes != nil }},
 		"--strict-mcp-config":        {backend.MCP, func(a, _ []string) bool { return slices.Contains(a, "--strict-mcp-config") }},
-		"--disable-slash-commands":   {backend.Skills, func(a, _ []string) bool { return slices.Contains(a, "--disable-slash-commands") }},
+		"--disable-slash-commands":   {"", func(a, _ []string) bool { return slices.Contains(a, "--disable-slash-commands") }},
 		"CLAUDE_CODE_SYNC_SKILLS=0":  {backend.Skills, func(_, e []string) bool { return slices.Contains(e, "CLAUDE_CODE_SYNC_SKILLS=0") }},
 		"--setting-sources":          {backend.Settings, func(a, _ []string) bool { return slices.Contains(a, "--setting-sources") }},
 		"CLAUDE_CODE_SYNC_PLUGINS=0": {backend.Settings, func(_, e []string) bool { return slices.Contains(e, "CLAUDE_CODE_SYNC_PLUGINS=0") }},
@@ -127,7 +127,7 @@ func TestEachInheritedCategoryDropsExactlyItsOwnOption(t *testing.T) {
 		p.Inherit = []string{string(c)}
 		args, env := launched(t, p)
 		for name, s := range signals {
-			assert.Equal(t, s.c != c, s.on(args, env), "inherit %s: is %s set", c, name)
+			assert.Equal(t, s.c != "" && s.c != c, s.on(args, env), "inherit %s: is %s set", c, name)
 		}
 	}
 
@@ -141,6 +141,47 @@ func TestEachInheritedCategoryDropsExactlyItsOwnOption(t *testing.T) {
 	}
 	assert.NotEmpty(t, value(t, args, "--mcp-config"), "pao's MCP configuration is given whatever is inherited")
 	assert.Len(t, settingsOf(t, args).Hooks.PreToolUse, 1, "and pao's gate hook")
+}
+
+// TestSkillsAreKeptOutByWhatLoadsNotByTurningCommandsOff pins ADR-0117: a
+// profile not inheriting skills has the user's skills and commands folders
+// hidden when confined (point 2), and one that reads the user setting source,
+// through which Claude Code reads those folders, may not run unconfined
+// (point 3). A profile still may not turn slash commands off itself: the
+// compact command pao types would go with them.
+func TestSkillsAreKeptOutByWhatLoadsNotByTurningCommandsOff(t *testing.T) {
+	hides := []string{"/home/u/.claude/skills", "/home/u/.claude/commands"}
+	table := backend.Table{Name: Adapter{}}
+	for _, c := range []struct {
+		inherit  []string
+		hidden   bool
+		confined bool
+	}{
+		{nil, true, false},
+		{[]string{"settings"}, true, true},
+		{[]string{"skills"}, false, false},
+		{[]string{"skills", "settings"}, false, false},
+		{[]string{"mcp", "memory"}, true, false},
+	} {
+		p := core.Profile{Name: "a", Backend: Name, Workdir: "/srv/agents/a", Inherit: c.inherit}
+		if c.hidden {
+			assert.Equal(t, hides, table.HomeHides(p, "/home/u"), "inherit %v", c.inherit)
+		} else {
+			assert.Empty(t, table.HomeHides(p, "/home/u"), "inherit %v", c.inherit)
+		}
+		err := table.CheckUnconfined(p)
+		if !c.confined {
+			assert.NoError(t, err, "inherit %v", c.inherit)
+			continue
+		}
+		assert.EqualError(t, err, `the "claude-code" backend adapter cannot shut out skills, which the profile does not inherit, from an agent that runs unconfined: confine the agent, add it to inherit, or stop inheriting settings`)
+		require.NoError(t, table.Check(p), "confined, it may run: Check does not know where it runs")
+	}
+	assert.Empty(t, backend.Table{"other": Adapter{}}.HomeHides(core.Profile{Backend: "none"}, "/home/u"), "a backend with no adapter hides nothing")
+	assert.NoError(t, backend.Table{}.CheckUnconfined(core.Profile{Backend: Name, Inherit: []string{"settings"}}))
+
+	p := core.Profile{Name: "a", Backend: Name, Workdir: "/w", Startup: core.Startup{Command: "claude --disable-slash-commands"}}
+	assert.ErrorContains(t, table.Check(p), "--disable-slash-commands", "still owned")
 }
 
 func TestTheAdapterRefusesToStartWithoutAGateHook(t *testing.T) {

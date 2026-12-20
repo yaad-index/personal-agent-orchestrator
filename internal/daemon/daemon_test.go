@@ -388,9 +388,8 @@ func TestTheBackendAdapterStartsTheAgentWithOnlyPaosContext(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(transcripts, "a.jsonl.args"))
 	require.NoError(t, err)
 	args := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-	for _, opt := range []string{"--strict-mcp-config", "--disable-slash-commands"} {
-		assert.Contains(t, args, opt)
-	}
+	assert.Contains(t, args, "--strict-mcp-config")
+	assert.NotContains(t, args, "--disable-slash-commands", "slash commands stay on: pao compacts through one (ADR-0117 point 1)")
 	value := func(opt string) string {
 		i := slices.Index(args, opt)
 		require.GreaterOrEqual(t, i, 0, "no %s", opt)

@@ -14,6 +14,7 @@ var (
 	_ backend.Hooker          = Adapter{}
 	_ backend.Keeper          = Adapter{}
 	_ backend.Homer           = Adapter{}
+	_ backend.Hider           = Adapter{}
 )
 
 // TranscriptFormat implements backend.Transcripter.
@@ -47,4 +48,29 @@ func (Adapter) KeptDirs() []string { return []string{".claude"} }
 func (Adapter) HomeBinds(home string) (rw, ro []string) {
 	return []string{filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")},
 		[]string{filepath.Join(home, ".claude", "settings.json")}
+}
+
+// HomeHides implements backend.Hider. Claude Code loads the user's own skills
+// and commands from skills and commands in ~/.claude; a confined agent whose
+// profile does not inherit skills finds both empty, whatever its setting
+// sources (ADR-0117 point 2). A profile whose inherit list does not read is
+// given them too: hidden is the side to err on.
+func (Adapter) HomeHides(p core.Profile, home string) []string {
+	if in, err := backend.Inherits(p); err == nil && in[backend.Skills] {
+		return nil
+	}
+	dir := filepath.Join(home, ".claude")
+	return []string{filepath.Join(dir, "skills"), filepath.Join(dir, "commands")}
+}
+
+// NeedsConfinement implements backend.Hider. Claude Code reads the user's own
+// skills through the user setting source, which Command leaves out unless the
+// profile inherits settings; then only the hidden folders keep them out
+// (ADR-0117 point 3).
+func (Adapter) NeedsConfinement(p core.Profile) ([]backend.Category, string) {
+	in, err := backend.Inherits(p)
+	if err != nil || in[backend.Skills] || !in[backend.Settings] {
+		return nil, ""
+	}
+	return []backend.Category{backend.Skills}, "stop inheriting settings"
 }

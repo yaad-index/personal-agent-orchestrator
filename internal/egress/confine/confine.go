@@ -285,6 +285,12 @@ func setup(s Spec) (err error) {
 			return fmt.Errorf("read-only %s: %w", k.path, err)
 		}
 	}
+	// Hidden last, over whatever was put back above them.
+	for _, p := range s.Hide {
+		if err := mask(p); err != nil {
+			return fmt.Errorf("hide %s: %w", p, err)
+		}
+	}
 	return loopbackUp()
 }
 

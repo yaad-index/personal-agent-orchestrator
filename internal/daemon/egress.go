@@ -70,6 +70,13 @@ type egressPlane struct {
 	// mounts are the folders tags mount into confined agents (ADR-0112);
 	// nil mounts none.
 	mounts *tagMounts
+	// hides gives the folders in the node user's home hidden from a confined
+	// agent, which its backend would load what its profile does not inherit
+	// from (ADR-0117 point 2); unconfined refuses a profile whose agent would
+	// then run unconfined with no other way to shut that out (point 3). Nil
+	// hides and refuses nothing.
+	hides      func(core.Profile) []string
+	unconfined func(core.Profile) error
 
 	mu      sync.Mutex
 	pending map[string]bool
@@ -211,6 +218,11 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 		if err := refuseUnconfined(p, ms); err != nil {
 			return "", nil, err
 		}
+		if e.unconfined != nil {
+			if err := e.unconfined(p); err != nil {
+				return "", nil, fmt.Errorf("agent %q would run unconfined: %w", p.Name, err)
+			}
+		}
 		eg, err := e.drv.Open(context.Background(), p.Name, core.EgressPolicy{Open: true, Inject: e.rulesFor(p)})
 		if err != nil {
 			return "", nil, err
@@ -251,6 +263,13 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 			return "", nil, err
 		}
 	}
+	if e.hides != nil {
+		hide, err := hidden(e.hides(p))
+		if err != nil {
+			return "", nil, err
+		}
+		spec.Hide = hide
+	}
 	eg, err := e.drv.Open(context.Background(), p.Name, pol)
 	if err != nil {
 		return "", nil, err
@@ -287,6 +306,21 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 		e.mu.Unlock()
 	}
 	return confine.PaneCommand(e.self, spec, command), append(env, eg.Env...), nil
+}
+
+// hidden are the folders to hide, each made empty on the host where there is
+// none yet: one the user makes while the agent runs is then hidden too, as a
+// folder hidden only where it exists would not be (ADR-0117 point 2).
+func hidden(dirs []string) ([]string, error) {
+	for _, d := range dirs {
+		if !filepath.IsAbs(d) {
+			return nil, fmt.Errorf("egress: %q to hide is not an absolute path: no home directory to hide it in", d)
+		}
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, fmt.Errorf("egress: make %s, to hide it: %w", d, err)
+		}
+	}
+	return dirs, nil
 }
 
 // againMarker marks an agent's egress directory as one to serve again if pao

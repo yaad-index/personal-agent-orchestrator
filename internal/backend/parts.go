@@ -2,6 +2,7 @@ package backend
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"sort"
@@ -128,6 +129,48 @@ func (t Table) HomeBinds(p core.Profile, home string) (rw, ro []string) {
 		return h.HomeBinds(home)
 	}
 	return nil, nil
+}
+
+// Hider is an adapter whose backend loads part of a category from folders in
+// the node user's home, which it shuts out of a confined agent by hiding them
+// in the agent's namespace (ADR-0117 point 2).
+type Hider interface {
+	// HomeHides are the folders in home hidden from a confined agent of p:
+	// those holding what p does not inherit.
+	HomeHides(p core.Profile, home string) []string
+	// NeedsConfinement are the categories p does not inherit that only that
+	// hiding shuts out, so that an agent of p cannot be started unconfined
+	// (point 3), and what else of p would let it be: empty for nothing else.
+	NeedsConfinement(p core.Profile) (cs []Category, or string)
+}
+
+// HomeHides returns the folders in home hidden from a confined agent of p,
+// none where its adapter hides nothing.
+func (t Table) HomeHides(p core.Profile, home string) []string {
+	if h, ok := t[p.Backend].(Hider); ok {
+		return h.HomeHides(p, home)
+	}
+	return nil
+}
+
+// CheckUnconfined refuses p for an agent that runs unconfined when its
+// backend's adapter shuts a category p does not inherit out only in a
+// confined agent's namespace (ADR-0117 point 3, as ADR-0025 point 4). It
+// names the category.
+func (t Table) CheckUnconfined(p core.Profile) error {
+	h, ok := t[p.Backend].(Hider)
+	if !ok {
+		return nil
+	}
+	cs, or := h.NeedsConfinement(p)
+	if len(cs) == 0 {
+		return nil
+	}
+	fix := "confine the agent, or add " + pronoun(len(cs)) + " to inherit"
+	if or != "" {
+		fix = "confine the agent, add " + pronoun(len(cs)) + " to inherit, or " + or
+	}
+	return fmt.Errorf("the %q backend adapter cannot shut out %s, which the profile does not inherit, from an agent that runs unconfined: %s", p.Backend, names(cs), fix)
 }
 
 // TranscriptReaders returns each adapter's transcript reader by its format.
