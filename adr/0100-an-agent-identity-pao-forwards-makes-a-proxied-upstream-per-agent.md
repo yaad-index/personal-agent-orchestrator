@@ -1,6 +1,6 @@
 # ADR 0100: An identity pao forwards makes a proxied upstream per-agent, with nothing provisioned per agent
 
-**Status:** Proposed (2026-12-13)
+**Status:** Implemented, amended by ADR-0101
 
 **Builds on:** 0024 (pao proxies upstream MCP servers), 0053 (a proxied MCP with a secret), 0044 (a tag is the capability primitive), 0012 (tag-scoped access), 0065 (profile/agent/tag), 0049 (credential injection at the proxy), 0097 (a confined agent) and 0099 (the per-agent-uid fence, proposed alongside this ADR), on which the forwarded identity's integrity rests. **Amends:** 0024 point 6 (pao calls upstream as itself and the upstream cannot attribute a call to an agent). That holds for a stateless or shared upstream and stays the default. For an upstream explicitly marked per-agent, this ADR has pao open a session per agent and tell the upstream which agent it is, while pao still holds the one credential and still makes the per-agent authorization.
 

@@ -1,6 +1,6 @@
 # ADR 0043: The memory driver, storing and retrieving what an agent or template remembers
 
-**Status:** Accepted (2026-11-25)
+**Status:** Proposed (not built)
 
 ## Context
 

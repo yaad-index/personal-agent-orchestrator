@@ -1,6 +1,6 @@
 # ADR 0010: The message model
 
-**Status:** Accepted (2026-11-13)
+**Status:** Partially implemented
 
 ## Context
 

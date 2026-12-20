@@ -1,6 +1,6 @@
 # ADR 0106: Danger levels come from named command groups the operator owns
 
-**Status:** Proposed (2026-12-17)
+**Status:** Implemented, amended by ADR-0114
 
 **Builds on:** 0105 (an action carries a danger level and the mode gates by it), 0104 (a confined agent's shell and remote reach), 0097 (confinement), 0063 and 0064 (the shell parser and local Bash), 0090 (what only reads runs unasked), 0094 (permission modes), 0065 and 0012 (a tag or profile carries the mode, the operator sets the node config), 0007 and 0056 (shown and set). **Amends:** 0105 (point 1's single yellow/red-set knob and point 6's seeded defaults become **named groups, each group assigned a level**, and every default becomes editable, including removable, so no level has a compiled-in or add-only floor; point 5's "scan an unresolved line for red program names" is generalised into one rule for every line: a line's level is the highest level of any program it runs). 0104 (finishes retiring points 3, 4 and 7: the `auto` deny-list, the always-refused local privilege raise, and the "sent to another host, asked in every mode" special path all become ordinary group membership gated by the same mode-by-level table, local and remote alike). **Supersedes:** nothing.
 

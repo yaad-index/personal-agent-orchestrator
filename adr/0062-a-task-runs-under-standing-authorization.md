@@ -1,6 +1,6 @@
 # ADR 0062: A task runs under its own standing authorization; the gate is for what has none
 
-**Status:** Accepted (2026-11-28)
+**Status:** Implemented, amended by ADR-0063, ADR-0072
 
 Builds on ADR-0004 (the approval gate, its risk levels and deny rules), ADR-0012 (grants and the access matrix), ADR-0044 (the tag as the capability primitive), ADR-0036 (the task, its declared tools and scripts), ADR-0037 (task dispatch), ADR-0041 (task-agents) and ADR-0060 (a task's tags checked at creation and again at every dispatch, read afresh). Amends ADR-0036 point 2, and ADR-0004 (point 10 adds an ask effect alongside its allow and deny). Supersedes nothing.
 

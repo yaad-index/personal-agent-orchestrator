@@ -1,6 +1,6 @@
 # ADR 0097: An auto-mode agent is confined, with a default-deny view of pao's home
 
-**Status:** Proposed (2026-12-12)
+**Status:** Implemented, amended by ADR-0099, ADR-0104
 
 **Amended-by:** ADR-0099 points 2 and 9 (the hard fence behind this ADR's confinement, for privilege and ownership, is a per-agent host uid from pao's subordinate-uid range, composed with this ADR's default-deny home; this ADR deferred a separate OS user, and its point 1 held a default-deny home as strong as one) ADR-0104 point 5 (the proxy also carries ssh to the hosts a tag names, so point 3's no-raw-egress holds except for that)
 

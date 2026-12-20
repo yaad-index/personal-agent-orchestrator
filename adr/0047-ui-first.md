@@ -1,6 +1,6 @@
 # ADR 0047: The UI is the primary surface for setting up channels, sources and profiles
 
-**Status:** Accepted (2026-11-26)
+**Status:** Partially implemented
 
 Extends ADR-0005 (the management surface: a web app plus an HTTP API, private and localhost by default), and builds on ADR-0039 (the UI is a core piece pao owns, not a driver), ADR-0001 (pao is driven from chat), ADR-0046 (operator commands and channel steering), ADR-0015 (profiles), ADR-0042 (the data source a task runs on), ADR-0037 (task creation), ADR-0012 (the access matrix), ADR-0022 (the operator flag), ADR-0004 (the gate) and ADR-0019 (subject attribution).
 

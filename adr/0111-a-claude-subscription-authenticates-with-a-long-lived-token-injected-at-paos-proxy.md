@@ -1,6 +1,6 @@
 # ADR 0111: A Claude subscription authenticates with a long-lived token, delivered direct or at pao's proxy, chosen explicitly
 
-**Status:** Proposed (2026-12-19)
+**Status:** Implemented
 
 **Builds on:** 0037 (node secrets), 0049 (credential injection at the egress proxy and its return-leg scrub, used by proxy mode), 0109 (the egress proxy and its W3 CONNECT byte-tunnel for every agent's https), 0099 point 4 (pao may hold the backend token and inject it, the agent holding a placeholder), 0110 (the subscription budget figure, read from a pao-owned statusline). **Relates to:** #477 (per-provider auth, the Claude slice), #485 (the no-proxy delivery option, folded in here). **Amends:** 0049 (only in proxy mode, where the provider's API host becomes an inject host); 0109 W3 (in direct mode on an unconfined agent, the provider host is put in NO_PROXY and leaves the proxy entirely, where 0109 W3 routed every agent's https through it).
 

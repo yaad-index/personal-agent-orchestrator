@@ -1,6 +1,6 @@
 # ADR 0031: The governor, shared per node and started on demand
 
-**Status:** Accepted (2026-11-21)
+**Status:** Superseded by ADR-0032
 
 **Superseded-by:** ADR-0032 (the governor's questions and notices go to its requester)
 

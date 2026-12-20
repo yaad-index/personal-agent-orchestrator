@@ -1,6 +1,6 @@
 # ADR 0006: Temporary agents
 
-**Status:** Accepted (2026-11-13)
+**Status:** Implemented, amended by ADR-0078, ADR-0079, ADR-0089, ADR-0092, ADR-0095
 
 ## Context
 

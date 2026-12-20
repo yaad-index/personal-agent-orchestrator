@@ -1,6 +1,6 @@
 # ADR 0003: Routing
 
-**Status:** Accepted (2026-11-12)
+**Status:** Implemented, amended by ADR-0065
 
 ## Context
 

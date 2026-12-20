@@ -1,6 +1,6 @@
 # ADR 0114: A tag carries its tools' and commands' danger level through the group model, and a group explains itself on the ask
 
-**Status:** Proposed (2026-12-20)
+**Status:** Implemented
 
 **Builds on:** 0105 (an action carries a green/yellow/red danger level and the mode gates by it, with the ask/auto/skip table, red binding high, and the ask timeout), 0106 (the levels come from named groups the operator owns, a line's level the highest of any program it runs), 0044 (the tag is the single capability primitive, carrying tools, command grants and more), 0065/0012 (a tag or profile carries config, the operator sets it), 0094 (permission modes, most-restrictive-wins), 0004 (the gate), 0090 (what only reads runs unasked), 0007/0056/0027 (shown, set, the approval surfaces). **Relates to:** #478. **Amends:** 0105 and 0106 (both deferred "whether a level or a group may be carried by a tag rather than only by the node config, a later ADR if wanted" — this is that ADR; 0106's group gains a plain-language description field and an argument-match member kind; and a tag's former flat deny becomes a red always-ask, a deliberate operator change, point 6). It does **not** change the levels, the mode-by-level table, red-binding-high, the timeout, or the max rule: those stand exactly as 0105 and 0106 set them.
 

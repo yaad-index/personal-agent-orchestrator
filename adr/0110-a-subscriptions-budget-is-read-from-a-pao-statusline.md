@@ -1,6 +1,6 @@
 # ADR 0110: A Claude subscription's budget is read from a pao-owned statusline on each agent, not a usage-endpoint poll
 
-**Status:** Proposed (2026-12-19)
+**Status:** Implemented
 
 **Builds on:** 0035 (the budget figure is the provider's own limit and remaining, read by the account's method, the per-provider reader left open), 0014 (per-account budget), 0007 point 4 (usage and budget are read from the backend's own source, not the agent reporting on itself), 0109 W2 (an accepted residual is stated, not hidden). **Relates to:** 0036 point 3 and 0108 (budget-gated dispatch). **Amends:** 0035 (fills in the subscription reader method it deferred, and narrows what makes a subscription read as a fault); 0108 (its "the reader keeps polling underneath" no longer describes a subscription).
 

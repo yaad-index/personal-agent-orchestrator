@@ -1,6 +1,6 @@
 # ADR 0085: An agent owns the files of its working directory
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented, amended by ADR-0086
 
 **Builds on:** 0004, 0006, 0046, 0052, 0065. **Amends:** 0004 (the gate allows, unasked, an agent's read or write of a file it owns in its working directory, ahead of the risk levels it allows). **Supersedes:** nothing.
 

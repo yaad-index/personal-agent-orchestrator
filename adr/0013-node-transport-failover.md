@@ -1,6 +1,6 @@
 # ADR 0013: Node transport and failover
 
-**Status:** Accepted (2026-11-13)
+**Status:** Partially implemented
 
 ## Context
 

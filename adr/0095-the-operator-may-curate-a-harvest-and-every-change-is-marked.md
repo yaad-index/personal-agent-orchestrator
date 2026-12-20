@@ -1,6 +1,6 @@
 # ADR 0095: The operator may curate a harvest, and every change is marked
 
-**Status:** Proposed (2026-12-12)
+**Status:** Implemented
 
 **Builds on:** 0006, 0089, 0084, 0092, 0005, 0013. **Amends:** 0006 point 4 (a harvest is no longer only what the run left: the operator may add to, delete from and label it, and a seed restores its current contents; every operator change is marked, so what the run left stays distinguishable); 0089 (a seeded agent's instruction note no longer tells the agent its workdir is the run's output exactly as it left it: when the harvest was curated after the run, the note says so and when, point 4). **Supersedes:** nothing.
 

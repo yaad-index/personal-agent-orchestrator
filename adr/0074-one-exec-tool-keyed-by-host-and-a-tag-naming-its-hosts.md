@@ -1,6 +1,6 @@
 # ADR 0074: One exec tool takes the host as an argument, and a tag names the hosts it reaches
 
-**Status:** Proposed (2026-12-07)
+**Status:** Implemented
 
 **Builds on:** 0064, 0063, 0062, 0044, 0012, 0004, 0037, 0053, 0049. **Amends:** 0063 point 1 (a grant binds one host → a tag names a list of hosts under one scope) and point 9 (where grants live → adds the per-host connection map); 0064 point 1 (the tool shape: one `exec__<tag>` per grant → one `exec` tool taking the host). **Supersedes:** nothing.
 

@@ -1,6 +1,6 @@
 # ADR 0091: An "always" remembers a command exactly, or with any arguments, as the operator chooses
 
-**Status:** Proposed (2026-12-09)
+**Status:** Implemented
 
 **Builds on:** 0004, 0063, 0064. **Amends:** 0063 point 7 (the writeback key of an "always" on a non-script command: its canonical component form, or that form with no arguments). **Supersedes:** nothing.
 

@@ -1,6 +1,6 @@
 # ADR 0113: A task carries a priority, and config sets which priorities the budget gate blocks
 
-**Status:** Proposed (2026-12-19)
+**Status:** Implemented
 
 **Builds on:** 0036 (a task is dispatched by its tags under the budget gate, point 3; FIFO within an account), 0035 (the budget figure, a metered account's readable / exhausted / fault states), 0108 (the operator override of a fault), 0014 (per-account budget), 0060 (a trigger creates a task), 0068 (tags bound what an owner may set), 0004 (the per-call gate). **Relates to:** #481. **Amends:** 0036 point 3 (the budget gate and the dispatch order now depend on the task's priority).
 

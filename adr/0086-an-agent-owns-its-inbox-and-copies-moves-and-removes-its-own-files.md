@@ -1,6 +1,6 @@
 # ADR 0086: An agent owns its inbox, and copies, moves and removes its own files
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented
 
 **Builds on:** 0066, 0080, 0085. **Amends:** 0085 (what an agent owns is its working directory and its own inbox, and the file operations allowed unasked on it include copying, moving and removing a file). **Supersedes:** nothing.
 

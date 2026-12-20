@@ -1,6 +1,6 @@
 # ADR 0103: The operator answers an upstream's confirmation form
 
-**Status:** Proposed (2026-12-15)
+**Status:** Implemented
 
 **Builds on:** 0024 (pao as the MCP proxy), 0053 (a proxied MCP server whose credential is a secret pao holds), 0102 (a refresh token pao renews), 0004 (the approval gate), 0049 (the scrub on the way back), 0012 (default-deny). **Amends:**
 - 0102's list of what it does not decide: an upstream's form requests to the operator during a call are decided here, for one kind of form. Other kinds stay undecided.

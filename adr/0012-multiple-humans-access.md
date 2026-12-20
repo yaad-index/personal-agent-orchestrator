@@ -1,6 +1,6 @@
 # ADR 0012: Multiple humans and tag-scoped access
 
-**Status:** Accepted (2026-11-13)
+**Status:** Partially implemented; amended by ADR-0065, ADR-0071, ADR-0078
 
 ## Context
 

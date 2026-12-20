@@ -1,6 +1,6 @@
 # ADR 0022: Operator subjects
 
-**Status:** Proposed (2026-11-16)
+**Status:** Implemented, amended by ADR-0082
 
 Extends ADR-0020.
 

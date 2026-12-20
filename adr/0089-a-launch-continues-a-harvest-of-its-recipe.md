@@ -1,6 +1,6 @@
 # ADR 0089: A launch continues a harvest of its recipe
 
-**Status:** Proposed (2026-12-09)
+**Status:** Implemented, amended by ADR-0095, ADR-0096
 
 **Builds on:** 0006, 0065, 0068, 0070. **Amends:** 0006 point 2 (a temporary agent's working directory is made from its recipe's source, or from a harvest of its recipe's lineage). **Supersedes:** nothing.
 

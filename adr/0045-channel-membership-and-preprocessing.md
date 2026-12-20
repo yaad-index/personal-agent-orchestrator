@@ -1,6 +1,6 @@
 # ADR 0045: Channel membership as a reader policy, and per-type inbound preprocessing
 
-**Status:** Accepted (2026-11-25)
+**Status:** Implemented, superseded in part by ADR-0058; amended by ADR-0066
 
 **Superseded-by:** ADR-0058 (a channel is one conversation of one owner; changes point 2)
 

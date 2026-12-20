@@ -1,6 +1,6 @@
 # ADR 0115: A task may be a draft, recorded but not dispatched, until it is promoted
 
-**Status:** Proposed (2026-12-20)
+**Status:** Implemented
 
 **Builds on:** 0036 (the task is the unit pao dispatches, by tags and budget; point 6 leaves the set of task lifecycle shapes open to grow without an ADR), 0107 (a task is dispatched to a recipe that carries its tags), 0113 (a task's priority; raising to an exempt value is operator-only), 0062 (a live task runs under its own standing authorization), 0072 (a task is edited, commented or released by those who may cancel it), 0073 (a task-admin agent may ask to make the operator's tasks), 0071 (a tag may give an agent the operator's view of tasks), 0061 (a task's status change reaches its owner), 0108 (the operator-only overspend floor). **Relates to:** the operator's draft-tasks concept (2026-12-20). **Amends:** 0036 (adds a draft state, excluded from the dispatch candidate set of point 3, as a first-class lifecycle shape; the dispatch-and-report model is otherwise unchanged).
 

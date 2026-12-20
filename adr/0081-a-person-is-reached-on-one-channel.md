@@ -1,6 +1,6 @@
 # ADR 0081: A person is reached on one channel
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented, amended by ADR-0082, ADR-0087
 
 **Builds on:** 0058, 0029, 0046, 0023. **Amends:** 0058 point 6 (the permission channel becomes the one channel pao reaches a person on with everything it says to them, and an unset one is the first of the person's channels, not their private conversation on every service); 0029 point 4 (pao's messages to the operators go to each operator once, on their one channel, not to their private conversation on every channel). **Supersedes:** nothing.
 

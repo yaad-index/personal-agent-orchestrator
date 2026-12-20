@@ -1,6 +1,6 @@
 # ADR 0093: A temporary agent outlives a pao restart
 
-**Status:** Proposed (2026-12-12)
+**Status:** Implemented
 
 **Builds on:** 0051, 0006, 0079, 0084. **Amends:** 0051 point 2 (a temporary agent with a live session is taken back, not only reported) and 0084 (what it says of a session pao has no record of now holds only for one with no record). **Supersedes:** nothing.
 

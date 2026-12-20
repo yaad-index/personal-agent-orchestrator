@@ -1,6 +1,6 @@
 # ADR 0011: Pluggable backends
 
-**Status:** Accepted (2026-11-13)
+**Status:** Implemented, amended by ADR-0025, ADR-0033, ADR-0077
 
 ## Context
 

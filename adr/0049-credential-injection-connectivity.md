@@ -1,6 +1,6 @@
 # ADR 0049: Credential injection, the egress proxy that fills a task's secret
 
-**Status:** Accepted (2026-11-26)
+**Status:** Implemented, amended by ADR-0099, ADR-0109, ADR-0111
 
 **Amended-by:** ADR-0099 points 1 and 2 (an agent ADR-0099 confines runs as its own host uid, so point 6's reasoning that agents share a uid does not hold for it)
 

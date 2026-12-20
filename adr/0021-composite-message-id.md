@@ -1,6 +1,6 @@
 # ADR 0021: The composite message id
 
-**Status:** Proposed (2026-11-16)
+**Status:** Implemented
 
 Extends ADR-0019 and ADR-0010.
 

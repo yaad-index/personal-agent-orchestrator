@@ -1,6 +1,6 @@
 # ADR 0025: An agent's context comes from its profile
 
-**Status:** Accepted (2026-11-18)
+**Status:** Superseded by ADR-0033
 
 **Superseded-by:** ADR-0033 (a provisioned working directory's settings are not loaded, and trust is answered)
 

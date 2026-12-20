@@ -1,6 +1,6 @@
 # ADR 0080: Media goes to any agent of the node, and a confined agent sees its own inbox
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented
 
 **Builds on:** 0066, 0049, 0006, 0058, 0078, 0079. **Amends:** 0066 point 3 (media goes to every agent of this node, a temporary one included, where it went only to a configured one). **Supersedes:** nothing.
 

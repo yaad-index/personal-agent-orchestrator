@@ -1,6 +1,6 @@
 # ADR 0096: A launch may seed from any harvest the launcher may read
 
-**Status:** Proposed (2026-12-12)
+**Status:** Implemented
 
 **Builds on:** 0089, 0006, 0084, 0095, 0065, 0012. **Amends:** 0089 point 5 (a harvest not of the recipe's lineage is no longer refused as a seed), point 2 (a launch may seed from any harvest the launcher may read, not only one of its recipe's lineage), and point 4 (its seed note is extended by point 3 below to name a harvest of another recipe, or of none). **Supersedes:** nothing.
 

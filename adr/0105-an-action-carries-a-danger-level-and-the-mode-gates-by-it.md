@@ -1,6 +1,6 @@
 # ADR 0105: An action carries a danger level, the mode gates by it, and every ask times out
 
-**Status:** Proposed (2026-12-16)
+**Status:** Implemented, amended by ADR-0106, ADR-0114
 
 **Amended-by:** ADR-0106 (point 1's single yellow/red-set knob and point 6's seeded defaults become named groups, each assigned a level, with every default editable and nothing a compiled-in or add-only floor; point 5's scan of an unresolved line for red program names is generalised to one rule for every line, a line's level is the highest level of any program it runs).
 

@@ -1,6 +1,6 @@
 # ADR 0078: Every agent belongs to a user, and whoever launched a temporary agent reaches it
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented
 
 **Builds on:** 0006, 0012, 0022, 0058, 0065, 0068, 0004. **Amends:** 0058 point 9 (an agent with no user is no longer a state: every agent has one); 0006 point 1 (a temporary agent belongs to a user, found from its launcher); 0068 point 3 (the owner tag passes down with the user); 0012 point 2 (one reach no grant gives: to a temporary agent the subject launched, while it exists). **Supersedes:** nothing.
 

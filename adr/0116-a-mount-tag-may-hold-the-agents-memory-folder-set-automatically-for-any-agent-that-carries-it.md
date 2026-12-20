@@ -1,6 +1,6 @@
 # ADR 0116: A mount tag may hold the agent's memory folder, set automatically for any agent that carries it
 
-**Status:** Proposed (2026-12-20)
+**Status:** Implemented
 
 **Builds on:** 0112 (a tag carries folder mounts, rw/ro, bind-mounted into any agent that holds it, confined-only, single-writer unless the operator opts into concurrent, the folder never inside pao's own dirs), 0110 (pao installs a Claude Code settings override on the agent through the adapter, without touching the operator's own settings), 0069 (an agent is prepared by a policy through its template's backend how-to), 0070/0065/0068 (a tag carries configuration to the agent; the tag model). **Relates to:** 0043 (pao's own memory driver, a different mechanism, see below), the named-agent persistence track, 0115. **Amends:** 0112 (a mount tag gains an optional memory-folder designation on one of its rw mounts).
 

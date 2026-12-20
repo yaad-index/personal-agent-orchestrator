@@ -1,6 +1,6 @@
 # ADR 0026: Operator commands from chat
 
-**Status:** Accepted (2026-11-18)
+**Status:** Superseded by ADR-0046
 
 **Superseded-by:** ADR-0046 (channel ownership, who may command a channel)
 

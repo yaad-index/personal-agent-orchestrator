@@ -1,6 +1,6 @@
 # ADR 0038: A group's topics are conversations of that group
 
-**Status:** Accepted (2026-11-22)
+**Status:** Implemented, superseded in part by ADR-0058
 
 **Superseded-by:** ADR-0058 (a channel is one conversation of one owner; changes points 8, 9 and 10)
 

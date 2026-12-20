@@ -1,6 +1,6 @@
 # ADR 0029: Output routing — replies go where they were addressed, named destinations per stream
 
-**Status:** Accepted (2026-11-20)
+**Status:** Implemented, superseded in part by ADR-0058; amended by ADR-0081, ADR-0087, ADR-0088
 
 **Superseded-by:** ADR-0058 (a channel is one conversation of one owner; changes points 1, 4 and 7)
 

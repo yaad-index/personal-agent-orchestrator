@@ -1,6 +1,6 @@
 # ADR 0023: Agent I/O — channel bindings and the default agent
 
-**Status:** Accepted (2026-11-17)
+**Status:** Superseded by ADR-0038
 
 **Superseded-by:** ADR-0038 (a group's topics are conversations of that group)
 

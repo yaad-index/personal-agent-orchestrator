@@ -1,6 +1,6 @@
 # ADR 0077: Only a backend's adapter knows its backend
 
-**Status:** Proposed (2026-12-08)
+**Status:** Implemented
 
 **Builds on:** 0011, 0025, 0033, 0035, 0037, 0049, 0052, 0069, 0004. **Amends:** 0052 point 3 (the named backend directory that is never read becomes every directory a backend adapter keeps for itself); 0011's open question of how a backend registers, which this settles. **Supersedes:** nothing.
 

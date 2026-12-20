@@ -1,6 +1,6 @@
 # ADR 0104: A confined agent's shell runs, and reaches the hosts its tags name
 
-**Status:** Proposed (2026-12-15)
+**Status:** Implemented, amended by ADR-0105, ADR-0106
 
 **Amended-by:** ADR-0105 points 2 and 6 (point 7's "what a line sends to another host that destroys it or raises privilege is asked in every mode" becomes the red danger level; the short auto deny-list that refused under `auto` becomes red — asked, not refused; and a local privilege raise, refused here in every mode, becomes red: asked when the operator is present, asked-then-denied-on-timeout when away). ADR-0106 finishes retiring points 3, 4 and 7: the `auto` deny-list, the always-refused local privilege raise, and the "sent to another host, asked in every mode" special path all become ordinary named-group membership gated by the same mode-by-level table, local and remote alike.
 
