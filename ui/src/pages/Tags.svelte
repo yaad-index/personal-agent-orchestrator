@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { bundles, type Bundle, type TagGroup, type ToolInfo, type TagGrant } from "../lib/api";
-  import { groupMembers, levelText, mountText } from "../lib/capabilities";
+  import { groupMembers, levelText, memoryText, mountText } from "../lib/capabilities";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let list: Bundle[] | null = $state(null);
@@ -108,6 +108,7 @@
               <li>
                 <code>{m.folder}</code>
                 <span class="badge" class:warn={m.mode === "rw"} title="Mounted at the same path into each confined agent carrying this tag">{mountText(m)}</span>
+                {#if m.memory}<span class="badge" title="Each agent carrying this tag keeps its auto-memory here">{memoryText(m)}</span>{/if}
               </li>
             {/each}
           </ul>

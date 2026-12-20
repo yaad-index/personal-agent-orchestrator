@@ -2067,6 +2067,10 @@ func checkProfile(p core.Profile, o Orchestrator) error {
 	if err := o.CheckSkillsDelivered(p); err != nil {
 		return err
 	}
+	// Its tags give it one memory folder at most (ADR-0116 point 4).
+	if _, err := o.MemoryFolder(p.Tags); err != nil {
+		return err
+	}
 	return o.CheckAccount(p.Account)
 }
 

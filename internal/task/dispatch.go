@@ -309,6 +309,28 @@ func (d *Dispatcher) PauseRunsOn(ctx context.Context, agent string, lost []strin
 	}
 }
 
+// PauseRunOf pauses the run one-off agent is working, for why, and tells the
+// operator and the task's owner; the one-off is removed on the next pass. It
+// reports false where agent works no run.
+func (d *Dispatcher) PauseRunOf(ctx context.Context, agent, why string) bool {
+	t, paused, err := d.Svc.PauseRunOf(agent, why)
+	if err != nil {
+		slog.Warn("dispatch: could not pause a one-off's run", "agent", agent, "error", err)
+		return false
+	}
+	if !paused {
+		return false
+	}
+	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s is paused: %s. Only the operator can resume it.", head(t), why))
+	warn := fmt.Sprintf("Task %s (%s) is paused: %s. Resume it (pao tasks resume %s) to dispatch it again, or cancel it.", t.ID, t.Title, why, t.ID)
+	if d.Warn != nil {
+		d.Warn(warn)
+	} else {
+		slog.Warn("task paused", "task", t.ID, "agent", agent, "why", why)
+	}
+	return true
+}
+
 // tellPaused tells the operator and the owner that t is paused.
 func (d *Dispatcher) tellPaused(ctx context.Context, t Task, tag string) {
 	// The operator holds every tag (ADR-0068 point 4), so the owner of a

@@ -167,3 +167,26 @@ func TestRunOfFindsTheRunWhateverTheArchiveHolds(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, run.ID, got.ID, "the live run, never an archived one of the same agent")
 }
+
+// A one-off's run is paused for a reason pao gives, such as its memory folder
+// lost (ADR-0116 point 5), and the operator is told; an agent working no run
+// pauses nothing.
+func TestAOneOffsRunIsPausedForAGivenReason(t *testing.T) {
+	ctx := context.Background()
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
+	var warned []string
+	d.Warn = func(text string) { warned = append(warned, text) }
+	tk := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+
+	assert.False(t, d.PauseRunOf(ctx, "nobody", "a reason"))
+	assert.True(t, d.PauseRunOf(ctx, "writer-a", "its memory folder is gone"))
+	got := get(t, s, tk.ID)
+	assert.Equal(t, Paused, got.Status)
+	assert.Equal(t, "paused: its memory folder is gone; its one-off is stopped", got.Log[len(got.Log)-1].Text)
+	require.Len(t, warned, 1)
+	assert.Contains(t, warned[0], "is paused: its memory folder is gone. Resume it")
+	assert.False(t, d.PauseRunOf(ctx, "writer-a", "again"), "a paused run is no run")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Removed })
+}

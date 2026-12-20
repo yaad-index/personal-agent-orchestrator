@@ -75,6 +75,20 @@ type TagMount struct {
 	// Concurrent lets more than one agent hold a read-write folder at once.
 	// By default one agent holds it read-write at a time (ADR-0112 point 3).
 	Concurrent bool `yaml:"concurrent"`
+	// Memory names a folder within a read-write mount, relative to it, as
+	// the auto-memory directory of every agent that carries the tag
+	// (ADR-0116 point 1); "." is the mount itself. Empty names none.
+	Memory string `yaml:"memory"`
+}
+
+// MemoryPath is where m's memory folder is, as an agent sees it: a mount is
+// bound at its own path (ADR-0112), so the folder joined with its memory
+// subfolder. Empty when m names none.
+func (m TagMount) MemoryPath() string {
+	if m.Memory == "" {
+		return ""
+	}
+	return filepath.Join(m.Folder, m.Memory)
 }
 
 // The modes a tag mounts a folder in.
@@ -128,6 +142,31 @@ func (o Orchestrator) Mounts(tags []string) []Mount {
 	return out
 }
 
+// MemoryFolder is the memory folder an agent carrying tags is given, as it
+// sees it (ADR-0116 points 1 and 2), or empty when none of them names one. An
+// agent takes one memory folder at most, so tags of which more than one names
+// a memory folder are refused, naming them (point 4). Every place an agent's
+// tags are formed or changed asks this: its load, a spawn, a dispatch's
+// one-off, a runtime tag change, and its start.
+func (o Orchestrator) MemoryFolder(tags []string) (string, error) {
+	var by []string
+	path := ""
+	for _, t := range slices.Sorted(slices.Values(tags)) {
+		if slices.Contains(by, t) {
+			continue
+		}
+		for _, m := range o.Tags[t].Mounts {
+			if m.Memory != "" {
+				by, path = append(by, t), m.MemoryPath()
+			}
+		}
+	}
+	if len(by) > 1 {
+		return "", fmt.Errorf("tags %s each name a memory folder, and an agent takes one memory folder at most: carry only one of them", strings.Join(by, ", "))
+	}
+	return path, nil
+}
+
 // MountFolders are every folder any tag mounts, sorted: each is hidden from a
 // confined agent that carries no tag naming it.
 func (o Orchestrator) MountFolders() []string {
@@ -141,7 +180,7 @@ func (o Orchestrator) MountFolders() []string {
 }
 
 // checkMounts checks every tag's mounts: an absolute folder, a mode, concurrent only for read-write, no folder twice in
-// one tag, and no folder that holds, or is held in, one of pao's own places
+// one tag, one memory folder at most in a tag (ADR-0116 point 4), and no folder that holds, or is held in, one of pao's own places
 // (ADR-0112 point 7): its state, its config, its templates and agents, and
 // its secret files. A mount there would bind back into a confined agent what
 // confinement hides from it.
@@ -155,6 +194,7 @@ func checkMounts(path string, o *Orchestrator) error {
 	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
 		b := o.Tags[name]
 		seen := map[string]bool{}
+		memory := -1
 		for i := range b.Mounts {
 			m := &b.Mounts[i]
 			at := fmt.Sprintf("%s: tags.%s.mounts[%d]", path, name, i)
@@ -173,6 +213,15 @@ func checkMounts(path string, o *Orchestrator) error {
 				return fmt.Errorf("%s: folder %s is mounted twice by the tag", at, m.Folder)
 			}
 			seen[m.Folder] = true
+			if m.Memory != "" {
+				if memory >= 0 {
+					return fmt.Errorf("%s: the tag already names a memory folder, in mounts[%d], and an agent takes one memory folder at most", at, memory)
+				}
+				memory = i
+				if err := checkMemory(m); err != nil {
+					return fmt.Errorf("%s: %w", at, err)
+				}
+			}
 			for _, p := range own {
 				if p == "" {
 					continue
@@ -184,6 +233,40 @@ func checkMounts(path string, o *Orchestrator) error {
 			}
 		}
 		o.Tags[name] = b
+	}
+	return nil
+}
+
+// checkMemory checks a mount's memory folder (ADR-0116 points 3 and 5): on a
+// read-write mount, a path relative to it with no "..", and, as far as it
+// exists, not a link out of it.
+func checkMemory(m *TagMount) error {
+	switch {
+	case m.Mode != MountReadWrite:
+		return errors.New("memory is read and written, so it is named only on a read-write mount")
+	case filepath.IsAbs(m.Memory):
+		return fmt.Errorf("memory %s must be a folder relative to the mount", m.Memory)
+	case slices.Contains(strings.Split(filepath.ToSlash(m.Memory), "/"), ".."):
+		return fmt.Errorf("memory %s may not hold \"..\": it is a folder within the mount", m.Memory)
+	}
+	m.Memory = filepath.Clean(m.Memory)
+	real, err := filepath.EvalSymlinks(m.Folder)
+	if err != nil {
+		// A mount whose folder is not there yet holds no link to follow.
+		return nil
+	}
+	// The deepest part of the memory folder that exists is where a link out
+	// of the mount would be.
+	at := m.MemoryPath()
+	for at != m.Folder {
+		got, err := filepath.EvalSymlinks(at)
+		if err == nil {
+			if !within(got, real) {
+				return fmt.Errorf("memory %s leads to %s, outside the mount", m.Memory, got)
+			}
+			return nil
+		}
+		at = filepath.Dir(at)
 	}
 	return nil
 }

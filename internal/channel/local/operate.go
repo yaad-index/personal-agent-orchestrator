@@ -81,12 +81,16 @@ type BundleJSON struct {
 	Mounts []MountJSON `json:"mounts"`
 }
 
-// MountJSON is a folder a tag mounts: its path, its mode ("ro" or "rw"), and
-// whether more than one agent may hold it read-write at once.
+// MountJSON is a folder a tag mounts: its path, its mode ("ro" or "rw"),
+// whether more than one agent may hold it read-write at once, and the memory
+// folder within it, if the tag names one (ADR-0116).
 type MountJSON struct {
 	Folder     string `json:"folder"`
 	Mode       string `json:"mode"`
 	Concurrent bool   `json:"concurrent,omitempty"`
+	// Memory is the memory folder's path, as the agents carrying the tag see
+	// it; empty where the mount holds none.
+	Memory string `json:"memory,omitempty"`
 }
 
 // ExecJSON is a tag's command scope: its hosts, each user@address, and the

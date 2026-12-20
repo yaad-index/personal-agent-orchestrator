@@ -1,6 +1,6 @@
 <script lang="ts">
   import { bundles, fences, type Bundle, type Fence } from "../lib/api";
-  import { allowText, groupMembers, levelText, mountText, toolOf } from "../lib/capabilities";
+  import { allowText, groupMembers, levelText, memoryText, mountText, toolOf } from "../lib/capabilities";
   import { tagRules } from "../lib/tagrules";
   import { tagColour } from "../lib/tagcolor";
   import { tagView, closeTag } from "../lib/tagview.svelte";
@@ -153,7 +153,10 @@
               <p class="mb-2 text-xs opacity-70">Mounted into each confined agent carrying this tag, at the same path.</p>
               <ul class="flex flex-col gap-1">
                 {#each b.mounts as m, i (i)}
-                  <li class="flex items-baseline justify-between gap-2"><code class="wrap-any">{m.folder}</code><span class={["shrink-0 text-xs", m.mode === "rw" ? "text-warning" : "opacity-60"]}>{mountText(m)}</span></li>
+                  <li class="flex flex-col gap-0.5">
+                    <div class="flex items-baseline justify-between gap-2"><code class="wrap-any">{m.folder}</code><span class={["shrink-0 text-xs", m.mode === "rw" ? "text-warning" : "opacity-60"]}>{mountText(m)}</span></div>
+                    {#if m.memory}<span class="wrap-any text-xs opacity-70">{memoryText(m)}</span>{/if}
+                  </li>
                 {/each}
               </ul>
             </div>

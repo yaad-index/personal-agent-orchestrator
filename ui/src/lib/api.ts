@@ -294,6 +294,9 @@ export interface TagMount {
   mode: "ro" | "rw";
   // concurrent says more than one agent may hold it read-write at once.
   concurrent?: boolean;
+  // memory is the path of the memory folder within it, as the agents
+  // carrying the tag see it (ADR-0116); absent where it holds none.
+  memory?: string;
 }
 
 export interface ExecScope {
