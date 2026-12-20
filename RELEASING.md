@@ -49,4 +49,36 @@ request by itself; close and reopen it once to start it.
 
 The first release is `0.1.0`. History before release-please was set up is not
 in the changelog: it starts from the first conventional subject merged after it.
-A release publishes no binaries; build pao from the tag.
+
+## Release assets
+
+When the `release-please` workflow publishes a release, the same run builds pao
+from the release's tag and attaches to that release:
+
+| Asset | What it is |
+|---|---|
+| `pao_<version>_linux_amd64` | pao for Linux on x86-64 |
+| `pao_<version>_linux_arm64` | pao for Linux on 64-bit ARM |
+| `SHA256SUMS` | the SHA-256 of each binary above, in `sha256sum` format |
+
+`<version>` is the release's semver without the tag's `pao-v` prefix: tag
+`pao-v0.16.0` publishes `pao_0.16.0_linux_amd64`. Each binary is built with
+`CGO_ENABLED=0` and `go build -trimpath`, stamped like `make build`: `pao
+version` prints the tag (`pao-v0.16.0`), the commit it was built from and the
+build time. Only Linux is built; on other systems pao runs without its
+sandboxing, so build it from the tag there.
+
+The assets appear a few minutes after the release itself, once the build jobs
+finish. To fetch and verify one:
+
+```
+gh release download pao-v0.16.0 \
+  --repo yaad-index/personal-agent-orchestrator \
+  --pattern 'pao_0.16.0_linux_amd64' --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+chmod +x pao_0.16.0_linux_amd64
+./pao_0.16.0_linux_amd64 version
+```
+
+`sha256sum --check` must print `pao_0.16.0_linux_amd64: OK`; anything else means
+the download does not match the release.
