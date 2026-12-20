@@ -229,7 +229,7 @@ At start, the channels of both files are joined. A channel, group or topic defin
 
 ## Tags: what each tool belongs to
 
-A tag is a bundle of capability, defined once in `pao.yaml` (ADR-0065): the tools it carries, and the deny and ask rules that come with them.
+A tag is a bundle of capability, defined once in `pao.yaml` (ADR-0065): the tools it carries, and the danger groups that come with them (ADR-0114).
 
 ```yaml
 mcp_upstreams:
@@ -243,8 +243,12 @@ mcp_upstreams:
 tags:
   ha:
     tools: [ha__HassTurnOn, ha__HassTurnOff, ha__GetLiveContext]
-    policy:
-      - {tool: ha__HassTurnOff, match: 'fridge|kitchen plug', effect: deny}
+    groups:
+      fridge:
+        level: red
+        description: Turns the fridge off; what is in it spoils.
+        matches:
+          - {tool: ha__HassTurnOff, match: 'fridge|kitchen plug'}
   lights:
     tools: [ha__HassTurnOn]
 ```
@@ -281,13 +285,17 @@ tags:
   Once nothing is left, it records the conversion as `tags-0065` in the state directory, and pao starts. A node with nothing to convert records it at its first start. If the state directory is lost, the check runs again at the next start.
 - **Per-tool tags:** a config that still lists `tags:` under an upstream tool stops pao at start. `pao config migrate` moves each such tag into a bundle that lists the tool, keeping the config's other settings and comments, and leaves the original as `pao.yaml.pre-0065`. Every tool keeps exactly the tags it had.
 
+A tag's groups are danger groups like the node's ("An agent's permission mode" below), naming the tag's own tools by their pao-side names, and programs. A group binds what it names for every caller, whichever tag gives the tool, and its name is the tag's own: `power` on a tag is a group of its own, and never stands for the node's or pao's `power`. So a tag only ever raises a level.
+
+A tag no longer holds deny and ask rules. A configuration that still gives a tag a `policy:` is refused at start; `pao config migrate <config>` turns each tag's rules into red groups, `denied` and `asked`, so what was refused or asked is asked in every mode, and keeps the original beside it as `.pre-0114`. To refuse a call outright, put a deny rule in the node's policy file ([tasks.md](tasks.md), "Running unattended").
+
 The registry is read at start: a change to it applies when pao restarts.
 
 ### A code host's server under a person's identity
 
 A code host's MCP server, such as GitHub's `github-mcp-server`, acts as whoever its token belongs to. When that is a person, a review it posts is theirs, and an approval from it counts as their approval wherever a pull request needs one. So an agent that reviews through it must post comments only, and never merge unasked.
 
-Tags alone can't hold that line. Approving and commenting are the same tool, `pull_request_review_write`, told apart only by its `event` argument. A deny rule on that argument can:
+Tags alone can't hold that line. Approving and commenting are the same tool, `pull_request_review_write`, told apart only by its `event` argument. A deny rule on that argument in the node's policy file, `policy.json` in the state directory, refuses it outright, and a tag's red group asks you about it every time:
 
 ```yaml
 secrets:
@@ -307,22 +315,34 @@ mcp_upstreams:
 tags:
   reviewer:
     tools: [github__pull_request_read, github__pull_request_review_write]
-    policy:
-      - {tool: github__pull_request_review_write, match: '(?i)"event":"(approve|request_changes)"', effect: deny}
-      - {tool: github__pull_request_review_write, match: '(?i)"method":"(delete_pending|resolve_thread|unresolve_thread)"', effect: deny}
+    groups:
+      housekeeping:
+        level: red
+        description: Deletes a pending review, or resolves or reopens a thread, as the token's owner.
+        matches:
+          - {tool: github__pull_request_review_write, match: '(?i)"method":"(delete_pending|resolve_thread|unresolve_thread)"'}
   merger:
     tools: [github__merge_pull_request]
-    policy:
-      - {tool: github__merge_pull_request, effect: ask}
+    groups:
+      merge:
+        level: red
+        description: Merges the pull request into its base branch, as the token's owner.
+        tools: [github__merge_pull_request]
 ```
 
-- **The denies** are checked before anything else: an operator's "always" answer and a task's standing authorization don't reach past them.
-  - The first refuses an approval or a change request.
-  - The second keeps the tool to posting a review: deleting a pending review, and resolving or unresolving a thread, are refused. It lists the methods it refuses, so a method a later version of the server adds is not refused. Check the tool's methods when you upgrade the server.
-  - Each matches the call's input as pao reads it, with keys sorted, escapes decoded and no spaces, so an escaped or reordered spelling is the same call. `(?i)` catches a lower-case value or key too.
-- **A comment**, or a review left pending with no event, isn't the rules'. It goes through the gate as any write does. A task's standing authorization covers a tool, never one argument of it, so for a reviewer's task it covers every call of the tool the denies leave.
-- **The ask** puts every merge to the operator, even for a task under standing authorization. Answering "always" allows that merge once; the next one is asked again.
-- **Every rule** binds its tool for every caller, whichever tag gives it.
+```json
+[
+  {"tool": "pao.github__pull_request_review_write", "match": "(?i)\"event\":\"(approve|request_changes)\"", "effect": "deny"}
+]
+```
+
+- **The deny** is checked before anything else: an operator's answer and a task's standing authorization don't reach past it. It refuses an approval or a change request.
+- **The red groups** are asked in every mode, ahead of an "always" answer and a task's standing authorization, for that once alone; one no one answers within `ask_timeout` is refused.
+  - `housekeeping` keeps the tool to posting a review unless you say otherwise: deleting a pending review, and resolving or unresolving a thread, are asked. It lists the methods it names, so a method a later version of the server adds is not named. Check the tool's methods when you upgrade the server.
+  - `merge` puts every merge to you, even for a task under standing authorization.
+- **Each match** reads the call's input as pao reads it, with keys sorted, escapes decoded and no spaces, so an escaped or reordered spelling is the same call. `(?i)` catches a lower-case value or key too.
+- **A comment**, or a review left pending with no event, is neither's. It goes through the gate as any write does. A task's standing authorization covers a tool, never one argument of it, so for a reviewer's task it covers every call of the tool the deny and the groups leave.
+- **Every rule and group** binds its tool for every caller, whichever tag gives it.
 - **The token:** give the server a fine-grained token scoped to the repositories it reviews. The server filters its tools by a token's scopes only for a classic token, so it is not confirmed that a fine-grained token covers every tool you offer. Check each one works when you set it up.
 
 ### A server whose credential is an OAuth refresh token
@@ -376,7 +396,7 @@ mcp_upstreams:
 - **The agent never sees the form**, only the call's result, or the server's refusal as an error.
 - **pao answers only a form that comes back as the call's own answer** (MCP protocol version 2026-07-28), so it knows whose call it is. A form the server sends as a request of its own, one that sends the operator to a web page, one with any field but a choice holding both named answers, or a fourth on one call, is declined.
 - **The call's time limit stops while the operator is asked**, and starts again in full after the answer.
-- **A call may be asked twice:** once by pao's own gate before it is sent, by the tool's risk or a tag's ask rule, and once with the server's form, which can say what pao couldn't know, such as who would be told.
+- **A call may be asked twice:** once by pao's own gate before it is sent, by the tool's level, and once with the server's form, which can say what pao couldn't know, such as who would be told.
 
 ### A server that keeps a session per agent
 
@@ -478,13 +498,21 @@ gate:
       flagged:               # git only with --force or -f
         - command: git
           flags: [[--force, -f]]
+      description: Rewrites a branch others may have built on.
+    shared-notes:
+      level: red
+      description: Deletes a note others read too; it can't be brought back.
+      matches:               # only the calls whose input matches
+        - {tool: pao.notes__delete_note, match: '"folder":"shared"'}
 ```
 
-A group names tools (by name or a pattern), programs (by name or a pattern, `mkfs.*`), and `flagged` programs, named only when they run with every option listed. Each entry of `flags` is one option in its spellings: `[[-r, -R, --recursive], [-f, --force]]` is `rm -rf`, `rm -r -f` and `rm --recursive --force`. A one-letter option counts among others (`-rf`); a long one counts whole. Nothing after `--` is an option. A group that names something needs a `level`: `green`, `yellow` or `red`. A group with nothing in it, or level `green`, removes the shipped group of its name.
+A group names tools (by name or a pattern), programs (by name or a pattern, `mkfs.*`), and `flagged` programs, named only when they run with every option listed. Each entry of `flags` is one option in its spellings: `[[-r, -R, --recursive], [-f, --force]]` is `rm -rf`, `rm -r -f` and `rm --recursive --force`. A one-letter option counts among others (`-rf`); a long one counts whole. Nothing after `--` is an option. A group that names something needs a `level`: `green`, `yellow` or `red`. A group with nothing in it, or level `green`, removes the shipped group of its name. `matches` names a tool only for the calls whose input a regular expression matches, read as JSON with sorted keys, as a rule's `match` is.
+
+A group may carry a `description`: what allowing what it names does, in plain words. A red group that names something must have one, and pao refuses to start without it; `pao config migrate <config>` gives one to each red group a configuration already had, a shipped group's own text where the group has a shipped name. The shipped red groups have theirs.
 
 A line's level is the highest of every program it runs, including those it runs through `sudo`, `sh -c`, `ssh` and the wrappers pao follows. So with `privilege` removed, `sudo make install` is green, and `sudo rm -rf /srv` is still red, from `disk-destructive`. A wrapper never makes a red program green. The same groups decide a line run here and one sent over ssh, and an exec call.
 
-The question says which group made an action red, so you can find it and change it.
+A question about a yellow or red action starts with the description of every group naming it, not only the one that set its level: `sudo reboot` states both `privilege` and `power`. It says which group made an action red, so you can find it and change it.
 
 Removing a group whose programs are shell commands leaves the confinement as the fence for them, or for a line sent over ssh, the remote account and its key. Removing `control-plane` leaves no fence at all: those are pao's own tools, run by pao outside any confinement, so whether an agent may spawn, kill or fire a trigger unasked is then only your judgment.
 
@@ -600,9 +628,9 @@ The Node page, **This node** under Advanced, lists each backend in use, with the
 
 The Node page's **Restart pao** stops pao gracefully and starts it again in the same process, with the environment it was started with, so a service manager sees nothing. Agents keep running and are taken back. Restarting applies configuration pao reads only at start, and picks up a new pao binary at the same path. Everyone signs in again afterwards.
 
-The **Agents** page is where you start. Each agent is a short card: its name, whether it is running, the tags it carries as coloured chips, and its actions. A tag is the same colour wherever it appears, and its chip is marked ✕ when it holds a deny rule and ? when it holds an ask rule, so a restriction is never hidden. Clicking a chip opens what the tag gives, every part folded until opened: its tools by the server they come from, with which run without asking; for an exec tag, its hosts with the commands its rules allow and every command they refuse; its skills; and every deny and ask rule on what it gives, from the node's policy file or from a tag, with the pattern each matches. Rules on tools no tag gives, such as an agent's own shell, are on the Approvals and People pages. The page also starts, stops and restarts configured agents, spawns a temporary agent from a recipe, and kills one, harvesting it first. **End without collect** kills one with nothing kept, for an agent that only looked things up: its working directory is removed with no harvest. It is the operator's alone to ask, at `pao kill --no-collect` and `/pao kill <name> --no-collect` too; an agent ending another through `kill_agent` always harvests it (ADR-0092). Each is the same operation as `pao agent`, `pao spawn` and `pao kill`, under the same checks: the operator holds every tag, so it may spawn from any recipe, with any tags added, here as at the command line. It reaches an agent it launched while that agent exists, with no grant (ADR-0078), and a launch onto a chat channel answers there too (ADR-0079). **Edit tags** changes the tags an agent carries, as `pao agent tags` does: the change applies from the agent's next call, a configured agent's file is rewritten so it stays after a restart, and a task it runs that needs a tag taken away is paused.
+The **Agents** page is where you start. Each agent is a short card: its name, whether it is running, the tags it carries as coloured chips, and its actions. A tag is the same colour wherever it appears, and its chip is marked ✕ when a deny rule or its exec block refuses something it gives and ? when something it gives is asked, by a node rule or one of its red or yellow groups, so a restriction is never hidden. Clicking a chip opens what the tag gives, every part folded until opened: its tools by the server they come from, with which run without asking; for an exec tag, its hosts with the commands its rules allow and every command they refuse; its skills; its danger groups, each with its level, its description and what it names; and every deny and ask rule from the node's policy file on what it gives, with the pattern each matches. Rules on tools no tag gives, such as an agent's own shell, are on the Approvals and People pages. The page also starts, stops and restarts configured agents, spawns a temporary agent from a recipe, and kills one, harvesting it first. **End without collect** kills one with nothing kept, for an agent that only looked things up: its working directory is removed with no harvest. It is the operator's alone to ask, at `pao kill --no-collect` and `/pao kill <name> --no-collect` too; an agent ending another through `kill_agent` always harvests it (ADR-0092). Each is the same operation as `pao agent`, `pao spawn` and `pao kill`, under the same checks: the operator holds every tag, so it may spawn from any recipe, with any tags added, here as at the command line. It reaches an agent it launched while that agent exists, with no grant (ADR-0078), and a launch onto a chat channel answers there too (ADR-0079). **Edit tags** changes the tags an agent carries, as `pao agent tags` does: the change applies from the agent's next call, a configured agent's file is rewritten so it stays after a restart, and a task it runs that needs a tag taken away is paused.
 
-The **Approvals** page lists the questions the gate is waiting on, oldest first, and answers them: allow once, always allow, or deny with a reason the agent reads. A question answered in chat leaves the list too. Below the questions, **Allowed without asking** lists the remembered approvals, what each "always" answer allows: the tool, with the input or the command it allows. **Take back** removes one, so the next such call is asked again. It writes the policy file first, as remembering does. Only those approvals are taken back there. **Always asked, or never allowed** then lists every deny and ask rule, from the node's policy file and from tags, with the pattern each matches; they are changed where they are set, not on this page. The commands a tag's `exec` block refuses are listed with them on the People page.
+The **Approvals** page lists the questions the gate is waiting on, oldest first, and answers them: allow once, always allow, or deny with a reason the agent reads. A question answered in chat leaves the list too. Below the questions, **Allowed without asking** lists the remembered approvals, what each "always" answer allows: the tool, with the input or the command it allows. **Take back** removes one, so the next such call is asked again. It writes the policy file first, as remembering does. Only those approvals are taken back there. **Always asked, or never allowed** then lists every deny and ask rule in the node's policy file, with the pattern each matches; they are changed where they are set, not on this page. The commands a tag's `exec` block refuses are listed with them on the People page.
 
 The **Tasks** page has three tabs. **Open** shows each open task as a short card: its title, where it stands, its tags as chips, and badges for one holding text an agent wrote that you have not accepted (linking to the task to read and accept it) or one that asks before every action; those that need you, stuck, failed, paused or not accepted, come first. **Schedules** lists every trigger on one line: those that start on their own (a time, or a call from another system) with when, the task they make or the reminder they send, its tags, and Resume for a paused one; and those started **by hand**, the templates with a note box and any reminder, each with **Start**, which fires it, as `pao triggers fire` does. **Ended** shows the tasks that are over. "New schedule" opens a new trigger. A task's page shows the task with its log, and a trigger's page shows the trigger with its log, starts it now, gives a call trigger a new key, accepts one an agent set, and removes it. The page also creates a task, and cancels one with a reason. On a task that is not over, **Add a note** adds a comment, which goes into the log and to the assignee; **Change it** edits the title, what to do, when it is done and how, keeping the earlier text in the log; and **Take it back** releases it from its assignee, with a reason, to be handed out afresh (ADR-0072). These are `pao tasks list`, `show`, `create`, `cancel`, `comment`, `edit` and `release`, under the same checks: the operator holds every tag, so a task may carry any, and a secret it names must be configured.
 
@@ -610,11 +638,11 @@ The **Conversations** page has three tabs. **Conversations** shows each channel 
 
 The **Output routing** page (`#/bindings`, under Advanced) has two tabs. **Output** lists each binding on one line, the agent and where its output goes, the level of its replies (the node's own unless one was given), and a badge when it sends its errors instead, or is shown under another name. A binding set while pao runs has Remove; one set in the configuration file is marked and changed there. **Add a binding** picks the agent and where it goes, the local channel, a group or topic, or a person privately, with the rest under More options. A binding is not changed in place: remove it and add it again. **Defaults** lists each chat channel and group with its default agent, set or cleared in place. These are the same operations as `pao bindings` and `pao channel default`, under the same checks.
 
-The **People** page has three tabs. **People** shows each person as a short card: their name, whether they act as the operator, whether they have a chat account or an open invitation, and the tags they can give as chips, each opening what the tag gives. Unfolding a card shows their chat accounts (each removed with ✕), open invitations (each revoked in place), where their questions go, the conversations they own, and their skills directory, with **Add account** (a sender id on a connection) and **Invite** (the code is shown once; they send `/register` and it to the bot, and it works once, for the node's default time or the hours you give). **Edit** lets them act as the operator or stops it after a confirmation, sets where their questions go (their private chat or a conversation they own), the tags they can give, and their own skills directory; **Remove** removes them with their chat accounts. **Access** lists what you, the operator, and each agent can reach, one line per grant with the tag as a chip and the agents carrying it, each taken away in place; **Give access** gives the operator or an agent more to reach, by tag or by name, and the grants as stored are under a fold. **Rules** lists every rule everyone is held to, one line each with whether it denies or asks, the tool, and where it is set: each deny and ask rule from the node's policy file and from tags, and the commands each command-running tag refuses. The pattern a rule matches is shown when its line is unfolded.
+The **People** page has three tabs. **People** shows each person as a short card: their name, whether they act as the operator, whether they have a chat account or an open invitation, and the tags they can give as chips, each opening what the tag gives. Unfolding a card shows their chat accounts (each removed with ✕), open invitations (each revoked in place), where their questions go, the conversations they own, and their skills directory, with **Add account** (a sender id on a connection) and **Invite** (the code is shown once; they send `/register` and it to the bot, and it works once, for the node's default time or the hours you give). **Edit** lets them act as the operator or stops it after a confirmation, sets where their questions go (their private chat or a conversation they own), the tags they can give, and their own skills directory; **Remove** removes them with their chat accounts. **Access** lists what you, the operator, and each agent can reach, one line per grant with the tag as a chip and the agents carrying it, each taken away in place; **Give access** gives the operator or an agent more to reach, by tag or by name, and the grants as stored are under a fold. **Rules** lists every rule everyone is held to, one line each with whether it denies or asks, the tool, and where it is set: each deny and ask rule from the node's policy file, and the commands each command-running tag refuses. The pattern a rule matches is shown when its line is unfolded.
 
 The **Live** page follows an agent's output as it comes, the recent past first, at a level you pick: what it says (level 1), and what it does (2, tool calls), and what comes back and its thinking (3, tool results and reasoning), or everything (4), unless the agent's profile maps its output to levels of its own. It is the same view as `pao watch`. Watching changes nothing for the agent or anyone else, and stopping, or leaving the page, ends it. Each agent on the Agents page has a Watch live link.
 
-The **Tags** page lists every tag: those defined under `tags:` and those defined nowhere, which carry nothing, marked empty. For each tool a tag carries it shows the MCP server it comes from, or that it is pao's exec tool, how the gate reads a call of it (its risk, or unclassified, so asked), and the tag's deny and ask rules on it. It lists the skills the tag carries with their descriptions from the node's skills source, marking one the source does not list and saying why when the source cannot be read. It marks a tag in `unattended_tags`. With each it lists the agents and recipes carrying it, the people who carry it, the grants that name it (the operator holds every tag, so its own are not listed), and the open tasks that need it. It is read-only; tags are defined in the configuration.
+The **Tags** page lists every tag: those defined under `tags:` and those defined nowhere, which carry nothing, marked empty. For each tool a tag carries it shows the MCP server it comes from, or that it is pao's exec tool, how the gate reads a call of it (its risk, or unclassified, so asked), and the tag's danger groups naming it. It lists the tag's danger groups, each with its level, what that means for a call, its description and what it names. It lists the skills the tag carries with their descriptions from the node's skills source, marking one the source does not list and saying why when the source cannot be read. It marks a tag in `unattended_tags`. With each it lists the agents and recipes carrying it, the people who carry it, the grants that name it (the operator holds every tag, so its own are not listed), and the open tasks that need it. It is read-only; tags are defined in the configuration.
 
 The **Harvests** page lists what killed temporary agents left behind, grouped by recipe. Within a recipe, each harvest sits under the one its run was seeded from, so a chain of runs reads as a tree. A filter narrows the list by agent, recipe, tag, label or id. A harvest is marked when it is incomplete, when the operator changed it, and when it is from before pao recorded what a run was seeded from ("seed not recorded"). Each one opens to its id, agent, tags and origin, and can be deleted from the list.
 

@@ -57,7 +57,7 @@ type CLI struct {
 // ConfigCmd groups the configuration commands.
 type ConfigCmd struct {
 	Check   ConfigCheckCmd   `cmd:"" help:"Validate the orchestrator config, every template and agent it references and every channel's adapter options."`
-	Migrate ConfigMigrateCmd `cmd:"" help:"Split each old profile, agent and template in one, into a template and an agent (ADR-0065), keeping the original beside it."`
+	Migrate ConfigMigrateCmd `cmd:"" help:"Convert an older configuration: split each old profile into a template and an agent (ADR-0065), and turn the tags' deny and ask rules into danger groups (ADR-0114), keeping each original beside it."`
 }
 
 // ConfigMigrateCmd converts old profiles into templates and agents, once.
@@ -76,6 +76,8 @@ func (c ConfigMigrateCmd) Run() error {
 			line = fmt.Sprintf("recipe %s converted (original kept as %s)", m.Recipe, m.Kept)
 		case len(m.Tags) > 0:
 			line = fmt.Sprintf("%s: tags %s added, each from a tool-tag grant it held (original kept as %s)", m.Agent, strings.Join(m.Tags, ", "), m.Kept)
+		case m.Groups:
+			line = fmt.Sprintf("%s: the tags' deny and ask rules became red danger groups, and every red group has a description (original kept as %s)", m.Config, m.Kept)
 		case m.Config != "":
 			line = fmt.Sprintf("%s: the tools' tags moved into tags: (original kept as %s)", m.Config, m.Kept)
 		}

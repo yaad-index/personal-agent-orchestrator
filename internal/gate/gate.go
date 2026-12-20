@@ -31,6 +31,10 @@ type Request struct {
 	// the operator to read before answering: a script's text. pao sets it
 	// from what it read; it never comes from the agent's input.
 	Attached string `json:"-"`
+	// Described are the descriptions of the yellow and red groups naming the
+	// action, which the question shows above it (ADR-0114 point 5). pao sets
+	// it from its groups; it never comes from the agent.
+	Described []string `json:"-"`
 	// Binaries are the programs of the commands an "always" would remember,
 	// when it may remember them more widely than exactly (ADR-0091); none for
 	// any other action. pao sets it from the parsed commands.
@@ -268,6 +272,9 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	// standing authorization (ADR-0105 point 2), whether it runs here or on
 	// another host (ADR-0106 point 5).
 	level, why := g.level(req, act)
+	if level > Green {
+		req.Described = g.described(req, act)
+	}
 	if req.Tool == action.ExecAction {
 		// Ahead of standing authorization, which only says the task may use
 		// the tool: what the tool runs, and where, is the carried tags' to

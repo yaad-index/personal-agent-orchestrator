@@ -555,9 +555,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// The exec tool (ADR-0074) is pao's own, offered by tag as an upstream
 	// server's tools are.
 	offered := offeredTools(cfg.Orchestrator)
-	// A tag's deny and ask rules bind their tools for every caller (ADR-0065
-	// point 4); they join the node's own rules and are never stored.
-	policy, err := gate.LoadPolicy(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), append(mcpsrv.GateRules(mcpsrv.DefaultServerName, offered...), cfg.Orchestrator.BundleRules(mcpsrv.ProxiedAction)...)...)
+	// A tag's danger groups join the node's in the gate below, not its rules
+	// here (ADR-0114).
+	policy, err := gate.LoadPolicy(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), mcpsrv.GateRules(mcpsrv.DefaultServerName, offered...)...)
 	if err != nil {
 		return err
 	}
@@ -615,7 +615,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
 		Grants: execScopes, Owned: owned,
 		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Rejudged: rejudged(mcpsrv.DefaultServerName),
-		Groups: cfg.Orchestrator.Gate.DangerGroups()}
+		Groups: cfg.Orchestrator.DangerGroups(mcpsrv.ProxiedAction)}
 	// An upstream's confirmation forms are put to the operator as the gate's
 	// questions, for this once alone (ADR-0103).
 	for _, u := range upstreams {
@@ -882,7 +882,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			tellOperators(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
 		}}))
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{tasks}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
-		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy, tagFences(cfg.Orchestrator)),
+		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
 		local.WithMount("/mcp", mcpHandler),
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.

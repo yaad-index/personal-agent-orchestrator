@@ -3,11 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -73,31 +73,50 @@ func codeHostUpstream(t *testing.T, token string) (url string, seen func() []str
 }
 
 // docsFence is the reviewer's fence as docs/running.md gives it: its example
-// configuration, loaded as pao loads one, so the rules tested are the rules
-// the docs tell an operator to write.
-func docsFence(t *testing.T) []config.BundleRule {
+// configuration, loaded as pao loads one, and the deny rule it puts in the
+// node's policy file, so what is tested is what the docs tell an operator to
+// write.
+func docsFence(t *testing.T) (groups map[string]config.DangerGroup, policy string) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "running.md"))
 	require.NoError(t, err)
 	doc := string(b)
 	at := strings.Index(doc, "### A code host's server under a person's identity")
 	require.GreaterOrEqual(t, at, 0, "the docs section")
-	start := strings.Index(doc[at:], "```yaml\n")
-	require.GreaterOrEqual(t, start, 0)
-	block := doc[at+start+len("```yaml\n"):]
-	end := strings.Index(block, "```")
-	require.GreaterOrEqual(t, end, 0)
-	block = block[:end]
+	fenced := func(lang string) string {
+		start := strings.Index(doc[at:], "```"+lang+"\n")
+		require.GreaterOrEqual(t, start, 0, lang)
+		block := doc[at+start+len("```"+lang+"\n"):]
+		end := strings.Index(block, "```")
+		require.GreaterOrEqual(t, end, 0)
+		return block[:end]
+	}
 
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "pao.yaml"), []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+block), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pao.yaml"), []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+fenced("yaml")), 0o600))
 	cfg, err := config.Load(filepath.Join(dir, "pao.yaml"))
 	require.NoError(t, err, "the docs' example loads")
 	o := cfg.Orchestrator
 	require.Equal(t, []string{"github__pull_request_read", "github__pull_request_review_write"}, o.Tags["reviewer"].Tools)
 	require.Equal(t, []string{"github__merge_pull_request"}, o.Tags["merger"].Tools)
-	return append(slices.Clone(o.Tags["reviewer"].Policy), o.Tags["merger"].Policy...)
+	groups = maps.Clone(o.Tags["reviewer"].Groups)
+	maps.Copy(groups, o.Tags["merger"].Groups)
+	require.Len(t, groups, 2, "the two tags' groups have names of their own")
+	return groups, fenced("json")
+}
+
+// question is the next question the operator is asked: its id and its text.
+func question(t *testing.T, n *node) (id, text string) {
+	t.Helper()
+	for {
+		m := n.next(t)
+		if m.Kind != "system_event" || m.Sender != "pao" || !strings.Contains(m.Text, "/pao allow ") {
+			continue
+		}
+		i := strings.Index(m.Text, "/pao allow ")
+		return strings.Fields(m.Text[i+len("/pao allow "):])[0], m.Text
+	}
 }
 
 // u is a JSON string escape of the code point hex, as a client may spell a
@@ -109,10 +128,12 @@ func u(hex string) string { return `\` + "u" + hex }
 // the reviewer must never give one, however it spells it, nor merge without
 // the operator.
 func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.T) {
-	fence := docsFence(t)
+	groups, policy := docsFence(t)
 	url, seen := codeHostUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+		require.NoError(t, os.MkdirAll(cfg.Orchestrator.StateDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), []byte(policy), 0o600))
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "github", URL: url, CredentialEnv: upstreamCredEnv,
 			Tools: map[string]config.UpstreamTool{
@@ -121,7 +142,7 @@ func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.
 		}}
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"reviewer": {
 			Tools:  []string{"github__pull_request_review_write", "github__merge_pull_request"},
-			Policy: fence,
+			Groups: groups,
 		}}
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "reviewer")
 	})
@@ -152,25 +173,28 @@ func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.
 	const review, merge = "github__pull_request_review_write", "github__merge_pull_request"
 	pr := `"method":"create","owner":"o","repo":"r","pullNumber":7`
 
-	// A comment, or a pending review with no event, is not the fence's: it is
-	// put to the operator as any write is, and runs once allowed. The escaped
-	// one reaches the code host as COMMENT, so it decodes an escape as an
-	// escaped APPROVE would be decoded.
+	// A comment, or a pending review with no event, is neither the deny's nor
+	// a group's: it is put to the operator as any write is, with no group's
+	// description, and runs once allowed. The escaped one reaches the code
+	// host as COMMENT, so it decodes an escape as an escaped APPROVE would be
+	// decoded.
 	for _, args := range []string{
 		`{` + pr + `,"event":"COMMENT","body":"looks fine"}`,
 		`{` + pr + `,"event":"` + u("0043") + `OMMENT"}`,
 		`{` + pr + `,"body":"pending, no event"}`,
 	} {
 		done := call(review, args)
-		require.NoError(t, n.client.Decide(ctx, nextQuestion(t, n), "allow", ""))
+		id, text := question(t, n)
+		assert.True(t, strings.HasPrefix(text, "agent "), "%s: no group names it: %s", args, text)
+		require.NoError(t, n.client.Decide(ctx, id, "allow", ""))
 		res := wait(done)
 		require.False(t, res.IsError, "%s: %s", args, callText(t, res))
 	}
 	want := []string{"review COMMENT", "review COMMENT", "review "}
 	require.Equal(t, want, seen())
 
-	// An approval or a change request, and a review deleted or a thread
-	// resolved, are refused by a rule, with no question, however spelled.
+	// An approval or a change request is refused by the policy file's rule,
+	// with no question, however spelled.
 	for _, args := range []string{
 		`{` + pr + `,"event":"APPROVE"}`,
 		`{` + pr + `,"event":"REQUEST_CHANGES","body":"no"}`,
@@ -181,11 +205,6 @@ func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.
 		`{` + pr + `,"event":"approve"}`,
 		`{` + pr + `,"Event":"APPROVE"}`,
 		`{` + pr + `,"event":"COMMENT","event":"APPROVE"}`,
-		`{"method":"delete_pending","owner":"o","repo":"r","pullNumber":7}`,
-		`{"method":"resolve_thread","owner":"o","repo":"r","pullNumber":7}`,
-		`{"method":"unresolve_thread","owner":"o","repo":"r","pullNumber":7}`,
-		`{"method":"` + u("0072") + `esolve_thread","owner":"o","repo":"r","pullNumber":7}`,
-		`{"Method":"DELETE_PENDING","owner":"o","repo":"r","pullNumber":7}`,
 	} {
 		res := wait(call(review, args))
 		assert.True(t, res.IsError, "%s is refused", args)
@@ -196,11 +215,30 @@ func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.
 	assert.Empty(t, qs, "none was asked")
 	assert.Equal(t, want, seen(), "no approval or change request reached the code host")
 
+	// A review deleted or a thread resolved is red: asked, however spelled,
+	// with what allowing it does above it, and refused when denied.
+	for _, args := range []string{
+		`{"method":"delete_pending","owner":"o","repo":"r","pullNumber":7}`,
+		`{"method":"resolve_thread","owner":"o","repo":"r","pullNumber":7}`,
+		`{"method":"unresolve_thread","owner":"o","repo":"r","pullNumber":7}`,
+		`{"method":"` + u("0072") + `esolve_thread","owner":"o","repo":"r","pullNumber":7}`,
+		`{"Method":"DELETE_PENDING","owner":"o","repo":"r","pullNumber":7}`,
+	} {
+		done := call(review, args)
+		id, text := question(t, n)
+		assert.True(t, strings.HasPrefix(text, groups["housekeeping"].Description+"\n"), "%s: %s", args, text)
+		require.NoError(t, n.client.Decide(ctx, id, "deny", "no"))
+		assert.True(t, wait(done).IsError, args)
+	}
+	assert.Equal(t, want, seen(), "none reached the code host")
+
 	// A merge is always put to the operator. Allowing it always is taken as
 	// allowing it once: the next merge is asked again.
 	squash := `{"owner":"o","repo":"r","pullNumber":7,"merge_method":"squash"}`
 	done := call(merge, squash)
-	require.NoError(t, n.client.Decide(ctx, nextQuestion(t, n), "deny", "not yet"))
+	id, text := question(t, n)
+	assert.True(t, strings.HasPrefix(text, groups["merge"].Description+"\n"), text)
+	require.NoError(t, n.client.Decide(ctx, id, "deny", "not yet"))
 	res := wait(done)
 	assert.True(t, res.IsError)
 	assert.Equal(t, want, seen(), "a denied merge never reaches the code host")

@@ -1,7 +1,7 @@
 // What a tag gives and the rules on it, said plainly (ADR-0076 points 2 and
 // 3). The wording is simplified; the set of rules never is.
 
-import type { ExecAllow, ExecDeny, Fence, TagMount } from "./api";
+import type { ExecAllow, ExecDeny, Fence, TagGroup, TagMount } from "./api";
 
 // action is a tool's name as the gate judges its calls.
 export const action = (tool: string) => "pao." + tool;
@@ -41,8 +41,20 @@ export function fenceText(f: Fence): string {
   return `${what} when the request matches:`;
 }
 
-export function fenceSource(f: Fence): string {
-  return f.source === "tag" ? `rule on the ${f.tag} tag` : "rule in this node's policy";
+// groupMembers says what a tag's group names, as a person reads it.
+export function groupMembers(g: TagGroup): string[] {
+  return [
+    ...g.tools.map((t) => toolOf({ tool: t })),
+    ...g.matches.map((m) => `${toolOf({ tool: m.tool })} when the request matches ${m.match}`),
+    ...g.commands,
+  ];
+}
+
+// levelText says what a level means for an agent's call.
+export function levelText(level: TagGroup["level"]): string {
+  if (level === "red") return "always asks you first, in every mode";
+  if (level === "yellow") return "asks you first, except in skip mode or under a task's standing authorization";
+  return "runs unasked";
 }
 
 // toolOf is the tool a fence is on, as a person reads it.

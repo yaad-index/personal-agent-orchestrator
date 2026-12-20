@@ -382,3 +382,16 @@ func TestAQuestionThatTimesOutLeavesTheList(t *testing.T) {
 	cancel()
 	require.Eventually(t, func() bool { return len(p.List()) == 0 }, time.Second, time.Millisecond)
 }
+
+func TestAQuestionStatesWhatAllowingItDoesAboveTheAction(t *testing.T) {
+	b := newBoard()
+	p := NewPending(b)
+	go func() {
+		_, _ = p.Ask(context.Background(), Request{Agent: "a", Tool: "Bash", Once: true, Note: "it runs reboot, in power",
+			Described: []string{"Runs as root.", "Restarts the machine."}}, `{"command":"sudo reboot"}`)
+	}()
+	q := <-b.asked
+	assert.True(t, strings.HasPrefix(q.Text, "Runs as root.\nRestarts the machine.\nagent \"a\" wants to run Bash: "), q.Text)
+	assert.Contains(t, q.Text, "\nit runs reboot, in power\n", "pao's note stays below the action")
+	require.NoError(t, p.Answer("q1", Answer{Allow: true}))
+}

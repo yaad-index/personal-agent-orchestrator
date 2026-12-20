@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { bundles, type Bundle, type Rule, type ToolInfo, type TagGrant } from "../lib/api";
-  import { mountText } from "../lib/capabilities";
+  import { bundles, type Bundle, type TagGroup, type ToolInfo, type TagGrant } from "../lib/api";
+  import { groupMembers, levelText, mountText } from "../lib/capabilities";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let list: Bundle[] | null = $state(null);
@@ -20,9 +20,10 @@
     return t.command ? "exec (ssh)" : (t.server ?? "");
   }
 
-  // rulesFor are the tag's rules on one of its tools, shown with it.
-  function rulesFor(b: Bundle, tool: string): Rule[] {
-    return b.rules.filter((r) => r.tool === tool);
+  // groupsFor are the tag's danger groups naming one of its tools, shown with
+  // it.
+  function groupsFor(b: Bundle, tool: string): TagGroup[] {
+    return b.groups.filter((g) => g.tools.includes(tool) || g.matches.some((m) => m.tool === tool));
   }
 
   // grantedTo groups a tag's grants by subject: "agent:scout (agents)".
@@ -36,7 +37,7 @@
 <section>
   <h1>Tags</h1>
   <p class="muted">
-    A tag is a bundle: the tools it carries, the rules on them, the skills that go with them and the folders it mounts. An agent carrying a
+    A tag is a bundle: the tools it carries, the danger groups that level them, the skills that go with them and the folders it mounts. An agent carrying a
     tag has its tools, skills and folders; a task carrying one needs an agent that carries it. Tags are defined under <code>tags:</code> in the configuration, and a tag
     defined nowhere carries nothing. The operator holds every tag.
   </p>
@@ -60,14 +61,28 @@
                 <code>{t.name}</code>
                 <span class="muted">from {source(t)}</span>
                 {#if t.risk}<span class="badge" title="How the gate reads a call of it">{t.risk}</span>{:else}<span class="badge" title="No risk class: each call is asked unless an answer was remembered">unclassified</span>{/if}
-                {#each rulesFor(b, t.name) as r, i (i)}
-                  <span class="badge" class:warn={r.effect === "deny"} title="A rule of this tag">{r.effect === "deny" ? "denied" : "always asked"}{#if r.match}{" "}where <code>{r.match}</code>{/if}</span>
+                {#each groupsFor(b, t.name) as g (g.name)}
+                  <span class="badge" class:warn={g.level === "red"} title="A danger group of this tag">{g.level}: {g.name}</span>
                 {/each}
               </li>
             {/each}
           </ul>
         {:else}
           <p class="muted">Carries no tools.</p>
+        {/if}
+        {#if b.groups.length}
+          <h3>Danger groups</h3>
+          <ul class="skills">
+            {#each b.groups as g (g.name)}
+              <li>
+                <span class="badge" class:warn={g.level === "red"}>{g.level}</span>
+                <code>{g.name}</code>
+                <span class="muted">{levelText(g.level)}</span>
+                {#if g.description}<br />{g.description}{/if}
+                <br /><span class="muted">Names:</span> {groupMembers(g).join("; ")}
+              </li>
+            {/each}
+          </ul>
         {/if}
         {#if b.skills.length}
           <h3>Skills</h3>

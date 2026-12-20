@@ -1006,6 +1006,10 @@ type Gate struct {
 type DangerGroup struct {
 	// Level is green, yellow or red. A group naming nothing needs none.
 	Level string `yaml:"level"`
+	// Description says in plain words what allowing what the group names
+	// does; the question for a yellow or red action shows it (ADR-0114 point
+	// 5). A red group that names anything needs one.
+	Description string `yaml:"description"`
 	// Tools are tools, by the name the agent's backend gives them or a
 	// pattern on it.
 	Tools []string `yaml:"tools"`
@@ -1014,6 +1018,43 @@ type DangerGroup struct {
 	Commands []string `yaml:"commands"`
 	// Flagged are programs named only when they run with certain options.
 	Flagged []FlaggedCommand `yaml:"flagged"`
+	// Matches are tools named only for the calls whose input a regular
+	// expression matches (ADR-0114 point 6).
+	Matches []ToolMatch `yaml:"matches"`
+}
+
+// ToolMatch is a tool and a regular expression over a call's canonical input,
+// its arguments as JSON with sorted keys.
+type ToolMatch struct {
+	Tool  string `yaml:"tool"`
+	Match string `yaml:"match"`
+}
+
+// ErrUndescribedRed is a red group that names something and says nothing of
+// what allowing it does (ADR-0114 point 5).
+var ErrUndescribedRed = errors.New("a red group needs a description: what allowing what it names does, in plain words (ADR-0114); `pao config migrate <config>` gives each red group a node already had one")
+
+// names reports whether the group names anything.
+func (d DangerGroup) names() bool {
+	return len(d.Tools) > 0 || len(d.Commands) > 0 || len(d.Flagged) > 0 || len(d.Matches) > 0
+}
+
+// group is d as the gate reads it, named name.
+func (d DangerGroup) group(name string, toolAction func(string) string) gate.Group {
+	level, _ := gate.ParseLevel(d.Level)
+	gr := gate.Group{Name: name, Level: level, Description: d.Description, Commands: d.Commands}
+	for _, t := range d.Tools {
+		gr.Tools = append(gr.Tools, toolAction(t))
+	}
+	for _, f := range d.Flagged {
+		gr.Flagged = append(gr.Flagged, gate.Flagged{Command: f.Command, Flags: f.Flags})
+	}
+	for _, m := range d.Matches {
+		// checked at load
+		gm, _ := gate.NewMatch(toolAction(m.Tool), m.Match)
+		gr.Matches = append(gr.Matches, gm)
+	}
+	return gr
 }
 
 // FlaggedCommand is a program and the options it must carry to be named:
@@ -1027,11 +1068,22 @@ type FlaggedCommand struct {
 // check refuses a level that is none of the three, a level missing on a group
 // that names something, and a member that is not well formed.
 func (d DangerGroup) check() error {
-	if d.Level == "" && (len(d.Tools) > 0 || len(d.Commands) > 0 || len(d.Flagged) > 0) {
+	if d.Level == "" && d.names() {
 		return fmt.Errorf("level is required: green, yellow or red")
 	}
 	if _, ok := gate.ParseLevel(d.Level); !ok && d.Level != "" {
 		return fmt.Errorf("level %q must be green, yellow or red", d.Level)
+	}
+	if d.Level == "red" && d.names() && strings.TrimSpace(d.Description) == "" {
+		return ErrUndescribedRed
+	}
+	for i, m := range d.Matches {
+		if m.Tool == "" {
+			return fmt.Errorf("matches[%d] names no tool", i)
+		}
+		if _, err := gate.NewMatch(m.Tool, m.Match); err != nil {
+			return fmt.Errorf("matches[%d]: %w", i, err)
+		}
 	}
 	if err := (LevelSet{Tools: d.Tools, Commands: d.Commands}).check(); err != nil {
 		return err
@@ -1071,21 +1123,20 @@ func (g Gate) DangerGroups() []gate.Group {
 	sort.Strings(names)
 	configured := make([]gate.Group, 0, len(names)+3)
 	for _, n := range names {
-		d := g.Groups[n]
-		level, _ := gate.ParseLevel(d.Level)
-		gr := gate.Group{Name: n, Level: level, Tools: d.Tools, Commands: d.Commands}
-		for _, f := range d.Flagged {
-			gr.Flagged = append(gr.Flagged, gate.Flagged{Command: f.Command, Flags: f.Flags})
-		}
-		configured = append(configured, gr)
+		// a node group names a tool as the gate does
+		configured = append(configured, g.Groups[n].group(n, func(t string) string { return t }))
 	}
 	for _, old := range []struct {
-		name  string
-		level gate.Level
-		set   LevelSet
-	}{{"gate.auto_floor", gate.Red, g.AutoFloor}, {"gate.levels.red", gate.Red, g.Levels.Red}, {"gate.levels.yellow", gate.Yellow, g.Levels.Yellow}} {
+		name, description string
+		level             gate.Level
+		set               LevelSet
+	}{
+		{"gate.auto_floor", "Named dangerous by the node's older auto_floor setting.", gate.Red, g.AutoFloor},
+		{"gate.levels.red", "Named dangerous by the node's older levels.red setting.", gate.Red, g.Levels.Red},
+		{"gate.levels.yellow", "", gate.Yellow, g.Levels.Yellow},
+	} {
 		if len(old.set.Tools) > 0 || len(old.set.Commands) > 0 {
-			configured = append(configured, gate.Group{Name: old.name, Level: old.level, Tools: old.set.Tools, Commands: old.set.Commands})
+			configured = append(configured, gate.Group{Name: old.name, Level: old.level, Description: old.description, Tools: old.set.Tools, Commands: old.set.Commands})
 		}
 	}
 	return gate.WithGroups(configured)

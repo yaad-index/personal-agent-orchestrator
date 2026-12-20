@@ -14,7 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
-func TestTheNodeListsThePolicyFilesAndTheTagsDenyAndAskRules(t *testing.T) {
+func TestTheNodeListsThePolicyFilesDenyAndAskRulesAndNoTagsGroups(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
@@ -28,12 +28,12 @@ func TestTheNodeListsThePolicyFilesAndTheTagsDenyAndAskRules(t *testing.T) {
 			Tools: map[string]config.UpstreamTool{"query": {Risk: gate.RiskRead}},
 		}}
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"ha": {Tools: []string{"search__query"},
-			Policy: []config.BundleRule{{Tool: "search__query", Match: "garage", Effect: gate.EffectAsk}}}}
+			Groups: map[string]config.DangerGroup{"garage": {Level: "red", Description: "Opens the garage.",
+				Matches: []config.ToolMatch{{Tool: "search__query", Match: "garage"}}}}}}
 	})
 	list, err := n.client.Fences(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []local.FenceJSON{
-		{Tool: "pao.search__query", Match: "(?i)fridge", Effect: "deny", Source: "policy"},
-		{Tool: "pao.search__query", Match: "garage", Effect: "ask", Source: "tag", Tag: "ha"},
-	}, list.Rules)
+		{Tool: "pao.search__query", Match: "(?i)fridge", Effect: "deny"},
+	}, list.Rules, "a tag's group is a level, not a rule: the tag lists it")
 }

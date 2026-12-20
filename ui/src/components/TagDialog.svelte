@@ -1,6 +1,6 @@
 <script lang="ts">
   import { bundles, fences, type Bundle, type Fence } from "../lib/api";
-  import { allowText, mountText, toolOf } from "../lib/capabilities";
+  import { allowText, groupMembers, levelText, mountText, toolOf } from "../lib/capabilities";
   import { tagRules } from "../lib/tagrules";
   import { tagColour } from "../lib/tagcolor";
   import { tagView, closeTag } from "../lib/tagview.svelte";
@@ -14,7 +14,7 @@
   let error = $state("");
 
   const name = $derived(tagView.name);
-  const rules = $derived(tagRules(b, name, all));
+  const rules = $derived(tagRules(b, all));
   // the tag's tools by the server they come from
   const servers = $derived.by(() => {
     const by = new Map<string, { name: string; reads: boolean }[]>();
@@ -156,6 +156,26 @@
                   <li class="flex items-baseline justify-between gap-2"><code class="wrap-any">{m.folder}</code><span class={["shrink-0 text-xs", m.mode === "rw" ? "text-warning" : "opacity-60"]}>{mountText(m)}</span></li>
                 {/each}
               </ul>
+            </div>
+          </details>
+        {/if}
+
+        {#if rules.groups.length}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Danger groups <span class="font-normal opacity-60">· {rules.groups.length}</span></summary>
+            <div class="d-collapse-content flex flex-col gap-3 text-sm">
+              <p class="text-xs opacity-70">These hold for every agent, whichever tag gave it the tool.</p>
+              {#each rules.groups as g (g.name)}
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class={["d-badge d-badge-sm", g.level === "red" ? "d-badge-error" : g.level === "yellow" ? "d-badge-warning" : "d-badge-ghost"]}>{g.level}</span>
+                    <span class="wrap-any font-medium">{g.name}</span>
+                    <span class="text-xs opacity-60">{levelText(g.level)}</span>
+                  </div>
+                  {#if g.description}<p class="mt-1">{g.description}</p>{/if}
+                  <ul class="mt-1 ml-4 list-disc">{#each groupMembers(g) as m, i (i)}<li class="wrap-any"><code>{m}</code></li>{/each}</ul>
+                </div>
+              {/each}
             </div>
           </details>
         {/if}

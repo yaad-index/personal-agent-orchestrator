@@ -123,13 +123,9 @@ func TestLiteralInputIsTheOneInputAMatchAllows(t *testing.T) {
 	}
 }
 
-func TestEveryDenyAndAskIsListedWithWhereItComesFrom(t *testing.T) {
+func TestEveryDenyAndAskIsListed(t *testing.T) {
 	p := rememberedPolicy(t)
-	tags := []FenceJSON{
-		{Tool: "pao.home__TurnOff", Match: "garage", Effect: "ask", Source: "tag", Tag: "home"},
-		{Tool: "pao.home__TurnOn", Match: `^\{"name":"heater"\}$`, Effect: "deny", Source: "tag", Tag: "home"},
-	}
-	_, ts := newServer(t, &fakeLayer{}, WithFences(p, tags))
+	_, ts := newServer(t, &fakeLayer{}, WithFences(p))
 	for _, auth := range []string{"", "Bearer wrong"} {
 		resp := do(t, ts, http.MethodGet, "/v1/policy/rules", "", auth)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, auth)
@@ -137,10 +133,8 @@ func TestEveryDenyAndAskIsListedWithWhereItComesFrom(t *testing.T) {
 	list, err := (&Client{URL: ts.URL, Token: token}).Fences(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []FenceJSON{
-		{Tool: "pao.home__TurnOff", Match: "(?i)fridge", Effect: "deny", Source: "policy"},
-		{Tool: "pao.home__TurnOff", Match: "garage", Effect: "ask", Source: "tag", Tag: "home"},
-		{Tool: "pao.home__TurnOn", Match: `^\{"name":"heater"\}$`, Input: `{"name":"heater"}`, Effect: "deny", Source: "tag", Tag: "home"},
-	}, list.Rules, "the policy file's deny, then the tag's; the approvals are not fences; a tag's rule says its one input too")
+		{Tool: "pao.home__TurnOff", Match: "(?i)fridge", Effect: "deny"},
+	}, list.Rules, "the policy file's deny; the approvals are not fences")
 }
 
 func TestAFenceMatchingOneInputSaysWhichInput(t *testing.T) {
@@ -148,7 +142,7 @@ func TestAFenceMatchingOneInputSaysWhichInput(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`[{"tool":"pao.home__TurnOff","match":"^\\{\"name\":\"fridge\"\\}$","effect":"deny"}]`), 0o600))
 	p, err := gate.LoadPolicy(path)
 	require.NoError(t, err)
-	_, ts := newServer(t, &fakeLayer{}, WithFences(p, nil))
+	_, ts := newServer(t, &fakeLayer{}, WithFences(p))
 	list, err := (&Client{URL: ts.URL, Token: token}).Fences(context.Background())
 	require.NoError(t, err)
 	require.Len(t, list.Rules, 1)
