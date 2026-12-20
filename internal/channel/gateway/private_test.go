@@ -37,6 +37,6 @@ func TestAPrivateReplyThatCannotReachTheSenderSaysSoWithoutIt(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	require.Len(t, s.sent(), 1)
 	assert.Equal(t, "300", posts[0].Channel)
-	assert.Equal(t, escape([]rune(replyNotSentPrivately)), posts[0].content())
+	assert.Equal(t, paoSays(replyNotSentPrivately), posts[0].content())
 	assert.NotContains(t, posts[0].content(), "view.example")
 }

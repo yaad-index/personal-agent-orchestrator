@@ -497,3 +497,7 @@ func lockedString(b *bytes.Buffer) string {
 	defer logMu.Unlock()
 	return b.String()
 }
+
+// paoSays is a line of pao's own as a conversation shows it: marked as pao's,
+// with nothing in it read as Markdown.
+func paoSays(text string) string { return escape([]rune(core.FromPao(text))) }

@@ -7,7 +7,7 @@ import (
 
 // ReplyClaimRefused is the one answer to a claim that does not complete: it
 // says nothing of why, so it tells no one which tokens or channels exist.
-const ReplyClaimRefused = "pao: that claim was not accepted."
+const ReplyClaimRefused = "that claim was not accepted."
 
 // Claim is a claim of one conversation as a channel (ADR-0083): the token a
 // person posted there, the provider and conversation it was posted in, and the
@@ -52,5 +52,5 @@ func (l *Layer) receiveClaim(ctx context.Context, in ChannelInbound) (ChannelRes
 }
 
 func claimedText(channel string) string {
-	return fmt.Sprintf("pao: this conversation is channel %q now. It applies when pao next starts.", channel)
+	return fmt.Sprintf("this conversation is channel %q now. It applies when pao next starts.", channel)
 }

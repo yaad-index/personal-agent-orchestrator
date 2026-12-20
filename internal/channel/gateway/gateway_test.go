@@ -258,7 +258,7 @@ func TestTheLayersAnswerIsSaidWhereTheMessageWasWritten(t *testing.T) {
 	posts := s.sentEventually(t, 2)
 	assert.Equal(t, "71", posts[0].Channel, "privately, in the conversation the message came from")
 	assert.Equal(t, "300", posts[1].Channel)
-	assert.Equal(t, "done", posts[0].content())
+	assert.Equal(t, `\[pao\]: done`, posts[0].content(), "marked as pao's")
 	assert.Empty(t, s.opens(), "a known private conversation is not opened again")
 }
 
@@ -275,8 +275,8 @@ func TestTheLayersRefusalsAreAnswered(t *testing.T) {
 	h.set(comm.ChannelResult{File: &command.File{Name: "a.txt", Data: []byte("x")}}, nil)
 	s.push(msg("3", "71", "42", "/pao file notes a.txt"))
 	posts := s.sentEventually(t, 3)
-	assert.Equal(t, escape([]rune(usage)), posts[0].content())
-	assert.Equal(t, "not allowed", posts[1].content())
+	assert.Equal(t, paoSays(usage), posts[0].content())
+	assert.Equal(t, paoSays("not allowed"), posts[1].content())
 	assert.Equal(t, []upload{{Name: "a.txt", Data: "x"}}, posts[2].Files, "a file asked for privately is sent there")
 	assert.Equal(t, "71", posts[2].Channel)
 
@@ -412,7 +412,7 @@ func TestAnAnnouncementReachesAConversationByItsId(t *testing.T) {
 	posts := s.sent()
 	require.Len(t, posts, 1)
 	assert.Equal(t, "742", posts[0].Channel)
-	assert.Equal(t, "code \\*123-456\\*", posts[0].content(), "an announcement is shown as it is")
+	assert.Equal(t, `\[pao\]: code \*123-456\*`, posts[0].content(), "an announcement is shown as it is, marked as pao's")
 }
 
 func TestAGatewayClosedForGoodIsLoggedWithWhyAndOpenedAgain(t *testing.T) {
@@ -526,4 +526,30 @@ func TestACommandThatAddressedButDeliveredNothingIsNotSticky(t *testing.T) {
 	s.push(msg("2", "71", "42", "and more"))
 	h.wait(t, 1)
 	assert.Zero(t, h.inbound()[1].Target)
+}
+
+// Every line pao sends a person is marked as pao's, once: what it answers
+// directly, what it announces, and what reaches the channel as pao's message,
+// a gate question with its buttons among them (issue #372).
+func TestEveryLineOfPaosIsMarkedAsPaosOnce(t *testing.T) {
+	t.Parallel()
+	s, h := newService(t), newHandler()
+	h.recipients = []string{"300"}
+	h.set(comm.ChannelResult{Reply: comm.ReplyNoAccess}, nil)
+	a := start(t, s, h)
+	s.push(inGuild(msg("1", "300", "42", "/pao agents")))
+	s.sentEventually(t, 1)
+	require.NoError(t, a.Announce(context.Background(), "300", "code 123"))
+	c := a.Channels()[0]
+	require.NoError(t, c.Send(context.Background(), core.Message{ID: "n1", Sender: "pao", Text: "bee stopped"}))
+	require.NoError(t, c.Send(context.Background(), core.Message{ID: "q1", Sender: "pao", Text: "may bee run Bash?",
+		Actions: []core.Action{{Label: "ALLOW", Command: "/pao allow q1"}}}))
+	var got []string
+	for _, p := range s.sent() {
+		got = append(got, p.content())
+	}
+	assert.Equal(t, []string{paoSays(comm.ReplyNoAccess), paoSays("code 123"), paoSays("bee stopped"), paoSays("may bee run Bash?")}, got)
+	for _, text := range got {
+		assert.Equal(t, 1, strings.Count(text, `\[pao\]`), "marked once: %q", text)
+	}
 }

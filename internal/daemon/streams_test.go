@@ -8,12 +8,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -307,4 +309,18 @@ func TestAResumeThatFailsKeepsWhatItDidNotSendAndStaysPaused(t *testing.T) {
 	}
 	require.NoError(t, r.sc.Resume(context.Background(), "bee", "alice"), "still paused, so a retry works")
 	assert.Equal(t, []string{"one", "two", "three", "four"}, sent, "nothing lost, in the agent's order")
+}
+
+func TestACompactionRecordIsShownInTheAgentsOutputMarkedAsPaos(t *testing.T) {
+	r := newStreamRig(t)
+	require.NoError(t, r.sc.SetStream("bee", "chat", core.LevelLog, "alice"))
+	rec := compact.Record{Agent: "bee", Started: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Trigger: compact.Due, Before: 90, After: 20, Done: true}
+	compactLog(context.Background(), r.layer, r.sc.views, 1)(rec)
+	r.other.mu.Lock()
+	got := append([]core.Message(nil), r.other.got...)
+	r.other.mu.Unlock()
+	require.Len(t, got, 1, "the record goes where the agent's output goes")
+	assert.Equal(t, "bee", got[0].Sender, "it is still the agent's output, so it routes as the agent's")
+	assert.Equal(t, "[pao]: "+rec.String(), got[0].Text, "but its words are pao's, and marked so once")
+	assert.Equal(t, 1, strings.Count(got[0].Shown(), "[pao]"), "shown with the agent's name, still marked once")
 }

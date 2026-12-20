@@ -220,13 +220,13 @@ func (b *Bot) For(channel string) *Face { return &Face{b: b, name: channel} }
 
 // Announce sends text to one conversation, by the id the layer knows it by: a
 // person's private conversation by their sender id, a group by its id, a topic
-// by the group's and the topic's together.
+// by the group's and the topic's together. The text is marked as pao's.
 func (b *Bot) Announce(ctx context.Context, conversation, text string) error {
 	at, err := parseAddr(conversation)
 	if err != nil {
 		return err
 	}
-	_, err = b.send(ctx, at, piece{text: text}, nil)
+	_, err = b.send(ctx, at, piece{text: core.FromPao(text)}, nil)
 	return err
 }
 
@@ -588,10 +588,11 @@ func (b *Bot) deliverPrivate(ctx context.Context, at addr, group bool, from int6
 	}
 }
 
-// sendPrivate posts text as it is, with no formatting and no link preview.
+// sendPrivate posts text marked as pao's, with no formatting and no link
+// preview.
 func (b *Bot) sendPrivate(ctx context.Context, to addr, text string) error {
 	off := true
-	_, err := b.api.SendMessage(ctx, &api.SendMessageParams{ChatID: to.chat, MessageThreadID: to.topic, Text: text,
+	_, err := b.api.SendMessage(ctx, &api.SendMessageParams{ChatID: to.chat, MessageThreadID: to.topic, Text: core.FromPao(text),
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: &off}})
 	if err != nil {
 		slog.Warn("channel could not send a private reply", "provider", b.name, "error", b.describe(err))
@@ -682,8 +683,9 @@ func fitsPressAnswer(s string) bool {
 	return !strings.Contains(s, "\n") && utf8.RuneCountInString(s) <= maxPressAnswer
 }
 
+// reply answers in a conversation with a line of pao's own, marked as pao's.
 func (b *Bot) reply(ctx context.Context, at addr, text string) {
-	if _, err := b.send(ctx, at, piece{text: text}, nil); err != nil {
+	if _, err := b.send(ctx, at, piece{text: core.FromPao(text)}, nil); err != nil {
 		slog.Warn("channel could not reply", "provider", b.name, "error", err)
 	}
 }
@@ -819,7 +821,8 @@ const replyNotSentPrivately = "the answer could not be sent to you privately; st
 
 const fileNotSentPrivately = "the file could not be sent to you privately; start a private chat with the bot and ask again."
 
-// sendFile posts f to a chat as a document, with caption under it.
+// sendFile posts f to a chat as a document, with caption under it, marked as
+// pao's.
 func (b *Bot) sendFile(ctx context.Context, at addr, f *command.File, caption string) error {
 	if len(f.Data) > maxDocument {
 		return errFileTooLarge
@@ -827,7 +830,7 @@ func (b *Bot) sendFile(ctx context.Context, at addr, f *command.File, caption st
 	_, err := b.api.SendDocument(ctx, &api.SendDocumentParams{
 		ChatID: at.chat, MessageThreadID: at.topic,
 		Document: &models.InputFileUpload{Filename: f.Name, Data: bytes.NewReader(f.Data)},
-		Caption:  caption,
+		Caption:  core.FromPao(caption),
 	})
 	if err != nil {
 		return b.describe(err)
@@ -929,11 +932,12 @@ func closed(text, outcome string, limit int) (string, string) {
 func (b *Bot) press(ctx context.Context, q *models.CallbackQuery) {
 	answer := ""
 	defer func() {
+		answer = core.FromPao(answer)
 		if !fitsPressAnswer(answer) {
 			if _, err := b.send(ctx, addr{chat: q.From.ID}, piece{text: answer}, nil); err != nil {
 				slog.Warn("channel could not send a press's answer to the presser's private chat", "provider", b.name, "error", err)
 			} else {
-				answer = pressAnsweredPrivately
+				answer = core.FromPao(pressAnsweredPrivately)
 			}
 		}
 		if _, err := b.api.AnswerCallbackQuery(ctx, &api.AnswerCallbackQueryParams{

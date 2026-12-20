@@ -157,7 +157,7 @@ func TestAFileAskedForInAGroupChannelGoesToTheSenderPrivately(t *testing.T) {
 	require.Len(t, s.sent(), 1, "nothing is said in the group channel")
 	assert.Equal(t, "742", posts[0].Channel)
 	assert.Equal(t, []upload{{Name: "a.txt", Data: "hello"}}, posts[0].Files)
-	assert.Equal(t, "notes/a.txt", posts[0].content())
+	assert.Equal(t, paoSays("notes/a.txt"), posts[0].content(), "the caption is pao's")
 }
 
 func TestAFileThatCannotReachTheSenderSaysSoWithoutNamingIt(t *testing.T) {
@@ -169,7 +169,7 @@ func TestAFileThatCannotReachTheSenderSaysSoWithoutNamingIt(t *testing.T) {
 	s.push(inGuild(msg("1", "300", "42", "/pao file notes secret-plan.txt")))
 	posts := s.sentEventually(t, 1)
 	assert.Equal(t, "300", posts[0].Channel)
-	assert.Equal(t, escape([]rune(fileNotSentPrivately)), posts[0].content())
+	assert.Equal(t, paoSays(fileNotSentPrivately), posts[0].content())
 	assert.Empty(t, posts[0].Files)
 }
 
@@ -180,7 +180,7 @@ func TestAFileTooLargeAskedForPrivatelySaysWhy(t *testing.T) {
 	start(t, s, h)
 	s.push(msg("1", "71", "42", "/pao file notes big"))
 	posts := s.sentEventually(t, 1)
-	assert.Equal(t, escape([]rune("the file could not be sent: "+errFileTooLarge.Error())), posts[0].content())
+	assert.Equal(t, paoSays("the file could not be sent: "+errFileTooLarge.Error()), posts[0].content())
 	assert.Empty(t, posts[0].Files)
 }
 

@@ -84,14 +84,14 @@ func TestAGroupIsMadeAChannelByItsOwnersClaimPostedThere(t *testing.T) {
 	lineWith(t, svc, group, "that claim was not accepted")
 	svc.push(groupUpdate(4, 21, stranger, group, "/claim "+tok.Token))
 	require.Eventually(t, func() bool { return len(svc.texts(group)) == 2 }, 5*time.Second, 20*time.Millisecond)
-	assert.Equal(t, "pao: that claim was not accepted.", svc.texts(group)[1], "a stranger is told the same")
+	assert.Equal(t, "[pao]: that claim was not accepted.", svc.texts(group)[1], "a stranger is told the same")
 	svc.push(chatUpdate(5, 22, person, "/claim "+tok.Token))
 	lineWith(t, svc, person, "that claim was not accepted")
 	assert.False(t, defined(), "not by another person, not by a stranger, not by the owner elsewhere")
 
 	svc.push(groupUpdate(6, 23, person, group, "/claim@paobot "+tok.Token))
 	out := lineWith(t, svc, group, `channel "team"`)
-	assert.Equal(t, `pao: this conversation is channel "team" now. It applies when pao next starts.`, out)
+	assert.Equal(t, `[pao]: this conversation is channel "team" now. It applies when pao next starts.`, out)
 	assert.True(t, defined(), "by its owner, in it")
 	mf, err := os.ReadFile(filepath.Join(filepath.Dir(pao), "managed.yaml"))
 	require.NoError(t, err)
@@ -99,7 +99,7 @@ func TestAGroupIsMadeAChannelByItsOwnersClaimPostedThere(t *testing.T) {
 
 	svc.push(groupUpdate(7, 24, person, group, "/claim "+tok.Token))
 	require.Eventually(t, func() bool { return len(svc.texts(group)) == 4 }, 5*time.Second, 20*time.Millisecond)
-	assert.Equal(t, "pao: that claim was not accepted.", svc.texts(group)[3], "used once")
+	assert.Equal(t, "[pao]: that claim was not accepted.", svc.texts(group)[3], "used once")
 
 	rej, err := n.client.Rejected(ctx)
 	require.NoError(t, err)

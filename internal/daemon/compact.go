@@ -121,11 +121,13 @@ func (e compactEnv) Hold(agent string) func() { return e.plane.Hold(agent) }
 
 // compactLog writes each compaction to the node's log and, at the log level,
 // to the agent's own output, so its owner sees it where it sees the agent's
-// other activity (ADR-0069 point 5).
+// other activity (ADR-0069 point 5). The record is pao's words, not the
+// agent's, so its text is marked as pao's; it stays the agent's message, which
+// is what routes it to the agent's output.
 func compactLog(ctx context.Context, layer *comm.Layer, views *views, level int) func(compact.Record) {
 	return func(r compact.Record) {
 		slog.Info("compaction", "agent", r.Agent, "moment", r.Trigger, "prepped", r.Prepped, "before", r.Before, "after", r.After, "done", r.Done)
-		m := core.Message{Sender: r.Agent, Kind: core.MessageSystemEvent, Text: r.String(), Time: time.Now()}
+		m := core.Message{Sender: r.Agent, Kind: core.MessageSystemEvent, Text: core.FromPao(r.String()), Time: time.Now()}
 		at := func(l int) (core.Message, bool) { return m, l >= core.LevelLog }
 		if err := layer.SendEntry(ctx, r.Agent, views.level(r.Agent, level), at, nil); err != nil {
 			slog.Warn("could not show a compaction in the agent's output", "agent", r.Agent, "error", err)
