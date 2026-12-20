@@ -117,6 +117,10 @@ type Task struct {
 	// afresh (ADR-0072 point 4): it is open, but not handed out until the
 	// one-off is removed.
 	Released bool `yaml:"released,omitempty" json:"released,omitempty"`
+	// Attempts counts the one-offs pao could not start for it, or that went
+	// away while it worked it. At MaxAttempts the task fails, so one that
+	// cannot be run does not hold its trigger's queue for ever.
+	Attempts int `yaml:"attempts,omitempty" json:"attempts,omitempty"`
 	// Unaccepted says someone other than the operator commented on or edited
 	// the operator's task since the operator last accepted it as it stands, or
 	// that an agent made it and no operator answered for it (ADR-0073 point

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -49,6 +50,13 @@ type OneOffs interface {
 type Liveness interface {
 	Stalled(agent string) bool
 }
+
+// MaxAttempts is how many one-offs pao tries for a task before the task
+// fails: each one that could not be started, a start that was not ready in
+// time among them, and each that went away while it held the task, counts.
+// Starts are retrySpawn apart, so a task whose one-off never comes up fails
+// after about (MaxAttempts-1)*retrySpawn, and a trigger's next task goes on.
+const MaxAttempts = 3
 
 // retryRemoval is how long after a failed kill it is tried again, and
 // retrySpawn after a failed spawn, so a refused one is not asked about on
@@ -205,6 +213,13 @@ func (d *Dispatcher) end(set map[string]bool, id string) {
 	d.mu.Unlock()
 }
 
+// inFlightSet is a copy of set as it stands.
+func (d *Dispatcher) inFlightSet(set map[string]bool) map[string]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(set)
+}
+
 func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -225,10 +240,13 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 	secret := att.Secret
 	name, transcript, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, att.Checkout, tags)
 	if err != nil {
-		d.mu.Lock()
-		d.spawnAt[id] = d.Svc.now().Add(retrySpawn)
-		d.mu.Unlock()
-		d.wait(id, fmt.Sprintf("a one-off from recipe %s could not be started: %v", recipe, err))
+		why := fmt.Sprintf("a one-off from recipe %s could not be started: %v", recipe, err)
+		if n, failed := d.attemptFailed(ctx, id, "", why); !failed {
+			d.mu.Lock()
+			d.spawnAt[id] = d.Svc.now().Add(retrySpawn)
+			d.mu.Unlock()
+			d.wait(id, fmt.Sprintf("%s (attempt %d of %d)", why, n, MaxAttempts))
+		}
 		return
 	}
 	d.mu.Lock()
@@ -384,4 +402,62 @@ func (d *Dispatcher) note(id, text string) {
 	if err := d.Svc.Store.Put(folder, t); err != nil {
 		slog.Warn("dispatch: could not note on a task", "task", id, "error", err)
 	}
+}
+
+// assigneeGone heals a task whose one-off went away while it held it: the
+// task is released to be dispatched afresh, as a release takes it back
+// (ADR-0072 point 4), or failed once it has used up its attempts. Either way
+// dispatch then removes what is left of the one-off, and the task no longer
+// holds its trigger's turn. It reports whether t was healed.
+func (d *Dispatcher) assigneeGone(ctx context.Context, t Task) bool {
+	if !t.OneOff || d.Gone == nil || !d.Gone(ctx, t.Assignee) {
+		return false
+	}
+	why := fmt.Sprintf("its one-off %s went away while it held the task", t.Assignee)
+	n, failed := d.attemptFailed(ctx, t.ID, t.Assignee, why)
+	if n == 0 || failed {
+		return n > 0
+	}
+	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: %s; it is dispatched afresh (attempt %d of %d).", head(t), why, n, MaxAttempts))
+	return true
+}
+
+// attemptFailed counts a failed attempt at running task id. Once the task
+// has used up MaxAttempts it fails, with why in its log, and its owner is
+// told; until then a task whose one-off, gone, held it is released. It
+// returns the attempts counted, 0 where the task was no longer the one-off's
+// to heal, and whether the task failed.
+func (d *Dispatcher) attemptFailed(ctx context.Context, id, gone, why string) (int, bool) {
+	d.Svc.mu.Lock()
+	t, _, err := d.Svc.Store.Get(id)
+	if err != nil || t.stopped() || t.Assignee != gone {
+		d.Svc.mu.Unlock()
+		return 0, false
+	}
+	t.Attempts++
+	now := d.Svc.now()
+	folder := FolderOpen
+	failed := t.Attempts >= MaxAttempts
+	switch {
+	case failed:
+		t.Status = Failed
+		folder = FolderArchive
+		t.add(LogEntry{At: now, By: Pao, Kind: EntryStatus, Status: Failed, Text: fmt.Sprintf("%s; failed after %d attempts", why, t.Attempts)})
+	case gone != "":
+		// The one-off keeps the task until dispatch has removed it, as for
+		// any release, so it is never handed out while it may still work.
+		t.Status, t.Released = Open, true
+		t.add(LogEntry{At: now, By: Pao, Kind: EntryStatus, Status: Open, Text: fmt.Sprintf("%s; released to be dispatched afresh (attempt %d of %d)", why, t.Attempts, MaxAttempts)})
+	}
+	err = d.Svc.Store.Put(folder, t)
+	d.Svc.mu.Unlock()
+	if err != nil {
+		slog.Warn("dispatch: could not record a failed attempt at a task", "task", id, "error", err)
+		return 0, false
+	}
+	if failed {
+		d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: failed: %s, and pao gave up after %d attempts.", head(t), why, t.Attempts))
+		d.Svc.changed()
+	}
+	return t.Attempts, failed
 }

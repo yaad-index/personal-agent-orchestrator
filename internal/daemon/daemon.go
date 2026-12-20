@@ -829,6 +829,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
+	dispatcher.Gone = plane.Gone
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {

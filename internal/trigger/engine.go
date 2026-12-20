@@ -24,8 +24,6 @@ type Tasks interface {
 	// Create makes an open task owned by who, with the creation checks every
 	// task has.
 	Create(ctx context.Context, who access.Subject, n task.New) (task.Task, error)
-	// Get reads a task as who sees it.
-	Get(ctx context.Context, who access.Subject, id string) (task.Entry, error)
 	// Unauthorized reports a tag of t its owner no longer holds, read afresh.
 	Unauthorized(t task.Task) (string, bool)
 	// AdminTag returns a task-admin tag among tags, one a task may not carry.
@@ -42,8 +40,9 @@ type Tasks interface {
 // Engine fires triggers: their schedules on each pass, and a manual signal when
 // asked. It holds one lock over every change to a trigger, so two signals for
 // one trigger, from the schedule and by hand or any two at once, are taken one
-// after the other: the second sees the task the first made, and the rule that a
-// trigger does not pile work up (ADR-0060 point 5) holds for both.
+// after the other. Every firing makes its task, even while an earlier one is not
+// over; dispatch runs a trigger's tasks one at a time, in the order made
+// (ADR-0060 point 5, as amended).
 type Engine struct {
 	Store *Store
 	Tasks Tasks
@@ -62,8 +61,6 @@ type Engine struct {
 
 // The outcomes of a firing.
 var (
-	// ErrBusy is a firing skipped because the trigger's last task is not over.
-	ErrBusy = errors.New("its last task is not over")
 	// ErrPaused is a trigger that is paused, and so does not fire.
 	ErrPaused = errors.New("the trigger is paused")
 	// ErrUnauthorized is a firing that paused the trigger: its owner no longer
@@ -108,7 +105,7 @@ func (e *Engine) Pass(ctx context.Context) {
 		if !due {
 			continue
 		}
-		if _, err := e.fire(ctx, t.Name, SignalTime, "", at); err != nil && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrUnauthorized) && !errors.Is(err, ErrPaused) {
+		if _, err := e.fire(ctx, t.Name, SignalTime, "", at); err != nil && !errors.Is(err, ErrUnauthorized) && !errors.Is(err, ErrPaused) {
 			slog.Warn("triggers: a firing failed", "trigger", t.Name, "error", err)
 		}
 	}
@@ -180,17 +177,6 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	}
 	if t.Notify != "" {
 		return task.Task{}, e.remind(ctx, t, owner, f, now)
-	}
-	if t.LastTask != "" {
-		// Read as its owner, whose task it is. Only a task that is gone lets
-		// the trigger fire again; one that cannot be read is taken as not over.
-		last, err := e.Tasks.Get(ctx, owner, t.LastTask)
-		switch {
-		case err == nil && !last.Task.Status.Terminal():
-			return task.Task{}, e.skip(t, now, ErrBusy, fmt.Sprintf("skipped a %s firing: its last task %s is %s", kind, last.Task.ID, last.Task.Status))
-		case err != nil && !errors.Is(err, task.ErrNotFound):
-			return task.Task{}, e.skip(t, now, fmt.Errorf("%w: its last task %s could not be read: %v", ErrBusy, t.LastTask, err), fmt.Sprintf("skipped a %s firing: its last task %s could not be read", kind, t.LastTask))
-		}
 	}
 	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
 		t.State = Paused

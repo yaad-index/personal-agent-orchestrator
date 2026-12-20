@@ -410,6 +410,14 @@ func (p *Plane) Kill(ctx context.Context, prof core.Profile) error {
 	return nil
 }
 
+// Gone reports whether the agent is known to have no session: an error
+// counts as not gone, so a question that cannot be answered takes nothing
+// away from an agent that may still be working.
+func (p *Plane) Gone(ctx context.Context, agent string) bool {
+	ok, err := p.term.HasSession(ctx, agent)
+	return err == nil && !ok
+}
+
 // Alive reports whether the agent has a session. An error counts as not alive:
 // it is asked to decide whether something may be trusted, and a question that
 // cannot be answered is not a yes.
