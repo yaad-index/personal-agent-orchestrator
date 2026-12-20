@@ -46,6 +46,9 @@ type AgentJSON struct {
 	Flag         string    `json:"flag"`
 	Created      time.Time `json:"created"`
 	LastActivity time.Time `json:"last_activity"`
+	// Stale says the agent was taken back after a restart of pao and has not
+	// reached pao on a new link since; it is apart from Flag.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // KillJSON is what a kill reports.

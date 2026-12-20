@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,35 @@ func TestAgentsListsNameFlagStateRecipeChannel(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, AgentsCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Regexp(t, `a\s+idle\s+running\s+r\s+local`, out.String())
+	assert.NotContains(t, out.String(), "stale")
+}
+
+func TestAgentsMarksAnAgentStaleAndWithAllListsTheConfiguredAgents(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/temp":
+			writeJSON(w, 200, []local.AgentJSON{{Name: "t", Recipe: "r", Channel: "local", State: "running", Flag: "idle", Stale: true}})
+		case "/v1/node":
+			writeJSON(w, 200, local.NodeJSON{Agents: []local.NodeAgentJSON{
+				{Name: "boss", State: "running", Stale: true},
+				{Name: "quiet", State: "stopped"},
+				{Name: "t", State: "running", Temporary: true, Stale: true},
+			}})
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	var out bytes.Buffer
+	require.NoError(t, AgentsCmd{NodeFlags: s.flags(t)}.run(&out))
+	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+-\s+stale link: restart advised\n$`, out.String(), "the mark is apart from its flag; without --all only temporary agents")
+
+	out.Reset()
+	require.NoError(t, AgentsCmd{NodeFlags: s.flags(t), All: true}.run(&out))
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	require.Len(t, lines, 3, "a temporary agent is listed once: %q", out.String())
+	assert.Regexp(t, `^boss\s+-\s+running\s+-\s+-\s+-\s+stale link: restart advised$`, lines[0])
+	assert.Regexp(t, `^quiet\s+-\s+stopped\s+-\s+-\s+-$`, lines[1])
+	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+-\s+stale link`, lines[2])
 }
 
 func TestHarvestsCommands(t *testing.T) {

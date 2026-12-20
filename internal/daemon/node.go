@@ -37,7 +37,7 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.Agen
 			}
 			na := local.NodeAgentJSON{
 				Name: a.Profile.Name, Tags: tags, Backend: a.Profile.Backend,
-				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User,
+				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User, Stale: a.Stale,
 			}
 			if m, ok := mode(a.Profile.Name); ok {
 				na.Mode, na.ModeSet, na.ModeFrom, na.ModeUnconfined = m.Mode, m.Set, m.From, m.Unconfined

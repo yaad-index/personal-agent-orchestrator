@@ -723,7 +723,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
 	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy), mcpsrv.WithGovernor(cfg.Orchestrator.Governor.Agent),
 		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs),
-		mcpsrv.WithFiles(ownFiles{owned}))
+		mcpsrv.WithFiles(ownFiles{owned}), mcpsrv.WithAnswered(func(agent string) {
+			if reg.ClearStale(agent) {
+				slog.Info("an agent taken back after the restart reached pao on a new link, so it is no longer marked stale", "agent", agent)
+			}
+		}))
 	mcpServers.Store(mcpServer)
 	mcpHandler := mcpServer.Handler()
 
@@ -923,6 +927,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}.adopt(ctx, cfg.Profiles)
 	if err != nil {
 		return fmt.Errorf("take back running agents: %w", err)
+	}
+	for _, agent := range found.stale {
+		reg.MarkStale(agent)
 	}
 	if err := egressPl.prune(func(agent string) bool { return slices.Contains(found.adopted, agent) }); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)

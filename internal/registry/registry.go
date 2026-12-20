@@ -66,6 +66,9 @@ type entry struct {
 	// produced output; received is whether a message has ever reached it.
 	lastActive time.Time
 	received   bool
+	// stale is set on an agent taken back after a restart, whose link to
+	// pao's tools may be one the old process held (ADR-0051 point 4).
+	stale bool
 }
 
 // Registry is safe for concurrent use.
@@ -166,7 +169,9 @@ func (r *Registry) ByTag(tag string) []core.Profile {
 	return out
 }
 
-// SetState records the lifecycle state of the named agent.
+// SetState records the lifecycle state of the named agent. An agent pao starts
+// or stops has no link left from an earlier run of pao, so its stale mark is
+// cleared.
 func (r *Registry) SetState(name string, s core.State) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -175,7 +180,40 @@ func (r *Registry) SetState(name string, s core.State) error {
 		return fmt.Errorf("agent %q not registered", name)
 	}
 	e.state = s
+	e.stale = false
 	return nil
+}
+
+// MarkStale marks the named agent as taken back after a restart: its link to
+// pao's tools may be one only the old process knew. Marking an agent that is
+// not registered is a no-op.
+func (r *Registry) MarkStale(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.agents[name]; ok {
+		e.stale = true
+	}
+}
+
+// Stale reports whether the named agent carries the stale mark.
+func (r *Registry) Stale(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.agents[name]
+	return ok && e.stale
+}
+
+// ClearStale clears the named agent's stale mark, as its link to pao's tools
+// is known to be new, and reports whether it was set.
+func (r *Registry) ClearStale(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.agents[name]
+	if !ok || !e.stale {
+		return false
+	}
+	e.stale = false
+	return true
 }
 
 // AddTemp registers a temporary agent in the Stopped state. Its name must not
@@ -294,6 +332,11 @@ type AgentView struct {
 	State   core.State
 	// Temp is set for a temporary agent.
 	Temp *TempView
+	// Stale says the agent was taken back after a restart and has not been
+	// seen on a link to this run of pao since: what pao offers it may be out
+	// of its reach until it is restarted. It is apart from a temporary
+	// agent's flag; an agent can be both idle and stale.
+	Stale bool
 }
 
 // All returns a snapshot of every registered agent, configured and temporary,
@@ -305,7 +348,7 @@ func (r *Registry) All() []AgentView {
 	for _, e := range r.agents {
 		p := e.profile
 		p.Tags = slices.Clone(p.Tags)
-		v := AgentView{Profile: p, State: e.state}
+		v := AgentView{Profile: p, State: e.state, Stale: e.stale}
 		if e.temp != nil {
 			v.Temp = &TempView{Profile: p, State: e.state, Info: *e.temp, LastActivity: e.lastActive, Received: e.received}
 		}

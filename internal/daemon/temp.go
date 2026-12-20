@@ -245,7 +245,7 @@ func (a tempAPI) Agents() []local.AgentJSON {
 		}
 		out = append(out, local.AgentJSON{
 			Name: s.Name, Recipe: s.Recipe, Channel: s.Channel, State: s.State.String(),
-			Flag: string(s.Flag), Created: s.Created, LastActivity: s.LastActivity,
+			Flag: string(s.Flag), Created: s.Created, LastActivity: s.LastActivity, Stale: a.reg.Stale(s.Name),
 		})
 	}
 	if a.dir != nil {

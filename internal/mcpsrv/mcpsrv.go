@@ -120,6 +120,10 @@ type Server struct {
 	// exec is pao's exec tool; nil for none.
 	exec Exec
 
+	// answered is told of each agent whose request this run of pao answered
+	// with success; nil tells no one.
+	answered func(agent string)
+
 	mu       sync.Mutex
 	subjects map[access.Subject]*offer
 
@@ -185,6 +189,11 @@ func WithProxy(p Proxy) Option { return func(s *Server) { s.proxy = p } }
 
 // Option tunes a Server.
 type Option func(*Server)
+
+// WithAnswered tells f the name of each agent whose request is answered with
+// success. A session lives only in the process that opened it, so such an
+// answer shows the agent holds a link to this run of pao.
+func WithAnswered(f func(agent string)) Option { return func(s *Server) { s.answered = f } }
 
 // WithGovernor names the node's governor (ADR-0031). Of pao's own tools it is
 // offered only those matching a request needs, list_agents and list_recipes,
@@ -527,10 +536,41 @@ func (s *Server) Handler() http.Handler {
 	synced := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		who := requester(r)
 		s.sync(r.Context(), who, s.offerFor(who))
-		h.ServeHTTP(w, r)
+		if s.answered == nil || who.Kind != access.KindAgent {
+			h.ServeHTTP(w, r)
+			return
+		}
+		sw := &statusWriter{ResponseWriter: w}
+		h.ServeHTTP(sw, r)
+		if sw.status >= 200 && sw.status < 300 {
+			s.answered(who.Name)
+		}
 	})
 	return auth.RequireBearerToken(s.verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(synced)
 }
+
+// statusWriter records the status a response is written with.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets a response controller reach the writer underneath, to flush.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // subjectKey is the TokenInfo.Extra key that carries the resolved subject.
 const subjectKey = "pao.subject"

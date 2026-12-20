@@ -29,7 +29,7 @@ type CLI struct {
 	Recipes  RecipesCmd  `cmd:"" help:"Recipes that temporary agents are spawned from."`
 	Spawn    SpawnCmd    `cmd:"" help:"Start a temporary agent from a recipe."`
 	Kill     KillCmd     `cmd:"" help:"Tear a temporary agent down, harvesting its outputs first."`
-	Agents   AgentsCmd   `cmd:"" help:"List the temporary agents and their status flags."`
+	Agents   AgentsCmd   `cmd:"" help:"List the temporary agents and their status flags; with --all the configured agents too."`
 	Stream   StreamCmd   `cmd:"" help:"Bind an agent's output to a channel, or clear the binding."`
 	Bindings StandingCmd `cmd:"" help:"Standing bindings: which destinations follow an agent's output or stderr."`
 	Watch    WatchCmd    `cmd:"" help:"Follow an agent's output on demand, here or on another node."`

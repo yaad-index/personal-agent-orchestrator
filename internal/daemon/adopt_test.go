@@ -122,6 +122,7 @@ func TestAdoptionTakesBackOnlyConfiguredAgentsWithALiveSession(t *testing.T) {
 
 	assert.Equal(t, []string{"a", "b"}, found.adopted, "configured agents with a session; c has none")
 	assert.Equal(t, []string{"b"}, found.tokenless)
+	assert.Equal(t, []string{"a", "b"}, found.stale, "every agent taken back: no MCP session outlives the process")
 	assert.Equal(t, []string{"ghost"}, found.unknown, "a session of no configured agent")
 	assert.ElementsMatch(t, []string{"a", "b"}, follow.started)
 	assert.ElementsMatch(t, []string{"a", "b"}, running)
@@ -129,12 +130,14 @@ func TestAdoptionTakesBackOnlyConfiguredAgentsWithALiveSession(t *testing.T) {
 	assert.Equal(t, map[string]bool{"a": true}, found.keep())
 
 	notice := found.notice("sock")
+	assert.Contains(t, notice, "link to pao's tools was held by the old process")
+	assert.Contains(t, notice, "until it is restarted: a, b.")
 	assert.Contains(t, notice, "without its token")
 	assert.Contains(t, notice, ": b.")
 	assert.Contains(t, notice, "no record of")
 	assert.Contains(t, notice, ": ghost.")
 	assert.Contains(t, notice, "tmux -L sock kill-session")
-	assert.Empty(t, adoption{adopted: []string{"a"}}.notice("sock"), "a clean take-back tells no one")
+	assert.Empty(t, adoption{}.notice("sock"), "a start that found nothing running tells no one")
 }
 
 func TestATokenFileThatHoldsNoTokenIsNotRestored(t *testing.T) {

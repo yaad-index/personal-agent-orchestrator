@@ -211,6 +211,8 @@
   }
 
   const running = (a: Agent) => a.state === "running";
+  // what a stale link means, for an agent taken back after a restart of pao
+  const staleNote = "Taken back after pao restarted: its link to pao's tools was the old process's, so it may reach none of them. Restart it if it errors.";
 </script>
 
 <section class="flex flex-col gap-6">
@@ -236,10 +238,16 @@
           <div class="d-card-body gap-3 p-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="wrap-any min-w-0 text-base font-semibold">{a.name}</h2>
-              <span class={["d-badge d-badge-sm h-auto min-h-5 max-w-full py-0.5",running(a) ? "d-badge-success" : "d-badge-ghost"]}>
-                {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.temporary ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}{a.mode && a.mode !== "ask" ? ` · ${a.mode} mode` : ""}
-              </span>
+              <div class="flex max-w-full flex-wrap items-center gap-1">
+                <span class={["d-badge d-badge-sm h-auto min-h-5 max-w-full py-0.5",running(a) ? "d-badge-success" : "d-badge-ghost"]}>
+                  {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.temporary ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}{a.mode && a.mode !== "ask" ? ` · ${a.mode} mode` : ""}
+                </span>
+                {#if a.stale}<span class="d-badge d-badge-sm d-badge-warning">stale link</span>{/if}
+              </div>
             </div>
+            {#if a.stale}
+              <div class="text-xs text-warning">{staleNote}</div>
+            {/if}
             <div class="flex flex-wrap gap-1.5">
               {#each a.tags as t (t)}
                 {@const m = marks.get(t)}

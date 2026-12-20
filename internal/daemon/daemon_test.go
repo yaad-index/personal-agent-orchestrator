@@ -172,7 +172,13 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 // gate are open.
 func (n *node) run(t *testing.T) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	n.runAt(t, "127.0.0.1:0")
+}
+
+// runAt is run listening on addr.
+func (n *node) runAt(t *testing.T, addr string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", addr)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	n.url = "http://" + ln.Addr().String()
@@ -239,6 +245,15 @@ func (n *node) restart(t *testing.T) {
 	t.Helper()
 	n.stop(t)
 	n.run(t)
+}
+
+// restartInPlace is restart on the same address, as a node with a configured
+// address comes back: a client that holds the old address reaches the new run.
+func (n *node) restartInPlace(t *testing.T) {
+	t.Helper()
+	addr := strings.TrimPrefix(n.url, "http://")
+	n.stop(t)
+	n.runAt(t, addr)
 }
 
 const operatorTestGrants = `{"version":1,"grants":[{"subject":"operator","kind":"agent","tag":"team"},{"subject":"operator","kind":"agent","tag":"temp"}]}`

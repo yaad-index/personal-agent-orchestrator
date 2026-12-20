@@ -26,6 +26,10 @@ type adoption struct {
 	// cutOff are adopted agents started confined whose network could not be
 	// served again: they reach nothing until they are restarted.
 	cutOff []string
+	// stale are adopted agents whose link to pao's tools was a session only
+	// the old process held: every adopted agent, as pao keeps no session
+	// across a restart (ADR-0051 point 4).
+	stale []string
 }
 
 // adopter takes back the agents whose sessions outlived the last run of pao,
@@ -89,12 +93,14 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 			return out, fmt.Errorf("adopt %q: %w", name, err)
 		}
 		out.adopted = append(out.adopted, name)
+		out.stale = append(out.stale, name)
 	}
 	slices.Sort(out.adopted)
 	slices.Sort(out.temps)
 	slices.Sort(out.tokenless)
 	slices.Sort(out.unknown)
 	slices.Sort(out.cutOff)
+	slices.Sort(out.stale)
 	return out, nil
 }
 
@@ -116,10 +122,13 @@ func (o adoption) keep() map[string]bool {
 	return keep
 }
 
-// notice is what the operator is told about the start, or "" when nothing is
-// worth telling: an agent taken back with all it needs is the normal case.
+// notice is what the operator is told about the start, or "" when nothing was
+// taken back or found.
 func (o adoption) notice(socket string) string {
 	var parts []string
+	if len(o.stale) > 0 {
+		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its link to pao's tools was held by the old process, so a harness that does not open a new one reaches none of them until it is restarted: %s. Each is marked stale in pao agents --all until it is restarted or reaches pao again.", strings.Join(o.stale, ", ")))
+	}
 	if len(o.tokenless) > 0 {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart without its token, so its calls to pao are refused until it is restarted: %s.", strings.Join(o.tokenless, ", ")))
 	}
@@ -138,6 +147,9 @@ func (o adoption) log() {
 	}
 	if len(o.tokenless) > 0 {
 		slog.Warn("agents taken back without their token", "agents", o.tokenless)
+	}
+	if len(o.stale) > 0 {
+		slog.Warn("agents taken back whose link to pao's tools may be stale until they are restarted", "agents", o.stale)
 	}
 	if len(o.unknown) > 0 {
 		slog.Warn("running sessions pao has no record of, left running", "agents", o.unknown)
