@@ -1054,6 +1054,7 @@ gate:
       commands: [reboot]
     git-push:
       level: red
+      description: Rewrites a branch others may have built on.
       flagged:
         - command: git
           flags: [[--force, -f]]
@@ -1066,7 +1067,7 @@ gate:
 	}
 	assert.Equal(t, gate.Group{Name: "privilege"}, got["privilege"], "emptied by naming it")
 	assert.Equal(t, gate.Group{Name: "power", Level: gate.Yellow, Commands: []string{"reboot"}}, got["power"])
-	assert.Equal(t, gate.Group{Name: "git-push", Level: gate.Red, Flagged: []gate.Flagged{{Command: "git", Flags: [][]string{{"--force", "-f"}}}}}, got["git-push"])
+	assert.Equal(t, gate.Group{Name: "git-push", Level: gate.Red, Description: "Rewrites a branch others may have built on.", Flagged: []gate.Flagged{{Command: "git", Flags: [][]string{{"--force", "-f"}}}}}, got["git-push"])
 	for _, shipped := range gate.ShippedGroups() {
 		if shipped.Name != "privilege" && shipped.Name != "power" {
 			assert.Equal(t, shipped, got[shipped.Name], "untouched: %s", shipped.Name)
@@ -1084,8 +1085,8 @@ func TestTheOlderSettingsStillClassify(t *testing.T) {
 	got := g.DangerGroups()
 	assert.Equal(t, gate.ShippedGroups(), got[:len(gate.ShippedGroups())], "every shipped group, as shipped")
 	assert.Equal(t, []gate.Group{
-		{Name: "gate.auto_floor", Level: gate.Red, Tools: []string{"WebSearch"}, Commands: []string{"curl"}},
-		{Name: "gate.levels.red", Level: gate.Red, Commands: []string{"terraform"}},
+		{Name: "gate.auto_floor", Level: gate.Red, Description: "Named dangerous by the node's older auto_floor setting.", Tools: []string{"WebSearch"}, Commands: []string{"curl"}},
+		{Name: "gate.levels.red", Level: gate.Red, Description: "Named dangerous by the node's older levels.red setting.", Commands: []string{"terraform"}},
 		{Name: "gate.levels.yellow", Level: gate.Yellow, Tools: []string{"pao.notes__*"}, Commands: []string{"make"}},
 	}, got[len(gate.ShippedGroups()):])
 	assert.Equal(t, gate.ShippedGroups(), Gate{}.DangerGroups(), "a node that sets nothing has the shipped groups")

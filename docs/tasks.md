@@ -172,7 +172,7 @@ Deny and ask are rules in `policy.json` in the state directory: a tool, a regula
 ]
 ```
 
-Answering "always" to a question an ask rule raised allows that call once: the rule asks again next time.
+Answering "always" to a question an ask rule raised allows that call once: the rule asks again next time. A tag's red danger group asks the same way, in every mode and here too ([running.md](running.md), "An agent's permission mode"); only the node's policy file refuses outright.
 
 A shell command is decided command by command. The line is parsed the way the shell would run it: separators, pipes and subshells split it, and a command run through `sudo`, `sh -c`, `env`, `timeout` or `ssh` is followed into the one it runs. Unless the line only reads (below), each command must be allowed by a rule naming it exactly; a regular expression or a risk level never allows a shell command, though a deny or ask rule still applies to the call's arguments. Answering "always" remembers each command the line runs, as a rule with a `command` instead of a `match`:
 

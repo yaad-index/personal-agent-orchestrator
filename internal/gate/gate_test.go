@@ -21,9 +21,11 @@ type fakeAsker struct {
 	attached []string
 	binaries [][]string
 	once     []bool
-	ans      Answer
-	err      error
-	block    bool
+	// described are the descriptions each question carried
+	described [][]string
+	ans       Answer
+	err       error
+	block     bool
 }
 
 func (f *fakeAsker) Ask(ctx context.Context, req Request, canon string) (Answer, error) {
@@ -33,6 +35,7 @@ func (f *fakeAsker) Ask(ctx context.Context, req Request, canon string) (Answer,
 	f.attached = append(f.attached, req.Attached)
 	f.binaries = append(f.binaries, req.Binaries)
 	f.once = append(f.once, req.Once)
+	f.described = append(f.described, req.Described)
 	f.mu.Unlock()
 	if f.block {
 		<-ctx.Done()

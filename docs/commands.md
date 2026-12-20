@@ -91,7 +91,7 @@ tags: [web-pkg]
 
 An agent without such a tag is not offered the tool, and a call to it is answered as one to a tool that does not exist. A one-off reaches it when its task carries the tag.
 
-The hosts an agent reaches are those named by the tags it carries, and no others. A tag in the registry may list the tool, `tools: [exec]`, which offers it but reaches no host: only a tag's `exec` block names hosts ([running.md](running.md), "Tags"). A deny or ask rule on `exec` in a tag's `policy` binds every call to the tool.
+The hosts an agent reaches are those named by the tags it carries, and no others. A tag in the registry may list the tool, `tools: [exec]`, which offers it but reaches no host: only a tag's `exec` block names hosts ([running.md](running.md), "Tags"). A danger group naming `exec` on a tag, or a call of it by a `matches` entry, binds every call to the tool.
 
 ## What happens to a call
 
@@ -106,7 +106,7 @@ The tool takes a host and one command, `{"host": "deploy@web1", "command": "sudo
   2. A command no carried tag naming the host admits is put to the operator, with the reason beside it. An unattended run, where no one answers, is refused.
   3. A command a carried tag admits runs without a question only for a task under standing authorization ([tasks.md](tasks.md), "Running unattended"), and only when a tag that admits it is listed in `unattended_tags` and carried by the task. A command only an attended tag admits is asked. Otherwise the operator is asked, as for any action.
   4. Answering "always" remembers the exact command on that host, by its components, never as a pattern. It admits nothing on another host. Answering `/pao always <question> any` remembers it with any arguments, still only on that host, as for a shell command ([tasks.md](tasks.md)). The UI's Approvals page lists what is remembered and takes an approval back.
-- **A rule matching the host.** A deny or ask rule's `match` reads the call's input, the host included, so a rule can fence one host: `match: '"host":"deploy@web2"'`.
+- **A rule or group matching the host.** A deny or ask rule's `match`, and a danger group's `matches`, read the call's input, the host included, so either can fence one host: `match: '"host":"deploy@web2"'`.
 - **The output** comes back to the agent as data, with the exit status.
 
 ## Scripts

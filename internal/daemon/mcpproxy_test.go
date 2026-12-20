@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -141,19 +142,23 @@ func TestAnOperatorWhoseSessionIsOpenIsToldOfAToolGrantAddedToIt(t *testing.T) {
 	assert.Contains(t, toolNames(t, op), "search__query")
 }
 
-func TestATagsDenyBindsItsToolAtTheGate(t *testing.T) {
+func TestATagsRedGroupBindsItsToolForEveryCallerAtTheGate(t *testing.T) {
 	url, calls := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
-			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"research"}, Risk: gate.RiskRead}},
+			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"research", "lookup"}, Risk: gate.RiskRead}},
 		}}
-		cfg.Orchestrator.Tags = map[string]config.Bundle{"research": {
-			Tools:  []string{"search__query"},
-			Policy: []config.BundleRule{{Tool: "search__query", Match: "forbidden", Effect: gate.EffectDeny}},
-		}}
-		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "research")
+		cfg.Orchestrator.Tags = map[string]config.Bundle{
+			"research": {Tools: []string{"search__query"}, Groups: map[string]config.DangerGroup{
+				"forbidden": {Level: "red", Description: "Searches for what must not be searched.",
+					Matches: []config.ToolMatch{{Tool: "search__query", Match: "forbidden"}}}}},
+			"lookup": {Tools: []string{"search__query"}},
+		}
+		// the agent has the tool from a tag with no group, not from the one
+		// whose group names its call (ADR-0065 point 4)
+		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "lookup")
 	})
 	ctx := context.Background()
 	_, err := n.client.Post(ctx, "human", "wake up", "name", "boss")
@@ -164,11 +169,23 @@ func TestATagsDenyBindsItsToolAtTheGate(t *testing.T) {
 	res, err := boss.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "x"}})
 	require.NoError(t, err)
 	require.False(t, res.IsError, "%+v", res.Content)
-	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, int32(1), calls.Load(), "a read the group does not name runs unasked")
 
-	res, err = boss.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "forbidden"}})
-	if err == nil {
-		assert.True(t, res.IsError, "the tag's deny refuses the call, though the tool's risk is read")
+	done := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		r, _ := boss.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "forbidden"}})
+		done <- r
+	}()
+	id, text := question(t, n)
+	assert.True(t, strings.HasPrefix(text, "Searches for what must not be searched.\n"), text)
+	require.NoError(t, n.client.Decide(ctx, id, "deny", "no"))
+	select {
+	case r := <-done:
+		if r != nil {
+			assert.True(t, r.IsError, "the operator's denial refuses the call, though the tool's risk is read")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the call did not end")
 	}
 	assert.Equal(t, int32(1), calls.Load(), "the upstream was never called")
 }

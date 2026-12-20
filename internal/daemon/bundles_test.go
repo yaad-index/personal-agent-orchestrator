@@ -150,15 +150,22 @@ func TestATagWithAnExecBlockShowsItsHostsAndRules(t *testing.T) {
 	assert.JSONEq(t, `{"hosts":["deploy@web1","deploy@web2"],"allow":[{"binary":"uptime"}],"deny":[{"binary":"reboot"}]}`, string(b))
 }
 
-func TestTheTagsRulesAreListedAsTheGateNamesTheirTools(t *testing.T) {
+func TestATagsGroupsAreListedWithTheirLevelDescriptionAndMembers(t *testing.T) {
 	o := config.Orchestrator{Tags: map[string]config.Bundle{
-		"ha":    {Tools: []string{"ha__TurnOff"}, Policy: []config.BundleRule{{Tool: "ha__TurnOff", Match: "fridge", Effect: gate.EffectDeny}}},
-		"books": {Tools: []string{"books__mark"}, Policy: []config.BundleRule{{Tool: "books__mark", Effect: gate.EffectAsk}}},
+		"ha": {Tools: []string{"ha__TurnOff", "ha__TurnOn"}, Groups: map[string]config.DangerGroup{
+			"lights": {Level: "yellow", Tools: []string{"ha__TurnOn"}},
+			"fridge": {Level: "red", Description: "Turns the fridge off.", Matches: []config.ToolMatch{{Tool: "ha__TurnOff", Match: "fridge"}},
+				Commands: []string{"reboot"}, Flagged: []config.FlaggedCommand{{Command: "rm", Flags: [][]string{{"-r", "-R"}, {"-f"}}}}},
+		}},
 		"plain": {},
 	}}
-	assert.Equal(t, []local.FenceJSON{
-		{Tool: "pao.books__mark", Effect: "ask", Source: "tag", Tag: "books"},
-		{Tool: "pao.ha__TurnOff", Match: "fridge", Effect: "deny", Source: "tag", Tag: "ha"},
-	}, tagFences(o), "by tag")
-	assert.Equal(t, []local.FenceJSON{}, tagFences(config.Orchestrator{}))
+	by := bundlesByName(t, o, nil, nil)
+	assert.Equal(t, []local.TagGroupJSON{
+		{Name: "fridge", Level: "red", Description: "Turns the fridge off.", Tools: []string{},
+			Matches: []local.ToolMatchJSON{{Tool: "ha__TurnOff", Match: "fridge"}}, Commands: []string{"reboot", "rm -r -f"}},
+		{Name: "lights", Level: "yellow", Tools: []string{"ha__TurnOn"}, Matches: []local.ToolMatchJSON{}, Commands: []string{}},
+	}, by["ha"].Groups, "by name; a flagged program spelled with its options")
+	b, err := json.Marshal(by["plain"])
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"groups":[]`, "none is an empty list, never null")
 }

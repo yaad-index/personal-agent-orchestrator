@@ -56,30 +56,26 @@ type FenceRules interface {
 	Fences() []gate.Rule
 }
 
-// FenceJSON is one deny or ask rule: on which tool, over which input, and
-// where it comes from. Source is "policy", for the node's policy file, or
-// "tag", for a tag's own rules, with Tag naming it. Tool is the action name the
-// gate judges a call under, as an approval names it.
+// FenceJSON is one of the node's deny or ask rules: on which tool, over which
+// input. Tool is the action name the gate judges a call under, as an approval
+// names it. A tag carries danger groups, not rules (ADR-0114).
 type FenceJSON struct {
 	Tool   string `json:"tool"`
 	Match  string `json:"match,omitempty"`
 	Input  string `json:"input,omitempty"`
 	Effect string `json:"effect"`
-	Source string `json:"source"`
-	Tag    string `json:"tag,omitempty"`
 }
 
-// FenceListJSON is every deny and ask rule the gate applies: the policy
-// file's in the order it checks them, then each tag's, by tag.
+// FenceListJSON is every deny and ask rule the gate applies, from the policy
+// file, in the order it checks them.
 type FenceListJSON struct {
 	Rules []FenceJSON `json:"rules"`
 }
 
 // WithFences serves the route that lists every deny and ask rule (ADR-0076
-// point 2): the policy file's, read afresh from fences, and the tags' own,
-// each as the gate names its tool.
-func WithFences(fences FenceRules, tags []FenceJSON) Option {
-	return func(s *Server) { s.fences, s.tagFences = fences, tags }
+// point 2), read afresh from fences.
+func WithFences(fences FenceRules) Option {
+	return func(s *Server) { s.fences = fences }
 }
 
 func (s *Server) registerFences(mux *http.ServeMux) {
@@ -89,13 +85,7 @@ func (s *Server) registerFences(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/policy/rules", s.auth(func(w http.ResponseWriter, _ *http.Request) {
 		out := FenceListJSON{Rules: []FenceJSON{}}
 		for _, r := range s.fences.Fences() {
-			out.Rules = append(out.Rules, FenceJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Effect: string(r.Effect), Source: "policy"})
-		}
-		for _, f := range s.tagFences {
-			if f.Input == "" {
-				f.Input = literalInput(f.Match)
-			}
-			out.Rules = append(out.Rules, f)
+			out.Rules = append(out.Rules, FenceJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Effect: string(r.Effect)})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))

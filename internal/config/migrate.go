@@ -104,6 +104,10 @@ type Migration struct {
 	Config string
 	// Tags are the tags added to Agent, each from a tool-tag grant it held.
 	Tags []string
+	// Groups is set, with Config, for the orchestrator config converted to
+	// danger groups (ADR-0114): its tags' rules, and its red groups given a
+	// description.
+	Groups bool
 }
 
 // Migrate converts every old profile of the configuration at path into a
@@ -114,7 +118,9 @@ type Migration struct {
 // is never overwritten. Each old recipe is converted in place, its spawned
 // agent's own settings moved out of its profile (point 7), the original kept
 // the same way. Last, the config's per-tool tags become tags in its registry
-// (point 14), the config kept beside it the same way.
+// (point 14), the config kept beside it the same way. Then the config's tag
+// rules become danger groups and its red groups are given a description
+// (ADR-0114), the config kept beside it with the suffix .pre-0114.
 func Migrate(path string, confer ...string) ([]Migration, error) {
 	var o Orchestrator
 	if err := decodeFile(path, &o); err != nil {
@@ -197,6 +203,13 @@ func Migrate(path string, confer ...string) ([]Migration, error) {
 	}
 	cs, err := migrateToolTags(path)
 	out = append(out, cs...)
+	if err != nil {
+		return out, err
+	}
+	// before the conferral, which loads the config, and load refuses a tag's
+	// older rules and a red group with no description
+	ds, err := migrateGroups(path)
+	out = append(out, ds...)
 	if err != nil {
 		return out, err
 	}
@@ -446,7 +459,12 @@ func migrateToolTags(path string) ([]Migration, error) {
 // the suffix .pre-0065, never over one already there: that is an earlier
 // original, and the operator moves it aside.
 func keepOriginal(path string, b []byte, perm os.FileMode) (string, error) {
-	kept := path + ".pre-0065"
+	return keepOriginalAs(path, ".pre-0065", b, perm)
+}
+
+// keepOriginalAs is keepOriginal with the suffix a conversion names.
+func keepOriginalAs(path, suffix string, b []byte, perm os.FileMode) (string, error) {
+	kept := path + suffix
 	f, err := os.OpenFile(kept, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if errors.Is(err, os.ErrExist) {
 		return "", fmt.Errorf("%s: %s already exists; move it aside first", path, kept)

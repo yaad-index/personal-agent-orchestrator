@@ -81,7 +81,6 @@ type Server struct {
 	agentMode  AgentModer
 	remembered RememberedRules
 	fences     FenceRules
-	tagFences  []FenceJSON
 	// triggers is the operator's control of triggers (ADR-0060).
 	triggers  TriggersAPI
 	questions func() []QuestionJSON

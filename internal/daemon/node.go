@@ -17,7 +17,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -216,7 +215,7 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 		get := func(name string) *local.BundleJSON {
 			b, ok := by[name]
 			if !ok {
-				b = &local.BundleJSON{Name: name, Tools: []string{}, Rules: []local.RuleJSON{}, Agents: []string{}, Recipes: []string{}, Tasks: []local.TaskRefJSON{},
+				b = &local.BundleJSON{Name: name, Tools: []string{}, Groups: []local.TagGroupJSON{}, Agents: []string{}, Recipes: []string{}, Tasks: []local.TaskRefJSON{},
 					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
@@ -236,8 +235,8 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 				// a configuration naming a tool nothing offers is refused at load
 				b.ToolInfo = append(b.ToolInfo, offered[t])
 			}
-			for _, r := range def.Policy {
-				b.Rules = append(b.Rules, local.RuleJSON{Tool: r.Tool, Match: r.Match, Effect: string(r.Effect)})
+			for _, g := range slices.Sorted(maps.Keys(def.Groups)) {
+				b.Groups = append(b.Groups, tagGroup(g, def.Groups[g]))
 			}
 			for _, n := range def.Skills {
 				ref := local.SkillRefJSON{Name: n}
@@ -338,15 +337,20 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 	}
 }
 
-// tagFences are the tags' own deny and ask rules, by tag, each on the tool as
-// the gate names it (ADR-0065 point 4), for the list of every rule the gate
-// applies (ADR-0076 point 2).
-func tagFences(o config.Orchestrator) []local.FenceJSON {
-	out := []local.FenceJSON{}
-	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
-		for _, r := range o.Tags[name].Policy {
-			out = append(out, local.FenceJSON{Tool: mcpsrv.ProxiedAction(r.Tool), Match: r.Match, Effect: string(r.Effect), Source: "tag", Tag: name})
+// tagGroup is one of a tag's danger groups as the operator's surface reads
+// it.
+func tagGroup(name string, d config.DangerGroup) local.TagGroupJSON {
+	out := local.TagGroupJSON{Name: name, Level: d.Level, Description: d.Description,
+		Tools: orEmpty(d.Tools), Matches: []local.ToolMatchJSON{}, Commands: orEmpty(d.Commands)}
+	for _, m := range d.Matches {
+		out.Matches = append(out.Matches, local.ToolMatchJSON{Tool: m.Tool, Match: m.Match})
+	}
+	for _, f := range d.Flagged {
+		spelled := f.Command
+		for _, s := range f.Flags {
+			spelled += " " + s[0]
 		}
+		out.Commands = append(out.Commands, spelled)
 	}
 	return out
 }

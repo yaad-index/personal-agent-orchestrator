@@ -12,7 +12,6 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
 func TestAWaitingQuestionIsListedUntilTheOperatorAnswersIt(t *testing.T) {
@@ -125,7 +124,8 @@ func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{Name: "ha", URL: "https://ha.example/mcp", Tools: map[string]config.UpstreamTool{"TurnOff": {Tags: []string{"ha"}}}}}
-		cfg.Orchestrator.Tags = map[string]config.Bundle{"ha": {Tools: []string{"ha__TurnOff"}, Policy: []config.BundleRule{{Tool: "ha__TurnOff", Match: "fridge", Effect: gate.EffectDeny}}}}
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"ha": {Tools: []string{"ha__TurnOff"}, Groups: map[string]config.DangerGroup{
+			"fridge": {Level: "red", Description: "Turns the fridge off.", Matches: []config.ToolMatch{{Tool: "ha__TurnOff", Match: "fridge"}}}}}}
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "ha")
 	})
 	ctx := context.Background()
@@ -139,7 +139,8 @@ func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
 		by[b.Name] = b
 	}
 	assert.Equal(t, local.BundleJSON{Name: "ha", Declared: true, Tools: []string{"ha__TurnOff"},
-		Rules:  []local.RuleJSON{{Tool: "ha__TurnOff", Match: "fridge", Effect: "deny"}},
+		Groups: []local.TagGroupJSON{{Name: "fridge", Level: "red", Description: "Turns the fridge off.", Tools: []string{},
+			Matches: []local.ToolMatchJSON{{Tool: "ha__TurnOff", Match: "fridge"}}, Commands: []string{}}},
 		Agents: []string{"a"}, Recipes: []string{}, Tasks: []local.TaskRefJSON{},
 		ToolInfo: []local.ToolInfoJSON{{Name: "ha__TurnOff", Server: "ha"}}, Skills: []local.SkillRefJSON{},
 		Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{}}, by["ha"])

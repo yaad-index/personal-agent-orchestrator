@@ -163,10 +163,16 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 	if req.Called {
 		what = "has called"
 	}
+	// what allowing it does, in the operator's words, above the action
+	// (ADR-0114 point 5)
+	described := ""
+	for _, d := range req.Described {
+		described += clip(d, 300) + "\n"
+	}
 	q := Question{
 		ID:       id,
 		Agent:    req.Agent,
-		Text:     fmt.Sprintf("agent %q %s %s: %s%s\n%s", req.Agent, what, req.Tool, clip(canonicalInput, 1000), note, answer),
+		Text:     fmt.Sprintf("%sagent %q %s %s: %s%s\n%s", described, req.Agent, what, req.Tool, clip(canonicalInput, 1000), note, answer),
 		Actions:  actions,
 		Binaries: req.Binaries,
 	}

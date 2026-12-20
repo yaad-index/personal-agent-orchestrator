@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Fence } from "../lib/api";
-  import { fenceText, fenceSource } from "../lib/capabilities";
+  import { fenceText } from "../lib/capabilities";
 
   let { fence }: { fence: Fence } = $props();
   const deny = $derived(fence.effect === "deny");
@@ -15,6 +15,6 @@
     {:else if fence.match}
       <code class="wrap-any block">{fence.match}</code>
     {/if}
-    <span class="text-xs opacity-80">({fenceSource(fence)})</span>
+    <span class="text-xs opacity-80">(rule in this node's policy)</span>
   </div>
 </div>

@@ -3,7 +3,7 @@
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
-  import { fenceText, fenceSource } from "../lib/capabilities";
+  import { fenceText } from "../lib/capabilities";
   import { toolOf, denyText } from "../lib/capabilities";
   import {
     node,
@@ -316,7 +316,7 @@
   const when = (iso: string) => new Date(iso).toLocaleString();
   const copy = (text: string) => navigator.clipboard?.writeText(text);
   // a chip's deny and ask marks
-  const marks = $derived(new Map(bundleList.map((b) => [b.name, tagRules(b, b.name, rules)])));
+  const marks = $derived(new Map(bundleList.map((b) => [b.name, tagRules(b, rules)])));
   const ruleCount = $derived(rules.length + execDenies.reduce((n, e) => n + e.deny.length, 0));
   const reachers = $derived(["operator", ...agentSubjects]);
 </script>
@@ -543,12 +543,12 @@
               <summary class="d-collapse-title flex min-h-0 flex-wrap items-center gap-2 py-2.5 pe-10 text-sm">
                 <span class={["d-badge d-badge-sm", f.effect === "deny" ? "d-badge-error" : "d-badge-warning"]}>{f.effect === "deny" ? "deny" : "ask"}</span>
                 <span class="wrap-any font-medium">{toolOf(f)}</span>
-                {#if f.source === "tag" && f.tag}<TagChip name={f.tag} deny={marks.get(f.tag)?.deny} ask={marks.get(f.tag)?.ask} />{:else}<span class="text-xs opacity-60">policy</span>{/if}
+                <span class="text-xs opacity-60">policy</span>
               </summary>
               <div class="d-collapse-content text-sm">
                 <div>{fenceText(f)}</div>
                 {#if f.input}<code class="wrap-any block">{f.input}</code>{:else if f.match}<code class="wrap-any block">{f.match}</code>{/if}
-                <div class="text-xs opacity-60">{fenceSource(f)}</div>
+                <div class="text-xs opacity-60">rule in this node's policy</div>
               </div>
             </details>
           </li>

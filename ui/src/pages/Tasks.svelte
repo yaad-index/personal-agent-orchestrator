@@ -22,7 +22,7 @@
   let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
   onMount(() => {
     Promise.all([bundles(), fences()])
-      .then(([bs, fs]) => (marks = new Map(bs.map((b) => [b.name, tagRules(b, b.name, fs)]))))
+      .then(([bs, fs]) => (marks = new Map(bs.map((b) => [b.name, tagRules(b, fs)]))))
       .catch(onLost);
   });
 

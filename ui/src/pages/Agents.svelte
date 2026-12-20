@@ -55,7 +55,7 @@
   let draftTags: string[] = $state([]);
 
   // each tag's deny and ask marks, for its chip
-  const marks = $derived(new Map(tagDefs.map((b) => [b.name, tagRules(b, b.name, rules)])));
+  const marks = $derived(new Map(tagDefs.map((b) => [b.name, tagRules(b, rules)])));
 
   async function load() {
     try {

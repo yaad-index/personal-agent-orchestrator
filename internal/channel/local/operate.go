@@ -42,14 +42,15 @@ type TagJSON struct {
 }
 
 // BundleJSON is a tag as a capability bundle (ADR-0065): the tools it
-// carries and their rules, and what here carries it. A tag nothing defines is
+// carries and its danger groups (ADR-0114), and what here carries it. A tag nothing defines is
 // listed too, with no tools: it is empty.
 type BundleJSON struct {
 	Name string `json:"name"`
 	// Declared says the tag is defined in the configuration's tag registry.
-	Declared bool       `json:"declared"`
-	Tools    []string   `json:"tools"`
-	Rules    []RuleJSON `json:"rules"`
+	Declared bool     `json:"declared"`
+	Tools    []string `json:"tools"`
+	// Groups are the tag's danger groups, by name.
+	Groups []TagGroupJSON `json:"groups"`
 	// Agents and Recipes carry the tag; Tasks are the open tasks that require it.
 	Agents  []string      `json:"agents"`
 	Recipes []string      `json:"recipes"`
@@ -121,11 +122,27 @@ type SkillRefJSON struct {
 	Missing     bool   `json:"missing,omitempty"`
 }
 
-// RuleJSON is one of a bundle's deny or ask rules.
-type RuleJSON struct {
-	Tool   string `json:"tool"`
-	Match  string `json:"match,omitempty"`
-	Effect string `json:"effect"`
+// TagGroupJSON is one of a tag's danger groups (ADR-0114): its level, what
+// allowing what it names does, and what it names. It binds what it names for
+// every caller, not only the agents carrying the tag.
+type TagGroupJSON struct {
+	Name        string `json:"name"`
+	Level       string `json:"level"`
+	Description string `json:"description,omitempty"`
+	// Tools are the tag's tools it names, each by its pao-side name.
+	Tools []string `json:"tools"`
+	// Matches are the tag's tools it names only for calls whose input
+	// matches.
+	Matches []ToolMatchJSON `json:"matches"`
+	// Commands are the programs it names, by name or a pattern on one; a
+	// program named only with certain options is spelled with them.
+	Commands []string `json:"commands"`
+}
+
+// ToolMatchJSON is a tool and a regular expression over a call's input.
+type ToolMatchJSON struct {
+	Tool  string `json:"tool"`
+	Match string `json:"match"`
 }
 
 // TaskRefJSON names a task.

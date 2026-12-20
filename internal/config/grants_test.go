@@ -97,8 +97,8 @@ func TestABadHostOrScopeIsRefusedAtLoad(t *testing.T) {
 	}
 	_, err := loadNode(t, hostsConf+"tags: {pkg: {exec: {hosts: [deploy@web1], allow: [{binary: x, flag: [-y]}]}}}\n")
 	assert.ErrorContains(t, err, "field flag not found", "a misspelt field is refused, not ignored")
-	_, err = loadNode(t, hostsConf+"tags: {pkg: {exec: {hosts: [deploy@web1]}, tools: [exec], policy: [{tool: exec, match: reboot, effect: deny}]}}\n")
-	assert.NoError(t, err, "a tag with an exec block may list the tool, and fence it")
+	_, err = loadNode(t, hostsConf+"tags: {pkg: {exec: {hosts: [deploy@web1]}, tools: [exec], groups: {restart: {level: red, description: restarts it, matches: [{tool: exec, match: reboot}]}}}}\n")
+	assert.NoError(t, err, "a tag with an exec block may list the tool, and class its calls")
 }
 
 func TestAHostThatIsThisNodeAsPaosOwnUserIsRefused(t *testing.T) {

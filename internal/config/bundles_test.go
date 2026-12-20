@@ -40,16 +40,19 @@ func TestATagsBundleMayMarkItATaskAdminTag(t *testing.T) {
 
 func TestTheTagRegistryRejects(t *testing.T) {
 	for name, c := range map[string]struct{ body, want string }{
-		"unknown tool":    {"tags:\n  ha:\n    tools: [ha__Nope]\n", `tool "ha__Nope" is no tool this node offers`},
-		"twice":           {"tags:\n  ha:\n    tools: [ha__TurnOn, ha__TurnOn]\n", "listed twice"},
-		"bad name":        {"tags:\n  Ha:\n    tools: [ha__TurnOn]\n", "lowercase"},
-		"an allow":        {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    policy:\n      - {tool: ha__TurnOff, effect: allow}\n", "effect must be deny or ask"},
-		"no effect":       {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    policy:\n      - {tool: ha__TurnOff}\n", "effect must be deny or ask"},
-		"rule off-bundle": {"tags:\n  ha:\n    tools: [ha__TurnOn]\n    policy:\n      - {tool: ha__TurnOff, effect: deny}\n", "not one of the tag's tools"},
-		"bad match":       {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    policy:\n      - {tool: ha__TurnOff, match: \"(\", effect: deny}\n", "policy[0]"},
-		"per-tool tags":   {"mcp_upstreams:\n  - name: ha\n    url: https://ha.example/mcp\n    tools:\n      TurnOn: {tags: [ha]}\n", "pao config migrate"},
-		"unknown key":     {"tags:\n  ha:\n    tools: [ha__TurnOn]\n    allow: [x]\n", "allow"},
-		"unknown mode":    {"tags:\n  fast:\n    mode: yolo\n", `mode "yolo" is not one of`},
+		"unknown tool":     {"tags:\n  ha:\n    tools: [ha__Nope]\n", `tool "ha__Nope" is no tool this node offers`},
+		"twice":            {"tags:\n  ha:\n    tools: [ha__TurnOn, ha__TurnOn]\n", "listed twice"},
+		"bad name":         {"tags:\n  Ha:\n    tools: [ha__TurnOn]\n", "lowercase"},
+		"old rules":        {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    policy:\n      - {tool: ha__TurnOff, effect: deny}\n", "pao config migrate"},
+		"group off-tag":    {"tags:\n  ha:\n    tools: [ha__TurnOn]\n    groups:\n      off: {level: yellow, tools: [ha__TurnOff]}\n", "not one of the tag's tools"},
+		"match off-tag":    {"tags:\n  ha:\n    tools: [ha__TurnOn]\n    groups:\n      off: {level: yellow, matches: [{tool: ha__TurnOff, match: x}]}\n", "not one of the tag's tools"},
+		"bad match":        {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    groups:\n      off: {level: yellow, matches: [{tool: ha__TurnOff, match: \"(\"}]}\n", "groups.off: matches[0]"},
+		"red, undescribed": {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    groups:\n      off: {level: red, tools: [ha__TurnOff]}\n", "a red group needs a description"},
+		"bad group name":   {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    groups:\n      Off: {level: yellow, tools: [ha__TurnOff]}\n", "lowercase"},
+		"no level":         {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    groups:\n      off: {tools: [ha__TurnOff]}\n", "level is required"},
+		"per-tool tags":    {"mcp_upstreams:\n  - name: ha\n    url: https://ha.example/mcp\n    tools:\n      TurnOn: {tags: [ha]}\n", "pao config migrate"},
+		"unknown key":      {"tags:\n  ha:\n    tools: [ha__TurnOn]\n    allow: [x]\n", "allow"},
+		"unknown mode":     {"tags:\n  fast:\n    mode: yolo\n", `mode "yolo" is not one of`},
 	} {
 		body := c.body
 		if name != "per-tool tags" {
@@ -73,25 +76,38 @@ func TestATagMayNotReuseAnAgentsName(t *testing.T) {
 	assert.Contains(t, err.Error(), "may not reuse an agent's name")
 }
 
-func TestATagsRulesReachTheGateOnTheToolAsTheGateNamesIt(t *testing.T) {
-	path, err := channelsConfig(t, upstreamsConf+"tags:\n  ha:\n    tools: [ha__TurnOn, ha__TurnOff]\n    policy:\n      - {tool: ha__TurnOff, match: fridge, effect: deny}\n      - {tool: ha__TurnOn, effect: ask}\n")
+func TestATagsGroupsReachTheGateAfterTheNodesOnTheToolAsTheGateNamesIt(t *testing.T) {
+	path, err := channelsConfig(t, upstreamsConf+`gate:
+  groups:
+    power: {level: red, description: node power, commands: [reboot]}
+tags:
+  ha:
+    tools: [ha__TurnOn, ha__TurnOff]
+    groups:
+      power: {level: yellow, tools: [ha__TurnOn]}
+      fridge:
+        level: red
+        description: Turns the fridge off; the food in it spoils.
+        matches: [{tool: ha__TurnOff, match: fridge}]
+`)
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	rules := cfg.Orchestrator.BundleRules(func(t string) string { return "pao." + t })
-	assert.Equal(t, []gate.Rule{
-		{Tool: "pao.ha__TurnOff", Match: "fridge", Effect: gate.EffectDeny},
-		{Tool: "pao.ha__TurnOn", Effect: gate.EffectAsk},
-	}, rules)
-
-	p, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"), rules...)
-	require.NoError(t, err)
-	_, denied := p.Denies("pao.ha__TurnOff", `{"name":"fridge plug"}`)
-	assert.True(t, denied, "the deny binds the tool")
-	_, denied = p.Denies("pao.ha__TurnOff", `{"name":"lamp"}`)
-	assert.False(t, denied, "only where it matches")
-	_, asked := p.Asks("pao.ha__TurnOn", `{}`)
-	assert.True(t, asked)
+	groups := cfg.Orchestrator.DangerGroups(func(t string) string { return "pao." + t })
+	by := map[string]gate.Group{}
+	for _, g := range groups {
+		by[g.Name] = g
+	}
+	assert.Equal(t, gate.Red, by["power"].Level, "a tag's group of the same name leaves the node's alone")
+	assert.Equal(t, []string{"reboot"}, by["power"].Commands)
+	assert.Equal(t, []string{"pao.ha__TurnOn"}, by["ha/power"].Tools, "the tag's own group, on the tool as the gate names it")
+	fridge := by["ha/fridge"]
+	assert.Equal(t, gate.Red, fridge.Level)
+	assert.Equal(t, "Turns the fridge off; the food in it spoils.", fridge.Description)
+	require.Len(t, fridge.Matches, 1)
+	assert.Equal(t, "pao.ha__TurnOff", fridge.Matches[0].Tool)
+	assert.Equal(t, "fridge", fridge.Matches[0].Input)
+	assert.Equal(t, "ha/fridge", groups[len(groups)-2].Name, "a tag's groups come after the node's, so they only add")
 }
 
 const legacyToolTags = `node: n1

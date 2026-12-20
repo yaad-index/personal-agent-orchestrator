@@ -264,7 +264,7 @@ export interface Bundle {
   // carries nothing.
   declared: boolean;
   tools: string[];
-  rules: Rule[];
+  groups: TagGroup[];
   agents: string[];
   recipes: string[];
   tasks: TaskRef[];
@@ -332,8 +332,6 @@ export interface Fence {
   match?: string;
   input?: string;
   effect: "deny" | "ask";
-  source: "policy" | "tag";
-  tag?: string;
 }
 
 export interface ToolInfo {
@@ -355,10 +353,22 @@ export interface TagGrant {
   kind: string;
 }
 
-export interface Rule {
+// TagGroup is one of a tag's danger groups (ADR-0114): what it names is at
+// its level for every caller, and description says what allowing it does.
+export interface TagGroup {
+  name: string;
+  level: "green" | "yellow" | "red";
+  description?: string;
+  tools: string[];
+  matches: ToolMatch[];
+  // commands are programs, a flagged one spelled with its options.
+  commands: string[];
+}
+
+// ToolMatch names a tool's calls whose input match matches.
+export interface ToolMatch {
   tool: string;
-  match?: string;
-  effect: string;
+  match: string;
 }
 
 export interface TaskRef {

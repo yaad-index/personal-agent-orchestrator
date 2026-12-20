@@ -1,8 +1,11 @@
 package gate
 
 import (
+	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
@@ -50,14 +53,73 @@ func ParseLevel(s string) (Level, bool) {
 type Group struct {
 	Name  string
 	Level Level
+	// Description says in plain words what allowing what the group names
+	// does. The question for a yellow or red action shows it above the action
+	// (ADR-0114 point 5).
+	Description string
 	// Tools are tools, each by name or by a pattern on the name.
 	Tools []string
+	// Matches are tools named only for calls whose input a pattern matches
+	// (ADR-0114 point 6).
+	Matches []Match
 	// Commands are programs a shell command runs, each by name or by a
 	// pattern on the name ("mkfs.*").
 	Commands []string
 	// Flagged are programs the group names only when they run with certain
 	// options.
 	Flagged []Flagged
+}
+
+// Match is a tool, by name, and a regular expression over a call's canonical
+// input (its arguments as JSON with sorted keys): it names the calls of the
+// tool whose input the expression matches.
+type Match struct {
+	Tool  string
+	Input string
+
+	re *regexp.Regexp
+}
+
+// NewMatch reads a match, refusing an expression that does not compile.
+func NewMatch(tool, input string) (Match, error) {
+	if tool == "" {
+		return Match{}, fmt.Errorf("a match names no tool")
+	}
+	re, err := regexp.Compile(input)
+	if err != nil {
+		return Match{}, fmt.Errorf("match for %q: %w", tool, err)
+	}
+	return Match{Tool: tool, Input: input, re: re}, nil
+}
+
+func (m Match) matches(tool, input string) bool {
+	if m.Tool != tool {
+		return false
+	}
+	if m.re == nil {
+		re, err := regexp.Compile(m.Input)
+		if err != nil {
+			// a match that does not compile names every call of its tool:
+			// it fails toward the higher level, never past it
+			return true
+		}
+		m.re = re
+	}
+	return m.re.MatchString(input)
+}
+
+// names reports whether the group names a call of tool with this input, by
+// the tool's name or by a match on its input.
+func (gr Group) names(tool, input string) bool {
+	if anyMatch(gr.Tools, tool) {
+		return true
+	}
+	for _, m := range gr.Matches {
+		if m.matches(tool, input) {
+			return true
+		}
+	}
+	return false
 }
 
 // Flagged is a program, by name, with the options it must carry to be named:
@@ -76,12 +138,18 @@ type Flagged struct {
 func ShippedGroups() []Group {
 	return []Group{
 		{Name: "disk-destructive", Level: Red,
-			Commands: []string{"mkfs", "mkfs.*", "wipefs", "fdisk", "sfdisk", "parted", "dd"},
-			Flagged:  []Flagged{{Command: "rm", Flags: [][]string{{"-r", "-R", "--recursive"}, {"-f", "--force"}}}}},
-		{Name: "power", Level: Red, Commands: []string{"shutdown", "reboot", "poweroff", "halt"}},
-		{Name: "privilege", Level: Red, Commands: []string{"sudo", "su", "doas", "pkexec"}},
+			Description: "Can erase a disk or a filesystem, or delete a whole tree of files, past undoing.",
+			Commands:    []string{"mkfs", "mkfs.*", "wipefs", "fdisk", "sfdisk", "parted", "dd"},
+			Flagged:     []Flagged{{Command: "rm", Flags: [][]string{{"-r", "-R", "--recursive"}, {"-f", "--force"}}}}},
+		{Name: "power", Level: Red,
+			Description: "Shuts the machine down or restarts it: everything running on it stops.",
+			Commands:    []string{"shutdown", "reboot", "poweroff", "halt"}},
+		{Name: "privilege", Level: Red,
+			Description: "Runs as another user, usually root: past the agent's own reach on that machine.",
+			Commands:    []string{"sudo", "su", "doas", "pkexec"}},
 		{Name: "control-plane", Level: Red,
-			Tools: []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.set_operator_trigger", "pao.fire_trigger"}},
+			Description: "Starts or stops agents, or sets work and triggers that run as the operator.",
+			Tools:       []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.set_operator_trigger", "pao.fire_trigger"}},
 		// The tools a node posts publicly with are its own upstream servers',
 		// which pao cannot name ahead of time; an upstream tool is yellow
 		// anyway unless the node reads it as a read.
@@ -110,11 +178,12 @@ func WithGroups(configured []Group) []Group {
 	return out
 }
 
-// toolLevel is the highest level of a group naming tool, and that group.
-func (g *Gate) toolLevel(tool string) (Level, string) {
+// toolLevel is the highest level of a group naming a call of tool with this
+// input, by the tool's name or a match on its input, and that group.
+func (g *Gate) toolLevel(tool, input string) (Level, string) {
 	best, in := Green, ""
 	for _, gr := range g.Groups {
-		if gr.Level > best && anyMatch(gr.Tools, tool) {
+		if gr.Level > best && gr.names(tool, input) {
 			best, in = gr.Level, gr.Name
 		}
 	}
@@ -283,21 +352,16 @@ func upstream(tool string) bool {
 // groups whether it runs here or on another host.
 func (g *Gate) level(req Request, act action.Action) (Level, string) {
 	switch req.Tool {
-	case action.ShellTool:
-		if why := g.redUnresolved(act); why != "" {
-			return Red, why
+	case action.ShellTool, action.ExecAction:
+		l, why := g.commandsLevel(req, act)
+		// A group may name the tool itself, or its calls by their input
+		// (ADR-0114 point 6), as for any other tool.
+		if tl, in := g.toolLevel(req.Tool, act.Input); tl > l {
+			l, why = tl, req.Tool+" is in "+in
 		}
-		return g.linesLevel(act.Commands, where)
-	case action.ExecAction:
-		ex, err := action.OfExec(req.Tool, req.Input)
-		if err != nil || ex.Target == nil {
-			return Green, ""
-		}
-		// The exec tool's commands carry no host; the call names it.
-		on := "on " + ex.Target.String()
-		return g.linesLevel(ex.Commands, func(action.Command) string { return on })
+		return l, why
 	}
-	l, in := g.toolLevel(req.Tool)
+	l, in := g.toolLevel(req.Tool, act.Input)
 	if l == Red {
 		return Red, req.Tool + " is in " + in
 	}
@@ -316,6 +380,24 @@ func (g *Gate) level(req Request, act action.Action) (Level, string) {
 		return Yellow, ""
 	}
 	return Green, ""
+}
+
+// commandsLevel is the level of the commands a shell line or an exec call
+// runs, and why.
+func (g *Gate) commandsLevel(req Request, act action.Action) (Level, string) {
+	if req.Tool == action.ShellTool {
+		if why := g.redUnresolved(act); why != "" {
+			return Red, why
+		}
+		return g.linesLevel(act.Commands, where)
+	}
+	ex, err := action.OfExec(req.Tool, req.Input)
+	if err != nil || ex.Target == nil {
+		return Green, ""
+	}
+	// The exec tool's commands carry no host; the call names it.
+	on := "on " + ex.Target.String()
+	return g.linesLevel(ex.Commands, func(action.Command) string { return on })
 }
 
 // redUnresolved says why a line pao could not resolve is red, or "" when it
@@ -348,4 +430,70 @@ func (g *Gate) redUnresolved(act action.Action) string {
 func (g *Gate) redProgram(name string) bool {
 	l, _ := g.programLevel(name)
 	return l == Red
+}
+
+// described are the descriptions of every yellow or red group that names the
+// action, each once, in the groups' order (ADR-0114 point 5): not only the
+// group that set its level, so a line that both raises privilege and
+// restarts the machine states both.
+func (g *Gate) described(req Request, act action.Action) []string {
+	var named []string
+	add := func(gr Group) {
+		if gr.Level > Green && gr.Description != "" && !slices.Contains(named, gr.Description) {
+			named = append(named, gr.Description)
+		}
+	}
+	var cmds []action.Command
+	var words []string
+	switch req.Tool {
+	case action.ShellTool:
+		cmds = act.Commands
+		if act.Refused != nil {
+			here, there := atSSH(act.Input)
+			words = append(here, there...)
+		}
+	case action.ExecAction:
+		if ex, err := action.OfExec(req.Tool, req.Input); err == nil {
+			cmds = ex.Commands
+		}
+	}
+	for _, gr := range g.Groups {
+		switch {
+		case gr.names(req.Tool, act.Input):
+			add(gr)
+		case gr.namesAny(cmds):
+			add(gr)
+		case gr.Level == Red && slices.ContainsFunc(words, func(w string) bool { return anyMatch(gr.Commands, filepath.Base(w)) }):
+			// a line pao could not resolve is red by the words a red group
+			// names (ADR-0105 point 5)
+			add(gr)
+		}
+	}
+	return named
+}
+
+// namesAny reports whether the group names a program any of cmds runs: the
+// program, a wrapper pao followed into it, sudo when it runs under sudo, or a
+// flagged program with its options, as commandLevel reads them.
+func (gr Group) namesAny(cmds []action.Command) bool {
+	for _, c := range cmds {
+		bin := filepath.Base(c.Binary)
+		if anyMatch(gr.Commands, bin) {
+			return true
+		}
+		for _, w := range c.Via {
+			if anyMatch(gr.Commands, filepath.Base(w.Name)) {
+				return true
+			}
+		}
+		if (c.Sudo || c.SudoUser != "") && anyMatch(gr.Commands, "sudo") {
+			return true
+		}
+		for _, f := range gr.Flagged {
+			if f.matches(bin, c.Args) {
+				return true
+			}
+		}
+	}
+	return false
 }

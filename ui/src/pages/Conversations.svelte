@@ -77,7 +77,7 @@
     // the chips' deny and ask marks; the page works without them
     try {
       const [bs, fs] = await Promise.all([bundles(), fences()]);
-      marks = new Map(bs.map((b) => [b.name, tagRules(b, b.name, fs)]));
+      marks = new Map(bs.map((b) => [b.name, tagRules(b, fs)]));
     } catch (err) {
       onLost(err);
     }

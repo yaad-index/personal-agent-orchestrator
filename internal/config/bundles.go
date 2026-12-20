@@ -31,9 +31,18 @@ type Bundle struct {
 	// the tag reaches with the exec tool, and the commands it may run there.
 	// A tag with one carries the exec tool.
 	Exec *action.Scope `yaml:"exec"`
-	// Policy are rules on the bundle's tools. Each binds its tool for every
-	// caller, whichever tag gave it the tool (point 4).
+	// Policy is the older form of a tag's rules, a deny or an ask on one of
+	// its tools. A tag now carries danger groups instead (ADR-0114), and
+	// `pao config migrate` converts the one to the other; a tag still
+	// carrying it is refused at load.
 	Policy []BundleRule `yaml:"policy"`
+	// Groups are the tag's danger groups by name (ADR-0114 point 1), each
+	// with a level, naming the tag's own tools, calls of them by their input,
+	// and programs. Each binds what it names for every caller, whichever tag
+	// gave the tool (ADR-0065 point 4). A tag's group names are its own: one
+	// never stands for a node's or a shipped group of the same name, so a
+	// tag only ever raises a level (ADR-0114 point 3).
+	Groups map[string]DangerGroup `yaml:"groups"`
 	// Skills are the names of the skills the tag carries, each looked up in
 	// the skills sources of the agent carrying it (ADR-0070 point 2).
 	Skills []string `yaml:"skills"`
@@ -185,8 +194,8 @@ func within(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
-// BundleRule is a deny or an ask on one of the bundle's tools. A bundle never
-// allows: its tools are the capability, and a rule only narrows them.
+// BundleRule is a deny or an ask on one of the bundle's tools, the older form
+// of a tag's rules.
 type BundleRule struct {
 	Tool string `yaml:"tool"`
 	// Match is a regular expression over the call's canonical input, as a
@@ -194,6 +203,10 @@ type BundleRule struct {
 	Match  string      `yaml:"match"`
 	Effect gate.Effect `yaml:"effect"`
 }
+
+// ErrLegacyTagPolicy is a configuration whose tag still holds deny or ask
+// rules.
+var ErrLegacyTagPolicy = errors.New("a tag's deny and ask rules are now danger groups on the tag (ADR-0114), both red: asked in every mode; run `pao config migrate <config>` to convert, and put a refusal that must hold outright in the node's policy file")
 
 // ErrLegacyToolTags is a configuration that still gives an upstream tool its
 // tags one tool at a time: a tool is now in the bundles that list it, and
@@ -259,16 +272,29 @@ func checkBundles(o Orchestrator) error {
 			}
 			named[s] = true
 		}
-		for i, r := range b.Policy {
-			switch {
-			case !carried[r.Tool]:
-				return fmt.Errorf("%s.policy[%d]: tool %q is not one of the tag's tools", at, i, r.Tool)
-			case r.Effect != gate.EffectDeny && r.Effect != gate.EffectAsk:
-				return fmt.Errorf("%s.policy[%d]: effect must be deny or ask: a tag's rules only narrow what it carries", at, i)
+		if len(b.Policy) > 0 {
+			return fmt.Errorf("%s.policy: %w", at, ErrLegacyTagPolicy)
+		}
+		for _, g := range slices.Sorted(maps.Keys(b.Groups)) {
+			d := b.Groups[g]
+			gat := fmt.Sprintf("%s.groups.%s", at, g)
+			if !namePattern.MatchString(g) {
+				return fmt.Errorf("%s: a group must be lowercase letters, digits, '-' or '_'", gat)
 			}
-			rule := gate.Rule{Tool: r.Tool, Match: r.Match, Effect: r.Effect}
-			if err := rule.Check(); err != nil {
-				return fmt.Errorf("%s.policy[%d]: %w", at, i, err)
+			if err := d.check(); err != nil {
+				return fmt.Errorf("%s: %w", gat, err)
+			}
+			// a tag's group names the tag's own tools, by name, as its rules
+			// did: what it carries is what it may classify
+			for i, t := range d.Tools {
+				if !carried[t] {
+					return fmt.Errorf("%s.tools[%d]: tool %q is not one of the tag's tools", gat, i, t)
+				}
+			}
+			for i, m := range d.Matches {
+				if !carried[m.Tool] {
+					return fmt.Errorf("%s.matches[%d]: tool %q is not one of the tag's tools", gat, i, m.Tool)
+				}
 			}
 		}
 	}
@@ -306,18 +332,24 @@ func (o Orchestrator) BundlesOf(tool string) []string {
 	return out
 }
 
-// BundleRules are the tags' rules as the gate reads them, each on the tool as
-// the gate names it, by toolAction. The gate counts them among its builtin
-// rules, which no stored rule can stand for.
-func (o Orchestrator) BundleRules(toolAction func(string) string) []gate.Rule {
-	var out []gate.Rule
-	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
-		for _, r := range o.Tags[name].Policy {
-			out = append(out, gate.Rule{Tool: toolAction(r.Tool), Match: r.Match, Effect: r.Effect})
+// DangerGroups are the node's danger groups (Gate.DangerGroups) and every
+// tag's after them, each tag's named "<tag>/<group>" and naming its tools as
+// the gate names them, by toolAction (ADR-0114). A tag's group binds every
+// caller, not only the agents carrying the tag (ADR-0065 point 4), and since
+// no node group name holds a '/', it never replaces one: it only adds.
+func (o Orchestrator) DangerGroups(toolAction func(string) string) []gate.Group {
+	out := o.Gate.DangerGroups()
+	for _, tag := range slices.Sorted(maps.Keys(o.Tags)) {
+		groups := o.Tags[tag].Groups
+		for _, g := range slices.Sorted(maps.Keys(groups)) {
+			out = append(out, groups[g].group(TagGroupName(tag, g), toolAction))
 		}
 	}
 	return out
 }
+
+// TagGroupName is how the gate names a tag's group: by its tag and its name.
+func TagGroupName(tag, group string) string { return tag + "/" + group }
 
 // giveToolsTheirTags sets each upstream tool's tags to the bundles that carry
 // it, so access reads a tool's tags as before.
