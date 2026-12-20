@@ -153,9 +153,11 @@ func ShippedGroups() []Group {
 		// The tools a node posts publicly with are its own upstream servers',
 		// which pao cannot name ahead of time; an upstream tool is yellow
 		// anyway unless the node reads it as a read.
-		{Name: "public-writes", Level: Yellow},
+		{Name: "public-writes", Level: Yellow,
+			Description: "Posts publicly as the operator: others can see it, and it may not be taken back."},
 		{Name: "pao-writes", Level: Yellow,
-			Tools: []string{"pao.route", "pao.create_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.release_task"}},
+			Description: "Sends a message on, or creates or changes a task, which another agent may then act on.",
+			Tools:       []string{"pao.route", "pao.create_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.release_task"}},
 	}
 }
 
