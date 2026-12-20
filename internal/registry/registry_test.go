@@ -63,6 +63,33 @@ func TestSetState(t *testing.T) {
 	assert.Error(t, r.SetState("missing", core.Running))
 }
 
+func TestAStaleMarkHoldsUntilTheLinkIsNewOrTheStateChanges(t *testing.T) {
+	r := New()
+	require.NoError(t, r.Add(core.Profile{Name: "a"}))
+	require.NoError(t, r.Add(core.Profile{Name: "b"}))
+	assert.False(t, r.Stale("a"), "no agent starts stale")
+
+	r.MarkStale("a")
+	r.MarkStale("missing")
+	assert.True(t, r.Stale("a"))
+	assert.False(t, r.Stale("b"), "the mark is the agent's own")
+	assert.False(t, r.Stale("missing"))
+	all := r.All()
+	assert.True(t, all[0].Stale, "a snapshot carries it")
+	assert.False(t, all[1].Stale)
+
+	assert.True(t, r.ClearStale("a"), "cleared, and it was set")
+	assert.False(t, r.Stale("a"))
+	assert.False(t, r.ClearStale("a"), "nothing left to clear")
+	assert.False(t, r.ClearStale("missing"))
+
+	for _, s := range []core.State{core.Running, core.Stopped} {
+		r.MarkStale("a")
+		require.NoError(t, r.SetState("a", s))
+		assert.False(t, r.Stale("a"), "an agent pao starts or stops has no old link: %v", s)
+	}
+}
+
 func TestAddTempAndRemove(t *testing.T) {
 	r := New()
 	require.NoError(t, r.Add(core.Profile{Name: "static"}))

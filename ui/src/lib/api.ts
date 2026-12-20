@@ -72,6 +72,9 @@ export interface Agent {
   // mode_unconfined is set where the mode in effect is auto but the agent's
   // session was not started confined, so it is asked as in ask mode
   mode_unconfined?: boolean;
+  // stale is set on an agent taken back after a restart of pao that has not
+  // reached pao on a new link since (ADR-0051 point 4)
+  stale?: boolean;
 }
 
 // AgentMode is an agent's own mode, the mode in effect, and the tags the mode

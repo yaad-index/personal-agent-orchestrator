@@ -103,9 +103,11 @@ func (c KillCmd) run(w io.Writer) error {
 	return err
 }
 
-// AgentsCmd lists the temporary agents and their status flags.
+// AgentsCmd lists the temporary agents and their status flags, and with --all
+// the node's configured agents too.
 type AgentsCmd struct {
 	NodeFlags
+	All bool `help:"Also list the node's configured agents."`
 }
 
 // Run implements agents.
@@ -122,17 +124,44 @@ func (c AgentsCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var configured []local.NodeAgentJSON
+	if c.All {
+		info, err := cl.Node(ctx)
+		if err != nil {
+			return err
+		}
+		for _, a := range info.Agents {
+			if !a.Temporary {
+				configured = append(configured, a)
+			}
+		}
+	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	// A configured agent has no flag, recipe or channel of a temporary one.
+	for _, a := range configured {
+		if _, err := fmt.Fprintf(tw, "%s\t-\t%s\t-\t-\t-%s\n", a.Name, a.State, staleMark(a.Stale)); err != nil {
+			return err
+		}
+	}
 	for _, a := range agents {
 		node := a.Node
 		if node == "" {
 			node = "-"
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", a.Name, a.Flag, a.State, a.Recipe, a.Channel, node); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Recipe, a.Channel, node, staleMark(a.Stale)); err != nil {
 			return err
 		}
 	}
 	return tw.Flush()
+}
+
+// staleMark is the last column of a listed agent taken back after a restart,
+// and not on a new link to pao since; empty for any other.
+func staleMark(stale bool) string {
+	if stale {
+		return "\tstale link: restart advised"
+	}
+	return ""
 }
 
 // HarvestsCmd groups the commands on harvested outputs.

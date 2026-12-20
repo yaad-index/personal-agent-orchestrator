@@ -40,6 +40,10 @@ type NodeAgentJSON struct {
 	// ModeUnconfined is set where Mode is auto or skip but the agent's session was
 	// not started confined, so it is asked as in ask mode.
 	ModeUnconfined bool `json:"mode_unconfined,omitempty"`
+	// Stale says the agent was taken back after a restart of pao and has not
+	// reached pao on a new link since: until it is restarted, pao's tools may
+	// be out of its reach (ADR-0051 point 4).
+	Stale bool `json:"stale,omitempty"`
 }
 
 // Node reads what the node is and the agents it holds.
