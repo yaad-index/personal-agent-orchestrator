@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.15.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.15.0...pao-v0.15.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **backend:** isolate skills by what loads, keep slash commands (ADR-0117) ([#516](https://github.com/yaad-index/personal-agent-orchestrator/issues/516)) ([fa5f266](https://github.com/yaad-index/personal-agent-orchestrator/commit/fa5f2661fb289c5fd68e696bb82dee4a4811f5a4))
+* **claudecode:** answer the workspace-trust question on every start ([#546](https://github.com/yaad-index/personal-agent-orchestrator/issues/546)) ([e3b0884](https://github.com/yaad-index/personal-agent-orchestrator/commit/e3b08847f52a7760be83ea09763bf8735cde5ff3))
+* **trigger:** a firing always makes its task; one runs at a time ([#547](https://github.com/yaad-index/personal-agent-orchestrator/issues/547)) ([2457f15](https://github.com/yaad-index/personal-agent-orchestrator/commit/2457f1525707f420b48c79ba21cba5de81a5d184))
+
 ## [0.15.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.14.0...pao-v0.15.0) (2026-12-20)
 
 
