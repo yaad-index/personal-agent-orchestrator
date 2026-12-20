@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.13.0...pao-v0.14.0) (2026-12-20)
+
+
+### Features
+
+* **gate:** a tag carries danger groups with descriptions (ADR-0114) ([#500](https://github.com/yaad-index/personal-agent-orchestrator/issues/500)) ([6d63c90](https://github.com/yaad-index/personal-agent-orchestrator/commit/6d63c90ee6ed56505cb7984fed1a84f70a182f49))
+* **ui:** show a tag's folder mounts where its grants are shown ([#497](https://github.com/yaad-index/personal-agent-orchestrator/issues/497)) ([3eeeda9](https://github.com/yaad-index/personal-agent-orchestrator/commit/3eeeda9f2d980e9da98d6c0d28fd7a346fb3bc30))
+
 ## [0.13.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.12.0...pao-v0.13.0) (2026-12-19)
 
 
