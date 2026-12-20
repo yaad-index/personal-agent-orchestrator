@@ -77,6 +77,9 @@ type Dispatcher struct {
 	OneOffs OneOffs
 	// Liveness, when set, says whether an assignee has gone quiet.
 	Liveness Liveness
+	// Gone, when set, says a one-off assignee's session is known to be gone:
+	// its task is released, or failed once it has used up its attempts.
+	Gone func(ctx context.Context, agent string) bool
 	// Injected, when set, gives the variable an agent holds a secret's
 	// placeholder in and the hosts its value is put in at (ADR-0109), for
 	// the brief.
@@ -146,22 +149,45 @@ func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
 
 // Pass dispatches the open tasks once, the oldest first.
 func (d *Dispatcher) Pass(ctx context.Context) {
+	// Read before the tasks, so a one-off that finishes starting meanwhile is
+	// seen either still starting or with its task assigned, never neither.
+	starting := d.inFlightSet(d.spawning)
 	all, err := d.Svc.Store.List()
 	if err != nil {
 		slog.Warn("dispatch: some task files could not be read", "error", err)
 	}
 	busy := map[string]bool{}
+	// running holds, for each trigger, the one of its tasks that has an agent,
+	// or one starting for it: a trigger's tasks run one at a time (ADR-0060
+	// point 5, as amended).
+	running := map[string]string{}
 	var open []Task
 	for _, e := range all {
 		t := e.Task
 		switch {
 		case t.Assignee != "" && !t.stopped():
+			if d.assigneeGone(ctx, t) {
+				// Released, or failed, it keeps its trigger's turn for this
+				// pass while what is left of its one-off is removed.
+				holdTrigger(running, t)
+				d.startRemoval(ctx, t.ID)
+				continue
+			}
 			busy[t.Assignee] = true
+			holdTrigger(running, t)
 			d.watch(t)
 			d.recheckOneOff(ctx, t)
 		case t.Assignee != "" && t.OneOff && !t.Removed:
+			if t.Released && !t.Status.Terminal() {
+				// Released, it keeps its trigger's turn until its one-off is
+				// removed and it is dispatched afresh.
+				holdTrigger(running, t)
+			}
 			d.startRemoval(ctx, t.ID)
 		case e.Folder == FolderOpen && t.Status == Open && t.Assignee == "":
+			if starting[t.ID] {
+				holdTrigger(running, t)
+			}
 			open = append(open, t)
 		}
 	}
@@ -181,7 +207,19 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if d.inFlight(d.spawning, t.ID) {
+		// The first of a trigger's tasks in this order takes its turn; the
+		// rest wait behind it, whether it is dispatched now or not.
+		if t.Trigger != "" {
+			if first, ok := running[t.Trigger]; ok && first != t.ID {
+				d.wait(t.ID, fmt.Sprintf("task %s of trigger %s is not over, and a trigger's tasks run one at a time", first, t.Trigger))
+				continue
+			}
+			running[t.Trigger] = t.ID
+		}
+		// The set read before the tasks: a one-off that finished starting
+		// since has its task assigned, which the list read may not show, and
+		// a second would be started for it.
+		if starting[t.ID] {
 			continue
 		}
 		// A task is no stronger than its owner now: one whose owner lost a tag
@@ -219,6 +257,17 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
+	}
+}
+
+// holdTrigger marks t as the task of its trigger that holds the trigger's
+// turn, unless one already does.
+func holdTrigger(running map[string]string, t Task) {
+	if t.Trigger == "" {
+		return
+	}
+	if _, ok := running[t.Trigger]; !ok {
+		running[t.Trigger] = t.ID
 	}
 }
 

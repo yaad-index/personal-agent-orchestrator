@@ -253,7 +253,7 @@ func TestAFailedSpawnIsNotedAndTheTaskStaysOpen(t *testing.T) {
 	})
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
-	assert.Equal(t, "waiting: a one-off from recipe writer could not be started: request denied: operator said no", got.Log[len(got.Log)-1].Text)
+	assert.Equal(t, "waiting: a one-off from recipe writer could not be started: request denied: operator said no (attempt 1 of 3)", got.Log[len(got.Log)-1].Text)
 }
 
 func TestOneSpawnAtATimePerTask(t *testing.T) {

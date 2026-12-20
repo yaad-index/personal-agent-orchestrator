@@ -37,17 +37,15 @@ func TestTheOperatorMakesAndFiresATriggerWhichMakesAnOrdinaryTask(t *testing.T) 
 	require.NoError(t, err)
 	assert.Contains(t, got.Description, "queue depth 41")
 
-	_, err = n.client.FireTrigger(ctx, "queue", "")
-	assert.ErrorContains(t, err, "409", "its last task is not over")
-	_, err = n.client.CancelTask(ctx, made.ID, "")
-	require.NoError(t, err)
-	_, err = n.client.FireTrigger(ctx, "queue", "")
-	require.NoError(t, err, "once it is over, it fires again")
+	again, err := n.client.FireTrigger(ctx, "queue", "")
+	require.NoError(t, err, "a firing while its last task is not over makes its task all the same")
+	assert.NotEqual(t, made.ID, again.ID)
+	assert.Equal(t, "queue", again.Trigger)
 
 	list, err := n.client.Triggers(ctx)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
-	assert.Len(t, list[0].Log, 4, "made, fired, skipped, fired")
+	assert.Len(t, list[0].Log, 3, "made, fired, fired: no firing is skipped")
 
 	_, err = n.client.FireTrigger(ctx, "nope", "")
 	assert.ErrorContains(t, err, "404")
@@ -131,8 +129,12 @@ func TestACallTriggerIsFiredByItsKeyAloneNeverTheOperatorsToken(t *testing.T) {
 	assert.Contains(t, got.Description, "disk full on db1")
 	assert.Equal(t, "operator", got.Owner)
 
-	code, _ = signal(t, n, "alert", key, "again")
-	assert.Equal(t, http.StatusConflict, code, "its last task is not over")
+	code, body = signal(t, n, "alert", key, "again")
+	require.Equal(t, http.StatusAccepted, code, "a call while its last task is not over makes its task all the same")
+	var again local.CalledJSON
+	require.NoError(t, json.Unmarshal([]byte(body), &again))
+	_, err = n.client.CancelTask(ctx, again.Task, "")
+	require.NoError(t, err)
 
 	fresh, err := n.client.RotateTriggerKey(ctx, "alert")
 	require.NoError(t, err)

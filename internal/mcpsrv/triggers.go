@@ -71,7 +71,7 @@ func (s *Server) addTriggerTools(srv *mcp.Server) {
 	}, s.setOperatorTrigger)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolFireTrigger,
-		Description: "Only for an agent carrying a task-admin tag: ask to fire the operator's manual trigger now, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A trigger whose last task is not over skips the firing. Every firing goes to the gate; an unanswered question refuses it.",
+		Description: "Only for an agent carrying a task-admin tag: ask to fire the operator's manual trigger now, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A firing always makes its task; a trigger's tasks run one at a time, in the order made. Every firing goes to the gate; an unanswered question refuses it.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.fireTrigger)
 }

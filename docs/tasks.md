@@ -258,7 +258,8 @@ pao triggers remove weekly-report
 
 - A schedule is one of `daily`, `weekly` or `every`. `daily` and `weekly` follow the node's clock, so a firing stays at its time of day across a change to or from summer time. `weekly` names a day by its first three letters, in any case. `every` counts from the last firing.
 - pao checks schedules about once a minute, so a firing may come a minute or two late. Exact-time work belongs to the system's own scheduler. A trigger whose times were missed while pao was down fires once at start, for the latest of them.
-- A trigger does not fire while the last task it made is not over. The skipped firing is recorded in its log, and firing it by hand is refused until that task is done, failed or canceled.
+- Every firing makes its task, even while an earlier task of the same trigger is not over; nothing is refused. A trigger's tasks run one at a time, in the order they were made (a higher priority first, as for every task): the next is dispatched once the one before it is done, failed or canceled. A task waiting its turn stays open, and its log says which task it waits for.
+- A task whose one-off cannot be started, or is not ready in time, is tried again after five minutes; one whose one-off goes away while it holds the task is released and dispatched afresh. Each counts as an attempt: after three, the task fails, its owner is told why, and the trigger's next task goes on.
 - The owner must hold every tag of the task when the trigger is set, and again each time it fires. If the owner has lost one, the trigger is paused, it makes no task, and the operator is told. `pao triggers resume` makes it active again once the tag is held; the times it missed while paused are not fired.
 - A payload given when firing is put in the task's description, as text to read. It changes nothing else about the task.
 - Removing a trigger leaves the tasks it made as they are.
@@ -300,7 +301,7 @@ Authorization: Bearer <key>
 the body: text the task is given to read
 ```
 
-The answer is `202` with the id of the task it made, `409` if the trigger's last task is not over or the trigger is paused, and `401` for anything else: a wrong key, or no call trigger of that name. A key fires its own trigger and nothing else. The operator's token is not a key, and a key gives no other access to pao. `pao triggers key alert` replaces the key; from then on the old one fires nothing. The call reaches pao's own listener, on localhost unless `listen` says otherwise, so a system elsewhere needs a way to that address. A payload is at most 4 KiB.
+The answer is `202` with the id of the task it made, `409` if the trigger is paused, and `401` for anything else: a wrong key, or no call trigger of that name. A key fires its own trigger and nothing else. The operator's token is not a key, and a key gives no other access to pao. `pao triggers key alert` replaces the key; from then on the old one fires nothing. The call reaches pao's own listener, on localhost unless `listen` says otherwise, so a system elsewhere needs a way to that address. A payload is at most 4 KiB.
 
 ## Secrets
 

@@ -26,9 +26,6 @@ type fakeTasks struct {
 	made  []task.Task
 	n     int
 	state map[string]task.Status
-	// getErr, when set, is what reading a task answers; askedAs who read it
-	getErr  error
-	askedAs []access.Subject
 	// admin are the task-admin tags, and admins the agents carrying one
 	admin  []string
 	admins []string
@@ -67,20 +64,6 @@ func (f *fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (t
 	f.made = append(f.made, t)
 	f.state[t.ID] = task.Open
 	return t, nil
-}
-
-func (f *fakeTasks) Get(_ context.Context, who access.Subject, id string) (task.Entry, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.askedAs = append(f.askedAs, who)
-	if f.getErr != nil {
-		return task.Entry{}, f.getErr
-	}
-	st, ok := f.state[id]
-	if !ok {
-		return task.Entry{}, task.ErrNotFound
-	}
-	return task.Entry{Task: task.Task{ID: id, Status: st}}, nil
 }
 
 func (f *fakeTasks) Unauthorized(t task.Task) (string, bool) {
@@ -209,7 +192,7 @@ func TestATriggerWhoseTaskWouldCarryATaskAdminTagIsRefused(t *testing.T) {
 	assert.NoError(t, err, "a trigger without it is made as before")
 }
 
-func TestATriggerWhoseLastTaskIsOpenSkipsAndSaysSo(t *testing.T) {
+func TestATriggerFiresWhileItsLastTaskIsOpen(t *testing.T) {
 	e, ft, clk, _ := engine(t)
 	_, _, err := e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Every: "1h"}))
 	require.NoError(t, err)
@@ -217,24 +200,22 @@ func TestATriggerWhoseLastTaskIsOpenSkipsAndSaysSo(t *testing.T) {
 	e.Pass(context.Background())
 	clk.t = clk.t.Add(time.Hour)
 	e.Pass(context.Background())
-	assert.Len(t, ft.made, 1, "the first task is still open")
-	got, _ := e.Store.Get("weekly")
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "skipped a time firing: its last task "+ft.made[0].ID+" is open")
+	require.Len(t, ft.made, 2, "the first task still open does not stop the second")
 	clk.t = clk.t.Add(10 * time.Minute)
 	e.Pass(context.Background())
-	got2, _ := e.Store.Get("weekly")
-	assert.Len(t, got2.Log, len(got.Log), "the skipped time is not tried again on every pass")
+	assert.Len(t, ft.made, 2, "a time that fired is not fired again on every pass")
 
-	_, err = e.Fire(context.Background(), "weekly", "")
-	assert.ErrorIs(t, err, ErrBusy, "by hand too")
-
-	ft.finish(ft.made[0].ID)
-	_, err = e.Fire(context.Background(), "weekly", "")
-	require.NoError(t, err)
-	assert.Len(t, ft.made, 2)
+	made, err := e.Fire(context.Background(), "weekly", "")
+	require.NoError(t, err, "by hand too")
+	assert.Len(t, ft.made, 3)
+	got, _ := e.Store.Get("weekly")
+	assert.Equal(t, made.ID, got.LastTask, "the last task is the newest firing's")
+	for _, m := range ft.made {
+		assert.Equal(t, "weekly", m.Trigger, "each carries its trigger, which dispatch runs one at a time")
+	}
 }
 
-func TestTwoSignalsAtOnceMakeOneTask(t *testing.T) {
+func TestTwoSignalsAtOnceMakeATaskEach(t *testing.T) {
 	e, ft, _, _ := engine(t)
 	_, _, err := e.Set(access.Operator, report("now", Signal{Kind: SignalManual}))
 	require.NoError(t, err)
@@ -248,15 +229,15 @@ func TestTwoSignalsAtOnceMakeOneTask(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	assert.Len(t, ft.made, 1, "the rest found its task open")
-	busy := 0
 	for _, err := range errs {
-		if err != nil {
-			require.ErrorIs(t, err, ErrBusy)
-			busy++
-		}
+		require.NoError(t, err)
 	}
-	assert.Equal(t, 7, busy)
+	assert.Len(t, ft.made, 8, "no firing is refused")
+	ids := map[string]bool{}
+	for _, m := range ft.made {
+		ids[m.ID] = true
+	}
+	assert.Len(t, ids, 8, "each its own task")
 }
 
 func TestAFiringWhoseOwnerLostATagPausesTheTriggerAndTellsTheOperator(t *testing.T) {
@@ -393,7 +374,7 @@ func TestACallTriggersKeyIsShownOnceKeptAsAHashAndFiresItAlone(t *testing.T) {
 	assert.Equal(t, "alert", made.Trigger)
 	assert.Contains(t, made.Description, "disk full")
 	_, err = e.FireCall(context.Background(), "alert", key, "")
-	assert.ErrorIs(t, err, ErrBusy, "a call is a firing like any other")
+	require.NoError(t, err, "a call while its last task is open makes a task too")
 	ft.finish(made.ID)
 
 	fresh, err := e.RotateKey("alert")
@@ -443,29 +424,6 @@ func TestAPayloadIsCutAtACharacterNotInsideOne(t *testing.T) {
 	assert.True(t, utf8.ValidString(got), "no broken character at the cut")
 	assert.True(t, strings.HasSuffix(got, strings.Repeat("a", 10)), "the straddling character is left out whole")
 	assert.Equal(t, "d", withPayload("d", ""))
-}
-
-func TestALastTaskThatCannotBeReadIsTakenAsNotOverAndOneThatIsGoneIsOver(t *testing.T) {
-	e, ft, _, _ := engine(t)
-	_, _, err := e.Set(access.Operator, report("q", Signal{Kind: SignalManual}))
-	require.NoError(t, err)
-	_, err = e.Fire(context.Background(), "q", "")
-	require.NoError(t, err)
-	ft.finish(ft.made[0].ID)
-
-	ft.getErr = errors.New("disk on fire")
-	_, err = e.Fire(context.Background(), "q", "")
-	assert.ErrorIs(t, err, ErrBusy, "fails closed: no second task while the first's state is unknown")
-	assert.Len(t, ft.made, 1)
-	got, _ := e.Store.Get("q")
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "could not be read")
-
-	ft.getErr = task.ErrNotFound
-	_, err = e.Fire(context.Background(), "q", "")
-	require.NoError(t, err, "a task that is gone is over")
-	for _, who := range ft.askedAs {
-		assert.Equal(t, access.Operator, who, "read as its owner, the operator here")
-	}
 }
 
 func TestTheStandInComparedForAMissingTriggerIsNoKey(t *testing.T) {
