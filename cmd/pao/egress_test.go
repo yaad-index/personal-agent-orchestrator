@@ -20,6 +20,7 @@ func TestAPaneCommandParsesBackToItsSpec(t *testing.T) {
 		Socket:   "/state/egress/one-1/proxy.sock",
 		Mask:     []string{"/state", "/run/user/1000", "/odd path/it's, here"},
 		Keep:     []string{"/state/gate.sock", "/state/temp/one-1"},
+		Hide:     []string{"/home/u/.claude/skills", "/home/u/.claude/commands"},
 		Forwards: []confine.Forward{{Addr: "127.0.0.1:7433", Socket: "/state/mcp.sock"}},
 	}
 	inner := `claude --append-system-prompt 'say "hi"' --x`
@@ -39,6 +40,7 @@ func TestAPaneCommandParsesBackToItsSpec(t *testing.T) {
 	assert.Equal(t, spec.Socket, got.Socket)
 	assert.Equal(t, spec.Mask, got.Mask)
 	assert.Equal(t, spec.Keep, got.Keep)
+	assert.Equal(t, spec.Hide, got.Hide)
 	assert.Equal(t, []string{"127.0.0.1:7433=/state/mcp.sock"}, got.Forward)
 	assert.Equal(t, []string{"--", "sh", "-c", inner}, got.Command)
 }

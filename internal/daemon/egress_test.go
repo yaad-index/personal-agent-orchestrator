@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
@@ -456,4 +457,74 @@ func TestTheNodesSSHKeyIsResolvedForAnAgentsSSHAndForNoRun(t *testing.T) {
 	v, err = drv.Secrets.Resolve("api")
 	require.NoError(t, err)
 	assert.Equal(t, "v", string(v))
+}
+
+// skillPlane is autoPlane with the hides and the unconfined refusal of the
+// built-in backends, as the node wires them.
+func skillPlane(t *testing.T) *egressPlane {
+	t.Helper()
+	e, _ := autoPlane(t)
+	e.hides = func(p core.Profile) []string { return builtin.Table().HomeHides(p, e.home) }
+	e.unconfined = builtin.Table().CheckUnconfined
+	return e
+}
+
+// TestAConfinedAgentNotInheritingSkillsFindsTheUsersSkillsHidden pins ADR-0117
+// point 2: a confined agent whose profile does not inherit skills has the
+// user's skills and commands folders hidden, made first where there are none,
+// and one that inherits skills has them as they are.
+func TestAConfinedAgentNotInheritingSkillsFindsTheUsersSkillsHidden(t *testing.T) {
+	e := skillPlane(t)
+	skills, commands := filepath.Join(e.home, ".claude", "skills"), filepath.Join(e.home, ".claude", "commands")
+	require.NoError(t, os.MkdirAll(skills, 0o700))
+	hide := []string{"--hide '" + skills + "'", "--hide '" + commands + "'"}
+
+	for _, inherit := range [][]string{nil, {"settings"}} {
+		cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Backend: "claude-code", Workdir: t.TempDir(), Inherit: inherit}, "claude", nil)
+		require.NoError(t, err, inherit)
+		for _, want := range hide {
+			assert.Contains(t, cmd, want, inherit)
+		}
+		require.NoError(t, e.stop("auto-1"))
+	}
+	assert.DirExists(t, commands, "made, so one made while the agent runs is hidden too")
+
+	require.NoError(t, e.register("one-1"))
+	cmd, _, err := e.wrap(core.Profile{Name: "one-1", Backend: "claude-code", Workdir: t.TempDir()}, "claude", nil)
+	require.NoError(t, err)
+	require.NoError(t, e.stop("one-1"))
+	assert.Contains(t, cmd, hide[0], "a task-agent, confined without auto mode, too")
+
+	cmd, _, err = e.wrap(core.Profile{Name: "auto-2", Backend: "claude-code", Workdir: t.TempDir(), Inherit: []string{"skills"}}, "claude", nil)
+	require.NoError(t, err)
+	require.NoError(t, e.stop("auto-2"))
+	assert.NotContains(t, cmd, "--hide", "inheriting skills, it has the user's")
+}
+
+// TestAnUnconfinedAgentInheritingSettingsButNotSkillsIsRefused pins ADR-0117
+// point 3: with no namespace to hide the user's skills in and the user setting
+// source read, nothing keeps them out, so the agent does not start, and the
+// reason names the category.
+func TestAnUnconfinedAgentInheritingSettingsButNotSkillsIsRefused(t *testing.T) {
+	e := skillPlane(t)
+	_, _, err := e.wrap(core.Profile{Name: "careful", Backend: "claude-code", Inherit: []string{"settings"}}, "claude", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"careful" would run unconfined`)
+	assert.Contains(t, err.Error(), "cannot shut out skills")
+
+	e.why = errors.New("no user namespaces")
+	_, _, err = e.wrap(core.Profile{Name: "auto-1", Backend: "claude-code", Workdir: t.TempDir(), Inherit: []string{"settings"}}, "claude", nil)
+	assert.ErrorContains(t, err, "cannot shut out skills", "auto mode where the node cannot confine runs unconfined: refused as well")
+	e.why = nil
+
+	for _, inherit := range [][]string{nil, {"settings", "skills"}, {"skills"}, {"mcp"}} {
+		cmd, _, err := e.wrap(core.Profile{Name: "careful", Backend: "claude-code", Inherit: inherit}, "claude", nil)
+		require.NoError(t, err, inherit)
+		assert.Equal(t, "claude", cmd, inherit)
+		require.NoError(t, e.stop("careful"))
+	}
+	cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Backend: "claude-code", Workdir: t.TempDir(), Inherit: []string{"settings"}}, "claude", nil)
+	require.NoError(t, err, "confined, the hidden folders keep them out")
+	require.NoError(t, e.stop("auto-1"))
+	assert.Contains(t, cmd, "--hide")
 }

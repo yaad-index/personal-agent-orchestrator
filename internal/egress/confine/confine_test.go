@@ -157,6 +157,15 @@ func inside(act string) int {
 		}
 		b, err = os.ReadFile(os.Getenv("OPEN_FILE"))
 		return check(err == nil && string(b) == "visible", "an unmasked file reads %q, %v", b, err)
+	case "hidden":
+		if ents, err := os.ReadDir(os.Getenv("HIDDEN_DIR")); err != nil || len(ents) != 0 {
+			return check(false, "a hidden dir inside a kept one lists %d, %v", len(ents), err)
+		}
+		if _, err := os.Stat(os.Getenv("MISSING_DIR")); !errors.Is(err, os.ErrNotExist) {
+			return check(false, "a hidden path that does not exist shows: %v", err)
+		}
+		b, err := os.ReadFile(os.Getenv("KEPT_FILE"))
+		return check(err == nil && string(b) == "mine", "a kept dir's file reads %q, %v", b, err)
 	case "identity":
 		want, _ := strconv.Atoi(os.Getenv("WANT_UID"))
 		if os.Getuid() != want {
@@ -372,6 +381,20 @@ func TestConfined(t *testing.T) {
 		assert.FileExists(t, filepath.Join(work, "written"))
 		assert.NoFileExists(t, filepath.Join(work, ".settings", "new"))
 		assert.FileExists(t, gate)
+	})
+	t.Run("a hidden path stays hidden inside a kept directory", func(t *testing.T) {
+		home := t.TempDir()
+		kept := filepath.Join(home, ".backend")
+		hidden := filepath.Join(kept, "skills")
+		require.NoError(t, os.MkdirAll(filepath.Join(hidden, "theirs"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(kept, "state"), []byte("mine"), 0o600))
+		missing := filepath.Join(kept, "commands")
+		env := []string{"HIDDEN_DIR=" + hidden, "MISSING_DIR=" + missing, "KEPT_FILE=" + filepath.Join(kept, "state")}
+		s := Spec{Socket: sock, Mask: []string{home}, Keep: []string{kept}, Hide: []string{hidden, missing}}
+		assert.Equal(t, 0, run(t, self, s, "hidden", env...))
+		assert.NoDirExists(t, missing, "nothing is made on the host for a missing path")
+		masked := Spec{Socket: sock, Mask: []string{home, hidden}, Keep: []string{kept}}
+		assert.NotEqual(t, 0, run(t, self, masked, "hidden", env...), "only masked, the kept directory brings it back: the check can fail")
 	})
 	t.Run("masked paths are hidden and the rest is not", func(t *testing.T) {
 		assert.Equal(t, 0, run(t, self, spec, "masked", "MASKED_DIR="+maskedDir, "MASKED_FILE="+maskedFile, "OPEN_FILE="+openFile))

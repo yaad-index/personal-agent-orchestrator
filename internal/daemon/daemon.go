@@ -348,6 +348,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	egressPl.mode = modeOf(reg, cfg.Orchestrator.Tags)
 	egressPl.ssh = sshOf(cfg.Orchestrator, opts.Self)
 	egressPl.mounts = newTagMounts(cfg.Orchestrator)
+	egressPl.hides = func(p core.Profile) []string { return backends.Table().HomeHides(p, egressPl.home) }
+	egressPl.unconfined = backends.Table().CheckUnconfined
 	if err := egressPl.sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}

@@ -21,9 +21,11 @@ const Name = "claude-code"
 //   - instructions: claudeMdExcludes for the instruction files in each directory
 //     above the working directory and in the user's own configuration;
 //   - mcp: --strict-mcp-config, so only the configuration pao gives is read;
-//   - skills: --disable-slash-commands, which turns off the profile's own skills
-//     too, since Claude Code cannot tell the two apart, and CLAUDE_CODE_SYNC_SKILLS
-//     off, for skills synced from the account;
+//   - skills: the user's skills and commands folders hidden in a confined
+//     agent's namespace (see HomeHides), the user setting source left out with
+//     settings, and CLAUDE_CODE_SYNC_SKILLS off, for skills synced from the
+//     account (ADR-0117 point 2). Slash commands stay on: the built-ins are how
+//     pao compacts an agent, and the profile's own skills load (points 1 and 4);
 //   - settings: --setting-sources project,local, so the user's settings file is
 //     not read, and CLAUDE_CODE_SYNC_PLUGINS off, for plugins synced from the
 //     account;
@@ -35,7 +37,9 @@ const Name = "claude-code"
 // inheriting skills alone the skills synced from the account; the user's own
 // MCP servers and skills open only when settings is inherited too. Isolating
 // settings shuts them out with it: more is shut out than the profile asked,
-// never less.
+// never less. Inheriting settings but not skills leaves only the hidden
+// folders to keep the user's skills out, so such a profile runs confined or
+// not at all (ADR-0117 point 3).
 //
 // It always gives pao's MCP configuration and pao's gate hook. The hook is
 // given through --settings, which Claude Code applies whatever the setting
@@ -52,7 +56,9 @@ func (Adapter) DisablesTools() {}
 
 // owned are the options and environment variables the adapter sets, or that
 // change what Claude Code loads (--bare and --safe-mode also drop the hook that
-// is pao's gate).
+// is pao's gate). --disable-slash-commands is no longer set (ADR-0117 point
+// 1) but stays owned: a profile that set it would turn off the compact
+// command pao types into the agent's pane.
 var owned = []string{"--strict-mcp-config", "--mcp-config", "--disable-slash-commands", "--setting-sources", "--settings", "--bare", "--safe-mode", envSyncPlugins, envSyncSkills}
 
 // Claude Code's switches for loading plugins and skills synced from the user's
@@ -176,7 +182,8 @@ func (Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) 
 	}
 	args = append(args, "--mcp-config", MCPConfig(l.MCPServer))
 	if !inherits[backend.Skills] {
-		args = append(args, "--disable-slash-commands")
+		// The user's own skills are kept out by what loads, not by turning
+		// slash commands off (ADR-0117 points 1 and 2): see HomeHides.
 		env = append(env, envSyncSkills+"=0")
 	}
 	switch {

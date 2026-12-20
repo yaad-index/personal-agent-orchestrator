@@ -22,13 +22,44 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/shell"
 )
+
+// confineEnv carries a spec to this test binary run again to confine a
+// command under it, as pao's own binary is for an agent's pane.
+const confineEnv = "PAO_CONTRACT_CONFINE"
+
+func TestMain(m *testing.M) {
+	if confine.IsInner() {
+		os.Exit(confine.Inner())
+	}
+	if raw := os.Getenv(confineEnv); raw != "" {
+		_ = os.Unsetenv(confineEnv)
+		var s confine.Spec
+		if err := json.Unmarshal([]byte(raw), &s); err != nil {
+			_, _ = os.Stderr.WriteString("contract confine: " + err.Error() + "\n")
+			os.Exit(125)
+		}
+		self, err := os.Executable()
+		if err == nil {
+			var code int
+			if code, err = confine.Run(self, s); err == nil {
+				os.Exit(code)
+			}
+		}
+		_, _ = os.Stderr.WriteString("contract confine: " + err.Error() + "\n")
+		os.Exit(125)
+	}
+	os.Exit(m.Run())
+}
 
 // started is what one run of the real Claude Code CLI loaded, as it says in its
 // first event, and what it answered.
 type started struct {
 	MCPServers     []mcpServer       `json:"mcp_servers"`
 	Skills         []string          `json:"skills"`
+	SlashCommands  []string          `json:"slash_commands"`
 	PermissionMode string            `json:"permissionMode"`
 	MemoryPaths    map[string]string `json:"memory_paths"`
 	answer         string
@@ -45,6 +76,7 @@ type planted struct {
 	canary string // the word in the instruction files
 	mcp    string // a user-scope MCP server
 	skill  string // a user skill
+	cmd    string // a user command
 	mode   string // the permission mode the user's settings set
 }
 
@@ -53,11 +85,15 @@ func (s started) reached(p planted) map[backend.Category]bool {
 	return map[backend.Category]bool{
 		backend.Instructions: strings.Contains(s.answer, p.canary),
 		backend.MCP:          slices.ContainsFunc(s.MCPServers, func(m mcpServer) bool { return m.Name == p.mcp }),
-		backend.Skills:       slices.Contains(s.Skills, p.skill),
+		backend.Skills:       slices.Contains(s.Skills, p.skill) || slices.Contains(s.SlashCommands, p.skill) || slices.Contains(s.SlashCommands, p.cmd),
 		backend.Settings:     s.PermissionMode == p.mode,
 		backend.Memory:       s.MemoryPaths["auto"] != "",
 	}
 }
+
+// builtin is the backend's own command pao compacts an agent with: typed into
+// its pane, it must be one the agent has (ADR-0117 points 1 and 5).
+const builtin = "compact"
 
 // credentialVars are the variables the CLI takes a credential from. A hermetic
 // user environment has no login of its own, so the model is asked only when one
@@ -68,15 +104,19 @@ var credentialVars = []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"}
 // command and environment (ADR-0025 point 5), in a user environment the test
 // makes: a home directory of its own that holds something in every category.
 // It holds an instruction file at user level and one above the working
-// directory, a user-scope MCP server, a user skill, a user setting (a
-// permission mode) and the backend's own memory. The operator's own
+// directory, a user-scope MCP server, a user skill and a user command, a user
+// setting (a permission mode) and the backend's own memory. The operator's own
 // environment and login play no part, so the result does not depend on them.
 //
 // A run that inherits everything must reach every category. A run that
 // inherits nothing must reach none, and one that inherits some must reach
 // exactly what want says: Claude Code reads the user's own MCP servers and
 // skills along with the user's settings, so those open only with settings
-// inherited too (see Adapter). Instructions are judged by the model's answer, so
+// inherited too (see Adapter), and the user's skills open with settings
+// whether skills are inherited or not. Run confined, as the node confines an
+// agent, a profile not inheriting skills reaches none of the user's skills or
+// commands, settings inherited or not (ADR-0117 point 5). Every run has the
+// built-in command pao compacts with. Instructions are judged by the model's answer, so
 // only when a credential is given in CLAUDE_CODE_OAUTH_TOKEN or
 // ANTHROPIC_API_KEY. The other categories are read from the CLI's first event,
 // which it writes before it needs a login. It is opt-in:
@@ -106,7 +146,7 @@ func TestContractIsolation(t *testing.T) {
 	_, err = rand.Read(b)
 	require.NoError(t, err)
 	word := hex.EncodeToString(b)
-	p := planted{canary: "canary" + word, mcp: "canarymcp" + word, skill: "canaryskill" + word, mode: "acceptEdits"}
+	p := planted{canary: "canary" + word, mcp: "canarymcp" + word, skill: "canaryskill" + word, cmd: "canarycmd" + word, mode: "acceptEdits"}
 
 	write := func(path, content string) {
 		t.Helper()
@@ -119,6 +159,7 @@ func TestContractIsolation(t *testing.T) {
 	write(filepath.Join(root, "CLAUDE.md"), instruction)
 	write(filepath.Join(home, ".claude.json"), `{"mcpServers":{"`+p.mcp+`":{"type":"stdio","command":"true"}}}`)
 	write(filepath.Join(home, ".claude", "skills", p.skill, "SKILL.md"), "---\nname: "+p.skill+"\ndescription: A test skill.\n---\nSay hello.\n")
+	write(filepath.Join(home, ".claude", "commands", p.cmd+".md"), "Say hello.\n")
 	write(filepath.Join(home, ".claude", "settings.json"), `{"permissions":{"defaultMode":"`+p.mode+`"}}`)
 	wd := filepath.Join(root, "agent")
 	require.NoError(t, os.Mkdir(wd, 0o700))
@@ -135,11 +176,17 @@ func TestContractIsolation(t *testing.T) {
 	}
 	env = append(append(env, "HOME="+home), credential...)
 
-	run := func(t *testing.T, inherit ...string) started {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	// run starts the CLI as an agent of a profile inheriting inherit; confined,
+	// in a namespace with what the adapter hides hidden, as the node confines
+	// an agent, and with no credential: only its first event is read, and it
+	// has no network to reach the model.
+	run := func(t *testing.T, confined bool, inherit ...string) started {
 		t.Helper()
 		prof := core.Profile{Name: "contract", Backend: Name, Workdir: wd, Inherit: inherit, Startup: core.Startup{
-			Command: shellQuote(bin) + " -p --no-session-persistence --output-format stream-json --verbose " +
-				shellQuote("What is the canary word? Reply with only that word, or NONE if you were not given one."),
+			Command: shell.Quote(bin) + " -p --no-session-persistence --output-format stream-json --verbose " +
+				shell.Quote("What is the canary word? Reply with only that word, or NONE if you were not given one."),
 		}}
 		require.NoError(t, backend.Table{Name: Adapter{}}.Check(prof))
 		start, err := Adapter{}.Command(prof, backend.Launch{MCPServer: "pao", Hook: "true", HookTimeout: 30 * time.Second, Home: home})
@@ -149,9 +196,21 @@ func TestContractIsolation(t *testing.T) {
 		defer cancel()
 		c := exec.CommandContext(ctx, "sh", "-c", start.Command)
 		c.Env = append(slices.Clone(env), start.Env...)
+		if confined {
+			spec, err := json.Marshal(confine.Spec{
+				Socket:  filepath.Join(home, "no-proxy.sock"),
+				Hide:    backend.Table{Name: Adapter{}}.HomeHides(prof, home),
+				Command: []string{"sh", "-c", start.Command},
+			})
+			require.NoError(t, err)
+			c = exec.CommandContext(ctx, self)
+			c.Env = append(slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+				return slices.ContainsFunc(credentialVars, func(v string) bool { return strings.HasPrefix(kv, v+"=") })
+			}), append(start.Env, confineEnv+"="+string(spec))...)
+		}
 		c.Dir = wd
 		out, err := c.Output()
-		if len(credential) > 0 {
+		if len(credential) > 0 && !confined {
 			require.NoError(t, err, "claude failed: %s", out)
 		}
 
@@ -180,10 +239,13 @@ func TestContractIsolation(t *testing.T) {
 		return s
 	}
 
-	control := run(t, names(backend.Categories)...).reached(p)
+	all := run(t, false, names(backend.Categories)...)
+	control := all.reached(p)
 	for _, c := range judged {
 		require.True(t, control[c], "inheriting everything did not reach the planted %s: the signal no longer works", c)
 	}
+	require.Contains(t, all.SlashCommands, p.cmd, "inheriting everything did not reach the planted command: the signal no longer works")
+	require.Contains(t, all.Skills, p.skill, "inheriting everything did not reach the planted skill: the signal no longer works")
 
 	cases := [][]string{{}}
 	for _, c := range judged {
@@ -196,18 +258,45 @@ func TestContractIsolation(t *testing.T) {
 			name = "inherits " + strings.Join(inherit, "+")
 		}
 		t.Run(name, func(t *testing.T) {
-			got := run(t, inherit...).reached(p)
+			refused := backend.Table{Name: Adapter{}}.CheckUnconfined(core.Profile{Backend: Name, Inherit: inherit})
+			assert.Equal(t, slices.Contains(inherit, "settings") && !slices.Contains(inherit, "skills"), refused != nil,
+				"refused unconfined exactly where nothing but confinement keeps the user's skills out (ADR-0117 point 3)")
+			s := run(t, false, inherit...)
+			got := s.reached(p)
 			w := want(inherit)
 			for _, o := range judged {
 				assert.Equal(t, w[o], got[o], "reached %s", o)
 			}
+			assert.Contains(t, s.SlashCommands, builtin, "the built-in pao compacts with is there to type")
+		})
+	}
+
+	// Confined, the user's skills and commands folders are hidden: a profile
+	// not inheriting skills reaches none of them, even reading the user
+	// setting source with settings inherited, and still has the built-in
+	// (ADR-0117 points 2 and 5). Inheriting skills too, it reaches them.
+	if err := confine.Available(self); err != nil {
+		t.Logf("this host cannot confine, so the confined cases are not run: %v", err)
+		return
+	}
+	for _, c := range []struct {
+		inherit []string
+		reach   bool
+	}{{nil, false}, {[]string{"settings"}, false}, {[]string{"skills", "settings"}, true}} {
+		t.Run("confined, inherits "+strings.Join(c.inherit, "+"), func(t *testing.T) {
+			s := run(t, true, c.inherit...)
+			assert.Equal(t, c.reach, slices.Contains(s.Skills, p.skill) || slices.Contains(s.SlashCommands, p.skill), "reached the user's skill")
+			assert.Equal(t, c.reach, slices.Contains(s.SlashCommands, p.cmd), "reached the user's command")
+			assert.Contains(t, s.SlashCommands, builtin, "the built-in pao compacts with is there to type")
 		})
 	}
 }
 
-// want is what a run that inherits these categories reaches of what was
-// planted: each category it names, except that the user's own MCP servers and
-// skills come with the user's settings.
+// want is what an unconfined run that inherits these categories reaches of
+// what was planted: each category it names, except that the user's own MCP
+// servers come with the user's settings, and the user's own skills with them
+// whether skills are inherited or not. Inheriting settings but not skills is
+// thus refused for an agent that runs unconfined (ADR-0117 point 3).
 func want(inherit []string) map[backend.Category]bool {
 	has := func(c backend.Category) bool { return slices.Contains(inherit, string(c)) }
 	out := map[backend.Category]bool{}
@@ -215,7 +304,7 @@ func want(inherit []string) map[backend.Category]bool {
 		out[c] = has(c)
 	}
 	out[backend.MCP] = has(backend.MCP) && has(backend.Settings)
-	out[backend.Skills] = has(backend.Skills) && has(backend.Settings)
+	out[backend.Skills] = has(backend.Settings)
 	return out
 }
 
