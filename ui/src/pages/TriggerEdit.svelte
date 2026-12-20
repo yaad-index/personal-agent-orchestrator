@@ -33,6 +33,9 @@
   let tools = $state("");
   let scripts = $state("");
   let secret = $state("");
+  // no field here for these: saving keeps them as loaded
+  let checkout = $state("");
+  let priority = $state("");
   let notify = $state("");
   // More options starts open when a copy fills any of them in
   let more = $state(false);
@@ -90,7 +93,9 @@
       tools = (t.task?.attachments?.tools ?? []).join(", ");
       scripts = (t.task?.attachments?.scripts ?? []).join(", ");
       secret = t.task?.attachments?.secret ?? "";
-      more = !!(how || tools || scripts || secret);
+      checkout = t.task?.attachments?.checkout ?? "";
+      priority = t.task?.priority ?? "";
+      more = !!(how || tools || scripts || secret || checkout || priority);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the trigger.";
@@ -114,7 +119,9 @@
       tools = (t.attachments?.tools ?? []).join(", ");
       scripts = (t.attachments?.scripts ?? []).join(", ");
       secret = t.attachments?.secret ?? "";
-      more = !!(how || tools || scripts || secret);
+      checkout = t.attachments?.checkout ?? "";
+      priority = t.priority ?? "";
+      more = !!(how || tools || scripts || secret || checkout || priority);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the task.";
@@ -140,15 +147,24 @@
     };
     if (fires === "reminder") t.notify = notify.trim();
     else {
-      const attachments = { tools: list(tools), scripts: list(scripts), secret: secret.trim() || undefined };
+      const attachments = {
+        tools: list(tools),
+        scripts: list(scripts),
+        secret: secret.trim() || undefined,
+        checkout: checkout || undefined,
+      };
       t.task = {
         title: title.trim(),
         description: description.trim(),
         done: done.trim(),
         tags,
         how: how.trim() || undefined,
-        attachments: attachments.tools.length || attachments.scripts.length || attachments.secret ? attachments : undefined,
+        attachments:
+          attachments.tools.length || attachments.scripts.length || attachments.secret || attachments.checkout
+            ? attachments
+            : undefined,
         still_ask: stillAsk || undefined,
+        priority: priority || undefined,
       };
     }
     busy = true;
@@ -252,6 +268,13 @@
                 <input class="d-input w-full" id="g-scripts" bind:value={scripts} />
                 {@render field("g-secret", "Secret it needs (optional)", "Its name only, never its value.")}
                 <input class="d-input w-full" id="g-secret" bind:value={secret} autocomplete="off" />
+                {#if checkout || priority}
+                  <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                    {#if checkout}<dt class="opacity-70">Checks out</dt><dd class="wrap-any font-mono">{checkout}</dd>{/if}
+                    {#if priority}<dt class="opacity-70">Priority</dt><dd>{priority}</dd>{/if}
+                  </dl>
+                  <p class="text-xs opacity-70">These are not changed here; saving keeps them as they are.</p>
+                {/if}
               </div>
             </details>
           {/if}

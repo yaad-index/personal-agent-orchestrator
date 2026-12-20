@@ -433,6 +433,8 @@ export interface TaskAttachments {
   scripts?: string[];
   // the name of a secret, never its value
   secret?: string;
+  // a ref of the recipe's repository the run checks out
+  checkout?: string;
 }
 
 export interface TaskLogEntry {
@@ -459,6 +461,7 @@ export interface Task {
   attachments?: TaskAttachments;
   // every call of its run goes to the gate, even where it would run unattended
   still_ask?: boolean;
+  priority?: string;
   status: TaskStatus;
   assignee?: string;
   one_off?: boolean;
@@ -513,6 +516,8 @@ export interface TriggerTask {
   tags: string[];
   attachments?: TaskAttachments;
   still_ask?: boolean;
+  // each fired task's priority; empty is the node's default
+  priority?: string;
 }
 
 export interface TriggerEntry {
