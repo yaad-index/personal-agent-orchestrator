@@ -2,7 +2,7 @@
 
 **Status:** Proposed (not built)
 
-**Builds on:** 0025 (an agent's context comes only from its profile and from pao; the adapter owns isolation; a profile inherits categories by name; a backend that cannot isolate a category refuses), 0070 (a tag's skills are delivered into the working directory and listed in its instruction file), 0097 and 0112 (a confined agent's namespace, and per-agent masks over folders it must not see), 0109 W2 (an unconfined agent has no namespace). **Relates to:** #511. **Amends:** 0025 (how the Claude Code adapter isolates the `skills` category).
+**Builds on:** 0033, which supersedes 0025 and keeps its points 2 to 5, cited here by their 0025 numbers (an agent's context comes only from its profile and from pao; the adapter owns isolation; a profile inherits categories by name; a backend that cannot isolate a category refuses), 0070 (a tag's skills are delivered into the working directory and listed in its instruction file), 0097 and 0112 (a confined agent's namespace, and per-agent masks over folders it must not see), 0109 W2 (an unconfined agent has no namespace). **Relates to:** #511. **Amends:** 0033 (how the Claude Code adapter isolates the `skills` category, 0025 point 2 as 0033 keeps it).
 
 ## Context
 
