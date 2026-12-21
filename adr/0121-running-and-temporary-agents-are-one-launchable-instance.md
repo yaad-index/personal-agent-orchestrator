@@ -19,7 +19,7 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 2. **A user owns zero or more agents, and none is special.** A user may have **no agent at all**. A user who wants one launches one; a second and further agents are allowed on the same terms, each subject to its budget, tags and access. No agent is a "main" instance bound to the user by being the first or the only one.
 
 3. **The control surface differs by launcher, over the one shared mechanism.**
-   - **An operator-launched agent has restart, stop and end.** Stop halts it **without ending it**, and a stopped agent can be restarted. Collection is the operator's **choice**: they may **collect a stopped agent's home without ending it** (0092's collect, decoupled from the end), and on end they choose whether to collect.
+   - **An operator-launched agent has restart, stop and end.** Stop halts it **without ending it**, and a stopped agent can be restarted. Collection is the operator's **choice**: they may **collect a stopped agent's home without ending it** (0092's collect, decoupled from the end), and on end they choose whether to collect. The operator sets the agent's output channel at launch and may change it at any time (0023).
    - **A task-launched agent has end only**, and its home is **collected automatically on end** (0006, 0092). It has no stop or restart, and no separate collect.
 
    Either way an agent can be ended for good, and once ended it does not come back on its own.
@@ -34,6 +34,7 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 - The recipe and template specifics a task uses to launch its agent (0041).
 - Any change to multi-user access policy beyond "a user owns zero or more agents."
 - The migration of an existing standing agent onto this model, which is an operational step, not a decision.
+- Redirecting a task-launched agent's output to a chosen channel; a task answers on its launch channel (0079). Tracked in #557.
 
 ## Consequences
 
