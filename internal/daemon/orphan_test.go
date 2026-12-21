@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,10 +58,13 @@ func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testin
 	assert.NoFileExists(t, filepath.Join(workdir, "notes.txt"))
 }
 
-// TestAtStartAWorkdirWhoseSessionIsGoneIsHarvestedAndRemoved: a temporary
-// agent's session ended while pao was down, so its workdir is no one's. The
-// next start harvests and removes it; a live session's workdir is left.
-func TestAtStartAWorkdirWhoseSessionIsGoneIsHarvestedAndRemoved(t *testing.T) {
+// TestAtStartAnAgentWhoseSessionIsGoneIsTakenBackStopped: the session of an
+// agent the operator launched ended while pao was down. The next start takes
+// it back stopped from its record, its workdir kept and nothing harvested
+// (ADR-0121 point 7); a live session's agent is taken back running. A task
+// one-off's workdir is still harvested and removed, as
+// TestATasksOneOffWhoseSessionIsGoneIsStillReclaimed has it.
+func TestAtStartAnAgentWhoseSessionIsGoneIsTakenBackStopped(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 	for _, name := range []string{"gone", "busy"} {
@@ -74,13 +76,15 @@ func TestAtStartAWorkdirWhoseSessionIsGoneIsHarvestedAndRemoved(t *testing.T) {
 	require.NoError(t, err, string(out))
 	n.run(t)
 
-	assert.NoDirExists(t, filepath.Join(n.stateDir, "temp", "gone"), "its session is gone: harvested and removed")
+	assert.DirExists(t, filepath.Join(n.stateDir, "temp", "gone"), "its session is gone, but it is taken back with its home")
 	assert.DirExists(t, filepath.Join(n.stateDir, "temp", "busy"), "its session runs: left as it is")
-	hs, err := os.ReadDir(filepath.Join(n.stateDir, "harvest"))
+	gone, ok := agentByName(t, n, "gone")
+	require.True(t, ok)
+	assert.Equal(t, "stopped", gone.State)
+	busy, ok := agentByName(t, n, "busy")
+	require.True(t, ok)
+	assert.Equal(t, "running", busy.State)
+	hs, err := n.client.Harvests(ctx, "")
 	require.NoError(t, err)
-	var names []string
-	for _, h := range hs {
-		names = append(names, h.Name())
-	}
-	assert.True(t, strings.Contains(strings.Join(names, " "), "gone"), "the harvest is kept: %v", names)
+	assert.Empty(t, hs, "nothing was harvested")
 }

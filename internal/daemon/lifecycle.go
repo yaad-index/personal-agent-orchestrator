@@ -22,8 +22,10 @@ type temporaryAgentError string
 func (e temporaryAgentError) Error() string      { return string(e) }
 func (temporaryAgentError) Is(target error) bool { return target == errTemporaryAgent }
 
-// lifecycle starts, stops and restarts a configured agent of this node. The
-// operator's local routes and the master's commands to a node both come here.
+// lifecycle starts, stops and restarts an agent of this node: a configured
+// one, or one the operator launched (ADR-0121 point 3). A task's one-off has
+// end only, so it is refused here. The operator's local routes and the
+// master's commands to a node both come here.
 type lifecycle struct {
 	router *route.Router
 	plane  *control.Plane
@@ -50,8 +52,8 @@ func (l lifecycle) Start(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if v.Temp != nil {
-		return temporaryAgentError(fmt.Sprintf("%q is a temporary agent: it is started by spawning it, which provisions its workdir and harvest, so it is not started here", p.Name))
+	if err := refuseOneOff(p.Name, v, "started"); err != nil {
+		return err
 	}
 	_, err = l.router.Ensure(ctx, p)
 	return err
@@ -64,8 +66,8 @@ func (l lifecycle) Stop(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if v.Temp != nil {
-		return temporaryAgentError(fmt.Sprintf("%q is a temporary agent: kill it with `pao kill` (KillTemp between nodes), which harvests its outputs first", p.Name))
+	if err := refuseOneOff(p.Name, v, "stopped"); err != nil {
+		return err
 	}
 	return l.stop(ctx, p)
 }
@@ -76,10 +78,21 @@ func (l lifecycle) Restart(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if v.Temp != nil {
-		return temporaryAgentError(fmt.Sprintf("%q is a temporary agent: killing it destroys its workdir, so it is not restarted", p.Name))
+	if err := refuseOneOff(p.Name, v, "restarted"); err != nil {
+		return err
 	}
 	return l.restart(ctx, p)
+}
+
+// refuseOneOff refuses a lifecycle command on a task's one-off: it has end
+// only, and its home is collected when it ends (ADR-0121 point 3). An agent
+// the operator launched is started, stopped and restarted as a configured one
+// is, keeping its workdir.
+func refuseOneOff(name string, v registry.AgentView, verb string) error {
+	if v.Temp == nil || !v.Temp.Info.OneOff {
+		return nil
+	}
+	return temporaryAgentError(fmt.Sprintf("%q is a task's one-off: it has end only, with `pao kill` (KillTemp between nodes), which collects its home, so it is not %s here", name, verb))
 }
 
 func (l lifecycle) restart(ctx context.Context, p core.Profile) error {

@@ -197,6 +197,42 @@ func (m *Manager) Restore(name string) (p core.Profile, ok bool, err error) {
 	return rec.Profile, true, nil
 }
 
+// RestoreStopped takes back, as stopped, each agent the operator launched
+// whose record pao keeps but whose session did not outlive the last run of
+// pao (ADR-0121 point 7): it is registered as it was, in the Stopped state,
+// with its workdir kept, so it starts again with a message or a start, and a
+// restart never collects or removes it. A task's one-off is left to
+// ReclaimOrphans, as ADR-0084 has it. It runs after the live sessions are
+// taken back and before ReclaimOrphans, and returns the names it took back.
+func (m *Manager) RestoreStopped(ctx context.Context) []string {
+	var out []string
+	for _, name := range m.Book.names() {
+		rec, ok := m.Book.get(name)
+		if !ok || rec.Info.OneOff {
+			continue
+		}
+		if _, _, known := m.Registry.Lookup(name); known {
+			continue
+		}
+		if _, err := os.Stat(m.Workdirs.Dir(name)); err != nil {
+			continue
+		}
+		if live, err := m.sessionLives(ctx, name); err != nil || live {
+			continue
+		}
+		lock := m.lockFor(name)
+		lock.Lock()
+		err := m.Registry.AddTemp(rec.Profile, rec.Info)
+		lock.Unlock()
+		if err != nil {
+			slog.Warn("a stopped agent the operator launched could not be taken back, so its workdir is reclaimed", "agent", name, "error", err)
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
 // Rebind binds the output of every temporary agent taken back to the channel
 // it was launched onto, as its spawn did. One whose channel the node no longer
 // has is left unbound, and said so in the log.

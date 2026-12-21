@@ -941,8 +941,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if err := loginFiles.prune(found.keep()); err != nil {
 		return fmt.Errorf("agent logins: %w", err)
 	}
-	// The workdirs of temporary agents the restart ended, and whose sessions
-	// are gone, are harvested and removed (ADR-0084).
+	// An agent the operator launched whose session is gone is taken back
+	// stopped, its workdir kept (ADR-0121 point 7). Then the workdirs of the
+	// task one-offs the restart ended, and whose sessions are gone, are
+	// harvested and removed (ADR-0084).
+	if stopped := mgr.RestoreStopped(ctx); len(stopped) > 0 {
+		slog.Info("taken back stopped, as no session of theirs outlived the restart", "agents", stopped)
+	}
 	mgr.ReclaimOrphans(ctx)
 	// An agent with a handle that the node no longer has, configured or kept
 	// on record, was removed while pao was not running: its per-agent state is

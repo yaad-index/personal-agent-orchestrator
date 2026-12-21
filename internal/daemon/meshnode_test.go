@@ -221,7 +221,7 @@ func TestTheMasterLaunchesKillsAndRestartsAConfiguredAgentOnANode(t *testing.T) 
 	assert.Equal(t, "echo: [human]: wake", b.next(t).Text)
 }
 
-func TestACommandOnAnUnknownOrTemporaryAgentIsRefusedWithAReason(t *testing.T) {
+func TestACommandOnAnUnknownAgentIsRefusedAndOnALaunchedOneIsDone(t *testing.T) {
 	f, _, _ := meshWithRecipes(t)
 	ctx := context.Background()
 	node := asMaster(t, f, "n-b")
@@ -239,12 +239,13 @@ func TestACommandOnAnUnknownOrTemporaryAgentIsRefusedWithAReason(t *testing.T) {
 
 	_, err := node.Spawn(ctx, &pb.SpawnRequest{RequestId: "s", Recipe: "fake", Name: "tmp-x"})
 	require.NoError(t, err)
-	_, err = node.Kill(ctx, &pb.AgentRef{RequestId: "k", Agent: "tmp-x"})
-	require.Error(t, err)
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Contains(t, err.Error(), "KillTemp", "a temporary agent is killed only the way that harvests it")
+	// an agent the operator launched is restarted, stopped and started as a
+	// configured one is (ADR-0121 point 3); a task's one-off is refused, as
+	// TestATasksOneOffHasEndOnly has it
 	_, err = node.Restart(ctx, &pb.AgentRef{RequestId: "r", Agent: "tmp-x"})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.NoError(t, err)
+	_, err = node.Kill(ctx, &pb.AgentRef{RequestId: "k", Agent: "tmp-x"})
+	require.NoError(t, err, "a stop, which keeps its home")
 	_, err = node.Launch(ctx, &pb.AgentRef{RequestId: "l", Agent: "tmp-x"})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a temporary agent is started by spawning it")
+	require.NoError(t, err)
 }

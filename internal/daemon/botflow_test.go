@@ -829,8 +829,9 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 	svc.push(chatUpdate(7, 16, person, "still there"))
 	assert.Equal(t, "echo: [alice]: still there", lineWith(t, svc, person, "still there"), "it answers on the channel it took, across the restart")
 
-	// One whose session ended while pao was down is gone, so its kill never
-	// runs: the node gives the channel back as it starts.
+	// One whose session ended while pao was down is stopped, not ended: it is
+	// taken back stopped with the channel it took, and its next message there
+	// starts it again (ADR-0121 point 7). Its end gives the channel back.
 	stopAndEndSession := func(agent string) {
 		n.stop(t)
 		out, err := exec.Command("tmux", "-L", n.sock, "kill-session", "-t", "=pao-"+agent).CombinedOutput()
@@ -840,14 +841,22 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 		n.run(t)
 	}
 	stopAndEndSession("wasp")
+	defaultIs(t, n, "chat", "wasp")
+	svc.push(chatUpdate(8, 17, person, "wake up"))
+	assert.Equal(t, "echo: [alice]: wake up", lineWith(t, svc, person, "wake up"), "the stopped agent starts again on the channel it took")
+	svc.push(chatUpdate(9, 18, person, "/pao kill wasp"))
+	lineWith(t, svc, person, "wasp is killed")
 	defaultIs(t, n, "chat", "bee")
 
 	// A channel taken free has nothing to put back, and is left with no agent:
-	// the default does not go on naming the gone agent (#374).
+	// the default does not go on naming the ended agent (#374).
 	_, err := n.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Recipe: "fake", Name: "moth", Channel: "team"})
 	require.NoError(t, err)
 	defaultIs(t, n, "team", "moth")
 	stopAndEndSession("moth")
+	defaultIs(t, n, "team", "moth", "stopped, not ended: it keeps the channel")
+	_, err = n.client.Kill(context.Background(), "moth", false)
+	require.NoError(t, err)
 	defaultIs(t, n, "team", "")
 }
 
@@ -1016,7 +1025,7 @@ func TestAStoredDefaultNamingNoAgentIsClearedWhenTheNodeStarts(t *testing.T) {
 }
 
 // defaultIs asserts the channel's stored default agent; empty asserts none.
-func defaultIs(t *testing.T, n *node, channel, agent string) {
+func defaultIs(t *testing.T, n *node, channel, agent string, why ...string) {
 	t.Helper()
 	d, err := n.client.Defaults(context.Background())
 	require.NoError(t, err)
@@ -1026,7 +1035,7 @@ func defaultIs(t *testing.T, n *node, channel, agent string) {
 			got = x.Agent
 		}
 	}
-	assert.Equal(t, agent, got, "the default agent of %s", channel)
+	assert.Equal(t, agent, got, "the default agent of %s %v", channel, why)
 }
 
 // botProvider is a bot provider on the fake service at url.

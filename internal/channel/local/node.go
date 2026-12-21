@@ -29,6 +29,9 @@ type NodeAgentJSON struct {
 	// Answers names the channel a temporary agent answers in because it was
 	// launched onto it (ADR-0079).
 	Answers string `json:"answers,omitempty"`
+	// OneOff says a task launched the agent: it has end only, and its home is
+	// collected when it ends (ADR-0121 point 3).
+	OneOff bool `json:"one_off,omitempty"`
 	// Mode is the agent's permission mode as it stands: ask, auto, skip or plan
 	// (ADR-0094 point 6).
 	Mode string `json:"mode"`

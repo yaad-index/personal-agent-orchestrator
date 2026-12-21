@@ -639,6 +639,38 @@ func generateName(recipeName string) (string, error) {
 	return recipeName + "-" + hex.EncodeToString(b[:]), nil
 }
 
+// Collect harvests a stopped agent the operator launched without ending it
+// (ADR-0121 point 3): its home is copied as a kill's harvest copies it, and
+// the agent, its workdir and its registration stay as they are, so it can be
+// started again. Only the operator may ask it. A task's one-off has no
+// separate collect, as it is collected when it ends, and a running agent is
+// refused, so nothing writes while its home is copied.
+func (m *Manager) Collect(ctx context.Context, name string, requester access.Subject) (harvest.Manifest, error) {
+	if requester.Kind != access.KindOperator {
+		return harvest.Manifest{}, fmt.Errorf("%w: only the operator may collect an agent without ending it", ErrDenied)
+	}
+	lock := m.lockFor(name)
+	lock.Lock()
+	defer lock.Unlock()
+	view, ok := m.Registry.TempOf(name)
+	if !ok {
+		return harvest.Manifest{}, ErrNotFound
+	}
+	if view.Info.OneOff {
+		return harvest.Manifest{}, fmt.Errorf("%w: %q is a task's one-off, collected when it ends, so it has no separate collect", ErrBadRequest, name)
+	}
+	if live, err := m.sessionLives(ctx, name); err != nil {
+		return harvest.Manifest{}, fmt.Errorf("collect %q: %w", name, err)
+	} else if live {
+		return harvest.Manifest{}, fmt.Errorf("%w: %q is running: stop it first, so nothing writes while its home is collected", ErrBadRequest, name)
+	}
+	manifest, err := m.Harvests.Harvest(ctx, name, view.Info.Recipe, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, requester)
+	if err != nil {
+		return harvest.Manifest{}, fmt.Errorf("collect %q (its home is kept as it was): %w", name, err)
+	}
+	return manifest, nil
+}
+
 // Kill tears a temporary agent down. The order is the point:
 //
 //  1. the agent's session is stopped, so nothing writes while its workdir is

@@ -129,3 +129,30 @@ func readRecords(t *testing.T, n *node) string {
 	require.NoError(t, err)
 	return string(b)
 }
+
+// TestAStoppedAgentTheOperatorLaunchedOutlivesARestartStopped: no session of
+// it runs across the restart, so it is taken back stopped from its record,
+// with its home, and starts again from there (ADR-0121 point 7). Its home is
+// neither collected nor removed by the restart.
+func TestAStoppedAgentTheOperatorLaunchedOutlivesARestartStopped(t *testing.T) {
+	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	ctx := context.Background()
+	_, err := n.client.Spawn(ctx, "fake", "test", "", "")
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "test", "stop"))
+
+	n.restart(t)
+
+	a, ok := agentByName(t, n, "test")
+	require.True(t, ok, "it is an agent of the node again")
+	assert.Equal(t, "stopped", a.State)
+	assert.Empty(t, tempLeft(t, n), "nothing is left by the restart")
+	hs, err := n.client.Harvests(ctx, "")
+	require.NoError(t, err)
+	assert.Empty(t, hs, "nothing was collected")
+
+	rep, err := n.client.Post(ctx, "human", "back", "name", "test")
+	require.NoError(t, err)
+	assert.True(t, rep.Results[0].Launched, "the next message starts it again")
+	assert.Equal(t, "echo: [human]: back", n.next(t).Text)
+}

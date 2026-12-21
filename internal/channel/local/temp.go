@@ -109,6 +109,9 @@ type TempAPI interface {
 	Spawn(ctx context.Context, req SpawnRequestJSON) (string, error)
 	// Kill ends a temporary agent, harvesting it first unless noCollect.
 	Kill(ctx context.Context, name string, noCollect bool) (KillJSON, error)
+	// Collect harvests a stopped agent the operator launched without ending
+	// it (ADR-0121 point 3).
+	Collect(ctx context.Context, name string) (harvest.Manifest, error)
 	Agents() []AgentJSON
 	// Left lists the temporary agents a restart left behind on this node.
 	Left(ctx context.Context) ([]LeftJSON, error)
@@ -138,6 +141,7 @@ func (s *Server) registerTemp(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/temp", s.auth(s.spawn))
 	mux.HandleFunc("GET /v1/temp", s.auth(s.listTemp))
 	mux.HandleFunc("DELETE /v1/temp/{name}", s.auth(s.killTemp))
+	mux.HandleFunc("POST /v1/temp/{name}/collect", s.auth(s.collectTemp))
 	mux.HandleFunc("GET /v1/temp/left", s.auth(s.listLeft))
 	mux.HandleFunc("GET /v1/harvests", s.auth(s.listHarvests))
 	mux.HandleFunc("GET /v1/recipes/{name}/harvests", s.auth(s.listLineage))
@@ -225,6 +229,15 @@ func (s *Server) killTemp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) collectTemp(w http.ResponseWriter, r *http.Request) {
+	m, err := s.temp.Collect(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
 }
 
 func (s *Server) listHarvests(w http.ResponseWriter, r *http.Request) {
@@ -408,6 +421,14 @@ func (c *Client) Kill(ctx context.Context, name string, noCollect bool) (KillJSO
 		path += "?collect=false"
 	}
 	err := c.do(ctx, http.MethodDelete, path, nil, http.StatusOK, &out)
+	return out, err
+}
+
+// Collect harvests a stopped agent the operator launched, leaving it as it
+// is (ADR-0121 point 3).
+func (c *Client) Collect(ctx context.Context, name string) (harvest.Manifest, error) {
+	var out harvest.Manifest
+	err := c.do(ctx, http.MethodPost, "/v1/temp/"+url.PathEscape(name)+"/collect", nil, http.StatusOK, &out)
 	return out, err
 }
 
