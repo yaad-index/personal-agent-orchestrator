@@ -565,3 +565,63 @@ func TestAProblemIsToldAgainAfterTheAgentIsStoppedAndStarted(t *testing.T) {
 	require.NoError(t, n.client.AgentAction(ctx, "bee", "start"))
 	toldOfLights()
 }
+
+// mountedConfig has a tag mounting a folder read-write with a memory in it,
+// and one mounting another read-only at a place of its own.
+func mountedConfig() config.Orchestrator {
+	return config.Orchestrator{Tags: map[string]config.Bundle{
+		"vault": {Mounts: []config.TagMount{{Folder: "/srv/vault", Mode: config.MountReadWrite, Memory: ".memory"}}},
+		"ref":   {Mounts: []config.TagMount{{Folder: "/srv/reference", Mode: config.MountReadOnly, At: "docs/ref"}}},
+	}}
+}
+
+// An agent's instructions file lists its mounted folders, each with its mode,
+// and its memory folder, relative to its working directory (#563). At its
+// start they are what its tags mount; while it runs, what is mounted in it.
+func TestAnAgentsInstructionsListItsMountedFoldersAndMemory(t *testing.T) {
+	o := mountedConfig()
+	p := skilled("a", "", "vault", "ref")
+	p.Workdir = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "CLAUDE.md"), []byte("# Mine\n"), 0o600))
+	reg := running(t, p)
+	var held []config.Mount
+	heldOK := false
+	var said told
+	var n noticed
+	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}, held: func(string) ([]config.Mount, bool) { return held, heldOK }}, reg, time.Hour, said.tell, n.notice)
+	ctx := context.Background()
+
+	r.atStart(ctx, p)
+	got := readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
+	assert.Contains(t, got, "# Mine\n\n<!-- pao:mounts:begin -->")
+	assert.Contains(t, got, "- `docs/ref/`: read-only\n- `vault/`: read-write\n")
+	assert.Contains(t, got, "Your memory is kept in `vault/.memory/`")
+	assert.Empty(t, said)
+
+	held, heldOK = o.Mounts([]string{"ref"}), true
+	r.refresh(ctx, "a")
+	got = readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
+	assert.Contains(t, got, "- `docs/ref/`: read-only\n")
+	assert.NotContains(t, got, "vault", "taken back from it: not listed")
+
+	held, heldOK = nil, false
+	r.refresh(ctx, "a")
+	assert.Equal(t, "# Mine\n", readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), "running with nothing mounted: nothing listed, whatever its tags say")
+	assert.Empty(t, n, "a mount listed or not is no skill change")
+}
+
+// A mounts block pao cannot write is told, and the skills are delivered.
+func TestAMountsBlockThatCannotBeWrittenIsTold(t *testing.T) {
+	o := mountedConfig()
+	o.Skills = skillDir(t, "shelve")
+	o.Tags["books"] = config.Bundle{Skills: []string{"shelve"}}
+	d, said := deliverer(o, sourced{})
+	p := skilled("a", "", "vault", "books")
+	p.Workdir = t.TempDir()
+	broken := "# Mine\n<!-- pao:mounts:end -->\n"
+	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "CLAUDE.md"), []byte(broken), 0o600))
+	d.atStart(context.Background(), p)
+	require.Len(t, *said, 1)
+	assert.Contains(t, (*said)[0], `agent "a": its mounted folders are not listed in CLAUDE.md`)
+	assert.FileExists(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md"))
+}
