@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.15.2...pao-v0.16.0) (2026-12-21)
+
+
+### Features
+
+* **temp:** an agent the operator launched has stop, restart and collect, and outlives a restart stopped ([#560](https://github.com/yaad-index/personal-agent-orchestrator/issues/560)) ([64775cf](https://github.com/yaad-index/personal-agent-orchestrator/commit/64775cf1cbb76e7ca6ebb697803015072d90f590))
+
 ## [0.15.2](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.15.1...pao-v0.15.2) (2026-12-20)
 
 
