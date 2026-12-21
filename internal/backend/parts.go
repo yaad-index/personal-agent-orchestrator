@@ -34,7 +34,9 @@ type ContextReporter interface {
 	ContextReader() core.ContextReader
 }
 
-// HookCall is the tool call a backend's pre-tool-call hook was given.
+// HookCall is a call in the gate's vocabulary. ParseHook translates native
+// tool names and arguments before rules, grants and stored decisions see
+// them. Only equivalent operations may share a policy name (ADR-0063).
 type HookCall struct {
 	Tool  string
 	Input json.RawMessage
@@ -75,6 +77,9 @@ type Login struct {
 	Env  string
 	// Lasts is how long a token lasts from when it was issued.
 	Lasts time.Duration
+	// RenewCommand is the operator command for obtaining a new token.
+	// pao displays it in notices and never executes it.
+	RenewCommand string
 }
 
 // LoginKeeper is an adapter whose backend can be given its login at pao's
