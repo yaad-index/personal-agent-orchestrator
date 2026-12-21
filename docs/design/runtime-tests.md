@@ -182,3 +182,29 @@ Live sign-in, user consent, plan billing, usage limits, credential renewal,
 owner isolation and continuity across expiration remain unverified. Keep
 the live subscription test separate. It uses native Codex login and cannot
 validate this OAuth provider.
+
+### Live native login reuse (#596)
+
+On 2026-12-22 (Europe/Berlin), an operator-authorized Linux test used
+Codex 0.179.0 and tmux 3.4. This separate experiment exercised the
+interactive CLI directly. It did not use the synthetic provider above.
+
+Two sessions each had a fresh home, workdir, rollout directory and
+process namespace. Each saw the same existing native login through a
+read-only file mount. The environment was cleared, ChatGPT login was
+required, and the managed hook denied tool use. The test blocked the
+native refresh host to avoid rotating credentials from a disposable
+home. Both agents received distinct random challenges before the
+harness waited for either answer. It destroyed the pair and repeated
+with two fresh sessions.
+
+All four replies matched exactly. No rollout contained its peer's
+challenge. No interactive sign-in was required. The source login file's
+inode, size and modification time stayed unchanged, and the CLI still
+reported ChatGPT authentication after cleanup.
+
+This proves reuse during one valid session. It does not establish a
+30-day login interval, refresh across expiry, plan accounting, or PAO
+recipe support. Read-only mounts expose credentials to processes that
+can read them. Do not use this experiment as a credential distribution
+design for untrusted agents.
