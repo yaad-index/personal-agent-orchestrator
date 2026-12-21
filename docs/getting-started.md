@@ -5,7 +5,7 @@ This page takes a new node from nothing to an agent that answers you, first from
 ## What a node needs
 
 - **Linux**, with **tmux**: pao runs each agent in a session of its own tmux server.
-- Install each agent's CLI on the node user's PATH. This walkthrough uses Claude Code with a sign-in or [login token](credentials.md). For Codex and its API key, see [running both backends](multi-runtime.md).
+- Install each agent's CLI on the node user's PATH. This walkthrough uses Claude Code with a sign-in or [login token](credentials.md). For Codex with a ChatGPT subscription or API key, see [running both backends](multi-runtime.md).
 - **Unprivileged user namespaces**, if agents are to run confined. A task's one-off, and an agent in auto or skip mode, run confined. Without them a node still runs, and an agent in auto or skip mode is asked as in ask mode ([permissions.md](permissions.md)).
 - **git**, if a recipe clones its working directory from a repository.
 

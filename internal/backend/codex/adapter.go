@@ -35,7 +35,12 @@ func (Adapter) TranscriptReader() core.TranscriptReader { return Reader{} }
 func (Adapter) TranscriptFormat() string                { return Name }
 func (Adapter) ContextReader() core.ContextReader       { return Reader{} }
 func (Adapter) KeptDirs() []string                      { return []string{".codex"} }
-func (Adapter) PassHosts(core.Profile) []string         { return []string{"api.openai.com"} }
+func (Adapter) PassHosts(p core.Profile) []string {
+	if subscription(p) {
+		return []string{"chatgpt.com", "auth.openai.com"}
+	}
+	return []string{"api.openai.com"}
+}
 
 // A private CODEX_HOME keeps native memory separate. Do not promise isolation
 // of project or ancestor settings, instructions, MCP servers or skills.
@@ -47,20 +52,46 @@ func (Adapter) TranscriptDir(home, wd string) string {
 
 // Accept only an interactive launch. A prompt, resume selector or config
 // override could change the transcript binding or the effective policy.
-var startup = regexp.MustCompile(`^codex( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?$`)
+const chatLogin = " -c forced_login_method=chatgpt"
+
+func subscription(p core.Profile) bool {
+	return strings.HasPrefix(p.Startup.Command, "codex"+chatLogin)
+}
+
+var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?$`)
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func (Adapter) Owned(command string) []string {
 	if !startup.MatchString(command) {
-		return []string{"arguments other than codex [--model MODEL]"}
+		return []string{"arguments other than codex [-c forced_login_method=chatgpt] [--model MODEL]"}
 	}
 	return nil
+}
+
+const loginFailed = ".pao-login-failed"
+
+func loginError(p core.Profile) error {
+	home := filepath.Join(p.Transcript.Path, "live")
+	return fmt.Errorf("ChatGPT login missing or failed for %s. Sign in again with CODEX_HOME=%s codex -c cli_auth_credentials_store=file login --device-auth", p.Name, backend.ShellQuote(home))
+}
+
+// LaunchError survives a pane that exits before the first capture. Never
+// forward the native status output, which can include account details.
+func (a Adapter) LaunchError(p core.Profile, cause error) error {
+	if !subscription(p) || a.CheckProfile(p) != nil {
+		return cause
+	}
+	marker := filepath.Join(p.Transcript.Path, "live", loginFailed)
+	if fi, err := os.Lstat(marker); err == nil && fi.IsDir() {
+		return fmt.Errorf("%v: %w", loginError(p), cause)
+	}
+	return cause
 }
 
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
 	var zero backend.Start
 	if !startup.MatchString(p.Startup.Command) {
-		return zero, errors.New("expected codex [--model MODEL]")
+		return zero, errors.New("expected codex [-c forced_login_method=chatgpt] [--model MODEL]")
 	}
 	if p.Provisioned || l.Login || l.Memory != "" || len(p.DisabledTools()) != 0 {
 		return zero, errors.New("codex does not support provisioned settings isolation, account login injection, memory mounts or tool exclusions")
@@ -75,27 +106,63 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 		p.Transcript.Format != Name || p.Transcript.Path != a.TranscriptDir(l.Home, p.Workdir) {
 		return zero, errors.New("codex requires an absolute home and workdir and its own transcript directory")
 	}
-	endpoint := a.endpoint
-	if endpoint == "" {
-		endpoint = "https://api.openai.com/v1"
+	if err := a.BindTranscript(p); err != nil {
+		return zero, err
 	}
-	// Only the operator's own workdir can be trusted here (ADR-0033).
-	config := fmt.Sprintf(`model_provider = "pao"
-check_for_update_on_startup = false
-sandbox_mode = "read-only"
-approval_policy = "on-request"
-web_search = "disabled"
-[features]
-shell_tool = false
-memories = false
+	provider := `model_provider = "pao"`
+	launch := p.Startup.Command
+	prepare := `: "${OPENAI_API_KEY:?missing provider key}"`
+	if subscription(p) {
+		home := filepath.Join(p.Transcript.Path, "live")
+		if err := os.MkdirAll(home, 0700); err != nil {
+			return zero, err
+		}
+		if err := os.Remove(filepath.Join(home, loginFailed)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return zero, err
+		}
+		if err := checkLoginFile(home); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return zero, err
+			}
+			return zero, loginError(p)
+		}
+		// Codex owns the login and rotating refresh token. Keep the provider
+		// selection on the command line above any project settings.
+		provider = `model_provider = "openai"
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"`
+		const native = " -c model_provider=openai -c cli_auth_credentials_store=file"
+		launch += native
+		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && { codex" + chatLogin + native + ` login status >/dev/null 2>&1 || {
+  status=$?
+  mkdir "$CODEX_HOME/` + loginFailed + `"
+  exit "$status"
+}
+}`
+	} else {
+		endpoint := a.endpoint
+		if endpoint == "" {
+			endpoint = "https://api.openai.com/v1"
+		}
+		provider += fmt.Sprintf(`
 [model_providers.pao]
 name = "pao"
 base_url = %q
 env_key = "OPENAI_API_KEY"
-wire_api = "responses"
+wire_api = "responses"`, endpoint)
+	}
+	// Only the operator's own workdir can be trusted here (ADR-0033).
+	config := fmt.Sprintf(`check_for_update_on_startup = false
+sandbox_mode = "read-only"
+approval_policy = "on-request"
+web_search = "disabled"
+%s
+[features]
+shell_tool = false
+memories = false
 [projects.%q]
 trust_level = "trusted"
-`, endpoint, p.Workdir)
+`, provider, p.Workdir)
 	hook := map[string]any{
 		"type":    "command",
 		"command": l.Hook + " || exit 2",
@@ -109,18 +176,15 @@ trust_level = "trusted"
 	if err != nil {
 		return zero, err
 	}
-	if err := a.BindTranscript(p); err != nil {
-		return zero, err
-	}
 	home, err := refreshHome(p.Transcript.Path, []byte(config), hooks)
 	if err != nil {
 		return zero, err
 	}
 	// The MCP URL is supplied by the node at execution time. Only variable
 	// names go in config.toml. No provider or agent tokens go in argv.
-	cmd := fmt.Sprintf(`: "${OPENAI_API_KEY:?missing provider key}" "${%s:?missing agent token}" "${%s:?missing MCP URL}" &&
+	cmd := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}" &&
 exec %s --strict-config --no-alt-screen -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true}"`,
-		backend.EnvAgentToken, backend.EnvMCPURL, p.Startup.Command, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken)
+		prepare, backend.EnvAgentToken, backend.EnvMCPURL, launch, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken)
 	return backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}, nil
 }
 

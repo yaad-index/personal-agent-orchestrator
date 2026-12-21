@@ -19,14 +19,40 @@ template to a command such as `claude --model sonnet`.
 
 ## Add research
 
-Copy the [Codex template](agents.md#running-a-configured-codex-agent) to
-`profiles/codex.yaml`. Choose a model your API key can use. The adapter
-accepts `codex` alone or with a single `--model MODEL` or `-m MODEL` option.
-Review the workdir and its parents before launch. The adapter marks the
-project trusted.
+Choose one template below for `profiles/codex.yaml`. Review the workdir
+and its parents before launch. The adapter marks the project trusted.
+Both commands accept an optional trailing `--model MODEL` or `-m MODEL`.
+Choose a model available to the login or keep the CLI default.
 
-### Choose how to supply the API key
+### Use a ChatGPT subscription
 
+Use this template for native ChatGPT sign-in. Skip the API key section
+and [create the agent](#create-the-agent). No API key or PAO account
+login is required.
+
+```yaml
+# profiles/codex.yaml
+backend: codex
+tools:
+  disable: []
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+```
+
+The exact `-c forced_login_method=chatgpt` option immediately after
+`codex` selects the built-in provider. pao removes inherited API keys
+from the launch and requires a successful native login check. A plain
+`codex` command still selects API billing. Stop an existing agent before
+switching modes and log out of the private home before retiring it.
+
+### Use an API key
+
+Copy the [API template](agents.md#running-a-configured-codex-agent).
 For a shared node use proxy injection. Add this top-level entry to `pao.yaml`, merging into any existing
 `secrets` list. Give the daemon the API key as `PAO_RESEARCH_KEY` through
 its protected service environment. Keep the value out of YAML and argv.
@@ -78,15 +104,45 @@ transcript:
 Run `pao config check pao.yaml` again as the node user. Expect two agents.
 This checks the schema and backend requirements. It cannot verify a model
 entitlement or sign-in. Start or restart [the service](running.md) with
-`PAO_TOKEN` and the provider variable chosen above. Give the
+`PAO_TOKEN`. Add the provider variable only for API key profiles. Give the
 operator CLI `PAO_TOKEN`. On a fresh node grant access to Alice's agents.
 
 ```sh
 pao access grant operator --tag alice
 pao agent start notes
-pao agent start research
 ```
 
+For a subscription agent, run `pao agent start research` once to prepare
+its private directory. On first use the start stops with a login command.
+Run that command as the node user in a private terminal. The following
+example uses the exact transcript path above, with `/live` appended.
+Use a subshell so your normal CLI keeps its own home.
+
+```sh
+(
+  export CODEX_HOME=/home/pao/.pao.codex/eb88d920400dc361a29f871720f4e5c207c678152eed0612d2fb0f16c298c2b1/live
+  codex -c cli_auth_credentials_store=file login --device-auth
+  codex -c cli_auth_credentials_store=file login status
+)
+```
+
+Follow the CLI link and enter the one-time code yourself. Keep the code
+private. For browser sign-in on the node omit `--device-auth`. See
+[Codex authentication](https://developers.openai.com/codex/auth/) for
+device-login availability. Check that status reports ChatGPT. If the
+native login check fails during startup, pao returns a sign-in command
+for that agent even if its tmux pane has closed. Run the status command
+above in the same private home to diagnose the failure.
+
+Codex stores and refreshes the session in this home across agent and node
+restarts. Treat `auth.json` as a secret. Keep it private (0600) and the
+directory private (0700). Sign in separately for each workdir. Never
+copy rotating credentials between agents. Processes with the same OS
+access may read the file. Use only trusted agents. For reauthentication
+stop the agent, run the login steps again and start it. Use `codex logout`
+with the same private `CODEX_HOME` to remove that login.
+
+For either mode, run `pao agent start research` once credentials are ready.
 During the first Codex start, run `pao attach research` in another terminal.
 Review the generated pao hook before accepting it. Detach with Ctrl-b then
 d. Check `pao agents --all` for two running agents. Open each chat in its
@@ -106,7 +162,7 @@ should continue without replaying the old replies.
 
 | Area | Claude Code | Codex |
 |---|---|---|
-| Credentials | CLI sign-in or supported account login | Responses API key. The private home does not use a personal CLI sign-in. |
+| Credentials | CLI sign-in or supported account login | Native ChatGPT login in the private home or a Responses API key |
 | Workspaces | Configured agents and provisioned recipes | Configured agents only, one trusted workdir per name |
 | Inheritance | The starter template requests isolation across all five categories | Inherits instructions, MCP, skills and settings. Native memories are off and memory mounts are unsupported. |
 | Tools | Supports named exclusions, including the starter defaults | Requires an empty exclusion list. Generated settings disable shell tools and web search and request a read-only sandbox. |
@@ -126,7 +182,7 @@ installed version before granting unattended access.
   explicit empty list replaces them for Codex alone. If those exclusions
   are mandatory, use an adapter that can enforce them.
 - **Startup timeout**. Inspect the pane with `pao attach research`. Check
-  hook review, provider key, tag and model. A session whose trust cannot
+  hook review and model. For subscriptions check login status in the private home and access to `chatgpt.com` and `auth.openai.com`. For API profiles check the key and tag. A session whose trust cannot
   be verified is left running without adoption. Inspect it before
   restarting with `pao agent restart research`, which starts a new session.
 - **Missing output**. Check the node log, ownership and transcript path.

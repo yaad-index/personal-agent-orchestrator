@@ -75,14 +75,22 @@ func privateDirs(dir string) error {
 
 // hookState returns only the native trust entry that Codex wrote for this
 // exact hook path. Never synthesize trust or copy other settings forward.
-func hookState(home string) []byte {
-	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
-	if err != nil {
-		return nil
-	}
+func hookState(home string, data []byte) []byte {
 	section := fmt.Sprintf("[hooks.state.%q]", filepath.Join(home, "hooks.json")+":pre_tool_use:0:0")
 	re := regexp.MustCompile("(?m)^" + regexp.QuoteMeta(section) + `\ntrusted_hash = "sha256:[a-f0-9]{64}"$`)
 	return re.Find(data)
+}
+
+// Inspect only file metadata. Native login status checks the credential.
+func checkLoginFile(home string) error {
+	info, err := os.Lstat(filepath.Join(home, "auth.json"))
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return fmt.Errorf("codex requires a private regular auth.json file under %s", home)
+	}
+	return nil
 }
 
 // Ready requires an operator-reviewed gate even if the pane briefly shows
@@ -91,8 +99,18 @@ func (a Adapter) Ready(p core.Profile) bool {
 	if a.CheckProfile(p) != nil {
 		return false
 	}
+	home := filepath.Join(p.Transcript.Path, "live")
+	config, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil || len(hookState(home, config)) == 0 {
+		return false
+	}
+	// A daemon restart must not adopt a session under a changed billing mode.
+	native := bytes.Contains(config, []byte(`forced_login_method = "chatgpt"`))
+	if native != subscription(p) || (native && checkLoginFile(home) != nil) {
+		return false
+	}
 	owner, err := os.ReadFile(filepath.Join(p.Transcript.Path, "owner"))
-	return err == nil && string(owner) == p.Name && len(hookState(filepath.Join(p.Transcript.Path, "live"))) > 0
+	return err == nil && string(owner) == p.Name
 }
 
 // refreshHome keeps the hook at a stable path between launches. Archive
@@ -104,7 +122,8 @@ func refreshHome(dir string, config, hooks []byte) (string, error) {
 	}
 	old, err := os.ReadFile(filepath.Join(home, "hooks.json"))
 	if err == nil && bytes.Equal(old, hooks) {
-		if state := hookState(home); len(state) > 0 {
+		prior, _ := os.ReadFile(filepath.Join(home, "config.toml"))
+		if state := hookState(home, prior); len(state) > 0 {
 			config = append(config, '\n')
 			config = append(config, state...)
 			config = append(config, '\n')

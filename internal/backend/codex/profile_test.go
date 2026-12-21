@@ -122,3 +122,88 @@ func TestCheckProfileRejectsPublicTranscriptDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(p.Transcript.Path, 0o755))
 	require.ErrorContains(t, a.CheckProfile(p), "expected a private directory")
 }
+
+func TestSubscriptionLogin(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	a := Adapter{}
+	table := backend.Table{Name: a}
+	api := p
+	p.Startup.Command = "codex -c forced_login_method=chatgpt --model gpt-5.4"
+	require.ElementsMatch(t, []string{"chatgpt.com", "auth.openai.com"}, table.Pass(p))
+	require.Equal(t, []string{"api.openai.com"}, table.Pass(api))
+	_, err := table.Command(p, l)
+	require.ErrorContains(t, err, "login --device-auth")
+	dir := filepath.Join(p.Transcript.Path, "live")
+	auth := filepath.Join(dir, "auth.json")
+	require.NoError(t, os.WriteFile(auth, []byte("private fixture"), 0600))
+	require.NoError(t, os.Chmod(auth, 0644))
+	_, err = table.Command(p, l)
+	require.ErrorContains(t, err, "private regular auth.json")
+	require.NoError(t, os.Chmod(auth, 0600))
+	for range 2 {
+		s, err := table.Command(p, l)
+		require.NoError(t, err)
+		require.Equal(t, []string{"CODEX_HOME=" + dir}, s.Env)
+		_, launch, ok := strings.Cut(s.Command, "\nexec ")
+		require.True(t, ok)
+		require.Contains(t, launch, "--model gpt-5.4")
+		require.Contains(t, launch, "-c model_provider=openai -c cli_auth_credentials_store=file")
+		config, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+		require.NoError(t, err)
+		require.Contains(t, string(config), `forced_login_method = "chatgpt"`)
+		require.NotContains(t, string(config), "env_key")
+		require.NotContains(t, string(config)+s.Command, "private fixture")
+		data, err := os.ReadFile(auth)
+		require.NoError(t, err)
+		require.Equal(t, "private fixture", string(data))
+	}
+	require.False(t, a.Ready(p))
+	f, err := os.OpenFile(filepath.Join(dir, "config.toml"), os.O_APPEND|os.O_WRONLY, 0600)
+	require.NoError(t, err)
+	_, err = f.WriteString("\n[hooks.state.\"" + filepath.Join(dir, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.True(t, a.Ready(p))
+	require.False(t, a.Ready(api), "do not adopt a subscription session as an API session")
+	require.NoError(t, os.Remove(auth))
+	require.False(t, a.Ready(p))
+}
+
+func TestSubscriptionRequiresNativeLoginBeforeLaunch(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	p.Startup.Command = "codex -c forced_login_method=chatgpt"
+	dir := filepath.Join(p.Transcript.Path, "live")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0600))
+	s, err := (Adapter{}).Command(p, l)
+	require.NoError(t, err)
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "codex"), []byte(`#!/bin/sh
+[ -z "$OPENAI_API_KEY$CODEX_API_KEY$OPENAI_BASE_URL$CODEX_ACCESS_TOKEN" ] || exit 9
+case "$*" in
+  *"login status") exit 7 ;;
+  *) exit 0 ;;
+esac
+`), 0700))
+	cmd := exec.Command("sh", "-c", s.Command)
+	cmd.Env = append(s.Env, "PATH="+bin+":"+os.Getenv("PATH"), "OPENAI_API_KEY=fallback", "CODEX_API_KEY=fallback", "OPENAI_BASE_URL=other", "CODEX_ACCESS_TOKEN=other", "PAO_AGENT_TOKEN=agent", "PAO_MCP_URL=http://localhost")
+	var exit *exec.ExitError
+	require.ErrorAs(t, cmd.Run(), &exit)
+	require.Equal(t, 7, exit.ExitCode(), "a failed native login check must stop the launch")
+	a := Adapter{}
+	require.ErrorContains(t, a.LaunchError(p, exit), "login --device-auth")
+	_, err = a.Command(p, l)
+	require.NoError(t, err)
+	require.Same(t, exit, a.LaunchError(p, exit), "a retry must clear the previous login failure")
+}
+
+func TestAPIRequiresProviderKey(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	s, err := (Adapter{}).Command(p, l)
+	require.NoError(t, err)
+	cmd := exec.Command("sh", "-c", s.Command)
+	cmd.Env = append(s.Env, "PATH="+t.TempDir(), "PAO_AGENT_TOKEN=agent", "PAO_MCP_URL=http://localhost")
+	output, err := cmd.CombinedOutput()
+	require.Error(t, err)
+	require.Contains(t, string(output), "missing provider key")
+}

@@ -52,7 +52,14 @@ func StartTLS(t *testing.T, handler http.Handler) (string, *x509.CertPool) {
 	return u.addr, u.roots
 }
 
-func startUpstream(t *testing.T, handler http.Handler) *upstream {
+// TunnelTLS returns a loopback upstream and the test root for its client.
+func TunnelTLS(t *testing.T, host string, handler http.Handler) (addr, rootFile string) {
+	t.Helper()
+	u := startUpstream(t, handler, host)
+	return u.addr, u.rootFile
+}
+
+func startUpstream(t *testing.T, handler http.Handler, extraHosts ...string) *upstream {
 	t.Helper()
 	u := &upstream{rootName: "egresstest upstream root"}
 	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -74,6 +81,7 @@ func startUpstream(t *testing.T, handler http.Handler) *upstream {
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
+	leafTmpl.DNSNames = append(leafTmpl.DNSNames, extraHosts...)
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, root, &leafKey.PublicKey, rootKey)
 	require.NoError(t, err)
 
