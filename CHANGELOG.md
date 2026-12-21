@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.16.0...pao-v0.17.0) (2026-12-21)
+
+
+### Features
+
+* **mounts:** a tag's folder is mounted inside the agent's home ([#562](https://github.com/yaad-index/personal-agent-orchestrator/issues/562)) ([88429b8](https://github.com/yaad-index/personal-agent-orchestrator/commit/88429b86558d459038119be2477777a9153ba6ff))
+
 ## [0.16.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.15.2...pao-v0.16.0) (2026-12-21)
 
 
