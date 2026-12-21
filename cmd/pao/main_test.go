@@ -252,3 +252,42 @@ func TestConfigCheckChecksTheRecipes(t *testing.T) {
 	_, err = check()
 	assert.ErrorContains(t, err, "bogus", "a recipe is read strictly")
 }
+
+// Exercise the published starter files unchanged before adding the second
+// runtime. Substitute only the node user's home for this test machine.
+func TestDocumentedRuntimeUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	example := func(page, label string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("..", "..", "docs", page+".md"))
+		require.NoError(t, err)
+		_, rest, ok := strings.Cut(string(data), "```yaml\n# "+label+"\n")
+		require.True(t, ok, "missing %s in %s", label, page)
+		body, _, ok := strings.Cut(rest, "\n```")
+		require.True(t, ok)
+		return strings.ReplaceAll(body, "/home/pao", dir) + "\n"
+	}
+	write := func(file, body string) {
+		t.Helper()
+		path := filepath.Join(dir, file)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0600))
+	}
+	check := func(want string) {
+		t.Helper()
+		var out strings.Builder
+		require.NoError(t, (ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}).run(&out))
+		require.Contains(t, out.String(), want)
+	}
+	base := example("getting-started", "pao.yaml")
+	write("pao.yaml", base)
+	for _, file := range []string{"profiles/claude-code.yaml", "agents/notes.yaml"} {
+		write(file, example("getting-started", file))
+	}
+	check("1 agent profile(s)")
+	write("pao.yaml", base+example("multi-runtime", "additions to pao.yaml"))
+	write("profiles/codex.yaml", example("agents", "profiles/codex.yaml"))
+	write("agents/research.yaml", example("multi-runtime", "agents/research.yaml"))
+	check("2 agent profile(s)")
+}

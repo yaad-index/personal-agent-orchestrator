@@ -6,6 +6,7 @@ These pages are how to set up, run and use a pao node, written from what the cod
 
 - [Getting started](getting-started.md): install pao, configure a node, run it, and reach an agent from the command line and from a chat.
 - [Concepts](concepts.md): the model in one page, with a link to the full page for each part.
+- [Claude Code and Codex on one node](multi-runtime.md) covers setup, upgrades and troubleshooting.
 
 ## Setting up a node
 
@@ -26,6 +27,11 @@ These pages are how to set up, run and use a pao node, written from what the cod
 - [The governor](governor.md): driving pao in plain words.
 
 What pao does and does not promise about keeping an agent within bounds is in [SECURITY.md](../SECURITY.md).
+
+## For contributors
+
+- [Adding a runtime](design/adding-a-runtime.md)
+- [Runtime conformance and real CLI tests](design/runtime-tests.md)
 
 ## How these pages stay current
 

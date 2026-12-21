@@ -62,6 +62,8 @@ Install Codex on the node's PATH. The tmux contract test used Codex CLI 0.179.0 
 ```yaml
 # profiles/codex.yaml
 backend: codex
+tools:
+  disable: []
 inherit: [instructions, mcp, skills, settings]
 startup:
   command: codex --model gpt-5.4
@@ -70,6 +72,8 @@ startup:
 transcript:
   format: codex
 ```
+
+The empty tool list overrides the Claude-specific exclusions in the [starter configuration](getting-started.md). Use it only if the generated Codex restrictions fit your policy. See [running both backends](multi-runtime.md) for a complete example.
 
 Choose **New agent** and select that template. Give each agent a dedicated, operator-owned working directory. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Temporary provisioned workspaces, account login injection, memory mounts and tool exclusions are unsupported. The generated configuration uses a read-only sandbox and on-request approvals with shell tools, web search and native memories disabled.
 
@@ -149,7 +153,7 @@ profile_defaults:
     disable: [AskUserQuestion, EnterPlanMode, ExitPlanMode]
 ```
 
-This is the recommended default for any node whose agents are reached through a chat. pao turns nothing off on its own: without this block every agent has all its backend's tools. Turning them all off, or keeping only a few, is not built yet ([#370](https://github.com/yaad-index/personal-agent-orchestrator/issues/370)): name each one.
+This default suits Claude Code agents reached through a chat. Backend restrictions still apply when this block is absent. Turning them all off, or keeping only a few, is not built yet ([#370](https://github.com/yaad-index/personal-agent-orchestrator/issues/370)): name each one.
 
 A template, or a recipe's profile, can give its own list. That list replaces the default; it isn't added to it:
 
