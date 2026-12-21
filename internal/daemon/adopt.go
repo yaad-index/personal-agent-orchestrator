@@ -44,7 +44,7 @@ type adopter struct {
 	}
 	tokens  interface{ Restore(agent, token string) }
 	files   agentTokenFiles
-	follow  interface{ start(p core.Profile) }
+	follow  interface{ Follow(p core.Profile) }
 	running func(agent string) error
 	// egress serves again the network of an agent started confined; nil
 	// serves none.
@@ -88,7 +88,7 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 				out.cutOff = append(out.cutOff, name)
 			}
 		}
-		a.follow.start(p)
+		a.follow.Follow(p)
 		if err := a.running(name); err != nil {
 			return out, fmt.Errorf("adopt %q: %w", name, err)
 		}
