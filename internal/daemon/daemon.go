@@ -496,7 +496,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// An agent's skills are delivered as it starts and kept current while it
 	// runs (ADR-0070 points 4 to 7).
 	skillLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
-	skillsRef := newSkillRefresher(skillDeliverer{o: cfg.Orchestrator, ids: ids}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
+	skillsRef := newSkillRefresher(skillDeliverer{o: cfg.Orchestrator, ids: ids, held: egressPl.heldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
 			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
 				slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)

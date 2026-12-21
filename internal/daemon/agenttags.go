@@ -96,9 +96,6 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 	if a.changed != nil {
 		a.changed(ctx)
 	}
-	if a.skills != nil {
-		a.skills(ctx, name)
-	}
 	var lost []string
 	for _, t := range before {
 		if !slices.Contains(after, t) {
@@ -107,6 +104,11 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 	}
 	if len(lost) > 0 && a.unmount != nil {
 		a.unmount(ctx, name, after)
+	}
+	// After the folders are taken back, so its instructions list what is
+	// mounted now.
+	if a.skills != nil {
+		a.skills(ctx, name)
 	}
 	if len(lost) > 0 && a.pause != nil {
 		a.pause(ctx, name, lost)

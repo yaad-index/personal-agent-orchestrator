@@ -237,3 +237,207 @@ func TestAnAgentWithNoHomeDoesNotStartCarryingAMountTag(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(wd, "docs"))
 	assert.NotContains(t, e.mounts.held, "nohome", "a refused agent holds nothing")
 }
+
+// A pao started again while a confined agent runs takes it as holding what is
+// mounted in it, not what its tags now say: a folder a tag it gained names is
+// mounted, and told, only at its next start. One with no record of what is
+// mounted, as an older pao started, holds what its tags say, so no other agent
+// takes those folders, but none is told to it.
+func TestAnAgentTakenBackHoldsWhatIsMountedInItNotWhatItsTagsSay(t *testing.T) {
+	e, _ := autoPlane(t)
+	e.mounts = newTagMounts(mountConfig())
+	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"docs"}}
+	_, _, err := e.wrap(p, "claude", nil)
+	require.NoError(t, err)
+	legacy := core.Profile{Name: "auto-2", Workdir: t.TempDir(), Tags: []string{"data-rw"}}
+	_, _, err = e.wrap(legacy, "claude", nil)
+	require.NoError(t, err)
+	docs := e.mounts.of([]string{"docs"})
+	ms, _, ok := e.heldMounts("auto-1")
+	require.True(t, ok)
+	assert.Equal(t, docs, ms)
+
+	// a restart: the egress directories are left as a dying pao leaves them.
+	kept := map[string][]byte{}
+	for _, a := range []string{"auto-1", "auto-2"} {
+		dir := filepath.Join(e.drv.Dir, a)
+		b, err := os.ReadFile(filepath.Join(dir, heldFile))
+		require.NoError(t, err, "recorded at its start")
+		kept[a] = b
+		require.NoError(t, e.drv.Close(a))
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, againMarker), nil, 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(e.drv.Dir, "auto-1", heldFile), kept["auto-1"], 0o600))
+
+	next, _ := autoPlane(t)
+	next.drv.Dir = e.drv.Dir
+	next.mounts = newTagMounts(mountConfig())
+	p.Tags = []string{"docs", "data-ro"} // gained while pao was down, or just before
+	adopted, err := next.adopt(p)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	t.Cleanup(func() { _ = next.stop("auto-1") })
+	ms, _, ok = next.heldMounts("auto-1")
+	require.True(t, ok)
+	assert.Equal(t, docs, ms, "the folder its new tag names is not mounted in it yet")
+
+	adopted, err = next.adopt(legacy)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	t.Cleanup(func() { _ = next.stop("auto-2") })
+	_, _, ok = next.heldMounts("auto-2")
+	assert.False(t, ok, "no record: nothing told")
+	assert.Equal(t, "auto-2", next.mounts.writer["/srv/data"], "but held, so no other agent takes it read-write")
+}
+
+// Taking a folder back records what is left mounted, for a pao started again.
+func TestTakingAFolderBackRecordsWhatIsLeft(t *testing.T) {
+	tm := newTagMounts(mountConfig())
+	tm.unmount = func(int, string) error { return nil }
+	require.NoError(t, tm.claim("a", "/home/a", tm.of([]string{"data-rw", "docs"})))
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, nsPidFile), []byte("4242\n"), 0o600))
+	require.NoError(t, tm.retag("a", dir, []string{"data-rw"}))
+	h, ok := readHeld(dir)
+	require.True(t, ok)
+	assert.Equal(t, tm.of([]string{"data-rw"}), h.Mounts)
+}
+
+// restartPlane leaves agents' egress directories as a dying pao leaves them,
+// keeping what each recorded, and gives the pao started again.
+func restartPlane(t *testing.T, e *egressPlane, o config.Orchestrator, agents ...string) *egressPlane {
+	t.Helper()
+	for _, a := range agents {
+		dir := filepath.Join(e.drv.Dir, a)
+		b, err := os.ReadFile(filepath.Join(dir, heldFile))
+		recorded := err == nil
+		require.NoError(t, e.drv.Close(a))
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, againMarker), nil, 0o600))
+		if recorded {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, heldFile), b, 0o600))
+		}
+	}
+	next, _ := autoPlane(t)
+	next.drv.Dir = e.drv.Dir
+	next.mounts = newTagMounts(o)
+	return next
+}
+
+// takeBackAt lets a test take folders back from agent in e: its namespace's
+// pid recorded, and nothing really unmounted.
+func takeBackAt(t *testing.T, e *egressPlane, agent string) {
+	t.Helper()
+	e.mounts.unmount = func(int, string) error { return nil }
+	e.mounts.readOnly = func(int, string) error { return nil }
+	require.NoError(t, os.WriteFile(filepath.Join(e.drv.Dir, agent, nsPidFile), []byte("4242\n"), 0o600))
+}
+
+// An agent taken back with no record of what is mounted stays so when a
+// folder is taken back from it: a pao started again once more does not take
+// what is left as known, as a tag gained before the first restart may name it.
+func TestAnAgentWithNoRecordStaysUnknownAfterAFolderIsTakenBack(t *testing.T) {
+	o := mountConfig()
+	e, _ := autoPlane(t)
+	e.mounts = newTagMounts(o)
+	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"docs"}}
+	_, _, err := e.wrap(p, "claude", nil)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(e.drv.Dir, "auto-1", heldFile)), "as an older pao started it")
+
+	next := restartPlane(t, e, o, "auto-1")
+	p.Tags = []string{"data-rw", "docs"} // data-rw gained while it ran: not mounted
+	adopted, err := next.adopt(p)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	takeBackAt(t, next, "auto-1")
+	require.NoError(t, next.retag("auto-1", []string{"data-rw"}))
+	_, _, ok := next.heldMounts("auto-1")
+	assert.False(t, ok, "still not known")
+	assert.NoFileExists(t, filepath.Join(next.drv.Dir, "auto-1", heldFile), "no record made of a guess")
+
+	last := restartPlane(t, next, o, "auto-1")
+	p.Tags = []string{"data-rw"}
+	adopted, err = last.adopt(p)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	t.Cleanup(func() { _ = last.stop("auto-1") })
+	_, _, ok = last.heldMounts("auto-1")
+	assert.False(t, ok, "data-rw is not told to it: it may never have been mounted")
+}
+
+// An agent's memory folder is the one its session started with, while the
+// read-write folder it is in is still mounted: a tag gained later that names
+// a memory folder gives none until its next start, even where that tag also
+// names a folder already mounted, and a memory folder whose folder is taken
+// back, or made read-only, is not one any more. It is recorded with the
+// folders, for a pao started again.
+func TestAnAgentsMemoryIsTheOneItsSessionStartedWith(t *testing.T) {
+	o := mountConfig()
+	o.Tags["notes"] = config.Bundle{Mounts: []config.TagMount{
+		{Folder: "/srv/docs", Mode: config.MountReadOnly},
+		{Folder: "/srv/vault", Mode: config.MountReadWrite, Memory: ".memory"},
+	}}
+	o.Tags["vault-ro"] = config.Bundle{Mounts: []config.TagMount{{Folder: "/srv/vault", Mode: config.MountReadOnly}}}
+	e, _ := autoPlane(t)
+	e.mounts = newTagMounts(o)
+	start := func(name string, tags ...string) {
+		t.Helper()
+		_, _, err := e.wrap(core.Profile{Name: name, Workdir: t.TempDir(), Tags: tags}, "claude", nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = e.stop(name) })
+		takeBackAt(t, e, name)
+	}
+	memory := filepath.Join("vault", ".memory")
+
+	start("auto-1", "docs", "data-rw")
+	require.NoError(t, e.retag("auto-1", []string{"docs", "notes"}))
+	ms, got, ok := e.heldMounts("auto-1")
+	require.True(t, ok)
+	assert.Equal(t, []string{"/srv/docs"}, folders(ms), "vault waits for its next start")
+	assert.Empty(t, got, "and so does its memory, though docs is mounted and notes names it")
+
+	start("auto-2", "notes", "data-any")
+	require.NoError(t, e.retag("auto-2", []string{"notes"}))
+	_, got, _ = e.heldMounts("auto-2")
+	assert.Equal(t, memory, got, "another folder taken back: its memory stays")
+	h, known := readHeld(filepath.Join(e.drv.Dir, "auto-2"))
+	require.True(t, known)
+	assert.Equal(t, memory, h.Memory, "recorded")
+	require.NoError(t, e.stop("auto-2"), "one agent at a time holds vault read-write")
+
+	start("auto-3", "notes")
+	require.NoError(t, e.retag("auto-3", []string{"docs"}))
+	_, got, _ = e.heldMounts("auto-3")
+	assert.Empty(t, got, "its folder taken back")
+	h, _ = readHeld(filepath.Join(e.drv.Dir, "auto-3"))
+	assert.Empty(t, h.Memory)
+	require.NoError(t, e.stop("auto-3"))
+
+	start("auto-4", "notes")
+	require.NoError(t, e.retag("auto-4", []string{"docs", "vault-ro"}))
+	_, got, _ = e.heldMounts("auto-4")
+	assert.Empty(t, got, "its folder made read-only")
+	require.NoError(t, e.stop("auto-4"))
+
+	p := core.Profile{Name: "auto-5", Workdir: t.TempDir(), Tags: []string{"notes"}}
+	_, _, err := e.wrap(p, "claude", nil)
+	require.NoError(t, err)
+	next := restartPlane(t, e, o, "auto-5")
+	adopted, err := next.adopt(p)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	t.Cleanup(func() { _ = next.stop("auto-5") })
+	_, got, ok = next.heldMounts("auto-5")
+	require.True(t, ok)
+	assert.Equal(t, memory, got, "a pao started again reads it back")
+}
+
+func folders(ms []config.Mount) []string {
+	out := make([]string, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, m.Folder)
+	}
+	return out
+}

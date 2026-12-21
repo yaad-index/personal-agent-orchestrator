@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +27,9 @@ const DefaultSkillsEvery = time.Minute
 type skillDeliverer struct {
 	o   config.Orchestrator
 	ids subjectLister
+	// held are the folders mounted in a running agent, its session's memory
+	// folder, and whether it is confined here with any (ADR-0121 point 5).
+	held func(agent string) ([]config.Mount, string, bool)
 }
 
 // resolution is what an agent's skills resolve to: each skill it gets, from
@@ -78,15 +82,18 @@ func (d skillDeliverer) resolve(p core.Profile) resolution {
 // deliver delivers p's skills. sums identify what it delivered, by name; nil
 // when nothing was changed, because the skills could not be looked up. The
 // problems are what the operator should hear of, each about p.
-func (d skillDeliverer) deliver(p core.Profile) (sums map[string]string, problems []string) {
+func (d skillDeliverer) deliver(p core.Profile, running bool) (sums map[string]string, problems []string) {
 	if p.Instructions == "" || p.Workdir == "" {
 		// nowhere to list skills; such an agent carrying any was refused
 		// when it was loaded
 		return nil, nil
 	}
+	if err := d.listMounts(p, running); err != nil {
+		problems = append(problems, fmt.Sprintf("agent %q: its mounted folders are not listed in %s: %v", p.Name, p.Instructions, err))
+	}
 	r := d.resolve(p)
 	if r.problem != "" {
-		return nil, []string{r.problem}
+		return nil, append(problems, r.problem)
 	}
 	if len(r.missing) > 0 {
 		problems = append(problems, fmt.Sprintf("agent %q: its tags carry skills in no source it looks in, so they were not delivered: %s", p.Name, strings.Join(r.missing, ", ")))
@@ -102,6 +109,29 @@ func (d skillDeliverer) deliver(p core.Profile) (sums map[string]string, problem
 		slog.Info("skills delivered", "agent", p.Name, "skills", len(r.ds))
 	}
 	return res.Sums, problems
+}
+
+// listMounts lists p's mounted folders, and its memory folder, in the mounts
+// block of its instructions file, each relative to its working directory.
+// At its start they are what its tags mount, as it starts only confined with
+// them; while it runs, what is mounted in it, so a folder a tag it gained
+// names waits for its next start here too.
+func (d skillDeliverer) listMounts(p core.Profile, running bool) error {
+	ms := d.o.Mounts(p.Tags)
+	// Tags naming more than one memory folder do not start.
+	memory, _ := d.o.MemoryFolder(p.Tags)
+	if running && d.held != nil {
+		ms, memory, _ = d.held(p.Name)
+	}
+	entries := make([]skills.MountEntry, 0, len(ms))
+	for _, m := range ms {
+		entries = append(entries, skills.MountEntry{Path: filepath.ToSlash(m.At), Write: m.Write, Concurrent: m.Concurrent})
+	}
+	wrote, err := skills.WriteMounts(p.Workdir, p.Instructions, skills.MountsBlock(entries, filepath.ToSlash(memory)))
+	if wrote {
+		slog.Info("mounts listed", "agent", p.Name, "mounts", len(ms))
+	}
+	return err
 }
 
 // skillRefresher keeps each agent's delivered skills current (ADR-0070 points
@@ -175,7 +205,7 @@ func (r *skillRefresher) run(ctx context.Context) {
 }
 
 func (r *skillRefresher) apply(ctx context.Context, p core.Profile, running bool) {
-	sums, problems := r.d.deliver(p)
+	sums, problems := r.d.deliver(p, running)
 	if said := strings.Join(problems, "\n"); said != r.told[p.Name] {
 		if said != "" {
 			r.tell(ctx, said)
