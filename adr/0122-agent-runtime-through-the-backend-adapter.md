@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 
-**Builds on:** 0002, 0007, 0008, 0011, 0033 (supersedes 0025), 0051 as amended by 0084 and 0093, 0077. **Relates to:** #575, #571–574.
+**Builds on:** 0002, 0004, 0007, 0008, 0011, 0033 (supersedes 0025), 0051 (as amended by 0084 and 0093), 0077, 0121 (Proposed, amends 0051). **Relates to:** #575, #571–574.
 
 ## Context
 
@@ -49,16 +49,15 @@ session directory. That would deliver one person's messages to another.
    the problem and refuse to read or delete the candidate. A backend
    without a verified transcript source cannot offer a managed profile.
 
-5. **Adopt in place.** pao decides when to launch, stop, restart or end.
-   Stop terminates the session, restart launches afresh, and end also
-   applies the agent's collection and cleanup policy. On daemon restart,
-   match live tmux sessions to configured agents and recorded temporary
-   agents. Restore identity and confinement through the existing adopter
-   and reattach the same backend's reader at the live tail. Reuse existing
-   durable state for any required session binding. If it cannot be verified,
-   report the session and leave it alone. Never launch a replacement or
-   pick the last conversation implicitly. Keep 0051's handling of lost
-   requests, unknown sessions and unavailable credentials.
+5. **Reattach under ADR 0121.** ADR 0121 points 3 and 7 govern which
+   controls an agent has and how pao restores it from its durable record.
+   The adapter supplies readiness rules and the session's transcript
+   source. When pao adopts a live tmux session, the runtime reattaches
+   the same backend's reader at the live tail. If the binding cannot be
+   verified, report the problem and leave the session alone. A stopped
+   operator-launched agent remains stopped across a daemon restart. Its
+   record requires no live session, so pao neither reports it as unknown
+   nor relaunches it. Task-launched adoption remains open under 0121.
 
 6. **Validate guarantees at the boundary.** Use the existing optional
    adapter interfaces and profile checks. Reject an unsupported requirement

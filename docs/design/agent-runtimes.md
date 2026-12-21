@@ -62,10 +62,14 @@ Paths below are relative to [internal](../../internal/).
    when a project attempts to re-enable them. Refuse profiles whose required
    protections cannot be enforced.
 3. **Compatibility.** Run existing Claude fixtures unchanged. Exercise
-   configured and recorded temporary sessions, simultaneous profiles and
-   old unnamed hooks. Keep live checks separate from deterministic fixtures
+   [ADR 0121](../../adr/0121-running-and-temporary-agents-are-one-launchable-instance.md)
+   controls for both launch origins. Restart pao with one live and one
+   stopped operator-launched agent. Verify only the live reader reattaches,
+   the stopped agent remains restartable without an unknown-session warning,
+   and ended agents stay absent. Check simultaneous profiles and old unnamed
+   hooks. Keep live checks separate from deterministic fixtures
    and remove credentials and personal content from captures.
 
 These checks inform #571 and #572. Implementation and live conformance
-coverage belong to #573–576. Operator instructions follow verified behavior
+coverage belong to #573, #574 and #576. Operator instructions follow verified behavior
 in #577.

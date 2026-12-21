@@ -107,4 +107,5 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 
 ## Proposed
 
+- [0121 — Running and temporary agents are one launchable instance](0121-running-and-temporary-agents-are-one-launchable-instance.md)
 - [0122 — An agent's runtime uses the backend adapter and the shared control plane](0122-agent-runtime-through-the-backend-adapter.md) (proposed, #575)
