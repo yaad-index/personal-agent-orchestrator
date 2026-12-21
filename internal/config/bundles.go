@@ -59,9 +59,9 @@ type Bundle struct {
 	// 5). It is apart from Exec's hosts: an exec tag does not widen to a
 	// shell.
 	SSH []string `yaml:"ssh"`
-	// Mounts are the folders a confined agent carrying the tag sees, each at
-	// its own path, in the mode the tag gives (ADR-0112). Every confined
-	// agent that carries no tag naming a folder sees it empty.
+	// Mounts are the folders a confined agent carrying the tag sees, each
+	// inside its home, in the mode the tag gives (ADR-0112, ADR-0121 point
+	// 5). Every confined agent sees a mounted folder's own path empty.
 	Mounts []TagMount `yaml:"mounts"`
 }
 
@@ -79,17 +79,31 @@ type TagMount struct {
 	// the auto-memory directory of every agent that carries the tag
 	// (ADR-0116 point 1); "." is the mount itself. Empty names none.
 	Memory string `yaml:"memory"`
+	// At is where in an agent's home the folder is mounted, relative to the
+	// home (ADR-0121 point 5). Empty is the folder's own name.
+	At string `yaml:"at"`
 }
 
-// MemoryPath is where m's memory folder is, as an agent sees it: a mount is
-// bound at its own path (ADR-0112), so the folder joined with its memory
-// subfolder. Empty when m names none.
+// Target is where in an agent's home m is mounted, relative to the home.
+func (m TagMount) Target() string {
+	if m.At != "" {
+		return filepath.Clean(m.At)
+	}
+	return filepath.Base(m.Folder)
+}
+
+// MemoryPath is where m's memory folder is, as an agent sees it, relative
+// to the agent's home: within the mount, at its target. Empty when m names
+// none.
 func (m TagMount) MemoryPath() string {
 	if m.Memory == "" {
 		return ""
 	}
-	return filepath.Join(m.Folder, m.Memory)
+	return filepath.Join(m.Target(), m.Memory)
 }
+
+// hostMemoryPath is m's memory folder on the host.
+func (m TagMount) hostMemoryPath() string { return filepath.Join(m.Folder, m.Memory) }
 
 // The modes a tag mounts a folder in.
 const (
@@ -100,6 +114,9 @@ const (
 // Mount is one folder an agent sees, from the union of its tags' mounts.
 type Mount struct {
 	Folder string
+	// At is where in the agent's home it is mounted, relative to the home:
+	// every tag naming the folder names the same place (checked at load).
+	At string
 	// Write says it is mounted read-write: a tag the agent carries gives it so.
 	Write bool
 	// Concurrent says another agent may hold it read-write at the same time.
@@ -119,7 +136,7 @@ func (o Orchestrator) Mounts(tags []string) []Mount {
 		for _, m := range o.Tags[t].Mounts {
 			got := by[m.Folder]
 			if got == nil {
-				got = &Mount{Folder: m.Folder}
+				got = &Mount{Folder: m.Folder, At: m.Target()}
 				by[m.Folder] = got
 			}
 			if !slices.Contains(got.Tags, t) {
@@ -142,8 +159,8 @@ func (o Orchestrator) Mounts(tags []string) []Mount {
 	return out
 }
 
-// MemoryFolder is the memory folder an agent carrying tags is given, as it
-// sees it (ADR-0116 points 1 and 2), or empty when none of them names one. An
+// MemoryFolder is the memory folder an agent carrying tags is given,
+// relative to its home (ADR-0116 points 1 and 2, ADR-0121 point 5), or empty when none of them names one. An
 // agent takes one memory folder at most, so tags of which more than one names
 // a memory folder are refused, naming them (point 4). Every place an agent's
 // tags are formed or changed asks this: its load, a spawn, a dispatch's
@@ -213,6 +230,9 @@ func checkMounts(path string, o *Orchestrator) error {
 				return fmt.Errorf("%s: folder %s is mounted twice by the tag", at, m.Folder)
 			}
 			seen[m.Folder] = true
+			if err := checkMountTarget(m); err != nil {
+				return fmt.Errorf("%s: %w", at, err)
+			}
 			if m.Memory != "" {
 				if memory >= 0 {
 					return fmt.Errorf("%s: the tag already names a memory folder, in mounts[%d], and an agent takes one memory folder at most", at, memory)
@@ -233,6 +253,49 @@ func checkMounts(path string, o *Orchestrator) error {
 			}
 		}
 		o.Tags[name] = b
+	}
+	return checkTargets(path, o)
+}
+
+// checkMountTarget checks where in an agent's home a mount goes (ADR-0121 point
+// 5): a folder relative to the home, below it, with no "..".
+func checkMountTarget(m *TagMount) error {
+	if m.At == "" {
+		return nil
+	}
+	switch {
+	case filepath.IsAbs(m.At):
+		return fmt.Errorf("at %s must be a folder relative to the agent's home, where the folder is mounted", m.At)
+	case slices.Contains(strings.Split(filepath.ToSlash(m.At), "/"), ".."):
+		return fmt.Errorf("at %s may not hold \"..\": a mount goes inside the agent's home", m.At)
+	case filepath.Clean(m.At) == ".":
+		return fmt.Errorf("at %s is the home itself: a mount goes inside it", m.At)
+	}
+	m.At = filepath.Clean(m.At)
+	return nil
+}
+
+// checkTargets checks the places every tag mounts its folders at, across
+// the tags: one folder goes to one place in a home, whichever tag mounts it,
+// and two folders never go to the same place or one inside the other, so no
+// mount hides another whatever tags an agent carries.
+func checkTargets(path string, o *Orchestrator) error {
+	type where struct{ tag, folder, at string }
+	var all []where
+	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
+		for _, m := range o.Tags[name].Mounts {
+			all = append(all, where{name, m.Folder, m.Target()})
+		}
+	}
+	for i, a := range all {
+		for _, b := range all[i+1:] {
+			switch {
+			case a.folder == b.folder && a.at != b.at:
+				return fmt.Errorf("%s: tags %s and %s mount folder %s at %s and %s: a folder is mounted at one place in a home, so give both the same at", path, a.tag, b.tag, a.folder, a.at, b.at)
+			case a.folder != b.folder && (within(a.at, b.at) || within(b.at, a.at)):
+				return fmt.Errorf("%s: tags %s and %s mount folders %s and %s at %s and %s, and one would hide the other in a home: give one of them another at", path, a.tag, b.tag, a.folder, b.folder, a.at, b.at)
+			}
+		}
 	}
 	return nil
 }
@@ -257,7 +320,7 @@ func checkMemory(m *TagMount) error {
 	}
 	// The deepest part of the memory folder that exists is where a link out
 	// of the mount would be.
-	at := m.MemoryPath()
+	at := m.hostMemoryPath()
 	for at != m.Folder {
 		got, err := filepath.EvalSymlinks(at)
 		if err == nil {

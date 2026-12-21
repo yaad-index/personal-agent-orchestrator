@@ -158,15 +158,17 @@ tags:
   data-ro:
     mounts:
       - {folder: /srv/data, mode: ro}
-      - {folder: /srv/reference, mode: ro}
+      - {folder: /srv/reference, mode: ro, at: ref}
 ```
 
 - **Only a confined agent:** a folder is put into the agent's own view, which only a confined agent has: a task's one-off, or an agent in auto or skip mode on a node that can confine. An agent that would run unconfined does not start while it carries a tag with mounts, and the error names the tag. An unconfined agent already sees the node's whole filesystem as the node user, so neither a mode nor a single writer could hold for it.
-- **What a confined agent sees:** every folder any tag mounts is hidden from every confined agent, and an agent carrying a tag that names one sees it at its own path, read-write or read-only as the tag says. An agent whose tags name a folder more than once gets it read-write if any of them says so.
+- **What a confined agent sees:** every folder any tag mounts is hidden from every confined agent at its own path, and an agent carrying a tag that names one sees it inside its home, its working directory, read-write or read-only as the tag says (ADR-0121). It is at the folder's own name there, `data` for `/srv/data`, or where `at` says, relative to the home: `ref` above. An agent whose tags name a folder more than once gets it read-write if any of them says so.
+- **Its place in the home:** pao makes the place empty if it is not there. A place that already holds the agent's own files, or a file, is refused at the agent's start, naming it, and nothing there is removed: a mount would hide it. An agent with no working directory does not start carrying a tag with mounts. `at` is a relative path below the home, with no `..`. One folder goes to one place whichever tag mounts it, and two folders never go to one place or one inside the other: the config is refused at load if they would.
 - **One writer at a time:** a folder is held read-write by one agent at a time. An agent that would hold it read-write while another does, or that would hold it read-write alone while another holds it read-write at all, does not start, and the error names who holds it. Readers are never held back. `concurrent: true` on a read-write mount lets agents share it read-write, for as long as every tag that mounts it read-write allows that. Two agents writing the same folder, a git working tree above all, can corrupt it or lose writes; that is on the operator and the agents that share it.
 - **A tag taken away:** when an agent no longer carries a tag, pao takes its folder back at once, in the agent's own view while it runs: unmounted where no tag it still carries names it, made read-only where one gives it only so. If that cannot be done, the agent is stopped and each operator is told. A folder a tag it gains names is mounted at its next start.
 - **Where a folder may be:** `folder` is an absolute path. It may not hold, or be inside, one of pao's own places: its state directory, its config file's directory, its templates and agents directories, or a secret's file. The config is refused at load if it does.
-- **Harvest:** a tag's folder sits at its own path, never inside an agent's working directory, so a one-off's harvest never collects it.
+- **Harvest:** a tag's folder is mounted only in the agent's own view, and pao harvests a home after the agent has stopped, when the view is gone: the harvest holds the empty place, never the folder. Collecting a stopped agent is the same.
+- **After upgrading:** an agent still running from before this keeps its folders at their own paths until it is restarted. Restart each confined agent carrying a tag with mounts, so it sees them in its home.
 
 #### A memory folder
 
@@ -179,7 +181,7 @@ tags:
       - {folder: /srv/reviewer, mode: rw, memory: memory}
 ```
 
-An agent carrying `reviewer` keeps its memory in `/srv/reviewer/memory`, so what it learns outlives each disposable one-off. This is the backend's own auto-memory, relocated: for Claude Code, pao sets `autoMemoryDirectory` (and turns auto-memory on) in the settings it passes the agent, beside its status line and hooks, leaving the operator's own settings as they are. Another backend's memory is not relocated. pao's memory driver is not involved.
+An agent carrying `reviewer` keeps its memory in `reviewer/memory` in its home, which is `/srv/reviewer/memory` on the node, so what it learns outlives each disposable one-off. This is the backend's own auto-memory, relocated: for Claude Code, pao sets `autoMemoryDirectory` (and turns auto-memory on) in the settings it passes the agent, beside its status line and hooks, leaving the operator's own settings as they are. Another backend's memory is not relocated. pao's memory driver is not involved.
 
 - **Read-write only:** memory is read and written, so `memory` on an `ro` mount is refused at load. It must stay inside its mount: an absolute path, a `..`, or a link that leads out of the mount is refused at load.
 - **One memory folder per agent:** a tag names one at most, and an agent takes one at most. Two memory-naming tags on one agent are refused wherever its tags are put together: at load for an agent's own and its template's tags, and for a recipe's; at spawn, with a spawn's extra tags, refused with the reason; at a task's dispatch, where the one-off is refused and the task waits, its log saying why; at `pao agent tags --add`, refused with the reason; and at every start. Carry one of them only.

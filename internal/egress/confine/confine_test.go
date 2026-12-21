@@ -226,6 +226,25 @@ func inside(act string) int {
 		_, _ = fmt.Fprintln(c, "ping")
 		line, err := bufio.NewReader(c).ReadString('\n')
 		return check(err == nil && line == "pong\n", "the socket answered %q, %v", line, err)
+	case "placed":
+		// a tag's folder inside the home, read-write and read-only; its own
+		// path hidden (ADR-0121 point 5)
+		if _, err := os.Stat(os.Getenv("SOURCE_FILE")); err == nil {
+			return check(false, "the folder is seen at its own path too")
+		}
+		b, err := os.ReadFile(filepath.Join(os.Getenv("RW_AT"), "held"))
+		if err != nil || string(b) != "held" {
+			return check(false, "the read-write place reads %q, %v", b, err)
+		}
+		if err := os.WriteFile(filepath.Join(os.Getenv("RW_AT"), "new"), []byte("w"), 0o600); err != nil {
+			return check(false, "the read-write place is not writable: %v", err)
+		}
+		b, err = os.ReadFile(filepath.Join(os.Getenv("RO_AT"), "held"))
+		if err != nil || string(b) != "ro" {
+			return check(false, "the read-only place reads %q, %v", b, err)
+		}
+		err = os.WriteFile(filepath.Join(os.Getenv("RO_AT"), "new"), []byte("w"), 0o600)
+		return check(errors.Is(err, syscall.EROFS), "wrote in the read-only place: %v", err)
 	}
 	return check(false, "unknown act %q", act)
 }
@@ -381,6 +400,26 @@ func TestConfined(t *testing.T) {
 		assert.FileExists(t, filepath.Join(work, "written"))
 		assert.NoFileExists(t, filepath.Join(work, ".settings", "new"))
 		assert.FileExists(t, gate)
+	})
+	t.Run("a placed folder is seen inside the home, writable or not, and not at its own path", func(t *testing.T) {
+		srv := t.TempDir()
+		rw, ro := filepath.Join(srv, "data"), filepath.Join(srv, "docs")
+		require.NoError(t, os.Mkdir(rw, 0o700))
+		require.NoError(t, os.Mkdir(ro, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rw, "held"), []byte("held"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(ro, "held"), []byte("ro"), 0o600))
+		home := t.TempDir()
+		rwAt, roAt := filepath.Join(home, "data"), filepath.Join(home, "docs")
+		require.NoError(t, os.Mkdir(rwAt, 0o700))
+		require.NoError(t, os.Mkdir(roAt, 0o700))
+		pl := Spec{Socket: sock, Mask: []string{rw, ro}, Keep: []string{home},
+			Places: []Place{{From: rw, At: rwAt, Write: true}, {From: ro, At: roAt}}}
+		assert.Equal(t, 0, run(t, self, pl, "placed", "SOURCE_FILE="+filepath.Join(rw, "held"), "RW_AT="+rwAt, "RO_AT="+roAt))
+		assert.FileExists(t, filepath.Join(rw, "new"), "written through to the folder")
+		assert.NoFileExists(t, filepath.Join(ro, "new"))
+		entries, err := os.ReadDir(rwAt)
+		require.NoError(t, err)
+		assert.Empty(t, entries, "the home holds only the empty place it was mounted at")
 	})
 	t.Run("a hidden path stays hidden inside a kept directory", func(t *testing.T) {
 		home := t.TempDir()

@@ -380,6 +380,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			if err != nil {
 				return "", nil, err
 			}
+			if memory != "" {
+				// within its mount, inside its home (ADR-0121 point 5)
+				memory = filepath.Join(p.Workdir, memory)
+			}
 			l.Memory = memory
 			// An agent given its account's login at the proxy holds no other
 			// credential, or it does not start (ADR-0111).
