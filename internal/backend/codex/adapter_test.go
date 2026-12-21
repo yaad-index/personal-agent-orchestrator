@@ -1,0 +1,126 @@
+package codex
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
+)
+
+func fixture(t *testing.T, home string) (core.Profile, backend.Launch) {
+	t.Helper()
+	wd := t.TempDir()
+	p := core.Profile{Name: "probe", Backend: Name, Workdir: wd, Inherit: []string{"mcp", "skills", "instructions", "settings"},
+		Startup:    core.Startup{Command: "codex --model gpt-5.4", ReadyPattern: "for shortcuts", ReadyTimeout: 8 * time.Second},
+		Transcript: core.Transcript{Format: Name, Path: Adapter{}.TranscriptDir(home, wd)}}
+	return p, backend.Launch{Home: home, MCPServer: "pao", Hook: "false", HookTimeout: 10 * time.Second}
+}
+
+func TestAdapter(t *testing.T) {
+	a := Adapter{}
+	table := backend.Table{Name: a}
+	p, l := fixture(t, t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "test-provider-secret")
+	t.Setenv(backend.EnvAgentToken, "test-agent-secret")
+	s, err := table.Command(p, l)
+	require.NoError(t, err)
+	home := strings.TrimPrefix(s.Env[0], "CODEX_HOME=")
+	for _, file := range []string{"config.toml", "hooks.json"} {
+		data, err := os.ReadFile(filepath.Join(home, file))
+		require.NoError(t, err)
+		for _, secret := range []string{"test-provider-secret", "test-agent-secret"} {
+			require.NotContains(t, string(data)+s.Command+strings.Join(s.Env, " "), secret)
+		}
+	}
+	require.Contains(t, s.Command, "--model gpt-5.4")
+	require.Contains(t, s.Command, backend.EnvAgentToken)
+	for _, cmd := range []string{"codex resume --last", "codex -m --help", "codex -c x=1", "codex; true", "codex exec"} {
+		q := p
+		q.Startup.Command = cmd
+		require.Error(t, table.Check(q))
+	}
+	q := p
+	q.Provisioned = true
+	_, err = table.Command(q, l)
+	require.Error(t, err)
+	q = p
+	q.Name = "other"
+	_, err = table.Command(q, l)
+	require.Error(t, err)
+	q = p
+	q.Inherit = nil
+	require.Error(t, table.Check(q))
+}
+
+func TestBoundRollout(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	a := Adapter{}
+	s, err := a.Command(p, l)
+	require.NoError(t, err)
+	dir := p.Transcript.Path
+	rd := Reader{}
+	_, err = rd.LocateTranscript(dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	root := filepath.Join(strings.TrimPrefix(s.Env[0], "CODEX_HOME="), "sessions", "2026", "12", "21")
+	require.NoError(t, os.MkdirAll(root, 0700))
+	file := filepath.Join(root, "rollout-a.jsonl")
+	const lines = `{"type":"session_meta","payload":{"session_id":"a"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"private context"}]}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"text":"ping"}]}}}
+{"type":"response_item","payload":{"type":"function_call","name":"read","call_id":"c","arguments":"{}"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"ok"}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"text":"pong"}]}}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"pong"}]}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":999},"last_token_usage":{"total_tokens":45}}}}
+{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"pong"}}
+`
+	require.NoError(t, os.WriteFile(file, []byte(lines), 0600))
+	var gauge compact.Gauge
+	tapped := compact.Tap(rd, rd, func(r core.ContextReading) { gauge.Record(p.Name, 100, r) })
+	entries, err := mirror.Replay(dir, tapped)
+	require.NoError(t, err)
+	require.Len(t, entries, 4)
+	require.Equal(t, "ping", entries[0].Text)
+	require.Equal(t, core.KindToolCall, entries[1].Kind)
+	require.Equal(t, entries[1].ToolID, entries[2].ToolID)
+	require.Equal(t, "pong", entries[3].Text)
+	last, ok, err := compact.Last(dir, rd)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, core.ContextReading{Tokens: 45, TurnEnded: true}, last)
+	usage, ok := gauge.Latest(p.Name)
+	require.True(t, ok)
+	require.Equal(t, last, usage.ContextReading)
+	_, err = tapped.Parse([]byte(`{"type":"compacted"}`))
+	require.NoError(t, err)
+	usage, _ = gauge.Latest(p.Name)
+	require.True(t, usage.Compacted)
+	require.Zero(t, usage.Tokens)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-b.jsonl"), []byte(lines), 0600))
+	_, err = mirror.Replay(dir, rd)
+	require.ErrorContains(t, err, "ambiguous")
+	_, err = a.Command(p, l)
+	require.NoError(t, err)
+	_, err = rd.LocateTranscript(dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestHook(t *testing.T) {
+	a := Adapter{}
+	call, err := a.ParseHook(strings.NewReader(`{"hook_event_name":"PreToolUse","tool_name":"mcp__pao__list","tool_input":{}}`))
+	require.NoError(t, err)
+	require.Equal(t, "mcp__pao__list", call.Tool)
+	for _, bad := range []string{"{", `{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{}}`, `{"tool_name":"Bash","tool_input":{}}`} {
+		_, err = a.ParseHook(strings.NewReader(bad))
+		require.Error(t, err)
+	}
+	require.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}`, string(a.HookReply(false, "no")))
+}

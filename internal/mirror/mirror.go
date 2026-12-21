@@ -43,11 +43,20 @@ type Mirror struct {
 // directory's live transcript is its most recently written .jsonl file: a new
 // session writes a new file, and the newest one is the one being written.
 func Locate(path string) (string, error) {
-	return locate(path, nil)
+	return locate(path, nil, nil)
+}
+
+// LocateFor resolves the same live source for replay and context recovery
+// as Follow uses. The reader can be a transcript or a context reader.
+func LocateFor(path string, reader any) (string, error) {
+	return locate(path, nil, reader)
 }
 
 // locate is Locate passing over the files in skip.
-func locate(path string, skip map[string]bool) (string, error) {
+func locate(path string, skip map[string]bool, reader any) (string, error) {
+	if l, ok := reader.(core.TranscriptLocator); ok {
+		return l.LocateTranscript(path)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", err
@@ -112,7 +121,7 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 		left = map[string]bool{}
 	)
 	for {
-		file, err := locate(path, left)
+		file, err := locate(path, left, m.Reader)
 		switch {
 		case err == nil:
 			if !ticked {
@@ -216,7 +225,7 @@ func (m *Mirror) parseLine(line []byte, emit func(core.Entry)) {
 // parse is an error here, because replay is where a format change should be
 // loud.
 func Replay(path string, r core.TranscriptReader) ([]core.Entry, error) {
-	file, err := Locate(path)
+	file, err := LocateFor(path, r)
 	if err != nil {
 		return nil, err
 	}

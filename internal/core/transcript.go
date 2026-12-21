@@ -109,3 +109,10 @@ func (l Levels) Validate() error {
 	}
 	return nil
 }
+
+// TranscriptLocator is an optional part of a transcript or context reader
+// whose sessions do not use the flat JSONL layout (ADR-0122 point 4).
+// Until the first record exists it returns an error matching fs.ErrNotExist.
+type TranscriptLocator interface {
+	LocateTranscript(path string) (string, error)
+}
