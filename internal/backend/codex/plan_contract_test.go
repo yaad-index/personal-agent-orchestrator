@@ -238,3 +238,15 @@ func checkPlanRequest(t *testing.T, b map[string]json.RawMessage) {
 		}
 	}
 }
+
+// TestSubscriptionRotation uses synthetic credentials exclusively.
+func TestSubscriptionRotation(t *testing.T) {
+	for _, bin := range []string{"codex", "tmux"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " missing")
+		}
+	}
+	for _, mode := range []string{"single-writer", "updated", "pinned"} {
+		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
+	}
+}

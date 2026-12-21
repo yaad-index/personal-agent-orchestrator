@@ -208,3 +208,55 @@ This proves reuse during one valid session. It does not establish a
 recipe support. Read-only mounts expose credentials to processes that
 can read them. Do not use this experiment as a credential distribution
 design for untrusted agents.
+
+### Native refresh inspection (#596)
+
+A second authorized run on 2026-12-22 used the same Linux, Codex and
+tmux versions. The existing Codex login was the only writer. A native
+Codex app-server process issued one [account/read request with
+refreshToken enabled](https://developers.openai.com/codex/app-server/).
+The two interactive CLI sessions retained read-only mounts and could
+not contact the refresh host. No API key was provided.
+
+| Live observation | Result |
+|---|---|
+| Two concurrent workers before refresh | Both exact replies received |
+| Native renewal | Same account, new login file inode, current last_refresh and mode 0600 |
+| Same workers immediately after renewal | Both replied, but both mounts still referenced the old inode |
+| Destroy and recreate both workers | Both mounted the new inode and replied without sign-in |
+| Cleanup | Login still recognized, no test tmux servers or temporary homes left |
+
+All six challenges matched with no cross-session challenge in the
+rollouts. This did not wait for natural expiry. A successful turn
+immediately after renewal cannot establish that the worker has loaded
+the new access token. A single-file bind mount keeps the previous inode
+when Codex [atomically replaces its login file](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/login/src/auth/storage.rs#L367-L385).
+
+The following **synthetic** contract uses a local OAuth endpoint and
+rejects the old bearer with HTTP 401 on a second turn. No real login
+is needed. It models what each process sees via its credential path.
+
+```sh
+go test -race -count=1 -tags contract,spike -v -run '^TestSubscriptionRotation$' ./internal/backend/codex
+```
+
+- **single-writer** refreshed once, persisted both replacements,
+  completed the turn and used the saved login after restart.
+- **updated** saw a replacement at the same path and completed the
+  turn with the new bearer without a separate refresh.
+- **pinned** still saw the old file and tried to refresh after rejection.
+  The fixture rejected reuse. This is a negative control.
+
+In a separate local concurrency experiment, two independent Codex
+app-server processes shared one synthetic login directory. Both requested
+refresh at once. The mock token endpoint held the first response for up
+to four seconds to detect overlap, accepted one exchange and rejected
+reuse. In three out of three runs both processes submitted the same
+synthetic refresh token before the first response. The replacement was
+saved. This tests concurrent requests, not the live provider's policy.
+
+Do not deploy single-file mounts for long-lived workers or allow
+independent workers to rotate one grant. A deployment needs one refresh
+owner and a way to update or resume existing sessions without exposing
+refresh credentials to workers. The native CLI experiment establishes
+neither a minimum login interval nor third-party OAuth authorization.
