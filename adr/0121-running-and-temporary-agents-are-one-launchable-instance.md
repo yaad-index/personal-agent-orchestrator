@@ -14,11 +14,15 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 
 ## Decision
 
-1. **An agent is a launchable instance, and that is the only kind.** Running and temporary name only **who launched it and its intended lifetime**, never its structure. An operator launches one from the UI or CLI; a task launches one from a recipe. Both have an owned home, both are collected the same way on end, both can be ended explicitly.
+1. **An agent is a launchable instance, and that is the only kind.** Running and temporary name only **who launched it and its intended lifetime**, never its structure. An operator launches one from the UI or CLI; a task launches one from a recipe. Both have an owned home and share one collection mechanism. How each is controlled, and when its home is collected, differ by launcher; point 3 sets that out.
 
 2. **A user owns zero or more agents, and none is special.** A user may have **no agent at all**. A user who wants one launches one; a second and further agents are allowed on the same terms, each subject to its budget, tags and access. No agent is a "main" instance bound to the user by being the first or the only one.
 
-3. **Any agent can be ended for good by whoever may launch it.** The end that 0092 defines for a task's agent applies to an operator-launched agent too: it stops, its home is collected or discarded per that same choice, and it does not come back on its own. No agent is exempt from being ended.
+3. **The control surface differs by launcher, over the one shared mechanism.**
+   - **An operator-launched agent has restart, stop and end.** Stop halts it **without ending it**, and a stopped agent can be restarted. Collection is the operator's **choice**: they may **collect a stopped agent's home without ending it** (0092's collect, decoupled from the end), and on end they choose whether to collect.
+   - **A task-launched agent has end only**, and its home is **collected automatically on end** (0006, 0092). It has no stop or restart, and no separate collect.
+
+   Either way an agent can be ended for good, and once ended it does not come back on its own.
 
 4. **An agent's home is pao-managed and is what gets collected.** pao provisions the home directory, owns it (0085, 0033), and collects it on end. The home is pao's to place; it is not an agent's data store that outlives the agent.
 
@@ -33,7 +37,7 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 
 ## Consequences
 
-- One lifecycle to build, test and reason about: provision a home, mount tags inside it, run, end, collect the home, leave the mounts. The running/temporary distinction stops branching the code.
+- One shared mechanism to build, test and reason about: provision a home, mount tags inside it, run, end, collect the home, leave the mounts. The running/temporary distinction narrows to a control-and-collection policy over that mechanism (restart/stop/end with optional collect, versus end-only with automatic collect), not two separate lifecycles.
 - A user is never forced to hold an agent, and never stuck with one: zero is a valid state and every agent is endable.
 - The home/mount split makes collection unambiguous, the home is always safe to collect because nothing persistent lives there; persistent state is always a mount and is always left alone.
 - Existing standing agents provisioned with their home inside a mount (the inverse of point 4/5) are non-conforming and must be re-provisioned onto the new model; until then they are flagged.
