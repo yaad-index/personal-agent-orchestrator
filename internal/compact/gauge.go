@@ -58,6 +58,7 @@ func (g *Gauge) Record(agent string, window int, r core.ContextReading) {
 		g.by = make(map[string]Usage)
 	}
 	prev := g.by[agent]
+	r = withUsage(prev.ContextReading, r)
 	g.by[agent] = Usage{ContextReading: r, Window: window, At: now(), Seq: prev.Seq + 1}
 }
 
@@ -81,7 +82,14 @@ func (g *Gauge) Forget(agent string) {
 // fed by the follower that already reads the agent's transcript, without a
 // second read of it.
 func Tap(rd core.TranscriptReader, cr core.ContextReader, record func(core.ContextReading)) core.TranscriptReader {
-	return tap{rd: rd, cr: cr, record: record}
+	t := tap{rd: rd, cr: cr, record: record}
+	if l, ok := rd.(core.TranscriptLocator); ok {
+		return struct {
+			tap
+			core.TranscriptLocator
+		}{t, l}
+	}
+	return t
 }
 
 type tap struct {
@@ -102,7 +110,7 @@ func (t tap) Parse(line []byte) ([]core.Entry, error) {
 // following begins at the transcript's end. ok is false when the transcript
 // has none; a transcript that is not there yet is not an error.
 func Last(path string, cr core.ContextReader) (r core.ContextReading, ok bool, err error) {
-	file, err := mirror.Locate(path)
+	file, err := mirror.LocateFor(path, cr)
 	if errors.Is(err, os.ErrNotExist) {
 		return core.ContextReading{}, false, nil
 	}
@@ -121,7 +129,7 @@ func Last(path string, cr core.ContextReader) (r core.ContextReading, ok bool, e
 		// reads it once it is whole.
 		if err == nil {
 			if got, has := cr.Read(bytes.TrimSpace(line)); has {
-				r, ok = got, true
+				r, ok = withUsage(r, got), true
 			}
 			continue
 		}
@@ -130,4 +138,12 @@ func Last(path string, cr core.ContextReader) (r core.ContextReading, ok bool, e
 		}
 		return core.ContextReading{}, false, err
 	}
+}
+
+// Some transcripts report a turn boundary separately from the token count.
+func withUsage(prev, next core.ContextReading) core.ContextReading {
+	if next.TurnEnded && next.Tokens == 0 && !next.Compacted {
+		next.Tokens = prev.Tokens
+	}
+	return next
 }

@@ -1,0 +1,121 @@
+package codex
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+// Reader reads the interactive CLI's JSONL rollout, shared by replay,
+// live output and the context gauge. It holds no per-agent mutable state.
+type Reader struct{}
+
+func (Reader) Format() string { return Name }
+
+type record struct {
+	Timestamp time.Time `json:"timestamp"`
+	Type      string    `json:"type"`
+	Payload   struct {
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		CallID    string          `json:"call_id"`
+		Arguments string          `json:"arguments"`
+		Input     string          `json:"input"`
+		Output    json.RawMessage `json:"output"`
+		Item      struct {
+			ID      string `json:"id"`
+			Type    string `json:"type"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"item"`
+	} `json:"payload"`
+}
+
+// Parse uses completed chat items only. Their response_item copies, injected
+// environment messages and task_complete summaries must not reach chat.
+func (Reader) Parse(line []byte) ([]core.Entry, error) {
+	var r record
+	if err := json.Unmarshal(line, &r); err != nil {
+		return nil, err
+	}
+	p := r.Payload
+	e := core.Entry{Time: r.Timestamp, ID: p.ID, ToolID: p.CallID}
+	switch r.Type {
+	case "event_msg":
+		if p.Type != "item_completed" {
+			return nil, nil
+		}
+		switch p.Item.Type {
+		case "UserMessage":
+			e.Role = "user"
+		case "AgentMessage":
+			e.Role = "assistant"
+		default:
+			return nil, nil
+		}
+		var text []string
+		for _, c := range p.Item.Content {
+			if c.Text != "" {
+				text = append(text, c.Text)
+			}
+		}
+		if len(text) == 0 {
+			return nil, nil
+		}
+		e.ID, e.Kind, e.Text = p.Item.ID, core.KindMessage, strings.Join(text, "\n")
+	case "response_item":
+		switch p.Type {
+		case "function_call", "custom_tool_call":
+			e.Kind, e.Tool, e.Text = core.KindToolCall, p.Name, p.Arguments
+			if p.Type == "custom_tool_call" {
+				e.Text = p.Input
+			}
+		case "function_call_output", "custom_tool_call_output":
+			e.Kind = core.KindToolResult
+			if json.Unmarshal(p.Output, &e.Text) != nil {
+				e.Text = string(p.Output)
+			}
+		default:
+			return nil, nil
+		}
+	default:
+		return nil, nil
+	}
+	return []core.Entry{e}, nil
+}
+
+// Read reports the last model request, never cumulative session usage.
+// Only task_complete ends a turn, since a tool call can also consume tokens.
+func (Reader) Read(line []byte) (core.ContextReading, bool) {
+	var r struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Type string `json:"type"`
+			Info struct {
+				Last struct {
+					Tokens int `json:"total_tokens"`
+				} `json:"last_token_usage"`
+			} `json:"info"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &r) != nil {
+		return core.ContextReading{}, false
+	}
+	if r.Type == "compacted" {
+		return core.ContextReading{Compacted: true}, true
+	}
+	if r.Type == "event_msg" {
+		switch r.Payload.Type {
+		case "token_count":
+			n := r.Payload.Info.Last.Tokens
+			return core.ContextReading{Tokens: n}, n > 0
+		case "task_complete":
+			return core.ContextReading{TurnEnded: true}, true
+		}
+	}
+	return core.ContextReading{}, false
+}
