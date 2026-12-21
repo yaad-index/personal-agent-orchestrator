@@ -19,7 +19,15 @@ const SubscriptionReader = "claude-subscription"
 // reported by its agents, from the limits Claude Code gives the status line
 // pao installs (ADR-0110). pao calls no usage endpoint for it.
 func (Adapter) Meters() map[string]backend.Meter {
-	return map[string]backend.Meter{SubscriptionReader: {Reported: true, Login: &backend.Login{Host: APIHost, Env: LoginEnv, Lasts: LoginLasts}}}
+	return map[string]backend.Meter{
+		SubscriptionReader: {
+			Reported: true,
+			Login: &backend.Login{
+				Host: APIHost, Env: LoginEnv, Lasts: LoginLasts,
+				RenewCommand: "claude setup-token",
+			},
+		},
+	}
 }
 
 var _ backend.Meterer = Adapter{}

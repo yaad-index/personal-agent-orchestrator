@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 )
 
 func TestParseHookInput(t *testing.T) {
@@ -77,4 +79,17 @@ func TestAHookThatCannotRunBlocksTheCallInsteadOfLettingItThrough(t *testing.T) 
 	err = exec.Command("sh", "-c", cmd).Run()
 	require.ErrorAs(t, err, &ee)
 	assert.Equal(t, 2, ee.ExitCode())
+}
+
+// The hook and the gate must agree on the identifiers used by existing rules.
+func TestHookPreservesGateActions(t *testing.T) {
+	for _, tc := range []struct{ wire, tool, input string }{
+		{`{"tool_name":"Bash","tool_input":{"command":"ls"}}`, action.ShellTool, `{"command":"ls"}`},
+		{`{"tool_name":"mcp__pao__search__query","tool_input":{"q":"a"}}`, action.MCPToolPrefix("pao") + "search__query", `{"q":"a"}`},
+	} {
+		call, err := Adapter{}.ParseHook(strings.NewReader(tc.wire))
+		require.NoError(t, err)
+		assert.Equal(t, tc.tool, call.Tool)
+		assert.JSONEq(t, tc.input, string(call.Input))
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -268,4 +269,10 @@ func TestALoginAccountsAgentDoesNotStartBesideAnInteractiveLogin(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	assert.NoFileExists(t, out, "its command never ran")
+}
+
+func TestRenewalUsesTheAccountReaderCommand(t *testing.T) {
+	const tail = ` the new token in secret "login", set the account's login issued day, and restart its agents.`
+	assert.Equal(t, "Run `example renew`, put"+tail, renewal(&backend.Login{RenewCommand: "example renew"}, "login"))
+	assert.Equal(t, "Put"+tail, renewal(&backend.Login{}, "login"))
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
@@ -122,10 +123,9 @@ func ProxiedAction(name string) string { return "pao." + name }
 // GateRules are the builtin gate rules pao's MCP surface brings: what each of
 // pao's actions is read as (reading is low risk; the rest is unclassified, so
 // asked unless a stored rule says otherwise), and, at the calling agent's own
-// hook, an allow for a call of one of pao's tools, under the name the backend
-// gives the tool (mcp__<server>__<tool>). That call is not the agent acting: pao
-// is, and pao's action is judged here. A backend that names the server
-// otherwise is not matched, so its hook asks too: twice, never not at all.
+// hook, an allow for a call of one of pao's tools under its canonical MCP
+// name. pao judges its own action separately. An unrecognized hook spelling
+// does not match the allow rule.
 //
 // proxied are the upstream tools pao offers. Each brings the same allow at the
 // hook, and pao's call of it is read at the risk the configuration gives it; a
@@ -154,7 +154,7 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 	names = append(names, TriggerTools...)
 	names = append(names, FileTools...)
 	for _, t := range names {
-		rules = append(rules, gate.Rule{Tool: "mcp__" + server + "__" + t, Effect: gate.EffectAllow})
+		rules = append(rules, gate.Rule{Tool: action.MCPToolPrefix(server) + t, Effect: gate.EffectAllow})
 	}
 	// A proposal only puts a command in front of the operator, who runs it or
 	// not; asking first would put a second question to the same person.

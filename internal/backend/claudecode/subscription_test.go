@@ -20,6 +20,8 @@ import (
 func TestASubscriptionsFigureIsReportedNotRead(t *testing.T) {
 	m := Adapter{}.Meters()[SubscriptionReader]
 	assert.True(t, m.Reported)
+	require.NotNil(t, m.Login)
+	assert.Equal(t, "claude setup-token", m.Login.RenewCommand)
 	assert.False(t, m.Credentials)
 	assert.Nil(t, m.New, "there is no reader to build: no usage endpoint is called")
 }

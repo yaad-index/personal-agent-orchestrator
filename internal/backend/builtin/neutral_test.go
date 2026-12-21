@@ -70,6 +70,14 @@ func TestOnlyTheAdapterAndTheTableNameABackend(t *testing.T) {
 	r := root(t)
 	table := Table()
 	chosen := names(table)
+	// Commands embedded in longer operator messages escaped the exact
+	// literal check. They too belong to the adapter (ADR-0122 point 2).
+	var renewalCommands []string
+	for _, meter := range table.Meters() {
+		if login := meter.Login; login != nil && login.RenewCommand != "" {
+			renewalCommands = append(renewalCommands, login.RenewCommand)
+		}
+	}
 	require.NotEmpty(t, chosen)
 	var files int
 	require.NoError(t, filepath.WalkDir(r, func(path string, d fs.DirEntry, err error) error {
@@ -97,7 +105,16 @@ func TestOnlyTheAdapterAndTheTableNameABackend(t *testing.T) {
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if s, err := strconv.Unquote(lit.Value); err == nil && chosen[s] {
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					return true
+				}
+				for _, command := range renewalCommands {
+					if strings.Contains(s, command) {
+						t.Errorf("%s embeds %q: take renewal instructions from the account reader", rel, command)
+					}
+				}
+				if chosen[s] {
 					t.Errorf("%s names the backend %q: take it from the table or the profile", rel, s)
 				}
 			}
