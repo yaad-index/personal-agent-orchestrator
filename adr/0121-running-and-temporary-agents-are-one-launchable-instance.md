@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 
-**Builds on:** 0065 (profiles are templates, agents are instances, tags are bundles), 0006 (temporary agents), 0078 (every agent belongs to a user and its launcher reaches it), 0092 (the operator may end an agent without collecting), 0085 (an agent owns the files of its working directory), 0033 (a provisioned working directory's settings are not loaded), 0112 (a folder mounted into an agent that carries a tag), 0116 (an agent's memory folder on a mounted volume). **Relates to:** 0041, 0051, 0084, 0093.
+**Builds on:** 0065 (profiles are templates, agents are instances, tags are bundles), 0006 (temporary agents), 0078 (every agent belongs to a user and its launcher reaches it), 0092 (the operator may end an agent without collecting), 0085 (an agent owns the files of its working directory), 0033 (a provisioned working directory's settings are not loaded), 0023 (an agent's channel bindings), 0112 (a folder mounted into an agent that carries a tag), 0116 (an agent's memory folder on a mounted volume). **Amends:** 0092 (its collect, defined for a temporary agent as part of the end, is extended to operator-launched agents and separated from the end, point 3), 0112 (settles its open question of whether a tag may place a folder outside the agent's home: it may not, a mount goes inside the home, point 5), 0006 (its explicit end now covers every agent, not only a temporary one, point 3). **Relates to:** 0041, 0051, 0084, 0093.
 
 ## Context
 
@@ -16,17 +16,19 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 
 1. **An agent is a launchable instance, and that is the only kind.** Running and temporary name only **who launched it and its intended lifetime**, never its structure. An operator launches one from the UI or CLI; a task launches one from a recipe. Both have an owned home and share one collection mechanism. How each is controlled, and when its home is collected, differ by launcher; point 3 sets that out.
 
-2. **A user owns zero or more agents, and none is special.** A user may have **no agent at all**. A user who wants one launches one; a second and further agents are allowed on the same terms, each subject to its budget, tags and access. No agent is a "main" instance bound to the user by being the first or the only one.
+2. **A user owns zero or more agents, and none is special.** A user may have **no agent at all**. A user who wants one launches one; a second and further agents are allowed on the same terms, each subject to its budget, tags and access. No agent is a "main" instance bound to the user by being the first or the only one. Every agent is a **dynamic instance** launched from a template (0065); none is a standing entry in configuration that pao would re-create at start.
 
 3. **The control surface differs by launcher, over the one shared mechanism.**
-   - **An operator-launched agent has restart, stop and end.** Stop halts it **without ending it**, and a stopped agent can be restarted. Collection is the operator's **choice**: they may **collect a stopped agent's home without ending it** (0092's collect, decoupled from the end), and on end they choose whether to collect. The operator sets the agent's output channel at launch and may change it at any time (0023).
-   - **A task-launched agent has end only**, and its home is **collected automatically on end** (0006, 0092). It has no stop or restart, and no separate collect.
+   - **An operator-launched agent has restart, stop and end.** Stop halts it **without ending it**, and a stopped agent can be restarted. Collection is the operator's **choice**: they may **collect a stopped agent's home without ending it** (0092's collect, decoupled from the end), and on end they choose whether to collect. The operator sets the agent's output channel at launch and may change it at any time (0023). Only the operator stops, restarts, or ends-without-collecting an operator-launched agent; an end by another agent (0092 point 2's `kill_agent`) always collects.
+   - **A task-launched agent has end only**, and its home is **collected automatically on end** (0006, 0092). It has no operator stop or restart, and no separate collect. Stop is not pause: a task-launched agent keeps 0006 point 2's pause/resume unchanged.
 
-   Either way an agent can be ended for good, and once ended it does not come back on its own.
+   Either way an agent can be ended for good. Because every agent is a dynamic instance and nothing in configuration re-creates it (point 2), an ended agent does not come back on its own.
 
-4. **An agent's home is pao-managed and is what gets collected.** pao provisions the home directory, owns it (0085, 0033), and collects it on end. The home is pao's to place; it is not an agent's data store that outlives the agent.
+4. **An agent's home is pao-managed and is what gets collected.** pao provisions the home directory, owns it (0085, 0033), and collects it on end, unless an operator ends it without collecting (point 3). The home is pao's to place; it is not an agent's data store that outlives the agent.
 
 5. **Persistent data comes in through tags as mounts, and a mount is never collected.** Anything the agent must keep across its life, or share, is attached through a tag as a mount (0112, 0116), mounted **inside** the home. A mount is the tag's, not the agent's: ending the agent collects the home around it and leaves the mount untouched. So the home (ephemeral, collected) and the mounts (persistent, not collected) are cleanly separated, whichever way the agent was launched.
+
+6. **An agent whose home is inside a mount is non-conforming, and ending it never destroys mount data.** For such an agent (the inverse of points 4-5) the home sits within a tag's mount, so removing the home would delete data inside the mount. pao therefore **refuses to remove it on end**: it keeps the home in place and names where it is (as 0092 point 4 does for a kept home), and the agent is re-provisioned onto the conforming layout (migration). An end never deletes anything inside a mount.
 
 ## What this ADR deliberately does NOT decide
 
@@ -34,6 +36,8 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 - The recipe and template specifics a task uses to launch its agent (0041).
 - Any change to multi-user access policy beyond "a user owns zero or more agents."
 - The migration of an existing standing agent onto this model, which is an operational step, not a decision.
+- How a non-conforming agent (point 6) is flagged and where the flag shows; part of the migration.
+- Where a message goes when its user has zero agents (a routing policy).
 - Redirecting a task-launched agent's output to a chosen channel; a task answers on its launch channel (0079). Tracked in #557.
 
 ## Consequences
@@ -41,4 +45,4 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 - One shared mechanism to build, test and reason about: provision a home, mount tags inside it, run, end, collect the home, leave the mounts. The running/temporary distinction narrows to a control-and-collection policy over that mechanism (restart/stop/end with optional collect, versus end-only with automatic collect), not two separate lifecycles.
 - A user is never forced to hold an agent, and never stuck with one: zero is a valid state and every agent is endable.
 - The home/mount split makes collection unambiguous, the home is always safe to collect because nothing persistent lives there; persistent state is always a mount and is always left alone.
-- Existing standing agents provisioned with their home inside a mount (the inverse of point 4/5) are non-conforming and must be re-provisioned onto the new model; until then they are flagged.
+- Existing standing agents provisioned with their home inside a mount (the inverse of point 4/5) are non-conforming and must be re-provisioned onto the new model (migration); point 6 keeps an end from destroying their mount data in the meantime.
