@@ -398,3 +398,25 @@ func TestAQuestionThatGoesAwaySettlesAfreshWhenItComesBack(t *testing.T) {
 	require.NoError(t, p.Launch(context.Background(), profile(time.Second)))
 	assert.Empty(t, ft.keys, "eight seconds shown in all, but never five in a row")
 }
+
+func TestLaunchWaitsForBackendReadiness(t *testing.T) {
+	ft := &fakeTerm{panes: []string{"READY>"}}
+	checks := 0
+	p := New(ft, WithPollInterval(time.Millisecond), WithReady(func(prof core.Profile) bool {
+		assert.Equal(t, "a", prof.Name)
+		checks++
+		return checks >= 3
+	}))
+	require.NoError(t, p.Launch(t.Context(), profile(time.Second)))
+	assert.Equal(t, 3, ft.captures)
+	assert.Equal(t, 3, checks)
+}
+
+func TestLaunchTimesOutWithoutBackendReadiness(t *testing.T) {
+	ft := &fakeTerm{panes: []string{"READY>"}}
+	p := New(ft, WithPollInterval(time.Millisecond), WithReady(func(core.Profile) bool { return false }))
+	re, ok := AsReadinessError(p.Launch(t.Context(), profile(20*time.Millisecond)))
+	require.True(t, ok)
+	assert.Equal(t, "READY>", re.Pane())
+	assert.True(t, ft.sessions["a"])
+}

@@ -195,6 +195,12 @@ func Inherits(p core.Profile) (map[Category]bool, error) {
 	return out, nil
 }
 
+// ProfileChecker validates adapter-specific requirements before a template
+// or instance can be used. A template has no instance name or workdir.
+type ProfileChecker interface {
+	CheckProfile(core.Profile) error
+}
+
 // Check reports whether p can be started as ADR-0025 requires: its inherit list
 // names only categories, its command sets none of the options its backend's
 // adapter owns, and the adapter can shut out every category p does not
@@ -226,6 +232,9 @@ func (t Table) Check(p core.Profile) error {
 		}
 	}
 	if len(cannot) == 0 {
+		if checker, ok := a.(ProfileChecker); ok {
+			return checker.CheckProfile(p)
+		}
 		return nil
 	}
 	why := fmt.Sprintf("the %q backend adapter cannot shut out", p.Backend)

@@ -17,6 +17,7 @@ import (
 
 func fixture(t *testing.T, home string) (core.Profile, backend.Launch) {
 	t.Helper()
+	t.Setenv("HOME", home)
 	wd := t.TempDir()
 	p := core.Profile{Name: "probe", Backend: Name, Workdir: wd, Inherit: []string{"mcp", "skills", "instructions", "settings"},
 		Startup:    core.Startup{Command: "codex --model gpt-5.4", ReadyPattern: "for shortcuts", ReadyTimeout: 8 * time.Second},

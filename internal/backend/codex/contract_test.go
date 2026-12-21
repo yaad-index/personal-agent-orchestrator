@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -66,7 +65,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	socket := fmt.Sprintf("pao-codex-%d", os.Getpid())
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
-	plane := control.New(driver, control.WithCommand(func(p core.Profile) (string, []string, error) {
+	plane := control.New(driver, control.WithReady(a.Ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
 		return s.Command, append(s.Env, "OPENAI_API_KEY=fixture-provider", "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
@@ -79,13 +78,21 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 		}
 	}()
 	// The only hook in the synthetic home is the test's inert command.
-	p.Startup.ReadyPattern = "Hooks need review"
-	require.NoError(t, plane.Launch(ctx, p))
+	// Exercise the real readiness check while a test operator reviews the
+	// isolated fixture hook, before delivery is possible.
+	started := make(chan error, 1)
+	go func() { started <- plane.Launch(ctx, p) }()
+	require.Eventually(t, func() bool {
+		pane, _ := driver.Capture(ctx, p.Name)
+		return strings.Contains(pane, "Hooks need review")
+	}, 6*time.Second, 50*time.Millisecond)
+	require.False(t, a.Ready(p))
 	pane, err := driver.Capture(ctx, p.Name)
 	require.NoError(t, err)
 	require.Contains(t, pane, "1 hook is new or changed")
 	require.Contains(t, pane, "2. Trust all and continue")
 	require.NoError(t, driver.SendKeys(ctx, p.Name, "Down", "Enter"))
+	require.NoError(t, <-started)
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
 		return strings.Contains(pane, "for shortcuts") && connected.Load()
@@ -101,5 +108,16 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	require.Len(t, entries, 2)
 	require.Equal(t, "ping", entries[0].Text)
 	require.Equal(t, "pong", entries[1].Text)
+	require.True(t, a.Ready(p))
+	require.NoError(t, plane.Kill(ctx, p))
+	// An unchanged hook retains the operator's decision on a second launch.
+
+	require.NoError(t, plane.Launch(ctx, p))
+	require.True(t, a.Ready(p))
+	require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "second"}))
+	require.Eventually(t, func() bool {
+		entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+		return err == nil && len(entries) == 2 && entries[0].Text == "second" && entries[1].Text == "pong"
+	}, 10*time.Second, 100*time.Millisecond)
 	require.NoError(t, plane.Kill(ctx, p))
 }

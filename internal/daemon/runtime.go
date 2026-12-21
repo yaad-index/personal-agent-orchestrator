@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -30,6 +31,9 @@ func (h *nodeRuntime) Sessions(ctx context.Context) ([]string, error) {
 // directly, so it neither writes skills nor runs the startup command again.
 func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	if err := checkProfile(p); err != nil {
+		return fmt.Errorf("agent %q: %w", p.Name, err)
+	}
+	if err := builtin.Table().BindTranscript(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
 	// Follow before launching: the transcript a fresh agent writes then arrives

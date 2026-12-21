@@ -182,3 +182,22 @@ func TestARestartAskedOfTheNodeStopsItGracefullyForTheCallerToStartAgain(t *test
 	n.run(t)
 	assert.Equal(t, pid, panePID(t, n, "a"), "the agent ran on through the restart")
 }
+
+func TestAdoptionLeavesUnreadySessionUnknown(t *testing.T) {
+	files := agentTokenFiles{dir: t.TempDir()}
+	require.NoError(t, files.write("a", strings.Repeat("cd", 32)))
+	follow, tokens := &fakeFollow{}, fakeTokens{}
+	found, err := adopter{
+		sessions: func(context.Context) ([]string, error) { return []string{"a"}, nil },
+		ready:    func(core.Profile) bool { return false },
+		tokens:   tokens,
+		files:    files,
+		follow:   follow,
+		running:  func(string) error { t.Error("unready agent marked running"); return nil },
+	}.adopt(t.Context(), []core.Profile{{Name: "a"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a"}, found.unknown)
+	assert.Empty(t, found.adopted)
+	assert.Empty(t, follow.started)
+	assert.Empty(t, tokens)
+}

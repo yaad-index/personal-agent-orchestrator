@@ -1,5 +1,4 @@
 // Package codex runs the interactive Codex CLI under pao's terminal driver.
-// Registration and operator profiles are separate from the adapter (#574).
 package codex
 
 import (
@@ -110,7 +109,10 @@ trust_level = "trusted"
 	if err != nil {
 		return zero, err
 	}
-	home, err := prepare(p.Transcript.Path, p.Name, []byte(config), hooks)
+	if err := a.BindTranscript(p); err != nil {
+		return zero, err
+	}
+	home, err := refreshHome(p.Transcript.Path, []byte(config), hooks)
 	if err != nil {
 		return zero, err
 	}
@@ -122,11 +124,14 @@ exec %s --strict-config --no-alt-screen -c "mcp_servers.%s={url=\"$%s\",bearer_t
 	return backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}, nil
 }
 
-// prepare publishes a fresh private home for each launch. Daemon adoption
-// reopens the existing binding without running this function again.
-func prepare(dir, agent string, config, hooks []byte) (string, error) {
+// BindTranscript reserves the workdir before attaching a follower.
+func (a Adapter) BindTranscript(p core.Profile) error {
+	if err := a.CheckProfile(p); err != nil {
+		return err
+	}
+	dir, agent := p.Transcript.Path, p.Name
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
+		return err
 	}
 	// TranscriptDir is derived from the workdir. Two agents sharing it must
 	// never replace one another's active pointer.
@@ -136,30 +141,18 @@ func prepare(dir, agent string, config, hooks []byte) (string, error) {
 	case err == nil:
 		_, writeErr := f.WriteString(agent)
 		if err := errors.Join(writeErr, f.Close()); err != nil {
-			return "", err
+			return err
 		}
 	case errors.Is(err, os.ErrExist):
 		data, err := os.ReadFile(owner)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if string(data) != agent {
-			return "", errors.New("codex workspace belongs to a different agent")
+			return errors.New("codex workspace belongs to a different agent")
 		}
 	default:
-		return "", err
+		return err
 	}
-	home, err := os.MkdirTemp(dir, "run-")
-	if err != nil {
-		return "", err
-	}
-	for name, data := range map[string][]byte{"config.toml": config, "hooks.json": hooks, "binding": []byte(filepath.Base(home))} {
-		if err := os.WriteFile(filepath.Join(home, name), data, 0600); err != nil {
-			return "", err
-		}
-	}
-	if err := os.Rename(filepath.Join(home, "binding"), filepath.Join(dir, "current")); err != nil {
-		return "", err
-	}
-	return home, nil
+	return nil
 }

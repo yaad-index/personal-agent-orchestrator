@@ -8,9 +8,13 @@ package builtin
 import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
 )
 
 // Table returns the adapters this build contains.
 func Table() backend.Table {
-	return backend.Table{claudecode.Name: claudecode.Adapter{}}
+	return backend.Table{
+		claudecode.Name: claudecode.Adapter{},
+		codex.Name:      codex.Adapter{},
+	}
 }
