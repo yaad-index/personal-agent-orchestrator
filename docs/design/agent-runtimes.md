@@ -1,7 +1,7 @@
 # Agent runtime capabilities
 
 Design evidence for [#575](https://github.com/yaad-index/personal-agent-orchestrator/issues/575)
-and [proposed ADR 0122](../../adr/0122-agent-runtime-through-the-backend-adapter.md).
+and [ADR 0122](../../adr/0122-agent-runtime-through-the-backend-adapter.md).
 This describes the checkout at `aef5923`. Only Claude Code is registered.
 The Codex column describes candidates for investigation, not supported settings.
 
