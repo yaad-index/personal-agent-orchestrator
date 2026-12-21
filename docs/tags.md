@@ -317,4 +317,24 @@ Your skills changed (added: water; updated: shelve). The list in CLAUDE.md is cu
 
 A skill's file or description changing counts as updated. Nothing is sent when nothing changed, and an agent starting gets no notice, since its session reads the list fresh. Each problem is told to you once while the agent runs, and again only if it changes, comes back after it was gone, or the agent is started again. A removed skill's file and line are gone, so the agent can't open it again, but what it already read stays in its context until it compacts or restarts.
 
+### Mounted folders in the instructions file
+
+An agent whose tags mount folders also has them listed in its instructions file, in a block of their own beside the skills' block, so it knows what is mounted and where without looking. Each folder is listed by its path relative to the working directory and its mode, and the memory folder, if a tag names one, after them:
+
+```markdown
+<!-- pao:mounts:begin -->
+<!-- Written by pao from this agent's tags. Edits inside this block are replaced. -->
+
+These folders are mounted in your working directory by your tags. Reach them only at these paths, relative to your working directory: they are not at any other path.
+
+- `docs/ref/`: read-only
+- `vault/`: read-write
+
+Your memory is kept in `vault/.memory/`, inside a mounted folder, so it outlives this working directory.
+
+<!-- pao:mounts:end -->
+```
+
+It is written as the skills' block is: at each start before the backend, every minute while the agent runs, and at once when its tags change; only when it would change, never through a link, and taken away with the blank line before it when nothing is mounted. A shared read-write folder says so. At a start it lists what the agent's tags mount. While the agent runs it lists what is mounted in it, so a folder a tag taken away named leaves the list at once, and one a gained tag names is listed from the agent's next start, when it is mounted. An agent running unconfined has nothing mounted and nothing listed. A file whose mounts lines are out of order is left alone, and you are told; the skills are delivered all the same. The agent gets no notice when the list changes.
+
 A working directory under version control shows the block and `.pao/` as changes. Ignore `.pao/` there if you like, or name an instructions file the repository ignores. pao doesn't edit ignore files.

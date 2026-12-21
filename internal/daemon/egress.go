@@ -411,6 +411,19 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 	return true, nil
 }
 
+// heldMounts are the folders mounted in the confined agent named, and whether
+// it is confined here with any held: what is mounted, not what its tags say,
+// as a folder a tag it gained names waits for its next start.
+func (e *egressPlane) heldMounts(agent string) ([]config.Mount, bool) {
+	if e.mounts == nil {
+		return nil, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ms, ok := e.mounts.held[agent]
+	return slices.Clone(ms), ok
+}
+
 // retag takes back, at once, the folders a confined agent no longer carries a
 // tag for (ADR-0112 point 6).
 func (e *egressPlane) retag(agent string, tags []string) error {
