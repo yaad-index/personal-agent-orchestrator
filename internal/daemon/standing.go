@@ -100,7 +100,7 @@ func (s *standing) inScope(t task.Task, tool string) bool {
 	}
 	// A declared name covers a backend tool only, never one of pao's own
 	// actions or another MCP server's tool.
-	if strings.HasPrefix(tool, "pao.") || strings.HasPrefix(tool, "mcp__") || tool == action.ShellTool {
+	if strings.HasPrefix(tool, "pao.") || action.IsMCP(tool) || tool == action.ShellTool {
 		return false
 	}
 	return slices.Contains(t.Attachments.Tools, tool)

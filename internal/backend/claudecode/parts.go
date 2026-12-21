@@ -29,7 +29,9 @@ func (Adapter) TranscriptDir(home, workdir string) string { return TranscriptDir
 // ContextReader implements backend.ContextReporter.
 func (Adapter) ContextReader() core.ContextReader { return ContextReader{} }
 
-// ParseHook implements backend.Hooker.
+// ParseHook implements backend.Hooker. Claude Code's tool names and argument
+// fields already match the gate's persisted vocabulary, including Bash,
+// file paths, web tools and MCP calls. Preserve the input for stored rules.
 func (Adapter) ParseHook(r io.Reader) (backend.HookCall, error) {
 	in, err := ParseHookInput(r)
 	return backend.HookCall{Tool: in.Tool, Input: in.Input}, err

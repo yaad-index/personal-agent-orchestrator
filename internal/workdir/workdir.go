@@ -60,7 +60,7 @@ type Git struct {
 
 // checkDir reports whether dir may hold a clone: a clean relative path,
 // below the workdir, none of whose parts is hidden, so it never lands in
-// .git or in a directory pao or a backend keeps (.pao, .claude).
+// .git or in a directory pao or a backend keeps.
 func checkDir(dir string) error {
 	if dir == "" {
 		return nil

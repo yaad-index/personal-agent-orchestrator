@@ -98,7 +98,7 @@ func TestAnAgentTakenBackWithoutItsTokenIsCalledOut(t *testing.T) {
 // fakeFollow records the agents whose transcripts are followed.
 type fakeFollow struct{ started []string }
 
-func (f *fakeFollow) start(p core.Profile) { f.started = append(f.started, p.Name) }
+func (f *fakeFollow) Follow(p core.Profile) { f.started = append(f.started, p.Name) }
 
 type fakeTokens map[string]string
 

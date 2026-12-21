@@ -10,7 +10,6 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
@@ -31,7 +30,7 @@ type compactEnv struct {
 	reg    *registry.Registry
 	gates  *gate.Pending
 	menus  *prompt.Pending
-	plane  *control.Plane
+	plane  core.SessionContext
 	router *route.Router
 	// label marks the prep prompt as pao's own notice (ADR-0061 point 3).
 	label string

@@ -468,8 +468,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	term := tmux.New(tmux.WithSocket(cfg.Orchestrator.TmuxSocket))
 	plane := control.New(term, append(ctlOpts, control.WithMessagePrefix(cfg.Orchestrator.MessagePrefix))...)
 
-	hook := &launchHook{plane: plane}
-	router := route.New(reg, hook, plane)
+	node := &nodeRuntime{Plane: plane, sessions: term.Sessions}
+	var rt core.AgentRuntime = node
+	router := route.New(reg, rt, rt)
 	layer := comm.New(store, router)
 	// made before any agent is launched, so the plane's ask always finds it
 	prompts = prompt.NewPending(gateNotifier{layer: layer})
@@ -483,7 +484,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	layer.SetOperatorAccess(func(p core.Profile) bool {
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
 	})
-	hook.layer = layer
+	node.layer = layer
 	// A host that refuses a secret pao put in is told to the operator, an
 	// account's expired login among them (ADR-0111 point 6).
 	tellOperators := func(text string) {
@@ -513,8 +514,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			}
 			return nil
 		})
-	hook.skills = skillsRef.atStart
-	hook.follow = &followers{
+	node.skills = skillsRef.atStart
+	output := &followers{
 		ctx:   ctx,
 		layer: layer,
 		reg:   reg,
@@ -527,13 +528,14 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// pile up; its next start delivers afresh.
 		forget: skillsRef.forget,
 	}
+	node.output = output
 	// The node's profiles, read and written from the management UI (ADR-0047
 	// point 2); a profile saved while its agent runs is applied when it stops.
 	var profiles *profileFiles
 	if cfg.Orchestrator.ProfilesDir != "" {
 		profiles = newProfileFiles(cfg.Orchestrator.AgentsDir, cfg.Orchestrator.ProfilesDir, cfg.Orchestrator, reg, savedProfileCheck(reg, cfg.Orchestrator, ids))
 	}
-	life := lifecycle{router: router, plane: plane, reg: reg, follow: hook.follow, profiles: profiles}
+	life := lifecycle{router: router, plane: rt, reg: reg, follow: rt.Output(), profiles: profiles}
 	// A running agent that has gone quiet is watched for a menu (ADR-0067
 	// point 4), for as long as it is followed.
 	menuWatch, menuStall := opts.MenuWatch, opts.MenuStall
@@ -543,7 +545,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if menuStall <= 0 {
 		menuStall = DefaultMenuStall
 	}
-	hook.follow.watch = func(ctx context.Context, p core.Profile) {
+	output.watch = func(ctx context.Context, p core.Profile) {
 		stalled := func() bool {
 			if _, state, ok := reg.Lookup(p.Name); !ok || state != core.Running {
 				return false
@@ -551,14 +553,14 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			at, ok := reg.LastActive(p.Name)
 			return ok && time.Since(at) >= menuStall
 		}
-		plane.WatchMenus(ctx, p, menuWatch, stalled, func(ctx context.Context) error { return life.stop(ctx, p) })
+		rt.WatchMenus(ctx, p, menuWatch, stalled, func(ctx context.Context) error { return life.stop(ctx, p) })
 	}
 	saved, err := loadSavedStreams(filepath.Join(cfg.Orchestrator.StateDir, "streams.json"))
 	if err != nil {
 		return err
 	}
 	streams := &streamControl{
-		layer: layer, reg: reg, views: hook.follow.views, level: cfg.Orchestrator.Level, saved: saved,
+		layer: layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
 		send: func(ctx context.Context, agent string, m core.Message) error {
 			_, err := layer.Send(ctx, agent, m)
 			return err
@@ -595,11 +597,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// prepared and compacted at its policy's moments (ADR-0069).
 	compactor := &compact.Compactor{
 		Env: compactEnv{
-			gauge: hook.follow.gauge, reg: reg, gates: pending, menus: prompts, plane: plane, router: router,
+			gauge: output.gauge, reg: reg, gates: pending, menus: prompts, plane: rt, router: router,
 			label: cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel),
 			quiet: cmp.Or(opts.CompactQuiet, DefaultCompactQuiet), now: time.Now,
 		},
-		Log: compactLog(ctx, layer, hook.follow.views, cfg.Orchestrator.Level),
+		Log: compactLog(ctx, layer, output.views, cfg.Orchestrator.Level),
 		Tell: func(agent, text string) {
 			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
 				slog.Warn("could not tell the operator a compaction did not complete", "agent", agent, "error", err)
@@ -607,7 +609,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		},
 		Every: opts.CompactEvery, PrepTimeout: opts.CompactPrep, CompactTimeout: opts.CompactWait,
 	}
-	hook.follow.watch = alongside(hook.follow.watch, compactor.Watch)
+	output.watch = alongside(output.watch, compactor.Watch)
 	autoAllow := make(map[gate.Risk]bool)
 	for _, r := range cfg.Orchestrator.Gate.AutoAllow {
 		autoAllow[gate.Risk(r)] = true
@@ -652,12 +654,12 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	check := tempProfileCheck(cfg.Orchestrator)
 	mgr := &temp.Manager{
 		Loosens:  loosens(cfg.Orchestrator.Tags),
-		Registry: reg, Plane: plane, Starter: router, Channels: bindings{layer, hook.follow.views, saved},
+		Registry: reg, Plane: rt, Starter: router, Channels: bindings{layer, output.views, saved},
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
-		Sessions: term.Sessions,
+		Sessions: rt.Sessions,
 		Harvests: harvests, Auth: auth, Carries: carried,
 		Recipes: func() (*recipe.Set, error) { return loadRecipes(cfg.Orchestrator) },
-		Locate:  locate, Check: check, Gate: gt, Follow: hook.follow,
+		Locate:  locate, Check: check, Gate: gt, Follow: rt.Output(),
 		NodeOwner: func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),
 		Answer:  defaultsCtl,
 		Surface: surface(layer, router),
@@ -699,7 +701,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		mcpsrv.AgentResolver{Tokens: tokens, Alive: func(agent string) bool {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			return plane.Alive(ctx, agent)
+			return rt.Alive(ctx, agent)
 		}},
 	}
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
@@ -837,7 +839,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
-	dispatcher.Gone = plane.Gone
+	dispatcher.Gone = rt.Gone
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
@@ -891,7 +893,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			}
 			slog.Error("tag mounts: a folder could not be taken back from an agent that lost its tag; it is stopped", "agent", agent, "error", err)
 			if p, _, ok := reg.Lookup(agent); ok {
-				if kerr := plane.Kill(ctx, p); kerr != nil {
+				if kerr := rt.Kill(ctx, p); kerr != nil {
 					slog.Error("tag mounts: the agent could not be stopped", "agent", agent, "error", kerr)
 				} else {
 					_ = reg.SetState(agent, core.Stopped)
@@ -921,11 +923,11 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// channel can route to them (ADR-0051 point 2), and the tokens of agents not
 	// taken back are let go.
 	found, err := adopter{
-		sessions: term.Sessions,
+		sessions: rt.Sessions,
 		temps:    mgr,
 		tokens:   tokens,
 		files:    tokenFiles,
-		follow:   hook.follow,
+		follow:   rt.Output(),
 		running:  func(agent string) error { return reg.SetState(agent, core.Running) },
 		egress:   egressPl,
 	}.adopt(ctx, cfg.Profiles)
@@ -1057,7 +1059,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		}()
 		go func() {
 			defer meshWG.Done()
-			meshNode.RunReporter(meshCtx, registrySource{reg: reg, thresholds: mgr.Thresholds, layer: layer, views: hook.follow.views}, time.Second)
+			meshNode.RunReporter(meshCtx, registrySource{reg: reg, thresholds: mgr.Thresholds, layer: layer, views: output.views}, time.Second)
 		}()
 		go func() { meshWG.Wait(); close(meshDone) }()
 	} else {
@@ -1108,7 +1110,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	<-meshDone
 	stopAdapters()
 	adaptersWG.Wait()
-	hook.follow.wait()
+	output.wait()
 	if restarting && err == nil {
 		return ErrRestart
 	}
@@ -1118,42 +1120,6 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 // ErrRestart is what Run returns when it stopped because the operator asked
 // pao to restart: the caller starts it again.
 var ErrRestart = errors.New("pao was asked to restart")
-
-// launchHook is the Launcher the router uses: it launches through the control
-// plane, starts following the agent's transcript once it is up, and tells the
-// agent's stderr destinations when it does not become ready.
-type launchHook struct {
-	plane  *control.Plane
-	layer  *comm.Layer
-	follow *followers
-	// skills, when set, delivers the agent's skills into its working
-	// directory before its backend starts (ADR-0070 point 6).
-	skills func(ctx context.Context, p core.Profile)
-}
-
-func (h *launchHook) Launch(ctx context.Context, p core.Profile) error {
-	if err := checkProfile(p); err != nil {
-		return fmt.Errorf("agent %q: %w", p.Name, err)
-	}
-	// Follow before launching: the transcript a fresh agent writes then arrives
-	// whole (a file that appears after following began is read from its start),
-	// instead of losing whatever the agent wrote before the follower caught up.
-	h.follow.start(p)
-	if h.skills != nil {
-		h.skills(ctx, p)
-	}
-	err := h.plane.Launch(ctx, p)
-	if err == nil {
-		return nil
-	}
-	if re, ok := control.AsReadinessError(err); ok {
-		text := fmt.Sprintf("agent %q is not ready after %s. Its terminal pane:\n%s", p.Name, re.Timeout, re.Pane())
-		if _, nerr := h.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: "pao", Text: text}); nerr != nil {
-			slog.Error("could not show the operator the pane", "agent", p.Name, "error", nerr)
-		}
-	}
-	return err
-}
 
 // surface reports what a kill harvested to whoever asked for it: to each
 // operator privately, never to a group, or to an agent as a message from pao.
@@ -1220,7 +1186,7 @@ func (f *followers) Stop(name string) {
 	}
 }
 
-func (f *followers) start(p core.Profile) {
+func (f *followers) Follow(p core.Profile) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.seen[p.Name]; ok {

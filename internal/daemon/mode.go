@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -58,7 +59,7 @@ func modeView(reg *registry.Registry, tags map[string]config.Bundle, confined fu
 // tools at its hook, which pao judges again as its own act (ADR-0094 point 3):
 // the mode does not reach it there.
 func rejudged(server string) func(string) bool {
-	prefix := "mcp__" + server + "__"
+	prefix := action.MCPToolPrefix(server)
 	return func(tool string) bool { return strings.HasPrefix(tool, prefix) }
 }
 

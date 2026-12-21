@@ -149,11 +149,11 @@ func (r *refusals) answered(agent, secret, host string, status int) {
 		return
 	}
 	r.mu.Unlock()
-	account := r.loginOf(secret)
+	account, login := r.loginOf(secret)
 	if refused {
 		slog.Warn("egress: a host refused a secret pao put in", "agent", agent, "secret", secret, "host", host, "status", status)
 		if account != "" {
-			r.tell(fmt.Sprintf("Account %q's login token was refused by %s (HTTP 401), on a call of agent %s: it has expired or been revoked, and its agents' calls fail until it is replaced. Run `claude setup-token`, put the new token in secret %q, set the account's login issued day, and restart its agents.", account, host, agent, secret))
+			r.tell(fmt.Sprintf("Account %q's login token was refused by %s (HTTP 401), on a call of agent %s: it has expired or been revoked, and its agents' calls fail until it is replaced. %s", account, host, agent, renewal(login, secret)))
 			return
 		}
 		r.tell(fmt.Sprintf("Secret %q was refused by %s (HTTP 401), on a call of agent %s: it may have expired or been revoked.", secret, host, agent))
@@ -167,14 +167,23 @@ func (r *refusals) answered(agent, secret, host string, status int) {
 	r.tell(fmt.Sprintf("%s is accepted by %s again.", what, host))
 }
 
-// loginOf names the account whose login secret is, if any.
-func (r *refusals) loginOf(secret string) string {
+// loginOf finds the account and its reader's login instructions, if any.
+func (r *refusals) loginOf(secret string) (string, *backend.Login) {
 	for _, a := range r.o.Accounts {
 		if a.Login != nil && a.Login.Secret == secret {
-			return a.Name
+			return a.Name, backends.Table().Meters()[a.Reader].Login
 		}
 	}
-	return ""
+	return "", nil
+}
+
+// renewal is shared by the refusal and expiry notices (ADR-0111 point 6).
+func renewal(login *backend.Login, secret string) string {
+	lead := "Put"
+	if login != nil && login.RenewCommand != "" {
+		lead = "Run `" + login.RenewCommand + "`, put"
+	}
+	return fmt.Sprintf("%s the new token in secret %q, set the account's login issued day, and restart its agents.", lead, secret)
 }
 
 // loginWarnAhead is how long before an account login's expiry the operator is
@@ -197,7 +206,7 @@ func loginExpiries(o config.Orchestrator, now time.Time) []string {
 			continue
 		}
 		ends := issued.Add(bl.Lasts)
-		renew := fmt.Sprintf("Run `claude setup-token`, put the new token in secret %q, set the account's login issued day, and restart its agents.", a.Login.Secret)
+		renew := renewal(bl, a.Login.Secret)
 		switch {
 		case !now.Before(ends):
 			out = append(out, fmt.Sprintf("Account %q's login token, issued %s, expired about %s. %s", a.Name, a.Login.Issued, ends.Format(config.LoginIssuedLayout), renew))
