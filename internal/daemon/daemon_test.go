@@ -42,7 +42,7 @@ const oldSession = "old-session"
 // transcript file, the way a real backend would.
 const fakeAgent = `printf '%s\n' "$@" > "$TRANSCRIPT.args"
 env | grep '^CLAUDE_CODE_SYNC_' | sort > "$TRANSCRIPT.env"
-printf '%s' "$PAO_AGENT_TOKEN" > "$TRANSCRIPT.token"
+[ -n "$REPORT_AGENT_TOKEN" ] && printf '%s' "$PAO_AGENT_TOKEN" > "$TRANSCRIPT.token"
 echo 'READY>'
 [ -n "$REPORT_ENV" ] && printf '{"type":"assistant","uuid":"env","message":{"role":"assistant","content":[{"type":"text","text":"agent=%s gate=%s"}]}}\n' "$PAO_AGENT" "$PAO_GATE_SOCKET" >> "$TRANSCRIPT"
 [ -n "$REPORT_TOKEN" ] && printf '{"type":"assistant","uuid":"tok","message":{"role":"assistant","content":[{"type":"text","text":"token=[%s]"}]}}\n' "$PAO_TEST_NODE_TOKEN" >> "$TRANSCRIPT"
@@ -570,6 +570,7 @@ func TestAgentsDoNotInheritTheOperatorsToken(t *testing.T) {
 }
 
 func TestAnAgentGetsItsTokenWithoutItOnAnyCommandLine(t *testing.T) {
+	t.Setenv("REPORT_AGENT_TOKEN", "1")
 	n := startNode(t, map[string]string{"a": ""})
 	_, err := n.client.Post(context.Background(), "human", "hi", "name", "a")
 	require.NoError(t, err)

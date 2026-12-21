@@ -132,3 +132,33 @@ func TestAHookForABackendWithoutOneFailsAndSoBlocksTheCall(t *testing.T) {
 	require.Error(t, err, "a failing hook exits 2 in its wrapper, which blocks the call")
 	assert.Contains(t, err.Error(), `no backend "absent" with a hook`)
 }
+
+// Both native formats currently use the same Bash envelope. Keep the
+// operator decision scoped to the caller even on the same gate socket.
+type scopedAnswerer struct{}
+
+func (scopedAnswerer) Ask(_ context.Context, req gate.Request, _ string) (gate.Answer, error) {
+	return gate.Answer{Allow: req.Agent == "allowed"}, nil
+}
+
+func TestRuntimeConformanceGate(t *testing.T) {
+	sock := gateSocket(t, scopedAnswerer{})
+	down := filepath.Join(t.TempDir(), "absent.sock")
+	for name := range builtin.Table() {
+		t.Run(name, func(t *testing.T) {
+			hk, ok := builtin.Table().Hooker(name)
+			require.True(t, ok)
+			for _, tc := range []struct{ agent, socket, want string }{
+				{"allowed", sock, "allow"},
+				{"blocked", sock, "deny"},
+				{"allowed", down, "deny"},
+			} {
+				var buf bytes.Buffer
+				require.NoError(t, runHook(t.Context(), hk, strings.NewReader(bashMake), &buf, tc.agent, tc.socket))
+				var reply out
+				require.NoError(t, json.Unmarshal(buf.Bytes(), &reply))
+				require.Equal(t, tc.want, reply.Out.Decision, tc.agent)
+			}
+		})
+	}
+}

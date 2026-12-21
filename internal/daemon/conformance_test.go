@@ -1,0 +1,162 @@
+package daemon
+
+import (
+	"crypto/rand"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+// Only the CLI is simulated. The fixture writes the reviewed-hook marker
+// in the disposable home and emits the wire format of a completed reply.
+// The opt-in CLI contract separately checks native review and real rollouts.
+const rolloutCLI = `#!/bin/sh
+set -eu
+cd "$CODEX_HOME"
+test -s hooks.json
+grep -Fq "projects.\"$OLDPWD\"" config.toml
+if ! grep -q trusted_hash config.toml; then
+  printf '\n[hooks.state."%s/hooks.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:%064d"\n' "$CODEX_HOME" 0 >> config.toml
+fi
+mkdir -p sessions
+echo 'READY>'
+n=0
+while IFS= read -r line; do
+  n=$((n+1))
+  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> sessions/rollout-$$.jsonl
+done
+`
+
+func configureRollout(t *testing.T, home string, p *core.Profile) {
+	p.Backend = "codex"
+	p.Workdir = filepath.Join(home, p.Name)
+	require.NoError(t, os.Mkdir(p.Workdir, 0700))
+	p.Inherit = []string{"instructions", "mcp", "skills", "settings"}
+	p.Startup.Command = "codex"
+	p.Transcript.Format = p.Backend
+	p.Transcript.Path = builtin.Table().TranscriptDirs()[p.Backend](home, p.Workdir)
+}
+
+// Add a profile fixture here for each runtime. All sessions share a node,
+// including a second rollout writer to catch cross-session selection.
+func TestRuntimeConformance(t *testing.T) {
+	fixtures := map[string]func(*testing.T, string, *core.Profile){
+		"fake": func(_ *testing.T, _ string, p *core.Profile) {
+			p.Backend = "fake"
+			for _, c := range backend.Categories {
+				p.Inherit = append(p.Inherit, string(c))
+			}
+		},
+		"legacy": func(*testing.T, string, *core.Profile) {}, // unchanged Claude profile
+		"east":   configureRollout,
+		"west":   configureRollout,
+	}
+	agents := map[string]string{}
+	for name := range fixtures {
+		agents[name] = ""
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	key := rand.Text()
+	t.Setenv("OPENAI_API_KEY", key)
+	logs := &lockedBuffer{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	secret := rand.Text()
+	path := filepath.Join(home, "source")
+	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
+	n := startNodeWith(t, agents, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "private", File: path, Tags: []string{"east"}}}
+		for i := range cfg.Profiles {
+			p := &cfg.Profiles[i]
+			p.Tags = append(p.Tags, p.Name)
+			p.Startup.ReadyTimeout = 3 * time.Second
+			fixtures[p.Name](t, home, p)
+		}
+	})
+	ctx := t.Context()
+	exchange := func(round string) {
+		t.Helper()
+		expected := map[string]string{}
+		for name := range fixtures {
+			text := round + " " + name
+			rep, err := n.client.Post(ctx, "human", text, "name", name)
+			require.NoError(t, err)
+			require.Len(t, rep.Results, 1)
+			require.Empty(t, rep.Results[0].Error)
+			expected[name] = "echo: [human]: " + text
+		}
+		for len(expected) > 0 {
+			msg := n.next(t)
+			require.Contains(t, expected, msg.Sender)
+			require.Equal(t, expected[msg.Sender], msg.Text)
+			delete(expected, msg.Sender)
+		}
+	}
+	exchange("first")
+	pids, tokens := map[string]string{}, map[string]string{}
+	for name := range fixtures {
+		pids[name] = panePID(t, n, name)
+		tok := agentToken(t, n, name)
+		for _, other := range tokens {
+			require.False(t, tok == other, "agents share a token")
+		}
+		tokens[name] = tok
+		file := filepath.Join(n.stateDir, "run-secrets", name, "private")
+		if name == "east" {
+			data, err := os.ReadFile(file)
+			require.NoError(t, err)
+			require.True(t, string(data) == secret)
+		} else {
+			require.NoFileExists(t, file)
+		}
+	}
+	n.restartInPlace(t)
+	for name := range fixtures {
+		require.Equal(t, pids[name], panePID(t, n, name))
+		require.Equal(t, http.StatusOK, mcpStatus(t, n.url, tokens[name]))
+	}
+	exchange("adopted")
+	for name := range fixtures {
+		require.NoError(t, n.client.AgentAction(ctx, name, "restart"))
+		require.NotEqual(t, pids[name], panePID(t, n, name))
+		require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, tokens[name]))
+	}
+	exchange("restarted")
+	sensitive := []string{secret, key}
+	for name := range fixtures {
+		sensitive = append(sensitive, tokens[name], agentToken(t, n, name))
+		require.NoError(t, n.client.AgentAction(ctx, name, "stop"))
+		require.False(t, tmuxHasSession(t, n, name))
+	}
+	n.stop(t)
+	for _, value := range sensitive {
+		require.False(t, strings.Contains(logs.String(), value), "credential in node log")
+	}
+}
+
+func TestRuntimeConformanceRejectsUnsupportedTools(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	n := startNodeWith(t, map[string]string{"blocked": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+		cfg.Orchestrator.ProfileDefaults.Tools.Disable = &[]string{"Bash"}
+	})
+	err := n.client.AgentAction(t.Context(), "blocked", "start")
+	require.ErrorContains(t, err, "tools.disable")
+	require.False(t, tmuxHasSession(t, n, "blocked"))
+}

@@ -5,6 +5,8 @@ and [ADR 0122](../../adr/0122-agent-runtime-through-the-backend-adapter.md).
 This describes the checkout at `aef5923`. Only Claude Code is registered.
 The Codex column describes candidates for investigation, not supported settings.
 
+See the [runtime conformance suite](runtime-tests.md) for current test commands and coverage.
+
 ## Evidence and limits
 
 - Claude Code was unavailable locally. The [adapter tests](../../internal/backend/claudecode/adapter_test.go)
