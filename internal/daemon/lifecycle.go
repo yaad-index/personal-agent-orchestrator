@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
@@ -28,7 +27,7 @@ func (temporaryAgentError) Is(target error) bool { return target == errTemporary
 // master's commands to a node both come here.
 type lifecycle struct {
 	router *route.Router
-	plane  *control.Plane
+	plane  core.SessionControl
 	reg    *registry.Registry
 	follow follower
 	// profiles hands over a profile saved while the agent ran; nil where the

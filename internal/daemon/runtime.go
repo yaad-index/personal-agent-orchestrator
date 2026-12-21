@@ -1,0 +1,53 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+// nodeRuntime joins the adapter-configured control plane to the node's
+// transcript followers. Both use the same profile selected by the router.
+type nodeRuntime struct {
+	*control.Plane
+	output   core.SessionOutput
+	sessions func(context.Context) ([]string, error)
+	layer    *comm.Layer
+	skills   func(context.Context, core.Profile)
+}
+
+func (h *nodeRuntime) Output() core.SessionOutput { return h.output }
+
+func (h *nodeRuntime) Sessions(ctx context.Context) ([]string, error) {
+	return h.sessions(ctx)
+}
+
+// Launch attaches output before starting the process. Adoption calls Follow
+// directly, so it neither writes skills nor runs the startup command again.
+func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
+	if err := checkProfile(p); err != nil {
+		return fmt.Errorf("agent %q: %w", p.Name, err)
+	}
+	// Follow before launching: the transcript a fresh agent writes then arrives
+	// whole (a file that appears after following began is read from its start),
+	// instead of losing whatever the agent wrote before the follower caught up.
+	h.output.Follow(p)
+	if h.skills != nil {
+		h.skills(ctx, p)
+	}
+	err := h.Plane.Launch(ctx, p)
+	if err == nil {
+		return nil
+	}
+	if re, ok := control.AsReadinessError(err); ok {
+		text := fmt.Sprintf("agent %q is not ready after %s. Its terminal pane:\n%s", p.Name, re.Timeout, re.Pane())
+		if _, nerr := h.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: "pao", Text: text}); nerr != nil {
+			slog.Error("could not show the operator the pane", "agent", p.Name, "error", nerr)
+		}
+	}
+	return err
+}
