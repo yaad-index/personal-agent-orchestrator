@@ -256,9 +256,11 @@ func TestWorkspaceAccounts(t *testing.T) {
 	t.Setenv("HOME", home)
 	const one = "11111111-1111-4111-8111-111111111111"
 	const two = "22222222-2222-4222-8222-222222222222"
-	o := Orchestrator{Accounts: []Account{{Name: "work", Metered: boolp(false), WorkspaceID: one}, {Name: "personal", Metered: boolp(false), WorkspaceID: two}}}
+	o := Orchestrator{Accounts: []Account{{Name: "work", Metered: boolp(true), Reader: "codex-subscription", WorkspaceID: one}, {Name: "personal", Metered: boolp(false), WorkspaceID: two}}}
 	require.NoError(t, checkAccounts("pao.yaml", o.Accounts))
 	for _, a := range []Account{
+		{Name: "bad", Metered: boolp(true), Reader: "codex-subscription"},
+		{Name: "bad", Metered: boolp(true), Reader: "claude-subscription", WorkspaceID: one},
 		{Name: "bad", WorkspaceID: "not-a-workspace", Metered: boolp(false)},
 		{Name: "bad", WorkspaceID: one, Metered: boolp(true)},
 		{Name: "bad", WorkspaceID: one, Metered: boolp(false), Login: &AccountLogin{}},

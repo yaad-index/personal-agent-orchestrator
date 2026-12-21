@@ -64,7 +64,8 @@ home. Keep the credential file private. Use the lowercase UUID only.
 # subscription accounts in pao.yaml
 accounts:
   - name: work
-    metered: false
+    metered: true
+    reader: codex-subscription
     workspace_id: 11111111-1111-4111-8111-111111111111
   - name: personal
     metered: false
@@ -76,7 +77,11 @@ its default. Set `account: personal` at the top level of an agent file
 to override it. The node supplies the workspace ID. A template or agent
 cannot set that ID directly. A named subscription requires this field
 on the selected account. Keep API and Claude profiles on separate
-accounts without a workspace ID. Leave `login` and `reader` unset.
+accounts without a workspace ID. Leave `login` and `credentials` unset for ChatGPT.
+Use `reader: codex-subscription` with `metered: true` to let pao apply
+[budget rules](budget.md) to native limits. Use separate account names
+for members with independent allowances, even in one workspace.
+Omit the reader when setting `metered: false`.
 [Unmetered](budget.md) means pao does not enforce a budget for this
 account. Provider limits still apply.
 

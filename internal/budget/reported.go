@@ -48,7 +48,7 @@ func (b *Book) Reports(account string) bool { return b.reported[account] }
 // call and was given no figure puts an account with no figure known at fault
 // (point 7); one that has not called yet tells nothing.
 func (b *Book) Report(account string, r Report) error {
-	if !b.reported[account] {
+	if !b.reported[account] || b.workspaces[account] != "" {
 		return fmt.Errorf("account %q: %w", account, errNotReported)
 	}
 	if r.Figure != nil {
@@ -57,7 +57,7 @@ func (b *Book) Report(account string, r Report) error {
 				return fmt.Errorf("a share left of %v is outside 0-100", w.Left)
 			}
 		}
-		b.reportFigure(account, *r.Figure)
+		b.reportFigure(account, *r.Figure, time.Time{})
 		return nil
 	}
 	if r.Called {
@@ -66,9 +66,28 @@ func (b *Book) Report(account string, r Report) error {
 	return nil
 }
 
-func (b *Book) reportFigure(account string, f Figure) {
+// ReportWorkspace accepts only fresh observations from the bound workspace.
+func (b *Book) ReportWorkspace(account, workspace string, f Figure, at time.Time) {
+	if workspace == "" || b.workspaces[account] != workspace || at.IsZero() {
+		return
+	}
+	for _, w := range []Window{f.Week, f.FiveHour} {
+		if !(w.Left >= 0 && w.Left <= 100) {
+			return
+		}
+	}
+	b.reportFigure(account, f, at)
+}
+
+func (b *Book) reportFigure(account string, f Figure, at time.Time) {
 	b.mu.Lock()
-	at := b.now()
+	now := b.now()
+	if at.IsZero() {
+		at = now
+	} else if at.After(now) || now.Sub(at) > b.maxStale || !at.After(b.statuses[account].ReadAt) {
+		b.mu.Unlock()
+		return
+	}
 	prev := b.aged(b.statuses[account])
 	next := Status{Account: account, State: Readable, Figure: f, ReadAt: at, Since: prev.Since}
 	if prev.State != Readable {
@@ -154,9 +173,10 @@ func (b *Book) Bootstrap(account string, rule core.BudgetRule) bool {
 
 // keptFigure is a reported figure as it is kept across a restart.
 type keptFigure struct {
-	Week     keptWindow `json:"week"`
-	FiveHour keptWindow `json:"five_hour"`
-	ReadAt   time.Time  `json:"read_at"`
+	WorkspaceID string     `json:"workspace_id,omitempty"`
+	Week        keptWindow `json:"week"`
+	FiveHour    keptWindow `json:"five_hour"`
+	ReadAt      time.Time  `json:"read_at"`
 }
 
 type keptWindow struct {
@@ -191,7 +211,7 @@ func (b *Book) loadFigures() {
 	dropped := false
 	for _, n := range names {
 		k := kept[n]
-		if !b.reported[n] {
+		if !b.reported[n] || b.workspaces[n] != k.WorkspaceID {
 			dropped = true
 			continue
 		}
@@ -218,7 +238,7 @@ func (b *Book) saveFigures() error {
 		if s.ReadAt.IsZero() {
 			continue
 		}
-		kept[n] = keptFigure{Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
+		kept[n] = keptFigure{WorkspaceID: b.workspaces[n], Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
 			FiveHour: keptWindow{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}, ReadAt: s.ReadAt}
 	}
 	raw, err := json.Marshal(kept)

@@ -5,8 +5,9 @@ How pao knows what is left on each account its agents draw on (ADR-0035).
 ## Configuring accounts
 
 For native subscriptions, see [assigning named ChatGPT accounts](multi-runtime.md#assign-named-chatgpt-accounts).
-A `workspace_id` pins a login to a provider workspace and requires
-`metered: false`. It carries no credential.
+A `workspace_id` pins a login to a provider workspace and carries no credential.
+Choose `metered: true` with `reader: codex-subscription` to track limits,
+or keep `metered: false` and omit the reader.
 
 In the orchestrator config:
 
@@ -46,6 +47,15 @@ budget:
 - `floor` is the share, in percent, each weighed window must keep above. The default is 0, so any share left is headroom.
 
 ## What is read
+
+For `codex-subscription`, pao follows the live rollout for native Codex
+rate limits. It uses the percentage left in the five-hour and weekly
+windows and shows each reset time when available. It makes no extra
+provider request. Token counts alone say nothing about the allowance.
+A missing or incomplete pair of windows leaves the last observation
+unchanged. Without a fresh figure the account is unknown, so only one
+dispatch per `budget.max_stale` can proceed. History reads cannot renew
+a figure. Changing the workspace ID discards the saved figure.
 
 A `claude-subscription` account's figure is the share used of its weekly and five-hour windows, as the harness is given them on its own model calls (ADR-0110). That figure covers the whole plan: every session on the login counts toward it, pao's agents and any other. pao shows and judges the share left, which is 100 minus the share used.
 

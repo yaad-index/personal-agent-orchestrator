@@ -221,8 +221,10 @@ func TestWorkspaceBinding(t *testing.T) {
 	option := "-c forced_chatgpt_workspace_id=" + p.WorkspaceID
 	_, err = a.Command(p, l)
 	require.ErrorContains(t, err, option)
+	require.Equal(t, err.Error(), a.LoginIssue(p))
 	home := filepath.Join(p.Transcript.Path, "live")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte("original"), 0600))
+	require.Empty(t, a.LoginIssue(p))
 	s, err := a.Command(p, l)
 	require.NoError(t, err)
 	prepare, launch, ok := strings.Cut(s.Command, "\nexec ")

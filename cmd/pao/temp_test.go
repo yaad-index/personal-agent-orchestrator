@@ -132,7 +132,7 @@ func TestAgentsMarksAnAgentStaleAndWithAllListsTheConfiguredAgents(t *testing.T)
 		case "/v1/node":
 			writeJSON(w, 200, local.NodeJSON{Agents: []local.NodeAgentJSON{
 				{Name: "boss", State: "running", Stale: true},
-				{Name: "quiet", State: "stopped"},
+				{Name: "quiet", State: "stopped", LoginIssue: "login --device-auth"},
 				{Name: "t", State: "running", Temporary: true, Stale: true},
 			}})
 		default:
@@ -148,7 +148,7 @@ func TestAgentsMarksAnAgentStaleAndWithAllListsTheConfiguredAgents(t *testing.T)
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	require.Len(t, lines, 3, "a temporary agent is listed once: %q", out.String())
 	assert.Regexp(t, `^boss\s+-\s+running\s+-\s+-\s+-\s+stale link: restart advised$`, lines[0])
-	assert.Regexp(t, `^quiet\s+-\s+stopped\s+-\s+-\s+-$`, lines[1])
+	assert.Regexp(t, `^quiet\s+-\s+stopped\s+-\s+-\s+-\s+login --device-auth$`, lines[1])
 	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+-\s+stale link`, lines[2])
 }
 

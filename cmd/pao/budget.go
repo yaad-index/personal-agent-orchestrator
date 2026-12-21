@@ -109,6 +109,12 @@ func (c BudgetShowCmd) run(w io.Writer) error {
 		default:
 			line = "no budget\t\t"
 		}
+		if a.Week != nil && !a.Week.Resets.IsZero() {
+			line += "  week resets " + a.Week.Resets.Format(time.RFC3339)
+		}
+		if a.FiveHour != nil && !a.FiveHour.Resets.IsZero() {
+			line += "  five-hour resets " + a.FiveHour.Resets.Format(time.RFC3339)
+		}
 		headroom := "no headroom"
 		if a.Headroom {
 			headroom = "headroom"

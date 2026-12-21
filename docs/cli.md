@@ -12,6 +12,12 @@ export PAO_TOKEN="$(cat /etc/pao/token)"
 pao agents --all
 ```
 
+`pao agents --all` shows recovery instructions for a missing ChatGPT
+login or a failed Codex startup login check. Run the displayed command
+as the node user and retry the start to clear the failure. A blank
+diagnostic does not confirm that a session is still valid. Codex handles
+refresh and pao does not poll the provider.
+
 ## The commands
 
 **The node and its configuration.** These read the files named, and need no running node.
@@ -76,7 +82,7 @@ pao agents --all
 |---|---|
 | `pao tasks list\|show\|create\|cancel\|resume\|comment\|edit\|release\|accept\|priority\|promote` | Make and look after tasks ([tasks.md](tasks.md)). |
 | `pao triggers list\|show\|set\|remove\|fire\|resume\|key\|accept` | Make and look after triggers ([tasks.md](tasks.md#triggers)). |
-| `pao budget show\|override\|clear` | Show each account's budget, and override an unreadable one for a while ([budget.md](budget.md)). |
+| `pao budget show\|override\|clear` | Show each account's budget and available window reset times, and override an unreadable one for a while ([budget.md](budget.md)). |
 | `pao mesh status` | Show the running node's view of the mesh. |
 
 `pao hook` is the backend's gate hook, which pao sets up for each agent. It is not for running by hand.

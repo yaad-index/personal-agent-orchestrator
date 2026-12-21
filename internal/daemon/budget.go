@@ -144,3 +144,23 @@ func budgetJSON(b *budget.Book) func() []local.BudgetJSON {
 		return out
 	}
 }
+
+// workspaceReader attaches reporting only to live followers. History reads
+// must never refresh an allowance.
+func workspaceReader(o config.Orchestrator, book *budget.Book) func(core.Profile) core.TranscriptReader {
+	meters := backends.Table().Meters()
+	return func(p core.Profile) core.TranscriptReader {
+		if p.WorkspaceID == "" {
+			return nil
+		}
+		a, ok := o.Account(p.Account)
+		if !ok || a.WorkspaceID != p.WorkspaceID {
+			return nil
+		}
+		m := meters[a.Reader]
+		if m.Transcript == nil {
+			return nil
+		}
+		return m.Transcript(func(f core.BudgetFigure, at time.Time) { book.ReportWorkspace(a.Name, a.WorkspaceID, f, at) })
+	}
+}

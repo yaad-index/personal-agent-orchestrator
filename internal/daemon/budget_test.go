@@ -345,3 +345,34 @@ func TestEveryAgentIsGivenPaosStatusLine(t *testing.T) {
 	assert.True(t, strings.HasSuffix(l.StatusLine, "' statusline"), l.StatusLine)
 	assert.True(t, strings.HasPrefix(l.StatusLine, "'/"), "this program, by its path")
 }
+
+func TestWorkspaceFollowerReportsOnlyCompleteNativeLimits(t *testing.T) {
+	enabled := true
+	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
+	book := budget.New(o.Accounts, accountReader)
+	f := followers{budgetReader: workspaceReader(o, book)}
+	p := core.Profile{Account: "work", WorkspaceID: "one", Backend: "codex"}
+	p.Transcript.Format = "codex"
+	at := time.Now().UTC().Truncate(time.Second)
+	line := `{"timestamp":"` + at.Format(time.RFC3339) + `","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":99999}},"rate_limits":{"limit_id":"codex","secondary":{"window_minutes":300,"used_percent":0},"primary":{"window_minutes":10080,"used_percent":37.5}}}}`
+	parse := func(rd core.TranscriptReader, s string) {
+		entries, err := rd.Parse([]byte(s))
+		require.NoError(t, err)
+		require.Empty(t, entries)
+	}
+	parse(readers["codex"], line)
+	p.WorkspaceID = "other"
+	parse(f.reader(p, ""), line)
+	p.WorkspaceID = "one"
+	rd := f.reader(p, "")
+	for _, bad := range []string{strings.Replace(line, "codex", "other", 1), strings.Replace(line, "37.5", "101", 1), strings.Replace(line, "37.5", "null", 1), strings.Replace(line, "37.5", `"private"`, 1), strings.Replace(line, "300", "60", 1), strings.Replace(line, "rate_limits", "missing", 1)} {
+		parse(rd, bad)
+	}
+	require.Equal(t, budget.Unknown, book.Status("work").State)
+	parse(rd, line)
+	got := book.Status("work")
+	require.Equal(t, budget.Readable, got.State)
+	require.Equal(t, 100.0, got.Figure.FiveHour.Left)
+	require.Equal(t, 62.5, got.Figure.Week.Left)
+	require.True(t, got.ReadAt.Equal(at))
+}

@@ -932,8 +932,10 @@ func checkAccounts(path string, as []Account) error {
 			return fmt.Errorf("%s: metered must be set: true for an account with a budget, false to declare it unmetered", at)
 		case !*a.Metered && (a.Reader != "" || a.Credentials != ""):
 			return fmt.Errorf("%s: reader and credentials are for a metered account, and this one is unmetered", at)
-		case a.WorkspaceID != "" && (!backend.ValidWorkspaceID(a.WorkspaceID) || *a.Metered || a.Login != nil):
-			return fmt.Errorf("%s: workspace_id requires a lowercase UUID, metered: false and no login token", at)
+		case a.WorkspaceID != "" && (!backend.ValidWorkspaceID(a.WorkspaceID) || (*a.Metered && builtin.Table().Meters()[a.Reader].Transcript == nil) || a.Login != nil || a.Credentials != ""):
+			return fmt.Errorf("%s: workspace_id requires a lowercase UUID, a workspace reader if metered and no credentials or login token", at)
+		case builtin.Table().Meters()[a.Reader].Transcript != nil && a.WorkspaceID == "":
+			return fmt.Errorf("%s: %s requires workspace_id", at, a.Reader)
 		case *a.Metered && !slices.Contains(builtin.Table().MeterNames(), a.Reader):
 			return fmt.Errorf("%s: reader %q is not one of %s", at, a.Reader, strings.Join(builtin.Table().MeterNames(), ", "))
 		case *a.Metered && builtin.Table().Meters()[a.Reader].Credentials && a.Credentials == "":
