@@ -82,13 +82,16 @@ usage, sign-out and service restart. Each probe consumes subscription
 allowance. Without authorization, record all live rows as skipped.
 The installed CLI contract above remains the default offline check.
 
-Use a dedicated local test node on 127.0.0.1 port 7744, the same checkout
-and OS user as the service, and a private, unrecorded terminal. Follow
+Use a dedicated test node with its own loopback `listen` address. The probe
+uses the address from `PAO_LIVE_CONFIG`. If another service runs on the
+same host, choose a distinct port and set `PAO_URL` to the test node’s
+HTTP URL for the manual pao commands. Use the same checkout and OS user
+as the test node and a private, unrecorded terminal. Follow
 [the named workspace setup](../multi-runtime.md#assign-named-chatgpt-accounts)
 with a fresh workdir per agent. Use only disposable test conversations.
 Remove API keys, proxy key injection, provider overrides and access-token
 overrides from the service, tmux server and test environment before launch.
-Use the normal operator token through `PAO_TOKEN`. Keep shell tracing off.
+Use the test node’s operator token through `PAO_TOKEN`. Keep shell tracing off.
 Never paste login output, codes, credentials, config, rollouts, account
 details or terminal captures into a report. Leave native refresh to Codex.
 

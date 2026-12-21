@@ -47,7 +47,7 @@ func TestLiveSubscription(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	client := local.Client{URL: "http://127.0.0.1:7744", Token: token, HTTP: &http.Client{Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	client := liveClient(cfg, token)
 	backends, err := client.Backends(ctx)
 	if err != nil {
 		t.Fatal("cannot query local backends")
@@ -97,6 +97,26 @@ func TestLiveSubscription(t *testing.T) {
 	}
 	if len(names) == 1 {
 		t.Run("isolation", func(t *testing.T) { t.Skip("second authorized workspace not selected") })
+	}
+}
+
+// LoadWithoutMesh applies the default and validates the loopback listener.
+// Keep both backend discovery and delivery on that node, even on redirect.
+func liveClient(cfg *config.Config, token string) *local.Client {
+	return &local.Client{
+		URL:   "http://" + cfg.Orchestrator.Listen,
+		Token: token,
+		HTTP: &http.Client{
+			Transport:     &http.Transport{},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+}
+
+func TestLiveClientUsesConfiguredListener(t *testing.T) {
+	for _, listen := range []string{config.DefaultListen, "127.0.0.1:18443", "[::1]:18444"} {
+		cfg := &config.Config{Orchestrator: config.Orchestrator{Listen: listen}}
+		require.Equal(t, "http://"+listen, liveClient(cfg, "fixture").URL)
 	}
 }
 
