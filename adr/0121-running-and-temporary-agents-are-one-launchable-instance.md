@@ -47,3 +47,4 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 - A user is never forced to hold an agent, and never stuck with one: zero is a valid state and every agent is endable.
 - The home/mount split makes collection unambiguous, the home is always safe to collect because nothing persistent lives there; persistent state is always a mount and is always left alone.
 - Existing standing agents provisioned with their home inside a mount (the inverse of point 4/5) are non-conforming and must be re-provisioned onto the new model (migration); point 6 keeps an end from destroying their mount data in the meantime.
+- The build removes the configuration-declared generic-agent path: the standing generic-agent entries and pao's restore of them at start go away, and a generic agent exists only as a dynamic launch (a specific-purpose config-declared agent stays possible future work).
