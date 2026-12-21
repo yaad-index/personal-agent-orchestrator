@@ -5,7 +5,7 @@ This page takes a new node from nothing to an agent that answers you, first from
 ## What a node needs
 
 - **Linux**, with **tmux**: pao runs each agent in a session of its own tmux server.
-- **The backend's own program**, set up for the user pao runs as. This build has one backend, Claude Code, so `claude` must be installed and signed in, or given a login token ([credentials.md](credentials.md)).
+- Install each agent's CLI on the node user's PATH. This walkthrough uses Claude Code with a sign-in or [login token](credentials.md). For Codex and its API key, see [running both backends](multi-runtime.md).
 - **Unprivileged user namespaces**, if agents are to run confined. A task's one-off, and an agent in auto or skip mode, run confined. Without them a node still runs, and an agent in auto or skip mode is asked as in ask mode ([permissions.md](permissions.md)).
 - **git**, if a recipe clones its working directory from a repository.
 
@@ -40,7 +40,7 @@ profile_defaults:
     disable: [AskUserQuestion, EnterPlanMode, ExitPlanMode]
 ```
 
-`node`, `profiles_dir`, `state_dir` and `token_env` are required. `agents_dir` is `agents` beside the file unless you name another. Turning those three tools off is recommended for any node reached through a chat, since each waits for an answer in the agent's terminal ([agents.md](agents.md#turning-an-agents-own-tools-off)).
+`node`, `profiles_dir`, `state_dir` and `token_env` are required. `agents_dir` is `agents` beside the file unless you name another. Turning those three Claude Code tools off is recommended for Claude agents reached through a chat, since each waits for an answer in the agent's terminal ([agents.md](agents.md#turning-an-agents-own-tools-off)).
 
 A template says how to run a backend. An agent names one template and holds what is its own ([agents.md](agents.md#templates-and-agents)):
 
