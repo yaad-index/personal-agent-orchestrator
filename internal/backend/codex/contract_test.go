@@ -185,17 +185,7 @@ func runCLI(t *testing.T, mode string) {
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprint(w, `event: response.created
-data: {"type":"response.created","response":{"id":"resp_1"}}
-
-event: response.output_item.done
-data: {"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"pong","annotations":[]}]},"output_index":0}
-
-event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","usage":{"input_tokens":42,"output_tokens":3,"total_tokens":45}}}
-
-`)
+		writeFixtureReply(w, "pong")
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer fixture-agent" {
@@ -303,4 +293,18 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	if injected {
 		require.Positive(t, fills.Load())
 	}
+}
+
+func writeFixtureReply(w http.ResponseWriter, reply string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_1"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q,"annotations":[]}]},"output_index":0}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","usage":{"input_tokens":42,"output_tokens":3,"total_tokens":45}}}
+
+`, reply)
 }

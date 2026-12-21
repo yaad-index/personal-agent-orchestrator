@@ -1,0 +1,240 @@
+//go:build contract && spike
+
+package codex
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
+)
+
+// This is a wire compatibility probe. It never authenticates to OpenAI.
+// Install a test-only administrator policy inside a disposable mount namespace.
+func TestPlanProviderTmux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux mount namespaces")
+	}
+	if _, err := os.Lstat("/etc/codex"); !os.IsNotExist(err) {
+		t.Skip("preserve existing administrator policy")
+	}
+	for _, bin := range []string{"codex", "tmux", "bwrap"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " missing")
+		}
+	}
+	for _, key := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+	token := rand.Text()
+	for round := range 2 {
+		t.Run(fmt.Sprintf("fresh-%d", round), func(t *testing.T) { runPlanPair(t, token) })
+	}
+}
+
+func runPlanPair(t *testing.T, token string) {
+	home := t.TempDir()
+	first, l := fixture(t, home)
+	second, _ := fixture(t, home)
+	first.Name, second.Name = "left", "right"
+	first.Startup.Command, second.Startup.Command = "codex --model gpt-6.1-sol", "codex --model gpt-6.1-sol"
+	profiles := []core.Profile{first, second}
+	challenges := []string{rand.Text(), rand.Text()}
+	var mu sync.Mutex
+	seen := map[int]bool{}
+	both := make(chan struct{})
+	m := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer fixture-agent" {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != "POST" || r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(403)
+			return
+		}
+		var body map[string]json.RawMessage
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("invalid JSON")
+			w.WriteHeader(400)
+			return
+		}
+		checkPlanRequest(t, body)
+		index := -1
+		for i, c := range challenges {
+			if strings.Contains(string(body["input"]), c) {
+				if index != -1 {
+					t.Error("mixed challenges")
+					w.WriteHeader(400)
+					return
+				}
+				index = i
+			}
+		}
+		if index < 0 {
+			t.Error("missing challenge")
+			w.WriteHeader(400)
+			return
+		}
+		mu.Lock()
+		followup := seen[index]
+		if !followup {
+			seen[index] = true
+			if len(seen) == 2 {
+				close(both)
+			}
+		}
+		mu.Unlock()
+		select {
+		case <-both:
+			if !followup {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprint(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_tool"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_test","call_id":"call_test","name":"view_image","arguments":"{\"path\":\"does-not-exist.png\"}"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_tool","object":"response","status":"completed"}}
+
+`)
+				return
+			}
+			if !strings.Contains(string(body["input"]), "fixture-policy-denied") {
+				t.Error("expected managed hook rejection")
+			}
+			writeFixtureReply(w, "answer-"+challenges[index])
+		case <-r.Context().Done():
+		case <-time.After(8 * time.Second):
+			t.Error("requests did not overlap")
+			w.WriteHeader(408)
+		}
+	}))
+	defer srv.Close()
+	a := Adapter{endpoint: srv.URL + "/v1"}
+	socket := "pao-plan-" + rand.Text()[:10]
+	driver := tmux.New(tmux.WithSocket(socket))
+	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
+	// Managed hooks have no per-user trust entry. A SessionStart marker
+	// observes the fixture policy loading independently of production Ready.
+	marker := func(p core.Profile) string { return filepath.Join(p.Workdir, "started") }
+	plane := control.New(driver, control.WithCommand(func(p core.Profile) (string, []string, error) {
+		s, err := a.Command(p, l)
+		if err != nil {
+			return "", nil, err
+		}
+		// Substitute the documented plan provider settings only in the temporary home.
+		path := filepath.Join(p.Transcript.Path, "live", "config.toml")
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return "", nil, err
+		}
+		cfg := strings.Replace(string(b), `env_key = "OPENAI_API_KEY"`, `env_key = "ACCESS_TOKEN"
+requires_openai_auth = false
+supports_websockets = false`, 1)
+		if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
+			return "", nil, err
+		}
+		policy := filepath.Join(p.Transcript.Path, "requirements.toml")
+		contents := fmt.Sprintf(`allow_managed_hooks_only = true
+[features]
+hooks = true
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = %q
+[[hooks.PreToolUse]]
+matcher = ".*"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "echo fixture-policy-denied >&2; exit 2"
+`, "touch "+backend.ShellQuote(marker(p)))
+		if err := os.WriteFile(policy, []byte(contents), 0600); err != nil {
+			return "", nil, err
+		}
+		cmd := strings.Replace(s.Command, "OPENAI_API_KEY", "ACCESS_TOKEN", 1)
+		// The synthetic policy and /etc overlay exist only for this process.
+		live := backend.ShellQuote(filepath.Dir(path))
+		wd := backend.ShellQuote(p.Workdir)
+		wrapper := "exec bwrap --die-with-parent --unshare-user --ro-bind / / --dev-bind /dev /dev" +
+			" --tmpfs /etc --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group --ro-bind /etc/hosts /etc/hosts" +
+			" --bind " + live + " " + live + " --bind " + wd + " " + wd +
+			" --ro-bind " + backend.ShellQuote(policy) + " /etc/codex/requirements.toml -- codex"
+		cmd = strings.Replace(cmd, "exec codex", wrapper, 1)
+		return cmd, append(s.Env, "ACCESS_TOKEN="+token, "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+srv.URL+"/mcp"), nil
+	}))
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	for _, p := range profiles {
+		require.NoError(t, plane.Launch(ctx, p))
+		require.False(t, a.Ready(p), "production readiness still requires per-home hook review")
+		t.Logf("%s loaded managed policy without interactive review", p.Name)
+	}
+	for i, p := range profiles {
+		require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: challenges[i]}))
+	}
+	for i, p := range profiles {
+		require.Eventually(t, func() bool {
+			entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+			return err == nil && len(entries) >= 2 && entries[0].Text == challenges[i] && entries[len(entries)-1].Text == "answer-"+challenges[i]
+		}, 12*time.Second, 100*time.Millisecond)
+		_, err := os.Stat(marker(p))
+		require.NoError(t, err)
+		require.NoError(t, plane.Kill(ctx, p))
+	}
+}
+
+func checkPlanRequest(t *testing.T, b map[string]json.RawMessage) {
+	t.Helper()
+	if string(b["stream"]) != "true" || string(b["store"]) != "false" || !strings.HasPrefix(string(b["input"]), "[") {
+		t.Error("plan requires streaming, store=false and input array")
+	}
+	for _, key := range strings.Fields("background conversation max_output_tokens max_tool_calls metadata moderation multi_agent prompt prompt_cache_retention safety_identifier temperature top_logprobs top_p truncation user previous_response_id") {
+		if _, ok := b[key]; ok {
+			t.Errorf("unsupported plan field %s", key)
+		}
+	}
+	if strings.Contains(string(b["input"]), `"type":"additional_tools"`) {
+		if strings.Contains(string(b["input"]), `"type":"tool_search"`) {
+			t.Error("unexpected tool_search")
+		}
+		if len(b["tools"]) == 0 {
+			return
+		}
+	}
+	var tools []struct{ Type string }
+	if json.Unmarshal(b["tools"], &tools) != nil {
+		t.Error("invalid tools")
+		return
+	}
+	for _, tool := range tools {
+		switch tool.Type {
+		case "namespace", "web_search":
+		default:
+			t.Errorf("top-level tool %q", tool.Type)
+		}
+	}
+}

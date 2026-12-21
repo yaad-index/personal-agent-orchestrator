@@ -142,3 +142,43 @@ reply format in the gate test if it differs from the Bash envelope.
 Exercise unsupported requirements with a launch refusal. Put tests that
 require the installed CLI behind the `contract` build tag in its adapter
 package and document the account, cost and skip conditions here.
+
+## Subscription provider experiment (#596)
+
+This Linux-only experiment runs the installed interactive CLI through
+the tmux driver with a loopback Responses fixture. It uses a random
+synthetic bearer value and needs no account. It requires bubblewrap
+and unprivileged user namespaces. It skips hosts with an existing
+`/etc/codex` to preserve administrator policy.
+
+```sh
+go test -race -count=1 -tags contract,spike -v -run '^TestPlanProviderTmux$' ./internal/backend/codex
+```
+
+The test adapts the [ChatGPT plan provider settings](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
+to the interactive CLI. Two fresh workdirs send distinct challenges
+with the same fixture token. The server waits for both requests before
+replying. Each CLI must report the managed hook's denial of a fixture
+tool call and receive its own final reply. Both processes are killed
+and the experiment repeats with new homes and the same token.
+
+Observations with Codex 0.179.0 and tmux 3.4 on Linux:
+
+- Fresh user hooks stopped for review. A disposable mount namespace with
+  [managed hooks](https://developers.openai.com/codex/hooks/) allowed
+  unattended startup and enforced the test denial. The fixture never
+  accepts a prompt or writes a trust hash.
+- The existing profile fixture's gpt-5.4 model setting emitted top-level
+  function declarations. The gpt-6.1-sol catalog entry emitted
+  `additional_tools`, matching the [preview tool format](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+  The fixture checks selected fields only. Model entitlement is untested.
+- Production readiness still requires per-home hook trust. The experiment
+  uses the terminal ready pattern and checks managed hook execution after
+  sending a synthetic challenge. A production design must verify policy
+  before delivery and preserve the PAO gate. This test exercises neither
+  production provisioning nor security isolation between untrusted agents.
+
+Live sign-in, user consent, plan billing, usage limits, credential renewal,
+owner isolation and continuity across expiration remain unverified. Keep
+the live subscription test separate. It uses native Codex login and cannot
+validate this OAuth provider.
