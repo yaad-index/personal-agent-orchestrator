@@ -183,7 +183,7 @@ func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, er
 	if !ok {
 		return core.Profile{}, fmt.Errorf("profile %q is no template in the profiles directory", in.Profile)
 	}
-	p := in.Resolve(t)
+	p := o.withWorkspace(in.Resolve(t))
 	if err := checkProfile(p, o); err != nil {
 		return core.Profile{}, err
 	}

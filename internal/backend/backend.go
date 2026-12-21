@@ -119,6 +119,14 @@ type ToolDisabler interface {
 	DisablesTools()
 }
 
+// WorkspaceBinder enforces the workspace selected by a node account.
+type WorkspaceBinder interface{ BindsWorkspace() }
+
+var workspaceID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+
+// ValidWorkspaceID accepts a single canonical UUID, never a list of workspaces.
+func ValidWorkspaceID(id string) bool { return workspaceID.MatchString(id) }
+
 // Table maps a profile's backend name to its adapter.
 type Table map[string]Adapter
 
@@ -211,6 +219,11 @@ func (t Table) Check(p core.Profile) error {
 		return err
 	}
 	a, ok := t[p.Backend]
+	if p.WorkspaceID != "" {
+		if _, can := a.(WorkspaceBinder); !can {
+			return fmt.Errorf("the %q backend cannot enforce account workspace_id", p.Backend)
+		}
+	}
 	if off := p.DisabledTools(); len(off) > 0 {
 		// A tool the profile turns off that the backend would still give the
 		// agent is a promise pao could not keep (ADR-0025 point 4).

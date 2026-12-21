@@ -50,6 +50,51 @@ from the launch and requires a successful native login check. A plain
 `codex` command still selects API billing. Stop an existing agent before
 switching modes and log out of the private home before retiring it.
 
+### Assign named ChatGPT accounts
+
+For one agent you can leave `account` unset and use its private login as
+above. To pin agents to particular ChatGPT workspaces, add accounts to
+`pao.yaml`. Replace the example UUIDs with the workspace IDs for your
+logins. For an existing file-backed Codex login the node user can check
+the selected ID locally with
+`jq -r '.tokens.account_id' "$CODEX_HOME/auth.json"` in the intended
+home. Keep the credential file private. Use the lowercase UUID only.
+
+```yaml
+# subscription accounts in pao.yaml
+accounts:
+  - name: work
+    metered: false
+    workspace_id: 11111111-1111-4111-8111-111111111111
+  - name: personal
+    metered: false
+    workspace_id: 22222222-2222-4222-8222-222222222222
+```
+
+Set `account: work` at the top level of the subscription template for
+its default. Set `account: personal` at the top level of an agent file
+to override it. The node supplies the workspace ID. A template or agent
+cannot set that ID directly. A named subscription requires this field
+on the selected account. Keep API and Claude profiles on separate
+accounts without a workspace ID. Leave `login` and `reader` unset.
+[Unmetered](budget.md) means pao does not enforce a budget for this
+account. Provider limits still apply.
+
+Use the login command returned by the first start. It includes
+`-c forced_chatgpt_workspace_id=UUID`. Keep that option for browser
+login too. Codex checks the selected workspace on startup. A workspace
+ID selects a workspace, not a particular member within it. Check the
+user in the sign-in flow.
+
+Each agent needs a separate trusted workdir and a separate sign-in,
+including when two agents use the same workspace. Each CLI refreshes
+only its own login. The workdir claim includes the agent, account name
+and workspace ID. To change one, stop the agent first, preserve its
+history, and use a fresh workdir with the matching transcript path.
+This also applies when pinning a previously unnamed login. Run
+`pao config check pao.yaml` before restarting. Sign in again in the
+new home. Never edit the owner file or copy a login to force a match.
+
 ### Use an API key
 
 Copy the [API template](agents.md#running-a-configured-codex-agent).
@@ -115,7 +160,7 @@ pao agent start notes
 For a subscription agent, run `pao agent start research` once to prepare
 its private directory. On first use the start stops with a login command.
 Run that command as the node user in a private terminal. The following
-example uses the exact transcript path above, with `/live` appended.
+example for an unnamed subscription uses the exact transcript path above, with `/live` appended.
 Use a subshell so your normal CLI keeps its own home.
 
 ```sh

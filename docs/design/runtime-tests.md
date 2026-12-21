@@ -48,6 +48,9 @@ the fixture hook once and checks both replies in the transcript.
   Use `-run '^TestContract$/^chatgpt$'` for this case alone. Real browser
   sign-in, device login, token rotation and billing require a separate
   operator-authorized check.
+- `workspace` runs the same native contract with a named subscription
+  and a workspace UUID in the synthetic login. The mixed node runs two
+  independently signed-in workspace fixtures through adoption and restart.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server

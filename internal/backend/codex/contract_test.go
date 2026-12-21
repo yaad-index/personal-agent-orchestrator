@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
@@ -37,9 +38,33 @@ func TestContract(t *testing.T) {
 			t.Skip(bin + " not installed")
 		}
 	}
-	for _, mode := range []string{"direct", "injected", "chatgpt"} {
+	t.Run("workspace-mismatch", rejectWrongWorkspace)
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
+}
+
+// A valid login for another workspace must fail in the native preflight,
+// before the interactive CLI starts or can accept a prompt.
+func rejectWrongWorkspace(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	p.Startup.Command = "codex -c forced_login_method=chatgpt"
+	p.Account, p.WorkspaceID = "team", "11111111-1111-4111-8111-111111111111"
+	env := subscriptionEnv(t, p, rand.Text(), "22222222-2222-4222-8222-222222222222", http.NotFoundHandler())
+	a := Adapter{}
+	s, err := a.Command(p, l)
+	require.NoError(t, err)
+	preflight, _, ok := strings.Cut(s.Command, "&&\nexec ")
+	require.True(t, ok)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", preflight)
+	cmd.Dir = p.Workdir
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + l.Home, "PAO_AGENT_TOKEN=fixture", "PAO_MCP_URL=http://localhost"}, s.Env...)
+	cmd.Env = append(cmd.Env, env...)
+	err = cmd.Run()
+	require.Error(t, err)
+	require.ErrorContains(t, a.LaunchError(p, err), "forced_chatgpt_workspace_id="+p.WorkspaceID)
 }
 
 // Keep upstream trust on the proxy side. The CLI must use the generated
@@ -97,12 +122,13 @@ func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler,
 // Give Codex an isolated synthetic login and route its built-in provider
 // through a loopback-only tunnel. The upstream checks the selected account
 // and bearer token, so a fallback to the inherited API key fails the test.
-func subscriptionEnv(t *testing.T, p core.Profile, providerKey string, responses http.Handler) []string {
+func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string, responses http.Handler) []string {
 	t.Helper()
 
 	dir := filepath.Join(p.Transcript.Path, "live")
 	require.NoError(t, os.MkdirAll(dir, 0700))
-	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.e30.fixture","access_token":%q,"refresh_token":"synthetic","account_id":"fixture"},"last_refresh":%q}`, providerKey, time.Now().UTC().Format(time.RFC3339))
+	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
+	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":"synthetic","account_id":%q},"last_refresh":%q}`, base64.RawURLEncoding.EncodeToString([]byte(claims)), providerKey, workspace, time.Now().UTC().Format(time.RFC3339))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
 
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
@@ -120,7 +146,11 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey string, responses
 
 func runCLI(t *testing.T, mode string) {
 	injected := mode == "injected"
-	native := mode == "chatgpt"
+	native := mode == "chatgpt" || mode == "workspace"
+	workspace := "fixture"
+	if mode == "workspace" {
+		workspace = "11111111-1111-4111-8111-111111111111"
+	}
 	var connected atomic.Bool
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -135,10 +165,10 @@ func runCLI(t *testing.T, mode string) {
 			}
 			if r.URL.Path == "/backend-api/wham/accounts/check" {
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprint(w, `{"accounts":[{"id":"fixture","workspace_backend_origin":"https://chatgpt.com","account_routing_override":"NO_CONSTRAINT"}]}`)
+				_, _ = fmt.Fprintf(w, `{"accounts":[{"id":%q,"workspace_backend_origin":"https://chatgpt.com","account_routing_override":"NO_CONSTRAINT"}]}`, workspace)
 				return
 			}
-			if r.Header.Get("ChatGPT-Account-ID") != "fixture" {
+			if r.Header.Get("ChatGPT-Account-ID") != workspace {
 				w.WriteHeader(403)
 				return
 			}
@@ -181,7 +211,10 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 		env = injectedEnv(t, p.Name, providerKey, responses, &fills)
 	} else if native {
 		p.Startup.Command = "codex -c forced_login_method=chatgpt"
-		env = subscriptionEnv(t, p, providerKey, responses)
+		if mode == "workspace" {
+			p.Account, p.WorkspaceID = "team", workspace
+		}
+		env = subscriptionEnv(t, p, providerKey, workspace, responses)
 	} else {
 		direct := httptest.NewServer(responses)
 		defer direct.Close()

@@ -24,6 +24,14 @@ import (
 const rolloutCLI = `#!/bin/sh
 set -eu
 cd "$CODEX_HOME"
+if [ -f auth.json ]; then
+  read -r agent workspace < auth.json
+  test "$agent" = "$PAO_AGENT"
+  test -z "${OPENAI_API_KEY:-}"
+  case "$*" in *"forced_chatgpt_workspace_id=$workspace"*) ;; *) exit 1 ;; esac
+  case "$*" in *"login status") exit 0 ;; esac
+  grep -Fq "forced_chatgpt_workspace_id = \"$workspace\"" config.toml
+fi
 test -s hooks.json
 grep -Fq "projects.\"$OLDPWD\"" config.toml
 if ! grep -q trusted_hash config.toml; then
@@ -51,6 +59,10 @@ func configureRollout(t *testing.T, home string, p *core.Profile) {
 // Add a profile fixture here for each runtime. All sessions share a node,
 // including a second rollout writer to catch cross-session selection.
 func TestRuntimeConformance(t *testing.T) {
+	workspaces := map[string]string{
+		"alpha": "11111111-1111-4111-8111-111111111111",
+		"beta":  "22222222-2222-4222-8222-222222222222",
+	}
 	fixtures := map[string]func(*testing.T, string, *core.Profile){
 		"fake": func(_ *testing.T, _ string, p *core.Profile) {
 			p.Backend = "fake"
@@ -61,6 +73,16 @@ func TestRuntimeConformance(t *testing.T) {
 		"legacy": func(*testing.T, string, *core.Profile) {}, // unchanged Claude profile
 		"east":   configureRollout,
 		"west":   configureRollout,
+	}
+	for name, id := range workspaces {
+		fixtures[name] = func(t *testing.T, home string, p *core.Profile) {
+			configureRollout(t, home, p)
+			p.Startup.Command = "codex -c forced_login_method=chatgpt"
+			p.Account, p.WorkspaceID = name, id
+			dir := filepath.Join(p.Transcript.Path, "live")
+			require.NoError(t, os.MkdirAll(dir, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(name+" "+id+"\n"), 0600))
+		}
 	}
 	agents := map[string]string{}
 	for name := range fixtures {
@@ -80,6 +102,10 @@ func TestRuntimeConformance(t *testing.T) {
 	path := filepath.Join(home, "source")
 	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
 	n := startNodeWith(t, agents, func(_, _ string, cfg *config.Config) {
+		unmetered := false
+		for name, id := range workspaces {
+			cfg.Orchestrator.Accounts = append(cfg.Orchestrator.Accounts, config.Account{Name: name, WorkspaceID: id, Metered: &unmetered})
+		}
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "private", File: path, Tags: []string{"east"}}}
 		for i := range cfg.Profiles {
 			p := &cfg.Profiles[i]

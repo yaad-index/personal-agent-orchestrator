@@ -31,6 +31,7 @@ var (
 	_ backend.Egresser        = Adapter{}
 )
 
+func (Adapter) BindsWorkspace()                         {}
 func (Adapter) TranscriptReader() core.TranscriptReader { return Reader{} }
 func (Adapter) TranscriptFormat() string                { return Name }
 func (Adapter) ContextReader() core.ContextReader       { return Reader{} }
@@ -70,9 +71,16 @@ func (Adapter) Owned(command string) []string {
 
 const loginFailed = ".pao-login-failed"
 
+func workspaceOption(p core.Profile) string {
+	if p.WorkspaceID == "" {
+		return ""
+	}
+	return " -c forced_chatgpt_workspace_id=" + p.WorkspaceID
+}
+
 func loginError(p core.Profile) error {
 	home := filepath.Join(p.Transcript.Path, "live")
-	return fmt.Errorf("ChatGPT login missing or failed for %s. Sign in again with CODEX_HOME=%s codex -c cli_auth_credentials_store=file login --device-auth", p.Name, backend.ShellQuote(home))
+	return fmt.Errorf("ChatGPT login missing or failed for %s. Sign in again with CODEX_HOME=%s codex -c cli_auth_credentials_store=file%s login --device-auth", p.Name, backend.ShellQuote(home), workspaceOption(p))
 }
 
 // LaunchError survives a pane that exits before the first capture. Never
@@ -131,7 +139,10 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 		provider = `model_provider = "openai"
 forced_login_method = "chatgpt"
 cli_auth_credentials_store = "file"`
-		const native = " -c model_provider=openai -c cli_auth_credentials_store=file"
+		native := " -c model_provider=openai -c cli_auth_credentials_store=file" + workspaceOption(p)
+		if p.WorkspaceID != "" {
+			provider += fmt.Sprintf("\nforced_chatgpt_workspace_id = %q", p.WorkspaceID)
+		}
 		launch += native
 		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && { codex" + chatLogin + native + ` login status >/dev/null 2>&1 || {
   status=$?
@@ -193,7 +204,7 @@ func (a Adapter) BindTranscript(p core.Profile) error {
 	if err := a.CheckProfile(p); err != nil {
 		return err
 	}
-	dir, agent := p.Transcript.Path, p.Name
+	dir, agent := p.Transcript.Path, ownerID(p)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
@@ -213,7 +224,7 @@ func (a Adapter) BindTranscript(p core.Profile) error {
 			return err
 		}
 		if string(data) != agent {
-			return errors.New("codex workspace belongs to a different agent")
+			return errors.New("codex workspace belongs to a different agent or account; use a fresh workdir")
 		}
 	default:
 		return err

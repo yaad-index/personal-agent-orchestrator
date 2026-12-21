@@ -68,6 +68,9 @@ type Profile struct {
 	// the node's configured accounts. The account's credential stays in the
 	// orchestrator config, never here (ADR-0015 point 4).
 	Account string `yaml:"account"`
+	// WorkspaceID is resolved from the selected account. An agent file cannot
+	// substitute a different provider identity.
+	WorkspaceID string `yaml:"-" json:"-"`
 	// User is the subject the agent belongs to. Only a channel the same subject
 	// owns may be the agent's (ADR-0058 point 9); an agent with no user has no
 	// channel.

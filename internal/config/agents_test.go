@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -248,4 +249,45 @@ func TestAnAgentThatRunsUnconfinedAndInheritsSettingsButNotSkillsIsRefused(t *te
 	assert.NoError(t, agent("cc", "tags: [alice, loose]\n"), "a tag that carries auto mode confines it")
 	assert.NoError(t, agent("both", "tags: [alice]\n"))
 	assert.NoError(t, agent("none", "tags: [alice]\n"))
+}
+
+func TestWorkspaceAccounts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	const one = "11111111-1111-4111-8111-111111111111"
+	const two = "22222222-2222-4222-8222-222222222222"
+	o := Orchestrator{Accounts: []Account{{Name: "work", Metered: boolp(false), WorkspaceID: one}, {Name: "personal", Metered: boolp(false), WorkspaceID: two}}}
+	require.NoError(t, checkAccounts("pao.yaml", o.Accounts))
+	for _, a := range []Account{
+		{Name: "bad", WorkspaceID: "not-a-workspace", Metered: boolp(false)},
+		{Name: "bad", WorkspaceID: one, Metered: boolp(true)},
+		{Name: "bad", WorkspaceID: one, Metered: boolp(false), Login: &AccountLogin{}},
+	} {
+		require.ErrorContains(t, checkAccounts("pao.yaml", []Account{a}), "workspace_id")
+	}
+	tmpl, err := ParseTemplate([]byte(`backend: codex
+account: work
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: ready
+  ready_timeout: 60s
+transcript:
+  format: codex
+`))
+	require.NoError(t, err)
+	require.NoError(t, CheckBackend(tmpl, o))
+	for _, tc := range []struct{ name, override, want string }{
+		{"alpha", "", one}, {"beta", "account: personal\n", two},
+	} {
+		wd := filepath.Join(home, tc.name)
+		dir := builtin.Table().TranscriptDirs()[tmpl.Backend](home, wd)
+		body := tc.override + "name: " + tc.name + "\nprofile: chat\nuser: alice\ntags: [alice]\nworkdir: " + wd + "\ntranscript:\n  path: " + dir + "\n"
+		p, err := ParseAgent([]byte(body), Templates{"chat": tmpl}, o)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, p.WorkspaceID)
+	}
+	tmpl.Startup.Command = "codex"
+	require.ErrorContains(t, CheckBackend(tmpl, o), "workspace_id")
+	require.ErrorContains(t, CheckBackend(core.Profile{Backend: "claude-code", Account: "work"}, o), "workspace_id")
 }
