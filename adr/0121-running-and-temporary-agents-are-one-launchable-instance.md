@@ -1,0 +1,39 @@
+# ADR 0121: running and temporary agents are one launchable instance
+
+**Status:** Proposed
+
+**Builds on:** 0065 (profiles are templates, agents are instances, tags are bundles), 0006 (temporary agents), 0078 (every agent belongs to a user and its launcher reaches it), 0092 (the operator may end an agent without collecting), 0085 (an agent owns the files of its working directory), 0033 (a provisioned working directory's settings are not loaded), 0112 (a folder mounted into an agent that carries a tag), 0116 (an agent's memory folder on a mounted volume). **Relates to:** 0041, 0051, 0084, 0093.
+
+## Context
+
+pao has grown two kinds of agent that do not look alike. A **running** agent is launched by its operator from the UI or the control CLI and is treated as a long-lived fixture. A **temporary** agent is spawned by a task, and the structure built around that path, an owned working directory, collection of its output on teardown, and an explicit end, is defined only for it (0006, 0084, 0092).
+
+Two consequences follow. First, the operator-launched agent and the task-spawned agent are provisioned and ended differently, so the same questions (where does its home live, what is collected when it ends, how is it stopped for good) have two answers. Second, an operator-launched agent is treated as a single standing instance bound to its user rather than as one of several the user may or may not have, and in practice such an agent cannot always be ended, leaving the user with one they are stuck with.
+
+0065 already says an agent is an instance of a profile. This ADR carries that through the whole lifecycle so that how an agent was launched no longer changes what it is.
+
+## Decision
+
+1. **An agent is a launchable instance, and that is the only kind.** Running and temporary name only **who launched it and its intended lifetime**, never its structure. An operator launches one from the UI or CLI; a task launches one from a recipe. Both have an owned home, both are collected the same way on end, both can be ended explicitly.
+
+2. **A user owns zero or more agents, and none is special.** A user may have **no agent at all**. A user who wants one launches one; a second and further agents are allowed on the same terms, each subject to its budget, tags and access. No agent is a "main" instance bound to the user by being the first or the only one.
+
+3. **Any agent can be ended for good by whoever may launch it.** The end that 0092 defines for a task's agent applies to an operator-launched agent too: it stops, its home is collected or discarded per that same choice, and it does not come back on its own. No agent is exempt from being ended.
+
+4. **An agent's home is pao-managed and is what gets collected.** pao provisions the home directory, owns it (0085, 0033), and collects it on end. The home is pao's to place; it is not an agent's data store that outlives the agent.
+
+5. **Persistent data comes in through tags as mounts, and a mount is never collected.** Anything the agent must keep across its life, or share, is attached through a tag as a mount (0112, 0116), mounted **inside** the home. A mount is the tag's, not the agent's: ending the agent collects the home around it and leaves the mount untouched. So the home (ephemeral, collected) and the mounts (persistent, not collected) are cleanly separated, whichever way the agent was launched.
+
+## What this ADR deliberately does NOT decide
+
+- The UI and CLI launch flow for a second-or-later agent, and how a user's agents are listed.
+- The recipe and template specifics a task uses to launch its agent (0041).
+- Any change to multi-user access policy beyond "a user owns zero or more agents."
+- The migration of an existing standing agent onto this model, which is an operational step, not a decision.
+
+## Consequences
+
+- One lifecycle to build, test and reason about: provision a home, mount tags inside it, run, end, collect the home, leave the mounts. The running/temporary distinction stops branching the code.
+- A user is never forced to hold an agent, and never stuck with one: zero is a valid state and every agent is endable.
+- The home/mount split makes collection unambiguous, the home is always safe to collect because nothing persistent lives there; persistent state is always a mount and is always left alone.
+- Existing standing agents provisioned with their home inside a mount (the inverse of point 4/5) are non-conforming and must be re-provisioned onto the new model; until then they are flagged.
