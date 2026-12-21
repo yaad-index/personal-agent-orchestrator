@@ -55,6 +55,34 @@ The same holds once the agent is running. An agent that has gone quiet, with no 
 
 The screen is the agent's own output and can be made to look like a menu. That's why pao only shows it and never answers it by itself, and why the keys it sends are only arrows and Enter.
 
+### Running a configured Codex agent
+
+Install Codex on the node's PATH. The tmux contract test used Codex CLI 0.179.0 with a local Responses API fixture. Add a template alongside your Claude Code templates.
+
+```yaml
+# profiles/codex.yaml
+backend: codex
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex --model gpt-5.4
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+```
+
+Choose **New agent** and select that template. Give each agent a dedicated, operator-owned working directory. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Temporary provisioned workspaces, account login injection, memory mounts and tool exclusions are unsupported. The generated configuration uses a read-only sandbox and on-request approvals with shell tools, web search and native memories disabled.
+
+The UI fills in `transcript.path`. For a hand-written agent file, use the absolute path under the node user's `$HOME/.pao.codex/` named by the lowercase SHA-256 digest of the clean absolute working directory. For example, run `printf %s /srv/agents/notes | sha256sum` and use the first field. The directory is bound to the agent name.
+
+Supply `OPENAI_API_KEY` to the agent. For [secret injection](tasks.md), set `inject.hosts` to `[api.openai.com]` and `inject.env` to `OPENAI_API_KEY`, and match the agent's tags. Allow egress to that host.
+
+Run `pao agent start notes` and use `pao attach notes` in another terminal during startup. Review the generated pao `PreToolUse` hook in Codex before accepting it. Detach with Ctrl-b then d. Skipping review leaves the agent unready. Restart if startup times out. Codex retains approval for an unchanged hook. Review changes again even when pao handles its own permissions automatically.
+
+On relaunch, pao moves previous rollouts from `live/sessions` to `history-*/sessions` under the transcript directory. It does not prune those archives. If several active rollouts appear, mirroring pauses until it can identify a single rollout again.
+
+When upgrading a node with legacy hook commands that omit the backend name, restart those agents. With two registered backends pao rejects unnamed hook requests.
+
 ## Compacting an agent
 
 An agent's context fills until its backend compacts it on its own, at the moment the window is full, perhaps mid-work and with nothing written down first. pao can do it earlier, when the agent is idle, after asking it to write out what it will need (ADR-0069). The template says how its backend is compacted and how its context is read:

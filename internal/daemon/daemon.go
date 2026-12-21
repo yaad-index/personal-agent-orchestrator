@@ -427,6 +427,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// question is left for a person.
 		// A menu no prompt answers is put to the operator (ADR-0067 point 3),
 		// through the registry made with the gate's notifier below.
+		control.WithReady(backends.Table().Ready),
 		control.WithAsk(func(ctx context.Context, q prompt.Question) error { return prompts.Ask(ctx, q) }),
 		control.WithPrompts(func(p core.Profile) []control.Prompt {
 			if !configured(p.Name) && !p.Provisioned {
@@ -924,6 +925,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// taken back are let go.
 	found, err := adopter{
 		sessions: rt.Sessions,
+		ready:    backends.Table().Ready,
 		temps:    mgr,
 		tokens:   tokens,
 		files:    tokenFiles,
@@ -1200,7 +1202,7 @@ func (f *followers) Follow(p core.Profile) {
 	m := &mirror.Mirror{
 		Reader:  f.reader(p, path),
 		Poll:    f.poll,
-		OnError: func(err error) { slog.Warn("transcript line skipped", "agent", p.Name, "error", err) },
+		OnError: func(err error) { slog.Warn("transcript read error", "agent", p.Name, "error", err) },
 	}
 
 	f.wg.Add(1)

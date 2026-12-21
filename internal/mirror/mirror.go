@@ -52,6 +52,11 @@ func LocateFor(path string, reader any) (string, error) {
 	return locate(path, nil, reader)
 }
 
+func usesLocator(r core.TranscriptReader) bool {
+	_, ok := r.(core.TranscriptLocator)
+	return ok
+}
+
 // locate is Locate passing over the files in skip.
 func locate(path string, skip map[string]bool, reader any) (string, error) {
 	if l, ok := reader.(core.TranscriptLocator); ok {
@@ -108,6 +113,7 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 	if poll <= 0 {
 		poll = 250 * time.Millisecond
 	}
+	var reported string
 	var (
 		cur     string
 		off     int64
@@ -124,6 +130,7 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 		file, err := locate(path, left, m.Reader)
 		switch {
 		case err == nil:
+			reported = ""
 			if !ticked {
 				existed = true
 			}
@@ -147,6 +154,13 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 			}
 		case errors.Is(err, fs.ErrNotExist):
 			// Not written yet; keep waiting.
+		case usesLocator(m.Reader) && m.OnError != nil:
+			// A locator can temporarily lose the binding. Never fall back
+			// to an arbitrary transcript or reset the last verified offset.
+			if reported != err.Error() {
+				m.OnError(err)
+				reported = err.Error()
+			}
 		default:
 			return err
 		}

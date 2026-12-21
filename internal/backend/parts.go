@@ -127,9 +127,17 @@ type Homer interface {
 	HomeBinds(home string) (rw, ro []string)
 }
 
+// SessionHomer limits a confined agent to its own backend state.
+type SessionHomer interface {
+	SessionBinds(p core.Profile, home string) (rw, ro []string)
+}
+
 // HomeBinds returns what p's backend needs of home, nothing where its adapter
 // keeps nothing there.
 func (t Table) HomeBinds(p core.Profile, home string) (rw, ro []string) {
+	if h, ok := t[p.Backend].(SessionHomer); ok {
+		return h.SessionBinds(p, home)
+	}
 	if h, ok := t[p.Backend].(Homer); ok {
 		return h.HomeBinds(home)
 	}
@@ -279,4 +287,24 @@ func (t Table) KeptDirs() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Readiness is an adapter with a prerequisite beyond its ready prompt.
+type Readiness interface{ Ready(core.Profile) bool }
+
+// Ready checks the same prerequisite on launch and daemon adoption.
+func (t Table) Ready(p core.Profile) bool {
+	r, ok := t[p.Backend].(Readiness)
+	return !ok || r.Ready(p)
+}
+
+// TranscriptBinder claims a session's output before a follower starts. Two
+// profiles can be loaded before either agent has claimed its working directory.
+type TranscriptBinder interface{ BindTranscript(core.Profile) error }
+
+func (t Table) BindTranscript(p core.Profile) error {
+	if b, ok := t[p.Backend].(TranscriptBinder); ok {
+		return b.BindTranscript(p)
+	}
+	return nil
 }

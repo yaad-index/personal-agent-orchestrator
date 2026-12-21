@@ -314,3 +314,31 @@ func TestTemplatesAreListedEachOnItsOwnAndReadNotWritten(t *testing.T) {
 		assert.ErrorIs(t, err, local.ErrNotFound, bad)
 	}
 }
+
+func TestCodexAndClaudeTemplatesOnOneNode(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	f, reg, _ := profileSetup(t)
+	template := `backend: codex
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex --model gpt-5.4
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+`
+	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "cx.yaml"), []byte(template), 0600))
+	for _, name := range []string{"cx", "cc"} {
+		text, err := f.Draft(local.ProfileDraftJSON{Name: "notes-" + name, Profile: name, Workdir: t.TempDir()})
+		require.NoError(t, err)
+		_, err = f.Create(text)
+		require.NoError(t, err)
+	}
+	p, _, ok := reg.Lookup("notes-cx")
+	require.True(t, ok)
+	require.Equal(t, "codex", p.Backend)
+	require.Equal(t, "codex", p.Transcript.Format)
+	require.Contains(t, p.Transcript.Path, ".pao.codex")
+	p.Transcript.Path = t.TempDir()
+	require.ErrorContains(t, config.ValidateProfile(p), "transcript.path")
+}

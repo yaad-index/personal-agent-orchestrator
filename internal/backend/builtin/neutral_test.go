@@ -151,3 +151,12 @@ func TestTheUINamesNoBackend(t *testing.T) {
 	}))
 	assert.Positive(t, files, "the walk reached the UI")
 }
+
+func TestHookNeedsAnExplicitBackendWithBothRuntimes(t *testing.T) {
+	for _, name := range []string{"claude-code", "codex"} {
+		_, ok := Table().Hooker(name)
+		require.True(t, ok)
+	}
+	_, ok := Table().Hooker("")
+	assert.False(t, ok, "ADR-0077: do not guess a legacy hook format")
+}

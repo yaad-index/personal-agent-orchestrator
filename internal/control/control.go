@@ -68,9 +68,10 @@ func (e *ReadinessError) Pane() string { return e.pane }
 
 // Plane implements core.Launcher and core.Deliverer over a Terminal.
 type Plane struct {
-	term Terminal
-	poll time.Duration
-	env  func(agent string) []string
+	term  Terminal
+	ready func(core.Profile) bool
+	poll  time.Duration
+	env   func(agent string) []string
 	// command builds the shell command that starts an agent and the
 	// environment entries it adds; nil runs the profile's own command.
 	command func(core.Profile) (string, []string, error)
@@ -99,6 +100,9 @@ type heldMessage struct {
 	prof core.Profile
 	m    core.Message
 }
+
+// WithReady requires the backend to confirm readiness in addition to the pane.
+func WithReady(f func(core.Profile) bool) Option { return func(p *Plane) { p.ready = f } }
 
 // WithSettle sets how long a start-up question must have been shown before it
 // is answered, and before an answer that did not take is sent again.
@@ -245,7 +249,7 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 			}
 			return err
 		}
-		if ready.MatchString(pane) {
+		if ready.MatchString(pane) && (p.ready == nil || p.ready(prof)) {
 			return nil
 		}
 		now := p.clock()

@@ -36,6 +36,7 @@ type adoption struct {
 // without starting them again: the configured agents, and the temporary agents
 // pao keeps a record of.
 type adopter struct {
+	ready    func(core.Profile) bool
 	sessions func(ctx context.Context) ([]string, error)
 	// temps registers a recorded temporary agent again; ok is false for a
 	// name with no record. Nil knows no temporary agent.
@@ -76,6 +77,11 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 			}
 			p = tp
 			out.temps = append(out.temps, name)
+		}
+		if a.ready != nil && !a.ready(p) {
+			slog.Warn("session readiness could not be verified, leaving it running without adoption", "agent", name)
+			out.unknown = append(out.unknown, name)
+			continue
 		}
 		if tok, err := a.files.read(name); err == nil {
 			a.tokens.Restore(name, tok)

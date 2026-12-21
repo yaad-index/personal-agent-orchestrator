@@ -1,0 +1,151 @@
+package codex
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+)
+
+// CheckProfile runs on both templates and resolved instances. Resolve the
+// directory here, before any follower can read another session's transcript.
+func (a Adapter) CheckProfile(p core.Profile) error {
+	if p.Transcript.Format != Name {
+		return errors.New("codex requires transcript.format: codex")
+	}
+	if p.Provisioned {
+		return errors.New("codex requires an operator-owned workdir")
+	}
+	if p.Name == "" {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(p.Workdir) || filepath.Clean(p.Workdir) != p.Workdir {
+		return errors.New("codex requires a clean absolute workdir")
+	}
+	dir := a.TranscriptDir(home, p.Workdir)
+	if p.Transcript.Path != dir {
+		return fmt.Errorf("codex requires transcript.path %q for workdir %q", dir, p.Workdir)
+	}
+	if err := privateDirs(dir); err != nil {
+		return err
+	}
+	owner, err := os.ReadFile(filepath.Join(dir, "owner"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if string(owner) != p.Name {
+		return errors.New("codex workspace belongs to a different agent")
+	}
+	return nil
+}
+
+// SessionBinds lets a confined session see only its own Codex home. The
+// generated gate definition must remain read-only inside the namespace.
+func (Adapter) SessionBinds(p core.Profile, _ string) ([]string, []string) {
+	home := filepath.Join(p.Transcript.Path, "live")
+	return []string{home}, []string{filepath.Join(home, "hooks.json")}
+}
+
+func privateDirs(dir string) error {
+	for _, path := range []string{filepath.Dir(dir), dir, filepath.Join(dir, "live")} {
+		fi, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
+			return fmt.Errorf("expected a private directory at %s", path)
+		}
+	}
+	return nil
+}
+
+// hookState returns only the native trust entry that Codex wrote for this
+// exact hook path. Never synthesize trust or copy other settings forward.
+func hookState(home string) []byte {
+	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil {
+		return nil
+	}
+	section := fmt.Sprintf("[hooks.state.%q]", filepath.Join(home, "hooks.json")+":pre_tool_use:0:0")
+	re := regexp.MustCompile("(?m)^" + regexp.QuoteMeta(section) + `\ntrusted_hash = "sha256:[a-f0-9]{64}"$`)
+	return re.Find(data)
+}
+
+// Ready requires an operator-reviewed gate even if the pane briefly shows
+// a prompt before review, or the operator skips the hook review menu.
+func (a Adapter) Ready(p core.Profile) bool {
+	if a.CheckProfile(p) != nil {
+		return false
+	}
+	owner, err := os.ReadFile(filepath.Join(p.Transcript.Path, "owner"))
+	return err == nil && string(owner) == p.Name && len(hookState(filepath.Join(p.Transcript.Path, "live"))) > 0
+}
+
+// refreshHome keeps the hook at a stable path between launches. Archive
+// rollouts separately from the active session for retention (ADR-0008).
+func refreshHome(dir string, config, hooks []byte) (string, error) {
+	home := filepath.Join(dir, "live")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		return "", err
+	}
+	old, err := os.ReadFile(filepath.Join(home, "hooks.json"))
+	if err == nil && bytes.Equal(old, hooks) {
+		if state := hookState(home); len(state) > 0 {
+			config = append(config, '\n')
+			config = append(config, state...)
+			config = append(config, '\n')
+		}
+	}
+	sessions := filepath.Join(home, "sessions")
+	if info, err := os.Lstat(sessions); err == nil {
+		if !info.IsDir() {
+			return "", errors.New("invalid codex sessions directory")
+		}
+		archive, err := os.MkdirTemp(dir, "history-")
+		if err != nil {
+			return "", err
+		}
+		if err := os.Rename(sessions, filepath.Join(archive, "sessions")); err != nil {
+			return "", err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{{"config.toml", config}, {"hooks.json", hooks}} {
+		if err := replace(home, f.name, f.data); err != nil {
+			return "", err
+		}
+	}
+	return home, nil
+}
+
+// Replace by rename so a stale link cannot redirect either write.
+func replace(home, name string, data []byte) error {
+	tmp, err := os.CreateTemp(home, "."+name+"-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(home, name))
+}
