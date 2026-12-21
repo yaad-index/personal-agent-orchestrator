@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.18.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.17.0...pao-v0.18.0) (2026-12-21)
+
+
+### Features
+
+* **accounts:** bind Codex subscription agents to named ChatGPT workspaces ([#593](https://github.com/yaad-index/personal-agent-orchestrator/issues/593)) ([09618ff](https://github.com/yaad-index/personal-agent-orchestrator/commit/09618ff59b906718d8ded5869a1070c3da2f9045)), refs [#589](https://github.com/yaad-index/personal-agent-orchestrator/issues/589)
+* **backend:** add the Codex CLI runtime adapter and rollout reader ([#583](https://github.com/yaad-index/personal-agent-orchestrator/issues/583)) ([19f08f1](https://github.com/yaad-index/personal-agent-orchestrator/commit/19f08f12a540efe051c60e64569eb31f184544e2)), refs [#573](https://github.com/yaad-index/personal-agent-orchestrator/issues/573)
+* **backend:** enable Codex profiles alongside Claude Code ([#584](https://github.com/yaad-index/personal-agent-orchestrator/issues/584)) ([edb9862](https://github.com/yaad-index/personal-agent-orchestrator/commit/edb9862388843fd4dd16c1bccfa51d29db5d62e6))
+* **codex:** report native subscription limits and login problems ([#594](https://github.com/yaad-index/personal-agent-orchestrator/issues/594)) ([358f6ae](https://github.com/yaad-index/personal-agent-orchestrator/commit/358f6ae1888c058b663abd93beb17f6a44479032))
+* **codex:** support native ChatGPT subscription sign-in per configured agent ([#592](https://github.com/yaad-index/personal-agent-orchestrator/issues/592)) ([38dcdb8](https://github.com/yaad-index/personal-agent-orchestrator/commit/38dcdb8c62d97174b38e96d302c45139744edd72)), refs [#588](https://github.com/yaad-index/personal-agent-orchestrator/issues/588)
+* **core:** define the agent runtime over the control plane and transcript followers ([#579](https://github.com/yaad-index/personal-agent-orchestrator/issues/579)) ([00953aa](https://github.com/yaad-index/personal-agent-orchestrator/commit/00953aa7007b5077ad568d4d926b1d3309c9e629))
+* **skills:** an agent's instructions file lists its mounted folders ([#566](https://github.com/yaad-index/personal-agent-orchestrator/issues/566)) ([9743ff4](https://github.com/yaad-index/personal-agent-orchestrator/commit/9743ff47f665a49349c695b5ed30516446b36faf))
+
+
+### Dependencies
+
+* bump the go-minor-patch group with 4 updates ([#568](https://github.com/yaad-index/personal-agent-orchestrator/issues/568)) ([1c8246e](https://github.com/yaad-index/personal-agent-orchestrator/commit/1c8246ea6fe2a7e74f6b50e10a0505bd2469196e))
+
 ## [0.17.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.16.0...pao-v0.17.0) (2026-12-21)
 
 
