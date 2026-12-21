@@ -141,6 +141,9 @@ func TestALostTagsFolderIsTakenBackAtOnce(t *testing.T) {
 	require.NoError(t, tm.retag("a", dir, []string{"data-ro", "docs"}))
 	assert.Empty(t, calls, "a gained tag's folder waits for the next start")
 	assert.Equal(t, []config.Mount{{Folder: "/srv/data", At: "data", Tags: []string{"data-ro"}}}, tm.held["a"])
+
+	require.NoError(t, tm.retag("a", dir, nil))
+	assert.Equal(t, []call{{"unmount", "/home/a/data", 4242}}, calls, "a later change still finds the home")
 }
 
 // A folder that cannot be taken back is said, and nothing is let go of.

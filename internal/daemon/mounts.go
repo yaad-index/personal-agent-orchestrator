@@ -215,8 +215,10 @@ func (t *tagMounts) retag(agent, dir string, tags []string) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
+	home := t.home[agent]
 	t.release(agent)
 	t.held[agent] = keep
+	t.home[agent] = home
 	for _, m := range keep {
 		if m.Write && !m.Concurrent {
 			t.writer[m.Folder] = agent
