@@ -75,6 +75,59 @@ go test -tags contract -count=1 -v -run '^TestContractTrustQuestion$' ./internal
 go test -tags contract -count=1 -v -run '^TestContract$' ./internal/backend/claudecode
 ```
 
+## Live ChatGPT subscription acceptance
+
+Run this only with the operator's authorization for each account, model
+usage, sign-out and service restart. Each probe consumes subscription
+allowance. Without authorization, record all live rows as skipped.
+The installed CLI contract above remains the default offline check.
+
+Use a dedicated local test node on 127.0.0.1 port 7744, the same checkout
+and OS user as the service, and a private, unrecorded terminal. Follow
+[the named workspace setup](../multi-runtime.md#assign-named-chatgpt-accounts)
+with a fresh workdir per agent. Use only disposable test conversations.
+Remove API keys, proxy key injection, provider overrides and access-token
+overrides from the service, tmux server and test environment before launch.
+Use the normal operator token through `PAO_TOKEN`. Keep shell tracing off.
+Never paste login output, codes, credentials, config, rollouts, account
+details or terminal captures into a report. Leave native refresh to Codex.
+
+Run the following probe from the repository root after each step. Set
+`PAO_LIVE_CONFIG` to the absolute path of the running node's config.
+Replace `research` with the authorized agent name. Keep authorization
+scoped to the single invocation. The probe checks the local backend and
+workspace binding, private login and hook readiness, sends one random
+challenge per agent through pao, then checks each active rollout for
+exactly one matching assistant reply and no other agent's challenge.
+A passing probe covers the exchange only. Verify each row's other
+conditions separately.
+
+```sh
+PAO_LIVE_CONFIG=/absolute/path/to/pao.yaml PAO_LIVE_AGENTS=research \
+  PAO_LIVE_SUBSCRIPTION=authorized \
+  go test -tags contract -count=1 -v -run '^TestLiveSubscription$' ./internal/backend/codex
+```
+
+| Step | Operator action and required observation |
+|---|---|
+| Browser | Run `pao agent start research` with a fresh home. Expect a login instruction. Run it privately without `--device-auth`, preserving the home and workspace option. Verify ChatGPT with `login status` in that home. Start again and review the hook through `pao attach research`. Run the probe. |
+| Agent restart | Run `pao agent restart research`. Verify a new session starts without signing in again. Probe it. |
+| Daemon adoption | Record the pane PID privately through tmux's display-message command with format `#{pane_pid}`. [Restart the service](../running.md) with tmux preserved. Verify the same PID and running agent, then probe again. |
+| Headless and reauthentication | Stop the test agent. Use the same private home and file store for `codex logout`. Verify start fails and `pao agents --all` gives the correct workspace and home. Run that command with `--device-auth` privately. Start again and probe. Verify the diagnostic clears. If browser login is unavailable, begin with device login and repeat after logout. |
+| Concurrent isolation | Start a second independently signed-in agent in a different workspace. Check each selected workspace privately. Run one probe with `PAO_LIVE_AGENTS=research,second` while both agents run. |
+| Confined egress | On a [confinement-capable host](../permissions.md), set the disposable agent to auto before restart and use a closed egress policy with no extra hosts. Verify `pao agent mode research` reports no fallback to ask. Probe before and after daemon adoption. Verify the agent proxy permits the subscription hosts and denies an unlisted test destination using the node's network diagnostics. Restore the original mode and restart. |
+
+Stop test agents and sign out of disposable homes when finished. Retain
+only the pao revision, Codex, tmux and Go versions, and a pass, fail or
+skip with a non-sensitive reason per row. Mark unavailable browser,
+device login, second workspace or confinement checks separately. A failed
+exchange on an available setup is a failure.
+
+Initial verification at base `358f6ae` used Codex 0.179.0, tmux 3.4
+and Go 1.26.2 on Linux. Local synthetic contracts and selection and
+reply checks passed. All six live rows were skipped because no account
+use was authorized.
+
 ## Adding a runtime fixture
 
 Add a profile initializer to the mixed node's fixture map and install a
