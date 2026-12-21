@@ -308,3 +308,15 @@ func (t Table) BindTranscript(p core.Profile) error {
 	}
 	return nil
 }
+
+// LaunchReporter adds backend-specific recovery instructions to a failed launch.
+type LaunchReporter interface {
+	LaunchError(core.Profile, error) error
+}
+
+func (t Table) LaunchError(p core.Profile, cause error) error {
+	if r, ok := t[p.Backend].(LaunchReporter); ok {
+		return r.LaunchError(p, cause)
+	}
+	return cause
+}

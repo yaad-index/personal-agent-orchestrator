@@ -160,3 +160,25 @@ func TestRuntimeConformanceRejectsUnsupportedTools(t *testing.T) {
 	require.ErrorContains(t, err, "tools.disable")
 	require.False(t, tmuxHasSession(t, n, "blocked"))
 }
+
+func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte("#!/bin/sh\necho private-diagnostic >&2\nexit 7\n"), 0700))
+	var dir string
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		p := &cfg.Profiles[0]
+		configureRollout(t, home, p)
+		p.Startup.Command = "codex -c forced_login_method=chatgpt"
+		dir = filepath.Join(p.Transcript.Path, "live")
+		require.NoError(t, os.MkdirAll(dir, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0600))
+	})
+	err := n.client.AgentAction(t.Context(), "research", "start")
+	require.ErrorContains(t, err, "ChatGPT login")
+	require.ErrorContains(t, err, dir)
+	require.ErrorContains(t, err, "login --device-auth")
+	require.NotContains(t, err.Error(), "private-diagnostic")
+	require.False(t, tmuxHasSession(t, n, "research"))
+}

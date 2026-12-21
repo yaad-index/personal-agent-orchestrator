@@ -53,5 +53,5 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 			slog.Error("could not show the operator the pane", "agent", p.Name, "error", nerr)
 		}
 	}
-	return err
+	return builtin.Table().LaunchError(p, err)
 }

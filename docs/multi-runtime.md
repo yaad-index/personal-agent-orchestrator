@@ -129,7 +129,10 @@ Use a subshell so your normal CLI keeps its own home.
 Follow the CLI link and enter the one-time code yourself. Keep the code
 private. For browser sign-in on the node omit `--device-auth`. See
 [Codex authentication](https://developers.openai.com/codex/auth/) for
-device-login availability. Check that status reports ChatGPT.
+device-login availability. Check that status reports ChatGPT. If the
+native login check fails during startup, pao returns a sign-in command
+for that agent even if its tmux pane has closed. Run the status command
+above in the same private home to diagnose the failure.
 
 Codex stores and refreshes the session in this home across agent and node
 restarts. Treat `auth.json` as a secret. Keep it private (0600) and the

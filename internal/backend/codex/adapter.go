@@ -68,6 +68,26 @@ func (Adapter) Owned(command string) []string {
 	return nil
 }
 
+const loginFailed = ".pao-login-failed"
+
+func loginError(p core.Profile) error {
+	home := filepath.Join(p.Transcript.Path, "live")
+	return fmt.Errorf("ChatGPT login missing or failed for %s. Sign in again with CODEX_HOME=%s codex -c cli_auth_credentials_store=file login --device-auth", p.Name, backend.ShellQuote(home))
+}
+
+// LaunchError survives a pane that exits before the first capture. Never
+// forward the native status output, which can include account details.
+func (a Adapter) LaunchError(p core.Profile, cause error) error {
+	if !subscription(p) || a.CheckProfile(p) != nil {
+		return cause
+	}
+	marker := filepath.Join(p.Transcript.Path, "live", loginFailed)
+	if fi, err := os.Lstat(marker); err == nil && fi.IsDir() {
+		return fmt.Errorf("%v: %w", loginError(p), cause)
+	}
+	return cause
+}
+
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
 	var zero backend.Start
 	if !startup.MatchString(p.Startup.Command) {
@@ -97,11 +117,14 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 		if err := os.MkdirAll(home, 0700); err != nil {
 			return zero, err
 		}
+		if err := os.Remove(filepath.Join(home, loginFailed)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return zero, err
+		}
 		if err := checkLoginFile(home); err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				return zero, err
 			}
-			return zero, fmt.Errorf("codex requires a private ChatGPT login for %s: CODEX_HOME=%s codex -c cli_auth_credentials_store=file login --device-auth", p.Name, backend.ShellQuote(home))
+			return zero, loginError(p)
 		}
 		// Codex owns the login and rotating refresh token. Keep the provider
 		// selection on the command line above any project settings.
@@ -110,7 +133,12 @@ forced_login_method = "chatgpt"
 cli_auth_credentials_store = "file"`
 		const native = " -c model_provider=openai -c cli_auth_credentials_store=file"
 		launch += native
-		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && codex" + chatLogin + native + " login status >/dev/null 2>&1"
+		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && { codex" + chatLogin + native + ` login status >/dev/null 2>&1 || {
+  status=$?
+  mkdir "$CODEX_HOME/` + loginFailed + `"
+  exit "$status"
+}
+}`
 	} else {
 		endpoint := a.endpoint
 		if endpoint == "" {

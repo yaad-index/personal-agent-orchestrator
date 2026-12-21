@@ -144,7 +144,10 @@ func TestSubscriptionLogin(t *testing.T) {
 		s, err := table.Command(p, l)
 		require.NoError(t, err)
 		require.Equal(t, []string{"CODEX_HOME=" + dir}, s.Env)
-		require.Contains(t, s.Command, "--model gpt-5.4")
+		_, launch, ok := strings.Cut(s.Command, "\nexec ")
+		require.True(t, ok)
+		require.Contains(t, launch, "--model gpt-5.4")
+		require.Contains(t, launch, "-c model_provider=openai -c cli_auth_credentials_store=file")
 		config, err := os.ReadFile(filepath.Join(dir, "config.toml"))
 		require.NoError(t, err)
 		require.Contains(t, string(config), `forced_login_method = "chatgpt"`)
@@ -183,8 +186,24 @@ case "$*" in
 esac
 `), 0700))
 	cmd := exec.Command("sh", "-c", s.Command)
-	cmd.Env = append(s.Env, "PATH="+bin, "OPENAI_API_KEY=fallback", "CODEX_API_KEY=fallback", "OPENAI_BASE_URL=other", "CODEX_ACCESS_TOKEN=other", "PAO_AGENT_TOKEN=agent", "PAO_MCP_URL=http://localhost")
+	cmd.Env = append(s.Env, "PATH="+bin+":"+os.Getenv("PATH"), "OPENAI_API_KEY=fallback", "CODEX_API_KEY=fallback", "OPENAI_BASE_URL=other", "CODEX_ACCESS_TOKEN=other", "PAO_AGENT_TOKEN=agent", "PAO_MCP_URL=http://localhost")
 	var exit *exec.ExitError
 	require.ErrorAs(t, cmd.Run(), &exit)
 	require.Equal(t, 7, exit.ExitCode(), "a failed native login check must stop the launch")
+	a := Adapter{}
+	require.ErrorContains(t, a.LaunchError(p, exit), "login --device-auth")
+	_, err = a.Command(p, l)
+	require.NoError(t, err)
+	require.Same(t, exit, a.LaunchError(p, exit), "a retry must clear the previous login failure")
+}
+
+func TestAPIRequiresProviderKey(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	s, err := (Adapter{}).Command(p, l)
+	require.NoError(t, err)
+	cmd := exec.Command("sh", "-c", s.Command)
+	cmd.Env = append(s.Env, "PATH="+t.TempDir(), "PAO_AGENT_TOKEN=agent", "PAO_MCP_URL=http://localhost")
+	output, err := cmd.CombinedOutput()
+	require.Error(t, err)
+	require.Contains(t, string(output), "missing provider key")
 }
