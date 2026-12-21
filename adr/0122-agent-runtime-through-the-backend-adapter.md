@@ -1,6 +1,6 @@
 # ADR 0122: An agent's runtime uses the backend adapter and the shared control plane
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Builds on:** 0002, 0004, 0007, 0008, 0011, 0033 (supersedes 0025), 0051 (as amended by 0084 and 0093), 0077, 0121 (Proposed, amends 0051). **Relates to:** #575, #571–574.
 
