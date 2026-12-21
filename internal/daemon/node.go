@@ -43,7 +43,7 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.Agen
 				na.Mode, na.ModeSet, na.ModeFrom, na.ModeUnconfined = m.Mode, m.Set, m.From, m.Unconfined
 			}
 			if a.Temp != nil {
-				na.LaunchedBy, na.Answers = a.Temp.Info.Launcher, a.Temp.Info.Answers
+				na.LaunchedBy, na.Answers, na.OneOff = a.Temp.Info.Launcher, a.Temp.Info.Answers, a.Temp.Info.OneOff
 			}
 			out.Agents = append(out.Agents, na)
 		}

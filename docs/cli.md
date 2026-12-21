@@ -34,11 +34,12 @@ pao agents --all
 | Command | What it does |
 |---|---|
 | `pao agents [--all]` | List the temporary agents, and with `--all` the configured ones too. |
-| `pao agent start\|stop\|restart <name>` | Start, stop or restart a configured agent. A stopped agent starts again at its next message. |
+| `pao agent start\|stop\|restart <name>` | Start, stop or restart a configured agent, or a temporary agent you launched. A stopped agent starts again at its next message. A task's one-off has end only. |
 | `pao agent tags <name> --add <tag> --remove <tag>` | Change the tags an agent carries, from its next call. |
 | `pao agent mode <name> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode, from its next call. |
 | `pao spawn <recipe>` | Start a temporary agent from a recipe. |
 | `pao kill <name> [--no-collect]` | End a temporary agent, harvesting it first unless `--no-collect`. |
+| `pao collect <name>` | Harvest a stopped temporary agent you launched without ending it: its working directory is copied and it stays, to start again. |
 | `pao message <agent> <text>` | Send one message as the operator, without waiting for the answer. |
 | `pao chat --to <agent>` | Talk to agents on the node's local channel. |
 | `pao watch <agent>` | Follow an agent's output, here or on another node. |

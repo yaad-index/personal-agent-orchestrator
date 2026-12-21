@@ -103,6 +103,31 @@ func (c KillCmd) run(w io.Writer) error {
 	return err
 }
 
+// CollectCmd harvests a stopped agent the operator launched without ending
+// it (ADR-0121 point 3): its home is copied, and it stays as it is.
+type CollectCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"Stopped agent to collect."`
+}
+
+// Run implements collect.
+func (c CollectCmd) Run() error { return c.run(os.Stdout) }
+
+func (c CollectCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	m, err := cl.Collect(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, m.Summary())
+	return err
+}
+
 // AgentsCmd lists the temporary agents and their status flags, and with --all
 // the node's configured agents too.
 type AgentsCmd struct {

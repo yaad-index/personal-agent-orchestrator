@@ -215,6 +215,17 @@ func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (local.K
 	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
 }
 
+// Collect harvests a stopped agent the operator launched on this node,
+// leaving it as it is (ADR-0121 point 3). An agent of another node is
+// collected on that node.
+func (a tempAPI) Collect(ctx context.Context, name string) (harvest.Manifest, error) {
+	m, err := a.mgr.Collect(ctx, name, access.Operator)
+	if err != nil {
+		return harvest.Manifest{}, translate(err)
+	}
+	return m, nil
+}
+
 func (a tempAPI) holds(name string) bool {
 	for _, s := range a.mgr.List() {
 		if s.Name == name {

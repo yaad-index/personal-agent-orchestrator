@@ -62,6 +62,9 @@ export interface Agent {
   // answers names the channel a temporary agent answers in because it was
   // launched onto it (ADR-0079)
   answers?: string;
+  // one_off says a task launched the agent: it has end only, and its home
+  // is collected when it ends (ADR-0121 point 3)
+  one_off?: boolean;
   // mode is the agent's permission mode in effect: ask, auto, skip or plan (ADR-0094)
   mode?: string;
   // mode_set is the agent's own mode; absent for none, which is ask
@@ -420,6 +423,10 @@ export const spawn = (recipe: string, name: string, channel = "", user = "", tak
 // ended with nothing kept (ADR-0092).
 export const kill = (name: string, collect = true) =>
   call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}${collect ? "" : "?collect=false"}`);
+
+// collect harvests a stopped agent the operator launched without ending it:
+// its home is copied and it stays as it is (ADR-0121 point 3).
+export const collect = (name: string) => call<Harvest>("POST", `/v1/temp/${encodeURIComponent(name)}/collect`);
 
 // A temporary agent a restart left behind (ADR-0084): pao has no record of it,
 // but its working directory is there, and its session may still run.

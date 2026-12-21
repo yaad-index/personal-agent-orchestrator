@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"time"
 )
 
@@ -51,27 +52,53 @@ func TestTheOperatorStartsStopsAndRestartsAConfiguredAgentOnThisNode(t *testing.
 }
 
 func TestAnAgentActionThatCannotBeDoneIsRefusedWithAReason(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startNode(t, map[string]string{"bee": ""})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
-	require.NoError(t, err)
 
 	for _, c := range []struct {
 		name, agent, action, code, words string
 	}{
 		{"unknown", "ghost", "start", "404", `no agent "ghost"`},
 		{"unknown stop", "ghost", "stop", "404", "no agent"},
-		{"temporary start", "tmp-a", "start", "409", "started by spawning"},
-		{"temporary stop", "tmp-a", "stop", "409", "pao kill"},
-		{"temporary restart", "tmp-a", "restart", "409", "temporary agent"},
-		{"no such action", "boss", "explode", "404", "start, stop or restart"},
+		{"no such action", "bee", "explode", "404", "start, stop or restart"},
 	} {
 		err := n.client.AgentAction(ctx, c.agent, c.action)
 		require.Error(t, err, c.name)
 		assert.Contains(t, err.Error(), c.code, c.name)
 		assert.Contains(t, err.Error(), c.words, c.name)
 	}
-	assert.True(t, tmuxHasSession(t, n, "tmp-a"), "a refused stop left the temporary agent running")
+}
+
+// TestTheOperatorStopsRestartsAndCollectsAnAgentItLaunched: an agent the
+// operator launched has restart, stop and end, and a collect of its stopped
+// home that ends nothing (ADR-0121 point 3).
+func TestTheOperatorStopsRestartsAndCollectsAnAgentItLaunched(t *testing.T) {
+	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	ctx := context.Background()
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	require.NoError(t, err)
+	first := panePID(t, n, "tmp-a")
+
+	require.NoError(t, n.client.AgentAction(ctx, "tmp-a", "restart"))
+	assert.NotEqual(t, first, panePID(t, n, "tmp-a"), "a restart is a new session")
+
+	_, err = n.client.Collect(ctx, "tmp-a")
+	require.Error(t, err, "a running agent is not collected")
+	assert.Contains(t, err.Error(), "stop it first")
+
+	require.NoError(t, n.client.AgentAction(ctx, "tmp-a", "stop"))
+	assert.False(t, tmuxHasSession(t, n, "tmp-a"))
+	m, err := n.client.Collect(ctx, "tmp-a")
+	require.NoError(t, err)
+	assert.NotEmpty(t, m.ID)
+
+	agents, err := n.client.Agents(ctx)
+	require.NoError(t, err)
+	require.Len(t, agents, 1, "collecting ended nothing")
+	assert.Equal(t, "tmp-a", agents[0].Name)
+
+	require.NoError(t, n.client.AgentAction(ctx, "tmp-a", "start"))
+	assert.True(t, tmuxHasSession(t, n, "tmp-a"), "a stopped agent starts again, in the home it kept")
 }
 
 func TestAnAgentThatIsStartedButNeverReadyIsReportedAndStaysStoppable(t *testing.T) {
@@ -122,13 +149,10 @@ func TestTheMasterStartsStopsAndRestartsAnAgentOnAnotherNode(t *testing.T) {
 	_, err := a.client.Spawn(ctx, "fake", "tmp-r", "", "n-b")
 	require.NoError(t, err)
 	directoryHas(t, a, "n-b", 2)
-	err = a.client.AgentAction(ctx, "tmp-r", "stop")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "409", "a temporary agent is killed the way that harvests it")
+	require.NoError(t, a.client.AgentAction(ctx, "tmp-r", "stop"), "an agent the operator launched is stopped on its node (ADR-0121)")
+	assert.False(t, tmuxHasSession(t, b, "tmp-r"))
+	require.NoError(t, a.client.AgentAction(ctx, "tmp-r", "start"), "and started again there, in the home it kept")
 	assert.True(t, tmuxHasSession(t, b, "tmp-r"))
-	err = a.client.AgentAction(ctx, "tmp-r", "start")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "409", "nor started outside the spawn that provisions it")
 
 	err = a.client.AgentAction(ctx, "ghost", "start")
 	require.Error(t, err)
@@ -183,5 +207,18 @@ func TestATemplatesPromptAnswersAQuestionItsBackendStopsAt(t *testing.T) {
 			}
 			require.NoError(t, err, "the template's prompt answered it")
 		})
+	}
+}
+
+func TestATasksOneOffHasEndOnly(t *testing.T) {
+	oneOff := registry.AgentView{Temp: &registry.TempView{Info: registry.TempInfo{OneOff: true}}}
+	launched := registry.AgentView{Temp: &registry.TempView{Info: registry.TempInfo{Launcher: "operator"}}}
+	for _, verb := range []string{"started", "stopped", "restarted"} {
+		err := refuseOneOff("t1", oneOff, verb)
+		require.ErrorIs(t, err, errTemporaryAgent, verb)
+		assert.Contains(t, err.Error(), "end only", verb)
+		assert.Contains(t, err.Error(), verb)
+		assert.NoError(t, refuseOneOff("t1", launched, verb), "an agent the operator launched is "+verb)
+		assert.NoError(t, refuseOneOff("bee", registry.AgentView{}, verb), "a configured one too")
 	}
 }

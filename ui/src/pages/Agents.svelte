@@ -3,7 +3,7 @@
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
-  import { harvest, node, recipes, channels, channelDefaults, channelConfig, bindings, people, bundles, fences, agentAction, spawn, kill, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
+  import { harvest, node, recipes, channels, channelDefaults, channelConfig, bindings, people, bundles, fences, agentAction, spawn, kill, collect, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
   import { answerers, answersOn, defaultsByKey, how } from "../lib/answering";
@@ -142,6 +142,15 @@
       return ended(a.name, res);
     });
   }
+
+  // A stopped agent the operator launched is collected without ending it:
+  // its home is copied as a harvest, and it stays to start again.
+  const collectHome = (a: Agent) =>
+    run(a.name + "collect", async () => {
+      const h = await collect(a.name);
+      seedKey++;
+      return `${a.name} collected as harvest ${h.id}${h.complete ? "" : " (incomplete)"}. It is still here, stopped.`;
+    });
 
   function endLeft(l: Left, collect = true) {
     if (!confirm(`End ${l.name}${collect ? "" : " without collecting"}?${l.running ? " Its session is stopped." : ""} ${fate(collect)}`)) return;
@@ -287,14 +296,20 @@
             </div>
             <div class="flex flex-wrap items-center gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>
+              {#if !a.one_off}
+                {#if running(a)}
+                  <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "restart")}>Restart</button>
+                  <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "stop")}>Stop</button>
+                {:else}
+                  <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => act(a, "start")}>Start</button>
+                  {#if a.temporary}
+                    <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => collectHome(a)}>Collect</button>
+                  {/if}
+                {/if}
+              {/if}
               {#if a.temporary}
                 <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a)}>End</button>
                 <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a, false)}>End without collect</button>
-              {:else if running(a)}
-                <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "restart")}>Restart</button>
-                <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "stop")}>Stop</button>
-              {:else}
-                <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => act(a, "start")}>Start</button>
               {/if}
               <button class="d-btn d-btn-xs d-btn-ghost ms-auto" disabled={!!busy} aria-expanded={tagging === a.name} onclick={() => editTags(a)}>
                 {tagging === a.name ? "Close" : "Edit tags"}

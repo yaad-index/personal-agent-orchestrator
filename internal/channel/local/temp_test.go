@@ -38,6 +38,7 @@ type fakeTemp struct {
 	gotUser      string
 	gotKill      string
 	gotNoCollect bool
+	gotCollect   string
 	gotID        string
 	gotPath      string
 	gotLabel     string
@@ -54,6 +55,10 @@ func (f *fakeTemp) Kill(_ context.Context, name string, noCollect bool) (KillJSO
 	f.gotKill = name
 	f.gotNoCollect = noCollect
 	return f.killRes, f.killErr
+}
+func (f *fakeTemp) Collect(_ context.Context, name string) (harvest.Manifest, error) {
+	f.gotCollect = name
+	return f.harvest, f.err
 }
 func (f *fakeTemp) Agents() []AgentJSON { return f.agents }
 func (f *fakeTemp) Left(context.Context) ([]LeftJSON, error) {
@@ -373,4 +378,21 @@ func TestAChangeToAHarvestSaysWhyItWasRefused(t *testing.T) {
 		resp := do(t, ts, "PUT", "/v1/harvests/a/file?path=x", "x", bearer())
 		assert.Equal(t, code, resp.StatusCode, "%v", err)
 	}
+}
+
+func TestCollectRoundTripsAndCarriesItsRefusal(t *testing.T) {
+	f := &fakeTemp{harvest: harvest.Manifest{ID: "a-1", Agent: "a", Complete: true}}
+	c, _ := tempServer(t, f)
+	ctx := context.Background()
+
+	m, err := c.Collect(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, "a", f.gotCollect)
+	assert.Equal(t, "a-1", m.ID)
+
+	f.err = fmt.Errorf("%w: a is running: stop it first", ErrBadRequest)
+	_, err = c.Collect(ctx, "a")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "400")
+	assert.Contains(t, err.Error(), "stop it first")
 }
