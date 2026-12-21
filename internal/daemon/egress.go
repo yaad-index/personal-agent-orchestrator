@@ -280,6 +280,9 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 		e.mu.Lock()
 		err := e.mounts.claim(p.Name, p.Workdir, ms)
 		if err == nil {
+			if memory := e.mounts.memoryOf(p.Tags); memory != "" {
+				e.mounts.memory[p.Name] = memory
+			}
 			if err = e.mounts.apply(&spec, p.Workdir, ms); err != nil {
 				e.mounts.release(p.Name)
 			}
@@ -306,7 +309,10 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 			return "", nil, fmt.Errorf("egress: %w", err)
 		}
 		if e.mounts != nil {
-			if err := writeHeld(filepath.Dir(eg.Socket), ms); err != nil {
+			e.mu.Lock()
+			h := held{Mounts: ms, Memory: e.mounts.memory[p.Name]}
+			e.mu.Unlock()
+			if err := writeHeld(filepath.Dir(eg.Socket), h); err != nil {
 				e.mu.Lock()
 				e.mounts.release(p.Name)
 				e.mu.Unlock()
@@ -414,7 +420,8 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 		// agent an older pao started, it holds what its tags say, but that is
 		// not told to it. A folder another holds read-write as well is said,
 		// not taken from either (ADR-0112 point 3).
-		ms, known := readHeld(filepath.Join(e.drv.Dir, p.Name))
+		h, known := readHeld(filepath.Join(e.drv.Dir, p.Name))
+		ms := h.Mounts
 		if !known {
 			ms = e.mounts.of(p.Tags)
 		}
@@ -422,6 +429,9 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 			slog.Warn("tag mounts: an agent taken back holds a folder another holds read-write", "agent", p.Name, "error", err)
 			e.mounts.held[p.Name] = ms
 			e.mounts.home[p.Name] = p.Workdir
+		}
+		if h.Memory != "" {
+			e.mounts.memory[p.Name] = h.Memory
 		}
 		if !known {
 			e.mounts.unsure[p.Name] = true
@@ -432,21 +442,22 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 	return true, nil
 }
 
-// heldMounts are the folders mounted in the confined agent named, and whether
-// it is confined here with any known held: what is mounted, not what its tags
-// say, as a folder a tag it gained names waits for its next start. An agent
-// taken back with no record of what is mounted in it has none known.
-func (e *egressPlane) heldMounts(agent string) ([]config.Mount, bool) {
+// heldMounts are the folders mounted in the confined agent named, its
+// session's memory folder, and whether it is confined here with any known
+// held: what is mounted, not what its tags say, as a folder a tag it gained
+// names waits for its next start. An agent taken back with no record of what
+// is mounted in it has none known.
+func (e *egressPlane) heldMounts(agent string) ([]config.Mount, string, bool) {
 	if e.mounts == nil {
-		return nil, false
+		return nil, "", false
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	ms, ok := e.mounts.held[agent]
 	if e.mounts.unsure[agent] {
-		return nil, false
+		return nil, "", false
 	}
-	return slices.Clone(ms), ok
+	return slices.Clone(ms), e.mounts.memory[agent], ok
 }
 
 // retag takes back, at once, the folders a confined agent no longer carries a

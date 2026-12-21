@@ -585,10 +585,10 @@ func TestAnAgentsInstructionsListItsMountedFoldersAndMemory(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "CLAUDE.md"), []byte("# Mine\n"), 0o600))
 	reg := running(t, p)
 	var held []config.Mount
-	heldOK := false
+	memory, heldOK := "", false
 	var said told
 	var n noticed
-	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}, held: func(string) ([]config.Mount, bool) { return held, heldOK }}, reg, time.Hour, said.tell, n.notice)
+	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}, held: func(string) ([]config.Mount, string, bool) { return held, memory, heldOK }}, reg, time.Hour, said.tell, n.notice)
 	ctx := context.Background()
 
 	r.atStart(ctx, p)
@@ -638,7 +638,7 @@ func TestATagTakenAwayIsNoLongerListedWhenTheChangeReturns(t *testing.T) {
 	held := o.Mounts(p.Tags)
 	var said told
 	var n noticed
-	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}, held: func(string) ([]config.Mount, bool) { return held, true }}, reg, time.Hour, said.tell, n.notice)
+	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}, held: func(string) ([]config.Mount, string, bool) { return held, "vault/.memory", true }}, reg, time.Hour, said.tell, n.notice)
 	ctx := context.Background()
 	r.atStart(ctx, p)
 	require.Contains(t, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), "`docs/ref/`")
@@ -651,4 +651,5 @@ func TestATagTakenAwayIsNoLongerListedWhenTheChangeReturns(t *testing.T) {
 	got := readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
 	assert.NotContains(t, got, "docs/ref", "gone before the change returns")
 	assert.Contains(t, got, "- `vault/`: read-write\n")
+	assert.Contains(t, got, "Your memory is kept in `vault/.memory/`")
 }

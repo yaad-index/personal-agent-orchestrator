@@ -27,9 +27,9 @@ const DefaultSkillsEvery = time.Minute
 type skillDeliverer struct {
 	o   config.Orchestrator
 	ids subjectLister
-	// held are the folders mounted in a running agent, and whether it is
-	// confined here with any (ADR-0121 point 5).
-	held func(agent string) ([]config.Mount, bool)
+	// held are the folders mounted in a running agent, its session's memory
+	// folder, and whether it is confined here with any (ADR-0121 point 5).
+	held func(agent string) ([]config.Mount, string, bool)
 }
 
 // resolution is what an agent's skills resolve to: each skill it gets, from
@@ -118,34 +118,20 @@ func (d skillDeliverer) deliver(p core.Profile, running bool) (sums map[string]s
 // names waits for its next start here too.
 func (d skillDeliverer) listMounts(p core.Profile, running bool) error {
 	ms := d.o.Mounts(p.Tags)
+	// Tags naming more than one memory folder do not start.
+	memory, _ := d.o.MemoryFolder(p.Tags)
 	if running && d.held != nil {
-		ms, _ = d.held(p.Name)
+		ms, memory, _ = d.held(p.Name)
 	}
 	entries := make([]skills.MountEntry, 0, len(ms))
 	for _, m := range ms {
 		entries = append(entries, skills.MountEntry{Path: filepath.ToSlash(m.At), Write: m.Write, Concurrent: m.Concurrent})
 	}
-	wrote, err := skills.WriteMounts(p.Workdir, p.Instructions, skills.MountsBlock(entries, filepath.ToSlash(memoryIn(d.o, ms))))
+	wrote, err := skills.WriteMounts(p.Workdir, p.Instructions, skills.MountsBlock(entries, filepath.ToSlash(memory)))
 	if wrote {
 		slog.Info("mounts listed", "agent", p.Name, "mounts", len(ms))
 	}
 	return err
-}
-
-// memoryIn is the memory folder in ms, relative to the home: the one a tag
-// naming a mounted folder keeps, "" for none. A tag's folders are mounted
-// together, so its memory's folder is among ms.
-func memoryIn(o config.Orchestrator, ms []config.Mount) string {
-	for _, m := range ms {
-		for _, t := range m.Tags {
-			for _, tm := range o.Tags[t].Mounts {
-				if tm.Memory != "" {
-					return tm.MemoryPath()
-				}
-			}
-		}
-	}
-	return ""
 }
 
 // skillRefresher keeps each agent's delivered skills current (ADR-0070 points

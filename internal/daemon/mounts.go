@@ -44,6 +44,11 @@ type tagMounts struct {
 	// in them: they hold what their tags say, so no other agent takes a
 	// folder they may hold, but what they hold is not told to them.
 	unsure map[string]bool
+	// memory holds each confined agent's memory folder, relative to its
+	// home, as its session was started with (ADR-0116): a tag gained later
+	// gives it none until its next start. memoryOf gives the one tags give.
+	memory   map[string]string
+	memoryOf func(tags []string) string
 	// unmount and readOnly take a mount back inside the namespaces of a
 	// running agent; nil uses confine's.
 	unmount, readOnly func(pid int, path string) error
@@ -51,7 +56,12 @@ type tagMounts struct {
 
 func newTagMounts(o config.Orchestrator) *tagMounts {
 	return &tagMounts{of: o.Mounts, folders: o.MountFolders(), writer: map[string]string{}, held: map[string][]config.Mount{}, home: map[string]string{},
-		unsure: map[string]bool{}, unmount: confine.Unmount, readOnly: confine.RemountReadOnly}
+		unsure: map[string]bool{}, memory: map[string]string{}, unmount: confine.Unmount, readOnly: confine.RemountReadOnly,
+		memoryOf: func(tags []string) string {
+			// Tags naming more than one memory folder do not start.
+			m, _ := o.MemoryFolder(tags)
+			return m
+		}}
 }
 
 // mountTags names the tags of ms.
@@ -120,6 +130,7 @@ func (t *tagMounts) release(agent string) {
 	delete(t.held, agent)
 	delete(t.home, agent)
 	delete(t.unsure, agent)
+	delete(t.memory, agent)
 	for f, w := range t.writer {
 		if w == agent {
 			delete(t.writer, f)
@@ -226,14 +237,24 @@ func (t *tagMounts) retag(agent, dir string, tags []string) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	home, unsure := t.home[agent], t.unsure[agent]
+	home, unsure, memory := t.home[agent], t.unsure[agent], t.memory[agent]
 	t.release(agent)
 	t.held[agent] = keep
 	t.home[agent] = home
-	if unsure {
-		t.unsure[agent] = true
+	if !memoryKept(memory, keep) {
+		memory = ""
 	}
-	recordHeld(agent, dir, keep)
+	if memory != "" {
+		t.memory[agent] = memory
+	}
+	if unsure {
+		// What is mounted in it is still not known: a record would make it
+		// known to a pao started again.
+		t.unsure[agent] = true
+		_ = os.Remove(filepath.Join(dir, heldFile))
+	} else {
+		recordHeld(agent, dir, held{Mounts: keep, Memory: memory})
+	}
 	for _, m := range keep {
 		if m.Write && !m.Concurrent {
 			t.writer[m.Folder] = agent
@@ -242,9 +263,31 @@ func (t *tagMounts) retag(agent, dir string, tags []string) error {
 	return nil
 }
 
-// writeHeld records in dir the folders mounted in an agent's namespaces.
-func writeHeld(dir string, ms []config.Mount) error {
-	b, err := json.Marshal(ms)
+// memoryKept reports whether memory, relative to the home, is within one of
+// ms mounted read-write: a memory folder whose mount was taken back, or made
+// read-only, is no longer one.
+func memoryKept(memory string, ms []config.Mount) bool {
+	if memory == "" {
+		return false
+	}
+	for _, m := range ms {
+		if m.Write && (memory == m.At || strings.HasPrefix(memory, m.At+string(filepath.Separator))) {
+			return true
+		}
+	}
+	return false
+}
+
+// held is what is mounted in an agent's namespaces, and its session's
+// memory folder, as recorded for a pao started again.
+type held struct {
+	Mounts []config.Mount `json:"mounts"`
+	Memory string         `json:"memory,omitempty"`
+}
+
+// writeHeld records in dir what is mounted in an agent's namespaces.
+func writeHeld(dir string, h held) error {
+	b, err := json.Marshal(h)
 	if err != nil {
 		return err
 	}
@@ -254,8 +297,8 @@ func writeHeld(dir string, ms []config.Mount) error {
 // recordHeld records what is now mounted in agent after a change. A record
 // that cannot be written is removed, so that a pao started again does not
 // take a folder taken back as still mounted.
-func recordHeld(agent, dir string, ms []config.Mount) {
-	err := writeHeld(dir, ms)
+func recordHeld(agent, dir string, h held) {
+	err := writeHeld(dir, h)
 	if err == nil {
 		return
 	}
@@ -264,14 +307,14 @@ func recordHeld(agent, dir string, ms []config.Mount) {
 }
 
 // readHeld reads the record writeHeld wrote, and whether there is one.
-func readHeld(dir string) ([]config.Mount, bool) {
+func readHeld(dir string) (held, bool) {
 	b, err := os.ReadFile(filepath.Join(dir, heldFile))
 	if err != nil {
-		return nil, false
+		return held{}, false
 	}
-	var ms []config.Mount
-	if err := json.Unmarshal(b, &ms); err != nil {
-		return nil, false
+	var h held
+	if err := json.Unmarshal(b, &h); err != nil {
+		return held{}, false
 	}
-	return ms, true
+	return h, true
 }
