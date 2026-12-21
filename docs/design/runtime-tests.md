@@ -42,6 +42,12 @@ The Codex test uses a disposable home, a local MCP server and synthetic
 credentials. Each case launches the installed CLI twice in tmux, reviews
 the fixture hook once and checks both replies in the transcript.
 
+- `chatgpt` uses a synthetic native session and a loopback TLS server
+  reached through the real egress tunnel. The fixture checks the ChatGPT
+  account and bearer token with an unrelated API key in the environment.
+  Use `-run '^TestContract$/^chatgpt$'` for this case alone. Real browser
+  sign-in, device login, token rotation and billing require a separate
+  operator-authorized check.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
@@ -50,7 +56,7 @@ the fixture hook once and checks both replies in the transcript.
   for the tagged agent on each launch.
 
 To run just the proxy case, use `-run '^TestContract$/^injected$'`.
-Neither case needs a paid account. These tests cover CLI and proxy
+None of these cases needs a paid account. These tests cover CLI and proxy
 interoperability. They leave live provider access, service configuration
 and confined networking to deployment checks.
 

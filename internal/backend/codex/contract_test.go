@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,8 +37,9 @@ func TestContract(t *testing.T) {
 			t.Skip(bin + " not installed")
 		}
 	}
-	t.Run("direct", func(t *testing.T) { runCLI(t, false) })
-	t.Run("injected", func(t *testing.T) { runCLI(t, true) })
+	for _, mode := range []string{"direct", "injected", "chatgpt"} {
+		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
+	}
 }
 
 // Keep upstream trust on the proxy side. The CLI must use the generated
@@ -92,13 +94,56 @@ func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler,
 	return nil
 }
 
-func runCLI(t *testing.T, injected bool) {
+// Give Codex an isolated synthetic login and route its built-in provider
+// through a loopback-only tunnel. The upstream checks the selected account
+// and bearer token, so a fallback to the inherited API key fails the test.
+func subscriptionEnv(t *testing.T, p core.Profile, providerKey string, responses http.Handler) []string {
+	t.Helper()
+
+	dir := filepath.Join(p.Transcript.Path, "live")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.e30.fixture","access_token":%q,"refresh_token":"synthetic","account_id":"fixture"},"last_refresh":%q}`, providerKey, time.Now().UTC().Format(time.RFC3339))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
+
+	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
+	proxy := &egress.Driver{Dir: t.TempDir(), Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
+		if host != "chatgpt.com:443" {
+			return nil, fmt.Errorf("unexpected destination %q", host)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	eg, err := proxy.Open(t.Context(), p.Name, core.EgressPolicy{Open: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, proxy.Close(p.Name)) })
+	return append(eg.Env, "SSL_CERT_FILE="+root, "OPENAI_API_KEY=wrong-key")
+}
+
+func runCLI(t *testing.T, mode string) {
+	injected := mode == "injected"
+	native := mode == "chatgpt"
 	var connected atomic.Bool
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	providerKey := rand.Text()
 	responses := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer "+providerKey {
+		path := "/v1/responses"
+		if native {
+			path = "/backend-api/codex/responses"
+			if r.Method == "GET" && r.URL.Path == path {
+				w.WriteHeader(http.StatusUpgradeRequired)
+				return
+			}
+			if r.URL.Path == "/backend-api/wham/accounts/check" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `{"accounts":[{"id":"fixture","workspace_backend_origin":"https://chatgpt.com","account_routing_override":"NO_CONSTRAINT"}]}`)
+				return
+			}
+			if r.Header.Get("ChatGPT-Account-ID") != "fixture" {
+				w.WriteHeader(403)
+				return
+			}
+		}
+		if r.URL.Path != path || r.Header.Get("Authorization") != "Bearer "+providerKey {
 			w.WriteHeader(403)
 			return
 		}
@@ -134,6 +179,9 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	if injected {
 		a.endpoint = "https://a.test/v1"
 		env = injectedEnv(t, p.Name, providerKey, responses, &fills)
+	} else if native {
+		p.Startup.Command = "codex -c forced_login_method=chatgpt"
+		env = subscriptionEnv(t, p, providerKey, responses)
 	} else {
 		direct := httptest.NewServer(responses)
 		defer direct.Close()
@@ -173,7 +221,8 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	require.NoError(t, <-started)
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
-		return strings.Contains(pane, "for shortcuts") && connected.Load()
+		// Native sessions may defer MCP initialization until the first prompt.
+		return strings.Contains(pane, "for shortcuts") && (native || connected.Load())
 	}, 8*time.Second, 100*time.Millisecond)
 	require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "ping"}))
 	require.Eventually(t, func() bool {

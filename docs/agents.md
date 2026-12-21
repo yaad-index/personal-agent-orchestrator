@@ -57,7 +57,7 @@ The screen is the agent's own output and can be made to look like a menu. That's
 
 ### Running a configured Codex agent
 
-Install Codex on the node's PATH. The tmux contract test used Codex CLI 0.179.0 with a local Responses API fixture. Add a template alongside your Claude Code templates.
+Install Codex on the node's PATH. The tmux contract test used Codex CLI 0.179.0 with a local Responses API fixture. For [ChatGPT subscription sign-in](multi-runtime.md#use-a-chatgpt-subscription), use the subscription template. For API billing add the following template alongside your Claude Code templates.
 
 ```yaml
 # profiles/codex.yaml
@@ -79,7 +79,7 @@ Choose **New agent** and select that template. Give each agent a dedicated, oper
 
 The UI fills in `transcript.path`. For a hand-written agent file, use the absolute path under the node user's `$HOME/.pao.codex/` named by the lowercase SHA-256 digest of the clean absolute working directory. For example, run `printf %s /srv/agents/notes | sha256sum` and use the first field. The directory is bound to the agent name.
 
-Supply `OPENAI_API_KEY` to the agent. For [secret injection](tasks.md), set `inject.hosts` to `[api.openai.com]` and `inject.env` to `OPENAI_API_KEY`, and match the agent's tags. Allow egress to that host.
+For the API template supply `OPENAI_API_KEY` to the agent. For [secret injection](tasks.md), set `inject.hosts` to `[api.openai.com]` and `inject.env` to `OPENAI_API_KEY`, and match the agent's tags. Allow egress to that host.
 
 Run `pao agent start notes` and use `pao attach notes` in another terminal during startup. Review the generated pao `PreToolUse` hook in Codex before accepting it. Detach with Ctrl-b then d. Skipping review leaves the agent unready. Restart if startup times out. Codex retains approval for an unchanged hook. Review changes again even when pao handles its own permissions automatically.
 

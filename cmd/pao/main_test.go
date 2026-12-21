@@ -286,8 +286,10 @@ func TestDocumentedRuntimeUpgrade(t *testing.T) {
 		write(file, example("getting-started", file))
 	}
 	check("1 agent profile(s)")
+	write("agents/research.yaml", example("multi-runtime", "agents/research.yaml"))
+	write("profiles/codex.yaml", example("multi-runtime", "profiles/codex.yaml"))
+	check("2 agent profile(s)")
 	write("pao.yaml", base+example("multi-runtime", "additions to pao.yaml"))
 	write("profiles/codex.yaml", example("agents", "profiles/codex.yaml"))
-	write("agents/research.yaml", example("multi-runtime", "agents/research.yaml"))
 	check("2 agent profile(s)")
 }
