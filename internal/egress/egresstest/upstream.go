@@ -43,7 +43,16 @@ type result struct {
 	tls     *tls.ConnectionState
 }
 
-func startUpstream(t *testing.T) *upstream {
+// StartTLS serves a custom handler on loopback with a certificate for a.test.
+// Give the returned address to the test driver's dialer and the roots only
+// to the driver. The client must trust the proxy through its own bundle.
+func StartTLS(t *testing.T, handler http.Handler) (string, *x509.CertPool) {
+	t.Helper()
+	u := startUpstream(t, handler)
+	return u.addr, u.roots
+}
+
+func startUpstream(t *testing.T, handler http.Handler) *upstream {
 	t.Helper()
 	u := &upstream{rootName: "egresstest upstream root"}
 	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -76,8 +85,11 @@ func startUpstream(t *testing.T) *upstream {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	u.addr = ln.Addr().String()
+	if handler == nil {
+		handler = http.HandlerFunc(u.serve)
+	}
 	srv := &http.Server{
-		Handler:           http.HandlerFunc(u.serve),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}}, MinVersion: tls.VersionTLS12},
 	}

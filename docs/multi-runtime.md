@@ -25,7 +25,9 @@ accepts `codex` alone or with a single `--model MODEL` or `-m MODEL` option.
 Review the workdir and its parents before launch. The adapter marks the
 project trusted.
 
-Add this top-level entry to `pao.yaml`, merging into any existing
+### Choose how to supply the API key
+
+For a shared node use proxy injection. Add this top-level entry to `pao.yaml`, merging into any existing
 `secrets` list. Give the daemon the API key as `PAO_RESEARCH_KEY` through
 its protected service environment. Keep the value out of YAML and argv.
 
@@ -44,6 +46,16 @@ The [proxy](tasks.md) substitutes the key for a placeholder on requests
 to that host from agents carrying the `research` tag. Check who can grant
 that tag. Unconfined agents run as the same OS user and can reach that
 user's files. Use separate OS identities for mutually untrusted workloads.
+
+On a dedicated node where every agent may hold the key, you can instead
+supply `OPENAI_API_KEY` in the protected service environment and omit the
+injection entry and `PAO_RESEARCH_KEY`. The CLI reads the actual key from
+its environment. Other sessions can inherit it too. This choice changes
+credential delivery only. The node's egress policy still applies. An
+existing tmux server can retain its original environment across a daemon
+restart, so plan for that when rotating a directly inherited key.
+
+### Create the agent
 
 Create `agents/research.yaml` beside `agents/notes.yaml`. The path below
 assumes the exact home and workdir shown. For different paths use
@@ -66,7 +78,7 @@ transcript:
 Run `pao config check pao.yaml` again as the node user. Expect two agents.
 This checks the schema and backend requirements. It cannot verify a model
 entitlement or sign-in. Start or restart [the service](running.md) with
-both environment variables, `PAO_TOKEN` and `PAO_RESEARCH_KEY`. Give the
+`PAO_TOKEN` and the provider variable chosen above. Give the
 operator CLI `PAO_TOKEN`. On a fresh node grant access to Alice's agents.
 
 ```sh

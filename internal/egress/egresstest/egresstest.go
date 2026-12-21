@@ -64,7 +64,7 @@ const (
 
 // Run checks the contract against the driver newDriver builds from a Fixture.
 func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity) {
-	up := startUpstream(t)
+	up := startUpstream(t, nil)
 	var logBuf syncBuffer
 	var carriedMu sync.Mutex
 	carried := map[string][]string{}
