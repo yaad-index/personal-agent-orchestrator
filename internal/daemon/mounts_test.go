@@ -237,3 +237,69 @@ func TestAnAgentWithNoHomeDoesNotStartCarryingAMountTag(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(wd, "docs"))
 	assert.NotContains(t, e.mounts.held, "nohome", "a refused agent holds nothing")
 }
+
+// A pao started again while a confined agent runs takes it as holding what is
+// mounted in it, not what its tags now say: a folder a tag it gained names is
+// mounted, and told, only at its next start. One with no record of what is
+// mounted, as an older pao started, holds what its tags say, so no other agent
+// takes those folders, but none is told to it.
+func TestAnAgentTakenBackHoldsWhatIsMountedInItNotWhatItsTagsSay(t *testing.T) {
+	e, _ := autoPlane(t)
+	e.mounts = newTagMounts(mountConfig())
+	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"docs"}}
+	_, _, err := e.wrap(p, "claude", nil)
+	require.NoError(t, err)
+	legacy := core.Profile{Name: "auto-2", Workdir: t.TempDir(), Tags: []string{"data-rw"}}
+	_, _, err = e.wrap(legacy, "claude", nil)
+	require.NoError(t, err)
+	docs := e.mounts.of([]string{"docs"})
+	ms, ok := e.heldMounts("auto-1")
+	require.True(t, ok)
+	assert.Equal(t, docs, ms)
+
+	// a restart: the egress directories are left as a dying pao leaves them.
+	kept := map[string][]byte{}
+	for _, a := range []string{"auto-1", "auto-2"} {
+		dir := filepath.Join(e.drv.Dir, a)
+		b, err := os.ReadFile(filepath.Join(dir, heldFile))
+		require.NoError(t, err, "recorded at its start")
+		kept[a] = b
+		require.NoError(t, e.drv.Close(a))
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, againMarker), nil, 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(e.drv.Dir, "auto-1", heldFile), kept["auto-1"], 0o600))
+
+	next, _ := autoPlane(t)
+	next.drv.Dir = e.drv.Dir
+	next.mounts = newTagMounts(mountConfig())
+	p.Tags = []string{"docs", "data-ro"} // gained while pao was down, or just before
+	adopted, err := next.adopt(p)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	t.Cleanup(func() { _ = next.stop("auto-1") })
+	ms, ok = next.heldMounts("auto-1")
+	require.True(t, ok)
+	assert.Equal(t, docs, ms, "the folder its new tag names is not mounted in it yet")
+
+	adopted, err = next.adopt(legacy)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	t.Cleanup(func() { _ = next.stop("auto-2") })
+	_, ok = next.heldMounts("auto-2")
+	assert.False(t, ok, "no record: nothing told")
+	assert.Equal(t, "auto-2", next.mounts.writer["/srv/data"], "but held, so no other agent takes it read-write")
+}
+
+// Taking a folder back records what is left mounted, for a pao started again.
+func TestTakingAFolderBackRecordsWhatIsLeft(t *testing.T) {
+	tm := newTagMounts(mountConfig())
+	tm.unmount = func(int, string) error { return nil }
+	require.NoError(t, tm.claim("a", "/home/a", tm.of([]string{"data-rw", "docs"})))
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, nsPidFile), []byte("4242\n"), 0o600))
+	require.NoError(t, tm.retag("a", dir, []string{"data-rw"}))
+	ms, ok := readHeld(dir)
+	require.True(t, ok)
+	assert.Equal(t, tm.of([]string{"data-rw"}), ms)
+}

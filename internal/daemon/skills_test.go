@@ -625,3 +625,30 @@ func TestAMountsBlockThatCannotBeWrittenIsTold(t *testing.T) {
 	assert.Contains(t, (*said)[0], `agent "a": its mounted folders are not listed in CLAUDE.md`)
 	assert.FileExists(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md"))
 }
+
+// A tag taken away through a tag change is no longer listed when the change
+// returns: the instructions are written after its folders are taken back.
+func TestATagTakenAwayIsNoLongerListedWhenTheChangeReturns(t *testing.T) {
+	o := mountedConfig()
+	p := skilled("a", "", "ref", "vault")
+	p.Workdir = t.TempDir()
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
+	require.NoError(t, reg.SetState(p.Name, core.Running))
+	held := o.Mounts(p.Tags)
+	var said told
+	var n noticed
+	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}, held: func(string) ([]config.Mount, bool) { return held, true }}, reg, time.Hour, said.tell, n.notice)
+	ctx := context.Background()
+	r.atStart(ctx, p)
+	require.Contains(t, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), "`docs/ref/`")
+
+	a := agentTagger{reg: reg, skills: r.refresh, unmount: func(_ context.Context, _ string, tags []string) {
+		held = o.Mounts(tags) // as the plane takes the folder back
+	}}
+	_, err := a.ChangeAgentTags(ctx, "a", local.TagChangeJSON{Remove: []string{"ref"}})
+	require.NoError(t, err)
+	got := readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
+	assert.NotContains(t, got, "docs/ref", "gone before the change returns")
+	assert.Contains(t, got, "- `vault/`: read-write\n")
+}
