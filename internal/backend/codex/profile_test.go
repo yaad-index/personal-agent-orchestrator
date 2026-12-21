@@ -113,3 +113,12 @@ func TestFollowWaitsForAnUnambiguousRollout(t *testing.T) {
 	cancel()
 	require.NoError(t, <-done)
 }
+
+func TestCheckProfileRejectsPublicTranscriptDirectory(t *testing.T) {
+	p, _ := fixture(t, t.TempDir())
+	a := Adapter{}
+	require.NoError(t, os.MkdirAll(p.Transcript.Path, 0o700))
+	require.NoError(t, a.CheckProfile(p))
+	require.NoError(t, os.Chmod(p.Transcript.Path, 0o755))
+	require.ErrorContains(t, a.CheckProfile(p), "expected a private directory")
+}
