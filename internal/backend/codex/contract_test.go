@@ -4,7 +4,9 @@ package codex
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +22,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
@@ -32,16 +36,69 @@ func TestContract(t *testing.T) {
 			t.Skip(bin + " not installed")
 		}
 	}
+	t.Run("direct", func(t *testing.T) { runCLI(t, false) })
+	t.Run("injected", func(t *testing.T) { runCLI(t, true) })
+}
+
+// Keep upstream trust on the proxy side. The CLI must use the generated
+// certificate bundle and placeholder, just as on an open node.
+func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler, fills *atomic.Int32) []string {
+	t.Helper()
+	addr, roots := egresstest.StartTLS(t, responses)
+	proxy := &egress.Driver{
+		Dir: t.TempDir(), UpstreamRoots: roots,
+		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
+			if host != "a.test:443" {
+				return nil, fmt.Errorf("unexpected destination %q", host)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+		Carries: func(agent string) []string {
+			if agent == name {
+				return []string{"research"}
+			}
+			return nil
+		},
+		Secrets: core.SecretResolverFunc(func(name string) ([]byte, error) {
+			if name != "research-key" {
+				return nil, fmt.Errorf("unexpected secret %q", name)
+			}
+			return []byte(providerKey), nil
+		}),
+		Answered: func(agent, secret, host string, status int) {
+			if agent == name && secret == "research-key" && host == "a.test" && status == http.StatusOK {
+				fills.Add(1)
+			}
+		},
+	}
+	eg, err := proxy.Open(t.Context(), name, core.EgressPolicy{
+		Open: true,
+		Inject: []core.InjectRule{{
+			Secret: "research-key", Hosts: []string{"a.test"},
+			Env: "OPENAI_API_KEY", Tags: []string{"research"},
+		}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, proxy.Close(name)) })
+
+	require.False(t, strings.Contains(strings.Join(eg.Env, "\n"), providerKey))
+	for _, entry := range eg.Env {
+		if placeholder, ok := strings.CutPrefix(entry, "OPENAI_API_KEY="); ok {
+			require.NotEmpty(t, placeholder)
+			return eg.Env
+		}
+	}
+	t.Fatal("missing provider placeholder")
+	return nil
+}
+
+func runCLI(t *testing.T, injected bool) {
 	var connected atomic.Bool
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer fixture-agent" {
-			connected.Store(true)
-			handler.ServeHTTP(w, r)
-			return
-		}
-		if r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer fixture-provider" {
+	providerKey := rand.Text()
+	responses := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer "+providerKey {
 			w.WriteHeader(403)
 			return
 		}
@@ -56,25 +113,46 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","usage":{"input_tokens":42,"output_tokens":3,"total_tokens":45}}}
 
 `)
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer fixture-agent" {
+			connected.Store(true)
+			handler.ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "forbidden", http.StatusForbidden)
 	}))
 	defer server.Close()
-	a := Adapter{endpoint: server.URL + "/v1"}
 	home := t.TempDir()
 	p, l := fixture(t, home)
-	t.Setenv("HOME", home)
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+	var a Adapter
+	var env []string
+	var fills atomic.Int32
+	if injected {
+		a.endpoint = "https://a.test/v1"
+		env = injectedEnv(t, p.Name, providerKey, responses, &fills)
+	} else {
+		direct := httptest.NewServer(responses)
+		defer direct.Close()
+		a.endpoint = direct.URL + "/v1"
+		env = []string{"OPENAI_API_KEY=" + providerKey}
+	}
 	socket := fmt.Sprintf("pao-codex-%d", os.Getpid())
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	plane := control.New(driver, control.WithReady(a.Ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
-		return s.Command, append(s.Env, "OPENAI_API_KEY=fixture-provider", "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
+		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	defer func() {
 		if t.Failed() {
 			pane, _ := driver.Capture(context.Background(), p.Name)
-			t.Log(pane)
+			t.Log(strings.ReplaceAll(pane, providerKey, "[redacted]"))
 		}
 	}()
 	// The only hook in the synthetic home is the test's inert command.
@@ -103,6 +181,9 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 		return err == nil && ok && r.TurnEnded && r.Tokens == 45
 	}, 10*time.Second, 100*time.Millisecond)
 	require.True(t, connected.Load())
+	if injected {
+		require.Positive(t, fills.Swap(0))
+	}
 	entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
@@ -120,4 +201,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 		return err == nil && len(entries) == 2 && entries[0].Text == "second" && entries[1].Text == "pong"
 	}, 10*time.Second, 100*time.Millisecond)
 	require.NoError(t, plane.Kill(ctx, p))
+	if injected {
+		require.Positive(t, fills.Load())
+	}
 }

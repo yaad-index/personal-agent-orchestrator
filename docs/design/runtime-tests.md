@@ -38,9 +38,21 @@ CLI is absent. The interactive tests also skip without tmux.
 go test -tags contract -count=1 -v -run '^TestContract$' ./internal/backend/codex
 ```
 
-The Codex test runs the installed CLI twice with a disposable home, a
-local Responses endpoint, a local MCP server and synthetic credentials.
-It exercises native hook review and reuse. It needs no paid account.
+The Codex test uses a disposable home, a local MCP server and synthetic
+credentials. Each case launches the installed CLI twice in tmux, reviews
+the fixture hook once and checks both replies in the transcript.
+
+- `direct` gives the CLI a generated API key for a local HTTP server.
+- `injected` gives the CLI the placeholder and trust bundle from pao's
+  open egress proxy. The proxy maps `a.test:443` to a local TLS server
+  and refuses other upstream destinations. The server requires the real
+  fixture key in the bearer header. The test checks a successful injection
+  for the tagged agent on each launch.
+
+To run just the proxy case, use `-run '^TestContract$/^injected$'`.
+Neither case needs a paid account. These tests cover CLI and proxy
+interoperability. They leave live provider access, service configuration
+and confined networking to deployment checks.
 
 For Claude Code, use a test account with onboarding complete. Skip these
 commands if it is unavailable. The first records trust for temporary
