@@ -177,6 +177,14 @@ func runCLI(t *testing.T, mode string) {
 			w.WriteHeader(403)
 			return
 		}
+		if native {
+			w.Header().Set("x-codex-primary-used-percent", "23")
+			w.Header().Set("x-codex-primary-window-minutes", "300")
+			w.Header().Set("x-codex-primary-reset-at", "1893456000")
+			w.Header().Set("x-codex-secondary-used-percent", "42")
+			w.Header().Set("x-codex-secondary-window-minutes", "10080")
+			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprint(w, `event: response.created
 data: {"type":"response.created","response":{"id":"resp_1"}}
@@ -263,6 +271,15 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 		return err == nil && ok && r.TurnEnded && r.Tokens == 45
 	}, 10*time.Second, 100*time.Millisecond)
 	require.True(t, connected.Load())
+	if native {
+		var got core.BudgetFigure
+		_, err := mirror.Replay(p.Transcript.Path, Reader{report: func(f core.BudgetFigure, _ time.Time) { got = f }})
+		require.NoError(t, err)
+		require.Equal(t, 77.0, got.FiveHour.Left)
+		require.Equal(t, 58.0, got.Week.Left)
+		require.Equal(t, int64(1893456000), got.FiveHour.Resets.Unix())
+		require.Equal(t, int64(1893556000), got.Week.Resets.Unix())
+	}
 	if injected {
 		require.Positive(t, fills.Swap(0))
 	}

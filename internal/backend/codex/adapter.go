@@ -89,8 +89,7 @@ func (a Adapter) LaunchError(p core.Profile, cause error) error {
 	if !subscription(p) || a.CheckProfile(p) != nil {
 		return cause
 	}
-	marker := filepath.Join(p.Transcript.Path, "live", loginFailed)
-	if fi, err := os.Lstat(marker); err == nil && fi.IsDir() {
+	if failedLogin(filepath.Join(p.Transcript.Path, "live")) {
 		return fmt.Errorf("%v: %w", loginError(p), cause)
 	}
 	return cause
@@ -230,4 +229,31 @@ func (a Adapter) BindTranscript(p core.Profile) error {
 		return err
 	}
 	return nil
+}
+
+// LoginIssue uses file metadata and the last startup check. Only the CLI
+// can refresh the session or decide whether its credentials still work.
+func (a Adapter) LoginIssue(p core.Profile) string {
+	if !subscription(p) || a.CheckProfile(p) != nil {
+		return ""
+	}
+	home := filepath.Join(p.Transcript.Path, "live")
+	if _, err := os.Lstat(home); errors.Is(err, os.ErrNotExist) {
+		return "Prepare ChatGPT login with pao agent start " + p.Name
+	}
+	if err := checkLoginFile(home); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return loginError(p).Error()
+		}
+		return err.Error()
+	}
+	if failedLogin(home) {
+		return loginError(p).Error()
+	}
+	return ""
+}
+
+func failedLogin(home string) bool {
+	fi, err := os.Lstat(filepath.Join(home, loginFailed))
+	return err == nil && fi.IsDir()
 }

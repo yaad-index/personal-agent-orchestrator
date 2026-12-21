@@ -164,7 +164,11 @@ func (c AgentsCmd) run(w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	// A configured agent has no flag, recipe or channel of a temporary one.
 	for _, a := range configured {
-		if _, err := fmt.Fprintf(tw, "%s\t-\t%s\t-\t-\t-%s\n", a.Name, a.State, staleMark(a.Stale)); err != nil {
+		suffix := staleMark(a.Stale)
+		if a.LoginIssue != "" {
+			suffix += "\t" + a.LoginIssue
+		}
+		if _, err := fmt.Fprintf(tw, "%s\t-\t%s\t-\t-\t-%s\n", a.Name, a.State, suffix); err != nil {
 			return err
 		}
 	}

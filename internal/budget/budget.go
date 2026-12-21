@@ -125,6 +125,7 @@ type Book struct {
 	// reported holds the accounts whose figure their agents report
 	// (ADR-0110), bootstrapAt when each last let a dispatch go ahead with its
 	// figure unknown, and figureFile where their figures are kept.
+	workspaces  map[string]string
 	reported    map[string]bool
 	bootstrapAt map[string]time.Time
 	figureFile  string
@@ -183,7 +184,7 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 	b := &Book{readers: map[string]Reader{}, now: time.Now, statuses: map[string]Status{}, maxStale: DefaultMaxStale, every: time.Minute,
 		recheck: DefaultRecheck, notifyAfter: DefaultNotifyAfter,
 		failures: map[string]int{}, failedReads: map[string]int{}, nextRead: map[string]time.Time{}, told: map[string]bool{},
-		overrides: map[string]Override{}, reported: map[string]bool{}, bootstrapAt: map[string]time.Time{}}
+		overrides: map[string]Override{}, workspaces: map[string]string{}, reported: map[string]bool{}, bootstrapAt: map[string]time.Time{}}
 	for _, o := range opts {
 		o(b)
 	}
@@ -196,6 +197,7 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 		r, err := newReader(a)
 		if errors.Is(err, ErrReported) {
 			b.reported[a.Name] = true
+			b.workspaces[a.Name] = a.WorkspaceID
 			b.statuses[a.Name] = Status{Account: a.Name, State: Unknown, Unknown: "no figure reported yet", Since: at}
 			continue
 		}

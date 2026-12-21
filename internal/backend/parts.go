@@ -59,9 +59,10 @@ type Meter struct {
 	// which the account must then name.
 	Credentials bool
 	// Reported says the figure is reported by the account's own agents, from
-	// what their backend gives the status-line command pao installs (ADR-0110):
-	// nothing is read, and New is nil.
+	// their status line or live transcript (ADR-0110). New is nil.
 	Reported bool
+	// Transcript builds a live reader for a workspace that reports native limits.
+	Transcript func(func(core.BudgetFigure, time.Time)) core.TranscriptReader
 	// New returns the reader for an account, given its credentials path.
 	New func(credentials string) core.AccountReader
 	// Login, when set, is how the account's agents can be given a long-lived
@@ -319,4 +320,14 @@ func (t Table) LaunchError(p core.Profile, cause error) error {
 		return r.LaunchError(p, cause)
 	}
 	return cause
+}
+
+// LoginReporter describes local login problems without forwarding provider output.
+type LoginReporter interface{ LoginIssue(core.Profile) string }
+
+func (t Table) LoginIssue(p core.Profile) string {
+	if r, ok := t[p.Backend].(LoginReporter); ok {
+		return r.LoginIssue(p)
+	}
+	return ""
 }

@@ -45,6 +45,8 @@ the fixture hook once and checks both replies in the transcript.
 - `chatgpt` uses a synthetic native session and a loopback TLS server
   reached through the real egress tunnel. The fixture checks the ChatGPT
   account and bearer token with an unrelated API key in the environment.
+  Both native cases send synthetic rate-limit headers and verify both
+  percentages and reset times through the installed CLI's rollout.
   Use `-run '^TestContract$/^chatgpt$'` for this case alone. Real browser
   sign-in, device login, token rotation and billing require a separate
   operator-authorized check.

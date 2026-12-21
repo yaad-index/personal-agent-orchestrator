@@ -14,9 +14,10 @@ type NodeJSON struct {
 
 // NodeAgentJSON is one of the node's agents.
 type NodeAgentJSON struct {
-	Name    string   `json:"name"`
-	Tags    []string `json:"tags"`
-	Backend string   `json:"backend"`
+	LoginIssue string   `json:"login_issue,omitempty"`
+	Name       string   `json:"name"`
+	Tags       []string `json:"tags"`
+	Backend    string   `json:"backend"`
 	// State is "running" or "stopped".
 	State string `json:"state"`
 	// Temporary says the agent was spawned from a recipe (ADR-0006).

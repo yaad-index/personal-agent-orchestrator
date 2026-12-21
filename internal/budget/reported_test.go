@@ -278,3 +278,29 @@ func TestAReportedAccountIsNeverPolled(t *testing.T) {
 	_, has := b.readers["sub"]
 	assert.False(t, has)
 }
+
+func TestWorkspaceObservationLifetime(t *testing.T) {
+	c := &clock{now: t0}
+	file := filepath.Join(t.TempDir(), "figures")
+	open := func(id string) *Book {
+		a := metered("work")
+		a.WorkspaceID = id
+		return New([]config.Account{a}, func(config.Account) (Reader, error) { return nil, ErrReported }, WithClock(c.Now), WithMaxStale(time.Hour), WithFigures(file))
+	}
+	b := open("one")
+	require.Error(t, b.Report("work", reported(1, 1)))
+	b.ReportWorkspace("work", "two", fig(1, 1), t0)
+	for _, at := range []time.Time{t0.Add(time.Hour), t0.Add(-2 * time.Hour), {}} {
+		b.ReportWorkspace("work", "one", fig(1, 1), at)
+	}
+	require.Equal(t, Unknown, b.Status("work").State)
+	at := t0.Add(-time.Minute)
+	b.ReportWorkspace("work", "one", fig(42, 56), at)
+	b.ReportWorkspace("work", "one", fig(1, 1), at.Add(-time.Minute))
+	saved := open("one").Status("work")
+	require.Equal(t, fig(42, 56), saved.Figure)
+	require.True(t, at.Equal(saved.ReadAt))
+	require.Equal(t, Unknown, open("two").Status("work").State)
+	c.now = t0.Add(time.Hour)
+	require.Equal(t, Unknown, b.Status("work").State)
+}

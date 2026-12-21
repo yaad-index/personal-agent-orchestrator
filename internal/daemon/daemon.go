@@ -803,6 +803,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	defer stopBudget()
 	go watchLoginExpiries(budgetCtx, cfg.Orchestrator, tellOperators, time.Now)
 	book := newBudget(budgetCtx, cfg, layer, opts.BudgetReader)
+	output.budgetReader = workspaceReader(cfg.Orchestrator, book)
 	gateMux.Handle("POST "+budget.ReportPath, budget.ReportHandler(book, agentAccount(reg)))
 	// Set before any surface serves, so no create can race the hook.
 	fleet := taskFleet{reg: reg, turns: layer, governor: cfg.Orchestrator.Governor.Agent}
@@ -1143,11 +1144,12 @@ func surface(layer *comm.Layer, router *route.Router) temp.Surface {
 // followers runs one mirror per agent, started the first time the agent is
 // up, and sends what the agent says to the human.
 type followers struct {
-	ctx   context.Context
-	layer *comm.Layer
-	reg   *registry.Registry
-	level int
-	poll  time.Duration
+	budgetReader func(core.Profile) core.TranscriptReader
+	ctx          context.Context
+	layer        *comm.Layer
+	reg          *registry.Registry
+	level        int
+	poll         time.Duration
 	// views holds how each agent's output is shown: its level, and a pause.
 	views *views
 
@@ -1238,6 +1240,11 @@ func (f *followers) wait() { f.wg.Wait() }
 // reading already in the transcript, since following starts at its end.
 func (f *followers) reader(p core.Profile, path string) core.TranscriptReader {
 	rd := readers[p.Transcript.Format]
+	if f.budgetReader != nil {
+		if live := f.budgetReader(p); live != nil {
+			rd = live
+		}
+	}
 	cr, ok := backends.Table().ContextReaders()[p.Compact.Reader]
 	if f.gauge == nil || !ok {
 		return rd

@@ -10,7 +10,9 @@ import (
 
 // Reader reads the interactive CLI's JSONL rollout, shared by replay,
 // live output and the context gauge. It holds no per-agent mutable state.
-type Reader struct{}
+type Reader struct {
+	report func(core.BudgetFigure, time.Time)
+}
 
 func (Reader) Format() string { return Name }
 
@@ -18,14 +20,15 @@ type record struct {
 	Timestamp time.Time `json:"timestamp"`
 	Type      string    `json:"type"`
 	Payload   struct {
-		Type      string          `json:"type"`
-		ID        string          `json:"id"`
-		Name      string          `json:"name"`
-		CallID    string          `json:"call_id"`
-		Arguments string          `json:"arguments"`
-		Input     string          `json:"input"`
-		Output    json.RawMessage `json:"output"`
-		Item      struct {
+		RateLimits json.RawMessage `json:"rate_limits"`
+		Type       string          `json:"type"`
+		ID         string          `json:"id"`
+		Name       string          `json:"name"`
+		CallID     string          `json:"call_id"`
+		Arguments  string          `json:"arguments"`
+		Input      string          `json:"input"`
+		Output     json.RawMessage `json:"output"`
+		Item       struct {
 			ID      string `json:"id"`
 			Type    string `json:"type"`
 			Content []struct {
@@ -37,7 +40,7 @@ type record struct {
 
 // Parse uses completed chat items only. Their response_item copies, injected
 // environment messages and task_complete summaries must not reach chat.
-func (Reader) Parse(line []byte) ([]core.Entry, error) {
+func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 	var r record
 	if err := json.Unmarshal(line, &r); err != nil {
 		return nil, err
@@ -46,6 +49,11 @@ func (Reader) Parse(line []byte) ([]core.Entry, error) {
 	e := core.Entry{Time: r.Timestamp, ID: p.ID, ToolID: p.CallID}
 	switch r.Type {
 	case "event_msg":
+		if p.Type == "token_count" && rd.report != nil && !r.Timestamp.IsZero() {
+			if f, ok := limits(p.RateLimits); ok {
+				rd.report(f, r.Timestamp)
+			}
+		}
 		if p.Type != "item_completed" {
 			return nil, nil
 		}

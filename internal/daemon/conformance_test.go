@@ -206,5 +206,10 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	require.ErrorContains(t, err, dir)
 	require.ErrorContains(t, err, "login --device-auth")
 	require.NotContains(t, err.Error(), "private-diagnostic")
+	node, err := n.client.Node(t.Context())
+	require.NoError(t, err)
+	require.Len(t, node.Agents, 1)
+	require.Contains(t, node.Agents[0].LoginIssue, "login --device-auth")
+	require.NotContains(t, node.Agents[0].LoginIssue, "private-diagnostic")
 	require.False(t, tmuxHasSession(t, n, "research"))
 }
