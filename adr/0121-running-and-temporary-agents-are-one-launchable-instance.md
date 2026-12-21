@@ -16,13 +16,13 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 
 1. **An agent is a launchable instance, and that is the only kind.** Running and temporary name only **who launched it and its intended lifetime**, never its structure. An operator launches one from the UI or CLI; a task launches one from a recipe. Both have an owned home and share one collection mechanism. How each is controlled, and when its home is collected, differ by launcher; point 3 sets that out.
 
-2. **A user owns zero or more agents, and none is special.** A user may have **no agent at all**. A user who wants one launches one; a second and further agents are allowed on the same terms, each subject to its budget, tags and access. No agent is a "main" instance bound to the user by being the first or the only one. Every agent is a **dynamic instance** launched from a template (0065); none is a standing entry in configuration that pao would re-create at start.
+2. **A user owns zero or more agents, and none is special.** A user may have **no agent at all**. A user who wants one launches one; a second and further agents are allowed on the same terms, each subject to its budget, tags and access. No agent is a "main" instance bound to the user by being the first or the only one. A generic agent is a **dynamic instance** launched from a template (0065) and is **never declared in configuration**: it is launched from the UI by a person, through pao's MCP by an agent acting on a person's request where it holds the tools, or by the control CLI. (A configuration-declared agent for a specific standing purpose is possible future work, out of scope here.)
 
 3. **The control surface differs by launcher, over the one shared mechanism.**
    - **An operator-launched agent has restart, stop and end.** Stop halts it **without ending it**, and a stopped agent can be restarted. Collection is the operator's **choice**: they may **collect a stopped agent's home without ending it** (0092's collect, decoupled from the end), and on end they choose whether to collect. The operator sets the agent's output channel at launch and may change it at any time (0023). Only the operator stops, restarts, or ends-without-collecting an operator-launched agent; an end by another agent (0092 point 2's `kill_agent`) always collects.
    - **A task-launched agent has end only**, and its home is **collected automatically on end** (0006, 0092). It has no operator stop or restart, and no separate collect. Stop is not pause: a task-launched agent keeps 0006 point 2's pause/resume unchanged.
 
-   Either way an agent can be ended for good. Because every agent is a dynamic instance and nothing in configuration re-creates it (point 2), an ended agent does not come back on its own.
+   Either way an agent can be ended for good. Because a generic agent is a dynamic instance that configuration does not re-create (point 2), an ended agent does not come back on its own.
 
 4. **An agent's home is pao-managed and is what gets collected.** pao provisions the home directory, owns it (0085, 0033), and collects it on end, unless an operator ends it without collecting (point 3). The home is pao's to place; it is not an agent's data store that outlives the agent.
 
@@ -38,6 +38,7 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 - The migration of an existing standing agent onto this model, which is an operational step, not a decision.
 - How a non-conforming agent (point 6) is flagged and where the flag shows; part of the migration.
 - Where a message goes when its user has zero agents (a routing policy).
+- A configuration-declared agent for a specific standing purpose; generic agents are always dynamic.
 - Redirecting a task-launched agent's output to a chosen channel; a task answers on its launch channel (0079). Tracked in #557.
 
 ## Consequences
