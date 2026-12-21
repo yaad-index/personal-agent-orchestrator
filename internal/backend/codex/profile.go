@@ -8,8 +8,18 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
+
+// Include the account in the existing exclusive workdir claim. Leave the
+// original owner format intact for profiles without a workspace binding.
+func ownerID(p core.Profile) string {
+	if p.WorkspaceID == "" {
+		return p.Name
+	}
+	return p.Name + "\n" + p.Account + "\n" + p.WorkspaceID
+}
 
 // CheckProfile runs on both templates and resolved instances. Resolve the
 // directory here, before any follower can read another session's transcript.
@@ -19,6 +29,12 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	}
 	if p.Provisioned {
 		return errors.New("codex requires an operator-owned workdir")
+	}
+	if p.WorkspaceID != "" && (!subscription(p) || p.Account == "" || !backend.ValidWorkspaceID(p.WorkspaceID)) {
+		return errors.New("workspace_id requires a named ChatGPT subscription account with a lowercase UUID")
+	}
+	if subscription(p) && p.Account != "" && p.WorkspaceID == "" {
+		return fmt.Errorf("ChatGPT account %q requires workspace_id", p.Account)
 	}
 	if p.Name == "" {
 		return nil
@@ -44,8 +60,8 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	if err != nil {
 		return err
 	}
-	if string(owner) != p.Name {
-		return errors.New("codex workspace belongs to a different agent")
+	if string(owner) != ownerID(p) {
+		return errors.New("codex workspace belongs to a different agent or account; use a fresh workdir")
 	}
 	return nil
 }
@@ -110,7 +126,7 @@ func (a Adapter) Ready(p core.Profile) bool {
 		return false
 	}
 	owner, err := os.ReadFile(filepath.Join(p.Transcript.Path, "owner"))
-	return err == nil && string(owner) == p.Name
+	return err == nil && string(owner) == ownerID(p)
 }
 
 // refreshHome keeps the hook at a stable path between launches. Archive

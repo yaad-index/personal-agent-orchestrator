@@ -4,6 +4,10 @@ How pao knows what is left on each account its agents draw on (ADR-0035).
 
 ## Configuring accounts
 
+For native subscriptions, see [assigning named ChatGPT accounts](multi-runtime.md#assign-named-chatgpt-accounts).
+A `workspace_id` pins a login to a provider workspace and requires
+`metered: false`. It carries no credential.
+
 In the orchestrator config:
 
 ```yaml

@@ -207,3 +207,49 @@ func TestAPIRequiresProviderKey(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, string(output), "missing provider key")
 }
+
+func TestWorkspaceBinding(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	p.Startup.Command = "codex -c forced_login_method=chatgpt"
+	p.Account = "team"
+	a := Adapter{}
+	require.ErrorContains(t, a.CheckProfile(p), "workspace_id")
+	p.WorkspaceID = "malformed; exit 0"
+	_, err := a.Command(p, l)
+	require.Error(t, err)
+	p.WorkspaceID = "11111111-1111-4111-8111-111111111111"
+	option := "-c forced_chatgpt_workspace_id=" + p.WorkspaceID
+	_, err = a.Command(p, l)
+	require.ErrorContains(t, err, option)
+	home := filepath.Join(p.Transcript.Path, "live")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte("original"), 0600))
+	s, err := a.Command(p, l)
+	require.NoError(t, err)
+	prepare, launch, ok := strings.Cut(s.Command, "\nexec ")
+	require.True(t, ok)
+	require.Contains(t, prepare, option)
+	require.Contains(t, launch, option)
+	f, err := os.OpenFile(filepath.Join(home, "config.toml"), os.O_APPEND|os.O_WRONLY, 0600)
+	require.NoError(t, err)
+	_, err = f.WriteString("\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.True(t, a.Ready(p))
+	for _, change := range []func(*core.Profile){
+		func(q *core.Profile) { q.Account = "other" },
+		func(q *core.Profile) { q.WorkspaceID = "22222222-2222-4222-8222-222222222222" },
+		func(q *core.Profile) { q.Account, q.WorkspaceID = "", "" },
+	} {
+		q := p
+		change(&q)
+		require.False(t, a.Ready(q))
+		_, err = a.Command(q, l)
+		require.ErrorContains(t, err, "fresh workdir")
+	}
+	_, err = a.Command(p, l)
+	require.NoError(t, err)
+	require.True(t, a.Ready(p))
+	data, err := os.ReadFile(filepath.Join(home, "auth.json"))
+	require.NoError(t, err)
+	require.Equal(t, "original", string(data))
+}

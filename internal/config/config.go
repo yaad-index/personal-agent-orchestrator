@@ -23,6 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -212,6 +213,8 @@ func (o Orchestrator) Secret(name string) (Secret, bool) {
 // declaration that must be made (ADR-0035 point 2): an account that leaves it
 // out is refused, so an account is never unmetered by omission.
 type Account struct {
+	// WorkspaceID pins a native subscription login to one provider workspace.
+	WorkspaceID string `yaml:"workspace_id,omitempty"`
 	// Name is how a profile names the account.
 	Name string `yaml:"name"`
 	// Metered says the account has a budget pao reads. False declares it
@@ -308,6 +311,12 @@ func (o Orchestrator) Account(name string) (Account, bool) {
 		}
 	}
 	return Account{}, false
+}
+
+func (o Orchestrator) withWorkspace(p core.Profile) core.Profile {
+	a, _ := o.Account(p.Account)
+	p.WorkspaceID = a.WorkspaceID
+	return p
 }
 
 // CheckAccount reports whether a profile's account is one this node has. A
@@ -923,6 +932,8 @@ func checkAccounts(path string, as []Account) error {
 			return fmt.Errorf("%s: metered must be set: true for an account with a budget, false to declare it unmetered", at)
 		case !*a.Metered && (a.Reader != "" || a.Credentials != ""):
 			return fmt.Errorf("%s: reader and credentials are for a metered account, and this one is unmetered", at)
+		case a.WorkspaceID != "" && (!backend.ValidWorkspaceID(a.WorkspaceID) || *a.Metered || a.Login != nil):
+			return fmt.Errorf("%s: workspace_id requires a lowercase UUID, metered: false and no login token", at)
 		case *a.Metered && !slices.Contains(builtin.Table().MeterNames(), a.Reader):
 			return fmt.Errorf("%s: reader %q is not one of %s", at, a.Reader, strings.Join(builtin.Table().MeterNames(), ", "))
 		case *a.Metered && builtin.Table().Meters()[a.Reader].Credentials && a.Credentials == "":
@@ -2059,6 +2070,7 @@ func ParseProfile(b []byte, o Orchestrator) (core.Profile, error) {
 	if err := dec.Decode(&p); err != nil {
 		return core.Profile{}, errors.New(strings.TrimSpace(err.Error()))
 	}
+	p = o.withWorkspace(p)
 	if err := checkProfile(p, o); err != nil {
 		return core.Profile{}, err
 	}
@@ -2089,7 +2101,7 @@ func checkProfile(p core.Profile, o Orchestrator) error {
 // node's default tools applied: a backend that cannot turn them off is refused
 // when p is accepted, not when an agent first starts from it.
 func CheckBackend(p core.Profile, o Orchestrator) error {
-	if err := builtin.Table().Check(p.WithToolDefaults(o.ProfileDefaults.Tools)); err != nil {
+	if err := builtin.Table().Check(o.withWorkspace(p).WithToolDefaults(o.ProfileDefaults.Tools)); err != nil {
 		return fmt.Errorf("with profile_defaults: %w", err)
 	}
 	return nil
