@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 
-**Builds on:** 0065 (profiles are templates, agents are instances, tags are bundles), 0006 (temporary agents), 0078 (every agent belongs to a user and its launcher reaches it), 0092 (the operator may end an agent without collecting), 0085 (an agent owns the files of its working directory), 0033 (a provisioned working directory's settings are not loaded), 0023 (an agent's channel bindings), 0112 (a folder mounted into an agent that carries a tag), 0116 (an agent's memory folder on a mounted volume). **Amends:** 0092 (its collect, defined for a temporary agent as part of the end, is extended to operator-launched agents and separated from the end, point 3), 0112 (settles its open question of whether a tag may place a folder outside the agent's home: it may not, a mount goes inside the home, point 5), 0006 (its explicit end now covers every agent, not only a temporary one, point 3). **Relates to:** 0041, 0051, 0084, 0093.
+**Builds on:** 0065 (profiles are templates, agents are instances, tags are bundles), 0006 (temporary agents), 0078 (every agent belongs to a user and its launcher reaches it), 0092 (the operator may end an agent without collecting), 0085 (an agent owns the files of its working directory), 0033 (a provisioned working directory's settings are not loaded), 0023 (an agent's channel bindings), 0112 (a folder mounted into an agent that carries a tag), 0116 (an agent's memory folder on a mounted volume). **Amends:** 0092 (its collect, defined for a temporary agent as part of the end, is extended to operator-launched agents and separated from the end, point 3), 0112 (settles its open question of whether a tag may place a folder outside the agent's home: it may not, a mount goes inside the home, point 5), 0006 (its explicit end now covers every agent, not only a temporary one, point 3), 0051 (point 2 adopted only configured agents after a restart; a dynamic operator-launched agent is now adopted from pao's durable record of it, point 7). **Relates to:** 0041, 0084, 0093.
 
 ## Context
 
@@ -30,6 +30,8 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 
 6. **An agent whose home is inside a mount is non-conforming, and ending it never destroys mount data.** For such an agent (the inverse of points 4-5) the home sits within a tag's mount, so removing the home would delete data inside the mount. pao therefore **refuses to remove it on end**: it keeps the home in place and names where it is (as 0092 point 4 does for a kept home), and the agent is re-provisioned onto the conforming layout (migration). An end never deletes anything inside a mount.
 
+7. **pao keeps a durable record of each dynamic agent and adopts it on start.** For at least each operator-launched agent, pao records enough (its owner, template, tags, home and control state) to **adopt it when pao restarts**, as 0051 point 2 does for a configured agent: its owner, its control surface (point 3) and its output binding are restored, so a restart or binary upgrade does not orphan it. The record is the agent's while it lives and is **removed when the agent is ended**, so an ended agent is not re-adopted. (Whether a task-launched agent is adopted the same way, or keeps 0084's reported-and-endable handling, is left open below.)
+
 ## What this ADR deliberately does NOT decide
 
 - The UI and CLI launch flow for a second-or-later agent, and how a user's agents are listed.
@@ -38,6 +40,7 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 - The migration of an existing standing agent onto this model, which is an operational step, not a decision.
 - How a non-conforming agent (point 6) is flagged and where the flag shows; part of the migration.
 - Where a message goes when its user has zero agents (a routing policy).
+- Whether a task-launched agent is adopted after a pao restart (point 7) or keeps 0084's reported-and-endable handling.
 - A configuration-declared agent for a specific standing purpose; generic agents are always dynamic.
 - Redirecting a task-launched agent's output to a chosen channel; a task answers on its launch channel (0079). Tracked in #557.
 
@@ -47,4 +50,4 @@ Two consequences follow. First, the operator-launched agent and the task-spawned
 - A user is never forced to hold an agent, and never stuck with one: zero is a valid state and every agent is endable.
 - The home/mount split makes collection unambiguous, the home is always safe to collect because nothing persistent lives there; persistent state is always a mount and is always left alone.
 - Existing standing agents provisioned with their home inside a mount (the inverse of point 4/5) are non-conforming and must be re-provisioned onto the new model (migration); point 6 keeps an end from destroying their mount data in the meantime.
-- The build removes the configuration-declared generic-agent path: the standing generic-agent entries and pao's restore of them at start go away, and a generic agent exists only as a dynamic launch (a specific-purpose config-declared agent stays possible future work).
+- The build removes the configuration-**declared** generic-agent path (the standing generic-agent entries in config), not pao's ability to bring agents back after a restart: a generic agent exists only as a dynamic launch, and pao adopts a live one on restart from its durable record (point 7), while a specific-purpose config-declared agent stays possible future work.
