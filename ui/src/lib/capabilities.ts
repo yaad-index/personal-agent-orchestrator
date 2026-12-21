@@ -76,5 +76,10 @@ export function mountText(m: TagMount): string {
 // memoryText names a mount's memory folder (ADR-0116), or is empty where it
 // holds none.
 export function memoryText(m: TagMount): string {
-  return m.memory ? `memory folder: ${m.memory}` : "";
+  return m.memory ? `memory folder: ~/${m.memory}` : "";
+}
+
+// atText is where in each agent's home a folder is mounted (ADR-0121 point 5).
+export function atText(m: TagMount): string {
+  return `in each home at ~/${m.at}`;
 }

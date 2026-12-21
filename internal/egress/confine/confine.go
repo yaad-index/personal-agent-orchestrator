@@ -229,6 +229,9 @@ func setup(s Spec) (err error) {
 		fd       int
 		dir      bool
 		readOnly bool
+		// place is put at another path: bound alone, not with what is
+		// mounted below its own path, which includes the mask over it.
+		place bool
 	}
 	var keeps []held
 	defer func() {
@@ -237,12 +240,16 @@ func setup(s Spec) (err error) {
 		}
 	}()
 	// The read-only paths go back after every kept one, so one inside a kept
-	// directory is not covered by it; a placed path, read-only, goes back at
-	// its own place, after both.
+	// directory is not covered by it; a placed path goes back at its own
+	// place, after both, read-only unless it is written to.
 	from := slices.Concat(s.Keep, s.ReadOnly)
 	at := slices.Clone(from)
+	readOnly := make([]bool, len(from))
+	for i := len(s.Keep); i < len(from); i++ {
+		readOnly[i] = true
+	}
 	for _, pl := range s.Places {
-		from, at = append(from, pl.From), append(at, pl.At)
+		from, at, readOnly = append(from, pl.From), append(at, pl.At), append(readOnly, !pl.Write)
 	}
 	for i, p := range from {
 		fd, err := unix.Open(p, unix.O_PATH|unix.O_CLOEXEC, 0)
@@ -257,7 +264,7 @@ func setup(s Spec) (err error) {
 			_ = unix.Close(fd)
 			return fmt.Errorf("keep %s: %w", p, err)
 		}
-		keeps = append(keeps, held{path: at[i], fd: fd, dir: st.Mode&unix.S_IFMT == unix.S_IFDIR, readOnly: i >= len(s.Keep)})
+		keeps = append(keeps, held{path: at[i], fd: fd, dir: st.Mode&unix.S_IFMT == unix.S_IFDIR, readOnly: readOnly[i], place: i >= len(s.Keep)+len(s.ReadOnly)})
 	}
 	// A masked path that does not exist yet must not show if it is made
 	// while the command runs, so its directory is shadowed first; the masks
@@ -274,6 +281,18 @@ func setup(s Spec) (err error) {
 		if !k.readOnly {
 			if err := putBack(k.path, k.fd, k.dir, unix.MS_BIND); err != nil {
 				return fmt.Errorf("keep %s: %w", k.path, err)
+			}
+			continue
+		}
+		if k.place {
+			// Alone: a recursive bind would bring the mask over its own path
+			// with it. Nothing is mounted below it, so nothing there stays
+			// writable.
+			if err := putBack(k.path, k.fd, k.dir, unix.MS_BIND); err != nil {
+				return fmt.Errorf("place %s: %w", k.path, err)
+			}
+			if err := unix.MountSetattr(-1, k.path, unix.AT_SYMLINK_NOFOLLOW, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+				return fmt.Errorf("place %s: %w", k.path, err)
 			}
 			continue
 		}

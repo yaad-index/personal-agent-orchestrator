@@ -88,8 +88,11 @@ type MountJSON struct {
 	Folder     string `json:"folder"`
 	Mode       string `json:"mode"`
 	Concurrent bool   `json:"concurrent,omitempty"`
-	// Memory is the memory folder's path, as the agents carrying the tag see
-	// it; empty where the mount holds none.
+	// At is where in each agent's home the folder is mounted, relative to
+	// the home (ADR-0121 point 5).
+	At string `json:"at"`
+	// Memory is the memory folder's path, relative to the home of each agent
+	// carrying the tag; empty where the mount holds none.
 	Memory string `json:"memory,omitempty"`
 }
 

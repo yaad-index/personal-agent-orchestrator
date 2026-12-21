@@ -17,6 +17,7 @@ type EgressExecCmd struct {
 	ReadOnly []string `name:"read-only" sep:"none" help:"A path kept visible but not writable; repeat for more."`
 	Hide     []string `sep:"none" help:"A path hidden after the kept ones are put back, even inside one; repeat for more."`
 	Place    []string `sep:"none" help:"A host path put, read-only, at another path inside, as from=at; repeat for more."`
+	PlaceRW  []string `name:"place-rw" sep:"none" help:"A host path put, writable, at another path inside, as from=at; repeat for more."`
 	Forward  []string `sep:"none" help:"A loopback address inside carried to a host socket, as addr=socket; repeat for more."`
 	PidFile  string   `name:"pid-file" help:"Where to write the pid of the namespaces' first process."`
 	Command  []string `arg:"" passthrough:"" help:"The command and its arguments."`
@@ -37,6 +38,14 @@ func (c EgressExecCmd) Run() error {
 		if err != nil {
 			return err
 		}
+		spec.Places = append(spec.Places, pl)
+	}
+	for _, v := range c.PlaceRW {
+		pl, err := confine.ParsePlace(v)
+		if err != nil {
+			return err
+		}
+		pl.Write = true
 		spec.Places = append(spec.Places, pl)
 	}
 	for _, f := range c.Forward {

@@ -95,9 +95,9 @@ func TestATagListsTheFoldersItMountsAndTheirModes(t *testing.T) {
 	}}
 	by := bundlesByName(t, o, nil, nil)
 	assert.Equal(t, []local.MountJSON{
-		{Folder: "/srv/books", Mode: "rw", Memory: "/srv/books/memory"},
-		{Folder: "/srv/maps", Mode: "ro"},
-		{Folder: "/srv/notes", Mode: "rw", Concurrent: true},
+		{Folder: "/srv/books", Mode: "rw", At: "books", Memory: "books/memory"},
+		{Folder: "/srv/maps", Mode: "ro", At: "maps"},
+		{Folder: "/srv/notes", Mode: "rw", Concurrent: true, At: "notes"},
 	}, by["shelf"].Mounts, "a tag whose only grant is mounts still shows them, in the configuration's order")
 	assert.Empty(t, by["shelf"].Tools)
 	assert.Equal(t, []local.MountJSON{}, by["plain"].Mounts, "no mounts is an empty list, not null")
@@ -107,8 +107,8 @@ func TestATagListsTheFoldersItMountsAndTheirModes(t *testing.T) {
 	assert.Contains(t, string(raw), `"mounts":[]`)
 	raw, err = json.Marshal(by["shelf"].Mounts)
 	require.NoError(t, err)
-	assert.Equal(t, `[{"folder":"/srv/books","mode":"rw","memory":"/srv/books/memory"},{"folder":"/srv/maps","mode":"ro"},{"folder":"/srv/notes","mode":"rw","concurrent":true}]`, string(raw),
-		"the memory folder as its agents see it, only where the mount holds one (ADR-0116)")
+	assert.Equal(t, `[{"folder":"/srv/books","mode":"rw","at":"books","memory":"books/memory"},{"folder":"/srv/maps","mode":"ro","at":"maps"},{"folder":"/srv/notes","mode":"rw","concurrent":true,"at":"notes"}]`, string(raw),
+		"where in each home it goes, and the memory folder there, only where the mount holds one (ADR-0116, ADR-0121)")
 }
 
 func TestATagSaysWhoReachesItWhoCarriesItAndWhetherItRunsUnattended(t *testing.T) {

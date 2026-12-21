@@ -300,8 +300,11 @@ export interface TagMount {
   mode: "ro" | "rw";
   // concurrent says more than one agent may hold it read-write at once.
   concurrent?: boolean;
-  // memory is the path of the memory folder within it, as the agents
-  // carrying the tag see it (ADR-0116); absent where it holds none.
+  // at is where in each agent's home it is mounted, relative to the home
+  // (ADR-0121 point 5).
+  at: string;
+  // memory is the memory folder's path, relative to the home of each agent
+  // carrying the tag (ADR-0116); absent where it holds none.
   memory?: string;
 }
 

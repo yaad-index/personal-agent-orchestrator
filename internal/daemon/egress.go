@@ -278,13 +278,17 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 	spec.Keep = append([]string{p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox}, spec.Keep...)
 	if e.mounts != nil {
 		e.mu.Lock()
-		err := e.mounts.claim(p.Name, ms)
+		err := e.mounts.claim(p.Name, p.Workdir, ms)
+		if err == nil {
+			if err = e.mounts.apply(&spec, p.Workdir, ms); err != nil {
+				e.mounts.release(p.Name)
+			}
+		}
 		e.mu.Unlock()
 		if err != nil {
 			_ = e.drv.Close(p.Name)
 			return "", nil, err
 		}
-		e.mounts.apply(&spec, ms)
 		spec.PidFile = filepath.Join(filepath.Dir(eg.Socket), nsPidFile)
 	}
 	// pao's sockets and the agent's proxy are reached, never changed: a
@@ -397,9 +401,10 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 	if e.mounts != nil {
 		// It holds what it was started with; a folder another holds read-write
 		// as well is said, not taken from either (ADR-0112 point 3).
-		if err := e.mounts.claim(p.Name, e.mounts.of(p.Tags)); err != nil {
+		if err := e.mounts.claim(p.Name, p.Workdir, e.mounts.of(p.Tags)); err != nil {
 			slog.Warn("tag mounts: an agent taken back holds a folder another holds read-write", "agent", p.Name, "error", err)
 			e.mounts.held[p.Name] = e.mounts.of(p.Tags)
+			e.mounts.home[p.Name] = p.Workdir
 		}
 	}
 	e.mu.Unlock()
