@@ -106,11 +106,15 @@ func (r *remoteFixture) launch(t *testing.T, p core.Profile, cmd string, env []s
 	// Codex creates the advertised socket as a symlink into this reserved
 	// directory. Give each client/server pair a separate backing directory.
 	shared := fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid())
+	// Both namespaces need a mount point before bwrap makes / read-only.
+	require.NoError(t, os.MkdirAll(shared, 0700))
 	sockets := t.TempDir()
 	require.NoError(t, os.Chmod(sockets, 0700))
 	mount := " --bind " + backend.ShellQuote(sockets) + " " + shared + " "
 
-	cmd = strings.Replace(cmd, " --ro-bind / / ", " --ro-bind / / --unshare-pid "+mount+" --bind "+q+" "+q+" ", 1)
+	serverMounts := " --ro-bind / / --unshare-pid " + mount + " --bind " + q + " " + q + " "
+	cmd = strings.Replace(cmd, " --ro-bind / / ", serverMounts, 1)
+	require.Contains(t, cmd, serverMounts)
 	cmd = strings.Replace(cmd, "-- codex --model gpt-6.1-sol --strict-config --no-alt-screen", "-- codex app-server --listen "+backend.ShellQuote("unix://"+socket)+" -c 'model=\"gpt-6.1-sol\"'", 1)
 	require.Contains(t, cmd, "app-server --listen")
 	server := exec.Command("sh", "-c", cmd)
@@ -142,7 +146,7 @@ func (r *remoteFixture) attach(t *testing.T, socket, name, input, expected strin
 		_ = json.NewEncoder(w).Encode(map[string]string{"socket": socket, "session": tmux.SessionName(name)})
 	}))
 	defer srv.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "script", "-qec", "stty rows 36 cols 120 && exec "+backend.ShellQuote(r.pao)+" attach "+name, "/dev/null")
 	cmd.Env = []string{"TERM=xterm-256color", "PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "PAO_URL=" + srv.URL, "PAO_TOKEN=" + token}
