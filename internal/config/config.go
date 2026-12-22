@@ -236,6 +236,9 @@ type Account struct {
 	Login *AccountLogin `yaml:"login"`
 }
 
+// WeeklyOnly reports whether the configured meter has only a weekly window.
+func (a Account) WeeklyOnly() bool { return builtin.Table().Meters()[a.Reader].WeeklyOnly }
+
 // AccountLogin is an account's long-lived login token.
 type AccountLogin struct {
 	// Secret names the node secret holding the token. It is the account's

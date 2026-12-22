@@ -224,7 +224,8 @@ to override it. The node supplies the workspace ID. A template or agent
 cannot set that ID directly. A named subscription requires this field
 on the selected account. Keep API and Claude profiles on separate
 accounts without a workspace ID. Leave `login` and `credentials` unset for ChatGPT.
-Use `reader: codex-subscription` with `metered: true` to let pao apply
+Use `metered: true` with `reader: codex-subscription` for both windows
+or `reader: codex-subscription-weekly` for weekly-only plans to apply
 [budget rules](budget.md) to native limits. Use separate account names
 for members with independent allowances, even in one workspace.
 Omit the reader when setting `metered: false`.

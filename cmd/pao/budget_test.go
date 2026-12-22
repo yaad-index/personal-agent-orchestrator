@@ -17,6 +17,8 @@ func TestBudgetShowsEachAccountsStateFigureAndHeadroom(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, []local.BudgetJSON{
 			{Account: "local", State: "unmetered", Since: at, Headroom: true},
+			{Account: "weekly", State: "readable", Week: &local.BudgetWindowJSON{Left: 62}, ReadAt: at, Headroom: true},
+			{Account: "stale", State: "unknown", Week: &local.BudgetWindowJSON{Left: 12}, ReadAt: at, Since: at},
 			{Account: "sub", State: "readable", Week: &local.BudgetWindowJSON{Left: 93}, FiveHour: &local.BudgetWindowJSON{Left: 54}, ReadAt: at, Since: at, Headroom: true},
 			{Account: "work", State: "fault", Fault: "usage endpoint refused the login's token (HTTP 401)", Since: at},
 			{Account: "busy", State: "readable", Week: &local.BudgetWindowJSON{Left: 80, Resets: at.Add(time.Hour)}, FiveHour: &local.BudgetWindowJSON{Left: 40}, ReadAt: at, Since: at, Headroom: true,
@@ -27,6 +29,8 @@ func TestBudgetShowsEachAccountsStateFigureAndHeadroom(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, BudgetShowCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Equal(t, "GET /v1/budget", s.path)
+	assert.Regexp(t, `weekly\s+readable\s+week 62% left\s+read `, out.String())
+	assert.Contains(t, out.String(), "last: week 12% left, read ")
 	assert.Regexp(t, `local\s+unmetered\s+no budget\s+headroom`, out.String())
 	assert.Regexp(t, `sub\s+readable\s+week 93% left\s+five-hour 54% left\s+read 2026-11-21T18:00:00Z\s+headroom`, out.String())
 	assert.Regexp(t, `work\s+fault\s+FAULT since 2026-11-21T18:00:00Z\s+usage endpoint refused the login's token \(HTTP 401\)\s+no headroom`, out.String())
