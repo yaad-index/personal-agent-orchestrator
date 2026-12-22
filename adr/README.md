@@ -111,3 +111,4 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 
 - [0121 — Running and temporary agents are one launchable instance](0121-running-and-temporary-agents-are-one-launchable-instance.md)
 - [0124 — Serialize temporary Codex workers per subscription](0124-serialized-codex-workers.md) (#624)
+- [0125 — Egress passes by default; the proxy injects credentials and blocks only by rule](0125-egress-passes-by-default-the-proxy-injects-and-blocks-by-rule.md)
