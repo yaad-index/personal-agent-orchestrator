@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 type fakeOneOffs struct {
@@ -30,14 +32,14 @@ type fakeOneOffs struct {
 }
 
 func (f *fakeOneOffs) Recipes() []Recipe { return f.recipes }
-func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (string, string, error) {
+func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
 	if f.block != nil {
 		<-f.block
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.spawnErr != nil {
-		return "", "", f.spawnErr
+		return core.Profile{}, f.spawnErr
 	}
 	f.n++
 	name := recipe + "-" + string(rune('a'+f.n-1))
@@ -53,7 +55,14 @@ func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, sec
 		f.tags = map[string][]string{}
 	}
 	f.tags[name] = tags
-	return name, "/transcripts/" + name, nil
+	p := core.Profile{Name: name, Tags: tags, Transcript: core.Transcript{Path: "/transcripts/" + name}}
+	for _, r := range f.recipes {
+		if r.Name == recipe {
+			p.Tags = slices.Concat(r.Tags, tags)
+			break
+		}
+	}
+	return p, nil
 }
 
 func (f *fakeOneOffs) Forget(agent, transcript string) error {
@@ -518,7 +527,7 @@ type countingOneOffs struct {
 	spawns int
 }
 
-func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (string, string, error) {
+func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
 	c.mu.Lock()
 	c.spawns++
 	c.mu.Unlock()
@@ -641,6 +650,75 @@ func TestTheWaitingReasonNamesWhichFixApplies(t *testing.T) {
 			assert.True(t, strings.HasSuffix(got.Log[len(got.Log)-1].Text, "; "+c.want), got.Log[len(got.Log)-1].Text)
 			spawned, _ := o.snapshot()
 			assert.Empty(t, spawned)
+		})
+	}
+}
+
+// An owner can lose a grant while the terminal starts. The first brief
+// must wait for the same checks as a running one-off (ADRs 0060 and 0068).
+func TestOneOffAuthorizationAtHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		owner access.Subject
+		lost  string
+	}{
+		{"task tag", access.Agent("boss"), "work"},
+		{"recipe tag", access.Agent("boss"), "extra"},
+		{"still authorized", access.Agent("boss"), ""},
+		{"operator", access.Operator, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			owner, lost := tc.owner, tc.lost
+			g := grants{"operator": {tagGrant("operator", "work")}, "agent:boss": {tagGrant("agent:boss", "work"), tagGrant("agent:boss", "extra")}}
+			fleet := &fakeFleet{}
+			o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"work", "extra"}, Account: "sub"}}, block: make(chan struct{})}
+			d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
+			s.Carries = func(agent string) []string {
+				if agent == "boss" {
+					return []string{"work", "extra"}
+				}
+				return nil
+			}
+			n := &notices{}
+			s.Notify = n.notify
+			var warnings []string
+			d.Warn = func(text string) { warnings = append(warnings, text) }
+			tk := create(t, s, owner, "work")
+			d.Pass(ctx)
+			require.True(t, d.inFlight(d.spawning, tk.ID))
+			switch lost {
+			case "work":
+				g[owner.String()] = g[owner.String()][1:]
+			case "extra":
+				g[owner.String()] = g[owner.String()][:1]
+			}
+			close(o.block)
+			d.Wait()
+			got := get(t, s, tk.ID)
+			if lost == "" {
+				require.Equal(t, Assigned, got.Status)
+				require.Len(t, fleet.sent("writer-a"), 1)
+				require.Equal(t, []string{owner.String()}, fleet.ownersOf("writer-a"))
+				require.Empty(t, warnings)
+				return
+			}
+			require.Empty(t, fleet.sent("writer-a"))
+			require.Equal(t, Paused, got.Status)
+			require.Len(t, warnings, 1)
+			require.Len(t, n.all(), 1)
+			require.Contains(t, n.all()[0], "agent:boss: Task "+tk.ID+" (Weekly report) is paused")
+			require.Contains(t, warnings[0], `no longer holds tag "`+lost+`"`)
+			_, ok := s.RunOf("writer-a")
+			require.False(t, ok)
+			d.Pass(ctx)
+			d.Wait()
+			got = get(t, s, tk.ID)
+			require.True(t, got.Removed)
+			require.Contains(t, last(got).Text, "harvest h-1")
+			spawned, killed := o.snapshot()
+			require.Len(t, spawned, 1)
+			require.Equal(t, []string{"agent:boss writer-a"}, killed)
 		})
 	}
 }
