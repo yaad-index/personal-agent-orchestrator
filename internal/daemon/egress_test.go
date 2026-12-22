@@ -413,8 +413,10 @@ func TestAnAutoAgentsSSHDirectoryIsPutAtItsHomesSSH(t *testing.T) {
 	require.NoError(t, err)
 	keyFile := filepath.Join(t.TempDir(), "agent-ssh")
 	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(block), 0o600))
+	hostKey, err := ssh.NewPublicKey(priv.Public())
+	require.NoError(t, err)
 	node := config.Orchestrator{StateDir: t.TempDir(), Secrets: []config.Secret{{Name: "agent-ssh", File: keyFile}},
-		SSH: &config.SSHKey{Key: "agent-ssh", KnownHosts: "h ssh-ed25519 A"}, Tags: map[string]config.Bundle{"lab": {SSH: []string{"192.168.1.9"}}}}
+		SSH: &config.SSHKey{Key: "agent-ssh", KnownHosts: "h " + string(ssh.MarshalAuthorizedKey(hostKey))}, Tags: map[string]config.Bundle{"lab": {SSH: []string{"192.168.1.9"}}}}
 	// The key is read as the daemon's own plane reads it.
 	built := newEgressPlane(node, e.self, nil, t.TempDir(), "", nil).drv
 	e.drv.Secrets, e.drv.SSHKey = built.Secrets, built.SSHKey

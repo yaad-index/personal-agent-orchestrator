@@ -106,4 +106,10 @@ func TestATemplateNoAgentRunsIsStillRefusedAtLoad(t *testing.T) {
 	err = load("", other+"tools:\n  disable: [Bash]\n")
 	require.Error(t, err, "a template's own tools.disable is held to its backend at load")
 	assert.Contains(t, err.Error(), `template "o"`)
+
+	codex := "backend: codex\ninherit: [instructions, mcp, skills, settings]\nstartup:\n  command: codex\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: codex\n"
+	const defaults = "profile_defaults:\n  tools:\n    disable: [Bash]\n"
+	require.NoError(t, load("profile_defaults:\n  tools:\n    disable: [view_image]\n", codex))
+	require.ErrorContains(t, load(defaults, codex), "Bash")
+	require.NoError(t, load(defaults, codex+"tools:\n  disable: []\n"))
 }

@@ -342,6 +342,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// A secret with tags is put into an agent's calls only while the agent
 	// carries one of them, read at each request (ADR-0109).
 	egressPl.drv.Carries = carried
+	egressPl.drv.SSHHosts = func(agent string) []string { return cfg.Orchestrator.SSHHosts(carried(agent)) }
 	egressPl.home, _ = os.UserHomeDir()
 	egressPl.binds = func(p core.Profile) (rw, ro []string) { return backends.Table().HomeBinds(p, egressPl.home) }
 	egressPl.kept = keptDirs
@@ -355,6 +356,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	if egressPl.why != nil {
 		slog.Warn("task-agents will not be confined behind the egress plane", "reason", egressPl.why)
+	}
+	// Launch and adoption must check the same effective exclusions.
+	backendReady := func(p core.Profile) bool {
+		return backends.Table().Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools))
 	}
 	ctlOpts = append(ctlOpts,
 		control.WithEnv(func(agent string) []string {
@@ -427,7 +432,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// question is left for a person.
 		// A menu no prompt answers is put to the operator (ADR-0067 point 3),
 		// through the registry made with the gate's notifier below.
-		control.WithReady(backends.Table().Ready),
+		control.WithReady(backendReady),
 		control.WithAsk(func(ctx context.Context, q prompt.Question) error { return prompts.Ask(ctx, q) }),
 		control.WithPrompts(func(p core.Profile) []control.Prompt {
 			if !configured(p.Name) && !p.Provisioned {
@@ -637,7 +642,6 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	for _, u := range upstreams {
 		u.WithForms(formConfirmer{gate: gt})
 	}
-	egressPl.drv.AskSSH = askSSH(gt)
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err
@@ -930,7 +934,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// taken back are let go.
 	found, err := adopter{
 		sessions: rt.Sessions,
-		ready:    backends.Table().Ready,
+		ready:    backendReady,
 		temps:    mgr,
 		tokens:   tokens,
 		files:    tokenFiles,

@@ -36,6 +36,9 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	if subscription(p) && p.Account != "" && p.WorkspaceID == "" {
 		return fmt.Errorf("ChatGPT account %q requires workspace_id", p.Account)
 	}
+	if _, err := toolOverrides(p); err != nil {
+		return err
+	}
 	if p.Name == "" {
 		return nil
 	}
@@ -117,10 +120,16 @@ func (a Adapter) Ready(p core.Profile) bool {
 	}
 	home := filepath.Join(p.Transcript.Path, "live")
 	config, err := os.ReadFile(filepath.Join(home, "config.toml"))
-	if err != nil || len(hookState(home, config)) == 0 {
+	if err != nil || len(hookState(home, config)) == 0 || !toolSettingsMatch(config, p) {
 		return false
 	}
-	// A daemon restart must not adopt a session under a changed billing mode.
+	// A daemon restart must not adopt a session under changed write access
+	// or a different billing mode.
+	writeShell := bytes.Contains(config, []byte(`default_permissions = "pao"`))
+	shell := writeShell || bytes.Contains(config, []byte(`default_permissions = "pao-read"`))
+	if shellEnabled(p) != shell || edits(p) != (writeShell || bytes.Contains(config, []byte(`sandbox_mode = "workspace-write"`))) {
+		return false
+	}
 	native := bytes.Contains(config, []byte(`forced_login_method = "chatgpt"`))
 	if native != subscription(p) || (native && checkLoginFile(home) != nil) {
 		return false

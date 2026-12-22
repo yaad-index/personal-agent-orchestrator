@@ -80,7 +80,7 @@ state_dir=$(dirname "$(dirname "$PAO_GATE_SOCKET")")
 [ -e "$state_dir/grants.json" ] && state=visible || state=hidden
 case "$ACME_TOKEN" in pao-placeholder-*) ph=yes ;; *) ph=no ;; esac
 curl -s --noproxy '*' -o /dev/null -m 3 https://1.1.1.1 && direct=open || direct=closed
-proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://unlisted.acme.example)
+proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://192.168.10.1)
 [ -f README.md ] && readme=yes || readme=no
 inbox="$state_dir/inbox/$PAO_AGENT"
 [ -d "$inbox" ] && own=yes || own=no
@@ -140,7 +140,7 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	assert.Equal(t, "hidden", fields["state"], "pao's state is masked")
 	assert.Equal(t, "yes", fields["ph"], "the agent holds a placeholder")
 	assert.Equal(t, "closed", fields["direct"], "nothing leaves but through the proxy")
-	assert.Equal(t, "403", fields["proxy"], "the bridge reaches this run's own proxy, which refuses an unlisted host")
+	assert.Equal(t, "403", fields["proxy"], "the bridge reaches this run's own proxy, which refuses a private address")
 	assert.Equal(t, "yes", fields["readme"], "its own workdir is kept")
 	assert.Equal(t, strconv.Itoa(os.Getuid()), fields["uid"], "it runs as the node user")
 	assert.Equal(t, "yes", fields["inbox"], "its own inbox is kept (ADR-0080)")
@@ -219,7 +219,7 @@ n=0
 while IFS= read -r line; do
   n=$((n+1))
   gate=$(curl -s -o /dev/null -w '%{http_code}' -m 3 --unix-socket "$PAO_GATE_SOCKET" -X POST http://gate/)
-  proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://unlisted.acme.example)
+  proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://192.168.10.1)
   home=$(ls -A "$HOME" | tr '\n' ,)
   touch .claude/settings.local.json 2>/dev/null && settings=written || settings=refused
   printf '{"type":"assistant","uuid":"a%s","message":{"role":"assistant","content":[{"type":"text","text":"%s gate=%s proxy=%s home=%s settings=%s"}]}}\n' "$n" "$line" "$gate" "$proxy" "$home" "$settings" >> "$TRANSCRIPT"
@@ -264,7 +264,7 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 		}
 		got := checks(when)
 		assert.NotEqual(t, "000", got["gate"], "%s a restart, the gate is reached", when)
-		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses an unlisted host", when)
+		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses a private address", when)
 		assert.Equal(t, "refused", got["settings"], "%s a restart, its backend's settings cannot be written", when)
 		for _, seen := range strings.Split(strings.TrimSuffix(got["home"], ","), ",") {
 			assert.Contains(t, []string{"", ".claude", ".claude.json"}, seen, "%s a restart, of %s it sees only what its backend needs", when, home)
