@@ -8,9 +8,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,7 +94,7 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 		participants = 1
 	}
 	var expired, successorTurn, issuedTool atomic.Bool
-	var exchanges, denials, stale atomic.Int32
+	var exchanges, readerIssuerLookups, stale atomic.Int32
 	both := make(chan struct{})
 	inference := func(role string) (string, string) {
 		var rejected atomic.Bool
@@ -184,27 +184,45 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 		pem = append(pem, data...)
 	}
 	require.NoError(t, os.WriteFile(roots, pem, 0600))
-	open := func(role, chat string, hosts ...string) core.Egress {
-		d := &egress.Driver{Dir: t.TempDir(), Log: slog.New(slog.NewJSONHandler(&denialLog{&denials}, nil))}
-		d.Dial = func(ctx context.Context, network, host string) (net.Conn, error) {
-			addr := map[string]string{"chatgpt.com:443": chat, "auth.openai.com:443": issuer, "pao.test:443": mcpAddr}[host]
-			if addr == "" {
-				return nil, fmt.Errorf("unexpected destination %q", host)
+	// ADR 0125 makes public egress open by default. Only this fixture
+	// has per-role routing. Never resolve a name or dial upstream on the host.
+	open := func(role, chat string) core.Egress {
+		d := &egress.Driver{Dir: t.TempDir()}
+		d.LookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+			ip := "127.0.0.1" // PAO blocks inward addresses before dialing.
+			switch host {
+			case "chatgpt.com":
+				if role != "empty" {
+					ip = "192.0.2.1"
+				}
+			case "pao.test":
+				if role == "writer" && scheduled != nil {
+					ip = "192.0.2.3"
+				}
+			case "auth.openai.com":
+				if role == "writer" {
+					ip = "192.0.2.2"
+				}
+				if role == "reader" {
+					readerIssuerLookups.Add(1)
+				}
 			}
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
+			return []netip.Addr{netip.MustParseAddr(ip)}, nil
 		}
-
-		eg, err := d.Open(t.Context(), role, core.EgressPolicy{Pass: hosts})
+		d.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			local := map[string]string{"192.0.2.1:443": chat, "192.0.2.2:443": issuer, "192.0.2.3:443": mcpAddr}[addr]
+			if local == "" {
+				return nil, fmt.Errorf("unexpected destination %q", addr)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, local)
+		}
+		eg, err := d.Open(t.Context(), role, core.EgressPolicy{})
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, d.Close(role)) })
 		return eg
 	}
-	hosts := []string{"chatgpt.com", "auth.openai.com"}
-	if scheduled != nil {
-		hosts = append(hosts, "pao.test")
-	}
-	writerPolicy := open("writer", writerChat, hosts...)
-	readerPolicy := open("reader", readerChat, "chatgpt.com")
+	writerPolicy := open("writer", writerChat)
+	readerPolicy := open("reader", readerChat)
 	empty := open("empty", readerChat)
 	requireTunnelDenied(t, empty, "chatgpt.com:443")
 	requireTunnelDenied(t, empty, "auth.openai.com:443")
@@ -436,11 +454,12 @@ approval_mode="approve"
 		writerID := renewalRollout(t, owner, "writer-first", "writer-initial-answer")
 		id := renewalRollout(t, reader, "reader-first", "reader-initial-answer")
 		require.NotEqual(t, writerID, id)
+		beforeLookup := readerIssuerLookups.Load()
 		expired.Store(true)
 		w.send(t, "writer-expired")
 		r.send(t, "reader-expired")
 		require.Equal(t, writerID, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
-		require.Eventually(t, func() bool { return denials.Load() > 0 }, 12*time.Second, 100*time.Millisecond)
+		require.Eventually(t, func() bool { return readerIssuerLookups.Load() > beforeLookup }, 12*time.Second, 100*time.Millisecond)
 		// Retry against the native endpoint while the reader still sees
 		// the old inode. A policy check must reject each tunnel independently.
 		for range 2 {
@@ -470,17 +489,7 @@ approval_mode="approve"
 			requireNoFixtureToken(t, string(raw), scheduled.token)
 		}
 	}
-	t.Logf("roles seeing expiry=%d renewal denials (including probes)=%d exchanges=%d", stale.Load(), denials.Load(), exchanges.Load())
-}
-
-type denialLog struct{ count *atomic.Int32 }
-
-func (l *denialLog) Write(b []byte) (int, error) {
-	var event struct{ Msg, Agent, Host string }
-	if json.Unmarshal(b, &event) == nil && event.Msg == "egress: refused a host" && event.Agent == "reader" && event.Host == "auth.openai.com" {
-		l.count.Add(1)
-	}
-	return len(b), nil
+	t.Logf("roles seeing expiry=%d reader issuer lookups (including probes)=%d exchanges=%d", stale.Load(), readerIssuerLookups.Load(), exchanges.Load())
 }
 
 func renewalRollout(t *testing.T, home, prompt, answer string) string {
