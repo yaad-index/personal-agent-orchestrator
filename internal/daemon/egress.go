@@ -365,8 +365,12 @@ func (e *egressPlane) rulesFor(p core.Profile) []core.InjectRule {
 // injectRules are a rule for each secret pao injects, with the tags one of
 // which an agent must carry for it to be put in (ADR-0109).
 func (e *egressPlane) injectRules() []core.InjectRule {
+	return injectRules(e.secrets)
+}
+
+func injectRules(secrets []config.Secret) []core.InjectRule {
 	var out []core.InjectRule
-	for _, s := range e.secrets {
+	for _, s := range secrets {
 		if s.Inject == nil {
 			continue
 		}
@@ -610,4 +614,37 @@ func injectRule(o config.Orchestrator, secret string) *core.InjectRule {
 		return nil
 	}
 	return &core.InjectRule{Secret: secret, Hosts: s.Inject.Hosts, Env: s.Inject.Env}
+}
+
+// CheckInjected reports an agent of cfg, or one a recipe spawns, whose tags
+// give it two secrets for one variable: an agent its launch would refuse.
+// Tags given at a spawn or granted later are checked when they are used.
+func CheckInjected(cfg *config.Config) error {
+	o := cfg.Orchestrator
+	check := func(p core.Profile) error {
+		rules := injectRules(o.Secrets)
+		if r, ok := (accountLogins{o: o}).rule(p); ok {
+			rules = append(rules, r)
+		}
+		return egress.CheckCarried(rules, p.Tags)
+	}
+	for _, p := range cfg.Profiles {
+		if p.Node != "" {
+			continue
+		}
+		if err := check(p); err != nil {
+			return fmt.Errorf("agent %q: %w", p.Name, err)
+		}
+	}
+	set, err := loadRecipes(o)
+	if err != nil {
+		return err
+	}
+	for _, n := range set.Names() {
+		r, _ := set.Get(n)
+		if err := r.CheckWith(check); err != nil {
+			return fmt.Errorf("%s: %w", set.Path(n), err)
+		}
+	}
+	return nil
 }

@@ -244,6 +244,10 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 			"a host with a port":   {Pass: []string{"x.test:443"}},
 			"a reserved variable":  {Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"x.test"}, Env: "HTTPS_PROXY"}}},
 			"a rule with no host":  {Inject: []core.InjectRule{{Secret: "a", Env: "T"}}},
+			"one variable for two secrets with no tags": {Inject: []core.InjectRule{
+				{Secret: "a", Hosts: []string{"x.test"}, Env: "T"}, {Secret: "b", Hosts: []string{"x.test"}, Env: "T"}}},
+			"one variable for two secrets sharing a tag": {Inject: []core.InjectRule{
+				{Secret: "a", Hosts: []string{"x.test"}, Env: "T", Tags: []string{"u1", "ops"}}, {Secret: "b", Hosts: []string{"x.test"}, Env: "T", Tags: []string{"ops"}}}},
 		} {
 			_, err := drv.Open(context.Background(), "agent-3", p)
 			assert.Error(t, err, name)
@@ -289,6 +293,72 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 		carried["tagged"] = nil
 		carriedMu.Unlock()
 		assert.Equal(t, http.StatusForbidden, up.get(t, c, "https://x.test/echo", "Authorization", "Bearer "+env["T"]).status, "revoked: at once")
+	})
+	t.Run("secrets sharing a variable under different tags: the one the agent carries now is put in", func(t *testing.T) {
+		shared := core.EgressPolicy{Inject: []core.InjectRule{
+			{Secret: "a", Hosts: []string{"x.test"}, Env: "T", Tags: []string{"u1"}},
+			{Secret: "b", Hosts: []string{"x.test", "a.test"}, Env: "T", Tags: []string{"u2"}},
+		}}
+		set := func(tags ...string) {
+			carriedMu.Lock()
+			carried["per-user"] = tags
+			carriedMu.Unlock()
+		}
+		set("u1", "u2")
+		_, err := drv.Open(context.Background(), "per-user", shared)
+		require.Error(t, err, "an agent carrying both is refused at launch")
+		_ = drv.Close("per-user")
+		set()
+		eg, err := drv.Open(context.Background(), "per-user", shared)
+		require.NoError(t, err, "an agent carrying neither still launches")
+		defer func() { _ = drv.Close("per-user") }()
+		n := 0
+		for _, kv := range eg.Env {
+			if strings.HasPrefix(kv, "T=") {
+				n++
+			}
+		}
+		assert.Equal(t, 1, n, "the variable is set once")
+		env := envMap(eg.Env)
+		c := agentClient(t, eg, env)
+		get := func(host string) result {
+			return up.get(t, c, "https://"+host+"/echo", "Authorization", "Bearer "+env["T"])
+		}
+		got := get("x.test")
+		assert.Equal(t, http.StatusForbidden, got.status, "it carries neither")
+		assert.Empty(t, got.seen)
+		set("u1")
+		answered()
+		assert.Equal(t, "Bearer "+ValueA, get("x.test").seen)
+		assert.Equal(t, []answer{{"per-user", "a", "x.test", http.StatusOK}}, answered(), "one secret put in, told once")
+		set("u2")
+		assert.Equal(t, "Bearer "+strings.TrimSpace(ValueB), get("x.test").seen, "granted the other: at once, no relaunch")
+		assert.Equal(t, "Bearer "+strings.TrimSpace(ValueB), get("a.test").seen, "a host only the carried secret names")
+		set("u1")
+		got = get("a.test")
+		assert.Equal(t, http.StatusForbidden, got.status, "a host only the other secret names")
+		assert.Empty(t, got.seen)
+		set("u1", "u2")
+		got = get("x.test")
+		assert.Equal(t, http.StatusForbidden, got.status, "both carried at once: neither is put in")
+		assert.Empty(t, got.seen)
+	})
+	t.Run("a secret with no tags shares its variable with a tagged one only for agents without the tag", func(t *testing.T) {
+		mixed := core.EgressPolicy{Inject: []core.InjectRule{
+			{Secret: "a", Hosts: []string{"x.test"}, Env: "T"},
+			{Secret: "b", Hosts: []string{"x.test"}, Env: "T", Tags: []string{"u3"}},
+		}}
+		eg, err := drv.Open(context.Background(), "untagged", mixed)
+		require.NoError(t, err)
+		defer func() { _ = drv.Close("untagged") }()
+		env := envMap(eg.Env)
+		assert.Equal(t, "Bearer "+ValueA, up.get(t, agentClient(t, eg, env), "https://x.test/echo", "Authorization", "Bearer "+env["T"]).seen)
+		carriedMu.Lock()
+		carried["holds-u3"] = []string{"u3"}
+		carriedMu.Unlock()
+		_, err = drv.Open(context.Background(), "holds-u3", mixed)
+		require.Error(t, err, "it would be given both")
+		_ = drv.Close("holds-u3")
 	})
 	t.Run("an open policy reaches every host, on loopback, and still puts a secret in", func(t *testing.T) {
 		eg, err := drv.Open(context.Background(), "unconfined", core.EgressPolicy{Open: true, Inject: []core.InjectRule{{Secret: "a", Hosts: []string{"a.test"}, Env: "T"}}})
