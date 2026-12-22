@@ -519,27 +519,29 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 	switch s.State {
 	case Unmetered:
 		return judgedHeadroom
-	case Readable:
+	case Readable, Unknown:
 		at := b.now()
-		passed := false
+		needsProbe := s.State == Unknown
 		for w, win := range map[string]Window{core.WindowWeek: s.Figure.Week, core.WindowFiveHour: s.Figure.FiveHour} {
 			if !rule.Weighs(w) || win.Left > rule.Floor {
 				continue
 			}
-			// A reported window at its floor whose reset has passed is no longer
-			// known: its harness drops it at the reset (ADR-0110 point 6).
+			// A stale balance cannot promise headroom, but a reported
+			// reset in the future still holds a spent window. Without a
+			// reset, stale reports use the bounded probe (ADR-0110).
+			if s.State == Unknown && win.Resets.IsZero() {
+				continue
+			}
 			if b.reported[s.Account] && !win.Resets.IsZero() && !at.Before(win.Resets) {
-				passed = true
+				needsProbe = true
 				continue
 			}
 			return judgedNone
 		}
-		if passed {
+		if needsProbe {
 			return judgedUnknown
 		}
 		return judgedHeadroom
-	case Unknown:
-		return judgedUnknown
 	default:
 		if s.Override != nil {
 			return judgedHeadroom

@@ -366,3 +366,43 @@ func TestBootstrapSaveFailureHoldsDispatchUntilStorageRecovers(t *testing.T) {
 	require.True(t, b.Admit("sub", rule).Bootstrap)
 	require.False(t, restarted(t, path, c).Admit("sub", rule).Allowed)
 }
+
+func TestStaleReportedWindowKeepsItsReset(t *testing.T) {
+	c := &clock{now: t0}
+	path := filepath.Join(t.TempDir(), "figures.json")
+	b := restarted(t, path, c)
+	short, long := t0.Add(time.Hour), t0.Add(48*time.Hour)
+	f := Figure{FiveHour: Window{Left: 0, Resets: short}, Week: Window{Left: 10, Resets: long}}
+	require.NoError(t, b.Report("sub", Report{Figure: &f, Called: true}))
+	c.now = short.Add(-time.Second)
+	b = restarted(t, path, c)
+	both := core.BudgetRule{Floor: 10}
+	zero := core.BudgetRule{}
+	week := core.BudgetRule{Windows: []string{core.WindowWeek}}
+	require.Equal(t, Unknown, b.Status("sub").State)
+	require.False(t, b.Headroom("sub", zero))
+	require.False(t, b.Admit("sub", both).Allowed)
+	require.True(t, b.Headroom("sub", week), "a rule ignoring the spent window can still probe")
+	require.True(t, b.Status("sub").Bootstrap.IsZero())
+	c.now = short
+	require.False(t, b.Admit("sub", both).Allowed, "the week is still at its floor")
+	require.True(t, b.Admit("sub", zero).Bootstrap)
+	require.False(t, b.Headroom("sub", zero))
+	c.now = long.Add(-time.Second)
+	require.False(t, b.Headroom("sub", both))
+	c.now = long
+	require.True(t, b.Admit("sub", both).Bootstrap)
+	require.False(t, b.Admit("sub", both).Allowed)
+}
+
+func TestFreshReportSupersedesAStaleReset(t *testing.T) {
+	c := &clock{now: t0}
+	b, _ := reportedBook(t, "", c)
+	f := fig(80, 0)
+	f.FiveHour.Resets = t0.Add(4 * time.Hour)
+	require.NoError(t, b.Report("sub", Report{Figure: &f, Called: true}))
+	c.add(time.Hour)
+	require.False(t, b.Admit("sub", core.BudgetRule{}).Allowed)
+	require.NoError(t, b.Report("sub", reported(70, 50)))
+	require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("sub", core.BudgetRule{}))
+}
