@@ -413,12 +413,12 @@ func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
 	report("replacement", "work", "one", now.Add(-2*time.Minute), 0)
 	report("wrong-owner", "work", "two", now, 0)
 	require.False(t, book.Headroom("work", rule))
-	require.False(t, book.Bootstrap("work", rule))
+	require.False(t, book.Admit("work", rule).Bootstrap)
 	require.True(t, book.Status("work").Figure.FiveHour.Resets.Equal(reset))
 
 	now = reset
-	require.True(t, book.Bootstrap("work", rule))
-	require.False(t, book.Bootstrap("work", rule))
+	require.True(t, book.Admit("work", rule).Bootstrap)
+	require.False(t, book.Admit("work", rule).Bootstrap)
 	require.False(t, book.Headroom("work", rule))
 	reset = now.Add(5 * time.Hour)
 	report("replacement", "work", "one", now, 20)

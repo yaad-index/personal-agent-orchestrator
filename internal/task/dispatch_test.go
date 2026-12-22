@@ -64,9 +64,9 @@ func (h headroomOf) Headroom(account string, rule core.BudgetRule) bool {
 	return h[account] && rule.Floor <= 50
 }
 
-func (headroomOf) Overriding(string) (time.Time, bool) { return time.Time{}, false }
-
-func (headroomOf) Bootstrap(string, core.BudgetRule) bool { return false }
+func (h headroomOf) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
+	return core.BudgetAdmission{Allowed: h.Headroom(account, rule)}
+}
 
 // overridden is a headroom whose accounts in until have it only through the
 // operator's budget override (ADR-0108).
@@ -75,9 +75,8 @@ type overridden struct {
 	until map[string]time.Time
 }
 
-func (o overridden) Overriding(account string) (time.Time, bool) {
-	u, ok := o.until[account]
-	return u, ok
+func (o overridden) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
+	return core.BudgetAdmission{Allowed: o.Headroom(account, rule), OverrideUntil: o.until[account]}
 }
 
 // A dispatch that ran with no real budget read says so in the task's log, a
@@ -112,13 +111,13 @@ func (u unknownFigure) Headroom(account string, rule core.BudgetRule) bool {
 	return u.unknown[account] || u.headroomOf.Headroom(account, rule)
 }
 
-func (u unknownFigure) Bootstrap(account string, rule core.BudgetRule) bool {
+func (u unknownFigure) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
 	if !u.unknown[account] {
-		return false
+		return u.headroomOf.Admit(account, rule)
 	}
 	u.unknown[account] = false
 	u.rules[account] = rule
-	return true
+	return core.BudgetAdmission{Allowed: true, Bootstrap: true}
 }
 
 // A dispatch that goes ahead with its account's figure unknown says so in the

@@ -55,10 +55,10 @@ func TestAnUnknownFigureLetsOneDispatchAheadPerStaleLimit(t *testing.T) {
 	rule := core.BudgetRule{Floor: 99}
 	assert.True(t, b.Headroom("sub", rule), "the bootstrap is free: headroom under any rule")
 	assert.True(t, b.Headroom("sub", rule), "asking takes nothing")
-	assert.True(t, b.Bootstrap("sub", rule))
+	assert.True(t, b.Admit("sub", rule).Bootstrap)
 	assert.Equal(t, t0, b.Status("sub").Bootstrap)
 	assert.False(t, b.Headroom("sub", rule), "taken: the next waits")
-	assert.False(t, b.Bootstrap("sub", rule))
+	assert.False(t, b.Admit("sub", rule).Bootstrap)
 
 	c.add(15*time.Minute - time.Second)
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
@@ -80,8 +80,8 @@ func TestAReportedFigureGatesByTheAgentsRule(t *testing.T) {
 	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
 	assert.True(t, b.Headroom("sub", core.BudgetRule{Windows: []string{core.WindowWeek}, Floor: 30}))
 	assert.False(t, b.Headroom("sub", core.BudgetRule{Floor: 30}), "five-hour at 20 is under the floor")
-	assert.False(t, b.Bootstrap("sub", core.BudgetRule{}), "a known figure takes no bootstrap")
-	assert.False(t, b.Bootstrap("sub", core.BudgetRule{Floor: 30}), "nor does a known exhausted one")
+	assert.False(t, b.Admit("sub", core.BudgetRule{}).Bootstrap, "a known figure takes no bootstrap")
+	assert.False(t, b.Admit("sub", core.BudgetRule{Floor: 30}).Bootstrap, "nor does a known exhausted one")
 	assert.True(t, b.Status("sub").Bootstrap.IsZero())
 }
 
@@ -94,13 +94,13 @@ func TestAnExhaustedWindowHoldsWorkUntilItsReset(t *testing.T) {
 	f := Figure{Week: Window{Left: 40, Resets: t0.Add(72 * time.Hour)}, FiveHour: Window{Left: 0, Resets: t0.Add(10 * time.Minute)}}
 	require.NoError(t, b.Report("sub", Report{Figure: &f, Called: true}))
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
-	assert.False(t, b.Bootstrap("sub", core.BudgetRule{}), "a readable exhausted window always gates")
+	assert.False(t, b.Admit("sub", core.BudgetRule{}).Bootstrap, "a readable exhausted window always gates")
 	assert.True(t, b.Headroom("sub", core.BudgetRule{Windows: []string{core.WindowWeek}}), "a rule that weighs only the week is not held")
 
 	c.add(10 * time.Minute)
 	assert.Equal(t, Readable, b.Status("sub").State, "the figure is not stale yet")
 	assert.True(t, b.Headroom("sub", core.BudgetRule{}), "past the reset: unknown, the bootstrap is free")
-	assert.True(t, b.Bootstrap("sub", core.BudgetRule{}))
+	assert.True(t, b.Admit("sub", core.BudgetRule{}).Bootstrap)
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
 
 	// Past its reset, but the week, not reset, is exhausted too: still held.
@@ -161,7 +161,7 @@ func TestCallsWithNoLimitsAreAFault(t *testing.T) {
 	assert.Equal(t, noLimits, s.Fault)
 	assert.Equal(t, []string{"sub: " + noLimits}, n.faults)
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}), "a fault takes no bootstrap")
-	assert.False(t, b.Bootstrap("sub", core.BudgetRule{}))
+	assert.False(t, b.Admit("sub", core.BudgetRule{}).Bootstrap)
 	require.NoError(t, b.Report("sub", Report{Called: true}))
 	assert.Len(t, n.faults, 1, "told once")
 
