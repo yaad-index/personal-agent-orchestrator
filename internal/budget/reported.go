@@ -40,15 +40,21 @@ const noLimits = "its agent's model calls carry no rate limits: the login is not
 // restart does not make a known account unknown (ADR-0110 point 5).
 func WithFigures(path string) Option { return func(b *Book) { b.figureFile = path } }
 
+// reportSource holds the account binding independently of transient status.
+type reportSource struct {
+	workspace  string
+	weeklyOnly bool
+}
+
 // Reports says whether account's figure is reported by its agents.
-func (b *Book) Reports(account string) bool { return b.reported[account] }
+func (b *Book) Reports(account string) bool { _, ok := b.reported[account]; return ok }
 
 // Report records what one of account's agents reported. The account's figure
 // is the freshest any of its agents gave (point 5). An agent that made a model
 // call and was given no figure puts an account with no figure known at fault
 // (point 7); one that has not called yet tells nothing.
 func (b *Book) Report(account string, r Report) error {
-	if !b.reported[account] || b.workspaces[account] != "" {
+	if !b.Reports(account) || b.reported[account].workspace != "" {
 		return fmt.Errorf("account %q: %w", account, errNotReported)
 	}
 	if r.Figure != nil {
@@ -68,7 +74,7 @@ func (b *Book) Report(account string, r Report) error {
 
 // ReportWorkspace accepts only fresh observations from the bound workspace.
 func (b *Book) ReportWorkspace(account, workspace string, f Figure, at time.Time) {
-	if workspace == "" || b.workspaces[account] != workspace || at.IsZero() {
+	if workspace == "" || b.reported[account].workspace != workspace || at.IsZero() {
 		return
 	}
 	for _, w := range []Window{f.Week, f.FiveHour} {
@@ -89,7 +95,7 @@ func (b *Book) reportFigure(account string, f Figure, at time.Time) {
 		return
 	}
 	prev := b.aged(b.statuses[account])
-	next := Status{Account: account, WeeklyOnly: prev.WeeklyOnly, State: Readable, Figure: f, ReadAt: at, Since: prev.Since}
+	next := Status{Account: account, WeeklyOnly: b.reported[account].weeklyOnly, State: Readable, Figure: f, ReadAt: at, Since: prev.Since}
 	if prev.State != Readable {
 		next.Since = at
 	}
@@ -124,7 +130,7 @@ func (b *Book) reportNoLimits(account string) {
 		b.mu.Unlock()
 		return
 	}
-	next := Status{Account: account, State: Fault, Fault: noLimits, Since: b.now()}
+	next := Status{Account: account, WeeklyOnly: b.reported[account].weeklyOnly, State: Fault, Fault: noLimits, Since: b.now()}
 	b.statuses[account] = next
 	b.told[account] = true
 	b.mu.Unlock()
@@ -214,7 +220,7 @@ func (b *Book) loadFigures() {
 	dropped := false
 	for _, n := range names {
 		k := kept[n]
-		if !b.reported[n] || b.workspaces[n] != k.WorkspaceID {
+		if !b.Reports(n) || b.reported[n].workspace != k.WorkspaceID {
 			dropped = true
 			continue
 		}
@@ -222,11 +228,11 @@ func (b *Book) loadFigures() {
 			b.bootstrapAt[n] = k.Bootstrap
 		}
 		// A reservation can precede the very first reading.
-		if k.ReadAt.IsZero() || k.WeeklyOnly != b.statuses[n].WeeklyOnly {
+		if k.ReadAt.IsZero() || k.WeeklyOnly != b.reported[n].weeklyOnly {
 			continue
 		}
 		f := Figure{Week: Window{Left: k.Week.Left, Resets: k.Week.Resets}, FiveHour: Window{Left: k.FiveHour.Left, Resets: k.FiveHour.Resets}}
-		b.statuses[n] = Status{Account: n, WeeklyOnly: k.WeeklyOnly, State: Readable, Figure: f, ReadAt: k.ReadAt, Since: k.ReadAt}
+		b.statuses[n] = Status{Account: n, WeeklyOnly: b.reported[n].weeklyOnly, State: Readable, Figure: f, ReadAt: k.ReadAt, Since: k.ReadAt}
 		slog.Info("budget: account figure kept from before the restart", "account", n, "read_at", k.ReadAt)
 	}
 	if dropped {
@@ -243,12 +249,12 @@ func (b *Book) saveFigures() error {
 		return nil
 	}
 	kept := map[string]keptFigure{}
-	for n := range b.reported {
+	for n, source := range b.reported {
 		s := b.statuses[n]
 		if s.ReadAt.IsZero() && b.bootstrapAt[n].IsZero() {
 			continue
 		}
-		kept[n] = keptFigure{WeeklyOnly: s.WeeklyOnly, Bootstrap: b.bootstrapAt[n], WorkspaceID: b.workspaces[n], Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
+		kept[n] = keptFigure{WeeklyOnly: source.weeklyOnly, Bootstrap: b.bootstrapAt[n], WorkspaceID: source.workspace, Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
 			FiveHour: keptWindow{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}, ReadAt: s.ReadAt}
 	}
 	raw, err := json.Marshal(kept)

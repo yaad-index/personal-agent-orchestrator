@@ -126,8 +126,7 @@ type Book struct {
 	// reported holds the accounts whose figure their agents report
 	// (ADR-0110), bootstrapAt when each last let a dispatch go ahead with its
 	// figure unknown, and figureFile where their figures are kept.
-	workspaces  map[string]string
-	reported    map[string]bool
+	reported    map[string]reportSource
 	bootstrapAt map[string]time.Time
 	figureFile  string
 	savedAt     time.Time
@@ -185,7 +184,7 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 	b := &Book{readers: map[string]Reader{}, now: time.Now, statuses: map[string]Status{}, maxStale: DefaultMaxStale, every: time.Minute,
 		recheck: DefaultRecheck, notifyAfter: DefaultNotifyAfter,
 		failures: map[string]int{}, failedReads: map[string]int{}, nextRead: map[string]time.Time{}, told: map[string]bool{},
-		overrides: map[string]Override{}, workspaces: map[string]string{}, reported: map[string]bool{}, bootstrapAt: map[string]time.Time{}}
+		overrides: map[string]Override{}, reported: map[string]reportSource{}, bootstrapAt: map[string]time.Time{}}
 	for _, o := range opts {
 		o(b)
 	}
@@ -197,9 +196,9 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 		}
 		r, err := newReader(a)
 		if errors.Is(err, ErrReported) {
-			b.reported[a.Name] = true
-			b.workspaces[a.Name] = a.WorkspaceID
-			b.statuses[a.Name] = Status{Account: a.Name, WeeklyOnly: a.WeeklyOnly(), State: Unknown, Unknown: "no figure reported yet", Since: at}
+			source := reportSource{workspace: a.WorkspaceID, weeklyOnly: a.WeeklyOnly()}
+			b.reported[a.Name] = source
+			b.statuses[a.Name] = Status{Account: a.Name, WeeklyOnly: source.weeklyOnly, State: Unknown, Unknown: "no figure reported yet", Since: at}
 			continue
 		}
 		if err != nil {
@@ -409,7 +408,7 @@ func (b *Book) status(account string) Status {
 // older than the stale limit is a fault from that moment, whether or not a read
 // has been tried since (ADR-0035 point 3). The caller holds b.mu.
 func (b *Book) aged(s Status) Status {
-	if s.State == Readable && b.reported[s.Account] {
+	if s.State == Readable && b.Reports(s.Account) {
 		return b.agedReport(s)
 	}
 	if s.State != Readable || s.Retrying == "" {
@@ -536,7 +535,7 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 			if s.State == Unknown && win.Resets.IsZero() {
 				continue
 			}
-			if b.reported[s.Account] && !win.Resets.IsZero() && !at.Before(win.Resets) {
+			if b.Reports(s.Account) && !win.Resets.IsZero() && !at.Before(win.Resets) {
 				needsProbe = true
 				continue
 			}
