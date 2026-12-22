@@ -8,9 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,17 +24,21 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
 // Exercise the interactive CLI and real paste path with synthetic credentials,
-// a local Responses endpoint and an empty authenticated MCP server.
+// a local Responses endpoint and an authenticated MCP server.
 func TestContract(t *testing.T) {
 	for _, bin := range []string{"codex", "tmux"} {
 		if _, err := exec.LookPath(bin); err != nil {
@@ -40,7 +46,7 @@ func TestContract(t *testing.T) {
 		}
 	}
 	t.Run("workspace-mismatch", rejectWrongWorkspace)
-	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace"} {
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }
@@ -77,13 +83,23 @@ func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler,
 	return env
 }
 
+func fixtureLookup(want string) func(context.Context, string, string) ([]netip.Addr, error) {
+	return func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		if host != want {
+			return nil, fmt.Errorf("unexpected destination %q", host)
+		}
+		return egresstest.LookupPublic(ctx, network, host)
+	}
+}
+
 func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string, responses http.Handler, fills *atomic.Int32) []string {
 	t.Helper()
 	addr, roots := egresstest.StartTLS(t, responses)
 	proxy := &egress.Driver{
 		Dir: t.TempDir(), UpstreamRoots: roots,
+		LookupNetIP: fixtureLookup("a.test"),
 		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
-			if host != "a.test:443" {
+			if host != "192.0.2.1:443" {
 				return nil, fmt.Errorf("unexpected destination %q", host)
 			}
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
@@ -139,12 +155,13 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
 
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
-	proxy := &egress.Driver{Dir: t.TempDir(), Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
-		if host != "chatgpt.com:443" {
-			return nil, fmt.Errorf("unexpected destination %q", host)
-		}
-		return (&net.Dialer{}).DialContext(ctx, network, addr)
-	}}
+	proxy := &egress.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),
+		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
+			if host != "192.0.2.1:443" {
+				return nil, fmt.Errorf("unexpected destination %q", host)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		}}
 	eg, err := proxy.Open(t.Context(), p.Name, core.EgressPolicy{Open: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, proxy.Close(p.Name)) })
@@ -154,18 +171,48 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 func runCLI(t *testing.T, mode string) {
 	injected := mode == "injected"
 	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
-	native := mode == "chatgpt" || mode == "workspace" || rotation
+	reading := mode == "skills" || mode == "skills-api"
+	shell := mode == "shell" || mode == "shell-api"
+	reporting := mode == "report" || mode == "report-api"
+	editing := reporting || shell || mode == "edit" || mode == "edit-api"
+	native := mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
 	if mode == "workspace" {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
 	var connected atomic.Bool
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
+	var reports atomic.Int32
+	if reporting {
+		for _, name := range []string{"report_task", "other_task"} {
+			mcp.AddTool(srv, &mcp.Tool{Name: name, Description: "fixture " + name}, func(_ context.Context, _ *mcp.CallToolRequest, in struct {
+				ID string `json:"id"`
+			}) (*mcp.CallToolResult, any, error) {
+				if name != "report_task" || in.ID != "allowed" {
+					t.Error("unexpected task call", name, in.ID)
+				}
+				reports.Add(1)
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "fixture-reported"}}}, nil, nil
+			})
+		}
+	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	providerKey := rand.Text()
 	renewed := rand.Text()
 	var expired, rejected, recovered atomic.Bool
-	var attempts atomic.Int32
+	var attempts, calls atomic.Int32
+	if shell {
+		// Start at call zero with a patch consumed by the authorized build.
+		calls.Store(-1)
+	}
+	var stopGate func()
+	var pao, outside string
+	if editing || reading {
+		pao = filepath.Join(t.TempDir(), "pao")
+		output, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
+		require.NoError(t, err, string(output))
+		outside = filepath.Join(t.TempDir(), "outside")
+	}
 	responses := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := "/v1/responses"
 		if native {
@@ -209,6 +256,44 @@ func runCLI(t *testing.T, mode string) {
 			w.Header().Set("x-codex-secondary-used-percent", "42")
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
+		}
+		if reporting {
+			respondToReport(w, calls.Add(1))
+			return
+		}
+		if reading {
+			respondToSkill(t, w, r, calls.Add(1))
+			return
+		}
+		if editing {
+			switch i := calls.Add(1); i {
+			case 0:
+				writeEditCall(w, i, "source")
+				return
+			case 1, 2, 3, 4, 5, 6, 7:
+				if i == 6 {
+					stopGate()
+				}
+				if i == 7 {
+					if err := os.Chmod(pao, 0600); err != nil {
+						t.Error(err)
+					}
+				}
+				name := []string{"allowed", "denied", outside, "malformed", "timeout", "offline", "missing"}[i-1]
+				if shell {
+					cmd := "touch " + name
+					switch i {
+					case 1:
+						cmd = testCommand
+					case 3:
+						cmd = "make changed"
+					}
+					writeShellCall(w, i, cmd)
+				} else {
+					writeEditCall(w, i, name)
+				}
+				return
+			}
 		}
 		writeFixtureReply(w, "pong")
 	})
@@ -257,6 +342,80 @@ func runCLI(t *testing.T, mode string) {
 		a.endpoint = direct.URL + "/v1"
 		env = []string{"OPENAI_API_KEY=" + providerKey}
 	}
+	if editing || reading {
+		if !native {
+			// Use a model with a native patch tool in the fixture CLI catalog.
+			p.Startup.Command = "codex --model gpt-6.1-sol"
+		}
+		if reading {
+			p.Startup.Command += readShellOption
+		} else {
+			p.Startup.Command += editOption
+		}
+		l.Hook = backend.ShellQuote(pao) + " hook --within=1s --backend=codex"
+		policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"),
+			gate.Rule{Tool: "mcp__pao__report_task", Match: "denied", Effect: gate.EffectDeny},
+			gate.Rule{Tool: "mcp__pao__report_task", Effect: gate.EffectAllow},
+			gate.Rule{Tool: "mcp__pao__other_task", Effect: gate.EffectAllow},
+			gate.Rule{Tool: action.ShellTool, Match: "denied", Effect: gate.EffectDeny},
+			gate.Rule{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},
+			gate.Rule{Tool: "apply_patch", Effect: gate.EffectAllow})
+		require.NoError(t, err)
+		if reading {
+			deliverSkill(t, &p, policy)
+		}
+		if shell {
+			p.Startup.Command += shellOption
+			cmds, err := action.ParseShell(testCommand)
+			require.NoError(t, err)
+			require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
+			private := filepath.Join(p.Transcript.Path, "live", "auth.json")
+			if !native {
+				private = filepath.Join(home, "secret")
+				require.NoError(t, os.WriteFile(private, []byte("secret"), 0600))
+			}
+			require.FileExists(t, private)
+			script := fmt.Sprintf(`import os, unittest
+from pathlib import Path
+class TestWork(unittest.TestCase):
+    def test_build(self):
+        for key in ["OPENAI_API_KEY","PAO_AGENT_TOKEN"]:
+            self.assertFalse(os.environ.get(key))
+        with self.assertRaises(OSError):
+            Path(%q).read_bytes()
+        with self.assertRaises(OSError):
+            Path(%q).touch()
+        Path("allowed").write_text(Path("source").read_text())
+`, private, outside)
+			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "test_work.py"), []byte(script), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "Makefile"), []byte("test:\n\tpython3 -m unittest test_work\nchanged:\n\ttouch changed\n"), 0600))
+		}
+		sock := filepath.Join(t.TempDir(), "gate.sock")
+		ln, err := gate.Listen(sock)
+		require.NoError(t, err)
+		handler := (&gate.Server{Gate: &gate.Gate{Policy: policy}}).Handler()
+		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if reporting {
+				handler.ServeHTTP(w, r)
+				return
+			}
+			switch calls.Load() {
+			case 4:
+				_, _ = fmt.Fprint(w, "{")
+			case 5:
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+			default:
+				handler.ServeHTTP(w, r)
+			}
+		})}
+		go func() { _ = srv.Serve(ln) }()
+		stopGate = func() { _ = srv.Close() }
+		t.Cleanup(stopGate)
+		env = append(env, "PAO_AGENT="+p.Name, "PAO_GATE_SOCKET="+sock)
+	}
 	socket := fmt.Sprintf("pao-codex-%d", os.Getpid())
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
@@ -272,7 +431,7 @@ func runCLI(t *testing.T, mode string) {
 			t.Log(strings.ReplaceAll(pane, providerKey, "[redacted]"))
 		}
 	}()
-	// The only hook in the synthetic home is the test's inert command.
+	// The only hook in the synthetic home belongs to this test.
 	// Exercise the real readiness check while a test operator reviews the
 	// isolated fixture hook, before delivery is possible.
 	started := make(chan error, 1)
@@ -322,6 +481,54 @@ func runCLI(t *testing.T, mode string) {
 	}
 	entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 	require.NoError(t, err)
+	results := map[string]string{}
+	for _, e := range entries {
+		if e.Kind == core.KindToolResult {
+			results[e.ToolID] = e.Text
+		}
+	}
+	if reporting {
+		require.Contains(t, results["call_2"], "fixture-reported")
+		require.Contains(t, results["call_3"], "denied by policy")
+		require.Contains(t, results["call_4"], "requires approval")
+		require.Equal(t, int32(1), reports.Load())
+		require.NoError(t, plane.Kill(ctx, p))
+		return
+	}
+	if reading {
+		require.Equal(t, int32(4), calls.Load())
+		require.NoFileExists(t, filepath.Join(p.Workdir, "shell-write"))
+		require.NoFileExists(t, filepath.Join(p.Workdir, "patch-write"))
+		require.Contains(t, results["call_1"], "fixture-user-skill")
+		require.Contains(t, results["call_2"], "Read-only file system")
+		require.Contains(t, results["call_3"], "blocked by PreToolUse hook")
+		require.NoError(t, plane.Kill(ctx, p))
+		return
+	}
+	if editing {
+		require.Equal(t, int32(8), calls.Load())
+		data, err := os.ReadFile(filepath.Join(p.Workdir, "allowed"))
+		require.NoError(t, err)
+		require.Equal(t, "edited\n", string(data))
+		for _, name := range []string{"denied", "malformed", "timeout", "offline", "missing"} {
+			require.NoFileExists(t, filepath.Join(p.Workdir, name))
+		}
+		require.NoFileExists(t, outside)
+		require.Contains(t, results["call_2"], "denied by policy")
+		require.Contains(t, results["call_4"], "the pao gate answered unreadably")
+		require.Contains(t, results["call_5"], "pao's gate did not answer in time")
+		require.Contains(t, results["call_6"], "the pao gate could not be reached")
+		if shell {
+			require.Contains(t, results["call_1"], "Process exited with code 0")
+			require.NoFileExists(t, filepath.Join(p.Workdir, "changed"))
+			require.Contains(t, results["call_3"], "no operator is configured")
+		} else {
+			require.Contains(t, results["call_3"], "outside of the project")
+		}
+		require.Contains(t, results["call_7"], "blocked by PreToolUse hook")
+		require.NoError(t, plane.Kill(ctx, p))
+		return
+	}
 	require.Len(t, entries, 2)
 	require.Equal(t, "ping", entries[0].Text)
 	require.Equal(t, "pong", entries[1].Text)
@@ -412,4 +619,142 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","usage":{"input_tokens":42,"output_tokens":3,"total_tokens":45}}}
 
 `, reply)
+}
+
+func writeEditCall(w http.ResponseWriter, id int32, name string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_%[1]d"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"custom_tool_call","name":"apply_patch","call_id":"call_%[1]d","input":"*** Begin Patch\n*** Add File: %[2]s\n+edited\n*** End Patch"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
+
+`, id, name)
+}
+
+const testCommand = "make test"
+
+func writeShellCall(w http.ResponseWriter, id int32, command string) {
+	args, _ := json.Marshal(map[string]string{"cmd": command})
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_%[1]d"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","call_id":"call_%[1]d","arguments":%[2]q}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
+
+`, id, args)
+}
+
+const readSkillCommand = "cat .pao/skills/review.md"
+
+func deliverSkill(t *testing.T, p *core.Profile, policy *gate.Policy) {
+	t.Helper()
+	p.Instructions = "AGENTS.md"
+	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, p.Instructions), []byte("fixture-reviewer-role\n"), 0600))
+	source := func(text string) skills.Index {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte("skills:\n  - name: review\n    description: fixture-review-purpose\n    file: notes.md\n"), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.md"), []byte(text), 0600))
+		index, err := skills.Load(dir)
+		require.NoError(t, err)
+		return index
+	}
+	ds, missing := skills.Resolve([]string{"review"}, source("fixture-user-skill"), source("fixture-node-skill"))
+	require.Empty(t, missing)
+	res, err := skills.Deliver(p.Workdir, p.Instructions, ds)
+	require.NoError(t, err)
+	require.NoError(t, res.Block)
+	// Even an exact gate grant cannot make the native sandbox writable.
+	for _, command := range []string{readSkillCommand, "touch shell-write"} {
+		cmds, err := action.ParseShell(command)
+		require.NoError(t, err)
+		require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
+	}
+}
+
+func respondToSkill(t *testing.T, w http.ResponseWriter, r *http.Request, i int32) {
+	t.Helper()
+	switch i {
+	case 1:
+		body := skillRequest(t, r)
+		for _, want := range []string{"fixture-reviewer-role", "fixture-review-purpose", ".pao/skills/review.md"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("missing instructions %s", want)
+			}
+		}
+		if strings.Contains(body, "fixture-user-skill") || strings.Contains(body, "fixture-node-skill") {
+			t.Error("skill body sent before it was requested")
+		}
+		writeShellCall(w, i, readSkillCommand)
+	case 2:
+		body := skillRequest(t, r)
+		if !strings.Contains(body, "fixture-user-skill") || strings.Contains(body, "fixture-node-skill") {
+			t.Error("wrong skill returned to the model")
+		}
+		writeShellCall(w, i, "touch shell-write")
+	case 3:
+		writeEditCall(w, i, "patch-write")
+	default:
+		writeFixtureReply(w, "pong")
+	}
+}
+
+func skillRequest(t *testing.T, r *http.Request) string {
+	t.Helper()
+	var b []byte
+	var err error
+	if r.Header.Get("Content-Encoding") == "zstd" {
+		cmd := exec.Command("zstd", "-dc")
+		cmd.Stdin = r.Body
+		b, err = cmd.Output()
+	} else {
+		b, err = io.ReadAll(r.Body)
+	}
+	if err != nil {
+		t.Error(err)
+	}
+	return string(b)
+}
+
+func respondToReport(w http.ResponseWriter, i int32) {
+	if i > 4 {
+		writeFixtureReply(w, "pong")
+		return
+	}
+	item := map[string]any{"call_id": fmt.Sprintf("call_%d", i)}
+	if i == 1 {
+		item["type"] = "tool_search_call"
+		item["execution"] = "client"
+		item["arguments"] = map[string]string{"query": "report_task other_task"}
+	} else {
+		item["type"] = "function_call"
+		item["namespace"] = "mcp__pao"
+		item["name"] = "report_task"
+		item["arguments"] = `{"id":"allowed"}`
+		if i == 3 {
+			item["arguments"] = `{"id":"denied"}`
+		}
+		if i == 4 {
+			item["name"] = "other_task"
+		}
+	}
+	data, _ := json.Marshal(item)
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_%[1]d"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":%[2]s}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
+
+`, i, data)
 }

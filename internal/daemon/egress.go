@@ -126,7 +126,7 @@ func newEgressPlane(o config.Orchestrator, self string, fromEnv map[string]strin
 	e := &egressPlane{
 		pass:    pass,
 		secrets: o.Secrets,
-		drv: &egress.Driver{Dir: filepath.Join(o.StateDir, "egress"),
+		drv: &egress.Driver{LAN: o.EgressLAN, Dir: filepath.Join(o.StateDir, "egress"),
 			Secrets: core.SecretResolverFunc(egressSecret(o, fromEnv)), SSHKey: sshKey(o, fromEnv)},
 		self:       self,
 		mask:       nodeMasks(o),
