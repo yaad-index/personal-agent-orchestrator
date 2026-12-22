@@ -187,6 +187,9 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 		}
 	}
 	socket := "pao-plan-" + rand.Text()[:10]
+	if remote != nil {
+		remote.startNode(t, socket, profiles...)
+	}
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	// Managed hooks have no per-user trust entry. A SessionStart marker

@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
@@ -330,6 +331,7 @@ trust_level="trusted"
 		if trial != nil {
 			socket, err := tm("display-message", "-p", "#{socket_path}").Output()
 			require.NoError(t, err)
+			trial.terminal.startNode(t, filepath.Base(strings.TrimSpace(string(socket))), core.Profile{Name: "coding", Workdir: work})
 			require.NoError(t, tm("rename-session", tmux.SessionName("coding")).Run())
 			trial.terminal.attach(t, filepath.Base(strings.TrimSpace(string(socket))), "coding", "", "")
 		}
