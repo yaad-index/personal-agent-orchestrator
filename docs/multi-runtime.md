@@ -51,6 +51,35 @@ from the launch and requires a successful native login check. A plain
 `codex` command still selects API billing. Stop an existing agent before
 switching modes and log out of the private home before retiring it.
 
+### Exclude Codex tools
+
+Set `tools.disable` on a profile to replace the node default. Omit the
+field to inherit it. An explicit `[]` clears the default for this profile.
+For example, to keep workspace edits and exclude questions and images,
+use the workspace patch configuration below and set
+
+```yaml
+tools:
+  disable: [request_user_input, view_image]
+```
+
+With Codex 0.179.0, pao passes these exclusions on the command line so
+project settings cannot turn the tools back on.
+
+| Name | Effect |
+| --- | --- |
+| `request_user_input` or `request_user_input_async` | Removes both question tools |
+| `exec_command` or `write_stdin` | Removes both shell tools. Remove `--enable shell_tool` from startup first |
+| `view_image` | Removes local image viewing |
+| `update_plan` | Removes plan updates |
+| `web_search` | Pins web search off even if the project enables it |
+
+Pao rejects other names, including Claude-specific defaults and
+`apply_patch`. Use a read-only profile to prevent writes. Excluding
+questions does not grant tool permissions or bypass hook review.
+Restart the agent after changing exclusions. The daemon checks the
+effective list before adopting a running session.
+
 ### Use pao tools unattended
 
 When you enable patches or shell commands, Codex lets pao decide which
@@ -332,7 +361,7 @@ should continue without replaying the old replies.
 | Credentials | CLI sign-in or supported account login | Native ChatGPT login in the private home or a Responses API key |
 | Workspaces | Configured agents and provisioned recipes | Configured agents only, one trusted workdir per name |
 | Inheritance | The starter template requests isolation across all five categories | Inherits instructions, MCP, skills and settings. Native memories are off and memory mounts are unsupported. |
-| Tools | Supports named exclusions, including the starter defaults | Requires an empty exclusion list. Read-only by default. Optional workspace patches. Shell commands can run with read-only or writable workspace access. Web search stays disabled. |
+| Tools | Supports named exclusions, including the starter defaults | Supports [named Codex exclusions](#exclude-codex-tools). Read-only by default. Optional workspace patches. Shell commands can run with read-only or writable workspace access. Web search stays disabled. |
 | Output | Project JSONL transcripts | One active rollout in the private home. Relaunch archives prior sessions without pruning. |
 
 Both use tmux and pao's gate. [Permission modes](permissions.md) govern
