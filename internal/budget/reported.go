@@ -89,7 +89,7 @@ func (b *Book) reportFigure(account string, f Figure, at time.Time) {
 		return
 	}
 	prev := b.aged(b.statuses[account])
-	next := Status{Account: account, State: Readable, Figure: f, ReadAt: at, Since: prev.Since}
+	next := Status{Account: account, WeeklyOnly: prev.WeeklyOnly, State: Readable, Figure: f, ReadAt: at, Since: prev.Since}
 	if prev.State != Readable {
 		next.Since = at
 	}
@@ -107,6 +107,10 @@ func (b *Book) reportFigure(account string, f Figure, at time.Time) {
 	case Fault:
 		slog.Info("budget: account figure reported again", "account", account)
 	default:
+		if next.WeeklyOnly {
+			slog.Info("budget: account figure reported", "account", account, "week_left", f.Week.Left)
+			break
+		}
 		slog.Info("budget: account figure reported", "account", account, "week_left", f.Week.Left, "five_hour_left", f.FiveHour.Left)
 	}
 	b.notice(next)
@@ -138,7 +142,7 @@ func (b *Book) agedReport(s Status) Status {
 	if !b.now().After(stale) {
 		return s
 	}
-	return Status{Account: s.Account, State: Unknown, Figure: s.Figure, ReadAt: s.ReadAt, Since: stale,
+	return Status{Account: s.Account, WeeklyOnly: s.WeeklyOnly, State: Unknown, Figure: s.Figure, ReadAt: s.ReadAt, Since: stale,
 		Unknown: fmt.Sprintf("the last figure, reported %s, is older than %s", s.ReadAt.UTC().Format(time.RFC3339), b.maxStale)}
 }
 
@@ -170,6 +174,7 @@ func (b *Book) reserveBootstrap(account string) bool {
 
 // keptFigure is a reported figure as it is kept across a restart.
 type keptFigure struct {
+	WeeklyOnly  bool       `json:"weekly_only,omitempty"`
 	Bootstrap   time.Time  `json:"bootstrap,omitzero"`
 	WorkspaceID string     `json:"workspace_id,omitempty"`
 	Week        keptWindow `json:"week"`
@@ -217,11 +222,11 @@ func (b *Book) loadFigures() {
 			b.bootstrapAt[n] = k.Bootstrap
 		}
 		// A reservation can precede the very first reading.
-		if k.ReadAt.IsZero() {
+		if k.ReadAt.IsZero() || k.WeeklyOnly != b.statuses[n].WeeklyOnly {
 			continue
 		}
 		f := Figure{Week: Window{Left: k.Week.Left, Resets: k.Week.Resets}, FiveHour: Window{Left: k.FiveHour.Left, Resets: k.FiveHour.Resets}}
-		b.statuses[n] = Status{Account: n, State: Readable, Figure: f, ReadAt: k.ReadAt, Since: k.ReadAt}
+		b.statuses[n] = Status{Account: n, WeeklyOnly: k.WeeklyOnly, State: Readable, Figure: f, ReadAt: k.ReadAt, Since: k.ReadAt}
 		slog.Info("budget: account figure kept from before the restart", "account", n, "read_at", k.ReadAt)
 	}
 	if dropped {
@@ -243,7 +248,7 @@ func (b *Book) saveFigures() error {
 		if s.ReadAt.IsZero() && b.bootstrapAt[n].IsZero() {
 			continue
 		}
-		kept[n] = keptFigure{Bootstrap: b.bootstrapAt[n], WorkspaceID: b.workspaces[n], Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
+		kept[n] = keptFigure{WeeklyOnly: s.WeeklyOnly, Bootstrap: b.bootstrapAt[n], WorkspaceID: b.workspaces[n], Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
 			FiveHour: keptWindow{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}, ReadAt: s.ReadAt}
 	}
 	raw, err := json.Marshal(kept)

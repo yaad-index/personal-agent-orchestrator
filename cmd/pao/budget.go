@@ -91,6 +91,8 @@ func (c BudgetShowCmd) run(w io.Writer) error {
 	for _, a := range accounts {
 		var line string
 		switch {
+		case a.State == "readable" && a.Week != nil && a.FiveHour == nil:
+			line = fmt.Sprintf("week %.0f%% left\t\tread %s", a.Week.Left, a.ReadAt.Format(time.RFC3339))
 		case a.State == "readable" && a.Week != nil && a.FiveHour != nil:
 			line = fmt.Sprintf("week %.0f%% left\tfive-hour %.0f%% left\tread %s", a.Week.Left, a.FiveHour.Left, a.ReadAt.Format(time.RFC3339))
 			if a.Retrying != "" {
@@ -98,7 +100,9 @@ func (c BudgetShowCmd) run(w io.Writer) error {
 			}
 		case a.State == "unknown":
 			line = fmt.Sprintf("UNKNOWN since %s\t%s\t", a.Since.Format(time.RFC3339), a.Unknown)
-			if a.Week != nil && a.FiveHour != nil {
+			if a.Week != nil && a.FiveHour == nil {
+				line += fmt.Sprintf("last: week %.0f%% left, read %s", a.Week.Left, a.ReadAt.Format(time.RFC3339))
+			} else if a.Week != nil && a.FiveHour != nil {
 				line = fmt.Sprintf("UNKNOWN since %s\t%s\tlast: week %.0f%% left, five-hour %.0f%% left, read %s", a.Since.Format(time.RFC3339), a.Unknown, a.Week.Left, a.FiveHour.Left, a.ReadAt.Format(time.RFC3339))
 			}
 		case a.State == "fault":

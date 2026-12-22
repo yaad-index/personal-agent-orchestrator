@@ -47,8 +47,9 @@ type (
 
 // Status is an account's budget as last known.
 type Status struct {
-	Account string
-	State   State
+	WeeklyOnly bool
+	Account    string
+	State      State
 	// Figure and ReadAt are set when State is Readable.
 	Figure Figure
 	ReadAt time.Time
@@ -198,7 +199,7 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 		if errors.Is(err, ErrReported) {
 			b.reported[a.Name] = true
 			b.workspaces[a.Name] = a.WorkspaceID
-			b.statuses[a.Name] = Status{Account: a.Name, State: Unknown, Unknown: "no figure reported yet", Since: at}
+			b.statuses[a.Name] = Status{Account: a.Name, WeeklyOnly: a.WeeklyOnly(), State: Unknown, Unknown: "no figure reported yet", Since: at}
 			continue
 		}
 		if err != nil {
@@ -522,8 +523,11 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 	case Readable, Unknown:
 		at := b.now()
 		needsProbe := s.State == Unknown
+		if s.WeeklyOnly && len(rule.Windows) > 0 && rule.Weighs(core.WindowFiveHour) {
+			return judgedNone
+		}
 		for w, win := range map[string]Window{core.WindowWeek: s.Figure.Week, core.WindowFiveHour: s.Figure.FiveHour} {
-			if !rule.Weighs(w) || win.Left > rule.Floor {
+			if (s.WeeklyOnly && w == core.WindowFiveHour) || !rule.Weighs(w) || win.Left > rule.Floor {
 				continue
 			}
 			// A stale balance cannot promise headroom, but a reported

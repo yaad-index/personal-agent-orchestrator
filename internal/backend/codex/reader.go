@@ -11,7 +11,8 @@ import (
 // Reader reads the interactive CLI's JSONL rollout, shared by replay,
 // live output and the context gauge. It holds no per-agent mutable state.
 type Reader struct {
-	report func(core.BudgetFigure, time.Time)
+	weeklyOnly bool
+	report     func(core.BudgetFigure, time.Time)
 }
 
 func (Reader) Format() string { return Name }
@@ -50,7 +51,7 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 	switch r.Type {
 	case "event_msg":
 		if p.Type == "token_count" && rd.report != nil && !r.Timestamp.IsZero() {
-			if f, ok := limits(p.RateLimits); ok {
+			if f, ok := limits(p.RateLimits, rd.weeklyOnly); ok {
 				rd.report(f, r.Timestamp)
 			}
 		}

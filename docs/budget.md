@@ -6,8 +6,10 @@ How pao knows what is left on each account its agents draw on (ADR-0035).
 
 For native subscriptions, see [assigning named ChatGPT accounts](multi-runtime.md#assign-named-chatgpt-accounts).
 A `workspace_id` pins a login to a provider workspace and carries no credential.
-Choose `metered: true` with `reader: codex-subscription` to track limits,
-or keep `metered: false` and omit the reader.
+Set `metered: true` and choose the reader that matches the limits shown
+for the account. Use `reader: codex-subscription` for five-hour and weekly
+limits or `reader: codex-subscription-weekly` for a weekly limit alone.
+With `metered: false`, omit the reader.
 
 In the orchestrator config:
 
@@ -52,7 +54,24 @@ For `codex-subscription`, pao follows the live rollout for native Codex
 rate limits. It uses the percentage left in the five-hour and weekly
 windows and shows each reset time when available. It makes no extra
 provider request. Token counts alone say nothing about the allowance.
-A missing or incomplete pair of windows leaves the last observation
+The two-window reader requires both windows.
+
+For `codex-subscription-weekly`, pao accepts exactly one weekly window
+(10,080 minutes) in either position. The default rule weighs the week.
+A rule that explicitly requires `five_hour` blocks dispatch even before
+the first report. Use `windows: [week]` or leave the list empty.
+Switching between readers ignores an incompatible saved figure and
+keeps the existing probe reservation for that workspace.
+
+Check the account's actual limits before enabling unattended work.
+[OpenAI's rate card](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business)
+describes weekly-only plans and automatic use of existing credits after
+included usage runs out. pao checks dispatch and cannot cap spending
+during a run. Disabling automatic reload alone still leaves existing
+credits available. Check [workspace spending controls](https://help.openai.com/en/articles/20001155-managing-credits-and-spend-controls-in-chatgpt-business)
+where applicable.
+
+For either reader, unmatched reports leave the last observation
 unchanged. Without a fresh figure the account is unknown. A budget-gated task
 can use at most one dispatch per account per `budget.max_stale` to obtain
 a new figure, subject to the reset times below. History reads cannot renew

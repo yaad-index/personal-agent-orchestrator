@@ -442,3 +442,51 @@ func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
 	now = now.Add(2 * time.Hour)
 	require.Equal(t, budget.Unknown, book.Status("work").State)
 }
+
+func TestWeeklyWorkspaceBudget(t *testing.T) {
+	enabled := true
+	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription-weekly"}}}
+	now := time.Now().UTC().Truncate(time.Second)
+	file := filepath.Join(t.TempDir(), "figures")
+	open := func() *budget.Book {
+		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }), budget.WithFigures(file), budget.WithMaxStale(time.Hour))
+	}
+	book := open()
+	p := core.Profile{Account: "work", WorkspaceID: "one", Backend: "codex"}
+	p.Transcript.Format = "codex"
+	parse := func(limits string) {
+		t.Helper()
+		f := followers{budgetReader: workspaceReader(o, book)}
+		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":%s}}`, now.Format(time.RFC3339), limits)
+		_, err := f.reader(p, "").Parse([]byte(line))
+		require.NoError(t, err)
+	}
+	const weekly = `{"limit_id":"codex","primary":null,"secondary":{"window_minutes":10080,"used_percent":35}}`
+	for _, bad := range []string{strings.Replace(weekly, "null", "{}", 1), strings.Replace(weekly, "null", `{"window_minutes":300,"used_percent":0}`, 1), strings.Replace(weekly, "10080", "300", 1), strings.Replace(weekly, "35", "-1", 1), strings.Replace(weekly, "codex", "other", 1)} {
+		parse(bad)
+	}
+	require.Equal(t, budget.Unknown, book.Status("work").State)
+	five := core.BudgetRule{Windows: []string{core.WindowFiveHour}}
+	require.False(t, book.Admit("work", five).Allowed)
+	parse(weekly)
+	book = open()
+	row := budgetJSON(book)()[0]
+	require.Equal(t, "readable", row.State)
+	require.Nil(t, row.FiveHour)
+	require.Equal(t, 65.0, row.Week.Left)
+	require.True(t, row.Headroom)
+	require.False(t, book.Headroom("work", five))
+	require.False(t, book.Headroom("work", core.BudgetRule{Floor: 65}))
+	require.True(t, book.Headroom("work", core.BudgetRule{Windows: []string{core.WindowWeek}, Floor: 64}))
+	now = now.Add(2 * time.Hour)
+	row = budgetJSON(book)()[0]
+	require.Equal(t, "unknown", row.State)
+	require.Nil(t, row.FiveHour)
+	require.Equal(t, 65.0, row.Week.Left)
+	require.True(t, book.Admit("work", core.BudgetRule{}).Bootstrap)
+	o.Accounts[0].Reader = "codex-subscription"
+	book = open()
+	parse(weekly)
+	require.Zero(t, book.Status("work").ReadAt)
+	require.False(t, book.Admit("work", core.BudgetRule{}).Allowed)
+}
