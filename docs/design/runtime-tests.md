@@ -715,6 +715,26 @@ The harness retains file metadata in memory and controls both homes.
 Inode equality cannot authenticate an account or detect an in-place
 edit. Durable recovery and fencing of untrusted peers remain open.
 
+#### Explicit logout after renewal (#685)
+
+Run the serialized worker command with `-run '^TestNativeLogout$'`.
+The app-server receives an explicit `account/logout` after two completed
+turns and one synthetic refresh. The local issuer checks that Codex
+attempts to revoke the replacement refresh token exactly once. It
+returns HTTP 200 in one case and HTTP 503 in the other.
+
+With Codex 0.179.0 both cases returned an empty success object.
+`account/read` reported no account and the login file was absent.
+The worker failed the admission check. The server still held the
+exclusive lease after logout and after the tmux client exited.
+Once the server stopped, the fixture recovered the lease and refused
+to transfer the missing login to the next home.
+
+Local logout alone cannot confirm provider revocation. Keep dispatch
+paused on uncertain ownership. Ordinary worker teardown preserves the
+login. This test uses no live account and does not exercise withdrawal
+during a running command.
+
 #### Managed tools after replacement (#601, #610)
 
 Run these Linux tests with the prerequisites above. They use the
@@ -797,9 +817,10 @@ Reopening the book after completion or cancellation must still show
 that reservation. The clock and provider are synthetic.
 
 The `stale-before-reset` case sends rate-limit headers on the first
-worker's final answer. The installed CLI writes a spent five-hour
-window and 85% remaining for the week. A live follower reads the
-rollout. After reopening the book with a one-hour stale limit, the
+worker's final answer. The synthetic provider reports 101.5% usage
+for the five-hour window and 15% for the week. A live follower reads
+the installed CLI's rollout and must report zero and 85% remaining,
+respectively. After reopening the book with a one-hour stale limit, the
 dispatcher must still hold the task one second before the five-hour
 reset. At reset the next worker runs the scheduled build and reports
 completion. The fixture advances the budget clock only.
