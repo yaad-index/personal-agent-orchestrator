@@ -466,7 +466,6 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		undo()
 		return core.Profile{}, err
 	}
-	prof.Provisioned = true
 	if seeded {
 		if _, err := skills.WriteBlock(dir, prof.Instructions, seedBlock, seedNote(seed, rec.Name)); err != nil {
 			undo()

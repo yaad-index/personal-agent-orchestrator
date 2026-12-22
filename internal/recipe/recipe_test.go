@@ -69,6 +69,8 @@ func TestInstantiateFillsNameWorkdirAndTranscript(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "tmp-a", p.Name)
+	assert.True(t, p.Provisioned)
+	assert.False(t, r.Profile.Provisioned)
 	assert.Equal(t, "/srv/pao/temp/tmp-a", p.Workdir)
 	assert.Equal(t, "/srv/pao/temp/tmp-a/.transcripts", p.Transcript.Path, "an empty transcript path is derived from the workdir by the backend")
 	assert.Equal(t, "run-agent --name 'tmp-a' --tools 'Read,Grep' --dir '/srv/pao/temp/tmp-a'", p.Startup.Command)
@@ -343,4 +345,23 @@ func TestARecipesInstructionsFileIsInsideItsWorkdir(t *testing.T) {
 	assert.Equal(t, "CLAUDE.md", r.Profile.Instructions)
 	_, err = parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  instructions: ../CLAUDE.md\n", 1))
 	assert.ErrorContains(t, err, "must be a file inside the working directory")
+}
+
+func TestCodexRecipeRequiresOperatorOwnedWorkdir(t *testing.T) {
+	_, err := parse(t, `name: researcher
+tags: [research]
+profile:
+  backend: codex
+  inherit: [instructions, mcp, skills, settings]
+  startup:
+    command: codex -c forced_login_method=chatgpt
+    ready_pattern: 'for shortcuts'
+    ready_timeout: 120s
+  transcript:
+    format: codex
+workdir:
+  files:
+    README.md: hello
+`)
+	require.ErrorContains(t, err, "codex requires an operator-owned workdir")
 }

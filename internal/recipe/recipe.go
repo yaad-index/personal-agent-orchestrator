@@ -134,6 +134,8 @@ func (r Recipe) Instantiate(name, workdir string, locate Locator) (core.Profile,
 	p.Account = r.AccountName()
 	p.Name = name
 	p.Workdir = workdir
+	// Backend checks must see the same workdir provenance at load and spawn.
+	p.Provisioned = true
 
 	cmdVars := map[string]string{"name": shell.Quote(name), "workdir": shell.Quote(workdir), "tools": shell.Quote(strings.Join(r.Tools, ","))}
 	rawVars := map[string]string{"name": name, "workdir": workdir, "tools": strings.Join(r.Tools, ",")}
