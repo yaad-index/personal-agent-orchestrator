@@ -979,9 +979,26 @@ provider waits for PAO's mirror to stream the prompt before returning
 the answer. Replay must match. Both agents launch again with their
 previous rollouts still present.
 
-With a shared sessions directory, each managed hook can read both
-earlier answers. With a private bind mount over `~/.codex/sessions` per
-agent, each hook finds only its own earlier answer there. This check
-covers JSONL visibility from the hook. It leaves SQLite, other history,
-credentials, model tool access, refresh, production gate enforcement
-and provider authorization for unattended work unverified.
+#### Check history beyond the current transcript (#705)
+
+The same command tests three layouts. After both rounds, each pane
+opens `codex resume --all`. A separate check searches the fixture files
+for each unique prompt marker, excluding the synthetic login.
+
+| Layout | What the test checks |
+| --- | --- |
+| Shared home | Both prior answers are readable from the hook. The native picker shows both agents’ sessions. Both prompt markers appear in shared history, the index and SQLite files. |
+| Private sessions directory | The hook finds only its own prior answer in the sessions directory. Both markers still appear in the shared history, index and SQLite files. |
+| Private history | The picker shows both sessions for the current agent and no peer marker. Each private history, index and database contains its own marker. Neither marker appears in the shared files scanned. |
+
+The last layout uses project-local `sqlite_home` and `log_dir` under a
+private mount. It also mounts a private `sessions` directory,
+`history.jsonl`, `session_index.jsonl` and the index lock at their
+native paths. The login stays in the shared directory.
+
+This is an experiment with a fresh disposable home. It does not hide
+pre-existing state in an operator’s home. A single-file mount can also
+block the atomic replacement used by [Codex index cleanup](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/rollout/src/session_index.rs#L75-L117).
+The test covers normal append and relaunch. It leaves archive and
+deletion, credential visibility and renewal, model tool access, the
+production gate and provider authorization for unattended work unverified.
