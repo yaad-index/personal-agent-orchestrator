@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -172,6 +174,36 @@ func LoadTemplates(dir string) (Templates, error) {
 	return out, nil
 }
 
+// resolveHome is side-effect free. Keep older profiles with an explicit
+// transcript and no workdir unchanged. Use a single alphanumeric path
+// component so backends that fold punctuation keep distinct transcripts.
+func (o Orchestrator) resolveHome(p *core.Profile) error {
+	if p.Transcript.Path != "" {
+		return nil
+	}
+	tr, ok := builtin.Table()[p.Backend].(backend.Transcripter)
+	if !ok || tr.TranscriptFormat() != p.Transcript.Format {
+		return nil
+	}
+	if p.Workdir == "" {
+		if !filepath.IsAbs(o.StateDir) {
+			return errors.New("assigning an agent home requires an absolute state_dir")
+		}
+		id := sha256.Sum256([]byte(p.User + "\x00" + p.Name))
+		p.Workdir = filepath.Join(o.StateDir, "homes", fmt.Sprintf("%x", id))
+		p.AssignedHome = true
+	}
+	if !filepath.IsAbs(p.Workdir) || filepath.Clean(p.Workdir) != p.Workdir {
+		return errors.New("deriving transcript.path requires a clean absolute workdir")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	p.Transcript.Path = tr.TranscriptDir(home, p.Workdir)
+	return nil
+}
+
 // ParseAgent reads an agent's file and resolves it over its template, checked
 // as the node checks an agent it is about to run.
 func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, error) {
@@ -184,6 +216,9 @@ func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, er
 		return core.Profile{}, fmt.Errorf("profile %q is no template in the profiles directory", in.Profile)
 	}
 	p := o.withWorkspace(in.Resolve(t))
+	if err := o.resolveHome(&p); err != nil {
+		return core.Profile{}, err
+	}
 	if err := checkProfile(p, o); err != nil {
 		return core.Profile{}, err
 	}

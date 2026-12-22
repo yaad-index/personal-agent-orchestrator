@@ -417,7 +417,7 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	switch {
 	case !draftName.MatchString(d.Name):
 		return "", fmt.Errorf("%w: name %q must be lowercase letters, digits, '-' or '_'", local.ErrInvalid, d.Name)
-	case !filepath.IsAbs(d.Workdir) || filepath.Clean(d.Workdir) != d.Workdir:
+	case d.Workdir != "" && (!filepath.IsAbs(d.Workdir) || filepath.Clean(d.Workdir) != d.Workdir):
 		return "", fmt.Errorf("%w: workdir must be an absolute path", local.ErrInvalid)
 	case d.Model != "":
 		return "", fmt.Errorf("%w: a model belongs to a template, not an agent: choose the template that runs the model", local.ErrInvalid)
@@ -441,10 +441,6 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 	if !slices.Contains(tags, user) {
 		tags = append(slices.Clone(tags), user)
 	}
-	transcript, ok := f.transcripts(backendName, d.Workdir)
-	if !ok {
-		return "", fmt.Errorf("%w: the node cannot tell where %s keeps transcripts", local.ErrInvalid, backendName)
-	}
 	q := func(s string) string {
 		b, _ := yaml.Marshal(s)
 		return strings.TrimSpace(string(b))
@@ -453,10 +449,16 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 		"name: " + d.Name + "\n" +
 		"profile: " + template + "\n" +
 		"user: " + user + "\n" +
-		"tags: [" + strings.Join(tags, ", ") + "]\n" +
-		"workdir: " + q(d.Workdir) + "\n" +
-		"transcript:\n" +
-		"  path: " + q(transcript) + "\n"
+		"tags: [" + strings.Join(tags, ", ") + "]\n"
+	if d.Workdir != "" {
+		transcript, ok := f.transcripts(backendName, d.Workdir)
+		if !ok {
+			return "", fmt.Errorf("%w: the node cannot tell where %s keeps transcripts", local.ErrInvalid, backendName)
+		}
+		text += "workdir: " + q(d.Workdir) + "\n" +
+			"transcript:\n" +
+			"  path: " + q(transcript) + "\n"
+	}
 	if _, err := f.parse([]byte(text)); err != nil {
 		return "", err
 	}

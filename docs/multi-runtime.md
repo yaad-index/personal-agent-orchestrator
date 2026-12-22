@@ -137,8 +137,8 @@ startup:
   ready_timeout: 120s
 ```
 
-Before starting an agent with patches or shell commands, create the
-workdir and use its canonical absolute path. Pao refuses symlinked
+If you set a workdir for patches or shell commands, create it before
+launch and use its canonical absolute path. Pao refuses symlinked
 paths, the filesystem root and directories that contain, equal or
 sit inside `$HOME/.pao.codex`. That private tree holds credentials,
 hook configuration and session history. A sibling project such as
@@ -294,9 +294,8 @@ restart, so plan for that when rotating a directly inherited key.
 ### Create the agent
 
 Create `agents/research.yaml` beside `agents/notes.yaml`. The path below
-assumes the exact home and workdir shown. For different paths use
-**New agent** in the UI to compute the transcript directory or follow
-the [path instructions](agents.md#running-a-configured-codex-agent).
+assumes the exact home and workdir shown. Omit `transcript` to derive it automatically.
+Omit both `workdir` and `transcript` for a [pao-assigned agent home](agents.md#running-a-configured-codex-agent).
 
 ```yaml
 # agents/research.yaml
