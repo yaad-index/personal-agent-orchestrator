@@ -22,28 +22,21 @@ type EgressProfile struct {
 	Pass []string `yaml:"pass"`
 }
 
-// EgressPolicy is everything an agent's outbound traffic may reach. A host on
-// neither list is refused.
+// EgressPolicy configures credential delivery over default-pass egress (ADR-0125).
 type EgressPolicy struct {
-	// Pass lists hosts reached through an untouched tunnel: the connection is
-	// not intercepted and no credential is put into it.
+	// Pass retains legacy explicit pass hosts for configuration compatibility.
 	Pass []string
 	// Inject lists the credentials put into the agent's calls on its behalf.
 	Inject []InjectRule
 	// SSH, when set, carries the agent's ssh (ADR-0104 point 5).
 	SSH *SSHReach
-	// Open, for an agent that is not confined, reaches every host the policy
-	// does not intercept, at any port, and is served on loopback: only the
-	// agent's https is sent through it, and only a call carrying a
-	// placeholder is touched (ADR-0109).
+	// Open serves an unconfined agent on loopback. Only its HTTPS goes through the proxy.
 	Open bool
 }
 
-// SSHReach is the ssh an agent's proxy carries: to the hosts its tags name,
-// and to another host on port 22 the operator allows (point 6), with the
-// node's key served on an agent socket and its host keys.
+// SSHReach restricts signing with the node key independently of transport.
 type SSHReach struct {
-	// Hosts are the hosts it reaches unasked, each address:port.
+	// Hosts lists authorized signing destinations including the port.
 	Hosts []string
 	// Key names the secret holding the private key the agent connects with.
 	Key string

@@ -54,8 +54,7 @@ type Bundle struct {
 	// agent carrying it runs in the most restrictive of the modes its file and
 	// its tags set (point 5). Empty carries none.
 	Mode core.Mode `yaml:"mode"`
-	// SSH are the hosts a confined agent carrying the tag reaches over its
-	// own ssh, unasked, each address[:port], 22 by default (ADR-0104 point
+	// SSH lists destinations eligible for signing with the node key, each address[:port], 22 by default (ADR-0104 point
 	// 5). It is apart from Exec's hosts: an exec tag does not widen to a
 	// shell.
 	SSH []string `yaml:"ssh"`
