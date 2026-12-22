@@ -1,7 +1,7 @@
 // Package egresstest is the contract any Connectivity driver passes (ADR-0039):
 // a host a secret is for gets the real value while the agent holds only the
 // placeholder, an echo of the value never reaches the agent, a tunnelled host
-// is reached untouched, everything else is refused, and the value never
+// is reached untouched by default, and the value never
 // appears in what the driver logs.
 package egresstest
 
@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -190,26 +191,17 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 		require.NotNil(t, got.tls)
 		assert.Equal(t, up.rootName, got.tls.PeerCertificates[0].Issuer.CommonName, "the agent sees the host's own certificate")
 	})
-	t.Run("any other host is refused", func(t *testing.T) {
-		_, err := client.Get("https://other.test/echo")
-		require.Error(t, err)
+	t.Run("an unlisted host passes without injection", func(t *testing.T) {
+		got := up.get(t, client, "https://other.test/echo", "Authorization", "Bearer "+phA)
+		assert.Equal(t, "Bearer "+phA, got.seen)
 	})
-	t.Run("a request that is not a tunnel is refused", func(t *testing.T) {
-		c, err := net.Dial("unix", eg.Socket)
-		require.NoError(t, err)
-		defer func() { _ = c.Close() }()
-		_, err = io.WriteString(c, "GET http://a.test:443/echo HTTP/1.1\r\nHost: a.test:443\r\nAuthorization: Bearer "+phA+"\r\n\r\n")
-		require.NoError(t, err)
-		line := readLine(t, c)
-		assert.Contains(t, line, "403")
-	})
-	t.Run("a port other than 443 is refused", func(t *testing.T) {
+	t.Run("a port other than 443 passes", func(t *testing.T) {
 		c, err := net.Dial("unix", eg.Socket)
 		require.NoError(t, err)
 		defer func() { _ = c.Close() }()
 		_, err = io.WriteString(c, "CONNECT a.test:8443 HTTP/1.1\r\nHost: a.test:8443\r\n\r\n")
 		require.NoError(t, err)
-		assert.Contains(t, readLine(t, c), "403")
+		assert.Contains(t, readLine(t, c), "200")
 	})
 	t.Run("nothing logged carries a value", func(t *testing.T) {
 		logged := logBuf.String()
@@ -449,4 +441,10 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// LookupPublic routes test names to a documentation address. The fixture
+// dialer then connects to the local test server without using external DNS.
+func LookupPublic(context.Context, string, string) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
 }
