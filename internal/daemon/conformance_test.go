@@ -221,3 +221,79 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	require.NotContains(t, node.Agents[0].LoginIssue, "private-diagnostic")
 	require.False(t, tmuxHasSession(t, n, "research"))
 }
+
+func TestAssignedHomeLaunch(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", rand.Text())
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	var dir string
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		template := core.Profile{Backend: "codex", Inherit: []string{"instructions", "mcp", "settings", "skills"},
+			Startup:    core.Startup{Command: "codex --sandbox workspace-write", ReadyPattern: "READY>", ReadyTimeout: 3 * time.Second},
+			Transcript: core.Transcript{Format: "codex"}}
+		p, err := config.ParseAgent([]byte("name: research\nuser: alice\nprofile: cx\ntags: [team, alice]\n"), config.Templates{"cx": template}, cfg.Orchestrator)
+		require.NoError(t, err)
+		dir = p.Workdir
+		require.NoDirExists(t, dir)
+		cfg.Profiles[0] = p
+	})
+	ctx := t.Context()
+	require.NoDirExists(t, dir)
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	require.DirExists(t, dir)
+	marker := filepath.Join(dir, "project.txt")
+	require.NoError(t, os.WriteFile(marker, []byte("kept"), 0600))
+	n.restartInPlace(t)
+	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
+	data, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.Equal(t, "kept", string(data))
+	rep, err := n.client.Post(ctx, "human", "ping", "name", "research")
+	require.NoError(t, err)
+	require.Empty(t, rep.Results[0].Error)
+	require.Equal(t, "echo: [human]: ping", n.next(t).Text)
+	require.NoError(t, n.client.AgentAction(ctx, "research", "stop"))
+}
+
+func TestAssignedHomeMounts(t *testing.T) {
+	confine, ok := confining(t)
+	if !ok {
+		t.Skip("requires user namespaces")
+	}
+	home, project, bin := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	probe := `test "$(ls -d "$HOME"/.pao.codex/*/live)" = "$CODEX_HOME"
+test "$(ls -d ../*)" = "../${PWD##*/}"
+echo "$PWD" > "mounted/$PAO_AGENT"
+`
+	cli := strings.Replace(rolloutCLI, `cd "$CODEX_HOME"`, probe+`cd "$CODEX_HOME"`, 1)
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "codex"), []byte(cli), 0700))
+	dirs := map[string]string{}
+	n := startNodeWith(t, map[string]string{"north": "", "south": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {Mounts: []config.TagMount{{Folder: project, Mode: config.MountReadWrite, At: "mounted", Concurrent: true}}}}
+		template := core.Profile{Backend: "codex", Inherit: []string{"instructions", "mcp", "settings", "skills"},
+			Startup:    core.Startup{Command: "codex --sandbox workspace-write --enable shell_tool", ReadyPattern: "READY>", ReadyTimeout: 4 * time.Second},
+			Transcript: core.Transcript{Format: "codex"}}
+		for i, agent := range cfg.Profiles {
+			p, err := config.ParseAgent([]byte("name: "+agent.Name+"\nuser: alice\nprofile: cx\ntags: [team, alice]\nmode: auto\n"), config.Templates{"cx": template}, cfg.Orchestrator)
+			require.NoError(t, err)
+			dirs[p.Name] = p.Workdir
+			cfg.Profiles[i] = p
+		}
+	}, confine)
+	require.NotEqual(t, dirs["north"], dirs["south"])
+	for name, dir := range dirs {
+		require.NoError(t, n.client.AgentAction(t.Context(), name, "start"))
+		got, err := os.ReadFile(filepath.Join(project, name))
+		require.NoError(t, err)
+		require.Equal(t, dir+"\n", string(got))
+		require.NoFileExists(t, filepath.Join(dir, "mounted", name))
+	}
+	for name := range dirs {
+		require.NoError(t, n.client.AgentAction(t.Context(), name, "stop"))
+	}
+}

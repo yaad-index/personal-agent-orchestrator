@@ -385,3 +385,72 @@ transcript:
 	require.NoError(t, err)
 	require.Equal(t, "Review books.\n", string(b))
 }
+
+func TestAssignedAgentHomes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	f, reg, _ := profileSetup(t)
+	f.orch.StateDir = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(f.templates, "cx.yaml"), []byte(`backend: codex
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex --sandbox workspace-write
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+`), 0600))
+	var dirs, transcripts []string
+	for _, profile := range []string{"cc", "cx"} {
+		for _, suffix := range []string{"-one", "_one"} {
+			name := profile + suffix
+			text, err := f.Draft(local.ProfileDraftJSON{Name: name, Profile: profile})
+			require.NoError(t, err)
+			require.NotContains(t, text, "workdir:")
+			require.NotContains(t, text, "transcript:")
+			_, err = f.Create(text)
+			require.NoError(t, err)
+			p, _, ok := reg.Lookup(name)
+			require.True(t, ok)
+			require.True(t, p.AssignedHome)
+			require.Equal(t, filepath.Join(f.orch.StateDir, "homes"), filepath.Dir(p.Workdir))
+			require.NoDirExists(t, p.Workdir)
+			require.NotContains(t, dirs, p.Workdir)
+			require.NotContains(t, transcripts, p.Transcript.Path)
+			dirs = append(dirs, p.Workdir)
+			transcripts = append(transcripts, p.Transcript.Path)
+			reloaded, err := f.parse([]byte(text))
+			require.NoError(t, err)
+			require.Equal(t, p.Workdir, reloaded.Workdir)
+			require.Equal(t, p.Transcript.Path, reloaded.Transcript.Path)
+			changed, err := f.parse([]byte(strings.ReplaceAll(text, "alice", "bob")))
+			require.NoError(t, err)
+			require.NotEqual(t, p.Workdir, changed.Workdir)
+			wd := t.TempDir()
+			explicit, err := f.parse([]byte(text + "workdir: " + wd + "\n"))
+			require.NoError(t, err)
+			require.False(t, explicit.AssignedHome)
+			require.Equal(t, wd, explicit.Workdir)
+			expected, ok := f.transcripts(p.Backend, wd)
+			require.True(t, ok)
+			require.Equal(t, expected, explicit.Transcript.Path)
+		}
+	}
+}
+
+func TestAssignedAgentHomeRefusesLinks(t *testing.T) {
+	for _, parent := range []bool{false, true} {
+		root := filepath.Join(t.TempDir(), "homes")
+		dir := filepath.Join(root, "agent")
+		target := t.TempDir()
+		path := root
+		if !parent {
+			require.NoError(t, os.Mkdir(root, 0700))
+			path = dir
+		}
+		require.NoError(t, os.Symlink(target, path))
+		require.Error(t, prepareAssignedHome(dir))
+		files, err := os.ReadDir(target)
+		require.NoError(t, err)
+		require.Empty(t, files)
+	}
+}

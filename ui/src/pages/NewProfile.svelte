@@ -51,8 +51,9 @@
   <form class="stack" onsubmit={submit}>
     <label for="name">Agent name</label>
     <input id="name" bind:value={name} placeholder="notes" required />
-    <label for="workdir">Working directory</label>
-    <input id="workdir" bind:value={workdir} placeholder="/home/you/agents/notes" required />
+    <label for="workdir">Working directory (optional)</label>
+    <input id="workdir" bind:value={workdir} placeholder="Let PAO create a private directory" />
+    <p class="muted small">Leave blank for a private agent home. Tag mounts appear inside it. To use an existing directory, enter its absolute path.</p>
     <label for="template">Template</label>
     <select id="template" bind:value={profile} required>
       {#if choices.length !== 1}<option value="" disabled>Choose a template</option>{/if}
@@ -61,6 +62,6 @@
     {#if choices.length === 0 && !error}<p class="muted">The node has no template in its profiles directory to make an agent on yet.</p>{/if}
     <TagPicker bind:value={tags} mode="known" legend="Tags" onLost={onLost} />
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <button type="submit" disabled={busy || !name.trim() || !workdir.trim() || !profile}>{busy ? "Working…" : "Continue"}</button>
+    <button type="submit" disabled={busy || !name.trim() || !profile}>{busy ? "Working…" : "Continue"}</button>
   </form>
 </section>
