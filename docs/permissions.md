@@ -109,7 +109,7 @@ The level is a seatbelt against the agent's mistakes, not a fence: it reads the 
 
 An action auto or skip mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
 
-The confinement is the fence. An agent in auto or skip mode runs confined, as a task-agent does: its network is its own proxy's, passing its backend's model host and the hosts its profile names, and pao's state is hidden from it. On top of that it sees none of pao's home but what it needs to run:
+The confinement is the fence. An agent in auto or skip mode runs confined, as a task-agent does: it reaches the network through its own proxy and pao's state is hidden from it. On top of that it sees none of pao's home but what it needs to run:
 - its working directory and its inbox;
 - what its backend keeps in that home (for Claude Code, `~/.claude` and `~/.claude.json`);
 - read-only: the `pao` binary its gate hook runs, the program its profile starts, its backend's user settings, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
@@ -120,9 +120,21 @@ Inside the confinement, only pao's own user is mapped, so host root is not: `sud
 
 Auto and skip are in effect only for a session that started confined. Where the node can't confine (no unprivileged user namespaces), or an agent is put in auto or skip mode while it runs, it is asked as in ask mode until it is started confined. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a confined agent back with its proxy served again where it was.
 
+### Outbound connections
+
+The proxy forwards HTTP and accepts CONNECT tunnels to public destinations by default (ADR-0125). Package downloads and web requests need no profile entry or prompt. CONNECT can carry any protocol. The proxy fills placeholders only on the configured HTTPS hosts. The node log records the agent, run, host, port and connected IP for each outbound connection. The proxy does not cache content.
+
+The proxy checks the resolved address on every new connection, including redirect destinations. It blocks loopback, private, shared carrier, link-local, metadata and node addresses, including the proxy bridge. These blocks take precedence over injection, SSH tags and legacy pass lists. Use `egress_lan` in the node configuration to block additional LAN ranges.
+
+```yaml
+egress_lan: [192.0.2.0/24, "2001:db8:1::/48"]
+```
+
+A compromised agent can send readable files, direct-mode login tokens and secrets delivered as values to any permitted destination. Limit what each agent can read.
+
 ### An agent's own ssh
 
-An agent in auto or skip mode can run `ssh` itself, to the hosts its tags name (ADR-0104). Give the node a key for it, and name hosts on a tag:
+An agent in auto or skip mode can use the node’s key for SSH to destinations its tags name. Configure the key, trusted host keys and a tag together.
 
 ```yaml
 secrets:
@@ -131,18 +143,19 @@ secrets:
 ssh:
   key: agent-ssh
   known_hosts: |
-    192.168.1.9 ssh-ed25519 AAAA...
+    build.example ssh-ed25519 AAAA...
+    [files.example]:2222 ssh-ed25519 AAAA...
 
 tags:
   homelab:
-    ssh: [192.168.1.9, "nas.lan:2222"]
+    ssh: [build.example, "files.example:2222"]
 ```
 
 - `ssh.key` names a secret holding a private key, which is no other credential: not an exec host's key, not injected. pao holds it in memory and serves it to each agent on an agent socket, which only signs. The key itself is never in the agent's view. Authorize its public key on the hosts, for the user the agent should log in as.
-- `ssh.known_hosts` are the host keys the agent's ssh trusts, beside every exec host's under `hosts`. A host with no line here is not reached: the first key a host offers is never trusted. For a port other than 22, write the line as `[address]:port`.
+- `ssh.known_hosts` are the host keys the agent's ssh trusts, beside every exec host's under `hosts`. The signing socket refuses unknown host keys. For a port other than 22, write the line as `[address]:port`.
 - A tag's `ssh` lists hosts by address, `address` or `address:port` (22 by default). It is apart from the tag's `exec` hosts, so an exec tag doesn't widen to a shell.
 
-Inside its view the agent's `~/.ssh` is pao's, read-only: a configuration that sends every host through the agent's proxy, the host keys, and the agent socket. A host one of its tags names is reached unasked. A host on port 22 that no tag names is put to you once, naming the agent and the host. An allow holds for that agent and that host for 30 minutes, in memory only. A deny, or no answer in time, refuses it, and the next try asks again. Any other port is refused.
+The read-only `~/.ssh` contains the proxy configuration, trusted host keys and signing socket. The socket authorizes the node key only for a live SSH session to an exact tagged host and port. The client must support SSH agent session binding. A different port, an untagged host or an unverifiable session gets no signature. There is no temporary host grant or outbound prompt. A tunnel alone grants no use of the key.
 
 Once the agent is on a host, what it does there is the remote user's to bound: scope the key's account. What a line sends to a host that would destroy it or raise privilege is red, and put to you in every mode (ADR-0105).
 

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,13 +78,23 @@ func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler,
 	return env
 }
 
+func fixtureLookup(want string) func(context.Context, string, string) ([]netip.Addr, error) {
+	return func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		if host != want {
+			return nil, fmt.Errorf("unexpected destination %q", host)
+		}
+		return egresstest.LookupPublic(ctx, network, host)
+	}
+}
+
 func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string, responses http.Handler, fills *atomic.Int32) []string {
 	t.Helper()
 	addr, roots := egresstest.StartTLS(t, responses)
 	proxy := &egress.Driver{
 		Dir: t.TempDir(), UpstreamRoots: roots,
+		LookupNetIP: fixtureLookup("a.test"),
 		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
-			if host != "a.test:443" {
+			if host != "192.0.2.1:443" {
 				return nil, fmt.Errorf("unexpected destination %q", host)
 			}
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
@@ -139,12 +150,13 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
 
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
-	proxy := &egress.Driver{Dir: t.TempDir(), Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
-		if host != "chatgpt.com:443" {
-			return nil, fmt.Errorf("unexpected destination %q", host)
-		}
-		return (&net.Dialer{}).DialContext(ctx, network, addr)
-	}}
+	proxy := &egress.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),
+		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
+			if host != "192.0.2.1:443" {
+				return nil, fmt.Errorf("unexpected destination %q", host)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		}}
 	eg, err := proxy.Open(t.Context(), p.Name, core.EgressPolicy{Open: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, proxy.Close(p.Name)) })
