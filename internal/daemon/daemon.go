@@ -342,6 +342,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// A secret with tags is put into an agent's calls only while the agent
 	// carries one of them, read at each request (ADR-0109).
 	egressPl.drv.Carries = carried
+	egressPl.drv.SSHHosts = func(agent string) []string { return cfg.Orchestrator.SSHHosts(carried(agent)) }
 	egressPl.home, _ = os.UserHomeDir()
 	egressPl.binds = func(p core.Profile) (rw, ro []string) { return backends.Table().HomeBinds(p, egressPl.home) }
 	egressPl.kept = keptDirs
@@ -637,7 +638,6 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	for _, u := range upstreams {
 		u.WithForms(formConfirmer{gate: gt})
 	}
-	egressPl.drv.AskSSH = askSSH(gt)
 	gateLn, err := gate.Listen(gateSock)
 	if err != nil {
 		return err
@@ -827,6 +827,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		}
 	}
 	dispatcher.OneOffs = taskOneOffs{mgr: mgr, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
+	dispatcher.UserOf = func(agent string) string {
+		p, _, _ := reg.Lookup(agent)
+		return p.User
+	}
 	dispatcher.SecretPath = secrets.Path
 	triggers.Warn, triggers.Tell = warnOperators, remindOwner(layer, notifyLabel)
 	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))

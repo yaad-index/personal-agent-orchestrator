@@ -737,3 +737,51 @@ func TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff(t *testing.T) {
 	assert.Contains(t, got.Log[len(got.Log)-1].Text, "git checkout pull/7/head of", "the one-off fetched the task's checkout")
 	assert.Equal(t, "pull/7/head", got.Attachments.Checkout)
 }
+
+// An agent may launch a child for a task with a grant on temp alone.
+// The manager supplies alice as the user's tag after checking the recipe.
+func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
+	ctx := t.Context()
+	no := false
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "temp")
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0700))
+		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0600))
+		cfg.Orchestrator.RecipesDir = rdir
+		// Only the recipe has headroom, so boss cannot take its own task.
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
+	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
+	grant := local.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "temp"}
+	_, err := n.client.AddGrant(ctx, grant)
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Second)
+	id, err := task.NewID(now)
+	require.NoError(t, err)
+	st := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
+	require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Title: "Build", Description: "Build it.", Done: "Built.", Tags: []string{"temp"}, Owner: "agent:boss", Status: task.Open, Created: now, Updated: now}))
+	var questions []local.QuestionJSON
+	require.Eventually(t, func() bool {
+		questions, err = n.client.Questions(ctx)
+		return err == nil && len(questions) > 0
+	}, 5*time.Second, 50*time.Millisecond)
+	require.Len(t, questions, 1)
+	require.Equal(t, "pao.spawn", questions[0].Tool)
+	require.NoError(t, n.client.Decide(ctx, questions[0].ID, "allow", ""))
+	var got local.TaskJSON
+	require.Eventually(t, func() bool {
+		got, err = n.client.Task(ctx, id)
+		return err == nil && got.Assignee != ""
+	}, 10*time.Second, 50*time.Millisecond)
+	require.True(t, got.OneOff)
+	require.Equal(t, task.Assigned, got.Status)
+	require.True(t, tmuxHasSession(t, n, got.Assignee))
+	_, err = n.client.RemoveGrant(ctx, grant)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		got, err = n.client.Task(ctx, id)
+		return err == nil && got.Status == task.Paused
+	}, 5*time.Second, 50*time.Millisecond)
+	require.Contains(t, fmt.Sprint(got.Log), `no longer holds tag "temp"`)
+}

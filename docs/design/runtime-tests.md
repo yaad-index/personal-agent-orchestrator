@@ -142,7 +142,7 @@ PAO_LIVE_CONFIG=/absolute/path/to/pao.yaml PAO_LIVE_AGENTS=research \
 | Daemon adoption | Record the pane PID privately through tmux's display-message command with format `#{pane_pid}`. [Restart the service](../running.md) with tmux preserved. Verify the same PID and running agent, then probe again. |
 | Headless and reauthentication | Stop the test agent. Use the same private home and file store for `codex logout`. Verify start fails and `pao agents --all` gives the correct workspace and home. Run that command with `--device-auth` privately. Start again and probe. Verify the diagnostic clears. If browser login is unavailable, begin with device login and repeat after logout. |
 | Concurrent isolation | Start a second independently signed-in agent in a different workspace. Check each selected workspace privately. Run one probe with `PAO_LIVE_AGENTS=research,second` while both agents run. |
-| Confined egress | On a [confinement-capable host](../permissions.md), set the disposable agent to auto before restart and use a closed egress policy with no extra hosts. Verify `pao agent mode research` reports no fallback to ask. Probe before and after daemon adoption. Verify the agent proxy permits the subscription hosts and denies an unlisted test destination using the node's network diagnostics. Restore the original mode and restart. |
+| Confined egress | On a [confinement-capable host](../permissions.md), set the disposable agent to auto before restart and leave the profile pass list empty. Verify `pao agent mode research` reports no fallback to ask. Probe before and after daemon adoption. Verify the proxy permits the subscription hosts and a public test destination, refuses a private address, and logs successful connections with the agent, run, host and port. Restore the original mode and restart. |
 
 Stop test agents and sign out of disposable homes when finished. Retain
 only the pao revision, Codex, tmux and Go versions, and a pass, fail or
@@ -508,16 +508,18 @@ PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
 
 The test builds pao and runs each server through `egress-exec`.
 Codex uses its built-in provider and native renewal URL. Test-only
-dialers connect the allowed hostnames to local TLS fixtures. PAO
+resolvers map the simulated routes to numeric addresses and test dialers
+connect only to local TLS fixtures. PAO
 passes the encrypted connections through without injecting credentials.
-The writer can reach chatgpt.com and auth.openai.com. The reader can
+Under these fixture routes the writer can reach chatgpt.com and
+auth.openai.com. The reader can
 reach only chatgpt.com. Its private home has a read-only bind mount of
 the writer's synthetic login file.
 
 Each inference fixture waits for the other role to use the old bearer
 before returning simulated expiry. Both roles must have completed a
-turn before this barrier. The reader's native renewal refusal must
-appear before the test makes any explicit retry probes.
+turn before this barrier. After expiry the reader must try to resolve
+the issuer before the test makes any explicit retry probes.
 
 Results from three runs on Linux with Codex 0.179.0 and tmux 3.4
 
@@ -526,19 +528,19 @@ Results from three runs on Linux with Codex 0.179.0 and tmux 3.4
 | Initial authenticated inference and simultaneous expiry | Both roles |
 | Successful token exchanges across one generation | Exactly one |
 | Writer recovery | Login inode replaced and same thread continued |
-| Reader renewal | Native request and two further tunnel probes denied |
-| Empty allowlist | Both hosts denied |
+| Reader renewal | Issuer lookup observed and two tunnel probes denied |
+| All fixture destinations resolve to loopback | Both hosts denied |
 | Missing socket argument | Refused before the child ran |
 | Reader fallback probe to api.openai.com | Denied |
 | Restart reader with a new mount and resume by exact ID | First answer retained and new turn authenticated |
 | Synthetic access and original refresh markers in rollouts | None found |
 
-**Go for the tested routing only.** Host filtering depends on the
-issuer being separate from every allowed inference destination. A
-pass-through tunnel cannot distinguish paths on the same host. Verify
-actual workspace routing before enabling any profile. The fallback
-and retry probes exercise the policy directly. They do not enumerate
-every possible provider route.
+**Production limitation.** Since ADR 0125, public destinations pass
+by default. The profile pass list cannot restrict renewal to one writer.
+This test maps unavailable routes to loopback and checks that the
+proxy rejects those inward connections. It counts reader issuer lookups
+and checks refusal separately with explicit CONNECT probes. It does
+not establish production isolation. Keep shared logins disabled.
 
 The reader's expired turn was interrupted. The test sent a new prompt
 after resume and never automatically replayed the old one. Production
@@ -645,11 +647,88 @@ edit. Durable recovery and fencing of untrusted peers remain open.
 
 #### Managed tools after replacement (#601, #610)
 
-The successor in both serialized tests receives the same shell write
-through the native tool path with unattended approvals. A read-only
-managed policy allows it in TestNativeSerialized and rejects it in
-TestNativeInterrupted. Check the hook marker, actual file contents or
-absence, and tool result in the new rollout separately from the final
-assistant answer. These positive and negative controls exercise a
-known fixture policy. Production still needs preflight verification of
-policy and identity before delivery and adoption.
+Run these Linux tests with the prerequisites above. They use the
+installed Codex CLI, tmux, make, Python 3 and the locally built pao binary. All
+subscription traffic terminates at the synthetic provider.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^Test(WorkerPreflight|ManagedGatePreflight|NativeSerialized|NativeInterrupted|NativeTaskGate)$' \
+  ./internal/backend/codex
+```
+
+The worker gets an isolated home and a writable project. The tool
+sandbox has minimal system reads, read access to the native executable,
+write access to `/work` and networking disabled. Empty read-only mounts hide the project's
+`.codex` and `.agents` directories, including a conflicting project setting
+that disables shell tools. Before opening the tmux client the test calls
+`hooks/list` for `/work`. It requires one enabled, synchronous, managed
+PreToolUse command matching every tool, with the expected source, command
+and timeout. Missing metadata, warnings or errors stop the test.
+
+The fixture checks the synthetic user and workspace through
+`account/read`. It inspects `config/read` for the expected provider,
+login method, shell settings and filesystem and network permissions.
+The project and system configuration layers must be empty. No plugins
+or MCP servers are expected in this fixture.
+
+On a fresh start the server must report no threads and pao must find no
+rollout. After each completed turn a new inspection connection checks
+the same socket path and inode, managed hook, configuration and identity.
+The single idle thread from `thread/list` must match the rollout ID and
+path found by pao. The old binding must reject the successor socket even
+though the successor has the same owner. Synthetic response tests also
+cover a different member of the workspace, extra grants, unexpected
+configuration, incomplete history and a busy thread.
+
+The command invokes `pao hook --backend=codex` against a private gate
+socket. The gate uses the existing exact command rules with no operator
+available. Task ownership alone never authorizes a shell command. The
+fixture stores the approved command components before launch. The
+successor must report the expected tool outcome in its rollout and
+produce the corresponding filesystem effect.
+
+| Case | Expected result |
+|---|---|
+| TestNativeSerialized | The approved command copies a Python implementation into place and runs `make test` unattended |
+| TestNativeInterrupted | An explicit deny overrides the remembered permission |
+| TestNativeTaskGate/changed-argument | Changing the source file requires fresh permission and leaves no output |
+| TestNativeTaskGate/gate-unavailable | An unreachable gate denies the write |
+
+The Python test checks the result and verifies that the login file,
+gate socket and app-server socket are absent from this shell sandbox.
+The earlier socket observation in #620 used a broader filesystem
+profile. The server itself still has access to the login and socket.
+
+This tests an inspection reconnect with a fixed synthetic owner and
+one shell tool. Task ownership, daemon adoption, revocation, every
+repository setting source and provider authorization remain unverified.
+Production temporary recipes remain disabled.
+
+#### Scheduled one-off handoff (#602)
+
+Use the same prerequisites plus zstd to decode local Responses requests.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeScheduled$' ./internal/backend/codex
+```
+
+A due operator schedule creates one task across repeated passes. The
+dispatcher requests a temporary worker while the fixture replaces the
+previous server after a synthetic credential refresh. The fixture supplies
+the worker at the OneOffs interface and simulates account headroom.
+The dispatcher delivers the brief through the existing tmux driver.
+
+This case adds one authenticated local pao MCP server. Only `report_task`
+is enabled and preapproved in the native client. The managed hook and
+pao task service still check the request. The shell uses the existing
+exact command rules. The test checks the build, native tool discovery,
+completion through MCP, transcript replay, archival and harvested code.
+Canceling during startup must prevent delivery and leave no rollout or
+result file. Both cases check worker removal and token revocation.
+
+This exercises the dispatcher with a test launcher. Production recipe
+admission, daemon restart and live subscription behavior remain unverified.

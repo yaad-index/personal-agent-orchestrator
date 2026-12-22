@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ import (
 // Orchestrator is the node-level config. Sources, channels, routing and
 // credentials join it as the milestones that need them land.
 type Orchestrator struct {
+	EgressLAN []netip.Prefix `yaml:"egress_lan,omitempty"`
 	// Node names this node.
 	Node string `yaml:"node"`
 	// Managed names the file pao manages beside this one (ADR-0055): the
