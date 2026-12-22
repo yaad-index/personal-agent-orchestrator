@@ -706,6 +706,26 @@ The harness retains file metadata in memory and controls both homes.
 Inode equality cannot authenticate an account or detect an in-place
 edit. Durable recovery and fencing of untrusted peers remain open.
 
+#### Explicit logout after renewal (#685)
+
+Run the serialized worker command with `-run '^TestNativeLogout$'`.
+The app-server receives an explicit `account/logout` after two completed
+turns and one synthetic refresh. The local issuer checks that Codex
+attempts to revoke the replacement refresh token exactly once. It
+returns HTTP 200 in one case and HTTP 503 in the other.
+
+With Codex 0.179.0 both cases returned an empty success object.
+`account/read` reported no account and the login file was absent.
+The worker failed the admission check. The server still held the
+exclusive lease after logout and after the tmux client exited.
+Once the server stopped, the fixture recovered the lease and refused
+to transfer the missing login to the next home.
+
+Local logout alone cannot confirm provider revocation. Keep dispatch
+paused on uncertain ownership. Ordinary worker teardown preserves the
+login. This test uses no live account and does not exercise withdrawal
+during a running command.
+
 #### Managed tools after replacement (#601, #610)
 
 Run these Linux tests with the prerequisites above. They use the

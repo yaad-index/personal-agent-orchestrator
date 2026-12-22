@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -74,4 +75,29 @@ func TestInterruptedLoginMove(t *testing.T) {
 			require.Equal(t, before, after)
 		})
 	}
+}
+
+// Logout is explicit here. Normal worker teardown must preserve the login.
+func TestNativeLogout(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) { runRenewal(t, logoutAccepted) })
+	t.Run("unavailable", func(t *testing.T) { runRenewal(t, logoutUnavailable) })
+}
+
+func checkFixtureLogout(t *testing.T, socket string) {
+	t.Helper()
+	c, _ := inspectFixtureServer(t, socket)
+	defer func() { _ = c.Close() }()
+	result := fixtureRPC(t, c, "account/logout", nil)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(result, &fields))
+	require.NotNil(t, fields)
+	require.Zero(t, len(fields))
+	raw := fixtureRPC(t, c, "account/read", map[string]bool{"refreshToken": false})
+	var status struct {
+		Account            json.RawMessage
+		RequiresOpenAIAuth bool
+	}
+	require.NoError(t, json.Unmarshal(raw, &status))
+	require.True(t, status.RequiresOpenAIAuth)
+	require.True(t, string(status.Account) == "null", "native login is still present")
 }
