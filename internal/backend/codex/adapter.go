@@ -117,8 +117,12 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 	if !startup.MatchString(p.Startup.Command) {
 		return zero, errors.New("expected " + startupUsage)
 	}
-	if p.Provisioned || l.Login || l.Memory != "" || len(p.DisabledTools()) != 0 {
-		return zero, errors.New("codex does not support provisioned settings isolation, account login injection, memory mounts or tool exclusions")
+	if p.Provisioned || l.Login || l.Memory != "" {
+		return zero, errors.New("codex does not support provisioned settings isolation, account login injection or memory mounts")
+	}
+	overrides, err := toolOverrides(p)
+	if err != nil {
+		return zero, err
 	}
 	if l.Hook == "" {
 		return zero, backend.ErrNoHook
@@ -234,8 +238,10 @@ enabled = false`, profile, binary, p.Workdir, access)
 				" -c allow_login_shell=false -c shell_environment_policy.inherit=core"
 		} else {
 			sandbox = `sandbox_mode = "workspace-write"`
-			launch += " -c features.shell_tool=false" +
-				" -c 'sandbox_workspace_write.writable_roots=[]' -c sandbox_workspace_write.exclude_slash_tmp=true" +
+			if !strings.Contains(overrides, "features.shell_tool=false") {
+				launch += " -c features.shell_tool=false"
+			}
+			launch += " -c 'sandbox_workspace_write.writable_roots=[]' -c sandbox_workspace_write.exclude_slash_tmp=true" +
 				" -c sandbox_workspace_write.exclude_tmpdir_env_var=true"
 		}
 	}
@@ -250,6 +256,10 @@ memories = false
 [projects.%q]
 trust_level = "trusted"
 `, sandbox, approval, provider, shellEnabled(p), p.Workdir)
+	if overrides != "" {
+		config = toolMarker + overrides + "\n" + config
+		launch += overrides
+	}
 	hook := map[string]any{
 		"type":    "command",
 		"command": l.Hook + " || exit 2",

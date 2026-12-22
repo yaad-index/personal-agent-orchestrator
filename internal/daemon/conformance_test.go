@@ -32,6 +32,10 @@ if [ -f auth.json ]; then
   case "$*" in *"login status") exit 0 ;; esac
   grep -Fq "forced_chatgpt_workspace_id = \"$workspace\"" config.toml
 fi
+case "$PAO_AGENT:$*" in
+  east:*features.view_image=false*) ;;
+  east:*|west:*features.view_image=false*) exit 1 ;;
+esac
 test -s hooks.json
 grep -Fq "projects.\"$OLDPWD\"" config.toml
 if ! grep -q trusted_hash config.toml; then
@@ -102,6 +106,7 @@ func TestRuntimeConformance(t *testing.T) {
 	path := filepath.Join(home, "source")
 	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
 	n := startNodeWith(t, agents, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.ProfileDefaults.Tools.Disable = &[]string{"view_image"}
 		unmetered := false
 		for name, id := range workspaces {
 			cfg.Orchestrator.Accounts = append(cfg.Orchestrator.Accounts, config.Account{Name: name, WorkspaceID: id, Metered: &unmetered})
@@ -112,6 +117,9 @@ func TestRuntimeConformance(t *testing.T) {
 			p.Tags = append(p.Tags, p.Name)
 			p.Startup.ReadyTimeout = 3 * time.Second
 			fixtures[p.Name](t, home, p)
+			if p.Name != "east" {
+				p.Tools.Disable = &[]string{}
+			}
 		}
 	})
 	ctx := t.Context()

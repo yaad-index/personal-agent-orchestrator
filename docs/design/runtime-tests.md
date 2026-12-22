@@ -77,6 +77,12 @@ tmux, review the fixture hook once and check both replies in the transcript.
   MCP tools. Only the allowed `report_task` call reaches the server. Pao
   denies the second report. Codex requires approval for the unrelated
   tool on a different MCP server even when the pao hook permits it.
+- `exclude` and `exclude-api` use zstd to inspect native tool declarations
+  with conflicting project settings. Seven excluded calls must return
+  unsupported and a subsequent allowed patch must succeed. The
+  `exclude-control` case verifies that image viewing, planning and
+  questions appear without exclusions. The mixed node checks inherited
+  exclusions and an empty override through adoption and restart.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
@@ -86,7 +92,7 @@ tmux, review the fixture hook once and check both replies in the transcript.
 
 Run `-run '^TestConfiguredTools$'` with zstd installed to check the
 authenticated pao MCP server in both billing modes. The test substitutes
-a local upstream, grants search by tag and checks discovery, identity
+a local upstream, applies the native exclusions above, grants search by tag and checks discovery, identity
 and forwarding. It checks denials at the hook and service separately,
 an unanswered approval and a tag revoked after discovery. Only the
 authorized query may reach the upstream.

@@ -45,7 +45,7 @@ func TestContract(t *testing.T) {
 		}
 	}
 	t.Run("workspace-mismatch", rejectWrongWorkspace)
-	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api"} {
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api", "exclude", "exclude-api", "exclude-control"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }
@@ -175,8 +175,9 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 	reading := mode == "skills" || mode == "skills-api"
 	shell := mode == "shell" || mode == "shell-api"
 	reporting := mode == "report" || mode == "report-api"
-	editing := trial != nil || reporting || shell || mode == "edit" || mode == "edit-api"
-	native := mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	exclusionTrial := strings.HasPrefix(mode, "exclude")
+	editing := exclusionTrial || trial != nil || reporting || shell || mode == "edit" || mode == "edit-api"
+	native := mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
 	if mode == "workspace" {
 		workspace = "11111111-1111-4111-8111-111111111111"
@@ -260,6 +261,10 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 			w.Header().Set("x-codex-secondary-used-percent", "42")
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
+		}
+		if exclusionTrial {
+			respondToExclusions(t, w, r, calls.Add(1), mode == "exclude-control")
+			return
 		}
 		if trial != nil {
 			respondToProxy(t, w, r, calls.Add(1), trial)
@@ -376,6 +381,9 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 			gate.Rule{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Effect: gate.EffectAllow})
 		require.NoError(t, err)
+		if exclusionTrial || trial != nil {
+			exclusionProject(t, &p, mode == "exclude-control")
+		}
 		if trial != nil {
 			policy = trial.Policy
 		}
@@ -413,7 +421,7 @@ class TestWork(unittest.TestCase):
 		require.NoError(t, err)
 		handler := (&gate.Server{Gate: &gate.Gate{Policy: policy}}).Handler()
 		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if reporting || trial != nil {
+			if reporting || trial != nil || exclusionTrial {
 				handler.ServeHTTP(w, r)
 				return
 			}
@@ -434,6 +442,8 @@ class TestWork(unittest.TestCase):
 		t.Cleanup(stopGate)
 		env = append(env, "PAO_AGENT="+p.Name, "PAO_GATE_SOCKET="+sock)
 	}
+	// Keep background plugin clones off the network and out of TempDir cleanup.
+	env = append(env, "GIT_ALLOW_PROTOCOL=file")
 	socket := fmt.Sprintf("pao-codex-%d", os.Getpid())
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
@@ -508,6 +518,18 @@ class TestWork(unittest.TestCase):
 		if e.Kind == core.KindToolResult {
 			results[e.ToolID] = e.Text
 		}
+	}
+	if exclusionTrial {
+		require.True(t, a.Ready(p))
+		if mode != "exclude-control" {
+			require.NoFileExists(t, filepath.Join(p.Workdir, "forbidden"))
+			require.FileExists(t, filepath.Join(p.Workdir, "allowed"))
+			for i, name := range excludedCalls {
+				require.Contains(t, results[fmt.Sprintf("call_%d", i+1)], "unsupported call: "+name)
+			}
+		}
+		require.NoError(t, plane.Kill(ctx, p))
+		return
 	}
 	if trial != nil {
 		require.Contains(t, results["call_2"], "granted-result")
