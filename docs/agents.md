@@ -100,7 +100,7 @@ compact:
   command: /compact     # what pao types into the session
 ```
 
-The window is not read from the backend, so set it to what the template's model and account really have. A wrong window misreads the usage by the same factor. The reader takes the most recent assistant turn's input, cache-creation and cache-read tokens as the context in use.
+The window is not read from the backend, so set it to what the template's model and account really have. A wrong window misreads the usage by the same factor. Claude Code counts the most recent assistant turn's input, cache-creation and cache-read tokens. For Codex set `reader: codex` and keep `command: /compact`. Codex reports the last model request's total tokens. A tool call can produce a reading before the turn ends.
 
 Each agent that should be compacted carries its own policy:
 
@@ -121,6 +121,8 @@ A compaction goes in a fixed order:
 2. pao types `command`. Until the backend records its compaction, or the usage falls below `ok`, messages to the agent are held and delivered afterwards, in order.
 
 Before each thing it sends, pao checks again for open questions and a blocked screen, and sends nothing if either is there.
+
+When a compaction completes and usage is still at or above `ok`, pao waits for the token count to change before issuing another command.
 
 Each compaction is a line in the node's log and in the agent's output at the log level, marked `[pao]: ` as pao's words rather than the agent's, with what started it, whether a prep turn ran, and the usage before and after. A compaction not seen within 5 minutes is told to you once, and the agent is not tried again until its usage moves, so a backend that doesn't compact is not sent the command over and over.
 

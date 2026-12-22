@@ -26,6 +26,9 @@ type Usage struct {
 	// Seq counts the agent's readings, so a caller can tell a new one from the
 	// one it last saw.
 	Seq uint64
+	// A boundary can be followed by token and turn-end records in the same
+	// transcript read, before the next compactor poll.
+	lastCompact uint64
 }
 
 // Percent is the share of the window in use.
@@ -59,7 +62,11 @@ func (g *Gauge) Record(agent string, window int, r core.ContextReading) {
 	}
 	prev := g.by[agent]
 	r = withUsage(prev.ContextReading, r)
-	g.by[agent] = Usage{ContextReading: r, Window: window, At: now(), Seq: prev.Seq + 1}
+	u := Usage{ContextReading: r, Window: window, At: now(), Seq: prev.Seq + 1, lastCompact: prev.lastCompact}
+	if r.Compacted {
+		u.lastCompact = u.Seq
+	}
+	g.by[agent] = u
 }
 
 // Latest returns agent's latest reading; ok is false when it has none.

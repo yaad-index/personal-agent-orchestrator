@@ -45,7 +45,7 @@ func TestContract(t *testing.T) {
 		}
 	}
 	t.Run("workspace-mismatch", rejectWrongWorkspace)
-	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api", "exclude", "exclude-api", "exclude-control"} {
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api", "exclude", "exclude-api", "exclude-control", "compact", "compact-api"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }
@@ -177,7 +177,9 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 	reporting := mode == "report" || mode == "report-api"
 	exclusionTrial := strings.HasPrefix(mode, "exclude")
 	editing := exclusionTrial || trial != nil || reporting || shell || mode == "edit" || mode == "edit-api"
-	native := mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	var checkpoint compactTrial
+	compacting := strings.HasPrefix(mode, "compact")
+	native := mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
 	if mode == "workspace" {
 		workspace = "11111111-1111-4111-8111-111111111111"
@@ -261,6 +263,9 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 			w.Header().Set("x-codex-secondary-used-percent", "42")
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
+		}
+		if compacting && checkpoint.respond(t, w, r) {
+			return
 		}
 		if exclusionTrial {
 			respondToExclusions(t, w, r, calls.Add(1), mode == "exclude-control")
@@ -510,6 +515,11 @@ class TestWork(unittest.TestCase):
 	}
 	if injected {
 		require.Positive(t, fills.Swap(0))
+	}
+	if compacting {
+		checkpoint.run(t, ctx, p, plane)
+		require.NoError(t, plane.Kill(ctx, p))
+		return
 	}
 	entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 	require.NoError(t, err)

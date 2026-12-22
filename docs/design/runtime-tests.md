@@ -83,6 +83,15 @@ tmux, review the fixture hook once and check both replies in the transcript.
   `exclude-control` case verifies that image viewing, planning and
   questions appear without exclusions. The mixed node checks inherited
   exclusions and an empty override through adoption and restart.
+- `compact` and `compact-api` run the shared compaction watcher on a
+  deliberately tiny context window. Install zstd for compressed requests.
+  The watcher types `/compact` through tmux while the control plane holds
+  another delivery. The native ChatGPT fixture returns a compaction item.
+  The custom API provider answers the CLI's summarization prompt. Both
+  must report completion, send the held message once with the checkpoint
+  and replay exactly two user messages and two replies. The shared
+  gauge tests cover a completion marker followed by usage and turn-end
+  records between polls, stale markers and timeouts.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
