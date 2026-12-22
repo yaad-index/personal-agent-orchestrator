@@ -57,10 +57,12 @@ func limits(data []byte, weeklyOnly bool) (core.BudgetFigure, bool) {
 		if w == nil {
 			continue
 		}
-		if w.Used == nil || *w.Used < 0 || *w.Used > 100 {
+		if w.Used == nil || *w.Used < 0 {
 			return f, false
 		}
-		pair.dst.Left = 100 - *w.Used
+		// Codex permits usage above 100%. Keep the reset and replace
+		// any earlier positive balance with an exhausted window.
+		pair.dst.Left = max(0, 100-*w.Used)
 		if w.Reset > 0 && w.Reset <= 253402300799 {
 			pair.dst.Resets = time.Unix(w.Reset, 0).UTC()
 		}

@@ -366,7 +366,7 @@ func TestWorkspaceFollowerReportsOnlyCompleteNativeLimits(t *testing.T) {
 	parse(f.reader(p, ""), line)
 	p.WorkspaceID = "one"
 	rd := f.reader(p, "")
-	for _, bad := range []string{strings.Replace(line, "codex", "other", 1), strings.Replace(line, "37.5", "101", 1), strings.Replace(line, "37.5", "null", 1), strings.Replace(line, "37.5", `"private"`, 1), strings.Replace(line, "300", "60", 1), strings.Replace(line, "rate_limits", "missing", 1)} {
+	for _, bad := range []string{strings.Replace(line, "codex", "other", 1), strings.Replace(line, "37.5", "-1", 1), strings.Replace(line, "37.5", "null", 1), strings.Replace(line, "37.5", `"private"`, 1), strings.Replace(line, "300", "60", 1), strings.Replace(line, "rate_limits", "missing", 1)} {
 		parse(rd, bad)
 	}
 	require.Equal(t, budget.Unknown, book.Status("work").State)
@@ -402,7 +402,12 @@ func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
 		require.NoError(t, err)
 	}
 	rule := core.BudgetRule{}
-	report("first", "work", "one", now, 100)
+	report("first", "work", "one", now, 20)
+	require.True(t, book.Headroom("work", rule))
+	now = now.Add(time.Second)
+	report("first", "work", "one", now, 101)
+	require.Equal(t, 85.0, book.Status("work").Figure.Week.Left)
+	require.Zero(t, book.Status("work").Figure.FiveHour.Left)
 	report("other", "personal", "two", now, 10)
 	require.False(t, book.Headroom("work", rule))
 	require.Equal(t, budget.Readable, book.Status("personal").State)
@@ -478,6 +483,15 @@ func TestWeeklyWorkspaceBudget(t *testing.T) {
 	require.False(t, book.Headroom("work", five))
 	require.False(t, book.Headroom("work", core.BudgetRule{Floor: 65}))
 	require.True(t, book.Headroom("work", core.BudgetRule{Windows: []string{core.WindowWeek}, Floor: 64}))
+	now = now.Add(time.Second)
+	parse(strings.Replace(weekly, "35", "100.5", 1))
+	book = open()
+	row = budgetJSON(book)()[0]
+	require.Zero(t, row.Week.Left)
+	require.False(t, row.Headroom)
+	require.False(t, book.Admit("work", core.BudgetRule{}).Allowed)
+	now = now.Add(time.Second)
+	parse(weekly)
 	now = now.Add(2 * time.Hour)
 	row = budgetJSON(book)()[0]
 	require.Equal(t, "unknown", row.State)
