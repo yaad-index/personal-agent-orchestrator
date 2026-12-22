@@ -196,7 +196,11 @@ wire_api = "responses"`, endpoint)
 	}
 	// Only the operator's own workdir can be trusted here (ADR-0033).
 	sandbox, approval := `sandbox_mode = "read-only"`, "on-request"
+	report := ""
 	if edits(p) || shellEnabled(p) {
+		// Never mode denies MCP calls even after a successful hook. Scope
+		// native approval to the node's task report. PAO still judges it.
+		report = `,tools={report_task={approval_mode=\"approve\"}}`
 		approval = "never"
 		// Keep PAO as the approval path. A changed hook command requires
 		// fresh operator review before a session with changed access.
@@ -265,8 +269,8 @@ trust_level = "trusted"
 	// The MCP URL is supplied by the node at execution time. Only variable
 	// names go in config.toml. No provider or agent tokens go in argv.
 	cmd := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}" &&
-exec %s --strict-config --no-alt-screen -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true}"`,
-		prepare, backend.EnvAgentToken, backend.EnvMCPURL, launch, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken)
+exec %s --strict-config --no-alt-screen -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`,
+		prepare, backend.EnvAgentToken, backend.EnvMCPURL, launch, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, report)
 	return backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}, nil
 }
 

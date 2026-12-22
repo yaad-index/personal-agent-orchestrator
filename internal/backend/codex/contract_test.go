@@ -37,7 +37,7 @@ import (
 )
 
 // Exercise the interactive CLI and real paste path with synthetic credentials,
-// a local Responses endpoint and an empty authenticated MCP server.
+// a local Responses endpoint and an authenticated MCP server.
 func TestContract(t *testing.T) {
 	for _, bin := range []string{"codex", "tmux"} {
 		if _, err := exec.LookPath(bin); err != nil {
@@ -45,7 +45,7 @@ func TestContract(t *testing.T) {
 		}
 	}
 	t.Run("workspace-mismatch", rejectWrongWorkspace)
-	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api"} {
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }
@@ -161,14 +161,29 @@ func runCLI(t *testing.T, mode string) {
 	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
 	reading := mode == "skills" || mode == "skills-api"
 	shell := mode == "shell" || mode == "shell-api"
-	editing := shell || mode == "edit" || mode == "edit-api"
-	native := mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	reporting := mode == "report" || mode == "report-api"
+	editing := reporting || shell || mode == "edit" || mode == "edit-api"
+	native := mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
 	if mode == "workspace" {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
 	var connected atomic.Bool
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
+	var reports atomic.Int32
+	if reporting {
+		for _, name := range []string{"report_task", "other_task"} {
+			mcp.AddTool(srv, &mcp.Tool{Name: name, Description: "fixture " + name}, func(_ context.Context, _ *mcp.CallToolRequest, in struct {
+				ID string `json:"id"`
+			}) (*mcp.CallToolResult, any, error) {
+				if name != "report_task" || in.ID != "allowed" {
+					t.Error("unexpected task call", name, in.ID)
+				}
+				reports.Add(1)
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "fixture-reported"}}}, nil, nil
+			})
+		}
+	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	providerKey := rand.Text()
 	renewed := rand.Text()
@@ -229,6 +244,10 @@ func runCLI(t *testing.T, mode string) {
 			w.Header().Set("x-codex-secondary-used-percent", "42")
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
+		}
+		if reporting {
+			respondToReport(w, calls.Add(1))
+			return
 		}
 		if reading {
 			respondToSkill(t, w, r, calls.Add(1))
@@ -323,6 +342,9 @@ func runCLI(t *testing.T, mode string) {
 		}
 		l.Hook = backend.ShellQuote(pao) + " hook --within=1s --backend=codex"
 		policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"),
+			gate.Rule{Tool: "mcp__pao__report_task", Match: "denied", Effect: gate.EffectDeny},
+			gate.Rule{Tool: "mcp__pao__report_task", Effect: gate.EffectAllow},
+			gate.Rule{Tool: "mcp__pao__other_task", Effect: gate.EffectAllow},
 			gate.Rule{Tool: action.ShellTool, Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Effect: gate.EffectAllow})
@@ -361,6 +383,10 @@ class TestWork(unittest.TestCase):
 		require.NoError(t, err)
 		handler := (&gate.Server{Gate: &gate.Gate{Policy: policy}}).Handler()
 		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if reporting {
+				handler.ServeHTTP(w, r)
+				return
+			}
 			switch calls.Load() {
 			case 4:
 				_, _ = fmt.Fprint(w, "{")
@@ -448,6 +474,14 @@ class TestWork(unittest.TestCase):
 		if e.Kind == core.KindToolResult {
 			results[e.ToolID] = e.Text
 		}
+	}
+	if reporting {
+		require.Contains(t, results["call_2"], "fixture-reported")
+		require.Contains(t, results["call_3"], "denied by policy")
+		require.Contains(t, results["call_4"], "requires approval")
+		require.Equal(t, int32(1), reports.Load())
+		require.NoError(t, plane.Kill(ctx, p))
+		return
 	}
 	if reading {
 		require.Equal(t, int32(4), calls.Load())
@@ -675,4 +709,40 @@ func skillRequest(t *testing.T, r *http.Request) string {
 		t.Error(err)
 	}
 	return string(b)
+}
+
+func respondToReport(w http.ResponseWriter, i int32) {
+	if i > 4 {
+		writeFixtureReply(w, "pong")
+		return
+	}
+	item := map[string]any{"call_id": fmt.Sprintf("call_%d", i)}
+	if i == 1 {
+		item["type"] = "tool_search_call"
+		item["execution"] = "client"
+		item["arguments"] = map[string]string{"query": "report_task other_task"}
+	} else {
+		item["type"] = "function_call"
+		item["namespace"] = "mcp__pao"
+		item["name"] = "report_task"
+		item["arguments"] = `{"id":"allowed"}`
+		if i == 3 {
+			item["arguments"] = `{"id":"denied"}`
+		}
+		if i == 4 {
+			item["name"] = "other_task"
+		}
+	}
+	data, _ := json.Marshal(item)
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_%[1]d"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":%[2]s}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
+
+`, i, data)
 }
