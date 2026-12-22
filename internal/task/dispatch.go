@@ -47,17 +47,12 @@ type Tools interface {
 	Carried(tags []string, tool string) bool
 }
 
-// Headroom answers whether an agent on account, judged by its rule, may be
-// given work (ADR-0035), and whether that is only through the operator's
-// budget override on an account whose figure cannot be read (ADR-0108), and
-// until when.
+// Headroom checks candidates without spending an account's bootstrap.
+// The selected agent or recipe needs a final admission before dispatch.
 type Headroom interface {
 	Headroom(account string, rule core.BudgetRule) bool
-	Overriding(account string) (until time.Time, ok bool)
-	// Bootstrap takes the account's one dispatch with its figure unknown,
-	// for a dispatch about to go ahead, and reports whether it did (ADR-0110
-	// point 6).
-	Bootstrap(account string, rule core.BudgetRule) bool
+	// Admit rechecks the selected account and reserves its bootstrap.
+	Admit(account string, rule core.BudgetRule) core.BudgetAdmission
 }
 
 // Dispatcher hands open tasks to agents (ADR-0036 point 3): an agent that
@@ -246,7 +241,11 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			if recipe != "" {
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
 					account, rule := d.recipeBudget(recipe)
-					note := d.budgetNote(t, account, rule)
+					note, ok := d.admit(t, account, rule)
+					if !ok {
+						d.end(d.spawning, t.ID)
+						continue
+					}
 					d.inflight.Go(func() { d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, note) })
 				}
 				continue
@@ -259,7 +258,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			continue
 		}
 		account, rule := candidateBudget(candidates, agent)
-		if d.assign(ctx, t.ID, agent, d.budgetNote(t, account, rule)) {
+		if note, ok := d.admit(t, account, rule); ok && d.assign(ctx, t.ID, agent, note) {
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
@@ -585,24 +584,28 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) boo
 	return true
 }
 
-// budgetNote is the note for a task's log of a dispatch about to go ahead on
-// account under rule without a real budget read: through the operator's
-// budget override, or as the account's bootstrap, which it takes. It is
-// empty when the account has a real figure that gives it headroom.
-func (d *Dispatcher) budgetNote(t Task, account string, rule core.BudgetRule) string {
+// admit checks the chosen account immediately before assignment or spawn.
+// A priority exemption still applies when headroom changed after selection.
+func (d *Dispatcher) admit(t Task, account string, rule core.BudgetRule) (string, bool) {
+	ps := d.Svc.priorities()
 	if d.Budget == nil {
-		return ""
+		return "", ps.IsExempt(ps.Of(t))
 	}
-	if ps := d.Svc.priorities(); ps.IsExempt(ps.Of(t)) && !d.Budget.Headroom(account, rule) {
-		return fmt.Sprintf(", under priority %s, which the budget does not hold back: account %s has no budget headroom", ps.Of(t), account)
+	decision := d.Budget.Admit(account, rule)
+	if !decision.Allowed {
+		if ps.IsExempt(ps.Of(t)) {
+			return fmt.Sprintf(", under priority %s, which the budget does not hold back: account %s has no budget headroom", ps.Of(t), account), true
+		}
+		d.wait(t.ID, fmt.Sprintf("account %s could not admit the task under its budget", account))
+		return "", false
 	}
-	if until, ok := d.Budget.Overriding(account); ok {
-		return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339))
+	if until := decision.OverrideUntil; !until.IsZero() {
+		return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339)), true
 	}
-	if d.Budget.Bootstrap(account, rule) {
-		return fmt.Sprintf(", with account %s's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", account)
+	if decision.Bootstrap {
+		return fmt.Sprintf(", with account %s's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", account), true
 	}
-	return ""
+	return "", true
 }
 
 // logOverride logs a dispatch that ran without a real budget read.

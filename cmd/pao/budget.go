@@ -122,7 +122,8 @@ func (c BudgetShowCmd) run(w io.Writer) error {
 		if a.Override != nil {
 			headroom += fmt.Sprintf(" (budget override until %s)", a.Override.Until.Format(time.RFC3339))
 		}
-		if a.State == "unknown" && !a.Bootstrap.IsZero() {
+		// A window can reset while its last figure is still displayed.
+		if !a.Bootstrap.IsZero() && (a.State == "unknown" || a.Bootstrap.After(a.ReadAt)) {
 			headroom += fmt.Sprintf(" (last dispatch with the figure unknown at %s)", a.Bootstrap.Format(time.RFC3339))
 		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.Account, a.State, line, headroom); err != nil {

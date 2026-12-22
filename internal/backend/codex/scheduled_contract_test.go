@@ -4,10 +4,17 @@ package codex_test
 
 import (
 	"net/http"
+	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
@@ -18,6 +25,22 @@ func TestNativeScheduled(t *testing.T) {
 		resolver := mcpsrv.AgentResolver{Tokens: tokens, Alive: alive}
 		return mcpsrv.New(nil, resolver, mcpsrv.WithTasks(svc)).Handler()
 	}
-	t.Run("complete", func(t *testing.T) { codex.RunNativeScheduled(t, false, serve) })
-	t.Run("cancel-during-start", func(t *testing.T) { codex.RunNativeScheduled(t, true, serve) })
+	trial := func(t *testing.T, cancel bool) {
+		t.Helper()
+		now := time.Now().UTC()
+		path := filepath.Join(t.TempDir(), "figures.json")
+		enabled := true
+		open := func() *budget.Book {
+			return budget.New([]config.Account{{Name: "fixture", Metered: &enabled, WorkspaceID: "fixture", Reader: "codex-subscription"}},
+				func(config.Account) (budget.Reader, error) { return nil, budget.ErrReported }, budget.WithClock(func() time.Time { return now }), budget.WithMaxStale(time.Hour), budget.WithFigures(path))
+		}
+		require.True(t, open().Admit("fixture", core.BudgetRule{}).Bootstrap)
+		now = now.Add(time.Hour - time.Second)
+		codex.RunNativeScheduled(t, cancel, open(), func() { now = now.Add(time.Second) }, serve)
+		after := open()
+		require.True(t, now.Equal(after.Status("fixture").Bootstrap))
+		require.False(t, after.Headroom("fixture", core.BudgetRule{}))
+	}
+	t.Run("complete", func(t *testing.T) { trial(t, false) })
+	t.Run("cancel-during-start", func(t *testing.T) { trial(t, true) })
 }
