@@ -31,13 +31,14 @@ type Recipe struct {
 // kill (ADR-0006 points 2 and 3).
 type OneOffs interface {
 	Recipes() []Recipe
-	// Spawn starts an agent from recipe and returns its name, and where its
-	// backend keeps its transcript, once it is ready. A secret, when named, is
+	// Spawn starts an agent from recipe and returns its resolved profile once
+	// ready. The dispatcher needs the actual tags before assignment,
+	// while the worker still confers none. A secret, when named, is
 	// materialized for that agent's run alone; a checkout is the ref its
 	// working directory checks out.
 	// The agent carries the recipe's tags and tags (ADR-0068 point 6), which
 	// the recipe already carries (ADR-0107).
-	Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (name, transcript string, err error)
+	Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.
 	Kill(ctx context.Context, owner access.Subject, agent string) (harvest string, gone bool, err error)
@@ -238,7 +239,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 		d.Kick()
 	}()
 	secret := att.Secret
-	name, transcript, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, att.Checkout, tags)
+	worker, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, att.Checkout, tags)
 	if err != nil {
 		why := fmt.Sprintf("a one-off from recipe %s could not be started: %v", recipe, err)
 		if n, failed := d.attemptFailed(ctx, id, "", why); !failed {
@@ -249,6 +250,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 		}
 		return
 	}
+	name := worker.Name
 	d.mu.Lock()
 	delete(d.spawnAt, id)
 	delete(d.told, id)
@@ -263,14 +265,25 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 	}
 	t.Assignee, t.Status, t.OneOff = name, Assigned, true
 	if secret != "" {
-		t.Transcript = transcript
+		t.Transcript = worker.Transcript.Path
 	}
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from recipe %s%s", name, recipe, override)})
+	// Startup can outlast the owner's grants. Persist a lost grant and
+	// the assignee together so RunOf never exposes an unauthorized run.
+	tag, missing := d.unheldOneOff(t, worker.Tags)
+	if missing {
+		d.Svc.markRunPaused(&t, lostOwnerTag(t, tag))
+	}
 	err = d.Svc.Store.Put(FolderOpen, t)
 	d.Svc.mu.Unlock()
 	if err != nil {
 		slog.Warn("dispatch: could not assign a task to its one-off", "task", id, "agent", name, "error", err)
 		d.kill(ctx, owner, name)
+		return
+	}
+	if missing {
+		d.Svc.changed()
+		d.tellPaused(ctx, t, tag)
 		return
 	}
 	if err := d.Fleet.Deliver(ctx, name, t.Owner, d.brief(t, name)); err != nil {
