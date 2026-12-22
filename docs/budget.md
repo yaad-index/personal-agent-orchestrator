@@ -53,9 +53,11 @@ rate limits. It uses the percentage left in the five-hour and weekly
 windows and shows each reset time when available. It makes no extra
 provider request. Token counts alone say nothing about the allowance.
 A missing or incomplete pair of windows leaves the last observation
-unchanged. Without a fresh figure the account is unknown, so only one
-dispatch per `budget.max_stale` can proceed. History reads cannot renew
-a figure. Changing the workspace ID discards the saved figure.
+unchanged. Without a fresh figure the account is unknown. A budget-gated task
+can use at most one dispatch per account per `budget.max_stale` to obtain
+a new figure, subject to the reset times below. History reads cannot renew
+a figure. Changing the workspace ID discards the saved figure and the
+last reservation tied to that workspace.
 
 A `claude-subscription` account's figure is the share used of its weekly and five-hour windows, as the harness is given them on its own model calls (ADR-0110). That figure covers the whole plan: every session on the login counts toward it, pao's agents and any other. pao shows and judges the share left, which is 100 minus the share used.
 
@@ -64,9 +66,29 @@ pao calls no usage endpoint for it. Each agent is started with pao's status line
 - **One figure per account:** the account's figure is the freshest any of its agents sent.
 - **Before any figure:** an agent sends none until its first model call has answered. An account none of whose agents has sent one is **unknown**, not at fault.
 - **Stale:** a figure no agent has refreshed for `budget.max_stale` is unknown from then on. `pao budget` still shows it, as the last one.
-- **A window at its floor:** it holds the account's work by each agent's rule until it resets. Once its reset has passed, the figure is unknown.
-- **Unknown:** one dispatch may go ahead on the account per `budget.max_stale`, by any rule. Its agent's calls send a figure, and from then on the figure decides. If the account is really spent, the figure that comes back says so and holds work. The task's own log says it was assigned with the account's figure unknown, and so does the node's.
+- **A window at or below its floor** holds work until its reported reset or a newer figure shows headroom. This applies to every window the rule weighs, even if the balance has become stale. A stale report without a reset time allows the normal bounded retry.
+- **Unknown** accounts can admit one budget-gated dispatch per `budget.max_stale` when no weighed window is still holding work. Its agent's calls send a figure, and from then on the figure decides. If the account is really spent, the figure that comes back says so and holds work. The task's own log says it was assigned with the account's figure unknown, and so does the node's.
 - **Across a restart:** the last figure, and when it was sent, are kept in `budget-figures.json` in the state directory. A restart neither forgets a known figure nor makes a stale one fresh.
+
+For example, suppose a Codex agent exhausts its five-hour window at
+10:00 and reports a reset at 13:00. With `budget.max_stale: 15m`, the
+balance will show as unknown at 10:16. A task weighing that window still
+waits until 13:00. At reset, one dispatch can request a new figure if the
+retry interval permits and no other weighed window holds the task.
+Pao never assumes a full allowance at reset.
+
+For both reported meters, pao saves the time of the last dispatch with an
+unknown figure in the same private file, even before the first reading.
+`pao budget` shows that time while waiting for a figure. Restarting the
+node preserves the retry interval. A fresh report can restore headroom
+immediately. A canceled or failed start still uses its reservation.
+
+Pao checks the selected account again before assigning a running agent
+or starting a one-off. If it cannot save a required reservation, the
+task waits and the node logs the storage error. Restore write access
+to the state directory for the next dispatch pass. The configured
+priority exemptions still apply. Losing the state file also loses the
+retry history.
 
 The status line runs as the agent's own user, in the agent's own confinement, so an agent that wanted to could send a figure of its own. pao does not treat the figure as tamper-proof. The provider enforces the real limit whatever pao believes: a false figure can only let pao start work the provider then refuses.
 

@@ -64,9 +64,9 @@ func (h headroomOf) Headroom(account string, rule core.BudgetRule) bool {
 	return h[account] && rule.Floor <= 50
 }
 
-func (headroomOf) Overriding(string) (time.Time, bool) { return time.Time{}, false }
-
-func (headroomOf) Bootstrap(string, core.BudgetRule) bool { return false }
+func (h headroomOf) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
+	return core.BudgetAdmission{Allowed: h.Headroom(account, rule)}
+}
 
 // overridden is a headroom whose accounts in until have it only through the
 // operator's budget override (ADR-0108).
@@ -75,9 +75,8 @@ type overridden struct {
 	until map[string]time.Time
 }
 
-func (o overridden) Overriding(account string) (time.Time, bool) {
-	u, ok := o.until[account]
-	return u, ok
+func (o overridden) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
+	return core.BudgetAdmission{Allowed: o.Headroom(account, rule), OverrideUntil: o.until[account]}
 }
 
 // A dispatch that ran with no real budget read says so in the task's log, a
@@ -112,13 +111,13 @@ func (u unknownFigure) Headroom(account string, rule core.BudgetRule) bool {
 	return u.unknown[account] || u.headroomOf.Headroom(account, rule)
 }
 
-func (u unknownFigure) Bootstrap(account string, rule core.BudgetRule) bool {
+func (u unknownFigure) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
 	if !u.unknown[account] {
-		return false
+		return u.headroomOf.Admit(account, rule)
 	}
 	u.unknown[account] = false
 	u.rules[account] = rule
-	return true
+	return core.BudgetAdmission{Allowed: true, Bootstrap: true}
 }
 
 // A dispatch that goes ahead with its account's figure unknown says so in the
@@ -457,4 +456,48 @@ func TestTheBriefNamesTheSecretButNeverItsValue(t *testing.T) {
 	assert.False(t, strings.Contains(Brief(Task{ID: tk.ID}), "Secret:"), "no secret, no line")
 	assert.Contains(t, Brief(tk), "Secret: report-api. Its value is in the file whose path is in $PAO_SECRET_REPORT_API. Read it with a file-reading tool. Never print, log, commit or copy the value anywhere.", "a secret that names no hosts is a file")
 	assert.Contains(t, BriefWith(tk, "/run/secrets/a/report-api"), "Its value is in the file /run/secrets/a/report-api (its path is also in $PAO_SECRET_REPORT_API)", "a shell-less agent is told the file itself")
+}
+
+// Selection saw room, but an account update or another reservation wins
+// before the dispatch commits.
+type changingBudget struct {
+	headroomOf
+	hold bool
+}
+
+func (b *changingBudget) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
+	if b.hold {
+		return core.BudgetAdmission{}
+	}
+	return b.headroomOf.Admit(account, rule)
+}
+
+func TestAdmissionRechecksBudgetBeforeAssignmentAndSpawn(t *testing.T) {
+	for _, oneOff := range []bool{false, true} {
+		b := &changingBudget{headroomOf{"sub": true}, true}
+		f := &fakeFleet{}
+		o := &fakeOneOffs{recipes: []Recipe{{Name: "builder", Tags: []string{"code"}, Account: "sub"}}}
+		if !oneOff {
+			f.candidates = []Candidate{{Name: "agent", Tags: []string{"code"}, Account: "sub", Running: true}}
+		}
+		d, s := oneOffDispatcher(t, opGrants("code"), f, b, o)
+		job := create(t, s, access.Operator, "code")
+		d.Pass(t.Context())
+		d.Wait()
+		held := get(t, s, job.ID)
+		require.Empty(t, held.Assignee)
+		require.Contains(t, last(held).Text, "could not admit")
+		require.Empty(t, f.sent("agent"))
+		spawned, _ := o.snapshot()
+		require.Empty(t, spawned)
+		b.hold = false
+		d.Pass(t.Context())
+		d.Wait()
+		want := "agent"
+		if oneOff {
+			want = "builder-a"
+		}
+		require.Equal(t, want, get(t, s, job.ID).Assignee)
+		require.Len(t, f.sent(want), 1)
+	}
 }

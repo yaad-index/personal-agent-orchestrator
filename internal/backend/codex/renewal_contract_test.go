@@ -8,9 +8,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,20 +32,46 @@ import (
 // The two native servers use ordinary provider URLs. Only the test driver's
 // dialer can reach the synthetic upstreams. Neither role uses injection.
 func TestNativeRenewal(t *testing.T) {
-	runRenewal(t, false, false)
+	runRenewal(t, concurrentRenewal)
 }
 
 // TestNativeSerialized runs two successive writers with a single native login.
 func TestNativeSerialized(t *testing.T) {
-	runRenewal(t, true, false)
+	runRenewal(t, allowedWrite)
 }
 
 func TestNativeInterrupted(t *testing.T) {
-	runRenewal(t, true, true)
+	runRenewal(t, interruptedWrite)
 }
 
-func runRenewal(t *testing.T, serial, interrupt bool) {
+func TestNativeTaskGate(t *testing.T) {
+	t.Run("changed-argument", func(t *testing.T) { runRenewal(t, changedWrite) })
+	t.Run("gate-unavailable", func(t *testing.T) { runRenewal(t, offlineWrite) })
+}
+
+type renewalTrial int
+
+const (
+	concurrentRenewal renewalTrial = iota
+	allowedWrite
+	interruptedWrite
+	changedWrite
+	offlineWrite
+	scheduledWrite
+	canceledWrite
+	workspaceToken
+	nativeMemory
+)
+
+func runRenewal(t *testing.T, trial renewalTrial) {
 	t.Helper()
+	runWorkerTrial(t, trial, nil)
+}
+
+func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker) {
+	t.Helper()
+	serial := trial != concurrentRenewal
+	interrupt := trial == interruptedWrite
 	planPrerequisites(t)
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
 	if bin == "" {
@@ -55,26 +81,42 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 	pao := filepath.Join(t.TempDir(), "pao")
 	out, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
 	require.NoError(t, err, string(out))
-	owner, reader := filepath.Join(t.TempDir(), "live"), filepath.Join(t.TempDir(), "live")
-	for _, home := range []string{owner, reader} {
+	newHome := func() string {
+		home := filepath.Join(t.TempDir(), "live")
 		require.NoError(t, os.Chmod(filepath.Dir(home), 0700))
 		require.NoError(t, os.Mkdir(home, 0700))
+		return home
 	}
+	owner, reader := newHome(), newHome()
 	old, fresh, grant := rand.Text(), rand.Text(), rand.Text()
-	nativeFixtureLogin(t, owner, old, grant)
 	login := filepath.Join(owner, "auth.json")
-	before, err := os.Stat(login)
-	require.NoError(t, err)
+	var before os.FileInfo
+	var scoped *workspaceCredential
+	var memory *memoryTrial
+	if trial == nativeMemory {
+		memory = newMemoryTrial(t)
+	}
+	if trial == workspaceToken || memory != nil {
+		scoped = &workspaceCredential{token: "at-" + rand.Text()}
+	} else {
+		nativeFixtureLogin(t, owner, old, grant)
+		before, err = os.Stat(login)
+		require.NoError(t, err)
+	}
 	participants := int32(2)
 	if serial {
 		participants = 1
 	}
 	var expired, successorTurn, issuedTool atomic.Bool
-	var exchanges, denials, stale atomic.Int32
+	var exchanges, readerIssuerLookups, stale atomic.Int32
 	both := make(chan struct{})
 	inference := func(role string) (string, string) {
 		var rejected atomic.Bool
 		return egresstest.TunnelTLS(t, "chatgpt.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if scoped != nil && r.URL.Path == "/backend-api/wham/config/bundle" {
+				scoped.bundle(t, w, r)
+				return
+			}
 			if r.URL.Path == "/backend-api/wham/accounts/check" {
 				_, _ = fmt.Fprint(w, `{"accounts":[{"id":"fixture","workspace_backend_origin":"https://chatgpt.com","account_routing_override":"NO_CONSTRAINT"}]}`)
 				return
@@ -88,6 +130,22 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 				return
 			}
 			auth := r.Header.Get("Authorization")
+			if scoped != nil {
+				if auth != "Bearer "+scoped.token || r.Header.Get("ChatGPT-Account-ID") != "fixture" || scoped.revoked.Load() {
+					t.Error("wrong credential")
+					w.WriteHeader(403)
+					return
+				}
+				if memory != nil && memory.respond(t, w, r) {
+					return
+				}
+				if issuedTool.CompareAndSwap(false, true) {
+					writeWorkspaceProbe(w, trial)
+				} else {
+					writeFixtureReply(w, "workspace-answer")
+				}
+				return
+			}
 			if auth == "Bearer "+old {
 				if !expired.Load() {
 					writeFixtureReply(w, role+"-initial-answer")
@@ -108,9 +166,22 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 				return
 			}
 			if auth == "Bearer "+fresh && expired.Load() {
-				if successorTurn.Load() && issuedTool.CompareAndSwap(false, true) {
-					writeWorkspaceProbe(w)
+				if scheduled != nil && successorTurn.Load() {
+					scheduled.respond(t, w, r, trial, &issuedTool)
 					return
+				}
+				if successorTurn.Load() && issuedTool.CompareAndSwap(false, true) {
+					writeWorkspaceProbe(w, trial)
+					return
+				}
+				if scheduled != nil && !scheduled.allowance.Reset.IsZero() {
+					reset := scheduled.allowance.Reset
+					w.Header().Set("x-codex-primary-used-percent", "100")
+					w.Header().Set("x-codex-primary-window-minutes", "300")
+					w.Header().Set("x-codex-primary-reset-at", fmt.Sprint(reset.Unix()))
+					w.Header().Set("x-codex-secondary-used-percent", "15")
+					w.Header().Set("x-codex-secondary-window-minutes", "10080")
+					w.Header().Set("x-codex-secondary-reset-at", fmt.Sprint(reset.Add(24*time.Hour).Unix()))
 				}
 				writeFixtureReply(w, role+"-renewed-answer")
 				return
@@ -121,6 +192,10 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 	writerChat, ca := inference("writer")
 	readerChat, readerCA := inference("reader")
 	issuer, authCA := egresstest.TunnelTLS(t, "auth.openai.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scoped != nil {
+			scoped.identify(t, w, r)
+			return
+		}
 		var body struct {
 			Token string `json:"refresh_token"`
 		}
@@ -134,29 +209,67 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 	}))
 	roots := filepath.Join(t.TempDir(), "roots")
 	var pem []byte
-	for _, path := range []string{ca, readerCA, authCA} {
+	certs := []string{ca, readerCA, authCA}
+	var mcpAddr string
+	if scheduled != nil {
+		var mcpCA string
+		mcpAddr, mcpCA = egresstest.TunnelTLS(t, "pao.test", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The fixture terminates TLS for one host and forwards only the
+			// worker MCP path to the loopback-bound PAO handler.
+			if r.Host != "pao.test" || r.URL.Path != "/mcp" {
+				http.NotFound(w, r)
+				return
+			}
+			r.Host = r.Context().Value(http.LocalAddrContextKey).(net.Addr).String()
+			scheduled.handler.ServeHTTP(w, r)
+		}))
+		certs = append(certs, mcpCA)
+	}
+	for _, path := range certs {
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 		pem = append(pem, data...)
 	}
 	require.NoError(t, os.WriteFile(roots, pem, 0600))
-	open := func(role, chat string, hosts ...string) core.Egress {
-		d := &egress.Driver{Dir: t.TempDir(), Log: slog.New(slog.NewJSONHandler(&denialLog{&denials}, nil))}
-		d.Dial = func(ctx context.Context, network, host string) (net.Conn, error) {
-			addr := map[string]string{"chatgpt.com:443": chat, "auth.openai.com:443": issuer}[host]
-			if addr == "" {
-				return nil, fmt.Errorf("unexpected destination %q", host)
+	// ADR 0125 makes public egress open by default. Only this fixture
+	// has per-role routing. Never resolve a name or dial upstream on the host.
+	open := func(role, chat string) core.Egress {
+		d := &egress.Driver{Dir: t.TempDir()}
+		d.LookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+			ip := "127.0.0.1" // PAO blocks inward addresses before dialing.
+			switch host {
+			case "chatgpt.com":
+				if role != "empty" {
+					ip = "192.0.2.1"
+				}
+			case "pao.test":
+				if role == "writer" && scheduled != nil {
+					ip = "192.0.2.3"
+				}
+			case "auth.openai.com":
+				if role == "writer" {
+					ip = "192.0.2.2"
+				}
+				if role == "reader" {
+					readerIssuerLookups.Add(1)
+				}
 			}
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
+			return []netip.Addr{netip.MustParseAddr(ip)}, nil
 		}
-
-		eg, err := d.Open(t.Context(), role, core.EgressPolicy{Pass: hosts})
+		d.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			local := map[string]string{"192.0.2.1:443": chat, "192.0.2.2:443": issuer, "192.0.2.3:443": mcpAddr}[addr]
+			if local == "" {
+				return nil, fmt.Errorf("unexpected destination %q", addr)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, local)
+		}
+		eg, err := d.Open(t.Context(), role, core.EgressPolicy{})
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, d.Close(role)) })
 		return eg
 	}
-	writerPolicy := open("writer", writerChat, "chatgpt.com", "auth.openai.com")
-	readerPolicy := open("reader", readerChat, "chatgpt.com")
+	writerPolicy := open("writer", writerChat)
+	readerPolicy := open("reader", readerChat)
 	empty := open("empty", readerChat)
 	requireTunnelDenied(t, empty, "chatgpt.com:443")
 	requireTunnelDenied(t, empty, "auth.openai.com:443")
@@ -179,20 +292,57 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 		require.NoFileExists(t, marker)
 	}
 	var renewed os.FileInfo
+	var decisions atomic.Int32
+	var binding workerBinding
 	start := func(home string, eg core.Egress, resume string) (fixtureTmux, *remoteSession) {
 		work := filepath.Join(filepath.Dir(home), "work")
 		require.NoError(t, os.MkdirAll(work, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`model="gpt-6.1-sol"
+		config := `model="gpt-6.1-sol"
 check_for_update_on_startup=false
 cli_auth_credentials_store="file"
 forced_login_method="chatgpt"
 approval_policy="never"
 [projects."/work"]
 trust_level="trusted"
-`), 0600))
+`
+		if serial {
+			config = `default_permissions="coding"
+model_provider="openai"
+allow_login_shell=false
+features.shell_snapshot=false
+features.shell_snapshot_v2=false
+features.unified_exec_tty=false
+shell_environment_policy.inherit="core"
+` + config + `
+[permissions.coding.filesystem]
+":minimal"="read"
+"/opt/codex"="read"
+"/work"="write"
+[permissions.coding.network]
+enabled=false
+`
+		}
+		if scoped != nil {
+			config = `forced_chatgpt_workspace_id="fixture"` + "\n" + config
+		}
+		if memory != nil {
+			config = memoryConfig + config
+		}
+		withMCP := scheduled != nil && home == reader
+		if withMCP {
+			config += `
+[mcp_servers.pao]
+url="https://pao.test/mcp"
+bearer_token_env_var="PAO_AGENT_TOKEN"
+required=true
+enabled_tools=["report_task"]
+[mcp_servers.pao.tools.report_task]
+approval_mode="approve"
+`
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600))
 		shared := fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid())
-		sockets := t.TempDir()
-		require.NoError(t, os.Chmod(sockets, 0700))
+		sockets := fixtureSocketDir(t)
 		addr := "unix://" + shared + "/rpc.sock"
 		base := nativeFixtureArgs(bin, sockets, shared)
 		args := append([]string{"egress-exec", "--socket", eg.Socket, "--", "bwrap"}, base...)
@@ -201,17 +351,39 @@ trust_level="trusted"
 			args = append(args, "--setenv", k, val)
 		}
 		args = append(args, "--ro-bind", roots, "/opt/roots", "--setenv", "SSL_CERT_FILE", "/opt/roots", "--bind", home, "/home/test/.codex", "--bind", work, "/work", "--chdir", "/work")
+		if memory != nil {
+			args = memory.mount(args)
+		}
 		if !serial && home != owner {
 			args = append(args, "--ro-bind", filepath.Join(owner, "auth.json"), "/home/test/.codex/auth.json")
+		}
+		if withMCP {
+			scheduled.active.Store(true)
+			args = append(args, "--setenv", "PAO_AGENT_TOKEN", scheduled.token)
 		}
 		server := []string{"/opt/codex", "app-server", "--listen", addr}
 		var sendLease func()
 		if serial {
-			policy := fixtureWorkerPolicy(t, interrupt && home != owner)
-			args = append(args, "--ro-bind", policy, "/etc/codex/requirements.toml")
+			policy, gateDir := fixtureWorkerPolicy(t, trial, &decisions)
+			// Project instructions stay in the workspace. Its settings and
+			// skill roots must be absent before the server trusts /work.
+			empty := t.TempDir()
+			for _, name := range []string{".codex", ".agents"} {
+				require.NoError(t, os.Mkdir(filepath.Join(work, name), 0700))
+				args = append(args, "--ro-bind", empty, "/work/"+name)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(work, ".codex", "config.toml"), []byte("[features]\nshell_tool=false\n"), 0600))
+			seedWorkerProject(t, work, shared)
+			if memory != nil {
+				memory.prepare(t, work)
+			}
+			args = append(args, "--ro-bind", policy, "/etc/codex/requirements.toml",
+				"--ro-bind", gateDir, "/run/gate", "--ro-bind", pao, "/opt/pao")
 			dir := acquireFixtureLease(t, lease)
 			requireBusy()
-			if home != owner {
+			if scoped != nil {
+				scoped.enroll(t, pao, args, home)
+			} else if home != owner {
 				next := filepath.Join(home, "auth.json")
 				require.NoError(t, recoverFixtureLogin(login, next, renewed))
 				requireBusy()
@@ -221,6 +393,12 @@ trust_level="trusted"
 		}
 		cmd := exec.Command(pao, append(append(args, "--"), server...)...)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work}
+		if scoped != nil {
+			requireNoFixtureToken(t, strings.Join(cmd.Args, " "), scoped.token)
+			var output strings.Builder
+			cmd.Stderr, cmd.Stdout = &output, &output
+			t.Cleanup(func() { requireNoFixtureToken(t, output.String(), scoped.token) })
+		}
 
 		require.NoError(t, cmd.Start())
 		s := &remoteSession{server: cmd, socket: filepath.Join(sockets, "rpc.sock")}
@@ -230,16 +408,69 @@ trust_level="trusted"
 			requireBusy()
 		}
 		s.wait(t)
-		return startFixtureTUI(t, base, t.TempDir(), addr, resume), s
+		if serial {
+			binding = bindWorker(t, s.socket, home, withMCP, memory != nil)
+		}
+		client := t.TempDir()
+		if scoped != nil {
+			t.Cleanup(func() { scoped.scan(t, client, "") })
+		}
+		return startFixtureTUI(t, base, client, addr, resume), s
+	}
+	if scoped != nil {
+		var lastID string
+		homes := []string{owner, reader}
+		if memory != nil {
+			homes = append(homes, newHome(), newHome())
+		}
+		for i, home := range homes {
+			prompt := "workspace-first"
+			if memory != nil {
+				prompt = memory.begin(i)
+			}
+			beforeBundle := scoped.bundles.Load()
+			issuedTool.Store(false)
+			tm, worker := start(home, writerPolicy, "")
+			require.Greater(t, scoped.bundles.Load(), beforeBundle)
+			scoped.verifyMethod(t, worker.socket)
+			tm.send(t, prompt)
+			id := renewalRollout(t, home, prompt, "workspace-answer")
+			require.NotEqual(t, lastID, id)
+			lastID = id
+			require.True(t, binding.matches(t, worker.socket, id))
+			require.NoError(t, tm("kill-server").Run())
+			worker.stop()
+			scoped.check(t, home)
+			if memory != nil {
+				memory.check(t, i, scoped)
+			}
+			if i == len(homes)-1 {
+				scoped.revoked.Store(true)
+				_, err := scoped.status()
+				require.Error(t, err)
+				require.Positive(t, scoped.rejected.Load())
+			}
+			require.NoError(t, os.Remove(filepath.Join(home, "auth.json")))
+		}
+		require.Equal(t, int32(len(homes)), decisions.Load())
+		require.Zero(t, exchanges.Load())
+		return
 	}
 	w, first := start(owner, writerPolicy, "")
 	if serial {
 		requireBusy()
+		var restore func()
+		if scheduled != nil {
+			restore = scheduled.observe(t, filepath.Dir(owner))
+		}
 		w.send(t, "writer-first")
 		id := renewalRollout(t, owner, "writer-first", "writer-initial-answer")
+		require.True(t, binding.matches(t, first.socket, id))
+		require.False(t, binding.matches(t, first.socket, "other-thread"))
 		expired.Store(true)
 		w.send(t, "writer-expired")
 		require.Equal(t, id, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
+		require.True(t, binding.matches(t, first.socket, id))
 		after, err := os.Stat(login)
 		require.NoError(t, err)
 		require.False(t, os.SameFile(before, after))
@@ -257,37 +488,79 @@ trust_level="trusted"
 			requireBusy()
 			require.NoError(t, interrupted.Close())
 		}
+		if scheduled != nil {
+			restore()
+			scheduled.request(t, trial == canceledWrite)
+		}
+		previous := binding
 		second, successor := start(reader, writerPolicy, "")
+		require.False(t, previous.matches(t, successor.socket, ""))
 		info, err := os.Stat(filepath.Join(reader, "auth.json"))
 		require.NoError(t, err)
 		require.True(t, os.SameFile(after, info))
 		require.NoFileExists(t, login)
 		requireBusy()
 		successorTurn.Store(true)
-		second.send(t, "successor-first")
-		require.NotEqual(t, id, renewalRollout(t, reader, "successor-first", "writer-renewed-answer"))
-		require.Equal(t, int32(1), exchanges.Load())
-		entries, err := mirror.Replay(filepath.Dir(reader), Reader{})
-		require.NoError(t, err)
-		expected := "workspace-written"
-		if interrupt {
-			expected = "fixture-policy-denied"
-		}
-		require.True(t, slices.ContainsFunc(entries, func(e core.Entry) bool {
-			return e.Kind == core.KindToolResult && strings.Contains(e.Text, expected)
-		}))
-		work := filepath.Join(filepath.Dir(reader), "work")
-		require.FileExists(t, filepath.Join(work, "gated"))
-		if interrupt {
-			require.NoFileExists(t, filepath.Join(work, "result"))
+		prompt := "successor-first"
+		if scheduled != nil {
+			prompt = scheduled.handoff(t, second, successor, reader, trial == canceledWrite)
 		} else {
-			data, err := os.ReadFile(filepath.Join(work, "result"))
+			second.send(t, prompt)
+		}
+		if trial == canceledWrite {
+			scheduled.finish(t, true)
+			require.False(t, issuedTool.Load())
+			require.Zero(t, decisions.Load())
+			_, err := (Reader{}).LocateTranscript(filepath.Dir(reader))
+			require.ErrorIs(t, err, os.ErrNotExist)
+		} else {
+			nextID := renewalRollout(t, reader, prompt, "writer-renewed-answer")
+			require.NotEqual(t, id, nextID)
+			require.True(t, binding.matches(t, successor.socket, nextID))
+			require.Equal(t, int32(1), exchanges.Load())
+			entries, err := mirror.Replay(filepath.Dir(reader), Reader{})
 			require.NoError(t, err)
-			require.Equal(t, "5", string(data))
+			expected := "workspace-written"
+			calls := int32(1)
+			if scheduled != nil {
+				calls++
+				require.True(t, slices.ContainsFunc(entries, func(e core.Entry) bool {
+					return e.Kind == core.KindToolCall && e.Tool == "report_task" && e.ToolID == "call_report"
+				}))
+				for _, e := range entries {
+					require.False(t, strings.Contains(e.Text, scheduled.token), "agent token in transcript")
+				}
+			}
+			switch trial {
+			case interruptedWrite:
+				expected = "denied by policy"
+			case changedWrite:
+				expected = "no operator is configured"
+			case offlineWrite:
+				expected = "the pao gate could not be reached"
+				calls = 0
+			}
+			require.True(t, slices.ContainsFunc(entries, func(e core.Entry) bool {
+				return e.Kind == core.KindToolResult && strings.Contains(e.Text, expected)
+			}))
+			work := filepath.Join(filepath.Dir(reader), "work")
+			require.Equal(t, calls, decisions.Load())
+			if trial != allowedWrite && trial != scheduledWrite {
+				require.NoFileExists(t, filepath.Join(work, "result.py"))
+			} else {
+				data, err := os.ReadFile(filepath.Join(work, "result.py"))
+				require.NoError(t, err)
+				require.Equal(t, workerSource, string(data))
+			}
+			requireBusy()
+			if scheduled != nil {
+				scheduled.finish(t, false)
+			} else {
+				successor.stop()
+			}
 		}
 		require.Equal(t, int32(1), stale.Load())
-		requireBusy()
-		successor.stop()
+		require.FileExists(t, filepath.Join(reader, "auth.json"))
 		require.NoError(t, acquireFixtureLease(t, lease).Close())
 	} else {
 		r, server := start(reader, readerPolicy, "")
@@ -296,11 +569,12 @@ trust_level="trusted"
 		writerID := renewalRollout(t, owner, "writer-first", "writer-initial-answer")
 		id := renewalRollout(t, reader, "reader-first", "reader-initial-answer")
 		require.NotEqual(t, writerID, id)
+		beforeLookup := readerIssuerLookups.Load()
 		expired.Store(true)
 		w.send(t, "writer-expired")
 		r.send(t, "reader-expired")
 		require.Equal(t, writerID, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
-		require.Eventually(t, func() bool { return denials.Load() > 0 }, 12*time.Second, 100*time.Millisecond)
+		require.Eventually(t, func() bool { return readerIssuerLookups.Load() > beforeLookup }, 12*time.Second, 100*time.Millisecond)
 		// Retry against the native endpoint while the reader still sees
 		// the old inode. A policy check must reject each tunnel independently.
 		for range 2 {
@@ -318,23 +592,19 @@ trust_level="trusted"
 		require.Equal(t, int32(2), stale.Load())
 	}
 	for _, home := range []string{owner, reader} {
+		if trial == canceledWrite && home == reader {
+			continue
+		}
 		path, err := (Reader{}).LocateTranscript(filepath.Dir(home))
 		require.NoError(t, err)
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
 		requireNoFixtureToken(t, string(raw), old, fresh, grant)
+		if scheduled != nil {
+			requireNoFixtureToken(t, string(raw), scheduled.token)
+		}
 	}
-	t.Logf("roles seeing expiry=%d renewal denials (including probes)=%d exchanges=%d", stale.Load(), denials.Load(), exchanges.Load())
-}
-
-type denialLog struct{ count *atomic.Int32 }
-
-func (l *denialLog) Write(b []byte) (int, error) {
-	var event struct{ Msg, Agent, Host string }
-	if json.Unmarshal(b, &event) == nil && event.Msg == "egress: refused a host" && event.Agent == "reader" && event.Host == "auth.openai.com" {
-		l.count.Add(1)
-	}
-	return len(b), nil
+	t.Logf("roles seeing expiry=%d reader issuer lookups (including probes)=%d exchanges=%d", stale.Load(), readerIssuerLookups.Load(), exchanges.Load())
 }
 
 func renewalRollout(t *testing.T, home, prompt, answer string) string {
@@ -360,7 +630,7 @@ func renewalRollout(t *testing.T, home, prompt, answer string) string {
 		entries = slices.DeleteFunc(entries, func(e core.Entry) bool { return e.Kind != core.KindMessage })
 		n := len(entries)
 		return err == nil && id != "" && n >= 2 && entries[n-2].Text == prompt && entries[n-1].Text == answer &&
-			((strings.HasSuffix(prompt, "-first") && n == 2) ||
+			((!strings.HasSuffix(prompt, "-expired") && !strings.HasSuffix(prompt, "-resumed") && n == 2) ||
 				(n > 2 && entries[1].Text == strings.Split(prompt, "-")[0]+"-initial-answer"))
 	}, 18*time.Second, 150*time.Millisecond)
 	return id
@@ -446,37 +716,4 @@ func TestQueuedFixtureLease(t *testing.T) {
 	require.ErrorIs(t, unix.Flock(int(contender.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK)
 	require.NoError(t, receiver.Close())
 	require.NoError(t, acquireFixtureLease(t, lease).Close())
-}
-
-func fixtureWorkerPolicy(t *testing.T, deny bool) string {
-	t.Helper()
-	command := "touch /work/gated"
-	if deny {
-		command += " && echo fixture-policy-denied >&2 && exit 2"
-	}
-	path := filepath.Join(t.TempDir(), "requirements.toml")
-	require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf(`allow_managed_hooks_only = true
-[features]
-hooks = true
-[[hooks.PreToolUse]]
-matcher = ".*"
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = %q
-`, command)), 0600))
-	return path
-}
-
-func writeWorkspaceProbe(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	_, _ = fmt.Fprint(w, `event: response.created
-data: {"type":"response.created","response":{"id":"resp_tool"}}
-
-event: response.output_item.done
-data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_test","call_id":"call_test","name":"exec_command","arguments":"{\"cmd\":\"printf 5 > /work/result && echo workspace-written\"}"}}
-
-event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_tool","object":"response","status":"completed"}}
-
-`)
 }

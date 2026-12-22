@@ -187,13 +187,13 @@ func (o taskOneOffs) Recipes() []task.Recipe {
 	return out
 }
 
-func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (agent, transcript string, err error) {
+func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (profile core.Profile, err error) {
 	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: "local", OneOff: true, Tags: tags, Checkout: checkout}
 	// The agent's name is chosen first, so its egress and its secret are in
 	// place before it starts: its environment is made once, at launch.
 	name, err := oneOffName(recipe)
 	if err != nil {
-		return "", "", err
+		return core.Profile{}, err
 	}
 	req.Name = name
 	if o.egress != nil {
@@ -203,7 +203,7 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, se
 				o.warn(fmt.Sprintf("one-off %s runs unconfined, with the node's open network: %v", name, err))
 			}
 		case err != nil:
-			return "", "", err
+			return core.Profile{}, err
 		}
 		defer func() {
 			if err != nil {
@@ -219,9 +219,9 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, se
 			// Registered but not ready: it cannot take the task, so it goes.
 			_, _ = o.mgr.Kill(ctx, temp.KillRequest{Name: p.Name, Requester: owner, NoReport: true})
 		}
-		return "", "", err
+		return core.Profile{}, err
 	}
-	return p.Name, p.Transcript.Path, nil
+	return p, nil
 }
 
 // Forget removes a killed one-off's transcript, the backend's record of its

@@ -47,17 +47,12 @@ type Tools interface {
 	Carried(tags []string, tool string) bool
 }
 
-// Headroom answers whether an agent on account, judged by its rule, may be
-// given work (ADR-0035), and whether that is only through the operator's
-// budget override on an account whose figure cannot be read (ADR-0108), and
-// until when.
+// Headroom checks candidates without spending an account's bootstrap.
+// The selected agent or recipe needs a final admission before dispatch.
 type Headroom interface {
 	Headroom(account string, rule core.BudgetRule) bool
-	Overriding(account string) (until time.Time, ok bool)
-	// Bootstrap takes the account's one dispatch with its figure unknown,
-	// for a dispatch about to go ahead, and reports whether it did (ADR-0110
-	// point 6).
-	Bootstrap(account string, rule core.BudgetRule) bool
+	// Admit rechecks the selected account and reserves its bootstrap.
+	Admit(account string, rule core.BudgetRule) core.BudgetAdmission
 }
 
 // Dispatcher hands open tasks to agents (ADR-0036 point 3): an agent that
@@ -75,6 +70,8 @@ type Dispatcher struct {
 	// OneOffs, when set, spawns an agent for a task no existing agent can run,
 	// and kills it when the task is over.
 	OneOffs OneOffs
+	// UserOf identifies the owner tag passed from launcher to one-off (ADR-0078).
+	UserOf func(agent string) string
 	// Liveness, when set, says whether an assignee has gone quiet.
 	Liveness Liveness
 	// Gone, when set, says a one-off assignee's session is known to be gone:
@@ -176,7 +173,11 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			busy[t.Assignee] = true
 			holdTrigger(running, t)
 			d.watch(t)
-			d.recheckOneOff(ctx, t)
+			if t.OneOff && d.Svc.Carries != nil {
+				if tag, missing := d.unheldOneOff(t, d.Svc.Carries(t.Assignee)); missing {
+					d.PauseRun(ctx, t.ID, tag)
+				}
+			}
 		case t.Assignee != "" && t.OneOff && !t.Removed:
 			if t.Released && !t.Status.Terminal() {
 				// Released, it keeps its trigger's turn until its one-off is
@@ -240,7 +241,11 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			if recipe != "" {
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
 					account, rule := d.recipeBudget(recipe)
-					note := d.budgetNote(t, account, rule)
+					note, ok := d.admit(t, account, rule)
+					if !ok {
+						d.end(d.spawning, t.ID)
+						continue
+					}
 					d.inflight.Go(func() { d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, note) })
 				}
 				continue
@@ -253,7 +258,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			continue
 		}
 		account, rule := candidateBudget(candidates, agent)
-		if d.assign(ctx, t.ID, agent, d.budgetNote(t, account, rule)) {
+		if note, ok := d.admit(t, account, rule); ok && d.assign(ctx, t.ID, agent, note) {
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
@@ -271,24 +276,27 @@ func holdTrigger(running map[string]string, t Task) {
 	}
 }
 
-// recheckOneOff pauses the run of t's one-off once its owner no longer holds
-// a tag the one-off carries, its recipe's as well as its task's, read afresh
-// at each pass (ADR-0068 point 6, ADR-0060 point 3). The one-off confers every
-// tag it carries while it works, so each stays bounded by its owner for the
-// whole run, not only at its launch. The run is paused, and the one-off
-// removed, as a run whose owner lost a tag is (ADR-0062 point 4).
-func (d *Dispatcher) recheckOneOff(ctx context.Context, t Task) {
-	if !t.OneOff || d.Svc.Carries == nil {
-		return
-	}
+// unheldOneOff checks both the task and the actual worker at handoff
+// and on later passes. A recipe can confer tags beyond those the task
+// needs, and the owner must still hold all of them (ADRs 0060 and 0068).
+func (d *Dispatcher) unheldOneOff(t Task, carried []string) (string, bool) {
 	owner, err := access.ParseSubject(t.Owner)
 	if err != nil {
-		return
+		return "", true
 	}
-	carried := d.Svc.Carries(t.Assignee)
-	if tag, missing := (access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}).Unheld(owner, access.Spawn, carried); missing {
-		d.PauseRun(ctx, t.ID, tag)
+	if tag, missing := d.Svc.unheld(owner, t.Tags); missing {
+		return tag, true
 	}
+	holder := access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}
+	// The launcher's user passes to its child without a separate
+	// Spawn grant (ADR-0078 point 3). Task tags were checked above.
+	if owner.Kind == access.KindAgent && d.UserOf != nil {
+		if user := d.UserOf(owner.Name); user != "" && user == d.UserOf(t.Assignee) {
+			// The live profile owns this slice.
+			carried = slices.DeleteFunc(slices.Clone(carried), func(tag string) bool { return tag == user })
+		}
+	}
+	return holder.Unheld(owner, access.Spawn, carried)
 }
 
 // noOneOff tells the operator, once for t, that no one-off can be started for
@@ -382,6 +390,15 @@ func (d *Dispatcher) PauseRunOf(ctx context.Context, agent, why string) bool {
 
 // tellPaused tells the operator and the owner that t is paused.
 func (d *Dispatcher) tellPaused(ctx context.Context, t Task, tag string) {
+	if tag == "" {
+		warn := fmt.Sprintf("Task %s (%s) is paused: %s. Check the task owner before resuming.", t.ID, t.Title, lostOwnerTag(t, tag))
+		if d.Warn != nil {
+			d.Warn(warn)
+		} else {
+			slog.Warn(warn)
+		}
+		return
+	}
 	// The operator holds every tag (ADR-0068 point 4), so the owner of a
 	// paused task is never the operator.
 	warn := fmt.Sprintf("Task %s (%s) is paused: its owner %s no longer holds tag %q. Grant the tag again and resume it (pao tasks resume %s), or cancel it.", t.ID, t.Title, t.Owner, tag, t.ID)
@@ -567,24 +584,28 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) boo
 	return true
 }
 
-// budgetNote is the note for a task's log of a dispatch about to go ahead on
-// account under rule without a real budget read: through the operator's
-// budget override, or as the account's bootstrap, which it takes. It is
-// empty when the account has a real figure that gives it headroom.
-func (d *Dispatcher) budgetNote(t Task, account string, rule core.BudgetRule) string {
+// admit checks the chosen account immediately before assignment or spawn.
+// A priority exemption still applies when headroom changed after selection.
+func (d *Dispatcher) admit(t Task, account string, rule core.BudgetRule) (string, bool) {
+	ps := d.Svc.priorities()
 	if d.Budget == nil {
-		return ""
+		return "", ps.IsExempt(ps.Of(t))
 	}
-	if ps := d.Svc.priorities(); ps.IsExempt(ps.Of(t)) && !d.Budget.Headroom(account, rule) {
-		return fmt.Sprintf(", under priority %s, which the budget does not hold back: account %s has no budget headroom", ps.Of(t), account)
+	decision := d.Budget.Admit(account, rule)
+	if !decision.Allowed {
+		if ps.IsExempt(ps.Of(t)) {
+			return fmt.Sprintf(", under priority %s, which the budget does not hold back: account %s has no budget headroom", ps.Of(t), account), true
+		}
+		d.wait(t.ID, fmt.Sprintf("account %s could not admit the task under its budget", account))
+		return "", false
 	}
-	if until, ok := d.Budget.Overriding(account); ok {
-		return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339))
+	if until := decision.OverrideUntil; !until.IsZero() {
+		return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339)), true
 	}
-	if d.Budget.Bootstrap(account, rule) {
-		return fmt.Sprintf(", with account %s's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", account)
+	if decision.Bootstrap {
+		return fmt.Sprintf(", with account %s's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", account), true
 	}
-	return ""
+	return "", true
 }
 
 // logOverride logs a dispatch that ran without a real budget read.
