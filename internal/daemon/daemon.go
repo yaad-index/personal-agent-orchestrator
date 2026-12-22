@@ -357,6 +357,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if egressPl.why != nil {
 		slog.Warn("task-agents will not be confined behind the egress plane", "reason", egressPl.why)
 	}
+	// Launch and adoption must check the same effective exclusions.
+	backendReady := func(p core.Profile) bool {
+		return backends.Table().Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools))
+	}
 	ctlOpts = append(ctlOpts,
 		control.WithEnv(func(agent string) []string {
 			if err := tokenFiles.write(agent, tokens.Mint(agent)); err != nil {
@@ -428,7 +432,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// question is left for a person.
 		// A menu no prompt answers is put to the operator (ADR-0067 point 3),
 		// through the registry made with the gate's notifier below.
-		control.WithReady(backends.Table().Ready),
+		control.WithReady(backendReady),
 		control.WithAsk(func(ctx context.Context, q prompt.Question) error { return prompts.Ask(ctx, q) }),
 		control.WithPrompts(func(p core.Profile) []control.Prompt {
 			if !configured(p.Name) && !p.Provisioned {
@@ -930,7 +934,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// taken back are let go.
 	found, err := adopter{
 		sessions: rt.Sessions,
-		ready:    backends.Table().Ready,
+		ready:    backendReady,
 		temps:    mgr,
 		tokens:   tokens,
 		files:    tokenFiles,
