@@ -144,6 +144,14 @@ sit inside `$HOME/.pao.codex`. That private tree holds credentials,
 hook configuration and session history. A sibling project such as
 `$HOME/projects/research` is fine.
 
+When pao starts a session it records a label in tmux for the agent
+name, owner, backend, working directory, account and workspace. If any
+of these change, pao leaves the old session running for inspection,
+refuses its token and blocks new messages to it. Inspect the old pane
+before explicitly restarting the agent. Sessions launched before this
+check have no label and retain the previous adoption behavior. Restart
+them before reassigning an agent.
+
 Pao checks the paths before binding the transcript and when adopting
 a session after a daemon restart. A failed readiness check leaves an
 existing tmux session running without adoption. Stop that session

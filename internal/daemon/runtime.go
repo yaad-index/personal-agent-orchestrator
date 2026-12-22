@@ -16,6 +16,7 @@ import (
 type nodeRuntime struct {
 	*control.Plane
 	output   core.SessionOutput
+	reuse    func(context.Context, core.Profile) error
 	sessions func(context.Context) ([]string, error)
 	layer    *comm.Layer
 	skills   func(context.Context, core.Profile)
@@ -30,6 +31,11 @@ func (h *nodeRuntime) Sessions(ctx context.Context) ([]string, error) {
 // Launch attaches output before starting the process. Adoption calls Follow
 // directly, so it neither writes skills nor runs the startup command again.
 func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
+	if h.reuse != nil {
+		if err := h.reuse(ctx, p); err != nil {
+			return err
+		}
+	}
 	if err := checkProfile(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
