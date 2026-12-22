@@ -25,7 +25,7 @@ type record struct {
 		ID         string          `json:"id"`
 		Name       string          `json:"name"`
 		CallID     string          `json:"call_id"`
-		Arguments  string          `json:"arguments"`
+		Arguments  json.RawMessage `json:"arguments"`
 		Input      string          `json:"input"`
 		Output     json.RawMessage `json:"output"`
 		Item       struct {
@@ -78,9 +78,13 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 	case "response_item":
 		switch p.Type {
 		case "function_call", "custom_tool_call":
-			e.Kind, e.Tool, e.Text = core.KindToolCall, p.Name, p.Arguments
+			e.Kind, e.Tool = core.KindToolCall, p.Name
 			if p.Type == "custom_tool_call" {
 				e.Text = p.Input
+			} else if len(p.Arguments) > 0 {
+				if err := json.Unmarshal(p.Arguments, &e.Text); err != nil {
+					return nil, err
+				}
 			}
 		case "function_call_output", "custom_tool_call_output":
 			e.Kind = core.KindToolResult
