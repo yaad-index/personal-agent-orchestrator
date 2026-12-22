@@ -82,16 +82,17 @@ type Server struct {
 	remembered RememberedRules
 	fences     FenceRules
 	// triggers is the operator's control of triggers (ADR-0060).
-	triggers  TriggersAPI
-	questions func() []QuestionJSON
-	prompts   PromptsAPI
-	recipes   func() ([]RecipeJSON, error)
-	recipe    func(name string) (RecipeDetailJSON, error)
-	tags      func() ([]TagJSON, error)
-	bundles   func(ctx context.Context) ([]BundleJSON, error)
-	skills    func(ctx context.Context) (SkillsJSON, error)
-	backends  func() ([]BackendJSON, error)
-	channels  []ChannelJSON
+	triggers       TriggersAPI
+	questions      func() []QuestionJSON
+	prompts        PromptsAPI
+	recipes        func() ([]RecipeJSON, error)
+	recipeFailures func() ([]RecipeFailureJSON, error)
+	recipe         func(name string) (RecipeDetailJSON, error)
+	tags           func() ([]TagJSON, error)
+	bundles        func(ctx context.Context) ([]BundleJSON, error)
+	skills         func(ctx context.Context) (SkillsJSON, error)
+	backends       func() ([]BackendJSON, error)
+	channels       []ChannelJSON
 	// channelConfig is the channel configuration's view and change.
 	channelConfig ChannelConfigAPI
 	token         []byte

@@ -56,6 +56,10 @@ func seedOperator(store *grants.Store, ranBefore bool, profiles []core.Profile, 
 		return nil
 	}
 	recipes, err := recipe.LoadDir(recipesDir)
+	if err == nil {
+		// the seed is written once, so it waits for a set it can read whole
+		err = recipes.Err()
+	}
 	if err != nil {
 		return fmt.Errorf("seeding the operator's grants: %w", err)
 	}

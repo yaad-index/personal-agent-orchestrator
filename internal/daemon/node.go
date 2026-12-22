@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -95,6 +96,31 @@ func questionsOf(p *gate.Pending) func() []local.QuestionJSON {
 	}
 }
 
+// recipeFailuresOf is the recipe files the node leaves out, for the UI to name
+// beside the recipes, each by its path under the recipes directory.
+func recipeFailuresOf(dir string, m *temp.Manager) func() ([]local.RecipeFailureJSON, error) {
+	return func() ([]local.RecipeFailureJSON, error) {
+		out := []local.RecipeFailureJSON{}
+		if m == nil || m.Recipes == nil {
+			return out, nil
+		}
+		set, err := m.Recipes()
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range set.Failed() {
+			file := f.Path
+			if rel, err := filepath.Rel(dir, file); err == nil {
+				file = rel
+			}
+			// the file is its own column
+			why := strings.TrimPrefix(f.Err.Error(), f.Path+": ")
+			out = append(out, local.RecipeFailureJSON{File: file, Error: why})
+		}
+		return out, nil
+	}
+}
+
 // recipesOf is the recipes a temporary agent can be spawned from, for the UI.
 func recipesOf(m *temp.Manager) func() ([]local.RecipeJSON, error) {
 	return func() ([]local.RecipeJSON, error) {
@@ -130,13 +156,20 @@ func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string 
 		}
 		// The check cannot pass over a recipe it cannot read: a person is
 		// added once the recipes are fixed.
-		recipes, err := recipesOf(m)()
+		// A file left out of the recipes counts as one not read.
+		if m == nil || m.Recipes == nil {
+			return ""
+		}
+		set, err := m.Recipes()
+		if err == nil {
+			err = set.Err()
+		}
 		if err != nil {
 			return fmt.Sprintf("perhaps a recipe (the recipes could not be read: %v)", err)
 		}
-		for _, r := range recipes {
-			if slices.Contains(r.Tags, name) {
-				return fmt.Sprintf("recipe %q", r.Name)
+		for _, n := range set.Names() {
+			if r, _ := set.Get(n); slices.Contains(r.Tags, name) {
+				return fmt.Sprintf("recipe %q", n)
 			}
 		}
 		return ""

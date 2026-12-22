@@ -114,8 +114,7 @@ func TestARecipeWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
 	o := config.Orchestrator{Tags: memoryTags(), RecipesDir: t.TempDir()}
 	body := strings.Replace(goodRecipe("two"), "tags: [temp]", "tags: [temp, m1, m2]", 1)
 	require.NoError(t, os.WriteFile(filepath.Join(o.RecipesDir, "two.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", "/bin/true")), 0o600))
-	_, err := loadRecipes(o)
-	assert.ErrorContains(t, err, "tags m1, m2 each name a memory folder")
+	assert.ErrorContains(t, loadErr(t, o), "tags m1, m2 each name a memory folder")
 }
 
 // A spawn whose extra tags would give the agent a second memory folder is

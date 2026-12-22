@@ -179,6 +179,9 @@ func (o taskOneOffs) Recipes() []task.Recipe {
 		slog.Warn("dispatch: recipes could not be read", "error", err)
 		return nil
 	}
+	for _, f := range set.Failed() {
+		slog.Warn("dispatch: a recipe file is left out", "error", f.Err)
+	}
 	var out []task.Recipe
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)

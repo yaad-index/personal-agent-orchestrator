@@ -1414,3 +1414,18 @@ func TestALaunchChecksOutARefOfItsRecipesRepository(t *testing.T) {
 		assert.False(t, ok, why)
 	}
 }
+
+func TestABrokenRecipeFileDoesNotStopASpawnFromAnother(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML, "broken": "name: broken\nprofile: {}\n"})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Requester: access.Operator})
+	require.NoError(t, err)
+
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "broken", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrNoRecipe)
+	assert.Contains(t, err.Error(), "broken.yaml", "the operator is told which file was left out")
+
+	e.m.Auth = allowAgents{}
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "broken", Name: "a", Requester: access.Agent("boss")})
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.NotContains(t, err.Error(), "broken.yaml", "nor is anyone else")
+}

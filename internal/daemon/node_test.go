@@ -104,14 +104,18 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatRunsThem(t *testing.T) {
 }
 
 func TestARecipeThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
+	var rdir string
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir = filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 	})
-	_, err := n.client.Recipes(context.Background())
-	require.Error(t, err, "the recipes page shows the fault")
+	failed, err := n.client.RecipeFailures(context.Background())
+	require.NoError(t, err)
+	require.Len(t, failed, 1, "the recipes page shows the fault")
+	assert.Equal(t, "broken.yaml", failed[0].File, "named under the recipes directory")
+	assert.NotContains(t, failed[0].Error, rdir, "the file is its own column")
 	got, err := n.client.Tags(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []local.TagJSON{{Name: "alice", Held: true, Carried: true}, {Name: "team", Held: true, Carried: true}, {Name: "temp", Held: true, Carried: false}}, got)

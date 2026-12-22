@@ -342,6 +342,10 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			// may not use.
 			return core.Profile{}, ErrNotFound
 		}
+		if left := set.Err(); left != nil {
+			// it may be one of the files left out: say which were, and why
+			return core.Profile{}, fmt.Errorf("%w: %q (left out: %v)", ErrNoRecipe, req.Recipe, left)
+		}
 		return core.Profile{}, fmt.Errorf("%w: %q", ErrNoRecipe, req.Recipe)
 	}
 

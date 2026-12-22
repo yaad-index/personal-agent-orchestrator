@@ -405,6 +405,13 @@ export const questions = () => call<Question[]>("GET", "/v1/questions");
 export const decide = (id: string, decision: "allow" | "always" | "deny", reason = "", scope: Scope = "") =>
   call<void>("POST", "/v1/decisions", { id, decision, reason, scope });
 export const recipes = () => call<Recipe[]>("GET", "/v1/recipes");
+// RecipeFailure is a recipe file the node left out, and why: the other recipes
+// still load.
+export interface RecipeFailure {
+  file: string;
+  error: string;
+}
+export const recipeFailures = () => call<RecipeFailure[]>("GET", "/v1/recipe-failures");
 export const recipe = (name: string) => call<RecipeDetail>("GET", `/v1/recipes/${encodeURIComponent(name)}`);
 export const tags = () => call<Tag[]>("GET", "/v1/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart") =>
