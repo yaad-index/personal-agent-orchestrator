@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,11 +50,15 @@ func TestPlanProviderTmux(t *testing.T) {
 	t.Setenv("no_proxy", "127.0.0.1,localhost")
 	token := rand.Text()
 	for round := range 2 {
-		t.Run(fmt.Sprintf("fresh-%d", round), func(t *testing.T) { runPlanPair(t, token) })
+		t.Run(fmt.Sprintf("fresh-%d", round), func(t *testing.T) {
+			next := rand.Text()
+			runPlanPair(t, token, next)
+			token = next
+		})
 	}
 }
 
-func runPlanPair(t *testing.T, token string) {
+func runPlanPair(t *testing.T, token, next string) {
 	home := t.TempDir()
 	first, l := fixture(t, home)
 	second, _ := fixture(t, home)
@@ -67,11 +72,17 @@ func runPlanPair(t *testing.T, token string) {
 	m := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer fixture-agent" {
-			handler.ServeHTTP(w, r)
+		if r.URL.Path != "/mcp" || r.Header.Get("Authorization") != "Bearer fixture-agent" {
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		if r.Method != "POST" || r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer "+token {
+		handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	var current atomic.Value
+	current.Store(token)
+	responses := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/responses" {
 			w.WriteHeader(403)
 			return
 		}
@@ -100,9 +111,22 @@ func runPlanPair(t *testing.T, token string) {
 		}
 		mu.Lock()
 		followup := seen[index]
+		expected := token
+		if followup {
+			expected = next
+		}
+		if r.Header.Get("Authorization") != "Bearer "+expected {
+			mu.Unlock()
+			t.Error("missing or stale bearer for this phase")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if !followup {
 			seen[index] = true
 			if len(seen) == 2 {
+				// Neither response can trigger a tool follow-up until both
+				// original requests have arrived and the account has rotated.
+				current.Store(next)
 				close(both)
 			}
 		}
@@ -126,15 +150,23 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 			if !strings.Contains(string(body["input"]), "fixture-policy-denied") {
 				t.Error("expected managed hook rejection")
 			}
+			if strings.Contains(string(body["input"]), "continue-"+challenges[index]) {
+				writeFixtureReply(w, "continued-"+challenges[index])
+				return
+			}
 			writeFixtureReply(w, "answer-"+challenges[index])
 		case <-r.Context().Done():
 		case <-time.After(8 * time.Second):
 			t.Error("requests did not overlap")
 			w.WriteHeader(408)
 		}
-	}))
-	defer srv.Close()
-	a := Adapter{endpoint: srv.URL + "/v1"}
+	})
+	var fills [2]atomic.Int32
+	proxyEnv := map[string][]string{}
+	for i, p := range profiles {
+		proxyEnv[p.Name] = proxyFixtureEnv(t, p.Name, "ACCESS_TOKEN", func() string { return current.Load().(string) }, responses, &fills[i])
+	}
+	a := Adapter{endpoint: "https://a.test/v1"}
 	socket := "pao-plan-" + rand.Text()[:10]
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
@@ -184,12 +216,23 @@ command = "echo fixture-policy-denied >&2; exit 2"
 			" --bind " + live + " " + live + " --bind " + wd + " " + wd +
 			" --ro-bind " + backend.ShellQuote(policy) + " /etc/codex/requirements.toml -- codex"
 		cmd = strings.Replace(cmd, "exec codex", wrapper, 1)
-		return cmd, append(s.Env, "ACCESS_TOKEN="+token, "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+srv.URL+"/mcp"), nil
+		env := append(s.Env, proxyEnv[p.Name]...)
+		env = append(env, "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+srv.URL+"/mcp")
+		requireNoFixtureToken(t, cmd+"\n"+cfg+"\n"+strings.Join(env, "\n"), token, next)
+		return cmd, env, nil
 	}))
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
+	pid := func(p core.Profile) string {
+		out, err := exec.CommandContext(ctx, "tmux", "-L", socket, "list-panes", "-t", "="+tmux.SessionName(p.Name), "-F", "#{pane_pid}").Output()
+		require.NoError(t, err)
+		require.NotEmpty(t, out)
+		return string(out)
+	}
+	pids := map[string]string{}
 	for _, p := range profiles {
 		require.NoError(t, plane.Launch(ctx, p))
+		pids[p.Name] = pid(p)
 		require.False(t, a.Ready(p), "production readiness still requires per-home hook review")
 		t.Logf("%s loaded managed policy without interactive review", p.Name)
 	}
@@ -201,9 +244,33 @@ command = "echo fixture-policy-denied >&2; exit 2"
 			entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 			return err == nil && len(entries) >= 2 && entries[0].Text == challenges[i] && entries[len(entries)-1].Text == "answer-"+challenges[i]
 		}, 12*time.Second, 100*time.Millisecond)
-		_, err := os.Stat(marker(p))
+		require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "continue-" + challenges[i]}))
+	}
+	for i, p := range profiles {
+		require.Eventually(t, func() bool {
+			entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+			return err == nil && len(entries) >= 4 && entries[0].Text == challenges[i] && entries[len(entries)-2].Text == "continue-"+challenges[i] && entries[len(entries)-1].Text == "continued-"+challenges[i]
+		}, 12*time.Second, 100*time.Millisecond)
+		require.Equal(t, pids[p.Name], pid(p))
+		require.GreaterOrEqual(t, fills[i].Load(), int32(3))
+		path, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+		require.NoError(t, err)
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		requireNoFixtureToken(t, string(raw), token, next)
+		require.False(t, strings.Contains(string(raw), challenges[1-i]), "peer challenge in rollout")
+		_, err = os.Stat(marker(p))
 		require.NoError(t, err)
 		require.NoError(t, plane.Kill(ctx, p))
+	}
+}
+
+func requireNoFixtureToken(t *testing.T, data string, tokens ...string) {
+	t.Helper()
+	for _, token := range tokens {
+		if strings.Contains(data, token) {
+			t.Fatal("proxy credential reached a worker")
+		}
 	}
 }
 

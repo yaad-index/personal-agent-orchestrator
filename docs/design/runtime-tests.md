@@ -143,11 +143,11 @@ Exercise unsupported requirements with a launch refusal. Put tests that
 require the installed CLI behind the `contract` build tag in its adapter
 package and document the account, cost and skip conditions here.
 
-## Subscription provider experiment (#596)
+## Subscription provider experiment (#596 and #597)
 
 This Linux-only experiment runs the installed interactive CLI through
-the tmux driver with a loopback Responses fixture. It uses a random
-synthetic bearer value and needs no account. It requires bubblewrap
+the tmux driver and PAO’s egress proxy with a loopback TLS Responses
+fixture. It uses random synthetic bearer values and needs no account. It requires bubblewrap
 and unprivileged user namespaces. It skips hosts with an existing
 `/etc/codex` to preserve administrator policy.
 
@@ -156,11 +156,21 @@ go test -race -count=1 -tags contract,spike -v -run '^TestPlanProviderTmux$' ./i
 ```
 
 The test adapts the [ChatGPT plan provider settings](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
-to the interactive CLI. Two fresh workdirs send distinct challenges
-with the same fixture token. The server waits for both requests before
-replying. Each CLI must report the managed hook's denial of a fixture
-tool call and receive its own final reply. Both processes are killed
-and the experiment repeats with new homes and the same token.
+to the interactive CLI. Each agent receives a placeholder in its own proxy environment. The
+upstream waits for both workers to send distinct challenges with the
+original bearer. It rotates the shared synthetic credential before
+returning a tool call. Each CLI must report the managed hook's denial
+and receive its own final reply. Both follow-up requests and a second
+user turn must use the replacement. The test checks the pane PIDs,
+conversation history, per-agent proxy fills and absence of both bearer
+values in launch arguments, supplied environment, config and rollouts.
+The pair is destroyed and recreated with fresh homes starting from the
+replacement credential.
+
+This demonstrates request-time injection across a credential change.
+The fixture rotates a value in memory. It does not refresh an OAuth
+grant, prove the provider will accept this client, or enforce production
+endpoint and user restrictions. See #598 for the authorization decision.
 
 Observations with Codex 0.179.0 and tmux 3.4 on Linux:
 

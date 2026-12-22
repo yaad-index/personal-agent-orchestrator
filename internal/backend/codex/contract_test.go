@@ -72,6 +72,13 @@ func rejectWrongWorkspace(t *testing.T) {
 // certificate bundle and placeholder, just as on an open node.
 func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler, fills *atomic.Int32) []string {
 	t.Helper()
+	env := proxyFixtureEnv(t, name, "OPENAI_API_KEY", func() string { return providerKey }, responses, fills)
+	require.False(t, strings.Contains(strings.Join(env, "\n"), providerKey))
+	return env
+}
+
+func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string, responses http.Handler, fills *atomic.Int32) []string {
+	t.Helper()
 	addr, roots := egresstest.StartTLS(t, responses)
 	proxy := &egress.Driver{
 		Dir: t.TempDir(), UpstreamRoots: roots,
@@ -91,7 +98,7 @@ func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler,
 			if name != "research-key" {
 				return nil, fmt.Errorf("unexpected secret %q", name)
 			}
-			return []byte(providerKey), nil
+			return []byte(resolve()), nil
 		}),
 		Answered: func(agent, secret, host string, status int) {
 			if agent == name && secret == "research-key" && host == "a.test" && status == http.StatusOK {
@@ -103,15 +110,14 @@ func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler,
 		Open: true,
 		Inject: []core.InjectRule{{
 			Secret: "research-key", Hosts: []string{"a.test"},
-			Env: "OPENAI_API_KEY", Tags: []string{"research"},
+			Env: variable, Tags: []string{"research"},
 		}},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, proxy.Close(name)) })
 
-	require.False(t, strings.Contains(strings.Join(eg.Env, "\n"), providerKey))
 	for _, entry := range eg.Env {
-		if placeholder, ok := strings.CutPrefix(entry, "OPENAI_API_KEY="); ok {
+		if placeholder, ok := strings.CutPrefix(entry, variable+"="); ok {
 			require.NotEmpty(t, placeholder)
 			return eg.Env
 		}
@@ -280,12 +286,15 @@ func runCLI(t *testing.T, mode string) {
 	require.NoError(t, err)
 	require.Contains(t, pane, "1 hook is new or changed")
 	require.Contains(t, pane, "2. Trust all and continue")
-	// Wait for the selection to be painted before confirming the fixture hook.
-	require.NoError(t, driver.SendKeys(ctx, p.Name, "Down"))
+	// Codex can paint the fixture prompt before it accepts keys. Move only
+	// from the first item and confirm only after observing the second.
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
+		if strings.Contains(pane, "› 1. Review hooks") && strings.Contains(pane, "1 hook is new or changed") {
+			_ = driver.SendKeys(ctx, p.Name, "Down")
+		}
 		return strings.Contains(pane, "› 2. Trust all and continue")
-	}, 3*time.Second, 50*time.Millisecond)
+	}, 3*time.Second, 200*time.Millisecond)
 	require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
 	require.NoError(t, <-started)
 	require.Eventually(t, func() bool {
