@@ -193,6 +193,34 @@ owner isolation and continuity across expiration remain unverified. Keep
 the live subscription test separate. It uses native Codex login and cannot
 validate this OAuth provider.
 
+### Offline sign-in evidence (#604)
+
+Check a redacted record locally. This command makes no provider calls.
+It does not authorize or start a trial.
+
+```sh
+PAO_SIGNIN_EVIDENCE=/private/path/to/observations \
+  go test -count=1 -tags contract -v -run '^TestSignInEvidence$' ./internal/backend/codex
+```
+
+Use one chronological file per owner and subscription across all homes.
+Each line contains an RFC 3339 timestamp, a space and one event name.
+Keep identity, versions and redacted causes in separate private notes.
+Never include credentials, prompts or raw logs.
+
+- Start with `setup` for the initial interactive sign-in. Record every
+  further required interactive sign-in as `required`, including setup of
+  additional homes. Two less than 30 elapsed days apart fail the check.
+- Record successful unattended turns as `normal`. The first and last
+  must span at least 31 elapsed days. Record `logout` and `revoked`
+  separately. Either interrupts the observation for manual review.
+- End with `complete` only after checking coverage and reconciling all
+  homes. Exclude synthetic tests and forced refresh experiments.
+
+The check cannot detect omitted events or prove normal usage between
+samples. Review the underlying timeline, consent, entitlement, billing,
+renewal and lifecycle evidence independently before a release decision.
+
 ### Live native login reuse (#596)
 
 On 2026-12-22 (Europe/Berlin), an operator-authorized Linux test used
