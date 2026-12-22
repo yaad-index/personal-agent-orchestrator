@@ -125,3 +125,68 @@ func TestHook(t *testing.T) {
 	}
 	require.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}`, string(a.HookReply(false, "no")))
 }
+
+func TestWorkspaceEditOptIn(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	a := Adapter{}
+	table := backend.Table{Name: a}
+	for _, suffix := range []string{" --sandbox danger-full-access", editOption + editOption, editOption + " -c features.hooks=false", " --ask-for-approval never"} {
+		q := p
+		q.Startup.Command += suffix
+		require.Error(t, table.Check(q))
+	}
+	readonly := p
+	p.Startup.Command += editOption
+	s, err := table.Command(p, l)
+	require.NoError(t, err)
+	require.Contains(t, s.Command, "--sandbox workspace-write --ask-for-approval never")
+	require.Contains(t, s.Command, "features.hooks=true")
+	require.Contains(t, s.Command, "features.shell_tool=false")
+	require.Contains(t, s.Command, "sandbox_workspace_write.writable_roots=[]")
+	require.Contains(t, s.Command, "sandbox_workspace_write.exclude_slash_tmp=true")
+	require.Contains(t, s.Command, "sandbox_workspace_write.exclude_tmpdir_env_var=true")
+	home := filepath.Join(p.Transcript.Path, "live")
+	path := filepath.Join(home, "config.toml")
+	config, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(config), `sandbox_mode = "workspace-write"`)
+	require.Contains(t, string(config), `approval_policy = "never"`)
+	hooks, err := os.ReadFile(filepath.Join(home, "hooks.json"))
+	require.NoError(t, err)
+	require.Contains(t, string(hooks), editHookEnv+"=1 false || exit 2")
+	require.False(t, a.Ready(p))
+	// Synthetic state exercises adoption only, never passed to the CLI.
+	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
+	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
+	require.True(t, a.Ready(p))
+	require.False(t, a.Ready(readonly))
+	_, err = table.Command(readonly, l)
+	require.NoError(t, err)
+	require.False(t, a.Ready(readonly), "changing write access requires review")
+	config, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(config), `sandbox_mode = "read-only"`)
+	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
+	require.False(t, a.Ready(p))
+	p.Provisioned = true
+	_, err = table.Command(p, l)
+	require.Error(t, err)
+}
+
+func TestPatchHook(t *testing.T) {
+	const input = `{"command":"*** Begin Patch\n*** Add File: a\n+one\n*** Add File: b\n+two\n*** End Patch"}`
+	const prefix = `{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":`
+	a := Adapter{}
+	t.Setenv(editHookEnv, "")
+	_, err := a.ParseHook(strings.NewReader(prefix + input + "}"))
+	require.Error(t, err)
+	t.Setenv(editHookEnv, "1")
+	call, err := a.ParseHook(strings.NewReader(prefix + input + "}"))
+	require.NoError(t, err)
+	require.Equal(t, "apply_patch", call.Tool)
+	require.JSONEq(t, input, string(call.Input))
+	for _, data := range []string{`{}`, `{"command":true}`, `{"command":"echo hello"}`, `{"command":"*** Begin Patch\ntruncated"}`} {
+		_, err = a.ParseHook(strings.NewReader(prefix + data + "}"))
+		require.Error(t, err)
+	}
+}
