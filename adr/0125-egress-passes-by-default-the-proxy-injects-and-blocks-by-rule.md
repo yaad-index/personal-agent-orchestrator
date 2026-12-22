@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 
-**Builds on:** [0049](0049-credential-injection-connectivity.md), [0104](0104-a-confined-agents-shell-runs-and-reaches-the-hosts-its-tags-name.md), [0099](0099-an-agent-is-confined-as-its-own-host-uid-via-subuid-mapping.md), [0012](0012-multiple-humans-access.md), [0037](0037-secret-leaves-no-transcript.md), [0111](0111-a-claude-subscription-authenticates-with-a-long-lived-token.md).
+**Builds on:** [0049](0049-credential-injection-connectivity.md), [0104](0104-a-confined-agents-shell-runs-and-reaches-the-hosts-its-tags-name.md), [0099](0099-an-agent-is-confined-as-its-own-host-uid-via-subuid-mapping.md), [0012](0012-multiple-humans-access.md), [0037](0037-secret-leaves-no-transcript.md), [0111](0111-a-claude-subscription-authenticates-with-a-long-lived-token-injected-at-paos-proxy.md).
 **Amends (on Accept):** 0049 (replaces point 4's three classes with the ordered block / inject / pass-default below, and point 6's reachable hosts), 0104 (removes point 6's ask-once; its ssh points stand).
 
 ## Context
@@ -21,13 +21,13 @@ Invert the default for HTTP and HTTPS. The egress proxy **passes HTTP and HTTPS 
 2. **Inject list** (unchanged from 0049). For the hosts a secret's own configuration names, the proxy fills the real credential from the agent's placeholder at the boundary, never logging it, scrubbing a filled value echoed back on the return leg, and never for a task-named host (0037 point 1).
 3. **Pass (default).** Every other HTTP/HTTPS connection passes untouched, with no credential added. A profile's own hosts (0015) no longer need a named class; they pass like any other.
 
-**SSH is unchanged**: it stays the tag-named path of 0104 (points 5 and 7), reached only for a host a tag names, so the node's ssh key is never offered to a host reached by default-pass. Default-pass does not open ssh to untagged hosts.
+**Default-pass is a byte tunnel.** A CONNECT carries bytes both ways; it does not constrain the protocol, does not prove the traffic is HTTPS, and is not limited by port. What it never carries is a credential — only the inject list adds one. Transport reachability (the tunnel) and authorization to use the node's **ssh key** are therefore separate concerns: the key lives in an agent socket and a read-only ssh config that 0104 (points 5 and 7) scopes to the tag-named hosts, so an agent opening a bare CONNECT to port 22 on an untagged host gets an empty tunnel with no key offered. Default-pass grants transport, never the key.
 
 Pass-through is **audited**: pao logs, per agent and per run, the host and port each connection reached — the one remaining record of outbound activity. There is **no content caching**.
 
 **Accepted residual (this ADR).** A confined agent holds real credentials (0111 direct-mode backend token; 0109 non-injectable secret values), so under default-pass a compromised run — or one prompt-injected through content it reads, such as a pull request, a message or a web page — can send those to any non-blocked host. This is accepted as the cost of the open model on a personal node whose blast radius is small and whose agents are the operator's own.
 
-**Future decision (logged, not taken here).** Move every credential onto the proxy-inject path so an agent holds only placeholders (0049), which removes the exfiltration path entirely and lets default-pass stand with nothing real to leak. It is deferred because injecting the backend subscription token requires the proxy to TLS-terminate that connection — the client interception 0111 deliberately avoided to not risk the subscription — and that trade needs its own decision.
+**Future decision (logged, not taken here).** Move the injectable credentials onto the proxy-inject path so an agent holds only placeholders (0049). This removes direct disclosure of those credential **values** — the agent never holds them — but not all exfiltration: an agent can still use an injected credential to fetch data and send that data to any non-blocked host (0049 point 6), and non-injectable secrets delivered as values (0109) are not covered and need their own delivery strategy. It is deferred because injecting the backend subscription token requires the proxy to TLS-terminate that connection — the client interception 0111 deliberately avoided to not risk the subscription — and that trade needs its own decision.
 
 Everything else in 0049 stands: the network-namespace boundary and single bridge to the proxy so a client ignoring proxy settings fails closed, the masked state store and dangerous host sockets, the per-run name-constrained proxy CA, and the secret-run rules (no memory, no round-trip). Where an unprivileged user namespace is unavailable the driver still declares it cannot enforce (0025 point 4).
 
