@@ -36,13 +36,16 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 			return
 		}
 		var pairs []pair
-		for _, ru := range r.inject[host] {
-			if !carries(req.Header, ru.placeholder) {
+		done := map[string]bool{}
+		for _, held := range r.inject[host] {
+			if done[held.placeholder] || !carries(req.Header, held.placeholder) {
 				continue
 			}
-			if !d.mayResolve(r.agent, ru) {
-				d.log().Warn("egress: refused a secret the agent does not carry a tag of", "agent", r.agent, "host", host, "secret", ru.secret)
-				http.Error(w, "this agent does not carry a tag of secret "+ru.secret, http.StatusForbidden)
+			done[held.placeholder] = true
+			ru, why := d.pick(r, host, held.placeholder)
+			if ru == nil {
+				d.log().Warn("egress: refused a placeholder", "agent", r.agent, "host", host, "why", why)
+				http.Error(w, why, http.StatusForbidden)
 				clearPairs(pairs)
 				return
 			}
@@ -87,6 +90,38 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 		}
 		rp.ServeHTTP(w, req)
 	}), transport
+}
+
+// pick is the one secret for host that the placeholder ph stands for now:
+// of the secrets sharing it, the one the agent may have put in. None, or
+// more than one, is refused, with why.
+func (d *Driver) pick(r *run, host, ph string) (*rule, string) {
+	var given, held []*rule
+	for _, ru := range r.inject[host] {
+		if ru.placeholder != ph {
+			continue
+		}
+		held = append(held, ru)
+		if d.mayResolve(r.agent, ru) {
+			given = append(given, ru)
+		}
+	}
+	switch len(given) {
+	case 1:
+		return given[0], ""
+	case 0:
+		return nil, "this agent does not carry a tag of secret " + names(held)
+	default:
+		return nil, "this agent carries tags of more than one secret for this variable: " + names(given)
+	}
+}
+
+func names(rules []*rule) string {
+	var out []string
+	for _, ru := range rules {
+		out = append(out, ru.secret)
+	}
+	return strings.Join(out, ", ")
 }
 
 // mayResolve reports whether agent may have ru's secret put in now: the
@@ -142,11 +177,12 @@ func fill(h http.Header, p pair) {
 	}
 }
 
-// foreign reports whether a header carries the placeholder of a secret that
-// is not for host.
+// foreign reports whether a header carries a placeholder that no secret for
+// host is given by.
 func foreign(h http.Header, r *run, host string) bool {
 	for _, ru := range r.rules {
-		if !slices.Contains(ru.hosts, host) && carries(h, ru.placeholder) {
+		if !slices.Contains(ru.hosts, host) && carries(h, ru.placeholder) &&
+			!slices.ContainsFunc(r.inject[host], func(o *rule) bool { return o.placeholder == ru.placeholder }) {
 			return true
 		}
 	}

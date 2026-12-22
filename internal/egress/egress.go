@@ -169,6 +169,13 @@ func (d *Driver) Open(_ context.Context, agent string, p core.EgressPolicy) (cor
 	if err := validate(p); err != nil {
 		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
 	}
+	var tags []string
+	if d.Carries != nil {
+		tags = d.Carries(agent)
+	}
+	if err := CheckCarried(p.Inject, tags); err != nil {
+		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
+	}
 	if err := validateSSH(p.SSH); err != nil {
 		return core.Egress{}, fmt.Errorf("egress policy for %s: %w", agent, err)
 	}
@@ -252,13 +259,23 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 		kept = readPlaceholders(filepath.Join(d.Dir, agent))
 	}
 	var injectHosts []string
+	// One placeholder a variable: secrets sharing it are told apart at each
+	// request by the tags the agent carries then.
+	byEnv := map[string]string{}
 	for _, ir := range p.Inject {
-		ph := kept[ir.Secret]
+		if ph := kept[ir.Secret]; ph != "" && byEnv[ir.Env] == "" {
+			byEnv[ir.Env] = ph
+		}
+	}
+	for _, ir := range p.Inject {
+		ph := byEnv[ir.Env]
 		if ph == "" {
 			if ph, err = newPlaceholder(); err != nil {
 				return nil, nil, err
 			}
+			byEnv[ir.Env] = ph
 		}
+		shared := slices.ContainsFunc(r.rules, func(o *rule) bool { return o.placeholder == ph })
 		ru := &rule{secret: ir.Secret, placeholder: ph, hosts: slices.Clone(ir.Hosts), tags: slices.Clone(ir.Tags)}
 		r.rules = append(r.rules, ru)
 		for _, h := range ir.Hosts {
@@ -267,7 +284,9 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 			}
 			r.inject[h] = append(r.inject[h], ru)
 		}
-		env = append(env, ir.Env+"="+ph)
+		if !shared {
+			env = append(env, ir.Env+"="+ph)
+		}
 	}
 	// The run being made, held apart from r, which a failure returns as nil.
 	made := r
@@ -645,15 +664,16 @@ func validate(p core.EgressPolicy) error {
 			return err
 		}
 	}
-	envs := map[string]bool{}
+	if err := CheckShared(p.Inject); err != nil {
+		return err
+	}
 	for _, ir := range p.Inject {
 		if !namePattern.MatchString(ir.Secret) {
 			return fmt.Errorf("secret name %q", ir.Secret)
 		}
-		if err := CheckEnv(ir.Env); err != nil || envs[ir.Env] {
+		if err := CheckEnv(ir.Env); err != nil {
 			return fmt.Errorf("variable %q for secret %q is not a free variable name", ir.Env, ir.Secret)
 		}
-		envs[ir.Env] = true
 		if len(ir.Hosts) == 0 {
 			return fmt.Errorf("secret %q names no host", ir.Secret)
 		}
@@ -667,6 +687,47 @@ func validate(p core.EgressPolicy) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// CheckShared reports two rules that set one variable for the same agents:
+// both have no tags, or they share one. Rules may otherwise share a
+// variable, and which one an agent is given is decided by the tags it
+// carries.
+func CheckShared(rules []core.InjectRule) error {
+	for i, a := range rules {
+		for _, b := range rules[:i] {
+			if a.Env == b.Env && bothGiven(a.Tags, b.Tags) {
+				return fmt.Errorf("secrets %q and %q both set %s for the same agents", b.Secret, a.Secret, a.Env)
+			}
+		}
+	}
+	return nil
+}
+
+// bothGiven reports whether every agent given one of two secrets with these
+// tags is given the other too: both have no tags, or they share one.
+func bothGiven(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	return slices.ContainsFunc(a, func(t string) bool { return slices.Contains(b, t) })
+}
+
+// CheckCarried reports a variable the agent carrying tags would be given by
+// two secrets at once: each of rules with no tags, or one of whose tags it
+// carries, is given to it.
+func CheckCarried(rules []core.InjectRule, tags []string) error {
+	given := map[string]string{}
+	for _, ir := range rules {
+		if len(ir.Tags) > 0 && !slices.ContainsFunc(ir.Tags, func(t string) bool { return slices.Contains(tags, t) }) {
+			continue
+		}
+		if prev, ok := given[ir.Env]; ok {
+			return fmt.Errorf("secrets %q and %q both set %s for it", prev, ir.Secret, ir.Env)
+		}
+		given[ir.Env] = ir.Secret
 	}
 	return nil
 }

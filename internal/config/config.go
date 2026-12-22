@@ -981,6 +981,15 @@ func checkSecrets(path string, ss []Secret) error {
 			}
 		}
 	}
+	var rules []core.InjectRule
+	for _, s := range ss {
+		if s.Inject != nil {
+			rules = append(rules, core.InjectRule{Secret: s.Name, Env: s.Inject.Env, Tags: s.Tags})
+		}
+	}
+	if err := egress.CheckShared(rules); err != nil {
+		return fmt.Errorf("%s: secrets: %w", path, err)
+	}
 	return nil
 }
 

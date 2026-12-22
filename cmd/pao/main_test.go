@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	goparser "go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -297,4 +298,50 @@ func TestDocumentedRuntimeUpgrade(t *testing.T) {
 	write("pao.yaml", base+example("multi-runtime", "additions to pao.yaml"))
 	write("profiles/codex.yaml", example("agents", "profiles/codex.yaml"))
 	check("2 agent profile(s)")
+}
+
+func TestConfigCheckRefusesAnAgentGivenTwoSecretsForOneVariable(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"profiles", "agents", "recipes"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, d), 0o755))
+	}
+	path := filepath.Join(dir, "pao.yaml")
+	conf := func(secrets string) {
+		require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: recipes\n"+
+			"accounts:\n  - name: local\n    metered: false\nsecrets:\n"+secrets), 0o600))
+	}
+	token := func(name, tags string) string {
+		return "  - name: " + name + "\n    env: PAO_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "\n    tags: [" + tags + "]\n    inject:\n      hosts: [api.github.com]\n      env: GH_TOKEN\n"
+	}
+	agent := func(name, tags string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", name+".yaml"), []byte("name: "+name+"\nprofile: cc\nuser: op\ntags: ["+tags+"]\ntranscript:\n  path: /tmp/t\n"), 0o600))
+	}
+	recipe := func(tags string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "recipes", "r.yaml"), []byte("name: r\ntags: ["+tags+"]\naccount: local\nprofile:\n  backend: claude-code\n  instructions: CLAUDE.md\n"+
+			"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"), 0o600))
+	}
+	check := func() error { return ConfigCheckCmd{Path: path}.run(io.Discard) }
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
+	conf(token("tok-a", "user-a") + token("tok-b", "user-b"))
+	agent("a", "user-a")
+	agent("b", "user-b")
+	agent("c", "")
+	recipe("user-a")
+	require.NoError(t, check(), "one variable, one secret for each agent")
+
+	agent("c", "user-a, user-b")
+	err := check()
+	assert.ErrorContains(t, err, `agent "c"`)
+	assert.ErrorContains(t, err, "GH_TOKEN")
+	agent("c", "")
+
+	recipe("user-a, user-b")
+	assert.ErrorContains(t, check(), "r.yaml", "an agent a recipe spawns is checked too")
+	recipe("user-a")
+
+	conf(token("tok-a", "user-a") + token("tok-b", "user-a, user-b"))
+	assert.ErrorContains(t, check(), `secrets "tok-a" and "tok-b" both set GH_TOKEN for the same agents`, "one tag gives the variable twice")
+
+	conf(token("tok-a", "") + token("tok-b", ""))
+	assert.ErrorContains(t, check(), "GH_TOKEN", "two secrets with no tags give every agent both")
 }
