@@ -59,6 +59,13 @@ tmux, review the fixture hook once and check both replies in the transcript.
   that only the allowed file is created. Inspect the rollout for denial
   by policy, a target outside the workspace, a malformed gate reply, a
   timeout, a stopped gate and an unavailable hook executable.
+- `shell` and `shell-api` require Linux sandbox support, make and Python 3.
+  A native patch creates the input to an exactly authorized `make test`.
+  The test reads that input and writes the result in the workspace.
+  It checks for absent agent and provider keys, rejects access to the
+  synthetic login or private fixture file and verifies that an outside
+  write fails. The same turn exercises a denied command, a different
+  make target and the four gate failure cases above.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
