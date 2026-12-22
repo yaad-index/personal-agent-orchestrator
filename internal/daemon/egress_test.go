@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -529,4 +530,77 @@ func TestAnUnconfinedAgentInheritingSettingsButNotSkillsIsRefused(t *testing.T) 
 	require.NoError(t, err, "confined, the hidden folders keep them out")
 	require.NoError(t, e.stop("auto-1"))
 	assert.Contains(t, cmd, "--hide")
+}
+
+func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string, []string, error) {
+	return e.wrapStart(p, backend.Start{Command: command, Env: env})
+}
+
+func TestDriverSettingsLifecycle(t *testing.T) {
+	e, _ := autoPlane(t)
+	e.kept = []string{".driver"}
+	p := core.Profile{Name: "auto-local", Workdir: t.TempDir(), AssignedHome: true}
+	project := &backend.ProjectSettings{Dir: ".driver", Command: "with-settings", Files: map[string][]byte{"config": []byte("first"), "rules": []byte("policy")}}
+	start := backend.Start{Command: "inline", Project: project}
+	run := filepath.Join(e.drv.Dir, p.Name, "settings")
+	at := filepath.Join(p.Workdir, project.Dir)
+	cmd, _, err := e.wrapStart(p, start)
+	require.NoError(t, err)
+	require.Contains(t, cmd, "--place '"+run+"="+at+"'")
+	require.Contains(t, cmd, "with-settings")
+	require.NotContains(t, cmd, "inline")
+	for name, data := range project.Files {
+		got, err := os.ReadFile(filepath.Join(run, name))
+		require.NoError(t, err)
+		require.Equal(t, data, got)
+		require.NoFileExists(t, filepath.Join(at, name))
+	}
+	require.NoError(t, e.stop(p.Name))
+	require.NoDirExists(t, run)
+	// A different template must see no generated file from the last run.
+	cmd, _, err = e.wrapStart(p, backend.Start{Command: "other-driver"})
+	require.NoError(t, err)
+	require.NotContains(t, cmd, "--place ")
+	require.NoDirExists(t, run)
+	require.NoError(t, e.stop(p.Name))
+	// Leave any existing project configuration in place.
+	require.NoError(t, os.WriteFile(filepath.Join(at, "config"), []byte("mine"), 0600))
+	cmd, _, err = e.wrapStart(p, start)
+	require.NoError(t, err)
+	require.Contains(t, cmd, "inline")
+	require.NotContains(t, cmd, "with-settings")
+	require.NoDirExists(t, run)
+	require.NoError(t, e.stop(p.Name))
+	got, err := os.ReadFile(filepath.Join(at, "config"))
+	require.NoError(t, err)
+	require.Equal(t, "mine", string(got))
+}
+
+func TestDriverSettingsRejectUnsafePaths(t *testing.T) {
+	for _, tc := range []string{"link", "outside", "undeclared", "mount"} {
+		t.Run(tc, func(t *testing.T) {
+			e, _ := autoPlane(t)
+			e.kept = []string{".driver"}
+			p := core.Profile{Name: "auto-local", Workdir: t.TempDir(), AssignedHome: true}
+			project := &backend.ProjectSettings{Dir: ".driver", Command: "with-settings", Files: map[string][]byte{"config": []byte("ok")}}
+			target := t.TempDir()
+			switch tc {
+			case "link":
+				require.NoError(t, os.Symlink(target, filepath.Join(p.Workdir, project.Dir)))
+			case "outside":
+				project.Files["../escape"] = []byte("bad")
+			case "undeclared":
+				project.Dir = "project"
+			case "mount":
+				e.mounts = newTagMounts(config.Orchestrator{Tags: map[string]config.Bundle{"data": {Mounts: []config.TagMount{{Folder: target, Mode: config.MountReadWrite, At: ".driver/data"}}}}})
+				p.Tags = []string{"data"}
+			}
+			_, _, err := e.wrapStart(p, backend.Start{Command: "inline", Project: project})
+			require.ErrorContains(t, err, "agent settings")
+			require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
+			entries, err := os.ReadDir(target)
+			require.NoError(t, err)
+			require.Empty(t, entries)
+		})
+	}
 }
