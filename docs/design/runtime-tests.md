@@ -43,7 +43,28 @@ On Linux, set `PAO_TEST_CODEX_BIN` to an absolute native executable and run
 to check the npm layout under the auto and skip home mask. This runs the
 native login check with synthetic credentials and adds `--version` to the
 terminal command. It checks read-only access and a hidden neighboring file.
-The interactive tests below exercise tmux separately.
+For an interactive check using the same Linux prerequisites, install
+make and Python 3 and run the following with the native executable path
+exported in `PAO_TEST_CODEX_BIN`.
+
+```sh
+go test -race -tags contract,spike -count=3 -run '^TestConfiguredModes$' ./internal/backend/codex
+```
+
+This test drives the configured CLI in tmux with a synthetic ChatGPT
+login. A test operator reviews the isolated hook before delivery. Auto
+and skip use pao's network namespace, masked home, read-only settings,
+MCP forward and gate. Neither has a patch allow rule or a remembered
+command. The patch supplies the input for `make test`. Only skip runs
+the alternate target classified as yellow. A red command requires an
+operator in both modes. The plan case uses ordinary loopback egress and
+must refuse the patch even with an allow rule. All three cases check
+explicit denial, gate failures and workspace effects against the rollout.
+
+The fixture supplies the mode and confinement spec directly. Daemon
+mode selection and fallback on hosts without confinement are separate
+tests. These checks cover configured agents after initial hook review.
+Temporary subscription enrollment remains disabled.
 
 The Codex test uses a disposable home, a local MCP server and synthetic
 credentials. The default launch cases start the installed CLI twice in
