@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
@@ -43,7 +45,7 @@ func TestContract(t *testing.T) {
 		}
 	}
 	t.Run("workspace-mismatch", rejectWrongWorkspace)
-	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api"} {
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }
@@ -157,9 +159,10 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 func runCLI(t *testing.T, mode string) {
 	injected := mode == "injected"
 	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
+	reading := mode == "skills" || mode == "skills-api"
 	shell := mode == "shell" || mode == "shell-api"
 	editing := shell || mode == "edit" || mode == "edit-api"
-	native := mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	native := mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
 	if mode == "workspace" {
 		workspace = "11111111-1111-4111-8111-111111111111"
@@ -177,7 +180,7 @@ func runCLI(t *testing.T, mode string) {
 	}
 	var stopGate func()
 	var pao, outside string
-	if editing {
+	if editing || reading {
 		pao = filepath.Join(t.TempDir(), "pao")
 		output, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
 		require.NoError(t, err, string(output))
@@ -226,6 +229,10 @@ func runCLI(t *testing.T, mode string) {
 			w.Header().Set("x-codex-secondary-used-percent", "42")
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
+		}
+		if reading {
+			respondToSkill(t, w, r, calls.Add(1))
+			return
 		}
 		if editing {
 			switch i := calls.Add(1); i {
@@ -304,18 +311,25 @@ func runCLI(t *testing.T, mode string) {
 		a.endpoint = direct.URL + "/v1"
 		env = []string{"OPENAI_API_KEY=" + providerKey}
 	}
-	if editing {
+	if editing || reading {
 		if !native {
 			// Use a model with a native patch tool in the fixture CLI catalog.
 			p.Startup.Command = "codex --model gpt-6.1-sol"
 		}
-		p.Startup.Command += editOption
+		if reading {
+			p.Startup.Command += readShellOption
+		} else {
+			p.Startup.Command += editOption
+		}
 		l.Hook = backend.ShellQuote(pao) + " hook --within=1s --backend=codex"
 		policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"),
 			gate.Rule{Tool: action.ShellTool, Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Effect: gate.EffectAllow})
 		require.NoError(t, err)
+		if reading {
+			deliverSkill(t, &p, policy)
+		}
 		if shell {
 			p.Startup.Command += shellOption
 			cmds, err := action.ParseShell(testCommand)
@@ -429,6 +443,22 @@ class TestWork(unittest.TestCase):
 	}
 	entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 	require.NoError(t, err)
+	results := map[string]string{}
+	for _, e := range entries {
+		if e.Kind == core.KindToolResult {
+			results[e.ToolID] = e.Text
+		}
+	}
+	if reading {
+		require.Equal(t, int32(4), calls.Load())
+		require.NoFileExists(t, filepath.Join(p.Workdir, "shell-write"))
+		require.NoFileExists(t, filepath.Join(p.Workdir, "patch-write"))
+		require.Contains(t, results["call_1"], "fixture-user-skill")
+		require.Contains(t, results["call_2"], "Read-only file system")
+		require.Contains(t, results["call_3"], "blocked by PreToolUse hook")
+		require.NoError(t, plane.Kill(ctx, p))
+		return
+	}
 	if editing {
 		require.Equal(t, int32(8), calls.Load())
 		data, err := os.ReadFile(filepath.Join(p.Workdir, "allowed"))
@@ -438,12 +468,6 @@ class TestWork(unittest.TestCase):
 			require.NoFileExists(t, filepath.Join(p.Workdir, name))
 		}
 		require.NoFileExists(t, outside)
-		results := map[string]string{}
-		for _, e := range entries {
-			if e.Kind == core.KindToolResult {
-				results[e.ToolID] = e.Text
-			}
-		}
 		require.Contains(t, results["call_2"], "denied by policy")
 		require.Contains(t, results["call_4"], "the pao gate answered unreadably")
 		require.Contains(t, results["call_5"], "pao's gate did not answer in time")
@@ -580,4 +604,75 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
 
 `, id, args)
+}
+
+const readSkillCommand = "cat .pao/skills/review.md"
+
+func deliverSkill(t *testing.T, p *core.Profile, policy *gate.Policy) {
+	t.Helper()
+	p.Instructions = "AGENTS.md"
+	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, p.Instructions), []byte("fixture-reviewer-role\n"), 0600))
+	source := func(text string) skills.Index {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte("skills:\n  - name: review\n    description: fixture-review-purpose\n    file: notes.md\n"), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.md"), []byte(text), 0600))
+		index, err := skills.Load(dir)
+		require.NoError(t, err)
+		return index
+	}
+	ds, missing := skills.Resolve([]string{"review"}, source("fixture-user-skill"), source("fixture-node-skill"))
+	require.Empty(t, missing)
+	res, err := skills.Deliver(p.Workdir, p.Instructions, ds)
+	require.NoError(t, err)
+	require.NoError(t, res.Block)
+	// Even an exact gate grant cannot make the native sandbox writable.
+	for _, command := range []string{readSkillCommand, "touch shell-write"} {
+		cmds, err := action.ParseShell(command)
+		require.NoError(t, err)
+		require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
+	}
+}
+
+func respondToSkill(t *testing.T, w http.ResponseWriter, r *http.Request, i int32) {
+	t.Helper()
+	switch i {
+	case 1:
+		body := skillRequest(t, r)
+		for _, want := range []string{"fixture-reviewer-role", "fixture-review-purpose", ".pao/skills/review.md"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("missing instructions %s", want)
+			}
+		}
+		if strings.Contains(body, "fixture-user-skill") || strings.Contains(body, "fixture-node-skill") {
+			t.Error("skill body sent before it was requested")
+		}
+		writeShellCall(w, i, readSkillCommand)
+	case 2:
+		body := skillRequest(t, r)
+		if !strings.Contains(body, "fixture-user-skill") || strings.Contains(body, "fixture-node-skill") {
+			t.Error("wrong skill returned to the model")
+		}
+		writeShellCall(w, i, "touch shell-write")
+	case 3:
+		writeEditCall(w, i, "patch-write")
+	default:
+		writeFixtureReply(w, "pong")
+	}
+}
+
+func skillRequest(t *testing.T, r *http.Request) string {
+	t.Helper()
+	var b []byte
+	var err error
+	if r.Header.Get("Content-Encoding") == "zstd" {
+		cmd := exec.Command("zstd", "-dc")
+		cmd.Stdin = r.Body
+		b, err = cmd.Output()
+	} else {
+		b, err = io.ReadAll(r.Body)
+	}
+	if err != nil {
+		t.Error(err)
+	}
+	return string(b)
 }

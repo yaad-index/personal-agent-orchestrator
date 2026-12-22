@@ -287,6 +287,8 @@ The template names the file its backend reads as instructions at the start of a 
 instructions: CLAUDE.md
 ```
 
+For Codex, use `instructions: AGENTS.md` and [enable gated reads](multi-runtime.md#read-tag-skills-in-a-configured-workspace) to open the listed files.
+
 An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. So is a skill in neither source it looks in, when the agent is saved in the UI, a recipe is loaded for a spawn, or `pao config check` runs. `pao config check` loads every recipe as a spawn would and refuses one that names an account the node doesn't have. It looks only in the node's source, since a person's source is on their record in the running node, so it checks agents with a user only as far as the node's source reading as valid. A node starting doesn't refuse an agent for a missing skill or a broken index: it logs each one and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down.
 
 Each time an agent starts, before its backend does, pao delivers its skills into its working directory:

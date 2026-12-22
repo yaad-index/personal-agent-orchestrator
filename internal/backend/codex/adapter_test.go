@@ -195,7 +195,7 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	a := Adapter{}
 	table := backend.Table{Name: a}
-	for _, suffix := range []string{shellOption, editOption + shellOption + shellOption, editOption + shellOption + " -c allow_login_shell=true"} {
+	for _, suffix := range []string{shellOption, readShellOption + editOption, readShellOption + " -c features.hooks=false", editOption + shellOption + shellOption, editOption + shellOption + " -c allow_login_shell=true"} {
 		q := p
 		q.Startup.Command += suffix
 		require.Error(t, table.Check(q))
@@ -204,6 +204,8 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	t.Setenv("PATH", bin)
 	exe := filepath.Join(bin, "codex")
 	require.NoError(t, os.WriteFile(exe, nil, 0700))
+	read := p
+	read.Startup.Command += readShellOption
 	p.Startup.Command += editOption
 	edit := p
 	p.Startup.Command += shellOption
@@ -232,6 +234,19 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
 	require.NoError(t, os.WriteFile(path, append(cfg, state...), 0600))
 	require.True(t, a.Ready(p))
+	require.False(t, a.Ready(edit))
+	require.False(t, a.Ready(read))
+	start, err = table.Command(read, l)
+	require.NoError(t, err)
+	require.Contains(t, start.Command, "default_permissions=pao-read")
+	require.False(t, a.Ready(read), "switching to read-only commands needs fresh hook review")
+	cfg, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(cfg), `"`+p.Workdir+`" = "read"`)
+	require.NotContains(t, string(cfg), `= "write"`)
+	require.NoError(t, os.WriteFile(path, append(cfg, state...), 0600))
+	require.True(t, a.Ready(read))
+	require.False(t, a.Ready(p))
 	require.False(t, a.Ready(edit))
 	_, err = table.Command(edit, l)
 	require.NoError(t, err)
