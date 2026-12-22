@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -71,6 +72,13 @@ func rejectWrongWorkspace(t *testing.T) {
 // certificate bundle and placeholder, just as on an open node.
 func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler, fills *atomic.Int32) []string {
 	t.Helper()
+	env := proxyFixtureEnv(t, name, "OPENAI_API_KEY", func() string { return providerKey }, responses, fills)
+	require.False(t, strings.Contains(strings.Join(env, "\n"), providerKey))
+	return env
+}
+
+func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string, responses http.Handler, fills *atomic.Int32) []string {
+	t.Helper()
 	addr, roots := egresstest.StartTLS(t, responses)
 	proxy := &egress.Driver{
 		Dir: t.TempDir(), UpstreamRoots: roots,
@@ -90,7 +98,7 @@ func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler,
 			if name != "research-key" {
 				return nil, fmt.Errorf("unexpected secret %q", name)
 			}
-			return []byte(providerKey), nil
+			return []byte(resolve()), nil
 		}),
 		Answered: func(agent, secret, host string, status int) {
 			if agent == name && secret == "research-key" && host == "a.test" && status == http.StatusOK {
@@ -102,15 +110,14 @@ func injectedEnv(t *testing.T, name, providerKey string, responses http.Handler,
 		Open: true,
 		Inject: []core.InjectRule{{
 			Secret: "research-key", Hosts: []string{"a.test"},
-			Env: "OPENAI_API_KEY", Tags: []string{"research"},
+			Env: variable, Tags: []string{"research"},
 		}},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, proxy.Close(name)) })
 
-	require.False(t, strings.Contains(strings.Join(eg.Env, "\n"), providerKey))
 	for _, entry := range eg.Env {
-		if placeholder, ok := strings.CutPrefix(entry, "OPENAI_API_KEY="); ok {
+		if placeholder, ok := strings.CutPrefix(entry, variable+"="); ok {
 			require.NotEmpty(t, placeholder)
 			return eg.Env
 		}
@@ -146,7 +153,8 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 
 func runCLI(t *testing.T, mode string) {
 	injected := mode == "injected"
-	native := mode == "chatgpt" || mode == "workspace"
+	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
+	native := mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
 	if mode == "workspace" {
 		workspace = "11111111-1111-4111-8111-111111111111"
@@ -155,6 +163,9 @@ func runCLI(t *testing.T, mode string) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	providerKey := rand.Text()
+	renewed := rand.Text()
+	var expired, rejected, recovered atomic.Bool
+	var attempts atomic.Int32
 	responses := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := "/v1/responses"
 		if native {
@@ -173,7 +184,21 @@ func runCLI(t *testing.T, mode string) {
 				return
 			}
 		}
-		if r.URL.Path != path || r.Header.Get("Authorization") != "Bearer "+providerKey {
+		key := providerKey
+		if expired.Load() && r.URL.Path == path {
+			key = renewed
+			if r.Header.Get("Authorization") == "Bearer "+providerKey {
+				rejected.Store(true)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = fmt.Fprint(w, `{"error":{"code":"token_expired","message":"fixture expired"}}`)
+				return
+			}
+			if r.Header.Get("Authorization") == "Bearer "+renewed {
+				recovered.Store(true)
+			}
+		}
+		if r.URL.Path != path || r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(403)
 			return
 		}
@@ -185,17 +210,7 @@ func runCLI(t *testing.T, mode string) {
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprint(w, `event: response.created
-data: {"type":"response.created","response":{"id":"resp_1"}}
-
-event: response.output_item.done
-data: {"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"pong","annotations":[]}]},"output_index":0}
-
-event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","usage":{"input_tokens":42,"output_tokens":3,"total_tokens":45}}}
-
-`)
+		writeFixtureReply(w, "pong")
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer fixture-agent" {
@@ -223,6 +238,19 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 			p.Account, p.WorkspaceID = "team", workspace
 		}
 		env = subscriptionEnv(t, p, providerKey, workspace, responses)
+		if rotation {
+			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if attempts.Add(1) == 1 && mode == "single-writer" {
+					_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"replacement"}`, renewed)
+					return
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = fmt.Fprint(w, `{"error":{"code":"refresh_token_reused","message":"fixture already rotated"}}`)
+			}))
+			defer refresh.Close()
+			env = append(env, "CODEX_REFRESH_TOKEN_URL_OVERRIDE="+refresh.URL+"/oauth/token")
+		}
 	} else {
 		direct := httptest.NewServer(responses)
 		defer direct.Close()
@@ -239,7 +267,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	defer func() {
-		if t.Failed() {
+		if t.Failed() && !rotation {
 			pane, _ := driver.Capture(context.Background(), p.Name)
 			t.Log(strings.ReplaceAll(pane, providerKey, "[redacted]"))
 		}
@@ -258,7 +286,16 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	require.NoError(t, err)
 	require.Contains(t, pane, "1 hook is new or changed")
 	require.Contains(t, pane, "2. Trust all and continue")
-	require.NoError(t, driver.SendKeys(ctx, p.Name, "Down", "Enter"))
+	// Codex can paint the fixture prompt before it accepts keys. Move only
+	// from the first item and confirm only after observing the second.
+	require.Eventually(t, func() bool {
+		pane, _ := driver.Capture(ctx, p.Name)
+		if strings.Contains(pane, "› 1. Review hooks") && strings.Contains(pane, "1 hook is new or changed") {
+			_ = driver.SendKeys(ctx, p.Name, "Down")
+		}
+		return strings.Contains(pane, "› 2. Trust all and continue")
+	}, 3*time.Second, 200*time.Millisecond)
+	require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
 	require.NoError(t, <-started)
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
@@ -289,6 +326,64 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	require.Equal(t, "ping", entries[0].Text)
 	require.Equal(t, "pong", entries[1].Text)
 	require.True(t, a.Ready(p))
+	if rotation {
+		// Model the two views of a file after an atomic rename. A single-file
+		// bind mount retains the old inode. A fresh lookup sees the new one.
+		path := filepath.Join(p.Transcript.Path, "live", "auth.json")
+		if mode == "updated" {
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			updated := strings.Replace(string(data), providerKey, renewed, 1)
+			updated = strings.Replace(updated, `"refresh_token":"synthetic"`, `"refresh_token":"replacement"`, 1)
+			require.NoError(t, os.WriteFile(path+".new", []byte(updated), 0600))
+			require.NoError(t, os.Rename(path+".new", path))
+		}
+		expired.Store(true)
+		require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "after rotation"}))
+		require.Eventually(t, func() bool { return recovered.Load() || (mode == "pinned" && attempts.Load() > 0) }, 10*time.Second, 100*time.Millisecond)
+		t.Logf("old bearer rejected=%v new bearer accepted=%v refresh attempted=%v", rejected.Load(), recovered.Load(), attempts.Load() > 0)
+		if mode != "pinned" {
+			if mode == "single-writer" {
+				require.Equal(t, int32(1), attempts.Load())
+				require.True(t, rejected.Load())
+				saved, err := os.ReadFile(path)
+				require.NoError(t, err)
+				var auth struct {
+					Tokens struct {
+						Access  string `json:"access_token"`
+						Refresh string `json:"refresh_token"`
+					} `json:"tokens"`
+				}
+				require.NoError(t, json.Unmarshal(saved, &auth))
+				require.True(t, auth.Tokens.Access == renewed && auth.Tokens.Refresh == "replacement")
+			} else {
+				require.Zero(t, attempts.Load())
+			}
+			require.True(t, recovered.Load())
+			require.Eventually(t, func() bool {
+				entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+				return err == nil && len(entries) == 4 && entries[2].Text == "after rotation" && entries[3].Text == "pong"
+			}, 5*time.Second, 100*time.Millisecond)
+		} else {
+			require.True(t, rejected.Load())
+			require.True(t, attempts.Load() > 0)
+			require.False(t, recovered.Load())
+		}
+		require.NoError(t, plane.Kill(ctx, p))
+		if mode == "single-writer" {
+			recovered.Store(false)
+			require.NoError(t, plane.Launch(ctx, p))
+			require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "after restart"}))
+			require.Eventually(t, func() bool {
+				entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+				return err == nil && len(entries) == 2 && entries[0].Text == "after restart" && entries[1].Text == "pong"
+			}, 10*time.Second, 100*time.Millisecond)
+			require.True(t, recovered.Load())
+			require.Equal(t, int32(1), attempts.Load())
+			require.NoError(t, plane.Kill(ctx, p))
+		}
+		return
+	}
 	require.NoError(t, plane.Kill(ctx, p))
 	// An unchanged hook retains the operator's decision on a second launch.
 
@@ -303,4 +398,18 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	if injected {
 		require.Positive(t, fills.Load())
 	}
+}
+
+func writeFixtureReply(w http.ResponseWriter, reply string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_1"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q,"annotations":[]}]},"output_index":0}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","usage":{"input_tokens":42,"output_tokens":3,"total_tokens":45}}}
+
+`, reply)
 }

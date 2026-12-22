@@ -142,3 +142,131 @@ reply format in the gate test if it differs from the Bash envelope.
 Exercise unsupported requirements with a launch refusal. Put tests that
 require the installed CLI behind the `contract` build tag in its adapter
 package and document the account, cost and skip conditions here.
+
+## Subscription provider experiment (#596 and #597)
+
+This Linux-only experiment runs the installed interactive CLI through
+the tmux driver and PAO’s egress proxy with a loopback TLS Responses
+fixture. It uses random synthetic bearer values and needs no account. It requires bubblewrap
+and unprivileged user namespaces. It skips hosts with an existing
+`/etc/codex` to preserve administrator policy.
+
+```sh
+go test -race -count=1 -tags contract,spike -v -run '^TestPlanProviderTmux$' ./internal/backend/codex
+```
+
+The test adapts the [ChatGPT plan provider settings](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
+to the interactive CLI. Each agent receives a placeholder in its own proxy environment. The
+upstream waits for both workers to send distinct challenges with the
+original bearer. It rotates the shared synthetic credential before
+returning a tool call. Each CLI must report the managed hook's denial
+and receive its own final reply. Both follow-up requests and a second
+user turn must use the replacement. The test checks the pane PIDs,
+conversation history, per-agent proxy fills and absence of both bearer
+values in launch arguments, supplied environment, config and rollouts.
+The pair is destroyed and recreated with fresh homes starting from the
+replacement credential.
+
+This demonstrates request-time injection across a credential change.
+The fixture rotates a value in memory. It does not refresh an OAuth
+grant, prove the provider will accept this client, or enforce production
+endpoint and user restrictions. See #598 for the authorization decision.
+
+Observations with Codex 0.179.0 and tmux 3.4 on Linux:
+
+- Fresh user hooks stopped for review. A disposable mount namespace with
+  [managed hooks](https://developers.openai.com/codex/hooks/) allowed
+  unattended startup and enforced the test denial. The fixture never
+  accepts a prompt or writes a trust hash.
+- The existing profile fixture's gpt-5.4 model setting emitted top-level
+  function declarations. The gpt-6.1-sol catalog entry emitted
+  `additional_tools`, matching the [preview tool format](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+  The fixture checks selected fields only. Model entitlement is untested.
+- Production readiness still requires per-home hook trust. The experiment
+  uses the terminal ready pattern and checks managed hook execution after
+  sending a synthetic challenge. A production design must verify policy
+  before delivery and preserve the PAO gate. This test exercises neither
+  production provisioning nor security isolation between untrusted agents.
+
+Live sign-in, user consent, plan billing, usage limits, credential renewal,
+owner isolation and continuity across expiration remain unverified. Keep
+the live subscription test separate. It uses native Codex login and cannot
+validate this OAuth provider.
+
+### Live native login reuse (#596)
+
+On 2026-12-22 (Europe/Berlin), an operator-authorized Linux test used
+Codex 0.179.0 and tmux 3.4. This separate experiment exercised the
+interactive CLI directly. It did not use the synthetic provider above.
+
+Two sessions each had a fresh home, workdir, rollout directory and
+process namespace. Each saw the same existing native login through a
+read-only file mount. The environment was cleared, ChatGPT login was
+required, and the managed hook denied tool use. The test blocked the
+native refresh host to avoid rotating credentials from a disposable
+home. Both agents received distinct random challenges before the
+harness waited for either answer. It destroyed the pair and repeated
+with two fresh sessions.
+
+All four replies matched exactly. No rollout contained its peer's
+challenge. No interactive sign-in was required. The source login file's
+inode, size and modification time stayed unchanged, and the CLI still
+reported ChatGPT authentication after cleanup.
+
+This proves reuse during one valid session. It does not establish a
+30-day login interval, refresh across expiry, plan accounting, or PAO
+recipe support. Read-only mounts expose credentials to processes that
+can read them. Do not use this experiment as a credential distribution
+design for untrusted agents.
+
+### Native refresh inspection (#596)
+
+A second authorized run on 2026-12-22 used the same Linux, Codex and
+tmux versions. The existing Codex login was the only writer. A native
+Codex app-server process issued one [account/read request with
+refreshToken enabled](https://developers.openai.com/codex/app-server/).
+The two interactive CLI sessions retained read-only mounts and could
+not contact the refresh host. No API key was provided.
+
+| Live observation | Result |
+|---|---|
+| Two concurrent workers before refresh | Both exact replies received |
+| Native renewal | Same account, new login file inode, current last_refresh and mode 0600 |
+| Same workers immediately after renewal | Both replied, but both mounts still referenced the old inode |
+| Destroy and recreate both workers | Both mounted the new inode and replied without sign-in |
+| Cleanup | Login still recognized, no test tmux servers or temporary homes left |
+
+All six challenges matched with no cross-session challenge in the
+rollouts. This did not wait for natural expiry. A successful turn
+immediately after renewal cannot establish that the worker has loaded
+the new access token. A single-file bind mount keeps the previous inode
+when Codex [atomically replaces its login file](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/login/src/auth/storage.rs#L367-L385).
+
+The following **synthetic** contract uses a local OAuth endpoint and
+rejects the old bearer with HTTP 401 on a second turn. No real login
+is needed. It models what each process sees via its credential path.
+
+```sh
+go test -race -count=1 -tags contract,spike -v -run '^TestSubscriptionRotation$' ./internal/backend/codex
+```
+
+- **single-writer** refreshed once, persisted both replacements,
+  completed the turn and used the saved login after restart.
+- **updated** saw a replacement at the same path and completed the
+  turn with the new bearer without a separate refresh.
+- **pinned** still saw the old file and tried to refresh after rejection.
+  The fixture rejected reuse. This is a negative control.
+
+In a separate local concurrency experiment, two independent Codex
+app-server processes shared one synthetic login directory. Both requested
+refresh at once. The mock token endpoint held the first response for up
+to four seconds to detect overlap, accepted one exchange and rejected
+reuse. In three out of three runs both processes submitted the same
+synthetic refresh token before the first response. The replacement was
+saved. This tests concurrent requests, not the live provider's policy.
+
+Do not deploy single-file mounts for long-lived workers or allow
+independent workers to rotate one grant. A deployment needs one refresh
+owner and a way to update or resume existing sessions without exposing
+refresh credentials to workers. The native CLI experiment establishes
+neither a minimum login interval nor third-party OAuth authorization.
