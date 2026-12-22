@@ -122,8 +122,9 @@ func (a Adapter) Ready(p core.Profile) bool {
 	}
 	// A daemon restart must not adopt a session under changed write access
 	// or a different billing mode.
-	shell := bytes.Contains(config, []byte(`default_permissions = "pao"`))
-	if shellEnabled(p) != shell || edits(p) != (shell || bytes.Contains(config, []byte(`sandbox_mode = "workspace-write"`))) {
+	writeShell := bytes.Contains(config, []byte(`default_permissions = "pao"`))
+	shell := writeShell || bytes.Contains(config, []byte(`default_permissions = "pao-read"`))
+	if shellEnabled(p) != shell || edits(p) != (writeShell || bytes.Contains(config, []byte(`sandbox_mode = "workspace-write"`))) {
 		return false
 	}
 	native := bytes.Contains(config, []byte(`forced_login_method = "chatgpt"`))

@@ -65,6 +65,7 @@ backend: codex
 tools:
   disable: []
 inherit: [instructions, mcp, skills, settings]
+instructions: AGENTS.md
 startup:
   command: codex --model gpt-5.4
   ready_pattern: 'for shortcuts'
@@ -75,7 +76,7 @@ transcript:
 
 The empty tool list overrides the Claude-specific exclusions in the [starter configuration](getting-started.md). Use it only if the generated Codex restrictions fit your policy. See [running both backends](multi-runtime.md) for a complete example.
 
-Choose **New agent** and select that template. Give each agent a dedicated, operator-owned working directory. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Recipe validation rejects temporary Codex workspaces with `codex requires an operator-owned workdir`. Account login injection, memory mounts and tool exclusions are unsupported. The default is read-only with on-request approvals. For [workspace edits](multi-runtime.md#allow-patches-in-a-configured-workspace), opt in on the template and review the changed gate hook. To run tests, [enable shell commands](multi-runtime.md#run-commands-in-a-configured-workspace) separately and review the hook again. Web search and native memories stay disabled.
+Choose **New agent** and select that template. Give each agent a dedicated, operator-owned working directory. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Recipe validation rejects temporary Codex workspaces with `codex requires an operator-owned workdir`. Account login injection, memory mounts and tool exclusions are unsupported. The default is read-only with on-request approvals. For [tag skills](multi-runtime.md#read-tag-skills-in-a-configured-workspace), enable read-only commands so Codex can open the files listed in `AGENTS.md`. For [workspace edits](multi-runtime.md#allow-patches-in-a-configured-workspace), opt in on the template and review the changed gate hook. To run tests, [enable shell commands](multi-runtime.md#run-commands-in-a-configured-workspace) separately and review the hook again. Web search and native memories stay disabled.
 
 The UI fills in `transcript.path`. For a hand-written agent file, use the absolute path under the node user's `$HOME/.pao.codex/` named by the lowercase SHA-256 digest of the clean absolute working directory. For example, run `printf %s /srv/agents/notes | sha256sum` and use the first field. The directory is bound to the agent name.
 
