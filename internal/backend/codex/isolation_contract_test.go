@@ -39,9 +39,7 @@ func TestNativeIsolation(t *testing.T) {
 	require.True(t, filepath.IsAbs(bin))
 	home := t.TempDir()
 	key, refresh := rand.Text(), rand.Text()
-	jwt := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture"}}`))
-	login := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":%q,"account_id":"fixture"},"last_refresh":%q}`, jwt, key, refresh, time.Now().UTC().Format(time.RFC3339))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte(login), 0600))
+	login := nativeFixtureLogin(t, home, key, refresh)
 	var asked atomic.Bool
 	var exposed bool
 	reply := rand.Text()
@@ -251,22 +249,7 @@ wire_api="responses"
 trust_level="trusted"
 `, url+"/backend-api", url+"/v1"))
 	addr := "unix://" + shared + "/rpc.sock"
-	args := []string{
-		"--die-with-parent", "--unshare-user", "--unshare-pid", "--clearenv",
-		"--ro-bind", "/usr", "/usr",
-		"--symlink", "usr/bin", "/bin",
-		"--symlink", "usr/lib", "/lib",
-		"--symlink", "usr/lib64", "/lib64",
-		"--dev", "/dev", "--proc", "/proc",
-		"--tmpfs", "/tmp",
-		"--ro-bind", bin, "/opt/codex", "--bind", sockets, shared,
-		"--setenv", "HOME", "/home/test",
-		"--setenv", "CODEX_HOME", "/home/test/.codex",
-		"--setenv", "PATH", "/usr/bin:/bin",
-		"--setenv", "TERM", "xterm-256color",
-		"--setenv", "LANG", "C.UTF-8",
-		"--setenv", "HTTPS_PROXY", "http://127.0.0.1:1",
-		"--setenv", "NO_PROXY", "127.0.0.1"}
+	args := nativeFixtureArgs(bin, sockets, shared)
 	server := append([]string{}, args...)
 	server = append(server, "--ro-bind", policy, "/etc/codex/requirements.toml", "--bind", work, "/work", "--bind", h, "/home/test/.codex",
 		"--ro-bind", check, "/opt/check", "--chdir", "/work")
@@ -307,22 +290,64 @@ trust_level="trusted"
 	require.NotNil(t, fixtureRPC(t, c, "initialize", map[string]any{"clientInfo": map[string]string{"name": "pao_inspection", "version": "0.1.0"}}))
 	require.NoError(t, c.WriteJSON(map[string]string{"method": "initialized"}))
 	if original {
-		socket := "pao-iso-" + rand.Text()[:8]
-		tm := func(a ...string) *exec.Cmd {
-			return exec.Command("tmux", append([]string{"-L", socket, "-f", "/dev/null"}, a...)...)
-		}
-		t.Cleanup(func() { _ = tm("kill-server").Run() })
-		ui := append(args, "--unshare-net", "--bind", client, "/home/test/.codex", "--dir", "/work", "--chdir", "/work", "--", "/opt/codex", "--no-alt-screen", "--remote", addr)
-		require.NoError(t, tm(append([]string{"new-session", "-d", "-x", "120", "-y", "36", "bwrap"}, ui...)...).Run())
-		require.Eventually(t, func() bool {
-			b, _ := tm("capture-pane", "-p").Output()
-			return strings.Contains(string(b), "for shortcuts")
-		}, 10*time.Second, 100*time.Millisecond)
-
-		require.NoError(t, tm("send-keys", "fixture").Run())
-		// Allow the TUI to finish grouping pasted input before Enter.
-		time.Sleep(300 * time.Millisecond)
-		require.NoError(t, tm("send-keys", "Enter").Run())
+		startFixtureTUI(t, args, client, addr, "").send(t, "fixture")
 	}
 	return c, work, client
+}
+
+func nativeFixtureLogin(t *testing.T, home, key, refresh string) string {
+	t.Helper()
+	jwt := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture"}}`))
+	login := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":%q,"account_id":"fixture"},"last_refresh":%q}`, jwt, key, refresh, time.Now().UTC().Format(time.RFC3339))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte(login), 0600))
+	return login
+}
+
+func nativeFixtureArgs(bin, sockets, shared string) []string {
+	return []string{
+		"--die-with-parent", "--unshare-user", "--unshare-pid", "--clearenv",
+		"--ro-bind", "/usr", "/usr",
+		"--symlink", "usr/bin", "/bin",
+		"--symlink", "usr/lib", "/lib",
+		"--symlink", "usr/lib64", "/lib64",
+		"--dev", "/dev", "--proc", "/proc",
+		"--tmpfs", "/tmp",
+		"--ro-bind", bin, "/opt/codex", "--bind", sockets, shared,
+		"--setenv", "HOME", "/home/test",
+		"--setenv", "CODEX_HOME", "/home/test/.codex",
+		"--setenv", "PATH", "/usr/bin:/bin",
+		"--setenv", "TERM", "xterm-256color",
+		"--setenv", "LANG", "C.UTF-8",
+		"--setenv", "HTTPS_PROXY", "http://127.0.0.1:1",
+		"--setenv", "NO_PROXY", "127.0.0.1"}
+}
+
+type fixtureTmux func(...string) *exec.Cmd
+
+func startFixtureTUI(t *testing.T, args []string, client, addr, resume string) fixtureTmux {
+	t.Helper()
+	socket := "pao-iso-" + rand.Text()[:8]
+	tm := func(a ...string) *exec.Cmd {
+		return exec.Command("tmux", append([]string{"-L", socket, "-f", "/dev/null"}, a...)...)
+	}
+	t.Cleanup(func() { _ = tm("kill-server").Run() })
+	ui := append(args, "--unshare-net", "--bind", client, "/home/test/.codex", "--dir", "/work", "--chdir", "/work", "--", "/opt/codex", "--no-alt-screen", "--remote", addr)
+	if resume != "" {
+		ui = append(ui, "resume", resume)
+	}
+	require.NoError(t, tm(append([]string{"new-session", "-d", "-x", "120", "-y", "36", "bwrap"}, ui...)...).Run())
+	require.Eventually(t, func() bool {
+		b, _ := tm("capture-pane", "-p").Output()
+		return strings.Contains(string(b), "for shortcuts")
+	}, 10*time.Second, 100*time.Millisecond)
+
+	return tm
+}
+
+func (tm fixtureTmux) send(t *testing.T, text string) {
+	t.Helper()
+	require.NoError(t, tm("send-keys", text).Run())
+	// Allow the TUI to finish grouping pasted input before Enter.
+	time.Sleep(300 * time.Millisecond)
+	require.NoError(t, tm("send-keys", "Enter").Run())
 }
