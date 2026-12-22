@@ -491,9 +491,13 @@ server at the same path. For the second, the test also kills the terminal
 and launches a fresh one with `resume` and the exact thread ID. In both
 cases it runs `pao attach`, types a third message, checks that the terminal
 renders the reply and detaches. The same rollout must contain the original
-challenge and the new reply. This exercise uses the real attachment
-command with a stub for the node's session lookup. It does not test
-daemon adoption, authorization of the caller or restart mid-turn.
+challenge and the new reply. A local pao daemon resolves the session for the real
+attachment command. The operator gets a 404 before the grant and after
+revocation. A grant for one agent leaves its peer inaccessible. Detaching
+preserves the pane ID and process. The fixture still starts the servers
+and terminals separately. This checks access at attachment time and
+does not exercise daemon adoption, revocation of an attached client or
+restart mid-turn.
 
 The upstream observed `codex-tui` as the request originator. The
 [documented subscription integration](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
@@ -635,8 +639,9 @@ access to the visible filesystem and write access to the disposable
 workspace. Only the rule for the synthetic login changes, from `read`
 to `deny`. The shell searches for a fixed nonsecret marker and reports
 only the outcome. A separate client checks file access on the private
-server socket. The real pao attachment command uses the stub session
-lookup from #607. Hosts with existing administrator policy are skipped.
+server socket. The real pao attachment command uses the same local
+daemon and grant checks as the remote tmux test above. Hosts with existing
+administrator policy are skipped.
 
 Three paired runs on Linux with Codex 0.179.0 and tmux 3.4 gave the
 same results.

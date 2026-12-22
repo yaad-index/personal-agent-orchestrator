@@ -7,8 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +26,8 @@ import (
 type remoteFixture struct {
 	origin   sync.Once
 	pao      string
+	nodeEnv  []string
+	agents   []string
 	direct   bool
 	sessions map[string]*remoteSession
 }
@@ -134,30 +135,118 @@ func (r *remoteFixture) launch(t *testing.T, p core.Profile, cmd string, env []s
 	return tui, session.env, nil
 }
 
-// Exercise the real CLI and tmux through a pseudo-terminal. The local
-// session lookup is a stub, so this does not exercise daemon access checks.
+// The fixture starts the remote servers and panes. The real daemon
+// resolves their session names and applies operator lifecycle grants.
+func (r *remoteFixture) startNode(t *testing.T, socket string, profiles ...core.Profile) {
+	t.Helper()
+	home := t.TempDir()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	r.nodeEnv = []string{"TERM=xterm-256color", "PATH=" + os.Getenv("PATH"), "HOME=" + home, "PAO_URL=http://" + addr, "PAO_TOKEN=" + rand.Text()}
+	write := func(name, body string) {
+		path := filepath.Join(home, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0600))
+	}
+	write("pao.yaml", fmt.Sprintf(`node: fixture
+owner: alice
+tmux_socket: %s
+listen: %s
+token_env: PAO_TOKEN
+state_dir: state
+profiles_dir: profiles
+`, socket, addr))
+	write("profiles/remote.yaml", `backend: codex
+tools:
+  disable: []
+inherit: [instructions, mcp, skills, settings]
+instructions: AGENTS.md
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+`)
+	for _, p := range profiles {
+		r.agents = append(r.agents, p.Name)
+		write("agents/"+p.Name+".yaml", fmt.Sprintf(`name: %s
+profile: remote
+user: alice
+tags: [alice]
+workdir: %q
+transcript:
+  path: %q
+`, p.Name, p.Workdir, Adapter{}.TranscriptDir(home, p.Workdir)))
+	}
+	node := exec.CommandContext(t.Context(), r.pao, "run", "pao.yaml")
+	node.Dir, node.Env = home, r.nodeEnv
+	node.Stderr = os.Stderr
+	require.NoError(t, node.Start())
+	t.Cleanup(func() { _ = node.Process.Kill(); _ = node.Wait() })
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	require.Eventually(t, func() bool {
+		cmd := exec.CommandContext(ctx, r.pao, "access", "grants")
+		cmd.Env = r.nodeEnv
+		return cmd.Run() == nil
+	}, 6*time.Second, 100*time.Millisecond)
+}
+
 func (r *remoteFixture) attach(t *testing.T, socket, name, input, expected string) {
-	token := rand.Text()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path != "/v1/agents/"+name+"/session" || req.Header.Get("Authorization") != "Bearer "+token {
-			w.WriteHeader(403)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"socket": socket, "session": tmux.SessionName(name)})
-	}))
-	defer srv.Close()
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
+	run := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, r.pao, args...)
+		cmd.Env = r.nodeEnv
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	pane := func() string {
+		out, err := exec.CommandContext(ctx, "tmux", "-L", socket, "list-panes", "-t", "="+tmux.SessionName(name), "-F", "#{pane_id} #{pane_pid}").Output()
+		require.NoError(t, err)
+		require.NotEmpty(t, out)
+		return string(out)
+	}
+	before := pane()
+	denied := func(agent string) {
+		out, err := run("attach", agent)
+		require.Error(t, err)
+		require.Contains(t, out, "404")
+	}
+	denied(name)
+	out, err := run("access", "grant", "operator", "--agent", name)
+	require.NoError(t, err, out)
+	for _, peer := range r.agents {
+		if peer != name {
+			denied(peer)
+		}
+	}
 	cmd := exec.CommandContext(ctx, "script", "-qec", "stty rows 36 cols 120 && exec "+backend.ShellQuote(r.pao)+" attach "+name, "/dev/null")
-	cmd.Env = []string{"TERM=xterm-256color", "PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "PAO_URL=" + srv.URL, "PAO_TOKEN=" + token}
+	cmd.Env = r.nodeEnv
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	defer func() { _ = stdin.Close() }()
-	done := make(chan []byte, 1)
-	go func() { out, _ := cmd.CombinedOutput(); done <- out }()
+	output, err := os.CreateTemp(t.TempDir(), "terminal")
+	require.NoError(t, err)
+	defer func() { _ = output.Close() }()
+	cmd.Stdout, cmd.Stderr = output, output
+	require.NoError(t, cmd.Start())
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	// tmux registers a client before its first draw. Wait for the
+	// attached terminal to render before sending keys, including detach.
 	require.Eventually(t, func() bool {
-		b, _ := exec.Command("tmux", "-L", socket, "list-clients", "-F", "#{session_name}").Output()
-		return strings.TrimSpace(string(b)) == tmux.SessionName(name)
+		b, _ := exec.CommandContext(ctx, "tmux", "-L", socket, "list-clients", "-F", "#{session_name}").Output()
+		screen, err := os.ReadFile(output.Name())
+		return err == nil && strings.Contains(string(screen), "Codex") && strings.TrimSpace(string(b)) == tmux.SessionName(name)
 	}, 4*time.Second, 50*time.Millisecond)
 	if input != "" {
 		driver := tmux.New(tmux.WithSocket(socket))
@@ -183,8 +272,11 @@ func (r *remoteFixture) attach(t *testing.T, socket, name, input, expected strin
 	}
 	_, err = stdin.Write([]byte{2, 'd'})
 	require.NoError(t, err)
-	out := <-done
-	require.True(t, strings.Contains(string(out), "Codex"), "missing native terminal banner")
+	require.NoError(t, cmd.Wait())
 	require.NoError(t, ctx.Err())
-	t.Log("pao attach reached the native TUI and detached")
+	out, err = run("access", "revoke", "operator", "--agent", name)
+	require.NoError(t, err, out)
+	denied(name)
+	require.Equal(t, before, pane())
+	t.Log("pao attach reached the native TUI, detached and refused reattachment after revocation")
 }
