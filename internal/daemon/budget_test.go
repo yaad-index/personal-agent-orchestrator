@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -375,4 +376,54 @@ func TestWorkspaceFollowerReportsOnlyCompleteNativeLimits(t *testing.T) {
 	require.Equal(t, 100.0, got.Figure.FiveHour.Left)
 	require.Equal(t, 62.5, got.Figure.Week.Left)
 	require.True(t, got.ReadAt.Equal(at))
+}
+
+func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
+	enabled := true
+	o := config.Orchestrator{Accounts: []config.Account{
+		{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"},
+		{Name: "personal", WorkspaceID: "two", Metered: &enabled, Reader: "codex-subscription"},
+	}}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	reset := now.Add(5 * time.Minute)
+	file := filepath.Join(t.TempDir(), "figures")
+	open := func() *budget.Book {
+		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }),
+			budget.WithFigures(file), budget.WithMaxStale(time.Hour))
+	}
+	book := open()
+	report := func(name, account, workspace string, at time.Time, used int) {
+		t.Helper()
+		f := followers{budgetReader: workspaceReader(o, book)}
+		p := core.Profile{Name: name, Account: account, WorkspaceID: workspace, Backend: "codex"}
+		p.Transcript.Format = "codex"
+		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":%d,"resets_at":%d},"secondary":{"window_minutes":10080,"used_percent":15}}}}`, at.Format(time.RFC3339), used, reset.Unix())
+		_, err := f.reader(p, "").Parse([]byte(line))
+		require.NoError(t, err)
+	}
+	rule := core.BudgetRule{}
+	report("first", "work", "one", now, 100)
+	report("other", "personal", "two", now, 10)
+	require.False(t, book.Headroom("work", rule))
+	require.Equal(t, budget.Readable, book.Status("personal").State)
+	require.True(t, book.Headroom("personal", rule))
+
+	book = open()
+	now = now.Add(time.Minute)
+	report("replacement", "work", "one", now.Add(-2*time.Minute), 0)
+	report("wrong-owner", "work", "two", now, 0)
+	require.False(t, book.Headroom("work", rule))
+	require.False(t, book.Bootstrap("work", rule))
+	require.True(t, book.Status("work").Figure.FiveHour.Resets.Equal(reset))
+
+	now = reset
+	require.True(t, book.Bootstrap("work", rule))
+	require.False(t, book.Bootstrap("work", rule))
+	require.False(t, book.Headroom("work", rule))
+	reset = now.Add(5 * time.Hour)
+	report("replacement", "work", "one", now, 20)
+	require.True(t, book.Headroom("work", rule))
+	require.Equal(t, 80.0, book.Status("work").Figure.FiveHour.Left)
+	now = now.Add(2 * time.Hour)
+	require.Equal(t, budget.Unknown, book.Status("work").State)
 }
