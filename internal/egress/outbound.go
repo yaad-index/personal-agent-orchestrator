@@ -1,0 +1,176 @@
+package egress
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var errBlocked = errors.New("egress: destination blocked")
+var (
+	shared       = netip.MustParsePrefix("100.64.0.0/10")
+	benchmarking = netip.MustParsePrefix("198.18.0.0/15")
+	nat64        = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour    = netip.MustParsePrefix("2002::/16")
+)
+
+func (d *Driver) blocked(ip netip.Addr, local []net.Addr) bool {
+	if ip.Is4In6() || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || shared.Contains(ip) || benchmarking.Contains(ip) {
+		return true
+	}
+	for _, prefix := range d.LAN {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	for _, a := range local {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(net.IP(ip.AsSlice())) {
+			return true
+		}
+	}
+	// Also check the translated destination (RFC 6052) or tunnel endpoint
+	// (RFC 3056). Both recursive calls produce IPv4 and stop here.
+	switch {
+	case nat64.Contains(ip):
+		b := ip.As16()
+		return d.blocked(netip.AddrFrom4([4]byte(b[12:])), local)
+	case sixToFour.Contains(ip):
+		b := ip.As16()
+		return d.blocked(netip.AddrFrom4([4]byte(b[2:6])), local)
+	}
+	return false
+}
+
+// destinations returns only numeric addresses. The dialer never re-resolves
+// a checked name. Refresh the node addresses for every outbound connection.
+func (d *Driver) destinations(ctx context.Context, host string) ([]netip.Addr, error) {
+	var err error
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var ips []netip.Addr
+	if ip, e := netip.ParseAddr(host); e == nil {
+		ips = []netip.Addr{ip}
+	} else {
+		lookup := d.LookupNetIP
+		if lookup == nil {
+			lookup = net.DefaultResolver.LookupNetIP
+		}
+		ips, err = lookup(ctx, "ip", host)
+		// The system resolver also represents ordinary A records as 16-byte IPs.
+		if d.LookupNetIP == nil {
+			for i := range ips {
+				ips[i] = ips[i].Unmap()
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	local, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var allowed []netip.Addr
+	for _, ip := range ips {
+		if !d.blocked(ip, local) {
+			allowed = append(allowed, ip)
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, errBlocked
+	}
+	return allowed, nil
+}
+
+func (d *Driver) dial(ctx context.Context, r *run, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ips, err := d.destinations(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	dial := d.Dial
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	for _, ip := range ips {
+		var c net.Conn
+		c, err = dial(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			d.log().Info("egress: connected", "agent", r.agent, "run", r.id, "host", host, "port", port, "ip", ip.String())
+			return c, nil
+		}
+	}
+	return nil, err
+}
+
+func (d *Driver) handle(r *run, c net.Conn) {
+	transport := &http.Transport{
+		DialContext:        func(ctx context.Context, _, addr string) (net.Conn, error) { return d.dial(ctx, r, addr) },
+		DisableCompression: true,
+		DisableKeepAlives:  true,
+	}
+	forward := &httputil.ReverseProxy{
+		Rewrite:   func(p *httputil.ProxyRequest) { p.Out.Host = p.Out.URL.Host },
+		Transport: transport,
+		ErrorLog:  discardLog,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			if errors.Is(err, errBlocked) {
+				http.Error(w, "destination blocked", http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusBadGateway)
+		},
+	}
+	srv := http.Server{ReadHeaderTimeout: 30 * time.Second, ErrorLog: discardLog}
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodConnect {
+			if req.URL.Scheme != "http" || req.URL.Hostname() == "" || req.URL.User != nil {
+				http.Error(w, "absolute HTTP URL required", http.StatusForbidden)
+				return
+			}
+			forward.ServeHTTP(w, req)
+			return
+		}
+		host, port, err := net.SplitHostPort(req.Host)
+		host = strings.TrimSuffix(strings.ToLower(host), ".")
+		n, e := strconv.ParseUint(port, 10, 16)
+		if err != nil || host == "" || e != nil || n == 0 {
+			http.Error(w, "invalid destination", http.StatusForbidden)
+			return
+		}
+		port = strconv.Itoa(int(n))
+		conn, b, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		tunnel := &bufConn{Conn: conn, r: b.Reader}
+		if port == "443" && len(r.inject[host]) > 0 {
+			// Reject inward targets before accepting TLS or resolving secrets.
+			// The upstream transport checks again at each actual dial.
+			if _, err := d.destinations(req.Context(), host); err != nil {
+				if errors.Is(err, errBlocked) {
+					refuse(tunnel, "destination blocked")
+				} else {
+					badGateway(tunnel)
+				}
+				return
+			}
+			d.intercept(r, tunnel, host)
+			return
+		}
+		d.tunnelTo(r, tunnel, net.JoinHostPort(host, port))
+	})
+	_ = srv.Serve(newOneConn(c))
+}

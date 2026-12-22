@@ -76,7 +76,9 @@ func TestBoundRollout(t *testing.T) {
 	const lines = `{"type":"session_meta","payload":{"session_id":"a"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"private context"}]}}
 {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"text":"ping"}]}}}
-{"type":"response_item","payload":{"type":"function_call","name":"read","call_id":"c","arguments":"{}"}}
+{"type":"response_item","payload":{"type":"tool_search_call","call_id":"search","execution":"client","arguments":{"query":"report_task"}}}
+{"type":"response_item","payload":{"type":"tool_search_output","call_id":"search","tools":[{"type":"namespace","name":"mcp__pao"}]}}
+{"type":"response_item","payload":{"type":"function_call","namespace":"mcp__pao","name":"report_task","call_id":"c","arguments":"{\"status\":\"done\"}"}}
 {"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"ok"}}
 {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"text":"pong"}]}}}
 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"pong"}]}}
@@ -91,7 +93,10 @@ func TestBoundRollout(t *testing.T) {
 	require.Len(t, entries, 4)
 	require.Equal(t, "ping", entries[0].Text)
 	require.Equal(t, core.KindToolCall, entries[1].Kind)
+	require.Equal(t, "report_task", entries[1].Tool)
+	require.JSONEq(t, `{"status":"done"}`, entries[1].Text)
 	require.Equal(t, entries[1].ToolID, entries[2].ToolID)
+	require.Equal(t, "ok", entries[2].Text)
 	require.Equal(t, "pong", entries[3].Text)
 	last, ok, err := compact.Last(dir, rd)
 	require.NoError(t, err)
@@ -189,4 +194,9 @@ func TestPatchHook(t *testing.T) {
 		_, err = a.ParseHook(strings.NewReader(prefix + data + "}"))
 		require.Error(t, err)
 	}
+}
+
+func TestFunctionCallRequiresStringArguments(t *testing.T) {
+	_, err := (Reader{}).Parse([]byte(`{"type":"response_item","payload":{"type":"function_call","name":"report_task","arguments":{"status":"done"}}}`))
+	require.Error(t, err)
 }

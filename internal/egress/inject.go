@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -24,7 +25,7 @@ import (
 func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 	transport := &http.Transport{
 		DialContext: func(ctx contextT, _, _ string) (net.Conn, error) {
-			return d.dial(ctx, net.JoinHostPort(host, "443"))
+			return d.dial(ctx, r, net.JoinHostPort(host, "443"))
 		},
 		TLSClientConfig:    &tls.Config{RootCAs: d.UpstreamRoots, ServerName: host, MinVersion: tls.VersionTLS12},
 		DisableCompression: true,
@@ -83,6 +84,10 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 				return scrub(resp, pairs)
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+				if errors.Is(err, errBlocked) {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
 				d.log().Warn("egress: upstream failed", "agent", r.agent, "host", host, "err", err)
 				w.WriteHeader(http.StatusBadGateway)
 			},
