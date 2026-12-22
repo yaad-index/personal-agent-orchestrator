@@ -604,3 +604,17 @@ The fixture supplies the directory and starts the client only after the
 handover socket is gone. Production needs verified owner and subscription
 identity, authenticated handover and recovery after interrupted moves.
 This test does not exercise daemon adoption, revocation or live usage.
+
+#### Interrupted handover (#599)
+
+Run the command above with `-run '^Test(NativeInterrupted|InterruptedLoginMove)$'`.
+TestNativeInterrupted releases the lock after a completed rename to
+simulate launcher failure before the successor starts. Under a new
+lock, the fixture accepts only the expected private, single-link file
+at one of the two locations. The successor must still finish a turn
+without another exchange. TestInterruptedLoginMove exercises missing,
+ambiguous, substituted and unsafe files.
+
+The harness retains file metadata in memory and controls both homes.
+Inode equality cannot authenticate an account or detect an in-place
+edit. Durable recovery and fencing of untrusted peers remain open.
