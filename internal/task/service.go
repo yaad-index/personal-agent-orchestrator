@@ -516,7 +516,7 @@ func (s *Service) Pause(id, tag string) (Task, bool, error) {
 		return t, false, nil
 	}
 	t.Status = Paused
-	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: fmt.Sprintf("paused: its owner %s no longer holds tag %q", t.Owner, tag)})
+	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: "paused: " + lostOwnerTag(t, tag)})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, false, err
 	}
@@ -547,7 +547,14 @@ func (s *Service) RunOf(agent string) (Task, bool) {
 // one-off, and is not dispatched again until the operator resumes it. It
 // reports false where there was no such run to pause.
 func (s *Service) PauseRun(id, tag string) (Task, bool, error) {
-	return s.pauseRun(id, func(t Task) string { return fmt.Sprintf("its owner %s no longer holds tag %q", t.Owner, tag) })
+	return s.pauseRun(id, func(t Task) string { return lostOwnerTag(t, tag) })
+}
+
+func lostOwnerTag(t Task, tag string) string {
+	if tag == "" {
+		return fmt.Sprintf("its owner %q is not a valid subject", t.Owner)
+	}
+	return fmt.Sprintf("its owner %s no longer holds tag %q", t.Owner, tag)
 }
 
 // PauseRunOf pauses the run of the task one-off agent is working, for why, as
@@ -573,13 +580,18 @@ func (s *Service) pauseRun(id string, why func(Task) string) (Task, bool, error)
 	if t.stopped() || !t.OneOff || t.Assignee == "" {
 		return t, false, nil
 	}
-	t.Status = Paused
-	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: "paused: " + why(t) + "; its one-off is stopped"})
+	s.markRunPaused(&t, why(t))
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, false, err
 	}
 	s.changed()
 	return t, true, nil
+}
+
+// markRunPaused keeps the assignee for the normal removal and harvest pass.
+func (s *Service) markRunPaused(t *Task, why string) {
+	t.Status = Paused
+	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: "paused: " + why + "; its one-off is stopped"})
 }
 
 // LostRun is a task paused because its agent no longer carries Tag.

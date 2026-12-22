@@ -126,7 +126,7 @@ Among the candidates, pao picks:
 - the recipe carrying the fewest tags the task does not ask for;
 - then the first by name.
 
-The recipe chosen is the first in that order whose account has headroom. A recipe that names no account never has headroom, so no one-off starts from it, though an agent may still be spawned from it by hand. `pao config check` notes each such recipe. While the one-off works, its owner must still hold every tag it carries, the recipe's as well as the task's. pao checks this at each dispatch pass, and a run whose owner lost one is paused and its one-off removed. The one-off is killed when the task is over, and what it made is harvested. If neither an agent nor a one-off is possible, the task waits. Its log says why, and the operator is told once. The reason says which fix applies:
+The recipe chosen is the first in that order whose account has headroom. A recipe that names no account never has headroom, so no one-off starts from it, though an agent may still be spawned from it by hand. `pao config check` notes each such recipe. Once the one-off is ready, pao checks that its owner still holds every tag of the task and the worker, including tags from the recipe. The one-off inherits its launching agent's user tag without a separate spawn grant. A tag explicitly required by the task still needs a route grant. If the owner lost a required tag during startup, pao withholds the brief, pauses the task and schedules the one-off for removal. The same check runs on each dispatch pass while the one-off works. The one-off is killed when the task is over, and what it made is harvested. If neither an agent nor a one-off is possible, the task waits. Its log says why, and the operator is told once. The reason says which fix applies:
 - no recipe carries every one of its tags: add a recipe, or tag one;
 - a recipe that carries its tags has no budget headroom: free or add budget, or, if its meter is down, place a budget override;
 - every recipe that carries its tags is excluded, each reason named: the owner does not hold a recipe's tag, no recipe reaches an attached tool, none carries a tag of the attached secret, or none can check out the task's ref.
@@ -336,7 +336,7 @@ secrets:
 - **The hosts are the operator's.** A task names only the secret. Where the value may go is set here, because a task can be written by another agent.
 - **Several secrets may share a host.** The placeholder a request carries says which one is put in.
 - **Several secrets may share a variable under different tags.** For example, each user's own token can set `GH_TOKEN`. The agent gets one placeholder for the variable. At each request, pao puts in the one secret whose tag the agent carries at that moment. pao refuses a configuration where two secrets without tags, or two secrets that share a tag, set the same variable. It also refuses to start an agent that carries tags giving it two such secrets. A request made while the agent carries more than one such tag is refused. `pao config check` reports each configured agent and recipe that would be refused.
-- **Every agent's https goes through its proxy.** A confined agent's only way out is its own proxy. An agent that isn't confined, because it is in ask mode or the node can't confine, has `HTTPS_PROXY` set to a proxy of its own on a loopback port. It reaches any host through that proxy, and only a call carrying a placeholder is touched. Its plain http goes out directly. While pao is down, such an agent's https doesn't work. When pao starts again, it serves the agent's proxy at the same port, with the same placeholders and trust, so the agent carries on without a restart. If the port was taken meanwhile, the agent needs a restart.
+- **Every agent's https goes through its proxy.** A confined agent's only way out is its own proxy. An agent that isn't confined, because it is in ask mode or the node can't confine, has `HTTPS_PROXY` set to a proxy of its own on a loopback port. It reaches any unblocked host through that proxy, and only a call carrying a placeholder is touched. Its plain http goes out directly. While pao is down, such an agent's https doesn't work. When pao starts again, it serves the agent's proxy at the same port, with the same placeholders and trust, so the agent carries on without a restart. If the port was taken meanwhile, the agent needs a restart.
 - **The same user can use an unconfined agent's proxy.** Anything running as the node's user can read that agent's placeholder and send it through the proxy. This is the same reach that user already has over pao's own state.
 
 ### A file-held secret
@@ -350,10 +350,4 @@ A secret that names no hosts can't be put into calls, so it is given as a file:
 
 ### What a one-off reaches
 
-- **What a one-off may reach.** Behind the plane a one-off reaches HTTPS on port 443, and only to its backend's own API, the hosts its recipe's profile names, and its secret's hosts. Anything else is refused, including git over ssh. Add a host the recipe's tasks need, a package registry say, under the profile:
-
-```yaml
-profile:
-  egress:
-    pass: [registry.acme.example]
-```
+One-offs can download dependencies and access public services through HTTP and CONNECT without adding hosts to `profile.egress.pass`. Existing pass entries remain valid. The [outbound address blocks](permissions.md#outbound-connections) take precedence over all host settings. Only configured HTTPS injection hosts receive credentials from the proxy. A one-off receives no node SSH signing socket.
