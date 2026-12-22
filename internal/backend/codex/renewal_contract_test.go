@@ -197,6 +197,7 @@ func runRenewal(t *testing.T, trial renewalTrial) {
 	}
 	var renewed os.FileInfo
 	var decisions atomic.Int32
+	var binding workerBinding
 	start := func(home string, eg core.Egress, resume string) (fixtureTmux, *remoteSession) {
 		work := filepath.Join(filepath.Dir(home), "work")
 		require.NoError(t, os.MkdirAll(work, 0700))
@@ -210,11 +211,19 @@ trust_level="trusted"
 `
 		if serial {
 			config = `default_permissions="coding"
+model_provider="openai"
+allow_login_shell=false
+features.shell_snapshot=false
+features.shell_snapshot_v2=false
+features.unified_exec_tty=false
+shell_environment_policy.inherit="core"
 ` + config + `
 [permissions.coding.filesystem]
-":root"="read"
+":minimal"="read"
+"/opt/codex"="read"
 "/work"="write"
-"/home/test/.codex/auth.json"="deny"
+[permissions.coding.network]
+enabled=false
 `
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600))
@@ -243,8 +252,7 @@ trust_level="trusted"
 				args = append(args, "--ro-bind", empty, "/work/"+name)
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(work, ".codex", "config.toml"), []byte("[features]\nshell_tool=false\n"), 0600))
-			require.NoError(t, os.WriteFile(filepath.Join(work, "source"), []byte("5"), 0600))
-			require.NoError(t, os.WriteFile(filepath.Join(work, "other"), []byte("6"), 0600))
+			seedWorkerProject(t, work, shared)
 			args = append(args, "--ro-bind", policy, "/etc/codex/requirements.toml",
 				"--ro-bind", gateDir, "/run/gate", "--ro-bind", pao, "/opt/pao")
 			dir := acquireFixtureLease(t, lease)
@@ -269,10 +277,7 @@ trust_level="trusted"
 		}
 		s.wait(t)
 		if serial {
-			c, _ := inspectFixtureServer(t, s.socket)
-			raw := fixtureRPC(t, c, "hooks/list", map[string]any{"cwds": []string{"/work"}})
-			require.True(t, verifiedFixtureGate(raw), "managed PAO hook unavailable before delivery")
-			require.NoError(t, c.Close())
+			binding = bindWorker(t, s.socket, home)
 		}
 		return startFixtureTUI(t, base, t.TempDir(), addr, resume), s
 	}
@@ -281,9 +286,12 @@ trust_level="trusted"
 		requireBusy()
 		w.send(t, "writer-first")
 		id := renewalRollout(t, owner, "writer-first", "writer-initial-answer")
+		require.True(t, binding.matches(t, first.socket, id))
+		require.False(t, binding.matches(t, first.socket, "other-thread"))
 		expired.Store(true)
 		w.send(t, "writer-expired")
 		require.Equal(t, id, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
+		require.True(t, binding.matches(t, first.socket, id))
 		after, err := os.Stat(login)
 		require.NoError(t, err)
 		require.False(t, os.SameFile(before, after))
@@ -301,7 +309,9 @@ trust_level="trusted"
 			requireBusy()
 			require.NoError(t, interrupted.Close())
 		}
+		previous := binding
 		second, successor := start(reader, writerPolicy, "")
+		require.False(t, previous.matches(t, successor.socket, ""))
 		info, err := os.Stat(filepath.Join(reader, "auth.json"))
 		require.NoError(t, err)
 		require.True(t, os.SameFile(after, info))
@@ -309,7 +319,9 @@ trust_level="trusted"
 		requireBusy()
 		successorTurn.Store(true)
 		second.send(t, "successor-first")
-		require.NotEqual(t, id, renewalRollout(t, reader, "successor-first", "writer-renewed-answer"))
+		nextID := renewalRollout(t, reader, "successor-first", "writer-renewed-answer")
+		require.NotEqual(t, id, nextID)
+		require.True(t, binding.matches(t, successor.socket, nextID))
 		require.Equal(t, int32(1), exchanges.Load())
 		entries, err := mirror.Replay(filepath.Dir(reader), Reader{})
 		require.NoError(t, err)
@@ -330,11 +342,11 @@ trust_level="trusted"
 		work := filepath.Join(filepath.Dir(reader), "work")
 		require.Equal(t, calls, decisions.Load())
 		if trial != allowedWrite {
-			require.NoFileExists(t, filepath.Join(work, "result"))
+			require.NoFileExists(t, filepath.Join(work, "result.py"))
 		} else {
-			data, err := os.ReadFile(filepath.Join(work, "result"))
+			data, err := os.ReadFile(filepath.Join(work, "result.py"))
 			require.NoError(t, err)
-			require.Equal(t, "5", string(data))
+			require.Equal(t, workerSource, string(data))
 		}
 		require.Equal(t, int32(1), stale.Load())
 		requireBusy()

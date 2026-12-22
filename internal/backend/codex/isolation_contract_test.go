@@ -340,7 +340,7 @@ trust_level="trusted"
 
 func nativeFixtureLogin(t *testing.T, home, key, refresh string) string {
 	t.Helper()
-	jwt := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture"}}`))
+	jwt := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture","chatgpt_user_id":"fixture-owner"}}`))
 	login := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":%q,"account_id":"fixture"},"last_refresh":%q}`, jwt, key, refresh, time.Now().UTC().Format(time.RFC3339))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte(login), 0600))
 	return login
@@ -395,11 +395,16 @@ func (tm fixtureTmux) send(t *testing.T, text string) {
 	require.NoError(t, tm("send-keys", "Enter").Run())
 }
 
-func inspectFixtureServer(t *testing.T, socket string) (*websocket.Conn, string) {
+func fixtureSocketTarget(t *testing.T, socket string) string {
 	t.Helper()
 	link, err := os.Readlink(socket)
 	require.NoError(t, err)
-	target := filepath.Join(filepath.Dir(socket), filepath.Base(link))
+	return filepath.Join(filepath.Dir(socket), filepath.Base(link))
+}
+
+func inspectFixtureServer(t *testing.T, socket string) (*websocket.Conn, string) {
+	t.Helper()
+	target := fixtureSocketTarget(t, socket)
 	d := websocket.Dialer{NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", target)
 	}}

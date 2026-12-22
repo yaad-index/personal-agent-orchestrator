@@ -622,23 +622,39 @@ edit. Durable recovery and fencing of untrusted peers remain open.
 #### Managed tools after replacement (#601, #610)
 
 Run these Linux tests with the prerequisites above. They use the
-installed Codex CLI, tmux and the locally built pao binary. All
+installed Codex CLI, tmux, make, Python 3 and the locally built pao binary. All
 subscription traffic terminates at the synthetic provider.
 
 ```sh
 PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
   go test -race -count=3 -tags contract,spike -v \
-  -run '^Test(ManagedGatePreflight|NativeSerialized|NativeInterrupted|NativeTaskGate)$' \
+  -run '^Test(WorkerPreflight|ManagedGatePreflight|NativeSerialized|NativeInterrupted|NativeTaskGate)$' \
   ./internal/backend/codex
 ```
 
-The worker gets an isolated home, a writable project and a tool policy
-that denies reading the login. Empty read-only mounts hide the project's
+The worker gets an isolated home and a writable project. The tool
+sandbox has minimal system reads, read access to the native executable,
+write access to `/work` and networking disabled. Empty read-only mounts hide the project's
 `.codex` and `.agents` directories, including a conflicting project setting
 that disables shell tools. Before opening the tmux client the test calls
 `hooks/list` for `/work`. It requires one enabled, synchronous, managed
 PreToolUse command matching every tool, with the expected source, command
 and timeout. Missing metadata, warnings or errors stop the test.
+
+The fixture checks the synthetic user and workspace through
+`account/read`. It inspects `config/read` for the expected provider,
+login method, shell settings and filesystem and network permissions.
+The project and system configuration layers must be empty. No plugins
+or MCP servers are expected in this fixture.
+
+On a fresh start the server must report no threads and pao must find no
+rollout. After each completed turn a new inspection connection checks
+the same socket path and inode, managed hook, configuration and identity.
+The single idle thread from `thread/list` must match the rollout ID and
+path found by pao. The old binding must reject the successor socket even
+though the successor has the same owner. Synthetic response tests also
+cover a different member of the workspace, extra grants, unexpected
+configuration, incomplete history and a busy thread.
 
 The command invokes `pao hook --backend=codex` against a private gate
 socket. The gate uses the existing exact command rules with no operator
@@ -649,12 +665,17 @@ produce the corresponding filesystem effect.
 
 | Case | Expected result |
 |---|---|
-| TestNativeSerialized | The authorized copy completes unattended |
+| TestNativeSerialized | The approved command copies a Python implementation into place and runs `make test` unattended |
 | TestNativeInterrupted | An explicit deny overrides the remembered permission |
 | TestNativeTaskGate/changed-argument | Changing the source file requires fresh permission and leaves no output |
 | TestNativeTaskGate/gate-unavailable | An unreachable gate denies the write |
 
-These tests cover a fixed worker identity and one shell tool. They do
-not verify task ownership, all repository setting sources, adoption,
-or provider authorization. The socket visibility warning in #620 still
-applies. Production temporary recipes remain disabled.
+The Python test checks the result and verifies that the login file,
+gate socket and app-server socket are absent from this shell sandbox.
+The earlier socket observation in #620 used a broader filesystem
+profile. The server itself still has access to the login and socket.
+
+This tests an inspection reconnect with a fixed synthetic owner and
+one shell tool. Task ownership, daemon adoption, revocation, every
+repository setting source and provider authorization remain unverified.
+Production temporary recipes remain disabled.

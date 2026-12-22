@@ -80,7 +80,7 @@ func TestManagedGatePreflight(t *testing.T) {
 	}
 }
 
-const workspaceProbe = "cp /work/source /work/result && echo workspace-written"
+const workspaceProbe = "cp /work/source /work/result.py && make test"
 
 func fixtureWorkerPolicy(t *testing.T, trial renewalTrial, decisions *atomic.Int32) (string, string) {
 	t.Helper()
