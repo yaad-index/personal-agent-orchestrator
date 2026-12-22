@@ -51,6 +51,16 @@ from the launch and requires a successful native login check. A plain
 `codex` command still selects API billing. Stop an existing agent before
 switching modes and log out of the private home before retiring it.
 
+### Report an assigned task unattended
+
+The configured workspace options below use Codex's unattended approval
+policy. For these profiles pao sets native approval for `report_task` on
+the node's MCP server so the agent can report progress and completion.
+The pao hook and task service still check permission and assignment.
+An operator decision may still be required by your pao policy. Other MCP
+tools retain their native approval settings and can be blocked if they
+require a prompt. The default interactive profile keeps its usual prompts.
+
 ### Read tag skills in a configured workspace
 
 Set `instructions: AGENTS.md` on the template. Put the agent's role in

@@ -73,6 +73,10 @@ tmux, review the fixture hook once and check both replies in the transcript.
   inside the native sandbox and the hook blocks a patch. The daemon test
   `TestCodexDraftDeliversTagSkills` covers template selection, tag-based
   delivery, revocation and preservation of the role.
+- `report` and `report-api` exercise native tool discovery with two local
+  MCP tools. Only the allowed `report_task` call reaches the server. Pao
+  denies the second report. Codex requires approval for the unrelated
+  tool even when the pao hook permits it.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
