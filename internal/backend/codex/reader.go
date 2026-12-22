@@ -89,9 +89,7 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 			}
 		case "function_call_output", "custom_tool_call_output":
 			e.Kind = core.KindToolResult
-			if json.Unmarshal(p.Output, &e.Text) != nil {
-				e.Text = string(p.Output)
-			}
+			e.Text = resultText(p.Output)
 		default:
 			return nil, nil
 		}
@@ -99,6 +97,29 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 		return nil, nil
 	}
 	return []core.Entry{e}, nil
+}
+
+// A structured result can also contain inline media or encrypted data.
+// Only the text blocks belong in the mirror.
+func resultText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var parts []string
+	for _, block := range blocks {
+		if block.Type == "input_text" {
+			parts = append(parts, block.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // Read reports the last model request, never cumulative session usage.
