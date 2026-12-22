@@ -621,11 +621,40 @@ edit. Durable recovery and fencing of untrusted peers remain open.
 
 #### Managed tools after replacement (#601, #610)
 
-The successor in both serialized tests receives the same shell write
-through the native tool path with unattended approvals. A read-only
-managed policy allows it in TestNativeSerialized and rejects it in
-TestNativeInterrupted. Check the hook marker, actual file contents or
-absence, and tool result in the new rollout separately from the final
-assistant answer. These positive and negative controls exercise a
-known fixture policy. Production still needs preflight verification of
-policy and identity before delivery and adoption.
+Run these Linux tests with the prerequisites above. They use the
+installed Codex CLI, tmux and the locally built pao binary. All
+subscription traffic terminates at the synthetic provider.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^Test(ManagedGatePreflight|NativeSerialized|NativeInterrupted|NativeTaskGate)$' \
+  ./internal/backend/codex
+```
+
+The worker gets an isolated home, a writable project and a tool policy
+that denies reading the login. Empty read-only mounts hide the project's
+`.codex` and `.agents` directories, including a conflicting project setting
+that disables shell tools. Before opening the tmux client the test calls
+`hooks/list` for `/work`. It requires one enabled, synchronous, managed
+PreToolUse command matching every tool, with the expected source, command
+and timeout. Missing metadata, warnings or errors stop the test.
+
+The command invokes `pao hook --backend=codex` against a private gate
+socket. The gate uses the existing exact command rules with no operator
+available. Task ownership alone never authorizes a shell command. The
+fixture stores the approved command components before launch. The
+successor must report the expected tool outcome in its rollout and
+produce the corresponding filesystem effect.
+
+| Case | Expected result |
+|---|---|
+| TestNativeSerialized | The authorized copy completes unattended |
+| TestNativeInterrupted | An explicit deny overrides the remembered permission |
+| TestNativeTaskGate/changed-argument | Changing the source file requires fresh permission and leaves no output |
+| TestNativeTaskGate/gate-unavailable | An unreachable gate denies the write |
+
+These tests cover a fixed worker identity and one shell tool. They do
+not verify task ownership, all repository setting sources, adoption,
+or provider authorization. The socket visibility warning in #620 still
+applies. Production temporary recipes remain disabled.
