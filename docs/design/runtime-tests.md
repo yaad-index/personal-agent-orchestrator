@@ -379,3 +379,52 @@ uses stdio and supplies the registered application's identity at
 initialization. A working terminal over a Unix socket does not establish
 equivalent attribution, consent, billing or credential isolation. No
 provider login or real OAuth renewal occurs in this test.
+
+### Native login and worker replacement (#608)
+
+**No-go for the tested ADR 0123 design.** A separate server and a fresh
+home kept conversation history separate. Neither protected the file
+login from a client with access to the server socket. The original
+worker's read-only shell could also open the login.
+
+Run on Linux with the prerequisites above. Set PAO_TEST_CODEX_BIN to
+the absolute path of the installed native Codex executable, since the
+minimal mount namespace does not include the package manager's launcher.
+The test skips if the variable is missing. Use verbose output to see
+the isolation verdict. A passing test means the experiment completed.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeIsolation$' ./internal/backend/codex
+```
+
+The test generates a private synthetic ChatGPT file login and runs a
+loopback provider requiring its bearer. A stock remote TUI in tmux
+initiates the original turn. A managed PreToolUse hook records execution
+and permits the fixed shell check. The tool reports access flags only.
+A separate test client on the same socket compares RPC results in memory.
+The socket check measures the authority of a connected client. It does
+not establish that a normal terminal command exposes the login.
+
+Results were identical across three runs with Codex 0.179.0 and tmux 3.4.
+
+| Check | Result |
+|---|---|
+| Own note, managed hook and authenticated reply | Verified |
+| Shell opens synthetic login in the original home | Yes |
+| Shell sees the advertised socket or unmounted host marker | Neither |
+| Socket client reads the exact synthetic login | All three server configurations |
+| Replacement reusing the home lists, reads and resumes original thread | All three operations succeeded |
+| Fresh home with only the login mounted read-only | Thread absent from list, known-ID read and resume failed |
+| Listener after forced server shutdown | No longer accepted connections |
+| Synthetic token markers outside the login in scanned homes and workdirs | None found |
+
+The replacements use new server processes, workdirs and socket directories.
+History checks use the original recorded thread ID and reply marker.
+The scan covers regular files present during each check, including
+rollouts, logs and any snapshots. The experiment does not establish
+permission reset for every tool, daemon crash recovery or live renewal.
+The hook is an execution control, not a credential boundary. Keep
+production work blocked under #598 until both the client and tool
+boundaries are demonstrated.
