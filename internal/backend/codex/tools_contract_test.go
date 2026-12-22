@@ -16,8 +16,11 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 )
 
@@ -73,6 +76,33 @@ func TestConfiguredTools(t *testing.T) {
 			node := mcpsrv.New(nil, resolver, mcpsrv.WithProxy(proxy), mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(&gate.Gate{Policy: policy}))
 			codex.RunConfiguredCLI(t, mode, &codex.ToolTrial{Handler: node.Handler(), Policy: policy, Revoke: func() { revoked.Store(true) }})
 			require.Equal(t, int32(1), proxy.calls.Load())
+		})
+	}
+}
+
+func TestConfiguredSchedule(t *testing.T) {
+	for _, bin := range []string{"codex", "tmux", "zstd"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " missing")
+		}
+	}
+	for _, mode := range []string{"schedule", "schedule-api"} {
+		t.Run(mode, func(t *testing.T) {
+			rules := []gate.Rule{
+				{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},
+				{Tool: "apply_patch", Effect: gate.EffectAllow},
+			}
+			rules = append(rules, mcpsrv.GateRules(mcpsrv.DefaultServerName)...)
+			policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"), rules...)
+			require.NoError(t, err)
+			svc := &task.Service{Store: &task.Store{Root: t.TempDir()}, Auth: access.OperatorOnly{}, Gate: &gate.Gate{Policy: policy}}
+			tokens := agenttoken.New()
+			tokens.Restore("probe", "fixture-agent")
+			resolver := mcpsrv.AgentResolver{Tokens: tokens, Alive: func(name string) bool { return name == "probe" }}
+			node := mcpsrv.New(nil, resolver, mcpsrv.WithTasks(svc))
+			metered := false
+			book := budget.New([]config.Account{{Name: "team", Metered: &metered}}, nil)
+			codex.RunConfiguredCLI(t, mode, &codex.ToolTrial{Handler: node.Handler(), Policy: policy, Schedule: &codex.ScheduleTrial{Service: svc, Budget: book}})
 		})
 	}
 }

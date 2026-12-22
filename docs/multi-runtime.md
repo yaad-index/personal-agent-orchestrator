@@ -355,6 +355,43 @@ Check each reply arrives in the intended chat exactly once. Restart the
 daemon with tmux sessions preserved and try fresh phrases. The sessions
 should continue without replaying the old replies.
 
+## Schedule work for research
+
+For budget-gated tasks, assign a [named account](#assign-named-chatgpt-accounts)
+with available headroom **before first launch**. For example, add
+`account: work` to `agents/research.yaml` after configuring the matching
+workspace in `pao.yaml`. An unnamed login can chat but has no budget
+headroom. Pinning an existing unnamed login requires a fresh workdir.
+
+After sign-in and hook review, use an ordinary [trigger](tasks.md#triggers).
+For this example, enable
+[workspace patches](#allow-patches-in-a-configured-workspace) and check
+the gate rules for the intended edits. Keep the `research` tag unique
+to this agent if you need it to receive every run. The dispatcher
+chooses by tags and available budget, so another agent or recipe with
+the same tags could otherwise receive the task.
+
+```yaml
+# research-summary.yaml
+name: research-summary
+signal:
+  kind: time
+  daily: "07:30"
+task:
+  title: Summarize the research notes
+  description: Read notes.md and update summary.md with the outstanding questions.
+  done: The summary matches the current notes.
+  tags: [research]
+```
+
+Set it with `pao triggers set research-summary.yaml`. Use
+`pao triggers show research-summary` to find the last task and
+`pao tasks show TASK_ID` to check the assignee and status reports.
+Each run uses the configured agent's existing workspace. Omit checkout
+attachments, which require a one-off. A schedule grants no extra
+permissions to a configured agent. Actions that still need approval
+can interrupt unattended work.
+
 ## Compatibility and troubleshooting
 
 | Area | Claude Code | Codex |

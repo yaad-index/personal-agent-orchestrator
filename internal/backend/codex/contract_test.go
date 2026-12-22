@@ -175,13 +175,15 @@ func runCLI(t *testing.T, mode string) {
 // ToolTrial supplies the node from an external test to avoid importing
 // the backend registry from the adapter.
 type ToolTrial struct {
-	Handler http.Handler
-	Policy  *gate.Policy
-	Revoke  func()
+	Handler  http.Handler
+	Policy   *gate.Policy
+	Revoke   func()
+	Schedule *ScheduleTrial
 }
 
 func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 	t.Helper()
+	scheduled := trial != nil && trial.Schedule != nil
 	injected := mode == "injected"
 	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
 	reading := mode == "skills" || mode == "skills-api"
@@ -191,9 +193,9 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 	editing := exclusionTrial || trial != nil || reporting || shell || mode == "edit" || mode == "edit-api"
 	var checkpoint compactTrial
 	compacting := strings.HasPrefix(mode, "compact")
-	native := mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	native := mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
-	if mode == "workspace" {
+	if mode == "workspace" || mode == "schedule" {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
 	var connected atomic.Bool
@@ -284,6 +286,10 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 			return
 		}
 		if trial != nil {
+			if scheduled {
+				trial.Schedule.respond(t, w, r)
+				return
+			}
 			respondToProxy(t, w, r, calls.Add(1), trial)
 			return
 		}
@@ -345,6 +351,10 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 	defer server.Close()
 	home := t.TempDir()
 	p, l := fixture(t, home)
+	if scheduled {
+		p.Tags = []string{"code"}
+		p.Account = "team"
+	}
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
 	t.Setenv("no_proxy", "127.0.0.1,localhost")
@@ -356,7 +366,7 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 		env = injectedEnv(t, p.Name, providerKey, responses, &fills)
 	} else if native {
 		p.Startup.Command = "codex -c forced_login_method=chatgpt"
-		if mode == "workspace" {
+		if mode == "workspace" || mode == "schedule" {
 			p.Account, p.WorkspaceID = "team", workspace
 		}
 		env = subscriptionEnv(t, p, providerKey, workspace, responses)
@@ -398,7 +408,7 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 			gate.Rule{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Effect: gate.EffectAllow})
 		require.NoError(t, err)
-		if exclusionTrial || trial != nil {
+		if exclusionTrial || (trial != nil && !scheduled) {
 			exclusionProject(t, &p, mode == "exclude-control")
 		}
 		if trial != nil {
@@ -510,6 +520,12 @@ class TestWork(unittest.TestCase):
 		// Native sessions may defer MCP initialization until the first prompt.
 		return strings.Contains(pane, "for shortcuts") && (native || connected.Load())
 	}, 8*time.Second, 100*time.Millisecond)
+	if scheduled {
+		trial.Schedule.run(t, ctx, p, plane)
+		require.True(t, connected.Load())
+		require.NoError(t, plane.Kill(ctx, p))
+		return
+	}
 	require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "ping"}))
 	require.Eventually(t, func() bool {
 		r, ok, err := compact.Last(p.Transcript.Path, Reader{})

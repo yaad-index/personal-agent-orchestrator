@@ -106,6 +106,17 @@ and forwarding. It checks denials at the hook and service separately,
 an unanswered approval and a tag revoked after discovery. Only the
 authorized query may reach the upstream.
 
+Run `-run '^TestConfiguredSchedule$'` with zstd installed to check
+recurring work in both billing modes. After the initial hook review,
+the test advances the trigger clock twice by one hour. It checks a
+single assignment per firing, authenticated `running` and `done`
+reports from the assignee, an edit denied by the hook and a permitted
+file in the same workspace. Both turns must share one rollout.
+The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
+run locally. A test fleet connects the dispatcher to the control plane
+with one unmetered candidate. The model responses and credentials are
+synthetic. This case does not measure login lifetime or start a one-off.
+
 To run just the proxy case, use `-run '^TestContract$/^injected$'`.
 None of these cases needs a paid account. These tests cover CLI and proxy
 interoperability. They leave live provider access, service configuration
