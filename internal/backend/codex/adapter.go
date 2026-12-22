@@ -59,12 +59,16 @@ func subscription(p core.Profile) bool {
 	return strings.HasPrefix(p.Startup.Command, "codex"+chatLogin)
 }
 
-var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?$`)
+const editOption = " --sandbox workspace-write"
+
+func edits(p core.Profile) bool { return strings.HasSuffix(p.Startup.Command, editOption) }
+
+var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?(` + regexp.QuoteMeta(editOption) + `)?$`)
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func (Adapter) Owned(command string) []string {
 	if !startup.MatchString(command) {
-		return []string{"arguments other than codex [-c forced_login_method=chatgpt] [--model MODEL]"}
+		return []string{"arguments other than codex [-c forced_login_method=chatgpt] [--model MODEL] [--sandbox workspace-write]"}
 	}
 	return nil
 }
@@ -98,7 +102,7 @@ func (a Adapter) LaunchError(p core.Profile, cause error) error {
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
 	var zero backend.Start
 	if !startup.MatchString(p.Startup.Command) {
-		return zero, errors.New("expected codex [-c forced_login_method=chatgpt] [--model MODEL]")
+		return zero, errors.New("expected codex [-c forced_login_method=chatgpt] [--model MODEL] [--sandbox workspace-write]")
 	}
 	if p.Provisioned || l.Login || l.Memory != "" || len(p.DisabledTools()) != 0 {
 		return zero, errors.New("codex does not support provisioned settings isolation, account login injection, memory mounts or tool exclusions")
@@ -162,9 +166,19 @@ env_key = "OPENAI_API_KEY"
 wire_api = "responses"`, endpoint)
 	}
 	// Only the operator's own workdir can be trusted here (ADR-0033).
+	sandbox, approval := "read-only", "on-request"
+	if edits(p) {
+		sandbox, approval = "workspace-write", "never"
+		// Keep PAO as the approval path. A changed hook command requires
+		// fresh operator review before the first writable session.
+		l.Hook = editHookEnv + "=1 " + l.Hook
+		launch += " --ask-for-approval never -c features.hooks=true -c features.shell_tool=false" +
+			" -c 'sandbox_workspace_write.writable_roots=[]' -c sandbox_workspace_write.exclude_slash_tmp=true" +
+			" -c sandbox_workspace_write.exclude_tmpdir_env_var=true"
+	}
 	config := fmt.Sprintf(`check_for_update_on_startup = false
-sandbox_mode = "read-only"
-approval_policy = "on-request"
+sandbox_mode = %q
+approval_policy = %q
 web_search = "disabled"
 %s
 [features]
@@ -172,7 +186,7 @@ shell_tool = false
 memories = false
 [projects.%q]
 trust_level = "trusted"
-`, provider, p.Workdir)
+`, sandbox, approval, provider, p.Workdir)
 	hook := map[string]any{
 		"type":    "command",
 		"command": l.Hook + " || exit 2",

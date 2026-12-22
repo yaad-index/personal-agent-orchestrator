@@ -39,13 +39,13 @@ go test -tags contract -count=1 -v -run '^TestContract$' ./internal/backend/code
 ```
 
 The Codex test uses a disposable home, a local MCP server and synthetic
-credentials. Each case launches the installed CLI twice in tmux, reviews
-the fixture hook once and checks both replies in the transcript.
+credentials. The read-only launch cases start the installed CLI twice in
+tmux, review the fixture hook once and check both replies in the transcript.
 
 - `chatgpt` uses a synthetic native session and a loopback TLS server
   reached through the real egress tunnel. The fixture checks the ChatGPT
   account and bearer token with an unrelated API key in the environment.
-  Both native cases send synthetic rate-limit headers and verify both
+  The native cases send synthetic rate-limit headers and verify both
   percentages and reset times through the installed CLI's rollout.
   Use `-run '^TestContract$/^chatgpt$'` for this case alone. Real browser
   sign-in, device login, token rotation and billing require a separate
@@ -53,6 +53,12 @@ the fixture hook once and checks both replies in the transcript.
 - `workspace` runs the same native contract with a named subscription
   and a workspace UUID in the synthetic login. The mixed node runs two
   independently signed-in workspace fixtures through adoption and restart.
+- `edit` and `edit-api` launch subscription and API profiles with workspace writes.
+  Each builds pao and runs its real hook and gate over a private socket.
+  A synthetic provider requests seven native patches in one turn. Check
+  that only the allowed file is created. Inspect the rollout for denial
+  by policy, a target outside the workspace, a malformed gate reply, a
+  timeout, a stopped gate and an unavailable hook executable.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
