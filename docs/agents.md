@@ -75,7 +75,7 @@ transcript:
 
 The empty tool list overrides the Claude-specific exclusions in the [starter configuration](getting-started.md). Use it only if the generated Codex restrictions fit your policy. See [running both backends](multi-runtime.md) for a complete example.
 
-Choose **New agent** and select that template. Give each agent a dedicated, operator-owned working directory. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Temporary provisioned workspaces, account login injection, memory mounts and tool exclusions are unsupported. The generated configuration uses a read-only sandbox and on-request approvals with shell tools, web search and native memories disabled.
+Choose **New agent** and select that template. Give each agent a dedicated, operator-owned working directory. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Recipe validation rejects temporary Codex workspaces with `codex requires an operator-owned workdir`. Account login injection, memory mounts and tool exclusions are unsupported. The generated configuration uses a read-only sandbox and on-request approvals with shell tools, web search and native memories disabled.
 
 The UI fills in `transcript.path`. For a hand-written agent file, use the absolute path under the node user's `$HOME/.pao.codex/` named by the lowercase SHA-256 digest of the clean absolute working directory. For example, run `printf %s /srv/agents/notes | sha256sum` and use the first field. The directory is bound to the agent name.
 
