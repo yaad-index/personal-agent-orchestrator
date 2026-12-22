@@ -423,7 +423,7 @@ can interrupt unattended work.
 | Workspaces | Configured agents and provisioned recipes | Configured agents only, one trusted workdir per name |
 | Inheritance | The starter template requests isolation across all five categories | Inherits instructions, MCP, skills and settings. Native memories are off and memory mounts are unsupported. |
 | Tools | Supports named exclusions, including the starter defaults | Supports [named Codex exclusions](#exclude-codex-tools). Read-only by default. Optional workspace patches. Shell commands can run with read-only or writable workspace access. Web search stays disabled. |
-| Output | Project JSONL transcripts | One active rollout in the private home. Relaunch archives prior sessions without pruning. |
+| Output | Project JSONL transcripts | Live output and replay show only the text blocks of structured tool results. The active rollout stays in the private home. Relaunch archives prior sessions without pruning. |
 
 Both use tmux and pao's gate. [Permission modes](permissions.md) govern
 pao decisions. The default Codex profile uses native on-request approval.

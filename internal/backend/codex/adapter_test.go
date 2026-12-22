@@ -81,7 +81,7 @@ func TestBoundRollout(t *testing.T) {
 {"type":"response_item","payload":{"type":"tool_search_call","call_id":"search","execution":"client","arguments":{"query":"report_task"}}}
 {"type":"response_item","payload":{"type":"tool_search_output","call_id":"search","tools":[{"type":"namespace","name":"mcp__pao"}]}}
 {"type":"response_item","payload":{"type":"function_call","namespace":"mcp__pao","name":"report_task","call_id":"c","arguments":"{\"status\":\"done\"}"}}
-{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"ok"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","image_url":"private"},{"type":"input_text","text":"ok"}]}}
 {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"text":"pong"}]}}}
 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"pong"}]}}
 {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":999},"last_token_usage":{"total_tokens":45}}}}
@@ -285,4 +285,22 @@ func TestShellHookRequiresLocalCommand(t *testing.T) {
 func TestFunctionCallRequiresStringArguments(t *testing.T) {
 	_, err := (Reader{}).Parse([]byte(`{"type":"response_item","payload":{"type":"function_call","name":"report_task","arguments":{"status":"done"}}}`))
 	require.Error(t, err)
+}
+
+func TestToolOutputText(t *testing.T) {
+	for _, kind := range []string{"function_call_output", "custom_tool_call_output"} {
+		for _, tc := range []struct{ output, want string }{
+			{`"plain"`, "plain"},
+			{`[{"type":"input_text","text":"first"},{"type":"input_image","image_url":"private"},{"type":"input_text","text":"second"}]`, "first\nsecond"},
+			{`[{"type":"input_audio","audio_url":"private"},{"type":"encrypted_content","encrypted_content":"private"},{"type":"unknown","text":"private"}]`, ""},
+		} {
+			line := `{"type":"response_item","payload":{"type":"` + kind + `","call_id":"c","output":` + tc.output + `}}`
+			entries, err := (Reader{}).Parse([]byte(line))
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			require.Equal(t, core.KindToolResult, entries[0].Kind)
+			require.Equal(t, "c", entries[0].ToolID)
+			require.Equal(t, tc.want, entries[0].Text)
+		}
+	}
 }
