@@ -1221,6 +1221,15 @@ func (f *followers) Follow(p core.Profile) {
 		err := m.Follow(ctx, path, mirror.FromEnd, func(e core.Entry) {
 			// Any line the agent writes is activity, shown to the human or not.
 			f.reg.Touch(p.Name, time.Now(), false)
+			if e.Kind == core.KindOther && e.IsError && !e.Sidechain {
+				// A failed turn is a notice for this agent's stderr, never
+				// a reply from the agent or a reason to resend the task.
+				text := fmt.Sprintf("Agent %q: %s", p.Name, e.Text)
+				if _, err := f.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: "pao", Text: text}); err != nil {
+					slog.Warn("could not report a failed turn", "agent", p.Name, "error", err)
+				}
+				return
+			}
 			at := func(level int) (core.Message, bool) { return entryMessage(p, e, levels, level) }
 			hold := func(m core.Message) bool { return f.views.hold(p.Name, m) }
 			if err := f.layer.SendEntry(ctx, p.Name, f.views.level(p.Name, f.level), at, hold); err != nil {

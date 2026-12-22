@@ -218,6 +218,7 @@ and service permissions before leaving the agent unattended.
 | Symptom | Check |
 |---|---|
 | Login fails after signing in | Compare the service user, home and `/live` path with **Sign-in help**. Stop the agent, sign in again there and start it. |
+| Codex could not finish the turn | Pao sends a notice to the agent’s stderr destinations when the live transcript records a terminal error. If authorization failed, check sign-in. Inspect the pane and any changes already made before retrying. Pao omits the provider’s error text and does not replay the interrupted input. |
 | Startup times out | Attach to the pane. Check the hook review, model access and service PATH. After a template change, stop and start the agent and review the changed hook. |
 | The agent runs but cannot edit | Check the workspace option, real path, effective mode, model support for `apply_patch` and pao rules. |
 | The UI shows **stale link** after a daemon restart | Try a harmless granted tool. If it still fails, inspect the pane before restarting the agent. A restart starts a new conversation. Check completed actions before retrying. |

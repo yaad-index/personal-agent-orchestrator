@@ -26,6 +26,35 @@ func fixture(t *testing.T, home string) (core.Profile, backend.Launch) {
 	return p, backend.Launch{Home: home, MCPServer: "pao", Hook: "false", HookTimeout: 10 * time.Second}
 }
 
+func TestTerminalTurnError(t *testing.T) {
+	for _, code := range []string{`"unauthorized"`, `{"http_connection_failed":{"http_status_code":500}}`, `null`} {
+		line := []byte(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn","last_agent_message":"private reply","error":{"message":"private diagnostic","codex_error_info":` + code + `}}}`)
+		entries, err := (Reader{}).Parse(line)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		e := entries[0]
+		require.Equal(t, core.KindOther, e.Kind)
+		require.True(t, e.IsError)
+		require.Equal(t, "turn", e.ID)
+		require.Empty(t, e.Role)
+		require.NotContains(t, e.Text, "private")
+		require.Equal(t, code == `"unauthorized"`, strings.Contains(e.Text, "authorization failed"))
+		reading, ok := (Reader{}).Read(line)
+		require.True(t, ok)
+		require.True(t, reading.TurnEnded)
+	}
+	for _, line := range []string{
+		`{"type":"event_msg","payload":{"type":"task_complete","error":null}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"done"}}`,
+		`{"type":"event_msg","payload":{"type":"error","error":{"message":"transient"}}}`,
+		`{"type":"response_item","payload":{"type":"task_complete","error":{"message":"noise"}}}`,
+	} {
+		got, err := (Reader{}).Parse([]byte(line))
+		require.NoError(t, err)
+		require.Empty(t, got)
+	}
+}
+
 func TestAdapter(t *testing.T) {
 	a := Adapter{}
 	table := backend.Table{Name: a}
