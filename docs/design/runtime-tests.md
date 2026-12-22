@@ -773,3 +773,58 @@ This measures local behavior. It cannot verify live entitlements, costs,
 permission for a particular workload, revocation during an active turn,
 or the rolling 30-day sign-in target. The server and node user can still
 read the credential. Production temporary recipes remain disabled.
+
+### Memory across disposable Codex workers (#659)
+
+Production decision for Codex 0.179.0 — **keep memory-designating mounts
+disabled**. The native reader can use a persisted summary. A disposable
+worker cannot rely on automatic extraction of its own task before exit.
+
+Use the Linux workspace-token fixture above with zstd installed.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeMemory$' ./internal/backend/codex
+```
+
+Four successive tmux sessions use separate homes, private thread stores,
+synthetic credentials and an exact command grant for the build. The
+first three get the same disposable folder bound at both `/work/notes`
+and `$CODEX_HOME/memories`. This extra bind is a test of the native file
+layout. It is absent from the production confinement driver.
+
+1. An ordinary short task runs with generation and reading enabled.
+   Its project identifier stays private. No automatic summary appears
+   when the worker exits.
+2. The approved test target explicitly writes a synthetic fact into
+   `notes/memory_summary.md`. A separate native `memories.add_ad_hoc_note`
+   call hits the managed hook. PAO rejects the unsupported tool and no
+   note file appears.
+3. The next worker receives the saved fact on its first model request,
+   before executing any command. The private marker from the preceding
+   prompt must be absent.
+4. A fresh worker without the mount sees neither the folder nor the fact.
+
+The test scans shared files for the credential, private markers, settings
+and rollouts. It checks each worker's login, policy, empty initial history,
+gated build and final transcript. A synthetic provider verifies delivery
+of context. This trial does not measure a model's recall quality.
+
+The pinned [reader](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/ext/memories/src/prompts.rs)
+loads the version-specific summary under the private home. The
+[startup pipeline](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/memories/write/src/start.rs)
+uses the state database. Its [selection rules](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/state/src/runtime/memories.rs)
+exclude the current thread. The [idle threshold](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/config/src/types.rs)
+defaults to six hours and has a one-hour minimum. Another worker with a
+fresh database and no prior rollout cannot extract that task. Extraction
+and consolidation can consume additional model requests. No live usage
+or billing was measured.
+
+Keep ADR 0116's read-write, path containment, single-folder, writer and
+tag-loss checks. The config and daemon mount tests cover those shared
+rules. The extra bind in this experiment would need its own revocation
+and restart handling. An untrusted writable tree also needs protection
+against file substitution and links before a privileged reader consumes
+it. A successful explicit write alone does not satisfy native auto-memory.
+Do not persist the login, database or session tree to make extraction work.
