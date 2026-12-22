@@ -34,9 +34,9 @@ failure must never select API billing.
 
 Start with one owner-authorized Codex home and one active worker.
 The operator signs in through Codex. The adapter verifies native ChatGPT
-login without collecting tokens. Acquire exclusive use of the home
-before starting a server. A busy home stays busy until the previous
-server exits or is safely adopted. A node restart alone cannot release
+login without collecting tokens. Acquire exclusive write access
+to the login before starting the first server. Keep that lease until
+the server exits. Adoption must preserve the lease. A restart cannot drop
 it. Refuse an interactive login prompt during unattended execution.
 
 Run a separate Codex app-server for the worker. Give it a private Unix
@@ -51,11 +51,12 @@ login without inheriting the predecessor's conversations, files, tools
 or permissions. A persistent home contains more than credentials.
 Reusing a whole home without proving history isolation fails this test.
 Preserve operator-owned login state on teardown and collect only the
-worker's own files. Do not mount a single auth file across renewal.
+worker's own files. Retire stale mounts on renewal.
 
 ### Isolation and recovery
 
-The shared-server experiment with Codex 0.179.0 allowed a second client
+The [shared-server experiment](../docs/design/runtime-tests.md#shared-server-isolation-598)
+with Codex 0.179.0 allowed a second client
 to list and read the first conversation and read its file. The second
 agent's shell read that file even though its TUI could not see the path
 locally. Separate servers with separate homes, socket directories and
@@ -66,17 +67,41 @@ They did not establish safe concurrent refresh.
 Treat the server and its control socket as privileged. Verify that
 agent tools cannot read the native login, reach the control socket,
 inspect server credentials or access another worker's state. Enforce
-workspace confinement, ADR 0033 settings restrictions and the managed gate before delivery and adoption.
+workspace confinement, ADR 0033 settings restrictions and the managed
+gate before delivery and adoption.
 Bind the owner, workspace, server, socket, tmux session and rollout
 to the instance. Refuse ambiguous adoption. If renewal fails or the
 owner revokes access, pause work and report the need for operator
 action. Never replay a partially completed turn automatically.
 
-A second worker must have an independently authorized, isolated native
-home. Never share a writable login or copy a grant to provision one.
-Until concurrent native operation meets the sign-in target, report a
-capacity limit. A single worker cannot establish
-the concurrent-agent baseline.
+### Concurrent operation to test in #604
+
+Use one native sign-in per owner and subscription. The first active
+worker's Codex server is the sole writer and the only process allowed
+to contact renewal endpoints. No extra sign-in per worker is permitted.
+Additional servers have private homes and a read-only mount of the
+current login file. The privileged native servers can read refresh
+material. Their tools and TUI clients must have no access to it,
+including through server file operations. Prove this separation before
+allowing concurrent work. The current socket's file access makes this
+an open question.
+
+The [reader experiment](../docs/design/runtime-tests.md#native-reader-renewal-598)
+showed that read-only mounts alone allow duplicate renewal attempts.
+Require enforced network isolation of reader renewal traffic while
+allowing native inference. Test real destination separation, including
+fallbacks. A configuration override alone is insufficient.
+
+On atomic login replacement, stop dispatch, drain completed work and
+recreate reader servers with fresh mounts. Reconnect their tmux TUIs
+and verify the original thread IDs and new authenticated turns before
+resuming delivery. Pause uncertain turns for reconciliation. On writer
+exit, fence the former writer before assigning its lease to a successor.
+If lease ownership, login freshness or isolation cannot be verified,
+stop dispatch. Test crashes during replacement and simultaneous expiry.
+
+One worker is the experimental starting point. Failure to demonstrate
+safe concurrency with one login fails the baseline.
 
 ### Ownership and provider limits
 
@@ -112,8 +137,9 @@ and evidence for the following checks.
 - A shared server simplifies renewal but failed cross-agent isolation.
 - The [registered application flow](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
   would make pao responsible for consent, grant storage, renewal and
-  server replacement. Synthetic rotation worked, but default shell
-  snapshots contained access tokens. This route is out of scope.
+  server replacement. The [snapshot inspection](../docs/design/runtime-tests.md#shell-snapshot-inspection-598)
+  found synthetic access tokens on disk with default settings. This
+  route is out of scope.
 - Proxy injection also worked with synthetic credentials. It adds
   credential handling and does not establish support for native use.
 

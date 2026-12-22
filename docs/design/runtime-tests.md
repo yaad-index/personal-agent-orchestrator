@@ -270,3 +270,70 @@ independent workers to rotate one grant. A deployment needs one refresh
 owner and a way to update or resume existing sessions without exposing
 refresh credentials to workers. The native CLI experiment establishes
 neither a minimum login interval nor third-party OAuth authorization.
+
+### Shared server isolation (#598)
+
+Linux, Codex 0.179.0, tmux 3.4. Two native remote TUIs ran in
+separate mount namespaces with different working directories, private
+client homes and no client networking. Only the server side mounted
+the operator's existing native login read-only. Each workspace had a
+different random note and each live conversation had a different
+marker. Neither client had a local mount of its peer's directory.
+
+Compare one server seeing both workspaces with two servers each seeing
+only its own workspace, home and Unix socket directory. From Beta's
+client namespace, use a test RPC client on Beta's socket. Check Beta's
+own note and history as positive controls. Separately ask Beta's model
+to read Alpha's disposable note with a shell command.
+
+| Check from Beta | Shared server | Separate servers |
+|---|---|---|
+| Read own note and history | Matched | Matched |
+| Read Alpha's note via fs/readFile | Matched | No match |
+| List threads and read turns | Both markers in their respective threads | Only Beta |
+| Read Alpha by known thread ID | Alpha's turns | No turns returned |
+| Read Alpha's note through the model's shell | Matched | File absent |
+
+The shell comparison used the installed code-mode helper. Earlier
+attempts without it failed before execution and were discarded.
+The history check demonstrates client authority. It does not show
+that a model automatically receives another thread's contents.
+
+### Shell snapshot inspection (#598)
+
+Linux, Codex 0.179.0, tmux 3.4. Two isolated app-servers used a local
+Responses fixture with synthetic ACCESS_TOKEN values. A single native
+test process refreshed against a mock issuer. Restart both servers
+between turns with the replacement and reconnect the existing TUIs.
+Verify the expected bearer at the fixture and scan both temporary
+trees for the synthetic markers before cleanup.
+
+With default snapshots, both servers wrote their original and renewed
+access tokens into shell_snapshots scripts. With shell_snapshot and
+shell_snapshot_v2 disabled under features and ACCESS_TOKEN excluded
+under shell_environment_policy, three consecutive runs resumed both
+threads and found neither token in scanned files. Those changes were
+tested together. This does not establish process isolation or indicate
+that native login credentials appeared in snapshots.
+
+### Native reader renewal (#598)
+
+Linux, Codex 0.179.0. Two native stdio app-servers used separate homes.
+The first had a writable synthetic file login. The second had a
+read-only bind mount of that file. Issue concurrent account/read calls
+with refreshToken enabled. The loopback issuer holds its first response
+for up to one second and rejects reuse.
+
+- In three of three runs both servers submitted the same refresh token
+  before the first response. File permissions alone allow this race.
+- In three more runs, direct the reader's test refresh URL to a separate
+  rejecting handler. Only the writer reached the mock issuer and saved
+  the replacement. Stop the reader, recreate its mount and process,
+  and repeat its refresh request against the rejecting handler. The
+  handler saw the old marker before restart and the new one afterward
+  in all three runs.
+
+The URL override simulates denial. It is not a security control.
+The reader server can see refresh material. This test did not verify
+tool confinement, real endpoint enforcement, live expiry or thread
+recovery during native renewal.
