@@ -101,9 +101,13 @@ func (a Adapter) checkSession(p core.Profile) error {
 
 // SessionBinds lets a confined session see only its own Codex home. The
 // generated gate definition must remain read-only inside the namespace.
-func (Adapter) SessionBinds(p core.Profile, _ string) ([]string, []string) {
+func (Adapter) SessionBinds(p core.Profile, userHome string) ([]string, []string) {
 	home := filepath.Join(p.Transcript.Path, "live")
-	return []string{home}, []string{filepath.Join(home, "hooks.json")}
+	ro := []string{filepath.Join(home, "hooks.json")}
+	if path, err := homeExecutable(userHome); err == nil && path != "" && strings.HasPrefix(path, userHome+"/") {
+		ro = append(ro, path)
+	}
+	return []string{home}, ro
 }
 
 func privateDirs(dir string) error {

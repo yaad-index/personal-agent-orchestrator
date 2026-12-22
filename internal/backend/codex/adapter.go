@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -137,9 +139,17 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 	if err := a.BindTranscript(p); err != nil {
 		return zero, err
 	}
+	cli := "codex"
+	nativePath, err := homeExecutable(l.Home)
+	if err != nil {
+		return zero, err
+	}
+	if nativePath != "" {
+		cli = backend.ShellQuote(nativePath)
+	}
 	provider := `model_provider = "pao"`
 	// The native --sandbox preset would override our narrower permission profile.
-	launch := strings.TrimSuffix(p.Startup.Command, editOption+shellOption)
+	launch := cli + strings.TrimSuffix(strings.TrimPrefix(p.Startup.Command, "codex"), editOption+shellOption)
 	launch = strings.TrimSuffix(launch, readShellOption)
 	prepare := `: "${OPENAI_API_KEY:?missing provider key}"`
 	if subscription(p) {
@@ -166,7 +176,7 @@ cli_auth_credentials_store = "file"`
 			provider += fmt.Sprintf("\nforced_chatgpt_workspace_id = %q", p.WorkspaceID)
 		}
 		launch += native
-		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && { codex" + chatLogin + native + ` login status >/dev/null 2>&1 || {
+		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && { " + cli + chatLogin + native + ` login status >/dev/null 2>&1 || {
   status=$?
   mkdir "$CODEX_HOME/` + loginFailed + `"
   exit "$status"
@@ -208,7 +218,10 @@ wire_api = "responses"`, endpoint)
 				profile, access = "pao", "write"
 			}
 			sandbox = fmt.Sprintf("default_permissions = %q", profile)
-			binary, err := sandboxBinary()
+			binary := nativePath
+			if binary == "" {
+				binary, err = sandboxBinary()
+			}
 			if err != nil {
 				return zero, err
 			}
@@ -343,14 +356,61 @@ func sandboxBinary() (string, error) {
 		return "", err
 	}
 	if filepath.Base(path) == "codex.js" {
-		pkg := filepath.Dir(filepath.Dir(path))
-		for _, root := range []string{filepath.Join(pkg, "node_modules", "@openai"), filepath.Dir(pkg)} {
-			matches, err := filepath.Glob(filepath.Join(root, "codex-linux-*", "vendor", "*", "bin", "codex"))
-			if err == nil && len(matches) == 1 {
-				return filepath.EvalSymlinks(matches[0])
-			}
-		}
-		return "", errors.New("cannot locate the native Codex binary for workspace shell access")
+		return npmBinary(path)
 	}
 	return path, nil
+}
+
+// Confinement restores the npm symlink as a regular file. The launcher
+// loses both its JS module context and access to the platform package.
+// Use the same native executable for login, the TUI and shell re-entry.
+func homeExecutable(home string) (string, error) {
+	if runtime.GOOS != "linux" || home == "" {
+		return "", nil
+	}
+	path, err := exec.LookPath("codex")
+	if err != nil {
+		return "", nil
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || !strings.HasSuffix(real, "/@openai/codex/bin/codex.js") ||
+		(!strings.HasPrefix(path, home+"/") && !strings.HasPrefix(real, home+"/")) {
+		return "", nil
+	}
+	binary, err := npmBinary(real)
+	if err != nil {
+		return "", err
+	}
+	// A different optional package must never become our entry point.
+	target := map[string]string{
+		"amd64": "/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
+		"arm64": "/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex",
+	}[runtime.GOARCH]
+	if target == "" || !strings.HasSuffix(binary, target) {
+		return "", errors.New("unexpected Codex npm platform executable; install the native Linux CLI")
+	}
+	return binary, nil
+}
+
+func npmBinary(launcher string) (string, error) {
+	pkg := filepath.Dir(filepath.Dir(launcher))
+	for _, root := range []string{filepath.Join(pkg, "node_modules", "@openai"), filepath.Dir(pkg)} {
+		matches, err := fs.Glob(os.DirFS(root), "codex-linux-*/vendor/*/bin/codex")
+		if err != nil || len(matches) > 1 {
+			break
+		}
+		if len(matches) == 1 {
+			path := filepath.Join(root, matches[0])
+			real, err := filepath.EvalSymlinks(path)
+			if err != nil || real != path {
+				break
+			}
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+				break
+			}
+			return path, nil
+		}
+	}
+	return "", errors.New("cannot locate a unique native Codex executable in the npm installation")
 }

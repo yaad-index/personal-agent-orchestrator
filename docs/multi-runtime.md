@@ -422,6 +422,12 @@ Codex refuses requests to expand the sandbox. Auto and skip
 cannot accept a new or changed hook. Check tool enforcement with the
 installed version before granting unattended access.
 
+On Linux, when the npm launcher is under the node user's home, pao
+runs the platform executable directly for login checks and the terminal
+in every mode. Auto and skip restore that executable read-only inside
+the masked home. If the npm package has missing, linked or ambiguous
+platform binaries, install the standalone native CLI on the node PATH.
+
 - **Upgrading Claude**. Keep the existing split template and agent files.
   Run the config check before and after the upgrade. If it reports the
   old combined format, run `pao config migrate pao.yaml` and check again.
