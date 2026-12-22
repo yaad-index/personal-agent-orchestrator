@@ -34,9 +34,10 @@ import (
 // ScheduledBudget wires the node's budget book from outside the adapter.
 // Reset requests a native exhausted-window report from the previous worker.
 type ScheduledBudget struct {
-	Reset   time.Time
-	Restore func(core.BudgetFigure, time.Time) task.Headroom
-	Advance func()
+	Reset      time.Time
+	WeeklyOnly bool
+	Restore    func(core.BudgetFigure, time.Time) task.Headroom
+	Advance    func()
 }
 
 // RunNativeScheduled connects the serial worker trial to the node's MCP
@@ -166,7 +167,7 @@ func (w *scheduledWorker) observe(t *testing.T, root string) func() {
 	t.Cleanup(func() { cancel(); <-done })
 	var figure core.BudgetFigure
 	var observed time.Time
-	rd := Reader{report: func(f core.BudgetFigure, at time.Time) {
+	rd := Reader{weeklyOnly: w.allowance.WeeklyOnly, report: func(f core.BudgetFigure, at time.Time) {
 		figure, observed = f, at
 		cancel()
 	}}

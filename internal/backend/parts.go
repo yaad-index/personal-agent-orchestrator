@@ -61,6 +61,8 @@ type Meter struct {
 	// Reported says the figure is reported by the account's own agents, from
 	// their status line or live transcript (ADR-0110). New is nil.
 	Reported bool
+	// WeeklyOnly indicates a plan with no five-hour limit.
+	WeeklyOnly bool
 	// Transcript builds a live reader for a workspace that reports native limits.
 	Transcript func(func(core.BudgetFigure, time.Time)) core.TranscriptReader
 	// New returns the reader for an account, given its credentials path.

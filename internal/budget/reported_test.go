@@ -406,3 +406,29 @@ func TestFreshReportSupersedesAStaleReset(t *testing.T) {
 	require.NoError(t, b.Report("sub", reported(70, 50)))
 	require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("sub", core.BudgetRule{}))
 }
+
+func TestWeeklyMeterSurvivesNoLimitsFault(t *testing.T) {
+	a := metered("work")
+	a.Reader = "codex-subscription-weekly"
+	a.WorkspaceID = "fixture"
+	path := filepath.Join(t.TempDir(), "figures")
+	open := func() *Book {
+		return New([]config.Account{a}, func(config.Account) (Reader, error) { return nil, ErrReported }, WithFigures(path))
+	}
+	b := open()
+	// Workspace accounts reject status-line reports. Exercise the fault
+	// transition directly so a future no-limits signal also keeps the meter.
+	require.ErrorIs(t, b.Report(a.Name, Report{Called: true}), errNotReported)
+	b.reportNoLimits(a.Name)
+	require.Equal(t, Fault, b.Status(a.Name).State)
+	require.True(t, b.Status(a.Name).WeeklyOnly)
+	b.ReportWorkspace(a.Name, a.WorkspaceID, Figure{Week: Window{Left: 60}}, time.Now())
+	for _, book := range []*Book{b, open()} {
+		s := book.Status(a.Name)
+		require.True(t, s.WeeklyOnly)
+		require.Equal(t, Readable, s.State)
+		require.Equal(t, 60.0, s.Figure.Week.Left)
+		require.True(t, book.Headroom(a.Name, core.BudgetRule{}))
+		require.False(t, book.Headroom(a.Name, core.BudgetRule{Windows: []string{core.WindowFiveHour}}))
+	}
+}

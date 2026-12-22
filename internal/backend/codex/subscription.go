@@ -10,6 +10,12 @@ import (
 
 func (Adapter) Meters() map[string]backend.Meter {
 	return map[string]backend.Meter{
+		"codex-subscription-weekly": {
+			Reported: true, WeeklyOnly: true,
+			Transcript: func(report func(core.BudgetFigure, time.Time)) core.TranscriptReader {
+				return Reader{weeklyOnly: true, report: report}
+			},
+		},
 		"codex-subscription": {
 			Reported: true,
 			Transcript: func(report func(core.BudgetFigure, time.Time)) core.TranscriptReader {
@@ -25,29 +31,32 @@ type limitWindow struct {
 	Reset   int64    `json:"resets_at"`
 }
 
-// Only the account-wide bucket and a complete pair of known windows
+// Only the account-wide bucket and the configured set of windows
 // describe the allowance. Token totals measure context, not quota.
-func limits(data []byte) (core.BudgetFigure, bool) {
+func limits(data []byte, weeklyOnly bool) (core.BudgetFigure, bool) {
 	var r struct {
 		ID                 string `json:"limit_id"`
-		Primary, Secondary limitWindow
+		Primary, Secondary *limitWindow
 	}
 	var f core.BudgetFigure
 	if json.Unmarshal(data, &r) != nil || r.ID != "codex" {
 		return f, false
 	}
 	short, long := r.Primary, r.Secondary
-	if short.Minutes > long.Minutes {
+	if long == nil || (short != nil && short.Minutes > long.Minutes) {
 		short, long = long, short
 	}
-	if short.Minutes != 300 || long.Minutes != 10080 {
+	if long == nil || long.Minutes != 10080 || (short == nil) != weeklyOnly || (short != nil && short.Minutes != 300) {
 		return f, false
 	}
 	for _, pair := range []struct {
-		src limitWindow
+		src *limitWindow
 		dst *core.BudgetWindow
 	}{{short, &f.FiveHour}, {long, &f.Week}} {
 		w := pair.src
+		if w == nil {
+			continue
+		}
 		if w.Used == nil || *w.Used < 0 || *w.Used > 100 {
 			return f, false
 		}

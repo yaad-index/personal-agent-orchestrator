@@ -64,6 +64,10 @@ func newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, 
 				tell(fmt.Sprintf("budget: account %q cannot be read (%s). No new work is dispatched to its agents until it reads again, or until you place a budget override; running work is not stopped.", s.Account, s.Fault))
 			},
 			func(s budget.Status) {
+				if s.WeeklyOnly {
+					tell(fmt.Sprintf("budget: account %q reads again: week %.0f%% left.", s.Account, s.Figure.Week.Left))
+					return
+				}
 				tell(fmt.Sprintf("budget: account %q reads again: week %.0f%% left, five-hour %.0f%% left.", s.Account, s.Figure.Week.Left, s.Figure.FiveHour.Left))
 			},
 		))
@@ -136,7 +140,9 @@ func budgetJSON(b *budget.Book) func() []local.BudgetJSON {
 			}
 			if s.State == budget.Readable || (s.State == budget.Unknown && !s.ReadAt.IsZero()) {
 				j.Week = &local.BudgetWindowJSON{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets}
-				j.FiveHour = &local.BudgetWindowJSON{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}
+				if !s.WeeklyOnly {
+					j.FiveHour = &local.BudgetWindowJSON{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}
+				}
 				j.ReadAt = s.ReadAt
 			}
 			out = append(out, j)
