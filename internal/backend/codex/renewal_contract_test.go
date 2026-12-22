@@ -59,6 +59,7 @@ const (
 	offlineWrite
 	scheduledWrite
 	canceledWrite
+	workspaceToken
 )
 
 func runRenewal(t *testing.T, trial renewalTrial) {
@@ -85,10 +86,16 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 		require.NoError(t, os.Mkdir(home, 0700))
 	}
 	old, fresh, grant := rand.Text(), rand.Text(), rand.Text()
-	nativeFixtureLogin(t, owner, old, grant)
 	login := filepath.Join(owner, "auth.json")
-	before, err := os.Stat(login)
-	require.NoError(t, err)
+	var before os.FileInfo
+	var scoped *workspaceCredential
+	if trial == workspaceToken {
+		scoped = &workspaceCredential{token: "at-" + rand.Text()}
+	} else {
+		nativeFixtureLogin(t, owner, old, grant)
+		before, err = os.Stat(login)
+		require.NoError(t, err)
+	}
 	participants := int32(2)
 	if serial {
 		participants = 1
@@ -99,6 +106,10 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	inference := func(role string) (string, string) {
 		var rejected atomic.Bool
 		return egresstest.TunnelTLS(t, "chatgpt.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if scoped != nil && r.URL.Path == "/backend-api/wham/config/bundle" {
+				scoped.bundle(t, w, r)
+				return
+			}
 			if r.URL.Path == "/backend-api/wham/accounts/check" {
 				_, _ = fmt.Fprint(w, `{"accounts":[{"id":"fixture","workspace_backend_origin":"https://chatgpt.com","account_routing_override":"NO_CONSTRAINT"}]}`)
 				return
@@ -112,6 +123,19 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 				return
 			}
 			auth := r.Header.Get("Authorization")
+			if scoped != nil {
+				if auth != "Bearer "+scoped.token || r.Header.Get("ChatGPT-Account-ID") != "fixture" || scoped.revoked.Load() {
+					t.Error("wrong credential")
+					w.WriteHeader(403)
+					return
+				}
+				if issuedTool.CompareAndSwap(false, true) {
+					writeWorkspaceProbe(w, trial)
+				} else {
+					writeFixtureReply(w, "workspace-answer")
+				}
+				return
+			}
 			if auth == "Bearer "+old {
 				if !expired.Load() {
 					writeFixtureReply(w, role+"-initial-answer")
@@ -149,6 +173,10 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	writerChat, ca := inference("writer")
 	readerChat, readerCA := inference("reader")
 	issuer, authCA := egresstest.TunnelTLS(t, "auth.openai.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scoped != nil {
+			scoped.identify(t, w, r)
+			return
+		}
 		var body struct {
 			Token string `json:"refresh_token"`
 		}
@@ -275,6 +303,9 @@ shell_environment_policy.inherit="core"
 enabled=false
 `
 		}
+		if scoped != nil {
+			config = `forced_chatgpt_workspace_id="fixture"` + "\n" + config
+		}
 		withMCP := scheduled != nil && home == reader
 		if withMCP {
 			config += `
@@ -322,7 +353,9 @@ approval_mode="approve"
 				"--ro-bind", gateDir, "/run/gate", "--ro-bind", pao, "/opt/pao")
 			dir := acquireFixtureLease(t, lease)
 			requireBusy()
-			if home != owner {
+			if scoped != nil {
+				scoped.enroll(t, pao, args, home)
+			} else if home != owner {
 				next := filepath.Join(home, "auth.json")
 				require.NoError(t, recoverFixtureLogin(login, next, renewed))
 				requireBusy()
@@ -332,6 +365,12 @@ approval_mode="approve"
 		}
 		cmd := exec.Command(pao, append(append(args, "--"), server...)...)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work}
+		if scoped != nil {
+			requireNoFixtureToken(t, strings.Join(cmd.Args, " "), scoped.token)
+			var output strings.Builder
+			cmd.Stderr, cmd.Stdout = &output, &output
+			t.Cleanup(func() { requireNoFixtureToken(t, output.String(), scoped.token) })
+		}
 
 		require.NoError(t, cmd.Start())
 		s := &remoteSession{server: cmd, socket: filepath.Join(sockets, "rpc.sock")}
@@ -344,7 +383,39 @@ approval_mode="approve"
 		if serial {
 			binding = bindWorker(t, s.socket, home, withMCP)
 		}
-		return startFixtureTUI(t, base, t.TempDir(), addr, resume), s
+		client := t.TempDir()
+		if scoped != nil {
+			t.Cleanup(func() { scoped.scan(t, client, "") })
+		}
+		return startFixtureTUI(t, base, client, addr, resume), s
+	}
+	if scoped != nil {
+		var lastID string
+		for _, home := range []string{owner, reader} {
+			beforeBundle := scoped.bundles.Load()
+			issuedTool.Store(false)
+			tm, worker := start(home, writerPolicy, "")
+			require.Greater(t, scoped.bundles.Load(), beforeBundle)
+			scoped.verifyMethod(t, worker.socket)
+			tm.send(t, "workspace-first")
+			id := renewalRollout(t, home, "workspace-first", "workspace-answer")
+			require.NotEqual(t, lastID, id)
+			lastID = id
+			require.True(t, binding.matches(t, worker.socket, id))
+			require.NoError(t, tm("kill-server").Run())
+			worker.stop()
+			scoped.check(t, home)
+			if home == reader {
+				scoped.revoked.Store(true)
+				_, err := scoped.status()
+				require.Error(t, err)
+				require.Positive(t, scoped.rejected.Load())
+			}
+			require.NoError(t, os.Remove(filepath.Join(home, "auth.json")))
+		}
+		require.Equal(t, int32(2), decisions.Load())
+		require.Zero(t, exchanges.Load())
+		return
 	}
 	w, first := start(owner, writerPolicy, "")
 	if serial {

@@ -182,6 +182,7 @@ class TestWorker(unittest.TestCase):
         for path in ["/home/test/.codex/auth.json", "/run/gate/sock", %q]:
             self.assertFalse(Path(path).exists())
         self.assertFalse(os.environ.get("PAO_AGENT_TOKEN"))
+        self.assertFalse(os.environ.get("CODEX_ACCESS_TOKEN"))
         print("workspace-written")
 `, filepath.Join(shared, "rpc.sock")),
 	} {
