@@ -76,13 +76,20 @@ tmux, review the fixture hook once and check both replies in the transcript.
 - `report` and `report-api` exercise native tool discovery with two local
   MCP tools. Only the allowed `report_task` call reaches the server. Pao
   denies the second report. Codex requires approval for the unrelated
-  tool even when the pao hook permits it.
+  tool on a different MCP server even when the pao hook permits it.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
   and refuses other upstream destinations. The server requires the real
   fixture key in the bearer header. The test checks a successful injection
   for the tagged agent on each launch.
+
+Run `-run '^TestConfiguredTools$'` with zstd installed to check the
+authenticated pao MCP server in both billing modes. The test substitutes
+a local upstream, grants search by tag and checks discovery, identity
+and forwarding. It checks denials at the hook and service separately,
+an unanswered approval and a tag revoked after discovery. Only the
+authorized query may reach the upstream.
 
 To run just the proxy case, use `-run '^TestContract$/^injected$'`.
 None of these cases needs a paid account. These tests cover CLI and proxy

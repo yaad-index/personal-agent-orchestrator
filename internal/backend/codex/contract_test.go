@@ -169,13 +169,26 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 }
 
 func runCLI(t *testing.T, mode string) {
+	RunConfiguredCLI(t, mode, nil)
+}
+
+// ToolTrial supplies the node from an external test to avoid importing
+// the backend registry from the adapter.
+type ToolTrial struct {
+	Handler http.Handler
+	Policy  *gate.Policy
+	Revoke  func()
+}
+
+func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
+	t.Helper()
 	injected := mode == "injected"
 	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
 	reading := mode == "skills" || mode == "skills-api"
 	shell := mode == "shell" || mode == "shell-api"
 	reporting := mode == "report" || mode == "report-api"
-	editing := reporting || shell || mode == "edit" || mode == "edit-api"
-	native := mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	editing := trial != nil || reporting || shell || mode == "edit" || mode == "edit-api"
+	native := mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
 	if mode == "workspace" {
 		workspace = "11111111-1111-4111-8111-111111111111"
@@ -196,7 +209,10 @@ func runCLI(t *testing.T, mode string) {
 			})
 		}
 	}
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	if trial != nil {
+		handler = trial.Handler
+	}
 	providerKey := rand.Text()
 	renewed := rand.Text()
 	var expired, rejected, recovered atomic.Bool
@@ -257,6 +273,10 @@ func runCLI(t *testing.T, mode string) {
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
 		}
+		if trial != nil {
+			respondToProxy(t, w, r, calls.Add(1), trial)
+			return
+		}
 		if reporting {
 			respondToReport(w, calls.Add(1))
 			return
@@ -298,6 +318,13 @@ func runCLI(t *testing.T, mode string) {
 		writeFixtureReply(w, "pong")
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reporting && r.URL.Path == "/other" {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("agent token sent to unrelated server")
+			}
+			handler.ServeHTTP(w, r)
+			return
+		}
 		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer fixture-agent" {
 			connected.Store(true)
 			handler.ServeHTTP(w, r)
@@ -356,11 +383,14 @@ func runCLI(t *testing.T, mode string) {
 		policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"),
 			gate.Rule{Tool: "mcp__pao__report_task", Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "mcp__pao__report_task", Effect: gate.EffectAllow},
-			gate.Rule{Tool: "mcp__pao__other_task", Effect: gate.EffectAllow},
+			gate.Rule{Tool: "mcp__other__other_task", Effect: gate.EffectAllow},
 			gate.Rule{Tool: action.ShellTool, Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Effect: gate.EffectAllow})
 		require.NoError(t, err)
+		if trial != nil {
+			policy = trial.Policy
+		}
 		if reading {
 			deliverSkill(t, &p, policy)
 		}
@@ -395,7 +425,7 @@ class TestWork(unittest.TestCase):
 		require.NoError(t, err)
 		handler := (&gate.Server{Gate: &gate.Gate{Policy: policy}}).Handler()
 		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if reporting {
+			if reporting || trial != nil {
 				handler.ServeHTTP(w, r)
 				return
 			}
@@ -421,6 +451,10 @@ class TestWork(unittest.TestCase):
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	plane := control.New(driver, control.WithReady(a.Ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
+		if reporting {
+			// This native server receives neither the node token nor its approval.
+			s.Command += ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
+		}
 		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -486,6 +520,15 @@ class TestWork(unittest.TestCase):
 		if e.Kind == core.KindToolResult {
 			results[e.ToolID] = e.Text
 		}
+	}
+	if trial != nil {
+		require.Contains(t, results["call_2"], "granted-result")
+		require.Contains(t, results["call_3"], "denied by policy")
+		require.Contains(t, results["call_4"], "denied by policy")
+		require.Contains(t, results["call_5"], "no operator is configured")
+		require.Contains(t, results["call_6"], "unknown tool")
+		require.NoError(t, plane.Kill(ctx, p))
+		return
 	}
 	if reporting {
 		require.Contains(t, results["call_2"], "fixture-reported")
@@ -683,7 +726,7 @@ func respondToSkill(t *testing.T, w http.ResponseWriter, r *http.Request, i int3
 	t.Helper()
 	switch i {
 	case 1:
-		body := skillRequest(t, r)
+		body := modelRequest(t, r)
 		for _, want := range []string{"fixture-reviewer-role", "fixture-review-purpose", ".pao/skills/review.md"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("missing instructions %s", want)
@@ -694,7 +737,7 @@ func respondToSkill(t *testing.T, w http.ResponseWriter, r *http.Request, i int3
 		}
 		writeShellCall(w, i, readSkillCommand)
 	case 2:
-		body := skillRequest(t, r)
+		body := modelRequest(t, r)
 		if !strings.Contains(body, "fixture-user-skill") || strings.Contains(body, "fixture-node-skill") {
 			t.Error("wrong skill returned to the model")
 		}
@@ -706,7 +749,7 @@ func respondToSkill(t *testing.T, w http.ResponseWriter, r *http.Request, i int3
 	}
 }
 
-func skillRequest(t *testing.T, r *http.Request) string {
+func modelRequest(t *testing.T, r *http.Request) string {
 	t.Helper()
 	var b []byte
 	var err error
@@ -742,9 +785,44 @@ func respondToReport(w http.ResponseWriter, i int32) {
 			item["arguments"] = `{"id":"denied"}`
 		}
 		if i == 4 {
+			item["namespace"] = "mcp__other"
 			item["name"] = "other_task"
 		}
 	}
+	writeToolItem(w, i, item)
+}
+
+func respondToProxy(t *testing.T, w http.ResponseWriter, r *http.Request, i int32, trial *ToolTrial) {
+	body := modelRequest(t, r)
+	if strings.Contains(body, "search__private") || strings.Contains(body, "fixture-agent") {
+		t.Error("private tool or credential disclosed")
+	}
+	if i == 2 && !strings.Contains(body, "search__query") {
+		t.Error("granted tool missing from discovery")
+	}
+	if i > 6 {
+		writeFixtureReply(w, "pong")
+		return
+	}
+	item := map[string]any{"call_id": fmt.Sprintf("call_%d", i)}
+	if i == 1 {
+		item["type"] = "tool_search_call"
+		item["execution"] = "client"
+		item["arguments"] = map[string]string{"query": "search"}
+	} else {
+		if i == 6 {
+			trial.Revoke()
+		}
+		item["type"] = "function_call"
+		item["namespace"] = "mcp__pao"
+		item["name"] = "search__query"
+		q := []string{"allowed", "hook-block", "service-block", "ask", "revoked"}[i-2]
+		item["arguments"] = fmt.Sprintf(`{"q":%q}`, q)
+	}
+	writeToolItem(w, i, item)
+}
+
+func writeToolItem(w http.ResponseWriter, i int32, item map[string]any) {
 	data, _ := json.Marshal(item)
 	w.Header().Set("Content-Type", "text/event-stream")
 	_, _ = fmt.Fprintf(w, `event: response.created

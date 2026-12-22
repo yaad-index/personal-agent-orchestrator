@@ -148,7 +148,7 @@ func TestWorkspaceEditOptIn(t *testing.T) {
 	s, err := table.Command(p, l)
 	require.NoError(t, err)
 	require.Contains(t, s.Command, "--sandbox workspace-write --ask-for-approval never")
-	require.Contains(t, s.Command, "tools={report_task=")
+	require.Contains(t, s.Command, `default_tools_approval_mode=\"approve\"`)
 	cmd := exec.Command("sh", "-c", s.Command)
 	cmd.Env = []string{"OPENAI_API_KEY=fixture", "PAO_MCP_URL=http://localhost"}
 	output, err := cmd.CombinedOutput()
@@ -253,7 +253,7 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	start, err = table.Command(read, l)
 	require.NoError(t, err)
 	require.Contains(t, start.Command, "default_permissions=pao-read")
-	require.Contains(t, start.Command, "tools={report_task=")
+	require.Contains(t, start.Command, `default_tools_approval_mode=\"approve\"`)
 	require.False(t, a.Ready(read), "switching to read-only commands needs fresh hook review")
 	cfg, err = os.ReadFile(path)
 	require.NoError(t, err)
