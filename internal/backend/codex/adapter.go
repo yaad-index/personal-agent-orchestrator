@@ -60,23 +60,28 @@ func subscription(p core.Profile) bool {
 	return strings.HasPrefix(p.Startup.Command, "codex"+chatLogin)
 }
 
-const editOption = " --sandbox workspace-write"
-
-const shellOption = " --enable shell_tool"
+const (
+	editOption      = " --sandbox workspace-write"
+	shellOption     = " --enable shell_tool"
+	readShellOption = " --sandbox read-only" + shellOption
+	startupUsage    = "codex [-c forced_login_method=chatgpt] [--model MODEL] [--sandbox workspace-write [--enable shell_tool] | --sandbox read-only --enable shell_tool]"
+)
 
 func shellEnabled(p core.Profile) bool {
-	return strings.HasSuffix(p.Startup.Command, editOption+shellOption)
-}
-func edits(p core.Profile) bool {
-	return shellEnabled(p) || strings.HasSuffix(p.Startup.Command, editOption)
+	return strings.HasSuffix(p.Startup.Command, shellOption)
 }
 
-var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?(` + regexp.QuoteMeta(editOption) + `(` + regexp.QuoteMeta(shellOption) + `)?)?$`)
+func edits(p core.Profile) bool {
+	return strings.HasSuffix(strings.TrimSuffix(p.Startup.Command, shellOption), editOption)
+}
+
+var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?(` +
+	regexp.QuoteMeta(editOption) + `(` + regexp.QuoteMeta(shellOption) + `)?|` + regexp.QuoteMeta(readShellOption) + `)?$`)
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func (Adapter) Owned(command string) []string {
 	if !startup.MatchString(command) {
-		return []string{"arguments other than codex [-c forced_login_method=chatgpt] [--model MODEL] [--sandbox workspace-write [--enable shell_tool]]"}
+		return []string{"arguments other than " + startupUsage}
 	}
 	return nil
 }
@@ -110,7 +115,7 @@ func (a Adapter) LaunchError(p core.Profile, cause error) error {
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
 	var zero backend.Start
 	if !startup.MatchString(p.Startup.Command) {
-		return zero, errors.New("expected codex [-c forced_login_method=chatgpt] [--model MODEL] [--sandbox workspace-write [--enable shell_tool]]")
+		return zero, errors.New("expected " + startupUsage)
 	}
 	if p.Provisioned || l.Login || l.Memory != "" || len(p.DisabledTools()) != 0 {
 		return zero, errors.New("codex does not support provisioned settings isolation, account login injection, memory mounts or tool exclusions")
@@ -145,6 +150,7 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 	provider := `model_provider = "pao"`
 	// The native --sandbox preset would override our narrower permission profile.
 	launch := strings.TrimSuffix(p.Startup.Command, editOption+shellOption)
+	launch = strings.TrimSuffix(launch, readShellOption)
 	prepare := `: "${OPENAI_API_KEY:?missing provider key}"`
 	if subscription(p) {
 		home := filepath.Join(p.Transcript.Path, "live")
@@ -190,30 +196,39 @@ wire_api = "responses"`, endpoint)
 	}
 	// Only the operator's own workdir can be trusted here (ADR-0033).
 	sandbox, approval := `sandbox_mode = "read-only"`, "on-request"
-	if edits(p) {
-		sandbox, approval = `sandbox_mode = "workspace-write"`, "never"
+	if edits(p) || shellEnabled(p) {
+		approval = "never"
 		// Keep PAO as the approval path. A changed hook command requires
-		// fresh operator review before the first writable session.
-		l.Hook = editHookEnv + "=1 " + l.Hook
+		// fresh operator review before a session with changed access.
+		editFlag := "0"
+		if edits(p) {
+			editFlag = "1"
+		}
+		l.Hook = editHookEnv + "=" + editFlag + " " + l.Hook
 		launch += " --ask-for-approval never -c features.hooks=true"
 		if shellEnabled(p) {
 			l.Hook = shellHookEnv + "=" + backend.ShellQuote(p.Workdir) + " " + l.Hook
-			sandbox = `default_permissions = "pao"`
+			profile, access := "pao-read", "read"
+			if edits(p) {
+				profile, access = "pao", "write"
+			}
+			sandbox = fmt.Sprintf("default_permissions = %q", profile)
 			binary, err := sandboxBinary()
 			if err != nil {
 				return zero, err
 			}
 			provider += fmt.Sprintf(`
-[permissions.pao.filesystem]
+[permissions.%[1]s.filesystem]
 ":minimal" = "read"
-%q = "read"
-%q = "write"
-[permissions.pao.network]
-enabled = false`, binary, p.Workdir)
-			launch += " -c default_permissions=pao -c features.shell_tool=true -c features.unified_exec_tty=false" +
+%[2]q = "read"
+%[3]q = %[4]q
+[permissions.%[1]s.network]
+enabled = false`, profile, binary, p.Workdir, access)
+			launch += " -c default_permissions=" + profile + " -c features.shell_tool=true -c features.unified_exec_tty=false" +
 				" -c features.shell_snapshot=false -c features.shell_snapshot_v2=false" +
 				" -c allow_login_shell=false -c shell_environment_policy.inherit=core"
 		} else {
+			sandbox = `sandbox_mode = "workspace-write"`
 			launch += " -c features.shell_tool=false" +
 				" -c 'sandbox_workspace_write.writable_roots=[]' -c sandbox_workspace_write.exclude_slash_tmp=true" +
 				" -c sandbox_workspace_write.exclude_tmpdir_env_var=true"

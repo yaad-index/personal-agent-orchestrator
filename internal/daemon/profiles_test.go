@@ -342,3 +342,46 @@ transcript:
 	p.Transcript.Path = t.TempDir()
 	require.ErrorContains(t, config.ValidateProfile(p), "transcript.path")
 }
+
+func TestCodexDraftDeliversTagSkills(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	o := config.Orchestrator{Owner: "alice", Skills: skillDir(t, "review", "other"), Tags: map[string]config.Bundle{"books": {Skills: []string{"review"}}}}
+	templates, wd := t.TempDir(), t.TempDir()
+	template := `backend: codex
+instructions: AGENTS.md
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex -c forced_login_method=chatgpt --sandbox read-only --enable shell_tool
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+`
+	require.NoError(t, os.WriteFile(filepath.Join(templates, "reader.yaml"), []byte(template), 0600))
+	reg := registry.New()
+	f := newProfileFiles(t.TempDir(), templates, o, reg, checkProfile)
+	text, err := f.Draft(local.ProfileDraftJSON{Name: "critic", Profile: "reader", Workdir: wd, Tags: []string{"books"}})
+	require.NoError(t, err)
+	_, err = f.Create(text)
+	require.NoError(t, err)
+	p, _, ok := reg.Lookup("critic")
+	require.True(t, ok)
+	require.Equal(t, "AGENTS.md", p.Instructions)
+	require.NoError(t, o.CheckSkillsDelivered(p))
+	require.NoError(t, os.WriteFile(filepath.Join(wd, p.Instructions), []byte("Review books.\n"), 0600))
+	d := skillDeliverer{o: o, ids: sourced{}}
+	_, problems := d.deliver(p, false)
+	require.Empty(t, problems)
+	b, err := os.ReadFile(filepath.Join(wd, p.Instructions))
+	require.NoError(t, err)
+	require.Contains(t, string(b), "Review books.")
+	require.Contains(t, string(b), ".pao/skills/review.md")
+	require.NoFileExists(t, filepath.Join(wd, ".pao/skills/other.md"))
+	p.Tags = nil
+	_, problems = d.deliver(p, true)
+	require.Empty(t, problems)
+	require.NoFileExists(t, filepath.Join(wd, ".pao/skills/review.md"))
+	b, err = os.ReadFile(filepath.Join(wd, p.Instructions))
+	require.NoError(t, err)
+	require.Equal(t, "Review books.\n", string(b))
+}

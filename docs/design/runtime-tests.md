@@ -39,7 +39,7 @@ go test -tags contract -count=1 -v -run '^TestContract$' ./internal/backend/code
 ```
 
 The Codex test uses a disposable home, a local MCP server and synthetic
-credentials. The read-only launch cases start the installed CLI twice in
+credentials. The default launch cases start the installed CLI twice in
 tmux, review the fixture hook once and check both replies in the transcript.
 
 - `chatgpt` uses a synthetic native session and a loopback TLS server
@@ -66,6 +66,13 @@ tmux, review the fixture hook once and check both replies in the transcript.
   synthetic login or private fixture file and verifies that an outside
   write fails. The same turn exercises a denied command, a different
   make target and the four gate failure cases above.
+- `skills` and `skills-api` launch read-only commands on Linux. Install
+  `zstd` to inspect compressed requests. The first request must include
+  the role and skill index in `AGENTS.md` and omit the skill body. A gated
+  read retrieves the user's override. An exactly approved `touch` fails
+  inside the native sandbox and the hook blocks a patch. The daemon test
+  `TestCodexDraftDeliversTagSkills` covers template selection, tag-based
+  delivery, revocation and preservation of the role.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
