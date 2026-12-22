@@ -124,10 +124,10 @@ func (c *Compactor) Watch(ctx context.Context, p core.Profile) {
 		return
 	}
 	every := orDefault(c.Every, DefaultEvery)
-	// stuck is the usage at a compaction that did not complete: the agent is
+	// pausedAt holds the usage after a failure or a still-high result. The agent is
 	// not tried again until its usage has moved from it, so a backend that
 	// does not compact is not sent the command over and over.
-	var stuck *int
+	var pausedAt *int
 	for {
 		select {
 		case <-ctx.Done():
@@ -138,18 +138,18 @@ func (c *Compactor) Watch(ctx context.Context, p core.Profile) {
 		if !ok {
 			continue
 		}
-		if stuck != nil {
-			if u.Tokens == *stuck {
+		if pausedAt != nil {
+			if u.Tokens == *pausedAt {
 				continue
 			}
-			stuck = nil
+			pausedAt = nil
 		}
 		trigger, ok := c.due(p, u)
 		if !ok {
 			continue
 		}
 		if tokens, hold := c.run(ctx, p, trigger, u); hold {
-			stuck = &tokens
+			pausedAt = &tokens
 		}
 	}
 }
@@ -176,11 +176,9 @@ func (c *Compactor) clear(ctx context.Context, agent string) bool {
 	return !c.Env.GateAsked(agent) && !c.Env.MenuAsked(agent) && !c.Env.Blocked(ctx, agent)
 }
 
-// run is one compaction of p, started by trigger at usage u. It returns
-// stuck when p should not be tried again until its usage moves from tokens:
-// its prep prompt or compact command could not be sent, or its compaction was
-// not seen.
-func (c *Compactor) run(ctx context.Context, p core.Profile, trigger Trigger, u Usage) (tokens int, stuck bool) {
+// run reports whether to wait for usage to change before trying again.
+// Even a successful compaction can leave usage above the threshold.
+func (c *Compactor) run(ctx context.Context, p core.Profile, trigger Trigger, u Usage) (tokens int, pause bool) {
 	rec := Record{Agent: p.Name, Started: c.now(), Trigger: trigger, Before: u.Percent()}
 	seen := u.Seq
 	if prep := p.CompactPolicy.Prep; prep != "" {
@@ -229,7 +227,7 @@ func (c *Compactor) run(ctx context.Context, p core.Profile, trigger Trigger, u 
 		c.Log(rec)
 	}
 	if done {
-		return 0, false
+		return after.Tokens, after.Percent() >= p.CompactPolicy.OK
 	}
 	c.tell(p.Name, fmt.Sprintf("%s was sent its compact command at %.1f%% of its context, and its compaction was not seen; it is not tried again until its usage moves.", p.Name, rec.Before))
 	return after.Tokens, true
@@ -275,12 +273,15 @@ func (c *Compactor) compacted(ctx context.Context, p core.Profile, seen uint64) 
 		u, _ := c.Env.Usage(p.Name)
 		return u
 	}
+	// Do not credit a boundary that arrived during the last pane check
+	// or while acquiring the delivery hold.
+	seen = max(seen, latest().Seq)
 	if err := c.Env.Send(ctx, p.Name, p.Compact.Command); err != nil {
 		return latest(), false, err
 	}
 	deadline := c.now().Add(orDefault(c.CompactTimeout, DefaultCompactTimeout))
 	for {
-		if u, ok := c.Env.Usage(p.Name); ok && u.Seq > seen && (u.Compacted || u.Percent() < p.CompactPolicy.OK) {
+		if u, ok := c.Env.Usage(p.Name); ok && u.Seq > seen && (u.Compacted || u.lastCompact > seen || u.Percent() < p.CompactPolicy.OK) {
 			return u, true, nil
 		}
 		if !c.now().Before(deadline) || !c.sleep(ctx) {

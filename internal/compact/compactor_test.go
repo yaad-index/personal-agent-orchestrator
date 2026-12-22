@@ -385,8 +385,9 @@ func TestTheBackendsOwnRecordShowsTheCompactionDoneAboveTheThreshold(t *testing.
 	e := &env{onSend: func(e *env) { e.read(core.ContextReading{Tokens: 60, Compacted: true}) }}
 	e.read(core.ContextReading{Tokens: 85})
 	s := &sink{}
-	_, stuck := compactor(e, s).run(context.Background(), profile(""), Due, e.u)
-	assert.False(t, stuck)
+	tokens, pause := compactor(e, s).run(context.Background(), profile(""), Due, e.u)
+	assert.True(t, pause, "do not repeat a successful compact on the same high reading")
+	assert.Equal(t, 60, tokens)
 	require.Len(t, s.recs, 1)
 	assert.True(t, s.recs[0].Done)
 	assert.InDelta(t, 60.0, s.recs[0].After, 1e-9)
@@ -411,4 +412,40 @@ func TestStoppingMidCompactionIsNotAFailedCompaction(t *testing.T) {
 	assert.Equal(t, []string{"notice: notes"}, e.got(), "a must-limit compaction does not go on past a stop during its prep turn")
 	assert.Empty(t, s.recs)
 	assert.Empty(t, s.tells)
+}
+
+func TestCompactionBetweenPolls(t *testing.T) {
+	var gauge Gauge
+	record := func(r core.ContextReading) Usage {
+		gauge.Record("a", 100, r)
+		u, _ := gauge.Latest("a")
+		return u
+	}
+	e := &env{}
+	e.u = record(core.ContextReading{Tokens: 90})
+	e.has = true
+	e.onSend = func(e *env) {
+		record(core.ContextReading{Compacted: true})
+		record(core.ContextReading{Tokens: 75})
+		e.u = record(core.ContextReading{TurnEnded: true})
+	}
+	s := &sink{}
+	c := compactor(e, s)
+	tokens, pause := c.run(t.Context(), profile(""), Due, e.u)
+	require.Len(t, s.recs, 1)
+	require.True(t, s.recs[0].Done)
+	require.Empty(t, s.tells)
+	require.True(t, pause)
+	require.Equal(t, 75, tokens)
+	require.Equal(t, 75.0, s.recs[0].After)
+	require.True(t, e.u.TurnEnded)
+	before := e.u
+	e.u = record(core.ContextReading{Compacted: true})
+	e.onSend = func(e *env) { e.u = record(core.ContextReading{Tokens: 82}) }
+	c.run(t.Context(), profile(""), Idle, before)
+	require.Len(t, s.recs, 2)
+	require.False(t, s.recs[1].Done, "an earlier boundary cannot complete another command")
+	require.Len(t, s.tells, 1)
+	gauge.Forget("a")
+	require.Zero(t, record(core.ContextReading{Tokens: 90}).lastCompact)
 }
