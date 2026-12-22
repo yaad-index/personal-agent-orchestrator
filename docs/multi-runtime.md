@@ -463,6 +463,8 @@ platform binaries, install the standalone native CLI on the node PATH.
   be verified is left running without adoption. Inspect it before
   restarting with `pao agent restart research`, which starts a new session.
 - **Missing output**. Check the node log, ownership and transcript path.
-  Keep Codex directories private (0700). Multiple active rollouts pause
-  mirroring. Preserve the files and establish which session owns them
+  Keep Codex directories private (0700). PAO checks the session ID in
+  the filename against the first record and verifies the working directory.
+  It skips native subagent transcripts. Multiple primary conversations
+  pause mirroring. Preserve the files and establish which session owns them
   before moving any aside. Avoid sharing workdirs between agents.

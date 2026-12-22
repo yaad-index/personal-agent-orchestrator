@@ -65,12 +65,19 @@ func TestFollowWaitsForAnUnambiguousRollout(t *testing.T) {
 	require.NoError(t, err)
 	dir := filepath.Join(strings.TrimPrefix(start.Env[0], "CODEX_HOME="), "sessions", "2026", "12", "21")
 	require.NoError(t, os.MkdirAll(dir, 0700))
-	first := filepath.Join(dir, "rollout-one.jsonl")
-	second := filepath.Join(dir, "rollout-two.jsonl")
+	first := filepath.Join(dir, "rollout-"+firstThread+".jsonl")
+	second := filepath.Join(dir, "rollout-"+secondThread+".jsonl")
 	line := func(text string) []byte {
 		return []byte(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"text":"` + text + `"}]}}}` + "\n")
 	}
-	require.NoError(t, os.WriteFile(first, line("first"), 0600))
+	initial := append([]byte(rolloutMeta(firstThread, p.Workdir, `"cli"`)), line("first")...)
+	child := filepath.Join(dir, "rollout-"+childThread+".jsonl")
+	source := `{"subagent":{"thread_spawn":{"parent_thread_id":"` + firstThread + `","depth":1}}}`
+	childData := append([]byte(rolloutMeta(childThread, p.Workdir, source)), line("child")...)
+	require.NoError(t, os.WriteFile(child, childData, 0600))
+	_, err = (Reader{}).LocateTranscript(p.Transcript.Path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, os.WriteFile(first, initial, 0600))
 	output := make(chan string, 8)
 	problems := make(chan error, 8)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
@@ -100,14 +107,14 @@ func TestFollowWaitsForAnUnambiguousRollout(t *testing.T) {
 		}
 	}
 	next("first")
-	require.NoError(t, os.WriteFile(second, line("wrong session"), 0600))
+	require.NoError(t, os.WriteFile(second, append([]byte(rolloutMeta(secondThread, p.Workdir, `"cli"`)), line("wrong session")...), 0600))
 	select {
 	case err := <-problems:
 		require.ErrorContains(t, err, "ambiguous")
 	case <-ctx.Done():
 		t.Fatal("locator error was not reported")
 	}
-	require.NoError(t, os.WriteFile(first, append(line("first"), line("second")...), 0600))
+	require.NoError(t, os.WriteFile(first, append(initial, line("second")...), 0600))
 	require.NoError(t, os.Remove(second))
 	next("second")
 	cancel()
