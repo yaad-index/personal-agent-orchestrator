@@ -744,7 +744,7 @@ subscription traffic terminates at the synthetic provider.
 ```sh
 PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
   go test -race -count=3 -tags contract,spike -v \
-  -run '^Test(WorkerPreflight|ManagedGatePreflight|NativeSerialized|NativeInterrupted|NativeTaskGate)$' \
+  -run '^Test(WorkerPreflight|WorkerSkills|NativeProjectSkills|ManagedGatePreflight|NativeSerialized|NativeInterrupted|NativeTaskGate)$' \
   ./internal/backend/codex
 ```
 
@@ -752,7 +752,16 @@ The worker gets an isolated home and a writable project. The tool
 sandbox has minimal system reads, read access to the native executable,
 write access to `/work` and networking disabled. Empty read-only mounts hide the project's
 `.codex` and `.agents` directories, including a conflicting project setting
-that disables shell tools. Before opening the tmux client the test calls
+that disables shell tools. A networkless control server without a login
+discovers a distinct fixture skill under each unmasked directory. The
+worker checks `skills/list` with `forceReload` before opening tmux and
+again when inspecting completed turns. Only system skills under the
+fresh home's bundled skill directory are expected. Discovery errors,
+plugin skills and project or user skills fail the check. This covers
+native discovery at `/work`. It does not prevent explicit file reads by
+authorized commands or test discovery under other working directories.
+
+Before opening the tmux client the test calls
 `hooks/list` for `/work`. It requires one enabled, synchronous, managed
 PreToolUse command matching every tool, with the expected source, command
 and timeout. Missing metadata, warnings or errors stop the test.

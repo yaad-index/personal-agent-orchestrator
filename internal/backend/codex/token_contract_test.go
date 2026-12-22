@@ -138,28 +138,43 @@ func (s *workspaceCredential) requireFailedTurn(t *testing.T, socket, id string)
 	t.Helper()
 	c, _ := inspectFixtureServer(t, socket)
 	defer func() { _ = c.Close() }()
+	var turnID, lastStatus string
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
 		data := fixtureRPC(t, c, "thread/read", map[string]any{"threadId": id, "includeTurns": true})
 		requireNoFixtureToken(t, string(data), s.token)
 		var result struct {
 			Thread struct {
 				Turns []struct {
-					Status string
-					Items  []struct{ Type string }
+					ID, Status string
+					Items      []struct{ Type string }
 				}
 			}
 		}
 		require.NoError(t, json.Unmarshal(data, &result))
 		turns := result.Thread.Turns
-		if len(turns) < 2 || turns[1].Status == "inProgress" {
+		if len(turns) < 2 {
 			continue
 		}
 		require.Len(t, turns, 2)
-		require.Equal(t, "failed", turns[1].Status)
+		if turnID == "" {
+			turnID = turns[1].ID
+			require.NotEmpty(t, turnID)
+		}
+		require.Equal(t, turnID, turns[1].ID)
+		if lastStatus != turns[1].Status {
+			lastStatus = turns[1].Status
+			t.Logf("revoked turn status %q", lastStatus)
+		}
+		// During finalization thread/read can briefly report interrupted.
+		// Wait for failure on this same turn. Never accept interruption alone.
+		if lastStatus == "inProgress" || lastStatus == "interrupted" {
+			continue
+		}
+		require.Equal(t, "failed", lastStatus)
 		require.Positive(t, s.denied.Load())
 		require.Len(t, turns[1].Items, 1)
 		require.Equal(t, "userMessage", turns[1].Items[0].Type)
 		return
 	}
-	t.Fatal("no terminal turn after workspace revocation")
+	t.Fatalf("no confirmed failure after workspace revocation, last status %q", lastStatus)
 }

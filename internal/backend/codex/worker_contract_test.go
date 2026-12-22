@@ -52,6 +52,9 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 		return false
 	}
 	rpc := func(method string, args any) json.RawMessage { return fixtureRPC(t, c, method, args) }
+	if !fixtureSkills(rpc("skills/list", skillScan())) {
+		return false
+	}
 	hooks := rpc("hooks/list", map[string]any{"cwds": []string{"/work"}})
 	if !verifiedFixtureGate(hooks) {
 		return false

@@ -408,7 +408,7 @@ approval_mode="approve"
 			// skill roots must be absent before the server trusts /work.
 			empty := t.TempDir()
 			for _, name := range []string{".codex", ".agents"} {
-				require.NoError(t, os.Mkdir(filepath.Join(work, name), 0700))
+				seedProjectSkill(t, work, name)
 				args = append(args, "--ro-bind", empty, "/work/"+name)
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(work, ".codex", "config.toml"), []byte("[features]\nshell_tool=false\n"), 0600))
