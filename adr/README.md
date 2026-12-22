@@ -108,4 +108,5 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 
 ## Proposed
 
+- [0123 — One owner authorizes subscription use by temporary agents](0123-subscription-authorization-for-temporary-agents.md) (#598)
 - [0121 — Running and temporary agents are one launchable instance](0121-running-and-temporary-agents-are-one-launchable-instance.md)
