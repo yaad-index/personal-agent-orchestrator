@@ -252,7 +252,7 @@
               </div>
               <div class="flex max-w-full flex-wrap items-center gap-1">
                 <span class={["d-badge d-badge-sm h-auto min-h-5 max-w-full py-0.5",running(a) ? "d-badge-success" : "d-badge-ghost"]}>
-                  {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.temporary ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}{a.mode && a.mode !== "ask" ? ` · ${a.mode} mode` : ""}
+                  {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.one_off ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}{a.mode && a.mode !== "ask" ? ` · ${a.mode} mode` : ""}
                 </span>
                 {#if a.stale}<span class="d-badge d-badge-sm d-badge-warning">stale link</span>{/if}
               </div>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { node, budget, backends, restartNode, type NodeInfo, type Budget, type Backend, type BackendAgent } from "../lib/api";
+  import { node, budget, backends, restartNode, type Agent, type NodeInfo, type Budget, type Backend, type BackendAgent } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let info: NodeInfo | null = $state(null);
@@ -38,6 +38,13 @@
       onLost(err);
       error = err instanceof Error ? err.message : "Could not restart pao.";
     }
+  }
+
+  // kind is how an agent came to be (ADR-0121 point 1): temporary only for one
+  // a task launched; one the operator launched is not.
+  function kind(a: Agent): string {
+    if (a.one_off) return "temporary";
+    return a.temporary ? "launched" : "configured";
   }
 
   // from says where an agent on a backend comes from: its template, its
@@ -81,7 +88,7 @@
             <td><span class="state" class:running={a.state === "running"}>{a.state}</span></td>
             <td>{a.tags.join(", ") || "—"}</td>
             <td>{a.backend}</td>
-            <td>{a.temporary ? "temporary" : "configured"}</td>
+            <td>{kind(a)}</td>
           </tr>
         {/each}
       </tbody>
