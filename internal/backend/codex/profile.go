@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -69,6 +70,35 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	return nil
 }
 
+// checkSession runs before binding a transcript and again at adoption.
+// A profile may be drafted before its directory exists. A live session
+// with shell or patch access needs a separate, canonical workspace.
+func (a Adapter) checkSession(p core.Profile) error {
+	if err := a.CheckProfile(p); err != nil {
+		return err
+	}
+	if !edits(p) && !shellEnabled(p) {
+		return nil
+	}
+	dir, err := filepath.EvalSymlinks(p.Workdir)
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return err
+	}
+	private := filepath.Join(home, ".pao.codex")
+	if dir != p.Workdir || dir == "/" || dir == private || strings.HasPrefix(private, dir+"/") || strings.HasPrefix(dir, private+"/") {
+		return errors.New("codex patches and shell commands require a dedicated canonical workdir separate from private Codex state")
+	}
+	return nil
+}
+
 // SessionBinds lets a confined session see only its own Codex home. The
 // generated gate definition must remain read-only inside the namespace.
 func (Adapter) SessionBinds(p core.Profile, _ string) ([]string, []string) {
@@ -115,7 +145,7 @@ func checkLoginFile(home string) error {
 // Ready requires an operator-reviewed gate even if the pane briefly shows
 // a prompt before review, or the operator skips the hook review menu.
 func (a Adapter) Ready(p core.Profile) bool {
-	if a.CheckProfile(p) != nil {
+	if a.checkSession(p) != nil {
 		return false
 	}
 	home := filepath.Join(p.Transcript.Path, "live")

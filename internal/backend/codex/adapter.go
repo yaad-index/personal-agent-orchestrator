@@ -134,20 +134,6 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 		p.Transcript.Format != Name || p.Transcript.Path != a.TranscriptDir(l.Home, p.Workdir) {
 		return zero, errors.New("codex requires an absolute home and workdir and its own transcript directory")
 	}
-	if shellEnabled(p) {
-		dir, err := filepath.EvalSymlinks(p.Workdir)
-		if err != nil {
-			return zero, err
-		}
-		home, err := filepath.EvalSymlinks(l.Home)
-		if err != nil {
-			return zero, err
-		}
-		private := filepath.Join(home, ".pao.codex")
-		if dir != p.Workdir || dir == "/" || dir == private || strings.HasPrefix(private, dir+"/") || strings.HasPrefix(dir, private+"/") {
-			return zero, errors.New("codex shell requires a dedicated canonical workdir separate from private Codex state")
-		}
-	}
 	if err := a.BindTranscript(p); err != nil {
 		return zero, err
 	}
@@ -287,7 +273,7 @@ exec %s --strict-config --no-alt-screen -c "mcp_servers.%s={url=\"$%s\",bearer_t
 
 // BindTranscript reserves the workdir before attaching a follower.
 func (a Adapter) BindTranscript(p core.Profile) error {
-	if err := a.CheckProfile(p); err != nil {
+	if err := a.checkSession(p); err != nil {
 		return err
 	}
 	dir, agent := p.Transcript.Path, ownerID(p)

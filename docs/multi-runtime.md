@@ -137,6 +137,19 @@ startup:
   ready_timeout: 120s
 ```
 
+Before starting an agent with patches or shell commands, create the
+workdir and use its canonical absolute path. Pao refuses symlinked
+paths, the filesystem root and directories that contain, equal or
+sit inside `$HOME/.pao.codex`. That private tree holds credentials,
+hook configuration and session history. A sibling project such as
+`$HOME/projects/research` is fine.
+
+Pao checks the paths before binding the transcript and when adopting
+a session after a daemon restart. A failed readiness check leaves an
+existing tmux session running without adoption. Stop that session
+before changing the workdir. Update the [transcript path](agents.md#running-a-configured-codex-agent)
+for the new directory, then sign in there if needed and review the hook.
+
 If you specify a model, put `--model MODEL` before the sandbox option.
 API profiles can also append the sandbox option to their existing
 command. The option does not change the billing method. Choose a model

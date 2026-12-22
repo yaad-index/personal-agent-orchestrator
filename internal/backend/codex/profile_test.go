@@ -255,3 +255,58 @@ func TestWorkspaceBinding(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "original", string(data))
 }
+
+func TestWorkspaceBoundaryBeforeBinding(t *testing.T) {
+	a := Adapter{}
+	table := backend.Table{Name: a}
+	for _, suffix := range []string{editOption, editOption + shellOption, readShellOption} {
+		for _, login := range []string{"", chatLogin} {
+			t.Run(login+suffix, func(t *testing.T) {
+				home := t.TempDir()
+				p, l := fixture(t, home)
+				p.Startup.Command = "codex" + login + suffix
+				private := filepath.Join(home, ".pao.codex")
+				child := filepath.Join(private, "other")
+				require.NoError(t, os.MkdirAll(child, 0700))
+				alias := filepath.Join(t.TempDir(), "alias")
+				require.NoError(t, os.Symlink(child, alias))
+				for _, wd := range []string{"/", filepath.Dir(home), home, private, child, alias} {
+					p.Workdir = wd
+					p.Transcript.Path = a.TranscriptDir(home, wd)
+					require.ErrorContains(t, table.BindTranscript(p), "dedicated", wd)
+					_, err := table.Command(p, l)
+					require.ErrorContains(t, err, "dedicated", wd)
+					require.NoDirExists(t, p.Transcript.Path)
+				}
+				// A similarly named sibling is separate from the private tree.
+				p.Workdir = private + "-project"
+				p.Transcript.Path = a.TranscriptDir(home, p.Workdir)
+				require.NoError(t, table.Check(p), "draft before creating the workdir")
+				require.ErrorIs(t, table.BindTranscript(p), os.ErrNotExist)
+				require.NoDirExists(t, p.Transcript.Path)
+				require.NoError(t, os.Mkdir(p.Workdir, 0700))
+				require.NoError(t, table.BindTranscript(p))
+			})
+		}
+	}
+}
+
+func TestAdoptionRechecksWorkspaceBoundary(t *testing.T) {
+	a := Adapter{}
+	table := backend.Table{Name: a}
+	p, l := fixture(t, t.TempDir())
+	p.Startup.Command += editOption
+	_, err := table.Command(p, l)
+	require.NoError(t, err)
+	home := filepath.Join(p.Transcript.Path, "live")
+	path := filepath.Join(home, "config.toml")
+	config, err := os.ReadFile(path)
+	require.NoError(t, err)
+	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
+	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
+	require.True(t, table.Ready(p))
+	require.NoError(t, os.Rename(p.Workdir, filepath.Join(t.TempDir(), "original")))
+	require.NoError(t, os.Symlink(home, p.Workdir))
+	require.False(t, table.Ready(p))
+	require.ErrorContains(t, table.BindTranscript(p), "dedicated")
+}
