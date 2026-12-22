@@ -7,6 +7,7 @@ These pages are how to set up, run and use a pao node, written from what the cod
 - [Getting started](getting-started.md): install pao, configure a node, run it, and reach an agent from the command line and from a chat.
 - [Concepts](concepts.md): the model in one page, with a link to the full page for each part.
 - [Set up Codex with a ChatGPT subscription](codex.md) walks through a writable agent on an existing node.
+- [Set up a Claude Code agent](claude-code.md) adds a configured Claude Code agent to a node you already run.
 - [Claude Code and Codex on one node](multi-runtime.md) covers setup, upgrades and troubleshooting.
 
 ## Setting up a node

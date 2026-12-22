@@ -3,6 +3,7 @@
 Add a configured agent called `research` to an existing Linux pao node.
 It can edit files and run tests in one trusted project. You can chat with
 it, schedule work for it and attach to its terminal. Claude Code is optional.
+For a Claude Code agent, see [Set up a Claude Code agent](claude-code.md).
 
 This walkthrough targets pao 0.19.0 or later. It uses the native ChatGPT
 login and needs no API key. Temporary Codex recipes are disabled. For
