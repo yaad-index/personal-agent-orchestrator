@@ -55,10 +55,10 @@ func TestAnUnknownFigureLetsOneDispatchAheadPerStaleLimit(t *testing.T) {
 	rule := core.BudgetRule{Floor: 99}
 	assert.True(t, b.Headroom("sub", rule), "the bootstrap is free: headroom under any rule")
 	assert.True(t, b.Headroom("sub", rule), "asking takes nothing")
-	assert.True(t, b.Bootstrap("sub", rule))
+	assert.True(t, b.Admit("sub", rule).Bootstrap)
 	assert.Equal(t, t0, b.Status("sub").Bootstrap)
 	assert.False(t, b.Headroom("sub", rule), "taken: the next waits")
-	assert.False(t, b.Bootstrap("sub", rule))
+	assert.False(t, b.Admit("sub", rule).Bootstrap)
 
 	c.add(15*time.Minute - time.Second)
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
@@ -80,8 +80,8 @@ func TestAReportedFigureGatesByTheAgentsRule(t *testing.T) {
 	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
 	assert.True(t, b.Headroom("sub", core.BudgetRule{Windows: []string{core.WindowWeek}, Floor: 30}))
 	assert.False(t, b.Headroom("sub", core.BudgetRule{Floor: 30}), "five-hour at 20 is under the floor")
-	assert.False(t, b.Bootstrap("sub", core.BudgetRule{}), "a known figure takes no bootstrap")
-	assert.False(t, b.Bootstrap("sub", core.BudgetRule{Floor: 30}), "nor does a known exhausted one")
+	assert.False(t, b.Admit("sub", core.BudgetRule{}).Bootstrap, "a known figure takes no bootstrap")
+	assert.False(t, b.Admit("sub", core.BudgetRule{Floor: 30}).Bootstrap, "nor does a known exhausted one")
 	assert.True(t, b.Status("sub").Bootstrap.IsZero())
 }
 
@@ -94,13 +94,13 @@ func TestAnExhaustedWindowHoldsWorkUntilItsReset(t *testing.T) {
 	f := Figure{Week: Window{Left: 40, Resets: t0.Add(72 * time.Hour)}, FiveHour: Window{Left: 0, Resets: t0.Add(10 * time.Minute)}}
 	require.NoError(t, b.Report("sub", Report{Figure: &f, Called: true}))
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
-	assert.False(t, b.Bootstrap("sub", core.BudgetRule{}), "a readable exhausted window always gates")
+	assert.False(t, b.Admit("sub", core.BudgetRule{}).Bootstrap, "a readable exhausted window always gates")
 	assert.True(t, b.Headroom("sub", core.BudgetRule{Windows: []string{core.WindowWeek}}), "a rule that weighs only the week is not held")
 
 	c.add(10 * time.Minute)
 	assert.Equal(t, Readable, b.Status("sub").State, "the figure is not stale yet")
 	assert.True(t, b.Headroom("sub", core.BudgetRule{}), "past the reset: unknown, the bootstrap is free")
-	assert.True(t, b.Bootstrap("sub", core.BudgetRule{}))
+	assert.True(t, b.Admit("sub", core.BudgetRule{}).Bootstrap)
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
 
 	// Past its reset, but the week, not reset, is exhausted too: still held.
@@ -161,7 +161,7 @@ func TestCallsWithNoLimitsAreAFault(t *testing.T) {
 	assert.Equal(t, noLimits, s.Fault)
 	assert.Equal(t, []string{"sub: " + noLimits}, n.faults)
 	assert.False(t, b.Headroom("sub", core.BudgetRule{}), "a fault takes no bootstrap")
-	assert.False(t, b.Bootstrap("sub", core.BudgetRule{}))
+	assert.False(t, b.Admit("sub", core.BudgetRule{}).Bootstrap)
 	require.NoError(t, b.Report("sub", Report{Called: true}))
 	assert.Len(t, n.faults, 1, "told once")
 
@@ -303,4 +303,66 @@ func TestWorkspaceObservationLifetime(t *testing.T) {
 	require.Equal(t, Unknown, open("two").Status("work").State)
 	c.now = t0.Add(time.Hour)
 	require.Equal(t, Unknown, b.Status("work").State)
+}
+
+func TestUnknownAllowanceReservationSurvivesRestart(t *testing.T) {
+	c := &clock{now: t0}
+	path := filepath.Join(t.TempDir(), "figures.json")
+	open := func(workspace string) *Book {
+		work, other := metered("work"), metered("other")
+		work.WorkspaceID, other.WorkspaceID = workspace, "two"
+		return New([]config.Account{work, other}, func(config.Account) (Reader, error) { return nil, ErrReported }, WithClock(c.Now), WithMaxStale(time.Hour), WithFigures(path))
+	}
+	b := open("one")
+	rule := core.BudgetRule{}
+	results := make(chan core.BudgetAdmission, 16)
+	for range cap(results) {
+		go func() { results <- b.Admit("work", rule) }()
+	}
+	allowed := 0
+	for range cap(results) {
+		r := <-results
+		require.Equal(t, r.Allowed, r.Bootstrap)
+		if r.Allowed {
+			allowed++
+		}
+	}
+	require.Equal(t, 1, allowed)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	c.add(time.Hour - time.Second)
+	b = open("one")
+	s := b.Status("work")
+	require.Equal(t, Unknown, s.State)
+	require.True(t, s.ReadAt.IsZero())
+	require.True(t, t0.Equal(s.Bootstrap))
+	require.False(t, b.Admit("work", rule).Allowed)
+	require.True(t, b.Admit("other", rule).Allowed)
+	c.add(time.Second)
+	b = open("one")
+	require.True(t, b.Admit("work", rule).Bootstrap)
+	require.False(t, b.Admit("other", rule).Allowed)
+	b.ReportWorkspace("work", "one", fig(80, 40), c.Now())
+	b = open("one")
+	require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("work", rule))
+	require.True(t, c.Now().Equal(b.Status("work").Bootstrap))
+	b = open("three")
+	require.True(t, b.Status("work").Bootstrap.IsZero())
+	require.True(t, b.Admit("work", rule).Bootstrap)
+	require.False(t, b.Admit("other", rule).Allowed)
+}
+
+func TestBootstrapSaveFailureHoldsDispatchUntilStorageRecovers(t *testing.T) {
+	c := &clock{now: t0}
+	dir := filepath.Join(t.TempDir(), "state")
+	path := filepath.Join(dir, "figures.json")
+	b := restarted(t, path, c)
+	rule := core.BudgetRule{}
+	require.True(t, b.Headroom("sub", rule))
+	require.False(t, b.Admit("sub", rule).Allowed)
+	require.True(t, b.Status("sub").Bootstrap.IsZero())
+	require.NoError(t, os.Mkdir(dir, 0700))
+	require.True(t, b.Admit("sub", rule).Bootstrap)
+	require.False(t, restarted(t, path, c).Admit("sub", rule).Allowed)
 }

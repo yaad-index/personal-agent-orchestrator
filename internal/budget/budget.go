@@ -390,6 +390,11 @@ func (b *Book) Run(ctx context.Context, every time.Duration) {
 func (b *Book) Status(account string) Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.status(account)
+}
+
+// status requires b.mu.
+func (b *Book) status(account string) Status {
 	if s, ok := b.statuses[account]; ok {
 		return b.withOverride(b.aged(s))
 	}
@@ -467,19 +472,36 @@ func (b *Book) All() []Status {
 // account at fault only while the operator's override holds on it (ADR-0035,
 // ADR-0036 point 3, ADR-0108). An account whose figure is unknown has headroom
 // while its bootstrap is free: one dispatch per stale limit (ADR-0110 point 6),
-// which the dispatch takes with Bootstrap.
+// which the dispatch takes with Admit.
 func (b *Book) Headroom(account string, rule core.BudgetRule) bool {
+	return b.admission(account, rule, false).Allowed
+}
+
+// Admit rechecks headroom at dispatch and reserves a bootstrap if needed.
+// The status, override and reservation must come from the same decision.
+func (b *Book) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
+	return b.admission(account, rule, true)
+}
+
+func (b *Book) admission(account string, rule core.BudgetRule, reserve bool) core.BudgetAdmission {
 	b.endOverrides()
-	switch b.judge(account, rule) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.status(account)
+	var result core.BudgetAdmission
+	switch b.judge(s, rule) {
 	case judgedHeadroom:
-		return true
+		result.Allowed = true
+		if s.State == Fault && s.Override != nil {
+			result.OverrideUntil = s.Override.Until
+		}
 	case judgedUnknown:
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return b.bootstrapFree(account)
-	default:
-		return false
+		if b.bootstrapFree(account) && (!reserve || b.reserveBootstrap(account)) {
+			result.Allowed = true
+			result.Bootstrap = true
+		}
 	}
+	return result
 }
 
 // judgement is what an account's status says of work under a rule.
@@ -493,8 +515,7 @@ const (
 	judgedUnknown
 )
 
-func (b *Book) judge(account string, rule core.BudgetRule) judgement {
-	s := b.Status(account)
+func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 	switch s.State {
 	case Unmetered:
 		return judgedHeadroom
@@ -507,7 +528,7 @@ func (b *Book) judge(account string, rule core.BudgetRule) judgement {
 			}
 			// A reported window at its floor whose reset has passed is no longer
 			// known: its harness drops it at the reset (ADR-0110 point 6).
-			if b.reported[account] && !win.Resets.IsZero() && !at.Before(win.Resets) {
+			if b.reported[s.Account] && !win.Resets.IsZero() && !at.Before(win.Resets) {
 				passed = true
 				continue
 			}

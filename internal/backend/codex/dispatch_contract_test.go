@@ -32,9 +32,17 @@ import (
 
 // RunNativeScheduled connects the serial worker trial to the node's MCP
 // implementation without importing the backend registry from this package.
-func RunNativeScheduled(t *testing.T, cancel bool, serve func(*task.Service, *agenttoken.Registry, func(string) bool) http.Handler) {
+func RunNativeScheduled(t *testing.T, cancel bool, allowance task.Headroom, advance func(), serve func(*task.Service, *agenttoken.Registry, func(string) bool) http.Handler) {
 	t.Helper()
-	w := scheduleWorker(t)
+	w := scheduleWorker(t, allowance)
+	// The previous worker consumed the bootstrap before a node restart.
+	w.dispatcher.Pass(t.Context())
+	held, _, err := w.dispatcher.Svc.Store.Get(w.job.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, held.Log)
+	require.Contains(t, held.Log[len(held.Log)-1].Text, "no budget headroom")
+	require.Empty(t, held.Assignee)
+	advance()
 	w.tokens = agenttoken.New()
 	w.token = w.tokens.Mint("worker")
 	w.handler = serve(w.dispatcher.Svc, w.tokens, func(name string) bool { return name == "worker" && w.active.Load() })
@@ -68,12 +76,7 @@ func (w *scheduledWorker) Candidates() []task.Candidate { return nil }
 func (w *scheduledWorker) Recipes() []task.Recipe {
 	return []task.Recipe{{Name: "builder", Tags: []string{"code"}, Account: "fixture"}}
 }
-func (w *scheduledWorker) Headroom(account string, _ core.BudgetRule) bool {
-	return account == "fixture"
-}
-func (w *scheduledWorker) Overriding(string) (time.Time, bool)    { return time.Time{}, false }
-func (w *scheduledWorker) Bootstrap(string, core.BudgetRule) bool { return false }
-func (w *scheduledWorker) Forget(string, string) error            { return errors.New("unexpected secret") }
+func (w *scheduledWorker) Forget(string, string) error { return errors.New("unexpected secret") }
 
 func (w *scheduledWorker) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
 	if owner != access.Operator || recipe != "builder" || secret != "" || checkout != "" || !slices.Equal(tags, []string{"code"}) {
@@ -118,7 +121,7 @@ func (w *scheduledWorker) Kill(ctx context.Context, owner access.Subject, agent 
 	return m.ID, false, dirs.Remove(filepath.Base(w.profile.Workdir))
 }
 
-func scheduleWorker(t *testing.T) *scheduledWorker {
+func scheduleWorker(t *testing.T, allowance task.Headroom) *scheduledWorker {
 	t.Helper()
 	ctx := t.Context()
 	policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"), gate.Rule{Tool: task.ActionReport, Effect: gate.EffectAllow})
@@ -143,7 +146,7 @@ func scheduleWorker(t *testing.T) *scheduledWorker {
 	require.Equal(t, "build", w.job.Trigger)
 	require.Equal(t, access.Operator.String(), w.job.Owner)
 	require.False(t, w.job.Unaccepted)
-	d := task.NewDispatcher(svc, w, w)
+	d := task.NewDispatcher(svc, w, allowance)
 	w.dispatcher = d
 	d.OneOffs = w
 	return w

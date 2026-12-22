@@ -732,7 +732,12 @@ PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
 A due operator schedule creates one task across repeated passes. The
 dispatcher requests a temporary worker while the fixture replaces the
 previous server after a synthetic credential refresh. The fixture supplies
-the worker at the OneOffs interface and simulates account headroom.
+the worker at the OneOffs interface. The real budget book reserves a
+dispatch on an unknown workspace allowance and reopens its state file.
+A pass one second before the retry boundary must leave the scheduled
+task waiting. At the boundary the dispatcher reserves the next attempt.
+Reopening the book after completion or cancellation must still show
+that reservation. The clock and provider are synthetic.
 The dispatcher delivers the brief through the existing tmux driver.
 
 This case adds one authenticated local pao MCP server. Only `report_task`
