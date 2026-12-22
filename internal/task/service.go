@@ -516,7 +516,7 @@ func (s *Service) Pause(id, tag string) (Task, bool, error) {
 		return t, false, nil
 	}
 	t.Status = Paused
-	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: fmt.Sprintf("paused: its owner %s no longer holds tag %q", t.Owner, tag)})
+	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: "paused: " + lostOwnerTag(t, tag)})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, false, err
 	}
@@ -551,6 +551,9 @@ func (s *Service) PauseRun(id, tag string) (Task, bool, error) {
 }
 
 func lostOwnerTag(t Task, tag string) string {
+	if tag == "" {
+		return fmt.Sprintf("its owner %q is not a valid subject", t.Owner)
+	}
 	return fmt.Sprintf("its owner %s no longer holds tag %q", t.Owner, tag)
 }
 
