@@ -75,6 +75,8 @@ type Dispatcher struct {
 	// OneOffs, when set, spawns an agent for a task no existing agent can run,
 	// and kills it when the task is over.
 	OneOffs OneOffs
+	// UserOf identifies the owner tag passed from launcher to one-off (ADR-0078).
+	UserOf func(agent string) string
 	// Liveness, when set, says whether an assignee has gone quiet.
 	Liveness Liveness
 	// Gone, when set, says a one-off assignee's session is known to be gone:
@@ -287,6 +289,14 @@ func (d *Dispatcher) unheldOneOff(t Task, carried []string) (string, bool) {
 		return tag, true
 	}
 	holder := access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}
+	// The launcher's user passes to its child without a separate
+	// Spawn grant (ADR-0078 point 3). Task tags were checked above.
+	if owner.Kind == access.KindAgent && d.UserOf != nil {
+		if user := d.UserOf(owner.Name); user != "" && user == d.UserOf(t.Assignee) {
+			// The live profile owns this slice.
+			carried = slices.DeleteFunc(slices.Clone(carried), func(tag string) bool { return tag == user })
+		}
+	}
 	return holder.Unheld(owner, access.Spawn, carried)
 }
 
@@ -381,6 +391,15 @@ func (d *Dispatcher) PauseRunOf(ctx context.Context, agent, why string) bool {
 
 // tellPaused tells the operator and the owner that t is paused.
 func (d *Dispatcher) tellPaused(ctx context.Context, t Task, tag string) {
+	if tag == "" {
+		warn := fmt.Sprintf("Task %s (%s) is paused: %s. Check the task owner before resuming.", t.ID, t.Title, lostOwnerTag(t, tag))
+		if d.Warn != nil {
+			d.Warn(warn)
+		} else {
+			slog.Warn(warn)
+		}
+		return
+	}
 	// The operator holds every tag (ADR-0068 point 4), so the owner of a
 	// paused task is never the operator.
 	warn := fmt.Sprintf("Task %s (%s) is paused: its owner %s no longer holds tag %q. Grant the tag again and resume it (pao tasks resume %s), or cancel it.", t.ID, t.Title, t.Owner, tag, t.ID)
