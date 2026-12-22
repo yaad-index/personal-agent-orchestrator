@@ -246,7 +246,7 @@ data: {"type":"response.completed","response":{"id":"resp_report","object":"resp
 `, w.job.ID)
 }
 
-func (w *scheduledWorker) respond(t *testing.T, out http.ResponseWriter, r *http.Request, trial renewalTrial, issued *atomic.Bool) {
+func workerRequest(r *http.Request) ([]byte, error) {
 	var data []byte
 	var err error
 	if r.Header.Get("Content-Encoding") == "zstd" {
@@ -256,6 +256,11 @@ func (w *scheduledWorker) respond(t *testing.T, out http.ResponseWriter, r *http
 	} else {
 		data, err = io.ReadAll(r.Body)
 	}
+	return data, err
+}
+
+func (w *scheduledWorker) respond(t *testing.T, out http.ResponseWriter, r *http.Request, trial renewalTrial, issued *atomic.Bool) {
+	data, err := workerRequest(r)
 	if err != nil {
 		t.Error(err)
 		http.Error(out, "invalid request", http.StatusBadRequest)
