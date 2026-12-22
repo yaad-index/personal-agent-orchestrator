@@ -27,6 +27,9 @@ func TestInwardDestinations(t *testing.T) {
 	d := Driver{LAN: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8:1::/48")}}
 	local := []net.Addr{&net.IPNet{IP: net.ParseIP("203.0.113.7")}}
 	for _, ip := range []string{
+		"198.18.0.0", "198.19.255.255",
+		"64:ff9b::169.254.169.254", "64:ff9b::192.0.2.5", "64:ff9b::203.0.113.7",
+		"2002:7f00:1::1", "2002:c000:205::1", "2002:cb00:7107::1",
 		"127.0.0.1", "127.99.1.1", "::1", "0.0.0.0", "::",
 		"10.0.0.1", "172.31.0.1", "192.168.1.1", "169.254.169.254",
 		"100.64.0.1", "100.127.255.255", "fe80::1", "fc00::1", "fd00::1",
@@ -34,7 +37,7 @@ func TestInwardDestinations(t *testing.T) {
 	} {
 		assert.True(t, d.blocked(netip.MustParseAddr(ip), local), ip)
 	}
-	for _, ip := range []string{"203.0.113.8", "2001:db8:2::1", "100.128.0.1"} {
+	for _, ip := range []string{"203.0.113.8", "2001:db8:2::1", "100.128.0.1", "198.20.0.1", "64:ff9b::203.0.113.8", "2002:cb00:7108::1"} {
 		assert.False(t, d.blocked(netip.MustParseAddr(ip), local), ip)
 	}
 }

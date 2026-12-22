@@ -13,10 +13,15 @@ import (
 )
 
 var errBlocked = errors.New("egress: destination blocked")
-var shared = netip.MustParsePrefix("100.64.0.0/10")
+var (
+	shared       = netip.MustParsePrefix("100.64.0.0/10")
+	benchmarking = netip.MustParsePrefix("198.18.0.0/15")
+	nat64        = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour    = netip.MustParsePrefix("2002::/16")
+)
 
 func (d *Driver) blocked(ip netip.Addr, local []net.Addr) bool {
-	if ip.Is4In6() || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || shared.Contains(ip) {
+	if ip.Is4In6() || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || shared.Contains(ip) || benchmarking.Contains(ip) {
 		return true
 	}
 	for _, prefix := range d.LAN {
@@ -28,6 +33,16 @@ func (d *Driver) blocked(ip netip.Addr, local []net.Addr) bool {
 		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(net.IP(ip.AsSlice())) {
 			return true
 		}
+	}
+	// Also check the translated destination (RFC 6052) or tunnel endpoint
+	// (RFC 3056). Both recursive calls produce IPv4 and stop here.
+	switch {
+	case nat64.Contains(ip):
+		b := ip.As16()
+		return d.blocked(netip.AddrFrom4([4]byte(b[12:])), local)
+	case sixToFour.Contains(ip):
+		b := ip.As16()
+		return d.blocked(netip.AddrFrom4([4]byte(b[2:6])), local)
 	}
 	return false
 }

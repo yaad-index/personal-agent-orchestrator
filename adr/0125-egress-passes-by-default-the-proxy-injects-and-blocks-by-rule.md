@@ -1,9 +1,9 @@
 # ADR 0125: Egress passes by default; the proxy injects credentials and blocks only by rule
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Builds on:** [0049](0049-credential-injection-connectivity.md), [0104](0104-a-confined-agents-shell-runs-and-reaches-the-hosts-its-tags-name.md), [0099](0099-an-agent-is-confined-as-its-own-host-uid-via-subuid-mapping.md), [0012](0012-multiple-humans-access.md), [0037](0037-secret-leaves-no-transcript.md), [0111](0111-a-claude-subscription-authenticates-with-a-long-lived-token-injected-at-paos-proxy.md).
-**Amends (on Accept):** 0049 (replaces point 4's three classes with the ordered block / inject / pass-default below, and point 6's reachable hosts), 0104 (removes point 6's ask-once; its ssh points stand).
+**Amends:** 0049 (replaces point 4's three classes with the ordered block / inject / pass-default below, and point 6's reachable hosts), 0104 (removes point 6's ask-once; its ssh points stand).
 
 ## Context
 
@@ -17,7 +17,7 @@ One thing the allowlist did cover: a confined agent **holds real credentials** �
 
 Invert the default for HTTP and HTTPS. The egress proxy **passes HTTP and HTTPS to any host by default** (CONNECT for TLS, plain HTTP forwarding), keeping three things over that default, applied in this order:
 
-1. **Block (wins over everything).** Explicit rules refuse a connection by its **resolved destination address at connect time** — after DNS and after every redirect hop, never the hostname in the request, so a name that resolves into a blocked range (DNS rebinding) is still refused. The default block is the node-inward set: loopback (`127.0.0.0/8`, `::1`), RFC1918, CGNAT (`100.64.0.0/10`), link-local including `169.254.169.254` (cloud metadata) and `fe80::/10`, ULA (`fc00::/7`), IPv4-mapped IPv6 forms, the proxy and bridge themselves, and the node's own addresses; plus the node's LAN taken from configuration (an operator-set CIDR list), not guessed from interfaces. A confined agent therefore cannot use open egress to reach the node's loopback, its private network or its internal services.
+1. **Block (wins over everything).** Explicit rules refuse a connection by its **resolved destination address at connect time** — after DNS and after every redirect hop, never the hostname in the request, so a name that resolves into a blocked range (DNS rebinding) is still refused. The default block is the node-inward set: loopback (`127.0.0.0/8`, `::1`), RFC1918, CGNAT (`100.64.0.0/10`), benchmarking (`198.18.0.0/15`), link-local including `169.254.169.254` (cloud metadata) and `fe80::/10`, ULA (`fc00::/7`), IPv4-mapped IPv6 forms, the proxy and bridge themselves, and the node's own addresses; plus the node's LAN taken from configuration (an operator-set CIDR list), not guessed from interfaces. For the well-known NAT64 prefix and 6to4, the same checks apply to the embedded IPv4 address. A confined agent therefore cannot use open egress to reach the node's loopback, its private network or its internal services.
 2. **Inject list** (unchanged from 0049). For the hosts a secret's own configuration names, the proxy fills the real credential from the agent's placeholder at the boundary, never logging it, scrubbing a filled value echoed back on the return leg, and never for a task-named host (0037 point 1).
 3. **Pass (default).** Every other HTTP/HTTPS connection passes untouched, with no credential added. A profile's own hosts (0015) no longer need a named class; they pass like any other.
 

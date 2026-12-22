@@ -124,7 +124,7 @@ Auto and skip are in effect only for a session that started confined. Where the 
 
 The proxy forwards HTTP and accepts CONNECT tunnels to public destinations by default (ADR-0125). Package downloads and web requests need no profile entry or prompt. CONNECT can carry any protocol. The proxy fills placeholders only on the configured HTTPS hosts. The node log records the agent, run, host, port and connected IP for each outbound connection. The proxy does not cache content.
 
-The proxy checks the resolved address on every new connection, including redirect destinations. It blocks loopback, private, shared carrier, link-local, metadata and node addresses, including the proxy bridge. These blocks take precedence over injection, SSH tags and legacy pass lists. Use `egress_lan` in the node configuration to block additional LAN ranges.
+The proxy checks the resolved address on every new connection, including redirect destinations. It blocks loopback, private, shared carrier, link-local, metadata and node addresses, including the proxy bridge. These blocks take precedence over injection, SSH tags and legacy pass lists. The proxy also blocks the benchmarking range `198.18.0.0/15`. For NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`), it checks both the IPv6 address and the embedded IPv4 address. Use `egress_lan` to block additional LAN ranges and any site-specific translation prefixes that route to internal services.
 
 ```yaml
 egress_lan: [192.0.2.0/24, "2001:db8:1::/48"]
