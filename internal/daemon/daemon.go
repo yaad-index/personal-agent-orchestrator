@@ -827,6 +827,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		}
 	}
 	dispatcher.OneOffs = taskOneOffs{mgr: mgr, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
+	dispatcher.UserOf = func(agent string) string {
+		p, _, _ := reg.Lookup(agent)
+		return p.User
+	}
 	dispatcher.SecretPath = secrets.Path
 	triggers.Warn, triggers.Tell = warnOperators, remindOwner(layer, notifyLabel)
 	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
