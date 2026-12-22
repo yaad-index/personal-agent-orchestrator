@@ -1,29 +1,24 @@
 package egress
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/shell"
 )
 
-// SSHGrant is how long the operator's allow of ssh to a host no tag names
-// holds, for that agent and that host (ADR-0104 point 6).
-const SSHGrant = 30 * time.Minute
-
-// sshPort is the port a host no tag names may be asked about.
 const sshPort = "22"
 
 var ipv4 = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}$`)
@@ -89,10 +84,18 @@ func (d *Driver) openSSH(r *run, s *core.SSHReach) error {
 	if err := keyring.Add(agent.AddedKey{PrivateKey: key, Comment: "pao"}); err != nil {
 		return fmt.Errorf("ssh key %q: %w", s.Key, err)
 	}
-	r.keyring = keyring
-	r.ssh = map[string]bool{}
-	for _, h := range s.Hosts {
-		r.ssh[h] = true
+	var ok bool
+	r.keyring, ok = keyring.(agent.ExtendedAgent)
+	if !ok {
+		return errors.New("ssh keyring lacks signing flags")
+	}
+	r.exchanges = make(map[*observer]exchange)
+	hosts := slices.Clone(s.Hosts)
+	r.maySign = func(addr string) bool {
+		if d.SSHHosts != nil {
+			return slices.Contains(d.SSHHosts(r.agent), addr)
+		}
+		return slices.Contains(hosts, addr)
 	}
 	dir := filepath.Join(r.dir, "ssh")
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -103,6 +106,10 @@ func (d *Driver) openSSH(r *run, s *core.SSHReach) error {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "known_hosts"), []byte(strings.TrimSpace(s.KnownHosts)+"\n"), 0o600); err != nil {
 		return err
+	}
+	r.verifyHost, err = knownhosts.New(filepath.Join(dir, "known_hosts"))
+	if err != nil {
+		return fmt.Errorf("ssh known_hosts: %w", err)
 	}
 	sock := filepath.Join(dir, "agent.sock")
 	// The socket of the run before, served again.
@@ -156,7 +163,7 @@ func (d *Driver) serveAgent(r *run) {
 				r.mu.Unlock()
 				_ = c.Close()
 			}()
-			_ = agent.ServeAgent(signOnly{r.keyring}, c)
+			_ = agent.ServeAgent(&boundAgent{signOnly: signOnly{r.keyring}, run: r}, c)
 		}()
 	}
 }
@@ -172,57 +179,3 @@ func (signOnly) Remove(ssh.PublicKey) error { return errSignOnly }
 func (signOnly) RemoveAll() error           { return errSignOnly }
 func (signOnly) Lock([]byte) error          { return errSignOnly }
 func (signOnly) Unlock([]byte) error        { return errSignOnly }
-
-// connectSSH tunnels a CONNECT to a port other than 443: to a host the
-// agent's tags name, or on port 22 to one the operator allows; anything else
-// is refused.
-func (d *Driver) connectSSH(r *run, c net.Conn, host, port string) {
-	hp := net.JoinHostPort(host, port)
-	switch {
-	case r.ssh == nil:
-		d.log().Warn("egress: refused a port", "agent", r.agent, "host", host, "port", port)
-		refuse(c, "only port 443 leaves this network")
-		return
-	case r.ssh[hp]:
-		d.log().Info("egress: tunnelling ssh", "agent", r.agent, "host", hp)
-	case port == sshPort && d.granted(r.agent, host):
-		d.log().Info("egress: tunnelling ssh the operator allowed", "agent", r.agent, "host", hp)
-	default:
-		d.log().Warn("egress: refused ssh", "agent", r.agent, "host", hp)
-		refuse(c, "ssh to this host is not allowed from here")
-		return
-	}
-	d.tunnelTo(c, hp)
-}
-
-// granted reports whether the operator allows agent ssh to host: an allow
-// within SSHGrant, or one asked for now. A deny is not kept.
-func (d *Driver) granted(agentName, host string) bool {
-	if d.AskSSH == nil {
-		return false
-	}
-	k := agentName + "\x00" + host
-	d.mu.Lock()
-	until, ok := d.grants[k]
-	d.mu.Unlock()
-	if ok && d.now().Before(until) {
-		return true
-	}
-	if !d.AskSSH(context.Background(), agentName, host) {
-		return false
-	}
-	d.mu.Lock()
-	if d.grants == nil {
-		d.grants = map[string]time.Time{}
-	}
-	d.grants[k] = d.now().Add(SSHGrant)
-	d.mu.Unlock()
-	return true
-}
-
-func (d *Driver) now() time.Time {
-	if d.Now != nil {
-		return d.Now()
-	}
-	return time.Now()
-}

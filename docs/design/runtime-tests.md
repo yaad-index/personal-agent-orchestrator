@@ -39,13 +39,13 @@ go test -tags contract -count=1 -v -run '^TestContract$' ./internal/backend/code
 ```
 
 The Codex test uses a disposable home, a local MCP server and synthetic
-credentials. Each case launches the installed CLI twice in tmux, reviews
-the fixture hook once and checks both replies in the transcript.
+credentials. The default launch cases start the installed CLI twice in
+tmux, review the fixture hook once and check both replies in the transcript.
 
 - `chatgpt` uses a synthetic native session and a loopback TLS server
   reached through the real egress tunnel. The fixture checks the ChatGPT
   account and bearer token with an unrelated API key in the environment.
-  Both native cases send synthetic rate-limit headers and verify both
+  The native cases send synthetic rate-limit headers and verify both
   percentages and reset times through the installed CLI's rollout.
   Use `-run '^TestContract$/^chatgpt$'` for this case alone. Real browser
   sign-in, device login, token rotation and billing require a separate
@@ -53,6 +53,26 @@ the fixture hook once and checks both replies in the transcript.
 - `workspace` runs the same native contract with a named subscription
   and a workspace UUID in the synthetic login. The mixed node runs two
   independently signed-in workspace fixtures through adoption and restart.
+- `edit` and `edit-api` launch subscription and API profiles with workspace writes.
+  Each builds pao and runs its real hook and gate over a private socket.
+  A synthetic provider requests seven native patches in one turn. Check
+  that only the allowed file is created. Inspect the rollout for denial
+  by policy, a target outside the workspace, a malformed gate reply, a
+  timeout, a stopped gate and an unavailable hook executable.
+- `shell` and `shell-api` require Linux sandbox support, make and Python 3.
+  A native patch creates the input to an exactly authorized `make test`.
+  The test reads that input and writes the result in the workspace.
+  It checks for absent agent and provider keys, rejects access to the
+  synthetic login or private fixture file and verifies that an outside
+  write fails. The same turn exercises a denied command, a different
+  make target and the four gate failure cases above.
+- `skills` and `skills-api` launch read-only commands on Linux. Install
+  `zstd` to inspect compressed requests. The first request must include
+  the role and skill index in `AGENTS.md` and omit the skill body. A gated
+  read retrieves the user's override. An exactly approved `touch` fails
+  inside the native sandbox and the hook blocks a patch. The daemon test
+  `TestCodexDraftDeliversTagSkills` covers template selection, tag-based
+  delivery, revocation and preservation of the role.
 - `direct` gives the CLI a generated API key for a local HTTP server.
 - `injected` gives the CLI the placeholder and trust bundle from pao's
   open egress proxy. The proxy maps `a.test:443` to a local TLS server
@@ -118,7 +138,7 @@ PAO_LIVE_CONFIG=/absolute/path/to/pao.yaml PAO_LIVE_AGENTS=research \
 | Daemon adoption | Record the pane PID privately through tmux's display-message command with format `#{pane_pid}`. [Restart the service](../running.md) with tmux preserved. Verify the same PID and running agent, then probe again. |
 | Headless and reauthentication | Stop the test agent. Use the same private home and file store for `codex logout`. Verify start fails and `pao agents --all` gives the correct workspace and home. Run that command with `--device-auth` privately. Start again and probe. Verify the diagnostic clears. If browser login is unavailable, begin with device login and repeat after logout. |
 | Concurrent isolation | Start a second independently signed-in agent in a different workspace. Check each selected workspace privately. Run one probe with `PAO_LIVE_AGENTS=research,second` while both agents run. |
-| Confined egress | On a [confinement-capable host](../permissions.md), set the disposable agent to auto before restart and use a closed egress policy with no extra hosts. Verify `pao agent mode research` reports no fallback to ask. Probe before and after daemon adoption. Verify the agent proxy permits the subscription hosts and denies an unlisted test destination using the node's network diagnostics. Restore the original mode and restart. |
+| Confined egress | On a [confinement-capable host](../permissions.md), set the disposable agent to auto before restart and leave the profile pass list empty. Verify `pao agent mode research` reports no fallback to ask. Probe before and after daemon adoption. Verify the proxy permits the subscription hosts and a public test destination, refuses a private address, and logs successful connections with the agent, run, host and port. Restore the original mode and restart. |
 
 Stop test agents and sign out of disposable homes when finished. Retain
 only the pao revision, Codex, tmux and Go versions, and a pass, fail or
@@ -484,16 +504,18 @@ PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
 
 The test builds pao and runs each server through `egress-exec`.
 Codex uses its built-in provider and native renewal URL. Test-only
-dialers connect the allowed hostnames to local TLS fixtures. PAO
+resolvers map the simulated routes to numeric addresses and test dialers
+connect only to local TLS fixtures. PAO
 passes the encrypted connections through without injecting credentials.
-The writer can reach chatgpt.com and auth.openai.com. The reader can
+Under these fixture routes the writer can reach chatgpt.com and
+auth.openai.com. The reader can
 reach only chatgpt.com. Its private home has a read-only bind mount of
 the writer's synthetic login file.
 
 Each inference fixture waits for the other role to use the old bearer
 before returning simulated expiry. Both roles must have completed a
-turn before this barrier. The reader's native renewal refusal must
-appear before the test makes any explicit retry probes.
+turn before this barrier. After expiry the reader must try to resolve
+the issuer before the test makes any explicit retry probes.
 
 Results from three runs on Linux with Codex 0.179.0 and tmux 3.4
 
@@ -502,19 +524,19 @@ Results from three runs on Linux with Codex 0.179.0 and tmux 3.4
 | Initial authenticated inference and simultaneous expiry | Both roles |
 | Successful token exchanges across one generation | Exactly one |
 | Writer recovery | Login inode replaced and same thread continued |
-| Reader renewal | Native request and two further tunnel probes denied |
-| Empty allowlist | Both hosts denied |
+| Reader renewal | Issuer lookup observed and two tunnel probes denied |
+| All fixture destinations resolve to loopback | Both hosts denied |
 | Missing socket argument | Refused before the child ran |
 | Reader fallback probe to api.openai.com | Denied |
 | Restart reader with a new mount and resume by exact ID | First answer retained and new turn authenticated |
 | Synthetic access and original refresh markers in rollouts | None found |
 
-**Go for the tested routing only.** Host filtering depends on the
-issuer being separate from every allowed inference destination. A
-pass-through tunnel cannot distinguish paths on the same host. Verify
-actual workspace routing before enabling any profile. The fallback
-and retry probes exercise the policy directly. They do not enumerate
-every possible provider route.
+**Production limitation.** Since ADR 0125, public destinations pass
+by default. The profile pass list cannot restrict renewal to one writer.
+This test maps unavailable routes to loopback and checks that the
+proxy rejects those inward connections. It counts reader issuer lookups
+and checks refusal separately with explicit CONNECT probes. It does
+not establish production isolation. Keep shared logins disabled.
 
 The reader's expired turn was interrupted. The test sent a new prompt
 after resume and never automatically replayed the old one. Production
