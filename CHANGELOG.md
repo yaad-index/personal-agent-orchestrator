@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.19.0...pao-v0.19.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ui:** mark only a task's one-off as temporary ([#687](https://github.com/yaad-index/personal-agent-orchestrator/issues/687)) ([95ff1aa](https://github.com/yaad-index/personal-agent-orchestrator/commit/95ff1aafc38a8d556283ce8736e66233dfe0496d)), refs [#569](https://github.com/yaad-index/personal-agent-orchestrator/issues/569)
+
 ## [0.19.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.18.1...pao-v0.19.0) (2026-12-22)
 
 
