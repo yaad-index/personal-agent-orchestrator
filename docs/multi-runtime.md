@@ -50,6 +50,78 @@ from the launch and requires a successful native login check. A plain
 `codex` command still selects API billing. Stop an existing agent before
 switching modes and log out of the private home before retiring it.
 
+### Allow patches in a configured workspace
+
+To let a configured agent edit files in a dedicated, trusted working
+directory, append `--sandbox workspace-write` to its startup command.
+For example, use the subscription template above with this startup block.
+
+```yaml
+startup:
+  command: codex -c forced_login_method=chatgpt --sandbox workspace-write
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+```
+
+If you specify a model, put `--model MODEL` before the sandbox option.
+API profiles can also append the sandbox option to their existing
+command. The option does not change the billing method. Choose a model
+that provides the native `apply_patch` tool in your installed Codex CLI.
+A model without that tool cannot edit through this path. Pao does not
+switch models or enable a shell as a fallback.
+
+Stop and restart the agent after changing the template. Attach and
+review the changed hook before sending work. The hook passes each
+native `apply_patch` action to pao with the full patch in `command`.
+One action can create, modify or delete multiple files. Use the
+`apply_patch` tool name for gate rules. Rules for `Write`, `Edit` and
+`Bash` do not cover it. Treat the patch content as sensitive when
+choosing who can see approval requests.
+
+Codex runs with native approvals set to `never` in this profile. It
+rejects patches outside the workspace without prompting to expand
+access. Pao still applies its [permission modes](permissions.md) and
+gate rules. An allowed patch can run without interaction. Configured
+agents do not receive a one-off task's [standing authorization](tasks.md#running-unattended).
+Use this only for reviewed projects and trusted agents. Project
+settings are still inherited. Shell tools remain disabled, so this
+option alone does not let the agent run a test command.
+
+### Run commands in a configured workspace
+
+On a Linux node, append `--enable shell_tool` after the workspace option
+to let a trusted configured agent apply a patch and run a test in one turn.
+
+```yaml
+startup:
+  command: codex -c forced_login_method=chatgpt --sandbox workspace-write --enable shell_tool
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+```
+
+Use a dedicated directory with its real absolute path, separate from
+the node user's private Codex state. Stop the old agent, restart and
+review the changed hook. Keep the existing provider and model selection.
+The adapter translates these two options into a custom Codex permissions
+profile. It allows workspace writes and minimal system reads, including
+the native Codex executable, with networking disabled for commands.
+Use a native Linux executable or the npm distribution on the node PATH.
+User-installed tools, dependency caches and toolchains outside the
+workspace may be unavailable. Prepare dependencies in the workspace.
+The adapter disables shell snapshots, login shells and interactive TTY
+input and selects core environment variables for commands.
+
+Pao checks the native command as `Bash` in the configured directory.
+Use the normal [command approvals](permissions.md) for unattended work.
+For example, an exact approval for `make test` covers that invocation.
+A different target needs its own authorization. The patch and command
+are separate gate decisions. An approved build can execute **any code
+in the project**, including a Makefile the agent just edited. Review
+the project, its inherited settings and its tools before granting access.
+Keep secrets out of the workspace. The command sandbox does not isolate
+the Codex process itself, hooks or MCP servers from the node user.
+This profile requires an operator-owned project.
+
 ### Assign named ChatGPT accounts
 
 For one agent you can leave `account` unset and use its private login as
@@ -215,11 +287,11 @@ should continue without replaying the old replies.
 | Credentials | CLI sign-in or supported account login | Native ChatGPT login in the private home or a Responses API key |
 | Workspaces | Configured agents and provisioned recipes | Configured agents only, one trusted workdir per name |
 | Inheritance | The starter template requests isolation across all five categories | Inherits instructions, MCP, skills and settings. Native memories are off and memory mounts are unsupported. |
-| Tools | Supports named exclusions, including the starter defaults | Requires an empty exclusion list. Generated settings disable shell tools and web search and request a read-only sandbox. |
+| Tools | Supports named exclusions, including the starter defaults | Requires an empty exclusion list. Read-only by default. Optional workspace patches and a separate shell opt-in. Web search stays disabled. |
 | Output | Project JSONL transcripts | One active rollout in the private home. Relaunch archives prior sessions without pruning. |
 
 Both use tmux and pao's gate. [Permission modes](permissions.md) govern
-pao decisions. Codex also uses native on-request approval. Auto and skip
+pao decisions. Read-only Codex profiles use native on-request approval. Auto and skip
 cannot accept a new or changed hook. Check tool enforcement with the
 installed version before granting unattended access.
 

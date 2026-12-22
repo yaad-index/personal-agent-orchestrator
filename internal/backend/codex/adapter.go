@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -59,12 +60,23 @@ func subscription(p core.Profile) bool {
 	return strings.HasPrefix(p.Startup.Command, "codex"+chatLogin)
 }
 
-var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?$`)
+const editOption = " --sandbox workspace-write"
+
+const shellOption = " --enable shell_tool"
+
+func shellEnabled(p core.Profile) bool {
+	return strings.HasSuffix(p.Startup.Command, editOption+shellOption)
+}
+func edits(p core.Profile) bool {
+	return shellEnabled(p) || strings.HasSuffix(p.Startup.Command, editOption)
+}
+
+var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?(` + regexp.QuoteMeta(editOption) + `(` + regexp.QuoteMeta(shellOption) + `)?)?$`)
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func (Adapter) Owned(command string) []string {
 	if !startup.MatchString(command) {
-		return []string{"arguments other than codex [-c forced_login_method=chatgpt] [--model MODEL]"}
+		return []string{"arguments other than codex [-c forced_login_method=chatgpt] [--model MODEL] [--sandbox workspace-write [--enable shell_tool]]"}
 	}
 	return nil
 }
@@ -98,7 +110,7 @@ func (a Adapter) LaunchError(p core.Profile, cause error) error {
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
 	var zero backend.Start
 	if !startup.MatchString(p.Startup.Command) {
-		return zero, errors.New("expected codex [-c forced_login_method=chatgpt] [--model MODEL]")
+		return zero, errors.New("expected codex [-c forced_login_method=chatgpt] [--model MODEL] [--sandbox workspace-write [--enable shell_tool]]")
 	}
 	if p.Provisioned || l.Login || l.Memory != "" || len(p.DisabledTools()) != 0 {
 		return zero, errors.New("codex does not support provisioned settings isolation, account login injection, memory mounts or tool exclusions")
@@ -113,11 +125,26 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 		p.Transcript.Format != Name || p.Transcript.Path != a.TranscriptDir(l.Home, p.Workdir) {
 		return zero, errors.New("codex requires an absolute home and workdir and its own transcript directory")
 	}
+	if shellEnabled(p) {
+		dir, err := filepath.EvalSymlinks(p.Workdir)
+		if err != nil {
+			return zero, err
+		}
+		home, err := filepath.EvalSymlinks(l.Home)
+		if err != nil {
+			return zero, err
+		}
+		private := filepath.Join(home, ".pao.codex")
+		if dir != p.Workdir || dir == "/" || dir == private || strings.HasPrefix(private, dir+"/") || strings.HasPrefix(dir, private+"/") {
+			return zero, errors.New("codex shell requires a dedicated canonical workdir separate from private Codex state")
+		}
+	}
 	if err := a.BindTranscript(p); err != nil {
 		return zero, err
 	}
 	provider := `model_provider = "pao"`
-	launch := p.Startup.Command
+	// The native --sandbox preset would override our narrower permission profile.
+	launch := strings.TrimSuffix(p.Startup.Command, editOption+shellOption)
 	prepare := `: "${OPENAI_API_KEY:?missing provider key}"`
 	if subscription(p) {
 		home := filepath.Join(p.Transcript.Path, "live")
@@ -162,17 +189,47 @@ env_key = "OPENAI_API_KEY"
 wire_api = "responses"`, endpoint)
 	}
 	// Only the operator's own workdir can be trusted here (ADR-0033).
+	sandbox, approval := `sandbox_mode = "read-only"`, "on-request"
+	if edits(p) {
+		sandbox, approval = `sandbox_mode = "workspace-write"`, "never"
+		// Keep PAO as the approval path. A changed hook command requires
+		// fresh operator review before the first writable session.
+		l.Hook = editHookEnv + "=1 " + l.Hook
+		launch += " --ask-for-approval never -c features.hooks=true"
+		if shellEnabled(p) {
+			l.Hook = shellHookEnv + "=" + backend.ShellQuote(p.Workdir) + " " + l.Hook
+			sandbox = `default_permissions = "pao"`
+			binary, err := sandboxBinary()
+			if err != nil {
+				return zero, err
+			}
+			provider += fmt.Sprintf(`
+[permissions.pao.filesystem]
+":minimal" = "read"
+%q = "read"
+%q = "write"
+[permissions.pao.network]
+enabled = false`, binary, p.Workdir)
+			launch += " -c default_permissions=pao -c features.shell_tool=true -c features.unified_exec_tty=false" +
+				" -c features.shell_snapshot=false -c features.shell_snapshot_v2=false" +
+				" -c allow_login_shell=false -c shell_environment_policy.inherit=core"
+		} else {
+			launch += " -c features.shell_tool=false" +
+				" -c 'sandbox_workspace_write.writable_roots=[]' -c sandbox_workspace_write.exclude_slash_tmp=true" +
+				" -c sandbox_workspace_write.exclude_tmpdir_env_var=true"
+		}
+	}
 	config := fmt.Sprintf(`check_for_update_on_startup = false
-sandbox_mode = "read-only"
-approval_policy = "on-request"
+%s
+approval_policy = %q
 web_search = "disabled"
 %s
 [features]
-shell_tool = false
+shell_tool = %t
 memories = false
 [projects.%q]
 trust_level = "trusted"
-`, provider, p.Workdir)
+`, sandbox, approval, provider, shellEnabled(p), p.Workdir)
 	hook := map[string]any{
 		"type":    "command",
 		"command": l.Hook + " || exit 2",
@@ -256,4 +313,28 @@ func (a Adapter) LoginIssue(p core.Profile) string {
 func failedLogin(home string) bool {
 	fi, err := os.Lstat(filepath.Join(home, loginFailed))
 	return err == nil && fi.IsDir()
+}
+
+// Linux re-execs the native Codex binary inside the sandbox. The npm
+// launcher is a JS wrapper, with the executable in a platform package.
+func sandboxBinary() (string, error) {
+	path, err := exec.LookPath("codex")
+	if err != nil {
+		return "", err
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Base(path) == "codex.js" {
+		pkg := filepath.Dir(filepath.Dir(path))
+		for _, root := range []string{filepath.Join(pkg, "node_modules", "@openai"), filepath.Dir(pkg)} {
+			matches, err := filepath.Glob(filepath.Join(root, "codex-linux-*", "vendor", "*", "bin", "codex"))
+			if err == nil && len(matches) == 1 {
+				return filepath.EvalSymlinks(matches[0])
+			}
+		}
+		return "", errors.New("cannot locate the native Codex binary for workspace shell access")
+	}
+	return path, nil
 }
