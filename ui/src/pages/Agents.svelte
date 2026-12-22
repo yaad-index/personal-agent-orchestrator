@@ -233,7 +233,7 @@
     <button class="d-btn d-btn-ghost d-btn-sm" onclick={load}>Refresh</button>
   </div>
 
-  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
+  {#if error}<div class="d-alert d-alert-error d-alert-soft wrap-any" role="alert">{error}</div>{/if}
   {#if notice}<div class="d-alert d-alert-success d-alert-soft" role="status">{notice}</div>{/if}
 
   {#if !loaded}
@@ -246,7 +246,10 @@
         <li class="d-card d-card-border bg-base-100 shadow-xs">
           <div class="d-card-body gap-3 p-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h2 class="wrap-any min-w-0 text-base font-semibold">{a.name}</h2>
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <h2 class="wrap-any min-w-0 text-base font-semibold">{a.name}</h2>
+                <span class="d-badge d-badge-sm d-badge-outline">{a.backend}</span>
+              </div>
               <div class="flex max-w-full flex-wrap items-center gap-1">
                 <span class={["d-badge d-badge-sm h-auto min-h-5 max-w-full py-0.5",running(a) ? "d-badge-success" : "d-badge-ghost"]}>
                   {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.temporary ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}{a.mode && a.mode !== "ask" ? ` · ${a.mode} mode` : ""}
@@ -254,6 +257,12 @@
                 {#if a.stale}<span class="d-badge d-badge-sm d-badge-warning">stale link</span>{/if}
               </div>
             </div>
+            {#if a.login_issue}
+              <details class="d-collapse d-collapse-arrow bg-warning/10">
+                <summary class="d-collapse-title min-h-0 py-2 text-sm font-medium">Sign-in help</summary>
+                <div class="d-collapse-content wrap-any text-sm">{a.login_issue}</div>
+              </details>
+            {/if}
             {#if a.stale}
               <div class="text-xs text-warning">{staleNote}</div>
             {/if}

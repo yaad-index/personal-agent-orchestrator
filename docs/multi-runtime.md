@@ -323,7 +323,10 @@ pao agent start notes
 ```
 
 For a subscription agent, run `pao agent start research` once to prepare
-its private directory. On first use the start stops with a login command.
+its private directory. You can also choose **Start** on the **Agents**
+page. On first use the start stops with a login command. Expand
+**Sign-in help** on the agent’s card to see the current guidance again
+after leaving or refreshing the page.
 Run that command as the node user in a private terminal. The following
 example for an unnamed subscription uses the exact transcript path above, with `/live` appended.
 Use a subshell so your normal CLI keeps its own home.
