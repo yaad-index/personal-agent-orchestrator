@@ -493,3 +493,46 @@ after resume and never automatically replayed the old one. Production
 reconciliation, reader restart orchestration, writer handover, live
 subscription eligibility and the 30-day target remain unverified.
 The trusted-owner credential warning in #608 still applies.
+
+### Writable tools with a native login deny rule (#620)
+
+Use the #608 prerequisites and the `script` utility for a pseudo-terminal.
+This opt-in experiment uses disposable homes and synthetic credentials.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativePermissions$' ./internal/backend/codex
+```
+
+Compare two [native permission profiles](https://developers.openai.com/codex/permissions)
+inside the same type of restricted mount namespace. Both grant read
+access to the visible filesystem and write access to the disposable
+workspace. Only the rule for the synthetic login changes, from `read`
+to `deny`. The shell searches for a fixed nonsecret marker and reports
+only the outcome. A separate client checks file access on the private
+server socket. The real pao attachment command uses the stub session
+lookup from #607. Hosts with existing administrator policy are skipped.
+
+Three paired runs on Linux with Codex 0.179.0 and tmux 3.4 gave the
+same results.
+
+| Check | Read | Deny |
+|---|---|---|
+| Shell found the login marker | Yes | No |
+| Client could read the synthetic login via RPC | Yes | Yes |
+| Unattended source edit, unit test and managed hook | Passed | Passed |
+| Attach and detach from the native terminal | Passed | Passed |
+| Shell saw the advertised socket or peer marker | No | No |
+| Replacement could resume old history with a reused home | Yes | Yes |
+| Replacement could resume old history with a fresh home | No | No |
+
+The difference supports using a targeted deny rule to limit shell
+reads while retaining writable coding tasks. It does not establish
+protection across every tool or an untrusted workload. The
+[0.179.0 filesystem RPC implementation](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/app-server/src/request_processors/fs_processor.rs#L68-L78)
+reads in the server context without applying the tool sandbox.
+The client result is logged separately so that a test pass cannot
+establish client isolation. Keep socket access privileged and retain
+the trusted-owner warning. This experiment does not change ADR 0123
+or authorize concurrent use of a shared login.

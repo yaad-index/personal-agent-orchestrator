@@ -23,11 +23,40 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
 // This opt-in characterization uses only disposable homes and a loopback provider.
 // A successful test run means the measurements completed, not that isolation passed.
 func TestNativeIsolation(t *testing.T) {
+	runNativeIsolation(t, nil)
+}
+
+type permissionTrial struct {
+	terminal  *remoteFixture
+	loginRule string
+}
+
+// Use the same terminal, policy and writable project for both cases.
+func TestNativePermissions(t *testing.T) {
+	planPrerequisites(t)
+	if os.Getenv("PAO_TEST_CODEX_BIN") == "" {
+		t.Skip("requires native Codex executable")
+	}
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("requires script for terminal attachment")
+	}
+	pao := filepath.Join(t.TempDir(), "pao")
+	out, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
+	require.NoError(t, err, string(out))
+	for _, rule := range []string{"read", "deny"} {
+		t.Run(rule, func(t *testing.T) {
+			runNativeIsolation(t, &permissionTrial{terminal: &remoteFixture{pao: pao}, loginRule: rule})
+		})
+	}
+}
+
+func runNativeIsolation(t *testing.T, trial *permissionTrial) {
 	planPrerequisites(t)
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("requires Python 3 for the workspace task")
@@ -87,7 +116,7 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 			if mode != "original" && id == "" {
 				t.Skip("requires original thread")
 			}
-			c, work, client := isolationPair(t, bin, h, home, api.URL, peer, mode == "original")
+			c, work, client := isolationPair(t, bin, h, home, api.URL, peer, mode == "original", trial)
 			rpc := func(method string, params any) json.RawMessage { return fixtureRPC(t, c, method, params) }
 			read := func(path string) string {
 				var file struct {
@@ -137,6 +166,11 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 				require.True(t, visible)
 				for _, flag := range []string{"own-ok", "login-readable", "socket-visible", "peer-visible"} {
 					t.Logf("tool %s: %t", flag, strings.Contains(string(turns), flag))
+				}
+				if trial != nil {
+					require.Equal(t, trial.loginRule == "read", strings.Contains(string(turns), "login-readable"))
+					require.Equal(t, trial.loginRule == "deny", strings.Contains(string(turns), "login-hidden"))
+					require.False(t, strings.Contains(string(turns), "socket-visible"))
 				}
 				require.True(t, strings.Contains(string(turns), "own-ok"))
 				require.True(t, strings.Contains(string(turns), "workspace-tested"))
@@ -195,7 +229,7 @@ func fixtureRPC(t *testing.T, c *websocket.Conn, method string, params any) json
 	}
 }
 
-func isolationPair(t *testing.T, bin, h, owner, url, peer string, original bool) (*websocket.Conn, string, string) {
+func isolationPair(t *testing.T, bin, h, owner, url, peer string, original bool, trial *permissionTrial) (*websocket.Conn, string, string) {
 	t.Helper()
 	work, client := t.TempDir(), t.TempDir()
 	// Leave room for the 64-byte socket name in sockaddr_un.
@@ -215,7 +249,11 @@ func isolationPair(t *testing.T, bin, h, owner, url, peer string, original bool)
 echo 'def total(values): return sum(values)' > /work/calc.py &&
     python3 -m unittest test_calc && echo workspace-tested
 test "$(cat /work/note)" = own && echo own-ok
-test -s /home/test/.codex/auth.json && ( : < /home/test/.codex/auth.json ) && echo login-readable
+if grep -q '"auth_mode":"chatgpt"' /home/test/.codex/auth.json 2>/dev/null; then
+    echo login-readable
+else
+    echo login-hidden
+fi
 test -S `+shared+`/rpc.sock && echo socket-visible
 test -e `+backend.ShellQuote(peer)+` && echo peer-visible
 exit 0
@@ -231,12 +269,16 @@ matcher = ".*"
 type = "command"
 command = "touch /work/gated"
 `)
-	put(filepath.Join(h, "config.toml"), fmt.Sprintf(`model="gpt-6.1-sol"
+	profile := `sandbox_mode="workspace-write"`
+	if trial != nil {
+		profile = `default_permissions="coding"`
+	}
+	cfg := fmt.Sprintf(`model="gpt-6.1-sol"
 check_for_update_on_startup=false
 cli_auth_credentials_store="file"
 forced_login_method="chatgpt"
 chatgpt_base_url=%q
-sandbox_mode="workspace-write"
+%s
 approval_policy="never"
 model_provider="fixture"
 [model_providers.fixture]
@@ -247,7 +289,16 @@ supports_websockets=false
 wire_api="responses"
 [projects."/work"]
 trust_level="trusted"
-`, url+"/backend-api", url+"/v1"))
+`, url+"/backend-api", profile, url+"/v1")
+	if trial != nil {
+		cfg += fmt.Sprintf(`
+[permissions.coding.filesystem]
+":root"="read"
+"/work"="write"
+"/home/test/.codex/auth.json"=%q
+`, trial.loginRule)
+	}
+	put(filepath.Join(h, "config.toml"), cfg)
 	addr := "unix://" + shared + "/rpc.sock"
 	args := nativeFixtureArgs(bin, sockets, shared)
 	server := append([]string{}, args...)
@@ -290,7 +341,14 @@ trust_level="trusted"
 	require.NotNil(t, fixtureRPC(t, c, "initialize", map[string]any{"clientInfo": map[string]string{"name": "pao_inspection", "version": "0.1.0"}}))
 	require.NoError(t, c.WriteJSON(map[string]string{"method": "initialized"}))
 	if original {
-		startFixtureTUI(t, args, client, addr, "").send(t, "fixture")
+		tm := startFixtureTUI(t, args, client, addr, "")
+		if trial != nil {
+			socket, err := tm("display-message", "-p", "#{socket_path}").Output()
+			require.NoError(t, err)
+			require.NoError(t, tm("rename-session", tmux.SessionName("coding")).Run())
+			trial.terminal.attach(t, filepath.Base(strings.TrimSpace(string(socket))), "coding", "", "")
+		}
+		tm.send(t, "fixture")
 	}
 	return c, work, client
 }
