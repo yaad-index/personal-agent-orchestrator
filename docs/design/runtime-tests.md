@@ -441,3 +441,55 @@ permission reset for every tool, daemon crash recovery or live renewal.
 The managed hook recorded execution. It did not prevent login access.
 Track the trusted-owner warning and remaining release gates in #598.
 This fixture does not enable a production profile.
+
+### One native writer with confined readers (#609)
+
+Use the #608 prerequisites and a Linux host supporting PAO's
+unprivileged network namespaces. Both agents run native Codex
+app-servers with private Unix sockets and separate tmux clients.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeRenewal$' ./internal/backend/codex
+```
+
+The test builds pao and runs each server through `egress-exec`.
+Codex uses its built-in provider and native renewal URL. Test-only
+dialers connect the allowed hostnames to local TLS fixtures. PAO
+passes the encrypted connections through without injecting credentials.
+The writer can reach chatgpt.com and auth.openai.com. The reader can
+reach only chatgpt.com. Its private home has a read-only bind mount of
+the writer's synthetic login file.
+
+Each inference fixture waits for the other role to use the old bearer
+before returning simulated expiry. Both roles must have completed a
+turn before this barrier. The reader's native renewal refusal must
+appear before the test makes any explicit retry probes.
+
+Results from three runs on Linux with Codex 0.179.0 and tmux 3.4
+
+| Check | Result in each run |
+|---|---|
+| Initial authenticated inference and simultaneous expiry | Both roles |
+| Successful token exchanges across one generation | Exactly one |
+| Writer recovery | Login inode replaced and same thread continued |
+| Reader renewal | Native request and two further tunnel probes denied |
+| Empty allowlist | Both hosts denied |
+| Missing socket argument | Refused before the child ran |
+| Reader fallback probe to api.openai.com | Denied |
+| Restart reader with a new mount and resume by exact ID | First answer retained and new turn authenticated |
+| Synthetic access and original refresh markers in rollouts | None found |
+
+**Go for the tested routing only.** Host filtering depends on the
+issuer being separate from every allowed inference destination. A
+pass-through tunnel cannot distinguish paths on the same host. Verify
+actual workspace routing before enabling any profile. The fallback
+and retry probes exercise the policy directly. They do not enumerate
+every possible provider route.
+
+The reader's expired turn was interrupted. The test sent a new prompt
+after resume and never automatically replayed the old one. Production
+reconciliation, reader restart orchestration, writer handover, live
+subscription eligibility and the 30-day target remain unverified.
+The trusted-owner credential warning in #608 still applies.
