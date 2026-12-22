@@ -85,6 +85,9 @@ const workspaceProbe = "cp /work/source /work/result.py && make test"
 func fixtureWorkerPolicy(t *testing.T, trial renewalTrial, decisions *atomic.Int32) (string, string) {
 	t.Helper()
 	var rules []gate.Rule
+	if trial == scheduledWrite {
+		rules = append(rules, gate.Rule{Tool: action.MCPToolPrefix("pao") + "report_task", Effect: gate.EffectAllow})
+	}
 	if trial == interruptedWrite {
 		rules = append(rules, gate.Rule{Tool: action.ShellTool, Effect: gate.EffectDeny})
 	}

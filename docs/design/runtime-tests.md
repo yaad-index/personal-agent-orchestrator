@@ -679,3 +679,30 @@ This tests an inspection reconnect with a fixed synthetic owner and
 one shell tool. Task ownership, daemon adoption, revocation, every
 repository setting source and provider authorization remain unverified.
 Production temporary recipes remain disabled.
+
+#### Scheduled one-off handoff (#602)
+
+Use the same prerequisites plus zstd to decode local Responses requests.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeScheduled$' ./internal/backend/codex
+```
+
+A due operator schedule creates one task across repeated passes. The
+dispatcher requests a temporary worker while the fixture replaces the
+previous server after a synthetic credential refresh. The fixture supplies
+the worker at the OneOffs interface and simulates account headroom.
+The dispatcher delivers the brief through the existing tmux driver.
+
+This case adds one authenticated local pao MCP server. Only `report_task`
+is enabled and preapproved in the native client. The managed hook and
+pao task service still check the request. The shell uses the existing
+exact command rules. The test checks the build, native tool discovery,
+completion through MCP, transcript replay, archival and harvested code.
+Canceling during startup must prevent delivery and leave no rollout or
+result file. Both cases check worker removal and token revocation.
+
+This exercises the dispatcher with a test launcher. Production recipe
+admission, daemon restart and live subscription behavior remain unverified.
