@@ -120,7 +120,11 @@ func (a Adapter) Ready(p core.Profile) bool {
 	if err != nil || len(hookState(home, config)) == 0 {
 		return false
 	}
-	// A daemon restart must not adopt a session under a changed billing mode.
+	// A daemon restart must not adopt a session under changed write access
+	// or a different billing mode.
+	if edits(p) != bytes.Contains(config, []byte(`sandbox_mode = "workspace-write"`)) {
+		return false
+	}
 	native := bytes.Contains(config, []byte(`forced_login_method = "chatgpt"`))
 	if native != subscription(p) || (native && checkLoginFile(home) != nil) {
 		return false
