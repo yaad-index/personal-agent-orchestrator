@@ -28,7 +28,7 @@ func TestHookFailureAndChangedTrust(t *testing.T) {
 		return strings.TrimPrefix(s.Env[0], "CODEX_HOME=")
 	}
 	home := launch()
-	require.False(t, table.Ready(p))
+	require.False(t, table.Ready(p, l))
 	rw, ro := table.HomeBinds(p, l.Home)
 	require.Equal(t, []string{home}, rw)
 	require.Equal(t, []string{filepath.Join(home, "hooks.json")}, ro)
@@ -50,12 +50,12 @@ func TestHookFailureAndChangedTrust(t *testing.T) {
 	// A synthetic entry tests state handling, never passed to a CLI.
 	state := "[hooks.state.\"" + ro[0] + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(state), 0600))
-	require.True(t, table.Ready(p))
+	require.True(t, table.Ready(p, l))
 	require.Equal(t, home, launch())
-	require.True(t, table.Ready(p))
+	require.True(t, table.Ready(p, l))
 	l.Hook = "changed"
 	require.Equal(t, home, launch())
-	require.False(t, table.Ready(p), "the new command must be reviewed")
+	require.False(t, table.Ready(p, l), "the new command must be reviewed")
 }
 
 func TestFollowWaitsForAnUnambiguousRollout(t *testing.T) {
@@ -157,16 +157,16 @@ func TestSubscriptionLogin(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "private fixture", string(data))
 	}
-	require.False(t, a.Ready(p))
+	require.False(t, a.Ready(p, l))
 	f, err := os.OpenFile(filepath.Join(dir, "config.toml"), os.O_APPEND|os.O_WRONLY, 0600)
 	require.NoError(t, err)
 	_, err = f.WriteString("\n[hooks.state.\"" + filepath.Join(dir, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	require.True(t, a.Ready(p))
-	require.False(t, a.Ready(api), "do not adopt a subscription session as an API session")
+	require.True(t, a.Ready(p, l))
+	require.False(t, a.Ready(api, l), "do not adopt a subscription session as an API session")
 	require.NoError(t, os.Remove(auth))
-	require.False(t, a.Ready(p))
+	require.False(t, a.Ready(p, l))
 }
 
 func TestSubscriptionRequiresNativeLoginBeforeLaunch(t *testing.T) {
@@ -236,7 +236,7 @@ func TestWorkspaceBinding(t *testing.T) {
 	_, err = f.WriteString("\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	require.True(t, a.Ready(p))
+	require.True(t, a.Ready(p, l))
 	for _, change := range []func(*core.Profile){
 		func(q *core.Profile) { q.Account = "other" },
 		func(q *core.Profile) { q.WorkspaceID = "22222222-2222-4222-8222-222222222222" },
@@ -244,13 +244,13 @@ func TestWorkspaceBinding(t *testing.T) {
 	} {
 		q := p
 		change(&q)
-		require.False(t, a.Ready(q))
+		require.False(t, a.Ready(q, l))
 		_, err = a.Command(q, l)
 		require.ErrorContains(t, err, "fresh workdir")
 	}
 	_, err = a.Command(p, l)
 	require.NoError(t, err)
-	require.True(t, a.Ready(p))
+	require.True(t, a.Ready(p, l))
 	data, err := os.ReadFile(filepath.Join(home, "auth.json"))
 	require.NoError(t, err)
 	require.Equal(t, "original", string(data))
@@ -304,9 +304,52 @@ func TestAdoptionRechecksWorkspaceBoundary(t *testing.T) {
 	require.NoError(t, err)
 	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
 	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
-	require.True(t, table.Ready(p))
+	require.True(t, table.Ready(p, l))
 	require.NoError(t, os.Rename(p.Workdir, filepath.Join(t.TempDir(), "original")))
 	require.NoError(t, os.Symlink(home, p.Workdir))
-	require.False(t, table.Ready(p))
+	require.False(t, table.Ready(p, l))
 	require.ErrorContains(t, table.BindTranscript(p), "dedicated")
+}
+
+func TestReadinessRequiresCurrentHook(t *testing.T) {
+	for _, change := range []string{"missing", "replaced", "link", "command", "timeout", "disabled", "config-link", "hardlink"} {
+		t.Run(change, func(t *testing.T) {
+			p, l := fixture(t, t.TempDir())
+			table := backend.Table{Name: Adapter{}}
+			_, err := table.Command(p, l)
+			require.NoError(t, err)
+			home := filepath.Join(p.Transcript.Path, "live")
+			hook := filepath.Join(home, "hooks.json")
+			cfg := filepath.Join(home, "config.toml")
+			// Synthetic review state is confined to this file-only unit test.
+			state := "[hooks.state.\"" + hook + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
+			require.NoError(t, os.WriteFile(cfg, []byte(state), 0600))
+			require.True(t, table.Ready(p, l))
+			switch change {
+			case "missing":
+				require.NoError(t, os.Remove(hook))
+			case "replaced":
+				require.NoError(t, os.WriteFile(hook, []byte(`{"hooks":{}}`), 0600))
+			case "hardlink":
+				require.NoError(t, os.Link(hook, hook+".alias"))
+			case "link", "config-link":
+				path := hook
+				if change == "config-link" {
+					path = cfg
+				}
+				require.NoError(t, os.Rename(path, path+".old"))
+				require.NoError(t, os.Symlink(path+".old", path))
+			case "command":
+				l.Hook = "changed"
+			case "timeout":
+				l.HookTimeout += time.Second
+			case "disabled":
+				require.NoError(t, os.WriteFile(cfg, []byte(state+"enabled = false\n"), 0600))
+			}
+			require.False(t, table.Ready(p, l))
+			_, err = table.Command(p, l)
+			require.NoError(t, err)
+			require.False(t, table.Ready(p, l), "do not carry forward stale review state")
+		})
+	}
 }

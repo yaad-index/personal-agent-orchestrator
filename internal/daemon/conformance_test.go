@@ -183,6 +183,38 @@ func TestRuntimeConformance(t *testing.T) {
 	}
 }
 
+func TestAdoptionRejectsReplacedGate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+	})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	pid := panePID(t, n, "research")
+	token := agentToken(t, n, "research")
+	hooks := filepath.Join(n.cfg.Profiles[0].Transcript.Path, "live", "hooks.json")
+	original, err := os.ReadFile(hooks)
+	require.NoError(t, err)
+	n.stop(t)
+	require.NoError(t, os.WriteFile(hooks, []byte(`{"hooks":{}}`), 0600))
+	n.runAt(t, strings.TrimPrefix(n.url, "http://"))
+	require.Equal(t, pid, panePID(t, n, "research"))
+	require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
+	rep, err := n.client.Post(ctx, "human", "blocked", "name", "research")
+	require.NoError(t, err)
+	require.Len(t, rep.Results, 1)
+	require.NotEmpty(t, rep.Results[0].Error)
+	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
+	restored, err := os.ReadFile(hooks)
+	require.NoError(t, err)
+	require.Equal(t, original, restored)
+	require.NotEqual(t, pid, panePID(t, n, "research"))
+}
+
 func TestRuntimeConformanceRejectsUnsupportedTools(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
