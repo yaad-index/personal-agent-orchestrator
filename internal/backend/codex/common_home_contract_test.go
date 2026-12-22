@@ -113,11 +113,21 @@ func TestNativeCommonHome(t *testing.T) {
 	if bin == "" {
 		t.Skip("requires native executable")
 	}
-	for _, private := range []bool{false, true} {
-		t.Run(fmt.Sprintf("private-sessions=%t", private), func(t *testing.T) { runCommonHome(t, bin, private) })
+	for _, layout := range []historyLayout{sharedHistory, privateSessions, privateHistory} {
+		t.Run(string(layout), func(t *testing.T) { runCommonHome(t, bin, layout) })
 	}
 }
-func runCommonHome(t *testing.T, bin string, private bool) {
+
+type historyLayout string
+
+const (
+	sharedHistory   historyLayout = "shared"
+	privateSessions historyLayout = "sessions-only"
+	privateHistory  historyLayout = "private-history"
+)
+
+func runCommonHome(t *testing.T, bin string, layout historyLayout) {
+	private := layout != sharedHistory
 	base := t.TempDir()
 	left, _ := fixture(t, base)
 	right, _ := fixture(t, base)
@@ -150,7 +160,7 @@ approval_policy="never"
 			roots[p.Name] = t.TempDir()
 			require.NoError(t, os.Mkdir(filepath.Join(roots[p.Name], "sessions"), 0700))
 		}
-		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], env, calls[p.Name])
+		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], env, calls[p.Name], layout)
 	}
 	config := filepath.Join(home, "config.toml")
 	require.NoError(t, os.WriteFile(config, []byte(cfg), 0600))
@@ -160,6 +170,8 @@ approval_policy="never"
 	plane := control.New(driver, control.WithCommand(func(p core.Profile) (string, []string, error) { return commands[p.Name], nil, nil }))
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
+	// Keep the isolated tmux server up between the last kill and relaunch.
+	require.NoError(t, driver.NewSession(ctx, "keeper", base, "exec sleep 65", nil))
 	defer func() {
 		if t.Failed() {
 			for _, p := range profiles {
@@ -207,6 +219,36 @@ approval_policy="never"
 		for _, p := range profiles {
 			require.NoError(t, plane.Kill(ctx, p))
 			require.NoError(t, os.Remove(filepath.Join(p.Workdir, "started")))
+		}
+	}
+	// Inspect the native picker without its normal working-directory filter.
+	// A filtered picker alone cannot establish file isolation.
+	for _, p := range profiles {
+		require.NoError(t, driver.NewSession(ctx, p.Name, p.Workdir, commands[p.Name]+" resume --all", nil))
+		require.Eventually(t, func() bool {
+			pane, _ := driver.Capture(ctx, p.Name)
+			if !strings.Contains(pane, "Resume a previous session") || strings.Count(pane, prompts[p.Name]) != 2 {
+				return false
+			}
+			for name, query := range prompts {
+				if name == p.Name {
+					continue
+				}
+				if layout == sharedHistory && strings.Count(pane, query) != 2 {
+					return false
+				}
+				if layout == privateHistory && strings.Contains(pane, query) {
+					return false
+				}
+			}
+			return true
+		}, 5*time.Second, 100*time.Millisecond)
+		require.NoError(t, driver.KillSession(ctx, p.Name))
+	}
+	checkHistoryFiles(t, home, prompts, layout, "")
+	if private {
+		for name, dir := range roots {
+			checkHistoryFiles(t, dir, prompts, layout, name)
 		}
 	}
 	b, err := os.ReadFile(config)
@@ -315,7 +357,7 @@ func checkCommonStream(t *testing.T, ctx context.Context, home string, p core.Pr
 	return hook.ID
 }
 
-func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string, env []string, calls *atomic.Int32) string {
+func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string, env []string, calls *atomic.Int32, layout historyLayout) string {
 	t.Helper()
 	m := mcp.NewServer(&mcp.Implementation{Name: p.Name, Version: "1"}, nil)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -332,6 +374,11 @@ func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string
 	dir := filepath.Join(p.Workdir, ".codex")
 	require.NoError(t, os.Mkdir(dir, 0700))
 	local := fmt.Sprintf("[mcp_servers.pao]\nurl=%q\nbearer_token_env_var=\"PAO_AGENT_TOKEN\"\nrequired=true\n", srv.URL+"/mcp")
+	if layout == privateHistory {
+		local = `sqlite_home="/opt/private/db"
+log_dir="/opt/private/log"
+` + local
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(local), 0600))
 	policy := filepath.Join(t.TempDir(), "requirements.toml")
 	rules := fmt.Sprintf(`allow_managed_hooks_only=true
@@ -366,9 +413,61 @@ command="cat > gated; grep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > 
 	if root != home {
 		args = append(args, "--bind", filepath.Join(root, "sessions"), "/home/test/.codex/sessions")
 	}
+	if layout == privateHistory {
+		args = append(args, "--bind", root, "/opt/private")
+		for _, file := range []string{"history.jsonl", "session_index.jsonl", "session_index.jsonl.lock"} {
+			path := filepath.Join(root, file)
+			require.NoError(t, os.WriteFile(path, nil, 0600))
+			args = append(args, "--bind", path, "/home/test/.codex/"+file)
+		}
+	}
 	args = append(args, "--chdir", p.Workdir, "--", "/opt/codex", "--model", "gpt-6.1-sol", "--no-daemon", "--no-alt-screen")
 	for i, v := range args {
 		args[i] = backend.ShellQuote(v)
 	}
 	return "exec bwrap " + strings.Join(args, " ")
+}
+
+// Only scan synthetic data. Positive controls ensure the test sees each
+// submitted prompt in its intended history, index and database.
+func checkHistoryFiles(t *testing.T, dir string, prompts map[string]string, layout historyLayout, owner string) {
+	t.Helper()
+	hits := map[string]map[string]bool{}
+	for name := range prompts {
+		hits[name] = map[string]bool{}
+	}
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !d.Type().IsRegular() || d.Name() == "auth.json" {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for name, query := range prompts {
+			if !bytes.Contains(b, []byte(query)) {
+				continue
+			}
+			if (owner != "" && name != owner) || (owner == "" && layout == privateHistory) {
+				t.Errorf("%s marker outside its private history in %s", name, path)
+			}
+			file := d.Name()
+			if strings.Contains(file, ".sqlite") {
+				file = "database"
+			}
+			hits[name][file] = true
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	for name := range prompts {
+		if (layout == privateHistory && name == owner) || (layout != privateHistory && owner == "") {
+			for _, file := range []string{"history.jsonl", "session_index.jsonl", "database"} {
+				require.True(t, hits[name][file], "missing %s prompt in %s", name, file)
+			}
+		}
+	}
 }
