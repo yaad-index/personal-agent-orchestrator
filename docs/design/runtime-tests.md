@@ -1002,3 +1002,36 @@ block the atomic replacement used by [Codex index cleanup](https://github.com/op
 The test covers normal append and relaunch. It leaves archive and
 deletion, credential visibility and renewal, model tool access, the
 production gate and provider authorization for unattended work unverified.
+
+#### Two configured panes renewing a shared login (#707)
+
+Using the private history layout above, run
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=1 -tags contract,spike -v \
+  -run '^TestNativePairedExpiry$' ./internal/backend/codex
+```
+
+The test waits for both foreground requests to present the original
+bearer. A loopback issuer accepts one synthetic refresh grant. No PAO
+component reads or distributes the replacement. Background requests
+from other models get a fixture reply so they cannot trigger this race.
+
+- **Staggered expiry.** The second pane receives its 401 after the first
+  pane has used the replacement. One exchange suffices. Both turns
+  finish and both panes pass the gate and transcript checks.
+- **Simultaneous expiry.** The issuer holds its first response until it
+  receives the same grant twice. It rejects the duplicate. One pane
+  completes its turn. The other displays a sign-in error before reaching
+  the tool hook. Once the peer has used the replacement, a distinct
+  prompt succeeds in the affected pane without a restart or login.
+  Streaming and replay show the interrupted prompt, the new prompt
+  and only the new answer.
+
+Both cases also start fresh panes and check that they use the renewed
+login. A passing simultaneous test reproduces an interrupted turn.
+The fixture deliberately keeps the replacement valid after duplicate
+redemption. Real provider behavior, a minimum login lifetime and
+permission to share a subscription across workers remain unverified.
+This test does not authorize automatic replay of interrupted tasks.
