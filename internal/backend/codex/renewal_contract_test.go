@@ -187,10 +187,11 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 				}
 				if scheduled != nil && !scheduled.allowance.Reset.IsZero() {
 					reset := scheduled.allowance.Reset
-					w.Header().Set("x-codex-primary-used-percent", "100")
 					if scheduled.allowance.WeeklyOnly {
+						w.Header().Set("x-codex-primary-used-percent", "100")
 						w.Header().Set("x-codex-primary-window-minutes", "10080")
 					} else {
+						w.Header().Set("x-codex-primary-used-percent", "101.5")
 						w.Header().Set("x-codex-primary-window-minutes", "300")
 
 						w.Header().Set("x-codex-secondary-used-percent", "15")

@@ -56,6 +56,12 @@ windows and shows each reset time when available. It makes no extra
 provider request. Token counts alone say nothing about the allowance.
 The two-window reader requires both windows.
 
+The [Codex protocol](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/protocol/src/protocol.rs#L2805-L2813)
+allows usage above 100%. Both Codex readers treat 100% or more as
+zero remaining for that window. The reset time and the other window’s
+balance still apply. A rule that weighs the spent window holds new
+work even if an earlier report showed spare capacity.
+
 For `codex-subscription-weekly`, pao accepts exactly one weekly window
 (10,080 minutes) in either position. The default rule weighs the week.
 A rule that explicitly requires `five_hour` blocks dispatch even before

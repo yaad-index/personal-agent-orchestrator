@@ -808,9 +808,10 @@ Reopening the book after completion or cancellation must still show
 that reservation. The clock and provider are synthetic.
 
 The `stale-before-reset` case sends rate-limit headers on the first
-worker's final answer. The installed CLI writes a spent five-hour
-window and 85% remaining for the week. A live follower reads the
-rollout. After reopening the book with a one-hour stale limit, the
+worker's final answer. The synthetic provider reports 101.5% usage
+for the five-hour window and 15% for the week. A live follower reads
+the installed CLI's rollout and must report zero and 85% remaining,
+respectively. After reopening the book with a one-hour stale limit, the
 dispatcher must still hold the task one second before the five-hour
 reset. At reset the next worker runs the scheduled build and reports
 completion. The fixture advances the budget clock only.
