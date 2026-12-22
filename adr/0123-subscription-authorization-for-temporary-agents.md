@@ -21,132 +21,101 @@ test established that the provider supports that combination.
 
 ## Decision
 
-**Hold production implementation.** Propose a local, single-owner integration
-using pao's own Sign in with ChatGPT registration. Proceed only after the
-provider support question below is resolved and the operator accepts this
-ADR. Keep the existing configured-agent login and explicit API modes
-unchanged. Never substitute one for the other.
+Use [native Codex sign-in](https://developers.openai.com/codex/auth/)
+for a local, single-owner deployment. Codex owns sign-in, storage,
+renewal and logout. pao starts the installed CLI and manages the agent
+lifecycle. It never parses, copies, distributes or refreshes subscription
+credentials. This path requires no pao OAuth registration, central
+credential process or bearer-injecting proxy. Existing configured agents
+and explicit API modes keep their current behavior. A subscription
+failure must never select API billing.
 
-1. **Authorize pao and its owner.** Use the [open-source registration
-   flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
-   with pao's own identity, a stable installation ID, browser consent,
-   state and PKCE. Validate the returned identity, issued client ID,
-   selected workspace and granted plan and offline permissions before
-   activating the binding. Keep a pending sign-in separate. The owner
-   must see the privacy notice, intended usage and controls before consent.
-   Require separate, revocable opt-in for each scope of background work.
-   Make plan use available without a fee from pao.
+### First implementation step
 
-2. **Check who caused the work.** Bind the grant to the authenticated
-   pao user, provider subject, workspace, registration and local host.
-   Preserve the initiating identity across delivery, scheduling, delegation,
-   retries and adoption. Check that binding at dispatch and on each provider
-   request. A tag, operator privilege or access to a shared channel cannot
-   authorize another person's work. Refuse ambiguous triggers, shared
-   service accounts and mesh forwarding. An owner's authorized schedule
-   can continue while the owner is away. Disabling consent stops new work
-   and invalidates outstanding worker access.
+Start with one owner-authorized Codex home and one active worker.
+The operator signs in through Codex. The adapter verifies native ChatGPT
+login without collecting tokens. Acquire exclusive use of the home
+before starting a server. A busy home stays busy until the previous
+server exits or is safely adopted. A node restart alone cannot release
+it. Refuse an interactive login prompt during unattended execution.
 
-3. **One writer owns renewal.** Keep the grant in protected, owner-controlled
-   local storage outside agent homes, mounts, logs and harvests. Only the
-   node's account manager may exchange or revoke it. Serialize renewal
-   across processes per grant, recheck the generation under the lock,
-   respect the earliest refresh time and atomically persist the replacement
-   before publishing it. Recheck ownership after waiting. A crash before
-   publication reloads the durable state. If the exchange may have succeeded
-   but the replacement was lost, suspend the grant and require recovery.
-   Never replay a possibly consumed refresh token. Bound retries on
-   unambiguous transient failures. On revocation, expired grants or
-   identity mismatch, stop delivery and show the owner how to reconnect.
-   On disconnect, block locally first, follow the [revocation procedure](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
-   and report any unconfirmed remote revocation.
+Run a separate Codex app-server for the worker. Give it a private Unix
+socket, a private socket backing directory, and only its own workspace.
+Run the native Codex TUI with `--remote` in the agent's tmux session.
+Keep `pao attach`, terminal input, managed hooks and transcript ownership
+under the existing adapter contract. No public listener is needed.
 
-4. **Limit each request.** If the provider confirms this delivery model,
-   give each confined worker a distinct short-lived proxy placeholder.
-   Bind it to one launch and invalidate it on teardown. Only the trusted
-   runtime may submit model traffic. A tool with arbitrary access to the
-   same endpoint and placeholder could turn this into a general API.
-   Demonstrate that separation before enabling a recipe. Reuse the egress
-   proxy with a dedicated rule for authenticated, eligible
-   [Responses requests](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
-   to `POST https://api.openai.com/v1/responses`. Validate method, authority,
-   exact path, request shape and attribution. Deny redirects, alternate
-   routes, raw tunnels, extra authorization headers and fallback credentials.
-   Keep registration, discovery, token exchange and revocation on the
-   manager side. Resolve the current bearer on each request. Preserve
-   active streams, never blindly replay work after a partial response,
-   and pause on unresolved authentication failures. Honor provider limits
-   and credit controls. Never pool accounts, switch on exhaustion or buy
-   credits automatically.
+Exercise native renewal, server restart and worker replacement before
+adding concurrency. Verify that a fresh worker can reuse the native
+login without inheriting the predecessor's conversations, files, tools
+or permissions. A persistent home contains more than credentials.
+Reusing a whole home without proving history isolation fails this test.
+Preserve operator-owned login state on teardown and collect only the
+worker's own files. Do not mount a single auth file across renewal.
 
-5. **Preserve the runtime contract.** The adapter owns provider details,
-   startup checks, managed hooks and transcript selection. The node owns
-   credentials, access, budgets and the gate. Keep tmux input and an
-   independently bound rollout per agent. Enforce 0033 isolation and
-   verify the managed gate before first delivery and reattachment. A
-   prompt, an untrusted marker or the absence of a hook question proves
-   too little. Refuse unsupported tool restrictions or missing confinement.
-   Recheck the durable binding on adoption and leave unverified sessions
-   alone. Collect only the agent's owned files. Ending a worker cannot
-   sign the owner out.
+### Isolation and recovery
 
-## Provider support and release gates
+The shared-server experiment with Codex 0.179.0 allowed a second client
+to list and read the first conversation and read its file. The second
+agent's shell read that file even though its TUI could not see the path
+locally. Separate servers with separate homes, socket directories and
+workspace mounts prevented those reads, including a read by known
+thread ID. These checks used disposable fixtures and a read-only login.
+They did not establish safe concurrent refresh.
 
-The [plan overview](https://developers.openai.com/siwc/token-sharing-open-source/)
-and [eligibility guidance](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites)
-cover participating open-source apps. Include personal Plus and Pro in
-the acceptance matrix. Check actual consent, workspace policy, model
-entitlement and a completed plan-backed request for each supported
-configuration. A plan name, successful login or listed model is insufficient.
-The [terms](https://openai.com/policies/sign-in-with-chatgpt-terms/) require
-user control and restrict storage, sharing and background activity. Limit
-this proposal to a local installation. Remote custody requires a separate
-decision.
+Treat the server and its control socket as privileged. Verify that
+agent tools cannot read the native login, reach the control socket,
+inspect server credentials or access another worker's state. Enforce
+workspace confinement, ADR 0033 settings restrictions and the managed gate before delivery and adoption.
+Bind the owner, workspace, server, socket, tmux session and rollout
+to the instance. Refuse ambiguous adoption. If renewal fails or the
+owner revokes access, pause work and report the need for operator
+action. Never replay a partially completed turn automatically.
 
-OpenAI documents [app-server attribution and renewal](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
-through client initialization, a new process and thread resume. Its
-[preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
-also constrain tools and transport. The local CLI experiment establishes
-no equivalent provider commitment. Before #599–#603, record authoritative
-documentation or written provider confirmation answering this question.
+A second worker must have an independently authorized, isolated native
+home. Never share a writable login or copy a grant to provision one.
+Until concurrent native operation meets the sign-in target, report a
+capacity limit. A single worker cannot establish
+the concurrent-agent baseline.
 
-> May an open-source local app registered under its own name use one
-> consenting owner's plan for concurrent, expressly authorized background
-> tasks through interactive Codex CLI processes in tmux, with its local
-> proxy inserting and renewing the bearer for Responses requests? How must
-> the app identify itself, and is replacing the bearer between requests
-> supported without restarting the CLI?
+### Ownership and provider limits
 
-If the answer is negative or unresolved, keep this route disabled. A
-different mediator or access boundary needs a separate operator decision.
-Operator approval alone cannot establish provider permission.
+Require explicit, revocable owner consent for background work. Preserve
+the initiating identity across delivery, scheduling, retries, delegation
+and adoption. Reject ambiguous triggers, other users and mesh forwarding.
+Stopping consent stops dispatch and active access. Respect plan limits
+and workspace policy. Never pool accounts, switch on exhaustion or buy
+credits automatically.
 
-The [registered client's token reference](https://developers.openai.com/siwc/token-sharing-open-source/token-reference)
-specifies one-hour access tokens and a fresh 30-day refresh lifetime on
-each successful renewal. This is neither a native CLI session guarantee
-nor proof of the sign-in target. For #604, simulate clock boundaries first,
-then observe at least 31 days of authorized normal use. Count every
-required interactive sign-in, including initial authorization, per owner
-and subscription in each rolling 30-day window. Record only redacted
-timestamps, causes and outcomes. Include concurrent work, idle periods,
-real expiry, restart, adoption and respawn. Report explicit revocation
-and operator-initiated logout separately. A second required sign-in
-within a window fails acceptance. Missing evidence blocks release.
-Keep the feature disabled until ownership, costs, containment, continuity
-and the sign-in target are verified.
+## Release gates
 
-## Alternatives and consequences
+Keep temporary subscription profiles disabled pending operator acceptance
+and evidence for the following checks.
 
-- Native per-agent login remains useful for configured agents. Copying
-  tokens, sharing writable homes and pinning a login file cannot provide
-  safe coordinated rotation for temporary agents.
-- Reuse the proxy pattern from 0111. Its direct delivery option and
-  externally renewed long-lived token do not meet this grant's custody
-  requirements.
-- The documented app-server flow remains a candidate if CLI support cannot
-  be established. It requires a separate evaluation of restart, thread
-  continuity and the terminal contract. It is not an implicit fallback.
+- Verify supported native CLI use for the intended unattended workload,
+  applicable terms, workspace permissions and actual plan-backed turns.
+  Record Plus and Pro results separately. Successful test requests alone
+  establish neither provider permission nor ongoing eligibility.
+- Test renewal during normal use and after idle periods, expiry, process
+  crashes, revocation, restart, adoption and temporary worker replacement.
+  Verify credential and transcript isolation with real tool execution.
+- Demonstrate concurrent workers without simultaneous writers to one
+  grant. Count every required interactive sign-in, including initial
+  setup across all homes, per owner and subscription. For #604, simulate
+  clock boundaries and observe at least 31 days of authorized normal use.
+  Record only redacted timestamps, causes and outcomes. Report explicit
+  logout and revocation separately. A second required sign-in within
+  any rolling 30 days fails acceptance. Missing evidence blocks release.
 
-This decision leaves temporary subscription profiles unavailable pending
-evidence. If no supported route satisfies the baseline, report a no-go
-and return the future of Codex support to the operator.
+## Alternatives
+
+- A shared server simplifies renewal but failed cross-agent isolation.
+- The [registered application flow](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
+  would make pao responsible for consent, grant storage, renewal and
+  server replacement. Synthetic rotation worked, but default shell
+  snapshots contained access tokens. This route is out of scope.
+- Proxy injection also worked with synthetic credentials. It adds
+  credential handling and does not establish support for native use.
+
+If native operation cannot meet the baseline, report a no-go to the
+operator before pursuing another authentication architecture.
