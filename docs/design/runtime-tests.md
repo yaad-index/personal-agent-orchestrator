@@ -706,3 +706,44 @@ result file. Both cases check worker removal and token revocation.
 
 This exercises the dispatcher with a test launcher. Production recipe
 admission, daemon restart and live subscription behavior remain unverified.
+
+#### Workspace access tokens (#655)
+
+[OpenAI's access-token guide](https://learn.chatgpt.com/docs/enterprise/access-tokens)
+covers trusted local automation through the CLI and app-server on ChatGPT
+Business and Enterprise. The workspace must permit token creation and
+local Codex use. Expiration depends on workspace policy. This route
+uses the workspace member's identity and entitlements. It does not
+establish availability on personal plans.
+
+Use the Linux prerequisites for the serialized worker tests above.
+The test generates a synthetic token. Leave live credentials out of it.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeWorkspaceToken$' ./internal/backend/codex
+```
+
+With Codex 0.179.0 each of two successive workers starts in a fresh
+home. The native CLI reads the synthetic token from stdin through
+`login --with-access-token`. A mismatched workspace must fail without
+creating a login. The matching workspace must pass `login status`.
+Local HTTPS fixtures supply account metadata, an empty managed
+configuration bundle and synthetic model replies. The API host is
+outside the worker's allowed destinations.
+
+The app-server must report the expected user, workspace and native
+personal access token method with no token requested. The trial checks
+the managed hook, separate thread IDs and a gated build in each tmux
+session. It checks launcher arguments, captured output, client files,
+worker files and rollouts for the synthetic token. The sole expected
+storage location is the private native login file, which the test
+removes after each worker stops. The build checks that neither that file
+nor the token environment variable is visible to the command. A simulated
+revocation must make the next native login status check fail.
+
+This measures local behavior. It cannot verify live entitlements, costs,
+permission for a particular workload, revocation during an active turn,
+or the rolling 30-day sign-in target. The server and node user can still
+read the credential. Production temporary recipes remain disabled.
