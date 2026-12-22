@@ -161,13 +161,9 @@ func runRenewal(t *testing.T, serial bool) {
 	// A stable directory survives replacement of both auth.json and the
 	// worker home. Exec in place so the server itself holds the lock.
 	lease := t.TempDir()
-	locked := func(path string, command ...string) []string {
-		return append([]string{"flock", "-n", "-E", "75", "-F", path}, command...)
-	}
 	requireBusy := func() {
 		t.Helper()
-		args := locked(lease, "touch", marker)
-		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), "flock", "-n", "-E", "75", lease, "touch", marker)
 		var exit *exec.ExitError
 		require.ErrorAs(t, cmd.Run(), &exit)
 		require.Equal(t, 75, exit.ExitCode())
@@ -199,9 +195,17 @@ trust_level="trusted"
 			args = append(args, "--ro-bind", filepath.Join(owner, "auth.json"), "/home/test/.codex/auth.json")
 		}
 		server := []string{"/opt/codex", "app-server", "--listen", addr}
+		var sendLease func()
 		if serial {
-			args = append(args, "--ro-bind", lease, "/lease")
-			server = locked("/lease", server...)
+			dir := acquireFixtureLease(t, lease)
+			requireBusy()
+			if home != owner {
+				next := filepath.Join(home, "auth.json")
+				require.NoError(t, unix.Renameat2(unix.AT_FDCWD, login, unix.AT_FDCWD, next, unix.RENAME_NOREPLACE))
+				requireBusy()
+			}
+			sendLease = fixtureLeaseSender(t, sockets, dir)
+			server = append([]string{"python3", "-I", "-c", receiveFixtureLease, shared + "/lease"}, server...)
 		}
 		cmd := exec.Command(pao, append(append(args, "--"), server...)...)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work}
@@ -209,6 +213,10 @@ trust_level="trusted"
 		require.NoError(t, cmd.Start())
 		s := &remoteSession{server: cmd, socket: filepath.Join(sockets, "rpc.sock")}
 		t.Cleanup(s.stop)
+		if serial {
+			sendLease()
+			requireBusy()
+		}
 		s.wait(t)
 		return startFixtureTUI(t, base, t.TempDir(), addr, resume), s
 	}
@@ -228,26 +236,19 @@ trust_level="trusted"
 		requireBusy()
 		first.stop()
 
-		// The namespace may outlive the launcher briefly. Move only the
-		// fixture login after obtaining the same exclusive lock.
-		next := filepath.Join(reader, "auth.json")
-		dir, err := os.Open(lease)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = dir.Close() })
-		require.Eventually(t, func() bool {
-			return unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
-		}, 5*time.Second, 50*time.Millisecond)
-		require.NoError(t, os.Rename(login, next))
-		require.NoError(t, dir.Close())
-		info, err := os.Stat(next)
+		second, successor := start(reader, writerPolicy, "")
+		info, err := os.Stat(filepath.Join(reader, "auth.json"))
 		require.NoError(t, err)
 		require.True(t, os.SameFile(after, info))
-		second, _ := start(reader, writerPolicy, "")
+		require.NoFileExists(t, login)
 		requireBusy()
 		second.send(t, "successor-first")
 		require.NotEqual(t, id, renewalRollout(t, reader, "successor-first", "writer-renewed-answer"))
 		require.Equal(t, int32(1), exchanges.Load())
 		require.Equal(t, int32(1), stale.Load())
+		requireBusy()
+		successor.stop()
+		require.NoError(t, acquireFixtureLease(t, lease).Close())
 	} else {
 		r, server := start(reader, readerPolicy, "")
 		w.send(t, "writer-first")
@@ -337,4 +338,71 @@ func requireTunnelDenied(t *testing.T, policy core.Egress, target string) {
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+}
+
+// Wait for namespace teardown after killing a launcher. Never break a lock
+// on timeout, even if the outer process is already gone.
+func acquireFixtureLease(t *testing.T, path string) *os.File {
+	t.Helper()
+	dir, err := os.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = dir.Close() })
+	require.Eventually(t, func() bool {
+		return unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
+	}, 5*time.Second, 50*time.Millisecond)
+	return dir
+}
+
+// The namespace launcher closes extra descriptors. Send the already locked
+// description over a one-shot socket in the fresh private socket directory
+// before attaching the TUI. Closing the sender must never explicitly unlock.
+func fixtureLeaseSender(t *testing.T, sockets string, dir *os.File) func() {
+	t.Helper()
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(sockets, "lease"), Net: "unix"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	return func() {
+		t.Helper()
+		require.NoError(t, listener.SetDeadline(time.Now().Add(6*time.Second)))
+		conn, err := listener.AcceptUnix()
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+		require.NoError(t, listener.Close())
+		rights := unix.UnixRights(int(dir.Fd()))
+		n, oob, err := conn.WriteMsgUnix([]byte{1}, rights, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		require.Equal(t, len(rights), oob)
+		require.NoError(t, dir.Close())
+	}
+}
+
+const receiveFixtureLease = `
+import os, socket, sys
+with socket.socket(socket.AF_UNIX) as channel:
+    channel.settimeout(6)
+    channel.connect(sys.argv[1])
+    data, fds, flags, _ = socket.recv_fds(channel, 1, 1)
+    if data != b"\x01" or len(fds) != 1 or flags & socket.MSG_CTRUNC:
+        sys.exit(1)
+    os.set_inheritable(fds[0], True)
+os.execv(sys.argv[2], sys.argv[2:])
+`
+
+// A receiver can die after the sender closes its descriptor but before
+// recvmsg. The queued descriptor must fence contenders until disconnect.
+func TestQueuedFixtureLease(t *testing.T) {
+	lease := t.TempDir()
+	sockets := t.TempDir()
+	send := fixtureLeaseSender(t, sockets, acquireFixtureLease(t, lease))
+	receiver, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(sockets, "lease"), Net: "unix"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = receiver.Close() })
+	send()
+	contender, err := os.Open(lease)
+	require.NoError(t, err)
+	defer func() { _ = contender.Close() }()
+	require.ErrorIs(t, unix.Flock(int(contender.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK)
+	require.NoError(t, receiver.Close())
+	require.NoError(t, acquireFixtureLease(t, lease).Close())
 }

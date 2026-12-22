@@ -540,17 +540,17 @@ or authorize concurrent use of a shared login.
 ### Serialized native workers (#624)
 
 Run the [renewal fixture](#one-native-writer-with-confined-readers-609)
-with Linux flock from util-linux available inside the namespace.
+with util-linux flock on the host and Python 3.9+ in the namespace.
 
 ```sh
 PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
   go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativeSerialized$' ./internal/backend/codex
+  -run '^Test(NativeSerialized|QueuedFixtureLease)$' ./internal/backend/codex
 ```
 
 The server inherits an exclusive directory lock through exec. The
 directory is stable across worker homes and independent of auth.json.
-A second invocation of the same lock command must return conflict
+A competing lock command must return conflict
 status 75 without running its payload before and after the simulated
 expiry and again after the tmux client exits. The native server replaces
 the login inode during its single exchange.
@@ -561,9 +561,18 @@ A new server and tmux client must complete a fresh two-message thread
 with a different ID using the renewed login. Both transcripts are
 checked for fixture tokens.
 
-This is an advisory lock between cooperating processes. The fixture
-supplies one lock directory and controls all launches, including the
-gap between moving the login and starting the successor. Production
-would need to bind the directory to a verified subscription, protect
-that entire transition and recover interrupted moves. This test does
-not exercise daemon adoption, revocation or a live subscription.
+#### Continuous handover (#626)
+
+The host acquires the lock before the no-replace rename and passes
+the open directory descriptor through a one-shot Unix socket in the
+worker's private socket directory. The receiver inherits it into Codex
+through exec. Only the lock descriptor crosses this channel. Contenders
+are probed on both sides of the move, after the host closes its copy,
+and while the successor serves turns. TestQueuedFixtureLease checks
+that an unread descriptor keeps the lock until the receiver disconnects.
+
+This advisory lock assumes cooperating processes and a trusted receiver.
+The fixture supplies the directory and starts the client only after the
+handover socket is gone. Production needs verified owner and subscription
+identity, authenticated handover and recovery after interrupted moves.
+This test does not exercise daemon adoption, revocation or live usage.
