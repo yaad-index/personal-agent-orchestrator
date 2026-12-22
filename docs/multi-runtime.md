@@ -371,6 +371,13 @@ Check each reply arrives in the intended chat exactly once. Restart the
 daemon with tmux sessions preserved and try fresh phrases. The sessions
 should continue without replaying the old replies.
 
+A **stale link** badge means pao has yet to confirm a new tool connection
+from that agent. Ask it to use a harmless read tool it already has, then
+refresh **Agents**. In the [local test](design/runtime-tests.md#real-cli-smoke-tests),
+Codex 0.179.0 reconnected when pao had lost the old MCP session. If the
+link still fails, inspect the terminal and restart the agent if needed.
+Check what completed before repeating any interrupted action.
+
 ## Schedule work for research
 
 For budget-gated tasks, assign a [named account](#assign-named-chatgpt-accounts)

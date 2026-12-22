@@ -180,6 +180,7 @@ func runCLI(t *testing.T, mode string) {
 type ToolTrial struct {
 	Handler  http.Handler
 	Policy   *gate.Policy
+	Restart  func()
 	Revoke   func()
 	Schedule *ScheduleTrial
 }
@@ -603,11 +604,12 @@ class TestWork(unittest.TestCase):
 		return
 	}
 	if trial != nil {
-		require.Contains(t, results["call_2"], "granted-result")
-		require.Contains(t, results["call_3"], "denied by policy")
+		require.Contains(t, results["call_2"], "granted-allowed-first")
+		require.Contains(t, results["call_3"], "granted-allowed-second")
 		require.Contains(t, results["call_4"], "denied by policy")
-		require.Contains(t, results["call_5"], "no operator is configured")
-		require.Contains(t, results["call_6"], "unknown tool")
+		require.Contains(t, results["call_5"], "denied by policy")
+		require.Contains(t, results["call_6"], "no operator is configured")
+		require.Contains(t, results["call_7"], "unknown tool")
 		require.NoError(t, plane.Kill(ctx, p))
 		return
 	}
@@ -890,7 +892,7 @@ func respondToProxy(t *testing.T, w http.ResponseWriter, r *http.Request, i int3
 	if i == 2 && !strings.Contains(body, "search__query") {
 		t.Error("granted tool missing from discovery")
 	}
-	if i > 6 {
+	if i > 7 {
 		writeFixtureReply(w, "pong")
 		return
 	}
@@ -900,13 +902,16 @@ func respondToProxy(t *testing.T, w http.ResponseWriter, r *http.Request, i int3
 		item["execution"] = "client"
 		item["arguments"] = map[string]string{"query": "search"}
 	} else {
-		if i == 6 {
+		if i == 3 {
+			trial.Restart()
+		}
+		if i == 7 {
 			trial.Revoke()
 		}
 		item["type"] = "function_call"
 		item["namespace"] = "mcp__pao"
 		item["name"] = "search__query"
-		q := []string{"allowed", "hook-block", "service-block", "ask", "revoked"}[i-2]
+		q := []string{"allowed-first", "allowed-second", "hook-block", "service-block", "ask", "revoked"}[i-2]
 		item["arguments"] = fmt.Sprintf(`{"q":%q}`, q)
 	}
 	writeToolItem(w, i, item)
