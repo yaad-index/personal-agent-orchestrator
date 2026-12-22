@@ -149,30 +149,28 @@ func (b *Book) bootstrapFree(account string) bool {
 	return !ok || b.now().Sub(at) >= b.maxStale
 }
 
-// Bootstrap takes account's bootstrap for a dispatch under rule, and reports
-// whether it did: the account's figure is not known well enough to judge, and
-// no dispatch went ahead on it in the last stale limit. The dispatch that
-// takes it is one that runs without a known figure, so its agent's calls
-// report one (ADR-0110 point 6); the next waits for that figure or for the
-// next stale limit. An account whose figure is known takes none.
-func (b *Book) Bootstrap(account string, rule core.BudgetRule) bool {
-	if b.judge(account, rule) != judgedUnknown {
-		return false
-	}
-	b.mu.Lock()
-	if !b.bootstrapFree(account) {
-		b.mu.Unlock()
-		return false
-	}
+// reserveBootstrap records the next dispatch before work starts. A failed
+// write must leave the slot available for a later retry. The caller holds b.mu.
+func (b *Book) reserveBootstrap(account string) bool {
 	at := b.now()
+	previous, had := b.bootstrapAt[account]
 	b.bootstrapAt[account] = at
-	b.mu.Unlock()
+	if err := b.saveFigures(); err != nil {
+		if had {
+			b.bootstrapAt[account] = previous
+		} else {
+			delete(b.bootstrapAt, account)
+		}
+		slog.Warn("budget: cannot save the bootstrap, dispatch held", "account", account, "error", err)
+		return false
+	}
 	slog.Warn("budget: a dispatch goes ahead with the account's figure unknown, to fetch one", "account", account, "next_at", at.Add(b.maxStale))
 	return true
 }
 
 // keptFigure is a reported figure as it is kept across a restart.
 type keptFigure struct {
+	Bootstrap   time.Time  `json:"bootstrap,omitzero"`
 	WorkspaceID string     `json:"workspace_id,omitempty"`
 	Week        keptWindow `json:"week"`
 	FiveHour    keptWindow `json:"five_hour"`
@@ -215,6 +213,13 @@ func (b *Book) loadFigures() {
 			dropped = true
 			continue
 		}
+		if !k.Bootstrap.IsZero() {
+			b.bootstrapAt[n] = k.Bootstrap
+		}
+		// A reservation can precede the very first reading.
+		if k.ReadAt.IsZero() {
+			continue
+		}
 		f := Figure{Week: Window{Left: k.Week.Left, Resets: k.Week.Resets}, FiveHour: Window{Left: k.FiveHour.Left, Resets: k.FiveHour.Resets}}
 		b.statuses[n] = Status{Account: n, State: Readable, Figure: f, ReadAt: k.ReadAt, Since: k.ReadAt}
 		slog.Info("budget: account figure kept from before the restart", "account", n, "read_at", k.ReadAt)
@@ -235,10 +240,10 @@ func (b *Book) saveFigures() error {
 	kept := map[string]keptFigure{}
 	for n := range b.reported {
 		s := b.statuses[n]
-		if s.ReadAt.IsZero() {
+		if s.ReadAt.IsZero() && b.bootstrapAt[n].IsZero() {
 			continue
 		}
-		kept[n] = keptFigure{WorkspaceID: b.workspaces[n], Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
+		kept[n] = keptFigure{Bootstrap: b.bootstrapAt[n], WorkspaceID: b.workspaces[n], Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
 			FiveHour: keptWindow{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}, ReadAt: s.ReadAt}
 	}
 	raw, err := json.Marshal(kept)

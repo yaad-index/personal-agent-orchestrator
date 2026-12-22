@@ -62,6 +62,7 @@ func TestBudgetShowsAnUnknownFigure(t *testing.T) {
 	at := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, []local.BudgetJSON{
+			{Account: "reset", State: "readable", Week: &local.BudgetWindowJSON{Left: 70}, FiveHour: &local.BudgetWindowJSON{Left: 0, Resets: at}, ReadAt: at.Add(-time.Minute), Bootstrap: at.Add(time.Second)},
 			{Account: "fresh", State: "unknown", Unknown: "no figure reported yet", Since: at, Headroom: true},
 			{Account: "idle", State: "unknown", Unknown: "the last figure, reported 2026-12-19T13:00:00Z, is older than 15m0s", Since: at,
 				Week: &local.BudgetWindowJSON{Left: 70}, FiveHour: &local.BudgetWindowJSON{Left: 12}, ReadAt: at.Add(-time.Hour), Bootstrap: at.Add(time.Minute)},
@@ -69,6 +70,7 @@ func TestBudgetShowsAnUnknownFigure(t *testing.T) {
 	})
 	var out bytes.Buffer
 	require.NoError(t, BudgetShowCmd{NodeFlags: s.flags(t)}.run(&out))
+	assert.Contains(t, out.String(), "no headroom (last dispatch with the figure unknown at 2026-12-19T14:00:01Z)")
 	assert.Regexp(t, `fresh\s+unknown\s+UNKNOWN since 2026-12-19T14:00:00Z\s+no figure reported yet\s+headroom\n`, out.String())
 	assert.Regexp(t, `idle\s+unknown\s+UNKNOWN since 2026-12-19T14:00:00Z\s+the last figure, reported 2026-12-19T13:00:00Z, is older than 15m0s\s+last: week 70% left, five-hour 12% left, read 2026-12-19T13:00:00Z\s+no headroom \(last dispatch with the figure unknown at 2026-12-19T14:01:00Z\)`, out.String())
 }

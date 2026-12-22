@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,9 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 type fakeOneOffs struct {
+	user      string
 	mu        sync.Mutex
 	recipes   []Recipe
 	spawned   []string // "owner recipe -> name"
@@ -30,14 +33,14 @@ type fakeOneOffs struct {
 }
 
 func (f *fakeOneOffs) Recipes() []Recipe { return f.recipes }
-func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (string, string, error) {
+func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
 	if f.block != nil {
 		<-f.block
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.spawnErr != nil {
-		return "", "", f.spawnErr
+		return core.Profile{}, f.spawnErr
 	}
 	f.n++
 	name := recipe + "-" + string(rune('a'+f.n-1))
@@ -53,7 +56,18 @@ func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, sec
 		f.tags = map[string][]string{}
 	}
 	f.tags[name] = tags
-	return name, "/transcripts/" + name, nil
+	p := core.Profile{Name: name, Tags: tags, Transcript: core.Transcript{Path: "/transcripts/" + name}}
+	for _, r := range f.recipes {
+		if r.Name == recipe {
+			p.Tags = slices.Concat(r.Tags, tags)
+			break
+		}
+	}
+	if f.user != "" {
+		p.User = f.user
+		p.Tags = append(p.Tags, f.user)
+	}
+	return p, nil
 }
 
 func (f *fakeOneOffs) Forget(agent, transcript string) error {
@@ -518,7 +532,7 @@ type countingOneOffs struct {
 	spawns int
 }
 
-func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (string, string, error) {
+func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
 	c.mu.Lock()
 	c.spawns++
 	c.mu.Unlock()
@@ -533,19 +547,25 @@ func (c *countingOneOffs) count() int { c.mu.Lock(); defer c.mu.Unlock(); return
 // only at its launch.
 func TestARunningOneOffIsPausedWhenItsOwnerLosesOneOfItsRecipesTags(t *testing.T) {
 	g := grants{"agent:boss": {tagGrant("agent:boss", "r"), tagGrant("agent:boss", "ha")}, "operator": {tagGrant("operator", "r")}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-ha", Tags: []string{"r", "ha"}, Account: "sub"}}}
-	d, s := oneOffDispatcher(t, g, &fakeFleet{}, headroomOf{"sub": true}, o)
+	o := &fakeOneOffs{user: "alice", recipes: []Recipe{{Name: "a-ha", Tags: []string{"r", "ha"}, Account: "sub"}}}
+	fleet := &fakeFleet{}
+	d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
+	// The user passes down without a Spawn grant on alice (ADR-0078).
+	d.UserOf = func(string) string { return "alice" }
 	s.Carries = func(agent string) []string {
 		switch agent {
 		case "boss", "a-ha-a":
-			return []string{"r", "ha"}
+			return []string{"r", "ha", "alice"}
 		}
 		return nil
 	}
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }
 	tk := create(t, s, access.Agent("boss"), "r")
-	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee == "a-ha-a" })
+	d.Pass(t.Context())
+	d.Wait()
+	require.Equal(t, Assigned, get(t, s, tk.ID).Status, "handoff with inherited owner tag")
+	require.Len(t, fleet.sent("a-ha-a"), 1)
 	d.Pass(context.Background())
 	assert.Equal(t, Assigned, get(t, s, tk.ID).Status, "its owner holds every tag it carries")
 
@@ -643,4 +663,111 @@ func TestTheWaitingReasonNamesWhichFixApplies(t *testing.T) {
 			assert.Empty(t, spawned)
 		})
 	}
+}
+
+// An owner can lose a grant while the terminal starts. The first brief
+// must wait for the same checks as a running one-off (ADRs 0060 and 0068).
+func TestOneOffAuthorizationAtHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		owner access.Subject
+		lost  string
+	}{
+		{"task tag", access.Agent("boss"), "work"},
+		{"recipe tag", access.Agent("boss"), "extra"},
+		{"still authorized", access.Agent("boss"), ""},
+		{"operator", access.Operator, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			owner, lost := tc.owner, tc.lost
+			g := grants{"operator": {tagGrant("operator", "work")}, "agent:boss": {tagGrant("agent:boss", "work"), tagGrant("agent:boss", "extra")}}
+			fleet := &fakeFleet{}
+			o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"work", "extra"}, Account: "sub"}}, block: make(chan struct{})}
+			d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
+			s.Carries = func(agent string) []string {
+				if agent == "boss" {
+					return []string{"work", "extra"}
+				}
+				return nil
+			}
+			n := &notices{}
+			s.Notify = n.notify
+			var warnings []string
+			d.Warn = func(text string) { warnings = append(warnings, text) }
+			tk := create(t, s, owner, "work")
+			d.Pass(ctx)
+			require.True(t, d.inFlight(d.spawning, tk.ID))
+			switch lost {
+			case "work":
+				g[owner.String()] = g[owner.String()][1:]
+			case "extra":
+				g[owner.String()] = g[owner.String()][:1]
+			}
+			close(o.block)
+			d.Wait()
+			got := get(t, s, tk.ID)
+			if lost == "" {
+				require.Equal(t, Assigned, got.Status)
+				require.Len(t, fleet.sent("writer-a"), 1)
+				require.Equal(t, []string{owner.String()}, fleet.ownersOf("writer-a"))
+				require.Empty(t, warnings)
+				return
+			}
+			require.Empty(t, fleet.sent("writer-a"))
+			require.Equal(t, Paused, got.Status)
+			require.Len(t, warnings, 1)
+			require.Len(t, n.all(), 1)
+			require.Contains(t, n.all()[0], "agent:boss: Task "+tk.ID+" (Weekly report) is paused")
+			require.Contains(t, warnings[0], `no longer holds tag "`+lost+`"`)
+			_, ok := s.RunOf("writer-a")
+			require.False(t, ok)
+			d.Pass(ctx)
+			d.Wait()
+			got = get(t, s, tk.ID)
+			require.True(t, got.Removed)
+			require.Contains(t, last(got).Text, "harvest h-1")
+			spawned, killed := o.snapshot()
+			require.Len(t, spawned, 1)
+			require.Equal(t, []string{"agent:boss writer-a"}, killed)
+		})
+	}
+}
+
+func TestOneOffOnlyInheritsItsLaunchersOwnerTag(t *testing.T) {
+	g := grants{"agent:boss": {tagGrant("agent:boss", "work")}}
+	d, s := dispatcher(t, g, &fakeFleet{}, headroomOf{})
+	s.Carries = func(string) []string { return []string{"work", "alice", "bob"} }
+	d.UserOf = func(name string) string {
+		if name == "boss" {
+			return "alice"
+		}
+		return "bob"
+	}
+	job := Task{Owner: "agent:boss", Assignee: "worker", Tags: []string{"work"}}
+	tag, missing := d.unheldOneOff(job, []string{"work", "bob"})
+	require.True(t, missing)
+	require.Equal(t, "bob", tag)
+	d.UserOf = func(string) string { return "alice" }
+	job.Tags = append(job.Tags, "alice")
+	tag, missing = d.unheldOneOff(job, []string{"work", "alice"})
+	require.True(t, missing, "an explicit task tag still needs a route grant")
+	require.Equal(t, "alice", tag)
+}
+
+func TestInvalidOneOffOwnerPausesWithReason(t *testing.T) {
+	d, s := dispatcher(t, opGrants("work"), &fakeFleet{}, headroomOf{})
+	job := create(t, s, access.Operator, "work")
+	job.Owner = "malformed"
+	job.Status, job.Assignee, job.OneOff = Assigned, "worker", true
+	require.NoError(t, s.Store.Put(FolderOpen, job))
+	s.Carries = func(string) []string { return []string{"work"} }
+	var warning string
+	d.Warn = func(text string) { warning = text }
+	d.Pass(t.Context())
+	got := get(t, s, job.ID)
+	require.Equal(t, Paused, got.Status)
+	require.Contains(t, last(got).Text, "not a valid subject")
+	require.Contains(t, warning, "not a valid subject")
+	require.NotContains(t, warning, `tag ""`)
 }
