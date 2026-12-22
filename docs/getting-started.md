@@ -158,6 +158,7 @@ What alice writes to the bot now goes to `notes`, and its answers come back ther
 
 ## Next
 
+- Add another Claude Code agent to this node, or sign it in with an account login token: [claude-code.md](claude-code.md).
 - Give the agent tools: an MCP server's tools reach an agent through a tag it carries ([tags.md](tags.md)).
 - Decide what it may do unasked: its permission mode and the danger groups ([permissions.md](permissions.md)).
 - Start temporary agents from recipes, and give pao tasks and triggers ([agents.md](agents.md#recipes), [tasks.md](tasks.md)).
