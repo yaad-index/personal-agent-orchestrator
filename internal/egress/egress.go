@@ -1,8 +1,7 @@
 // Package egress is pao's credential-injection driver for the Connectivity
 // plane (ADR-0039): every outbound call an agent makes leaves through a proxy
-// pao runs, which tunnels the hosts the agent may reach untouched, fills a
-// credential into its calls to the hosts a secret is for, and refuses
-// everything else.
+// pao runs, which blocks inward destinations, injects credentials on
+// configured HTTPS hosts and otherwise passes traffic (ADR-0125).
 //
 // The agent holds only a placeholder. The proxy resolves the real value
 // through the Secrets plane, keeps it in memory, and puts it into a request
@@ -16,7 +15,6 @@
 package egress
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -29,6 +27,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -87,6 +87,9 @@ type Driver struct {
 	// point 5). Secrets never gives that key, so no inject rule can name it.
 	// Nil gives an agent no ssh.
 	SSHKey core.SecretResolver
+	// SSHHosts returns the current tag-authorized destinations for an agent.
+	// When absent, the run uses the destinations supplied at launch.
+	SSHHosts func(agent string) []string
 	// Answered, when set, is told of each response to a call a secret was
 	// filled into: the agent, the secret, the host and the status. A host
 	// that refuses a secret pao put in (an expired login, a revoked key) is
@@ -103,20 +106,17 @@ type Driver struct {
 	// so the hosts it reaches through a tunnel still verify. Empty finds the
 	// system's.
 	SystemBundle string
-	// AskSSH puts to the operator an agent's ssh to a host on port 22 that
-	// no tag it carries names (ADR-0104 point 6). Nil refuses it.
-	AskSSH func(ctx context.Context, agent, host string) bool
-	// Now is the clock an operator's ssh allow is timed by. Nil is the
-	// system's.
-	Now func() time.Time
+	// LAN adds operator-configured addresses to the inward block.
+	LAN []netip.Prefix
+	// LookupNetIP defaults to the system resolver. Dial receives numeric addresses only.
+	LookupNetIP func(context.Context, string, string) ([]netip.Addr, error)
 	// Carries gives the tags an agent carries now, read at each request
 	// that would put in a secret with tags (ADR-0109). Nil carries none, so
 	// only a secret with no tags is put in.
 	Carries func(agent string) []string
 
-	mu     sync.Mutex
-	runs   map[string]*run
-	grants map[string]time.Time
+	mu   sync.Mutex
+	runs map[string]*run
 }
 
 var _ core.Connectivity = (*Driver)(nil)
@@ -127,19 +127,19 @@ type run struct {
 	dir    string
 	ln     net.Listener
 	ca     *authority
-	pass   map[string]bool
+	id     string
 	inject map[string][]*rule
 	rules  []*rule
 	// open says the run reaches every host it does not intercept, as an
 	// agent that is not confined does: only its calls carrying a placeholder
 	// are touched.
-	open bool
-	// ssh are the address:port hosts the run's ssh reaches unasked; nil
-	// where the run carries no ssh.
-	ssh     map[string]bool
-	sshDir  string
-	keyring agent.Agent
-	agentLn net.Listener
+	open       bool
+	maySign    func(string) bool
+	sshDir     string
+	keyring    agent.ExtendedAgent
+	verifyHost ssh.HostKeyCallback
+	exchanges  map[*observer]exchange
+	agentLn    net.Listener
 
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
@@ -250,10 +250,7 @@ func (d *Driver) start(r *run) {
 }
 
 func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, env []string, err error) {
-	r = &run{agent: agent, pass: map[string]bool{}, inject: map[string][]*rule{}, conns: map[net.Conn]struct{}{}, open: p.Open}
-	for _, h := range p.Pass {
-		r.pass[h] = true
-	}
+	r = &run{agent: agent, id: rand.Text(), inject: map[string][]*rule{}, conns: map[net.Conn]struct{}{}, open: p.Open}
 	kept := map[string]string{}
 	if again {
 		kept = readPlaceholders(filepath.Join(d.Dir, agent))
@@ -490,14 +487,6 @@ func (d *Driver) log() *slog.Logger {
 	return slog.Default()
 }
 
-func (d *Driver) dial(ctx context.Context, addr string) (net.Conn, error) {
-	if d.Dial != nil {
-		return d.Dial(ctx, "tcp", addr)
-	}
-	var nd net.Dialer
-	return nd.DialContext(ctx, "tcp", addr)
-}
-
 func (d *Driver) serve(r *run) {
 	defer r.wg.Done()
 	for {
@@ -522,60 +511,24 @@ func (d *Driver) serve(r *run) {
 	}
 }
 
-// handle reads the agent's CONNECT and tunnels, intercepts or refuses it.
-func (d *Driver) handle(r *run, c net.Conn) {
-	br := bufio.NewReader(c)
-	_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
-	req, err := http.ReadRequest(br)
-	if err != nil {
-		return
-	}
-	_ = c.SetReadDeadline(time.Time{})
-	if req.Method != http.MethodConnect {
-		d.log().Warn("egress: refused a request that is not a tunnel", "agent", r.agent)
-		refuse(c, "only tunnelled https leaves this network")
-		return
-	}
-	host, port, err := net.SplitHostPort(req.Host)
-	if err != nil {
-		refuse(c, "a tunnel names host:port")
-		return
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	conn := &bufConn{Conn: c, r: br}
-	if port != "443" {
-		if r.open {
-			d.tunnelTo(conn, net.JoinHostPort(host, port))
-			return
-		}
-		d.connectSSH(r, conn, host, port)
-		return
-	}
-	switch {
-	case len(r.inject[host]) > 0:
-		d.log().Info("egress: intercepting", "agent", r.agent, "host", host)
-		d.intercept(r, conn, host)
-	case r.pass[host] || r.open:
-		d.log().Info("egress: tunnelling", "agent", r.agent, "host", host)
-		d.tunnelTo(conn, net.JoinHostPort(host, "443"))
-	default:
-		d.log().Warn("egress: refused a host", "agent", r.agent, "host", host)
-		refuse(c, "this host is not reachable from here")
-	}
-}
-
 func refuse(c net.Conn, why string) {
 	_, _ = fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s\n", len(why)+1, why)
 }
 
+func badGateway(c net.Conn) {
+	_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+}
+
 const established = "HTTP/1.1 200 Connection Established\r\n\r\n"
 
-func (d *Driver) tunnelTo(c net.Conn, addr string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	up, err := d.dial(ctx, addr)
-	cancel()
+func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
+	up, err := d.dial(context.Background(), r, addr)
+	if errors.Is(err, errBlocked) {
+		refuse(c, "destination blocked")
+		return
+	}
 	if err != nil {
-		_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+		badGateway(c)
 		return
 	}
 	defer func() { _ = up.Close() }()
@@ -584,7 +537,13 @@ func (d *Driver) tunnelTo(c net.Conn, addr string) {
 	}
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(up, c); _ = up.Close(); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(c, up); _ = c.Close(); done <- struct{}{} }()
+	var src io.Reader = up
+	if r.maySign != nil && r.maySign(addr) {
+		obs := &observer{run: r, addr: addr, remote: up.RemoteAddr()}
+		defer obs.close()
+		src = io.TeeReader(up, obs)
+	}
+	go func() { _, _ = io.Copy(c, src); _ = c.Close(); done <- struct{}{} }()
 	<-done
 	<-done
 }

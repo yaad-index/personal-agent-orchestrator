@@ -155,6 +155,11 @@ func TestRuntimeConformanceGate(t *testing.T) {
 			} {
 				var buf bytes.Buffer
 				require.NoError(t, runHook(t.Context(), hk, strings.NewReader(bashMake), &buf, tc.agent, tc.socket))
+				if name == "codex" && tc.want == "allow" {
+					// Native PreToolUse continues with the original input on an empty object.
+					require.JSONEq(t, "{}", buf.String())
+					continue
+				}
 				var reply out
 				require.NoError(t, json.Unmarshal(buf.Bytes(), &reply))
 				require.Equal(t, tc.want, reply.Out.Decision, tc.agent)
