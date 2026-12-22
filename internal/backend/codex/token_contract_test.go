@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -25,10 +26,10 @@ import (
 func TestNativeWorkspaceToken(t *testing.T) { runWorkerTrial(t, workspaceToken, nil) }
 
 type workspaceCredential struct {
-	token             string
-	bundles, rejected atomic.Int32
-	revoked           atomic.Bool
-	status            func() (string, error)
+	token                     string
+	bundles, rejected, denied atomic.Int32
+	revoked                   atomic.Bool
+	status                    func() (string, error)
 }
 
 func (s *workspaceCredential) identify(t *testing.T, w http.ResponseWriter, r *http.Request) {
@@ -131,4 +132,34 @@ func (s *workspaceCredential) verifyMethod(t *testing.T, socket string) {
 	require.NoError(t, json.Unmarshal(data, &status))
 	require.Equal(t, "personalAccessToken", status.AuthMethod)
 	require.Nil(t, status.AuthToken)
+}
+
+func (s *workspaceCredential) requireFailedTurn(t *testing.T, socket, id string) {
+	t.Helper()
+	c, _ := inspectFixtureServer(t, socket)
+	defer func() { _ = c.Close() }()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
+		data := fixtureRPC(t, c, "thread/read", map[string]any{"threadId": id, "includeTurns": true})
+		requireNoFixtureToken(t, string(data), s.token)
+		var result struct {
+			Thread struct {
+				Turns []struct {
+					Status string
+					Items  []struct{ Type string }
+				}
+			}
+		}
+		require.NoError(t, json.Unmarshal(data, &result))
+		turns := result.Thread.Turns
+		if len(turns) < 2 || turns[1].Status == "inProgress" {
+			continue
+		}
+		require.Len(t, turns, 2)
+		require.Equal(t, "failed", turns[1].Status)
+		require.Positive(t, s.denied.Load())
+		require.Len(t, turns[1].Items, 1)
+		require.Equal(t, "userMessage", turns[1].Items[0].Type)
+		return
+	}
+	t.Fatal("no terminal turn after workspace revocation")
 }

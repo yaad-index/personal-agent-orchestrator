@@ -131,9 +131,16 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 			}
 			auth := r.Header.Get("Authorization")
 			if scoped != nil {
-				if auth != "Bearer "+scoped.token || r.Header.Get("ChatGPT-Account-ID") != "fixture" || scoped.revoked.Load() {
+				if auth != "Bearer "+scoped.token || r.Header.Get("ChatGPT-Account-ID") != "fixture" {
 					t.Error("wrong credential")
 					w.WriteHeader(403)
+					return
+				}
+				if scoped.revoked.Load() {
+					scoped.denied.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = fmt.Fprint(w, `{"error":{"code":"invalid_token","message":"fixture revoked"}}`)
 					return
 				}
 				if memory != nil && memory.respond(t, w, r) {
@@ -243,6 +250,10 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 		d.LookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
 			ip := "127.0.0.1" // PAO blocks inward addresses before dialing.
 			switch host {
+			case "api.openai.com":
+				if scoped != nil && role == "writer" {
+					t.Error("unexpected API host lookup by workspace worker")
+				}
 			case "chatgpt.com":
 				if role != "empty" {
 					ip = "192.0.2.1"
@@ -443,6 +454,11 @@ approval_mode="approve"
 			require.NotEqual(t, lastID, id)
 			lastID = id
 			require.True(t, binding.matches(t, worker.socket, id))
+			if trial == workspaceToken && i == len(homes)-1 {
+				scoped.revoked.Store(true)
+				tm.send(t, "workspace-revoked")
+				scoped.requireFailedTurn(t, worker.socket, id)
+			}
 			require.NoError(t, tm("kill-server").Run())
 			worker.stop()
 			scoped.check(t, home)
@@ -451,9 +467,10 @@ approval_mode="approve"
 			}
 			if i == len(homes)-1 {
 				scoped.revoked.Store(true)
+				before := scoped.rejected.Load()
 				_, err := scoped.status()
 				require.Error(t, err)
-				require.Positive(t, scoped.rejected.Load())
+				require.Greater(t, scoped.rejected.Load(), before)
 			}
 			require.NoError(t, os.Remove(filepath.Join(home, "auth.json")))
 		}

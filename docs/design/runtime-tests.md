@@ -812,11 +812,17 @@ session. It checks launcher arguments, captured output, client files,
 worker files and rollouts for the synthetic token. The sole expected
 storage location is the private native login file, which the test
 removes after each worker stops. The build checks that neither that file
-nor the token environment variable is visible to the command. A simulated
-revocation must make the next native login status check fail.
+nor the token environment variable is visible to the command.
+
+After a successful build, the fixture revokes the token while
+the second worker is still running. The next prompt in the same tmux
+session must reach the model endpoint, receive a 401 and end in a failed
+turn containing only the user message. The worker must make no Platform
+API host lookup. After shutdown, a separate native login status check
+must fail on a fresh identity request.
 
 This measures local behavior. It cannot verify live entitlements, costs,
-permission for a particular workload, revocation during an active turn,
+permission for a particular workload, cancellation of work already in flight,
 or the rolling 30-day sign-in target. The server and node user can still
 read the credential. Production temporary recipes remain disabled.
 
