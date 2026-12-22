@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.19.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.18.1...pao-v0.19.0) (2026-12-22)
+
+
+### Features
+
+* **codex:** allow gated patches in configured workspaces ([#639](https://github.com/yaad-index/personal-agent-orchestrator/issues/639)) ([206c5b4](https://github.com/yaad-index/personal-agent-orchestrator/commit/206c5b4f86149a081198f8af12497a2b07f212b1))
+* **codex:** gate workspace build and test commands ([#641](https://github.com/yaad-index/personal-agent-orchestrator/issues/641)) ([f8dd4c1](https://github.com/yaad-index/personal-agent-orchestrator/commit/f8dd4c1c9c59e97b5e3228382cc041b3ede86839))
+* **codex:** honor native tool exclusions on configured agents ([#658](https://github.com/yaad-index/personal-agent-orchestrator/issues/658)) ([be888b5](https://github.com/yaad-index/personal-agent-orchestrator/commit/be888b53128f9c56fbeae08cc2c8ad6a9ccfde02))
+* **codex:** let PAO authorize its own MCP tools in unattended sessions ([#654](https://github.com/yaad-index/personal-agent-orchestrator/issues/654)) ([7823afa](https://github.com/yaad-index/personal-agent-orchestrator/commit/7823afa0ff1d4674598eb78facb7e44b698b99b6))
+* **codex:** support gated read-only commands for tag skills ([#643](https://github.com/yaad-index/personal-agent-orchestrator/issues/643)) ([b1cdb58](https://github.com/yaad-index/personal-agent-orchestrator/commit/b1cdb58f93bf3d24ed78f6de921e01ea5333bac5))
+* **codex:** support weekly-only subscription budgets ([#671](https://github.com/yaad-index/personal-agent-orchestrator/issues/671)) ([8080d4f](https://github.com/yaad-index/personal-agent-orchestrator/commit/8080d4fea282c1f2c18a2d41519b76be2cab02b0))
+* **egress:** pass outbound traffic by default and bind SSH signing to tagged destinations ([#670](https://github.com/yaad-index/personal-agent-orchestrator/issues/670)) ([b19a3b6](https://github.com/yaad-index/personal-agent-orchestrator/commit/b19a3b6b43678ef4d5df901ea3f18ba33d4ba670))
+
+
+### Bug Fixes
+
+* **budget:** preserve unknown allowance retry limits across restart ([#666](https://github.com/yaad-index/personal-agent-orchestrator/issues/666)) ([2314103](https://github.com/yaad-index/personal-agent-orchestrator/commit/2314103370c62d67cb0ea5e8213f23a91983097e))
+* **budget:** respect reported exhaustion until the window resets ([#668](https://github.com/yaad-index/personal-agent-orchestrator/issues/668)) ([0520d37](https://github.com/yaad-index/personal-agent-orchestrator/commit/0520d37e0e3958c69e77a4be907db3abb93cc6d6))
+* **codex:** keep writable workdirs separate from private session state ([#675](https://github.com/yaad-index/personal-agent-orchestrator/issues/675)) ([692fae3](https://github.com/yaad-index/personal-agent-orchestrator/commit/692fae31ee2eaf42edac04d2785cbaa5e5912e0a))
+* **codex:** let unattended configured agents report assigned tasks ([#652](https://github.com/yaad-index/personal-agent-orchestrator/issues/652)) ([1b1055a](https://github.com/yaad-index/personal-agent-orchestrator/commit/1b1055a54bdf2830fde0d6ee1e8395c30d9c1b98))
+* **codex:** mirror only text from structured tool results ([#692](https://github.com/yaad-index/personal-agent-orchestrator/issues/692)) ([52fcaea](https://github.com/yaad-index/personal-agent-orchestrator/commit/52fcaea4a0f33082aa60d18b7d405c2a10525a2f))
+* **codex:** replay conversations across MCP tool discovery ([#650](https://github.com/yaad-index/personal-agent-orchestrator/issues/650)) ([db51183](https://github.com/yaad-index/personal-agent-orchestrator/commit/db51183476b9875fc0a4feb9c99b02a3b5b17ab4))
+* **codex:** run home-installed npm binaries under confinement ([#678](https://github.com/yaad-index/personal-agent-orchestrator/issues/678)) ([4f774e7](https://github.com/yaad-index/personal-agent-orchestrator/commit/4f774e7c5e102f53744d548e45bd77234f61905c))
+* **codex:** treat usage over 100 percent as exhausted ([#690](https://github.com/yaad-index/personal-agent-orchestrator/issues/690)) ([659ec97](https://github.com/yaad-index/personal-agent-orchestrator/commit/659ec973b66dc63fdbfd545dec14ae6e2c7a5f38))
+* **compact:** retain backend completion between usage polls ([#663](https://github.com/yaad-index/personal-agent-orchestrator/issues/663)) ([3d8cd82](https://github.com/yaad-index/personal-agent-orchestrator/commit/3d8cd82f260b3aa57f1bda92f69c6f39c8b5be36))
+* **recipe:** mark provisioned workdirs before backend validation ([#633](https://github.com/yaad-index/personal-agent-orchestrator/issues/633)) ([5983a3e](https://github.com/yaad-index/personal-agent-orchestrator/commit/5983a3e568424dced48499c1210882132ce8f241))
+* **recipes:** leave out a broken recipe file instead of hiding every recipe ([#686](https://github.com/yaad-index/personal-agent-orchestrator/issues/686)) ([19a37d5](https://github.com/yaad-index/personal-agent-orchestrator/commit/19a37d5bf902fe09253ebaa47cb22db992ce07f2))
+* **task:** recheck one-off grants before delivering the brief ([#647](https://github.com/yaad-index/personal-agent-orchestrator/issues/647)) ([5a3db12](https://github.com/yaad-index/personal-agent-orchestrator/commit/5a3db12e9f2ac5afda5aabb15210a84dfb43e096))
+* **ui:** retain backend sign-in guidance on agent cards ([#682](https://github.com/yaad-index/personal-agent-orchestrator/issues/682)) ([f765168](https://github.com/yaad-index/personal-agent-orchestrator/commit/f7651682d7ac9d90a38b77ea4718a509575fab1b))
+
 ## [0.18.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.18.0...pao-v0.18.1) (2026-12-22)
 
 
