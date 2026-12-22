@@ -129,10 +129,19 @@ tmux, review the fixture hook once and check both replies in the transcript.
 
 Run `-run '^TestConfiguredTools$'` with zstd installed to check the
 authenticated pao MCP server in both billing modes. The test substitutes
-a local upstream, applies the native exclusions above, grants search by tag and checks discovery, identity
-and forwarding. It checks denials at the hook and service separately,
-an unanswered approval and a tag revoked after discovery. Only the
-authorized query may reach the upstream.
+a local upstream, applies the native exclusions above, grants search by
+tag and checks discovery, identity and forwarding.
+
+After one authorized query completes, the fixture replaces the stateful
+MCP handler at the same address. It closes the old sessions and restores
+the agent token in a fresh store. With Codex 0.179.0 the old session ID
+gets HTTP 404. The native client opens a fresh session in the same tmux
+pane and the replacement server answers for the expected agent. Each
+upstream must receive its own query exactly once. Check both results in
+the rollout, then denials at the hook and service, an unanswered approval
+and a tag revoked after discovery. The listener stays up throughout.
+This checks lost session state between calls. It does not cover a network
+outage or recovery of an interrupted tool call.
 
 Run `-run '^TestConfiguredSchedule$'` with zstd installed to check
 recurring work in both billing modes. After the initial hook review,
