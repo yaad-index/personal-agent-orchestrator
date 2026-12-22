@@ -93,6 +93,19 @@ An action that still needs a decision from pao will wait for the operator
 or be denied. The native approval setting applies only to the node's
 MCP server. The default interactive profile keeps its usual prompts.
 
+In an automatically assigned home, a confined auto or skip session
+receives the node's MCP configuration as a read-only
+`.codex/config.toml` mount. It contains the endpoint and the name of
+the token environment variable. The token stays out of the file.
+The mount disappears with the session. Keep tag mounts outside
+`.codex`. An overlapping mount or a link in place of that directory
+prevents startup.
+
+If the directory already contains files, pao preserves them and passes
+the MCP configuration on the command line as before. Explicit working
+directories and unconfined sessions also use the command line. This
+setting does not change sign-in or gate review.
+
 ### Read tag skills in a configured workspace
 
 Set `instructions: AGENTS.md` on the template. Put the agent's role in

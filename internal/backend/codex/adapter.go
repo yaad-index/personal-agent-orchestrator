@@ -276,12 +276,24 @@ trust_level = "trusted"
 	if err != nil {
 		return zero, err
 	}
-	// The MCP URL is supplied by the node at execution time. Only variable
-	// names go in config.toml. No provider or agent tokens go in argv.
-	cmd := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}" &&
-exec %s --strict-config --no-alt-screen -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`,
-		prepare, backend.EnvAgentToken, backend.EnvMCPURL, launch, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
-	return backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}, nil
+	// Keep the gate and credential checks identical with either source of
+	// MCP settings. The bearer itself is supplied only at execution time.
+	base := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}" &&
+exec %s --strict-config --no-alt-screen`, prepare, backend.EnvAgentToken, backend.EnvMCPURL, launch)
+	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
+	start := backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}
+	if p.AssignedHome && l.MCPURL != "" {
+		local := fmt.Sprintf(`[mcp_servers.%s]
+url = %q
+bearer_token_env_var = %q
+required = true
+`, l.MCPServer, l.MCPURL, backend.EnvAgentToken)
+		if mcpApproval != "" {
+			local += "default_tools_approval_mode = \"approve\"\n"
+		}
+		start.Project = &backend.ProjectSettings{Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)}, Command: base}
+	}
+	return start, nil
 }
 
 // BindTranscript reserves the workdir before attaching a follower.
