@@ -1,0 +1,186 @@
+//go:build contract && spike
+
+package codex
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
+)
+
+type remoteFixture struct {
+	origin   sync.Once
+	pao      string
+	direct   bool
+	sessions map[string]*remoteSession
+}
+
+type remoteSession struct {
+	server *exec.Cmd
+	tui    string
+	env    []string
+	resume string
+	socket string
+}
+
+func (s *remoteSession) stop() {
+	if s.server.Process != nil && s.server.ProcessState == nil {
+		_ = s.server.Process.Kill()
+		_ = s.server.Wait()
+	}
+}
+
+func (s *remoteSession) restart(t *testing.T, raw []byte, replacement string) {
+	var meta struct {
+		Type    string
+		Payload struct{ ID string }
+	}
+	line, _, _ := strings.Cut(string(raw), "\n")
+	require.NoError(t, json.Unmarshal([]byte(line), &meta))
+	require.Equal(t, "session_meta", meta.Type)
+	require.NotEmpty(t, meta.Payload.ID)
+	s.resume = meta.Payload.ID
+	s.stop()
+	if err := os.Remove(s.socket); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	prev := s.server
+	s.server = exec.Command(prev.Path, prev.Args[1:]...)
+	s.server.Env = append([]string(nil), prev.Env...)
+	if replacement != "" {
+		for i, v := range s.server.Env {
+			if strings.HasPrefix(v, "ACCESS_TOKEN=") {
+				s.server.Env[i] = "ACCESS_TOKEN=" + replacement
+			}
+		}
+	}
+	s.server.Dir = prev.Dir
+	require.NoError(t, s.server.Start())
+	s.wait(t)
+}
+
+func (s *remoteSession) wait(t *testing.T) {
+	require.Eventually(t, func() bool { fi, e := os.Lstat(s.socket); return e == nil && fi.Mode()&os.ModeSymlink != 0 }, 6*time.Second, 50*time.Millisecond)
+}
+
+// TestRemoteTmux uses synthetic grants and the stock Codex UI on both sides
+// of a server restart. No live subscription or node configuration is needed.
+func TestRemoteTmux(t *testing.T) {
+	planPrerequisites(t)
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("requires script for a pseudo-terminal")
+	}
+	pao := filepath.Join(t.TempDir(), "pao")
+	build := exec.Command("go", "build", "-o", pao, "../../../cmd/pao")
+	b, err := build.CombinedOutput()
+	require.NoError(t, err, string(b))
+	for _, mode := range []string{"direct", "proxy"} {
+		t.Run(mode, func(t *testing.T) {
+			r := &remoteFixture{pao: pao, sessions: map[string]*remoteSession{}, direct: mode == "direct"}
+			runPlanPair(t, rand.Text(), rand.Text(), r)
+		})
+	}
+}
+
+func (r *remoteFixture) launch(t *testing.T, p core.Profile, cmd string, env []string) (string, []string, error) {
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0700))
+	socket := filepath.Join(dir, "rpc.sock")
+	q := backend.ShellQuote(dir)
+	// Codex creates the advertised socket as a symlink into this reserved
+	// directory. Give each client/server pair a separate backing directory.
+	shared := fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid())
+	sockets := t.TempDir()
+	require.NoError(t, os.Chmod(sockets, 0700))
+	mount := " --bind " + backend.ShellQuote(sockets) + " " + shared + " "
+
+	cmd = strings.Replace(cmd, " --ro-bind / / ", " --ro-bind / / --unshare-pid "+mount+" --bind "+q+" "+q+" ", 1)
+	cmd = strings.Replace(cmd, "-- codex --model gpt-6.1-sol --strict-config --no-alt-screen", "-- codex app-server --listen "+backend.ShellQuote("unix://"+socket)+" -c 'model=\"gpt-6.1-sol\"'", 1)
+	require.Contains(t, cmd, "app-server --listen")
+	server := exec.Command("sh", "-c", cmd)
+	server.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost"}, env...)
+	server.Dir = p.Workdir
+
+	require.NoError(t, server.Start())
+	session := &remoteSession{socket: socket, server: server}
+	r.sessions[p.Name] = session
+	t.Cleanup(session.stop)
+	session.wait(t)
+	client := t.TempDir()
+	clientPath := backend.ShellQuote(client)
+	tui := "exec bwrap --die-with-parent --unshare-user --unshare-pid --ro-bind / / --dev-bind /dev /dev " + mount + " --bind " + clientPath + " " + clientPath + " -- codex --no-alt-screen --remote " + backend.ShellQuote("unix://"+socket)
+	session.tui = tui
+	session.env = []string{"CODEX_HOME=" + client, "HOME=" + client, "TMPDIR=" + client}
+	return tui, session.env, nil
+}
+
+// Exercise the real CLI and tmux through a pseudo-terminal. The local
+// session lookup is a stub, so this does not exercise daemon access checks.
+func (r *remoteFixture) attach(t *testing.T, socket, name, input, expected string) {
+	token := rand.Text()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/v1/agents/"+name+"/session" || req.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(403)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"socket": socket, "session": tmux.SessionName(name)})
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "script", "-qec", "stty rows 36 cols 120 && exec "+backend.ShellQuote(r.pao)+" attach "+name, "/dev/null")
+	cmd.Env = []string{"TERM=xterm-256color", "PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "PAO_URL=" + srv.URL, "PAO_TOKEN=" + token}
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	defer func() { _ = stdin.Close() }()
+	done := make(chan []byte, 1)
+	go func() { out, _ := cmd.CombinedOutput(); done <- out }()
+	require.Eventually(t, func() bool {
+		b, _ := exec.Command("tmux", "-L", socket, "list-clients", "-F", "#{session_name}").Output()
+		return strings.TrimSpace(string(b)) == tmux.SessionName(name)
+	}, 4*time.Second, 50*time.Millisecond)
+	if input != "" {
+		driver := tmux.New(tmux.WithSocket(socket))
+		require.Eventually(t, func() bool {
+			b, _ := driver.Capture(ctx, name)
+			return strings.Contains(b, "for shortcuts")
+		}, 3*time.Second, 50*time.Millisecond)
+		_, err = stdin.Write([]byte(input))
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			b, _ := driver.Capture(ctx, name)
+			return strings.Contains(b, input)
+		}, 3*time.Second, 50*time.Millisecond)
+		// Let the TUI finish grouping the pasted bytes before Enter.
+		time.Sleep(300 * time.Millisecond)
+		_, err = stdin.Write([]byte{13})
+		require.NoError(t, err)
+		// Verify terminal rendering here. The caller verifies the rollout independently.
+		require.Eventually(t, func() bool {
+			pane, _ := driver.Capture(ctx, name)
+			return strings.Contains(pane, expected)
+		}, 4*time.Second, 100*time.Millisecond)
+	}
+	_, err = stdin.Write([]byte{2, 'd'})
+	require.NoError(t, err)
+	out := <-done
+	require.True(t, strings.Contains(string(out), "Codex"), "missing native terminal banner")
+	require.NoError(t, ctx.Err())
+	t.Log("pao attach reached the native TUI and detached")
+}
