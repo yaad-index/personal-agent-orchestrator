@@ -337,3 +337,45 @@ The URL override simulates denial. It is not a security control.
 The reader server can see refresh material. This test did not verify
 tool confinement, real endpoint enforcement, live expiry or thread
 recovery during native renewal.
+
+### Native terminal over a local app-server socket (#598)
+
+Run the remote variant with the same prerequisites as the subscription
+provider experiment above, plus the `script` utility for a pseudo-terminal.
+It builds the real pao CLI and uses synthetic credentials exclusively.
+
+```sh
+go test -race -count=1 -tags contract,spike -v -run '^TestRemoteTmux$' ./internal/backend/codex
+```
+
+With Codex 0.179.0 and tmux 3.4 on Linux, each agent has its own
+`codex app-server --listen unix://PATH` and a stock
+[`codex --remote unix://PATH`](https://developers.openai.com/codex/cli/reference/)
+inside its tmux pane. The app-server opens no TCP listener. The fixture
+gives each pair its own private backing directory because this release
+creates a symlink from the requested path to a socket under a reserved
+per-user directory. Both processes must see the same target.
+
+The test runs two agents concurrently in each of two modes.
+
+- **Direct** gives the synthetic bearer to the server process only.
+  After two completed turns a replacement server must send a new bearer.
+- **Proxy** gives the server a placeholder. The existing egress fixture
+  rotates the bearer during the first turn and requires the new value
+  through a subsequent server restart.
+
+For the first agent the original terminal reconnects to a replacement
+server at the same path. For the second, the test also kills the terminal
+and launches a fresh one with `resume` and the exact thread ID. In both
+cases it runs `pao attach`, types a third message, checks that the terminal
+renders the reply and detaches. The same rollout must contain the original
+challenge and the new reply. This exercise uses the real attachment
+command with a stub for the node's session lookup. It does not test
+daemon adoption, authorization of the caller or restart mid-turn.
+
+The upstream observed `codex-tui` as the request originator. The
+[documented subscription integration](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
+uses stdio and supplies the registered application's identity at
+initialization. A working terminal over a Unix socket does not establish
+equivalent attribution, consent, billing or credential isolation. No
+provider login or real OAuth renewal occurs in this test.

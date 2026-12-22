@@ -31,7 +31,8 @@ import (
 
 // This is a wire compatibility probe. It never authenticates to OpenAI.
 // Install a test-only administrator policy inside a disposable mount namespace.
-func TestPlanProviderTmux(t *testing.T) {
+func planPrerequisites(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux mount namespaces")
 	}
@@ -43,22 +44,26 @@ func TestPlanProviderTmux(t *testing.T) {
 			t.Skip(bin + " missing")
 		}
 	}
-	for _, key := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"} {
+	for _, key := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL", "ACCESS_TOKEN"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
 	t.Setenv("no_proxy", "127.0.0.1,localhost")
+}
+
+func TestPlanProviderTmux(t *testing.T) {
+	planPrerequisites(t)
 	token := rand.Text()
 	for round := range 2 {
 		t.Run(fmt.Sprintf("fresh-%d", round), func(t *testing.T) {
 			next := rand.Text()
-			runPlanPair(t, token, next)
+			runPlanPair(t, token, next, nil)
 			token = next
 		})
 	}
 }
 
-func runPlanPair(t *testing.T, token, next string) {
+func runPlanPair(t *testing.T, token, next string, remote *remoteFixture) {
 	home := t.TempDir()
 	first, l := fixture(t, home)
 	second, _ := fixture(t, home)
@@ -79,6 +84,7 @@ func runPlanPair(t *testing.T, token, next string) {
 		handler.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
+	direct := remote != nil && remote.direct
 	var current atomic.Value
 	current.Store(token)
 	responses := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +99,9 @@ func runPlanPair(t *testing.T, token, next string) {
 			return
 		}
 		checkPlanRequest(t, body)
+		if remote != nil {
+			remote.origin.Do(func() { t.Logf("request originator %q", r.Header.Get("originator")) })
+		}
 		index := -1
 		for i, c := range challenges {
 			if strings.Contains(string(body["input"]), c) {
@@ -112,7 +121,7 @@ func runPlanPair(t *testing.T, token, next string) {
 		mu.Lock()
 		followup := seen[index]
 		expected := token
-		if followup {
+		if (!direct && followup) || (direct && strings.Contains(string(body["input"]), "resumed-turn")) {
 			expected = next
 		}
 		if r.Header.Get("Authorization") != "Bearer "+expected {
@@ -150,6 +159,10 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 			if !strings.Contains(string(body["input"]), "fixture-policy-denied") {
 				t.Error("expected managed hook rejection")
 			}
+			if strings.Contains(string(body["input"]), "resumed-turn") {
+				writeFixtureReply(w, "resumed-"+challenges[index])
+				return
+			}
 			if strings.Contains(string(body["input"]), "continue-"+challenges[index]) {
 				writeFixtureReply(w, "continued-"+challenges[index])
 				return
@@ -163,10 +176,16 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 	})
 	var fills [2]atomic.Int32
 	proxyEnv := map[string][]string{}
-	for i, p := range profiles {
-		proxyEnv[p.Name] = proxyFixtureEnv(t, p.Name, "ACCESS_TOKEN", func() string { return current.Load().(string) }, responses, &fills[i])
-	}
 	a := Adapter{endpoint: "https://a.test/v1"}
+	if direct {
+		local := httptest.NewServer(responses)
+		defer local.Close()
+		a.endpoint = local.URL + "/v1"
+	} else {
+		for i, p := range profiles {
+			proxyEnv[p.Name] = proxyFixtureEnv(t, p.Name, "ACCESS_TOKEN", func() string { return current.Load().(string) }, responses, &fills[i])
+		}
+	}
 	socket := "pao-plan-" + rand.Text()[:10]
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
@@ -174,6 +193,11 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 	// observes the fixture policy loading independently of production Ready.
 	marker := func(p core.Profile) string { return filepath.Join(p.Workdir, "started") }
 	plane := control.New(driver, control.WithCommand(func(p core.Profile) (string, []string, error) {
+		if remote != nil {
+			if s := remote.sessions[p.Name]; s != nil {
+				return s.tui + " resume " + backend.ShellQuote(s.resume), s.env, nil
+			}
+		}
 		s, err := a.Command(p, l)
 		if err != nil {
 			return "", nil, err
@@ -219,6 +243,14 @@ command = "echo fixture-policy-denied >&2; exit 2"
 		env := append(s.Env, proxyEnv[p.Name]...)
 		env = append(env, "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+srv.URL+"/mcp")
 		requireNoFixtureToken(t, cmd+"\n"+cfg+"\n"+strings.Join(env, "\n"), token, next)
+		if remote != nil {
+			if direct {
+				env = append(env, "ACCESS_TOKEN="+token)
+			}
+			tui, clientEnv, err := remote.launch(t, p, cmd, env)
+			requireNoFixtureToken(t, tui+strings.Join(clientEnv, "\n"), token, next)
+			return tui, clientEnv, err
+		}
 		return cmd, env, nil
 	}))
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -236,6 +268,9 @@ command = "echo fixture-policy-denied >&2; exit 2"
 		require.False(t, a.Ready(p), "production readiness still requires per-home hook review")
 		t.Logf("%s loaded managed policy without interactive review", p.Name)
 	}
+	if remote != nil {
+		remote.attach(t, socket, first.Name, "", "")
+	}
 	for i, p := range profiles {
 		require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: challenges[i]}))
 	}
@@ -252,7 +287,9 @@ command = "echo fixture-policy-denied >&2; exit 2"
 			return err == nil && len(entries) >= 4 && entries[0].Text == challenges[i] && entries[len(entries)-2].Text == "continue-"+challenges[i] && entries[len(entries)-1].Text == "continued-"+challenges[i]
 		}, 12*time.Second, 100*time.Millisecond)
 		require.Equal(t, pids[p.Name], pid(p))
-		require.GreaterOrEqual(t, fills[i].Load(), int32(3))
+		if !direct {
+			require.GreaterOrEqual(t, fills[i].Load(), int32(3))
+		}
 		path, err := (Reader{}).LocateTranscript(p.Transcript.Path)
 		require.NoError(t, err)
 		raw, err := os.ReadFile(path)
@@ -261,6 +298,40 @@ command = "echo fixture-policy-denied >&2; exit 2"
 		require.False(t, strings.Contains(string(raw), challenges[1-i]), "peer challenge in rollout")
 		_, err = os.Stat(marker(p))
 		require.NoError(t, err)
+		if remote != nil {
+			replacement := ""
+			if direct {
+				replacement = next
+			}
+			session := remote.sessions[p.Name]
+			// Keep the first TUI alive. Recreate the second with the exact thread ID.
+			if i == 1 {
+				require.NoError(t, plane.Kill(ctx, p))
+			}
+			session.restart(t, raw, replacement)
+			if i == 0 {
+				require.Eventually(t, func() bool {
+					pane, _ := driver.Capture(ctx, p.Name)
+					return strings.Contains(pane, "for shortcuts") && !strings.Contains(pane, "Reconnecting")
+				}, 10*time.Second, 250*time.Millisecond)
+				require.Equal(t, pids[p.Name], pid(p))
+			} else {
+				require.NoError(t, plane.Launch(ctx, p))
+				require.NotEqual(t, pids[p.Name], pid(p))
+			}
+			remote.attach(t, socket, p.Name, "resumed-turn", "resumed-"+challenges[i])
+			require.Eventually(t, func() bool {
+				entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+				return err == nil && len(entries) >= 6 && entries[0].Text == challenges[i] && entries[len(entries)-1].Text == "resumed-"+challenges[i]
+			}, 10*time.Second, 100*time.Millisecond)
+			after, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+			require.NoError(t, err)
+			require.Equal(t, path, after)
+			final, err := os.ReadFile(after)
+			require.NoError(t, err)
+			requireNoFixtureToken(t, string(final), token, next)
+			require.False(t, strings.Contains(string(final), challenges[1-i]))
+		}
 		require.NoError(t, plane.Kill(ctx, p))
 	}
 }
