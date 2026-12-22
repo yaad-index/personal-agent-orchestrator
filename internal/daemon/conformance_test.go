@@ -267,6 +267,11 @@ func TestAssignedHomeMounts(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("OPENAI_API_KEY", "synthetic")
 	probe := `test "$(ls -d "$HOME"/.pao.codex/*/live)" = "$CODEX_HOME"
+grep -Fq "url = \"$PAO_MCP_URL\"" .codex/config.toml
+grep -Fq 'bearer_token_env_var = "PAO_AGENT_TOKEN"' .codex/config.toml
+if grep -Fq "$PAO_AGENT_TOKEN" .codex/config.toml; then exit 1; fi
+test ! -w .codex/config.toml
+case "$*" in *mcp_servers.*) exit 1 ;; esac
 test "$(ls -d ../*)" = "../${PWD##*/}"
 echo "$PWD" > "mounted/$PAO_AGENT"
 `
@@ -292,6 +297,7 @@ echo "$PWD" > "mounted/$PAO_AGENT"
 		require.NoError(t, err)
 		require.Equal(t, dir+"\n", string(got))
 		require.NoFileExists(t, filepath.Join(dir, "mounted", name))
+		require.NoFileExists(t, filepath.Join(dir, ".codex", "config.toml"))
 	}
 	for name := range dirs {
 		require.NoError(t, n.client.AgentAction(t.Context(), name, "stop"))

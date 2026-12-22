@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -20,6 +21,7 @@ import (
 
 type modeTrial struct {
 	mode         core.Mode
+	assigned     bool
 	home, socket string
 	mcp          confine.Forward
 	settings     []string
@@ -44,12 +46,24 @@ func (m *modeTrial) forward(t *testing.T, server *httptest.Server, p core.Profil
 	m.mcp = confine.Forward{Addr: server.Listener.Addr().String(), Socket: sock}
 }
 
-func (m *modeTrial) wrap(p core.Profile, pao, cmd string) string {
+func (m *modeTrial) wrap(t *testing.T, p core.Profile, pao string, start backend.Start) string {
+	t.Helper()
+	cmd := start.Command
 	if !m.mode.Confined() {
 		return cmd
 	}
 	rw, ro := Adapter{}.SessionBinds(p, m.home)
 	spec := confine.Spec{Socket: m.socket, Mask: []string{m.home}, Keep: append(rw, p.Workdir), ReadOnly: append(append(ro, pao), m.settings...), Forwards: []confine.Forward{m.mcp}}
+	if m.assigned {
+		require.NotNil(t, start.Project)
+		dir := t.TempDir()
+		for name, data := range start.Project.Files {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), data, 0600))
+		}
+		spec.Places = append(spec.Places, confine.Place{From: dir, At: filepath.Join(p.Workdir, start.Project.Dir)})
+		cmd = start.Project.Command
+		require.NotContains(t, cmd, "mcp_servers.pao")
+	}
 	return confine.PaneCommand(pao, spec, cmd)
 }
 

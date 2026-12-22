@@ -51,12 +51,26 @@ func TestConfiguredModes(t *testing.T) {
 	if bin == "" {
 		t.Skip("requires native Codex executable")
 	}
-	for _, mode := range []core.Mode{core.ModeAuto, core.ModeSkip, core.ModePlan} {
-		t.Run(string(mode), func(t *testing.T) {
+	t.Run("report-assigned", func(t *testing.T) {
+		home := t.TempDir()
+		_, _, native := npmFixture(t, home)
+		require.NoError(t, exec.Command("cp", bin, native).Run())
+		runConfiguredCLI(t, "report", nil, &modeTrial{mode: core.ModeAuto, assigned: true, home: home})
+	})
+	for _, tc := range []modeTrial{
+		{mode: core.ModeAuto}, {mode: core.ModeSkip}, {mode: core.ModePlan},
+		{mode: core.ModeAuto, assigned: true}, {mode: core.ModeSkip, assigned: true},
+	} {
+		name := string(tc.mode)
+		if tc.assigned {
+			name += "-assigned"
+		}
+		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
-			runConfiguredCLI(t, "shell", nil, &modeTrial{home: home, mode: mode})
+			tc.home = home
+			runConfiguredCLI(t, "shell", nil, &tc)
 		})
 	}
 }
