@@ -952,3 +952,36 @@ and restart handling. An untrusted writable tree also needs protection
 against file substitution and links before a privileged reader consumes
 it. A successful explicit write alone does not satisfy native auto-memory.
 Do not persist the login, database or session tree to make extraction work.
+
+### One native login and distinct configured agent homes (#702)
+
+On Linux with tmux, bubblewrap, zstd and the native Codex 0.179.0 binary, run
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=1 -tags contract,spike -v \
+  -run '^TestNativeCommonHome$' ./internal/backend/codex
+```
+
+The test starts two independent CLI processes with `--no-daemon` through
+PAO's tmux control plane. Both see one disposable native login and use a
+loopback provider with synthetic credentials. Each starts in a unique
+agent directory with a distinct local `.codex/config.toml`, MCP endpoint
+and token. The same writable project is mounted below both directories.
+A test-only managed hook writes a marker in that mount and rejects a
+tool call in each pane. The fixture pre-trusts both directories and
+supplies the launch command in place of production adapter preparation.
+
+Codex can emit extra SessionStart events for background work with no
+transcript path. The probe selects the event with a rollout, then checks
+the session ID and working directory against the file metadata. The
+provider waits for PAO's mirror to stream the prompt before returning
+the answer. Replay must match. Both agents launch again with their
+previous rollouts still present.
+
+With a shared sessions directory, each managed hook can read both
+earlier answers. With a private bind mount over `~/.codex/sessions` per
+agent, each hook finds only its own earlier answer there. This check
+covers JSONL visibility from the hook. It leaves SQLite, other history,
+credentials, model tool access, refresh, production gate enforcement
+and provider authorization for unattended work unverified.

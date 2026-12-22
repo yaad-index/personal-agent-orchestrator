@@ -143,17 +143,7 @@ func runPlanPair(t *testing.T, token, next string, remote *remoteFixture) {
 		select {
 		case <-both:
 			if !followup {
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = fmt.Fprint(w, `event: response.created
-data: {"type":"response.created","response":{"id":"resp_tool"}}
-
-event: response.output_item.done
-data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_test","call_id":"call_test","name":"view_image","arguments":"{\"path\":\"does-not-exist.png\"}"}}
-
-event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_tool","object":"response","status":"completed"}}
-
-`)
+				writeImageProbe(w)
 				return
 			}
 			if !strings.Contains(string(body["input"]), "fixture-policy-denied") {
@@ -390,4 +380,18 @@ func TestSubscriptionRotation(t *testing.T) {
 	for _, mode := range []string{"single-writer", "updated", "pinned"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
+}
+
+func writeImageProbe(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprint(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_tool"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_test","call_id":"call_test","name":"view_image","arguments":"{\"path\":\"does-not-exist.png\"}"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_tool","object":"response","status":"completed"}}
+
+`)
 }
