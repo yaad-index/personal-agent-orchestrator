@@ -2,6 +2,7 @@ package codex
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,6 +44,7 @@ func TestAdapter(t *testing.T) {
 	}
 	require.Contains(t, s.Command, "--model gpt-5.4")
 	require.Contains(t, s.Command, backend.EnvAgentToken)
+	require.NotContains(t, s.Command, "approval_mode")
 	for _, cmd := range []string{"codex resume --last", "codex -m --help", "codex -c x=1", "codex; true", "codex exec"} {
 		q := p
 		q.Startup.Command = cmd
@@ -121,6 +123,7 @@ func TestBoundRollout(t *testing.T) {
 
 func TestHook(t *testing.T) {
 	a := Adapter{}
+	require.JSONEq(t, `{}`, string(a.HookReply(true, "ok")))
 	call, err := a.ParseHook(strings.NewReader(`{"hook_event_name":"PreToolUse","tool_name":"mcp__pao__list","tool_input":{}}`))
 	require.NoError(t, err)
 	require.Equal(t, "mcp__pao__list", call.Tool)
@@ -145,6 +148,12 @@ func TestWorkspaceEditOptIn(t *testing.T) {
 	s, err := table.Command(p, l)
 	require.NoError(t, err)
 	require.Contains(t, s.Command, "--sandbox workspace-write --ask-for-approval never")
+	require.Contains(t, s.Command, "tools={report_task=")
+	cmd := exec.Command("sh", "-c", s.Command)
+	cmd.Env = []string{"OPENAI_API_KEY=fixture", "PAO_MCP_URL=http://localhost"}
+	output, err := cmd.CombinedOutput()
+	require.Error(t, err)
+	require.Contains(t, string(output), "missing agent token")
 	require.Contains(t, s.Command, "features.hooks=true")
 	require.Contains(t, s.Command, "features.shell_tool=false")
 	require.Contains(t, s.Command, "sandbox_workspace_write.writable_roots=[]")
@@ -244,6 +253,7 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	start, err = table.Command(read, l)
 	require.NoError(t, err)
 	require.Contains(t, start.Command, "default_permissions=pao-read")
+	require.Contains(t, start.Command, "tools={report_task=")
 	require.False(t, a.Ready(read), "switching to read-only commands needs fresh hook review")
 	cfg, err = os.ReadFile(path)
 	require.NoError(t, err)

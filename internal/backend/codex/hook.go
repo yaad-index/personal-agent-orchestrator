@@ -49,10 +49,11 @@ func (Adapter) ParseHook(r io.Reader) (backend.HookCall, error) {
 }
 
 func (Adapter) HookReply(allow bool, reason string) []byte {
-	decision := "deny"
 	if allow {
-		decision = "allow"
+		// Native PreToolUse treats allow without updatedInput as a hook
+		// error. Continue with the original input and native permissions.
+		return []byte(`{}`)
 	}
-	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}})
+	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
 	return b
 }
