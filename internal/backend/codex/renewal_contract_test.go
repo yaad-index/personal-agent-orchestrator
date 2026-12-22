@@ -61,6 +61,8 @@ const (
 	canceledWrite
 	workspaceToken
 	nativeMemory
+	logoutAccepted
+	logoutUnavailable
 )
 
 func runRenewal(t *testing.T, trial renewalTrial) {
@@ -107,6 +109,8 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	if serial {
 		participants = 1
 	}
+	logout := trial == logoutAccepted || trial == logoutUnavailable
+	var revocations atomic.Int32
 	var expired, successorTurn, issuedTool atomic.Bool
 	var exchanges, readerIssuerLookups, stale atomic.Int32
 	both := make(chan struct{})
@@ -206,6 +210,24 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	issuer, authCA := egresstest.TunnelTLS(t, "auth.openai.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if scoped != nil {
 			scoped.identify(t, w, r)
+			return
+		}
+		if logout && r.URL.Path == "/oauth/revoke" {
+			var request struct {
+				Token string
+				Hint  string `json:"token_type_hint"`
+			}
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&request) != nil || request.Token != "replacement" || request.Hint != "refresh_token" {
+				t.Error("unexpected logout request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			revocations.Add(1)
+			if trial == logoutUnavailable {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			} else {
+				w.WriteHeader(http.StatusOK)
+			}
 			return
 		}
 		var body struct {
@@ -496,10 +518,28 @@ approval_mode="approve"
 		after, err := os.Stat(login)
 		require.NoError(t, err)
 		require.False(t, os.SameFile(before, after))
+		if logout {
+			checkFixtureLogout(t, first.socket)
+			require.Equal(t, int32(1), revocations.Load())
+			_, statErr := os.Lstat(login)
+			require.ErrorIs(t, statErr, os.ErrNotExist)
+			require.False(t, binding.matches(t, first.socket, id))
+		}
 		requireBusy()
 		require.NoError(t, w("kill-server").Run())
 		requireBusy()
 		first.stop()
+		if logout {
+			lock := acquireFixtureLease(t, lease)
+			next := filepath.Join(reader, "auth.json")
+			require.Error(t, recoverFixtureLogin(login, next, after))
+			_, statErr := os.Lstat(next)
+			require.ErrorIs(t, statErr, os.ErrNotExist)
+			require.NoError(t, lock.Close())
+			require.Equal(t, int32(1), exchanges.Load())
+			require.Zero(t, decisions.Load())
+			return
+		}
 
 		// Interrupt the transfer after rename but before the new server
 		// starts. The retry must reconcile the completed move.
