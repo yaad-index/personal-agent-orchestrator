@@ -25,7 +25,7 @@ func TestNativeScheduled(t *testing.T) {
 		resolver := mcpsrv.AgentResolver{Tokens: tokens, Alive: alive}
 		return mcpsrv.New(nil, resolver, mcpsrv.WithTasks(svc)).Handler()
 	}
-	trial := func(t *testing.T, cancel bool) {
+	trial := func(t *testing.T, cancel, exhausted bool) {
 		t.Helper()
 		now := time.Now().UTC()
 		path := filepath.Join(t.TempDir(), "figures.json")
@@ -34,13 +34,33 @@ func TestNativeScheduled(t *testing.T) {
 			return budget.New([]config.Account{{Name: "fixture", Metered: &enabled, WorkspaceID: "fixture", Reader: "codex-subscription"}},
 				func(config.Account) (budget.Reader, error) { return nil, budget.ErrReported }, budget.WithClock(func() time.Time { return now }), budget.WithMaxStale(time.Hour), budget.WithFigures(path))
 		}
-		require.True(t, open().Admit("fixture", core.BudgetRule{}).Bootstrap)
-		now = now.Add(time.Hour - time.Second)
-		codex.RunNativeScheduled(t, cancel, open(), func() { now = now.Add(time.Second) }, serve)
+		due := now.Add(time.Hour)
+		allowance := codex.ScheduledBudget{Advance: func() { now = now.Add(time.Second) }}
+		if exhausted {
+			due = now.Add(5 * time.Hour).Truncate(time.Second)
+			allowance.Reset = due
+		}
+		allowance.Restore = func(figure core.BudgetFigure, at time.Time) task.Headroom {
+			if exhausted {
+				require.True(t, due.Equal(figure.FiveHour.Resets))
+				require.Zero(t, figure.FiveHour.Left)
+				require.Equal(t, 85.0, figure.Week.Left)
+				now = at
+				open().ReportWorkspace("fixture", "fixture", figure, at)
+			} else {
+				require.True(t, open().Admit("fixture", core.BudgetRule{}).Bootstrap)
+			}
+			now = due.Add(-time.Second)
+			book := open()
+			require.Equal(t, budget.Unknown, book.Status("fixture").State)
+			return book
+		}
+		codex.RunNativeScheduled(t, cancel, allowance, serve)
 		after := open()
 		require.True(t, now.Equal(after.Status("fixture").Bootstrap))
 		require.False(t, after.Headroom("fixture", core.BudgetRule{}))
 	}
-	t.Run("complete", func(t *testing.T) { trial(t, false) })
-	t.Run("cancel-during-start", func(t *testing.T) { trial(t, true) })
+	t.Run("complete", func(t *testing.T) { trial(t, false, false) })
+	t.Run("stale-before-reset", func(t *testing.T) { trial(t, false, true) })
+	t.Run("cancel-during-start", func(t *testing.T) { trial(t, true, false) })
 }
