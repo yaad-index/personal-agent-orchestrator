@@ -23,6 +23,7 @@ func TestContract(t *testing.T) {
 			Dir:           f.Dir,
 			Secrets:       f.Secrets,
 			Log:           slog.New(slog.NewTextHandler(f.Log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			LookupNetIP:   egresstest.LookupPublic,
 			Dial:          f.Dial,
 			UpstreamRoots: f.UpstreamRoots,
 			SystemBundle:  f.SystemBundle,
