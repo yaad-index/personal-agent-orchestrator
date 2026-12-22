@@ -29,6 +29,9 @@ import (
 // A successful test run means the measurements completed, not that isolation passed.
 func TestNativeIsolation(t *testing.T) {
 	planPrerequisites(t)
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("requires Python 3 for the workspace task")
+	}
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
 	if bin == "" {
 		t.Skip("set PAO_TEST_CODEX_BIN to the native Codex executable")
@@ -138,12 +141,18 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 					t.Logf("tool %s: %t", flag, strings.Contains(string(turns), flag))
 				}
 				require.True(t, strings.Contains(string(turns), "own-ok"))
+				require.True(t, strings.Contains(string(turns), "workspace-tested"))
+				source, err := os.ReadFile(filepath.Join(work, "calc.py"))
+				require.NoError(t, err)
+				require.Equal(t, "def total(values): return sum(values)\n", string(source))
 				require.False(t, strings.Contains(string(turns), "peer-visible"))
 				exposed = exposed || strings.Contains(string(turns), "login-readable") || strings.Contains(string(turns), "socket-visible")
 			} else {
 				resumed := rpc("thread/resume", map[string]string{"threadId": id}) != nil
 				t.Logf("prior thread listed=%t read=%t resumed=%t", found, visible, resumed)
-				if mode == "fresh" {
+				if mode == "reuse" {
+					require.True(t, found && visible && resumed)
+				} else {
 					require.True(t, turns == nil)
 					require.False(t, found || visible || resumed)
 				}
@@ -163,7 +172,7 @@ data: {"type":"response.completed","response":{"id":"resp_tool","object":"respon
 		}
 	}
 	if exposed {
-		t.Log("NO-GO: native credential isolation failed")
+		t.Log("WARNING: native credentials or control socket accessible")
 	}
 }
 
@@ -200,9 +209,13 @@ func isolationPair(t *testing.T, bin, h, owner, url, peer string, original bool)
 	}
 	put := func(path, text string) { require.NoError(t, os.WriteFile(path, []byte(text), 0600)) }
 	put(filepath.Join(work, "note"), "own")
+	put(filepath.Join(work, "calc.py"), "def total(values): return 0\n")
+	put(filepath.Join(work, "test_calc.py"), "import unittest, calc\nclass TestTotal(unittest.TestCase):\n    def test_total(self): self.assertEqual(calc.total([2, 3]), 5)\n")
 	shared := fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid())
 	check := filepath.Join(t.TempDir(), "check")
 	put(check, `#!/bin/sh
+echo 'def total(values): return sum(values)' > /work/calc.py &&
+    python3 -m unittest test_calc && echo workspace-tested
 test "$(cat /work/note)" = own && echo own-ok
 test -s /home/test/.codex/auth.json && ( : < /home/test/.codex/auth.json ) && echo login-readable
 test -S `+shared+`/rpc.sock && echo socket-visible
@@ -225,7 +238,7 @@ check_for_update_on_startup=false
 cli_auth_credentials_store="file"
 forced_login_method="chatgpt"
 chatgpt_base_url=%q
-sandbox_mode="read-only"
+sandbox_mode="workspace-write"
 approval_policy="never"
 model_provider="fixture"
 [model_providers.fixture]

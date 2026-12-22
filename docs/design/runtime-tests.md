@@ -382,16 +382,19 @@ provider login or real OAuth renewal occurs in this test.
 
 ### Native login and worker replacement (#608)
 
-**No-go for the tested ADR 0123 design.** A separate server and a fresh
-home kept conversation history separate. Neither protected the file
-login from a client with access to the server socket. The original
-worker's read-only shell could also open the login.
+**Warning for operators.** Treat anyone with access to the app-server
+socket and any code the agent runs as trusted with the native login.
+A build script or dependency could read credentials and potentially
+use the owner's account. Use only trusted local work for this experiment.
+A fresh home keeps prior conversations separate but leaves the mounted
+login readable.
 
-Run on Linux with the prerequisites above. Set PAO_TEST_CODEX_BIN to
-the absolute path of the installed native Codex executable, since the
+Run on Linux with the prerequisites above, including `codex` on PATH
+and Python 3 under /usr. Also set PAO_TEST_CODEX_BIN to the absolute
+path of the installed native Codex executable, since the
 minimal mount namespace does not include the package manager's launcher.
 The test skips if the variable is missing. Use verbose output to see
-the isolation verdict. A passing test means the experiment completed.
+the access checks. A passing test means the experiment completed.
 
 ```sh
 PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
@@ -407,12 +410,22 @@ A separate test client on the same socket compares RPC results in memory.
 The socket check measures the authority of a connected client. It does
 not establish that a normal terminal command exposes the login.
 
-Results were identical across three runs with Codex 0.179.0 and tmux 3.4.
+The original run configured `sandbox_mode="read-only"`, which permits
+reads across the visible filesystem. The writable version below uses
+`sandbox_mode="workspace-write"` and `approval_policy="never"`. The
+fixture requests a fixed edit to a Python function, checks the changed
+source on disk and requires a successful unit test. This checks tool
+execution without a live model. Neither run independently verified
+activation of the inner Codex sandbox or tested a read-restricting
+policy. The socket client check is independent of the shell mode.
+
+Writable results across three runs with Codex 0.179.0 and tmux 3.4
 
 | Check | Result |
 |---|---|
 | Own note, managed hook and authenticated reply | Verified |
-| Shell opens synthetic login in the original home | Yes |
+| Unattended source edit and unit test | Passed |
+| Shell opens synthetic login with workspace-write configured | Yes |
 | Shell sees the advertised socket or unmounted host marker | Neither |
 | Socket client reads the exact synthetic login | All three server configurations |
 | Replacement reusing the home lists, reads and resumes original thread | All three operations succeeded |
@@ -425,6 +438,6 @@ History checks use the original recorded thread ID and reply marker.
 The scan covers regular files present during each check, including
 rollouts, logs and any snapshots. The experiment does not establish
 permission reset for every tool, daemon crash recovery or live renewal.
-The hook is an execution control, not a credential boundary. Keep
-production work blocked under #598 until both the client and tool
-boundaries are demonstrated.
+The managed hook recorded execution. It did not prevent login access.
+Track the trusted-owner warning and remaining release gates in #598.
+This fixture does not enable a production profile.
