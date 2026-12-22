@@ -47,10 +47,8 @@ type Tools interface {
 	Carried(tags []string, tool string) bool
 }
 
-// Headroom answers whether an agent on account, judged by its rule, may be
-// given work (ADR-0035), and whether that is only through the operator's
-// budget override on an account whose figure cannot be read (ADR-0108), and
-// until when.
+// Headroom checks candidates without spending an account's bootstrap.
+// The selected agent or recipe needs a final admission before dispatch.
 type Headroom interface {
 	Headroom(account string, rule core.BudgetRule) bool
 	// Admit rechecks the selected account and reserves its bootstrap.

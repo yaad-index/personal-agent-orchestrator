@@ -304,3 +304,65 @@ func TestWorkspaceObservationLifetime(t *testing.T) {
 	c.now = t0.Add(time.Hour)
 	require.Equal(t, Unknown, b.Status("work").State)
 }
+
+func TestUnknownAllowanceReservationSurvivesRestart(t *testing.T) {
+	c := &clock{now: t0}
+	path := filepath.Join(t.TempDir(), "figures.json")
+	open := func(workspace string) *Book {
+		work, other := metered("work"), metered("other")
+		work.WorkspaceID, other.WorkspaceID = workspace, "two"
+		return New([]config.Account{work, other}, func(config.Account) (Reader, error) { return nil, ErrReported }, WithClock(c.Now), WithMaxStale(time.Hour), WithFigures(path))
+	}
+	b := open("one")
+	rule := core.BudgetRule{}
+	results := make(chan core.BudgetAdmission, 16)
+	for range cap(results) {
+		go func() { results <- b.Admit("work", rule) }()
+	}
+	allowed := 0
+	for range cap(results) {
+		r := <-results
+		require.Equal(t, r.Allowed, r.Bootstrap)
+		if r.Allowed {
+			allowed++
+		}
+	}
+	require.Equal(t, 1, allowed)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	c.add(time.Hour - time.Second)
+	b = open("one")
+	s := b.Status("work")
+	require.Equal(t, Unknown, s.State)
+	require.True(t, s.ReadAt.IsZero())
+	require.True(t, t0.Equal(s.Bootstrap))
+	require.False(t, b.Admit("work", rule).Allowed)
+	require.True(t, b.Admit("other", rule).Allowed)
+	c.add(time.Second)
+	b = open("one")
+	require.True(t, b.Admit("work", rule).Bootstrap)
+	require.False(t, b.Admit("other", rule).Allowed)
+	b.ReportWorkspace("work", "one", fig(80, 40), c.Now())
+	b = open("one")
+	require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("work", rule))
+	require.True(t, c.Now().Equal(b.Status("work").Bootstrap))
+	b = open("three")
+	require.True(t, b.Status("work").Bootstrap.IsZero())
+	require.True(t, b.Admit("work", rule).Bootstrap)
+	require.False(t, b.Admit("other", rule).Allowed)
+}
+
+func TestBootstrapSaveFailureHoldsDispatchUntilStorageRecovers(t *testing.T) {
+	c := &clock{now: t0}
+	dir := filepath.Join(t.TempDir(), "state")
+	path := filepath.Join(dir, "figures.json")
+	b := restarted(t, path, c)
+	rule := core.BudgetRule{}
+	require.True(t, b.Headroom("sub", rule))
+	require.False(t, b.Admit("sub", rule).Allowed)
+	require.True(t, b.Status("sub").Bootstrap.IsZero())
+	require.NoError(t, os.Mkdir(dir, 0700))
+	require.True(t, b.Admit("sub", rule).Bootstrap)
+	require.False(t, restarted(t, path, c).Admit("sub", rule).Allowed)
+}

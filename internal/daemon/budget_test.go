@@ -418,6 +418,9 @@ func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
 
 	now = reset
 	require.True(t, book.Admit("work", rule).Bootstrap)
+	book = open()
+	require.True(t, book.Status("work").Bootstrap.Equal(now))
+	require.True(t, book.Headroom("personal", rule))
 	require.False(t, book.Admit("work", rule).Bootstrap)
 	require.False(t, book.Headroom("work", rule))
 	reset = now.Add(5 * time.Hour)
