@@ -18,18 +18,19 @@ import (
 // workerBinding is private to the isolated, synthetic app-server contract.
 // The lease stays with the server across independent inspection connections.
 type workerBinding struct {
-	target string
-	socket os.FileInfo
-	home   string
+	withMCP bool
+	target  string
+	socket  os.FileInfo
+	home    string
 }
 
-func bindWorker(t *testing.T, socket, home string) workerBinding {
+func bindWorker(t *testing.T, socket, home string, withMCP bool) workerBinding {
 	t.Helper()
 	target := fixtureSocketTarget(t, socket)
 	info, err := os.Lstat(target)
 	require.NoError(t, err)
 	require.NotZero(t, info.Mode()&os.ModeSocket)
-	b := workerBinding{socket: info, home: home, target: target}
+	b := workerBinding{withMCP: withMCP, socket: info, home: home, target: target}
 	require.True(t, b.matches(t, socket, ""), "fresh worker must have verified policy, login and no history")
 	return b
 }
@@ -57,7 +58,7 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 	config := rpc("config/read", map[string]any{"cwd": "/work", "includeLayers": true})
 	account := rpc("account/read", map[string]any{"refreshToken": false})
 	history := rpc("thread/list", struct{}{})
-	if !fixtureAccount(account) || !fixtureConfig(config) {
+	if !fixtureAccount(account) || !fixtureConfig(config, b.withMCP) {
 		return false
 	}
 	path, err := (Reader{}).LocateTranscript(filepath.Dir(b.home))
@@ -106,7 +107,7 @@ func fixtureHistory(raw json.RawMessage, id, path string) bool {
 
 // Verify the resolved provider and permission profile as well as the
 // source layers. A masked project must contribute no configuration.
-func fixtureConfig(raw json.RawMessage) bool {
+func fixtureConfig(raw json.RawMessage, withMCP bool) bool {
 	var response struct {
 		Config struct {
 			Provider    string         `json:"model_provider"`
@@ -131,7 +132,20 @@ func fixtureConfig(raw json.RawMessage) bool {
 	}
 	c := response.Config
 	if c.Provider != "openai" || c.Login != "chatgpt" || c.Store != "file" || c.Approval != "never" || c.Default != "coding" || len(c.Permissions) != 1 ||
-		c.MCP == nil || len(c.MCP) != 0 || c.Plugins == nil || len(c.Plugins) != 0 {
+		c.MCP == nil || c.Plugins == nil || len(c.Plugins) != 0 {
+		return false
+	}
+	if withMCP {
+		m, ok := c.MCP["pao"].(map[string]any)
+		servers, _ := response.Layers[1].Config["mcp_servers"].(map[string]any)
+		server, _ := servers["pao"].(map[string]any)
+		if !reflect.DeepEqual(server["tools"], map[string]any{"report_task": map[string]any{"approval_mode": "approve"}}) {
+			return false
+		}
+		if !ok || len(c.MCP) != 1 || m["url"] != "https://pao.test/mcp" || m["bearer_token_env_var"] != "PAO_AGENT_TOKEN" || !reflect.DeepEqual(m["enabled_tools"], []any{"report_task"}) || m["required"] != true {
+			return false
+		}
+	} else if len(c.MCP) != 0 {
 		return false
 	}
 	p := c.Permissions["coding"]
@@ -185,7 +199,7 @@ func TestWorkerPreflight(t *testing.T) {
 	const thread = `{"id":"abc","sessionId":"abc","cwd":"/work","path":"` + path + `","modelProvider":"openai","status":{"type":"idle"}}`
 	const history = `{"data":[` + thread + `],"nextCursor":null}`
 	require.True(t, fixtureAccount([]byte(account)))
-	require.True(t, fixtureConfig([]byte(config)))
+	require.True(t, fixtureConfig([]byte(config), false))
 	require.True(t, fixtureHistory([]byte(history), "abc", path))
 	require.False(t, fixtureHistory([]byte(history), "", ""))
 	require.False(t, fixtureHistory([]byte(history), "abc", "/other/rollout-abc.jsonl"))
@@ -208,7 +222,7 @@ func TestWorkerPreflight(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			change := func(s string) json.RawMessage { return []byte(strings.Replace(s, tc.from, tc.to, 1)) }
-			require.False(t, fixtureAccount(change(account)) && fixtureConfig(change(config)) && fixtureHistory(change(history), "abc", path))
+			require.False(t, fixtureAccount(change(account)) && fixtureConfig(change(config), false) && fixtureHistory(change(history), "abc", path))
 		})
 	}
 }
