@@ -385,7 +385,7 @@ func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
 		{Name: "personal", WorkspaceID: "two", Metered: &enabled, Reader: "codex-subscription"},
 	}}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	reset := now.Add(5 * time.Minute)
+	reset := now.Add(5 * time.Hour)
 	file := filepath.Join(t.TempDir(), "figures")
 	open := func() *budget.Book {
 		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }),
@@ -416,6 +416,18 @@ func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
 	require.False(t, book.Admit("work", rule).Bootstrap)
 	require.True(t, book.Status("work").Figure.FiveHour.Resets.Equal(reset))
 
+	now = reset.Add(-time.Second)
+	book = open()
+	status := book.Status("work")
+	require.Equal(t, budget.Unknown, status.State)
+	require.False(t, book.Admit("work", rule).Allowed)
+	require.True(t, book.Status("work").Bootstrap.IsZero())
+	accounts := budgetJSON(book)()
+	require.Len(t, accounts, 2)
+	require.Equal(t, "work", accounts[1].Account)
+	require.False(t, accounts[1].Headroom)
+	require.True(t, accounts[1].FiveHour.Resets.Equal(reset))
+	require.True(t, book.Headroom("personal", rule))
 	now = reset
 	require.True(t, book.Admit("work", rule).Bootstrap)
 	book = open()

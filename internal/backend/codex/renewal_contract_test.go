@@ -174,6 +174,15 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 					writeWorkspaceProbe(w, trial)
 					return
 				}
+				if scheduled != nil && !scheduled.allowance.Reset.IsZero() {
+					reset := scheduled.allowance.Reset
+					w.Header().Set("x-codex-primary-used-percent", "100")
+					w.Header().Set("x-codex-primary-window-minutes", "300")
+					w.Header().Set("x-codex-primary-reset-at", fmt.Sprint(reset.Unix()))
+					w.Header().Set("x-codex-secondary-used-percent", "15")
+					w.Header().Set("x-codex-secondary-window-minutes", "10080")
+					w.Header().Set("x-codex-secondary-reset-at", fmt.Sprint(reset.Add(24*time.Hour).Unix()))
+				}
 				writeFixtureReply(w, role+"-renewed-answer")
 				return
 			}
@@ -432,6 +441,10 @@ approval_mode="approve"
 	w, first := start(owner, writerPolicy, "")
 	if serial {
 		requireBusy()
+		var restore func()
+		if scheduled != nil {
+			restore = scheduled.observe(t, filepath.Dir(owner))
+		}
 		w.send(t, "writer-first")
 		id := renewalRollout(t, owner, "writer-first", "writer-initial-answer")
 		require.True(t, binding.matches(t, first.socket, id))
@@ -458,6 +471,7 @@ approval_mode="approve"
 			require.NoError(t, interrupted.Close())
 		}
 		if scheduled != nil {
+			restore()
 			scheduled.request(t, trial == canceledWrite)
 		}
 		previous := binding

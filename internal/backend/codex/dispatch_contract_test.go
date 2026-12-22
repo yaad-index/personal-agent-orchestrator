@@ -24,25 +24,26 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
+// ScheduledBudget wires the node's budget book from outside the adapter.
+// Reset requests a native exhausted-window report from the previous worker.
+type ScheduledBudget struct {
+	Reset   time.Time
+	Restore func(core.BudgetFigure, time.Time) task.Headroom
+	Advance func()
+}
+
 // RunNativeScheduled connects the serial worker trial to the node's MCP
 // implementation without importing the backend registry from this package.
-func RunNativeScheduled(t *testing.T, cancel bool, allowance task.Headroom, advance func(), serve func(*task.Service, *agenttoken.Registry, func(string) bool) http.Handler) {
+func RunNativeScheduled(t *testing.T, cancel bool, allowance ScheduledBudget, serve func(*task.Service, *agenttoken.Registry, func(string) bool) http.Handler) {
 	t.Helper()
 	w := scheduleWorker(t, allowance)
-	// The previous worker consumed the bootstrap before a node restart.
-	w.dispatcher.Pass(t.Context())
-	held, _, err := w.dispatcher.Svc.Store.Get(w.job.ID)
-	require.NoError(t, err)
-	require.NotEmpty(t, held.Log)
-	require.Contains(t, held.Log[len(held.Log)-1].Text, "no budget headroom")
-	require.Empty(t, held.Assignee)
-	advance()
 	w.tokens = agenttoken.New()
 	w.token = w.tokens.Mint("worker")
 	w.handler = serve(w.dispatcher.Svc, w.tokens, func(name string) bool { return name == "worker" && w.active.Load() })
@@ -57,6 +58,7 @@ func RunNativeScheduled(t *testing.T, cancel bool, allowance task.Headroom, adva
 // production subscription recipes remain disabled. The dispatcher owns
 // assignment, delivery and removal. Only the fixture account has headroom.
 type scheduledWorker struct {
+	allowance        ScheduledBudget
 	tokens           *agenttoken.Registry
 	token            string
 	handler          http.Handler
@@ -121,7 +123,7 @@ func (w *scheduledWorker) Kill(ctx context.Context, owner access.Subject, agent 
 	return m.ID, false, dirs.Remove(filepath.Base(w.profile.Workdir))
 }
 
-func scheduleWorker(t *testing.T, allowance task.Headroom) *scheduledWorker {
+func scheduleWorker(t *testing.T, allowance ScheduledBudget) *scheduledWorker {
 	t.Helper()
 	ctx := t.Context()
 	policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"), gate.Rule{Tool: task.ActionReport, Effect: gate.EffectAllow})
@@ -142,20 +144,62 @@ func scheduleWorker(t *testing.T, allowance task.Headroom) *scheduledWorker {
 	jobs, err = svc.Store.List()
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-	w := &scheduledWorker{requested: make(chan struct{}), ready: make(chan struct{}), job: jobs[0].Task, harvests: harvest.New(t.TempDir(), nil)}
+	w := &scheduledWorker{allowance: allowance, requested: make(chan struct{}), ready: make(chan struct{}), job: jobs[0].Task, harvests: harvest.New(t.TempDir(), nil)}
 	require.Equal(t, "build", w.job.Trigger)
 	require.Equal(t, access.Operator.String(), w.job.Owner)
 	require.False(t, w.job.Unaccepted)
-	d := task.NewDispatcher(svc, w, allowance)
+	d := task.NewDispatcher(svc, w, nil)
 	w.dispatcher = d
 	d.OneOffs = w
 	return w
+}
+
+// Follow the live rollout from before the first turn. Replaying a retired
+// worker would incorrectly treat history as a new allowance observation.
+func (w *scheduledWorker) observe(t *testing.T, root string) func() {
+	t.Helper()
+	if w.allowance.Reset.IsZero() {
+		return func() { w.dispatcher.Budget = w.allowance.Restore(core.BudgetFigure{}, time.Time{}) }
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	t.Cleanup(func() { cancel(); <-done })
+	var figure core.BudgetFigure
+	var observed time.Time
+	rd := Reader{report: func(f core.BudgetFigure, at time.Time) {
+		figure, observed = f, at
+		cancel()
+	}}
+	follower := mirror.Mirror{Reader: rd, Poll: 20 * time.Millisecond}
+	go func() {
+		defer close(done)
+		if err := follower.Follow(ctx, root, mirror.FromStart, func(core.Entry) {}); err != nil {
+			t.Error(err)
+		}
+	}()
+	return func() {
+		select {
+		case <-done:
+			require.False(t, observed.IsZero())
+			w.dispatcher.Budget = w.allowance.Restore(figure, observed)
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing native budget report")
+		}
+	}
 }
 
 func (w *scheduledWorker) request(t *testing.T, cancel bool) {
 	t.Helper()
 	ctx := t.Context()
 	d := w.dispatcher
+	// One second before the retry or reset the task must still wait.
+	d.Pass(ctx)
+	held, _, err := d.Svc.Store.Get(w.job.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, held.Log)
+	require.Contains(t, held.Log[len(held.Log)-1].Text, "no budget headroom")
+	require.Empty(t, held.Assignee)
+	w.allowance.Advance()
 	d.Pass(ctx)
 	select {
 	case <-w.requested:
