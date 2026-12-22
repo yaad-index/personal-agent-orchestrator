@@ -232,10 +232,7 @@ func fixtureRPC(t *testing.T, c *websocket.Conn, method string, params any) json
 func isolationPair(t *testing.T, bin, h, owner, url, peer string, original bool, trial *permissionTrial) (*websocket.Conn, string, string) {
 	t.Helper()
 	work, client := t.TempDir(), t.TempDir()
-	// Leave room for the 64-byte socket name in sockaddr_un.
-	sockets, err := os.MkdirTemp("/tmp", "pao-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(sockets)) })
+	sockets := fixtureSocketDir(t)
 	for _, dir := range []string{work, sockets, client, h} {
 		require.NoError(t, os.Chmod(dir, 0700))
 	}
@@ -326,20 +323,8 @@ trust_level="trusted"
 		}, 2*time.Second, 50*time.Millisecond)
 	})
 	s.wait(t)
-	link, err := os.Readlink(s.socket)
-	require.NoError(t, err)
-	target = filepath.Join(sockets, filepath.Base(link))
-	d := websocket.Dialer{NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", target)
-	}}
-	c, resp, err := d.Dial("ws://localhost/", nil)
-	if resp != nil {
-		_ = resp.Body.Close()
-	}
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = c.Close() })
-	require.NotNil(t, fixtureRPC(t, c, "initialize", map[string]any{"clientInfo": map[string]string{"name": "pao_inspection", "version": "0.1.0"}}))
-	require.NoError(t, c.WriteJSON(map[string]string{"method": "initialized"}))
+	c, path := inspectFixtureServer(t, s.socket)
+	target = path
 	if original {
 		tm := startFixtureTUI(t, args, client, addr, "")
 		if trial != nil {
@@ -355,7 +340,7 @@ trust_level="trusted"
 
 func nativeFixtureLogin(t *testing.T, home, key, refresh string) string {
 	t.Helper()
-	jwt := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture"}}`))
+	jwt := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture","chatgpt_user_id":"fixture-owner"}}`))
 	login := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":%q,"account_id":"fixture"},"last_refresh":%q}`, jwt, key, refresh, time.Now().UTC().Format(time.RFC3339))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte(login), 0600))
 	return login
@@ -408,4 +393,37 @@ func (tm fixtureTmux) send(t *testing.T, text string) {
 	// Allow the TUI to finish grouping pasted input before Enter.
 	time.Sleep(300 * time.Millisecond)
 	require.NoError(t, tm("send-keys", "Enter").Run())
+}
+
+func fixtureSocketTarget(t *testing.T, socket string) string {
+	t.Helper()
+	link, err := os.Readlink(socket)
+	require.NoError(t, err)
+	return filepath.Join(filepath.Dir(socket), filepath.Base(link))
+}
+
+func inspectFixtureServer(t *testing.T, socket string) (*websocket.Conn, string) {
+	t.Helper()
+	target := fixtureSocketTarget(t, socket)
+	d := websocket.Dialer{NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", target)
+	}}
+	c, resp, err := d.Dial("ws://localhost/", nil)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	require.NotNil(t, fixtureRPC(t, c, "initialize", map[string]any{"clientInfo": map[string]string{"name": "pao_inspection", "version": "0.1.0"}}))
+	require.NoError(t, c.WriteJSON(map[string]string{"method": "initialized"}))
+	return c, target
+}
+
+func fixtureSocketDir(t *testing.T) string {
+	t.Helper()
+	// Leave room for the 64-byte socket name in sockaddr_un.
+	sockets, err := os.MkdirTemp("/tmp", "pao-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(sockets)) })
+	return sockets
 }
