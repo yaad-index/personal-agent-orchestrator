@@ -1,0 +1,225 @@
+# Set up a Codex agent with a ChatGPT subscription
+
+Add a configured agent called `research` to an existing Linux pao node.
+It can edit files and run tests in one trusted project. You can chat with
+it, schedule work for it and attach to its terminal. Claude Code is optional.
+
+This walkthrough targets pao 0.19.0 or later. It uses the native ChatGPT
+login and needs no API key. Temporary Codex recipes are disabled. For
+separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
+
+## 1. Check the node and choose a project
+
+Run these checks as the Linux user that runs pao, with the service's
+`HOME` and `PATH`. Run the remaining commands from the node directory
+containing `pao.yaml`. The operator CLI also needs the node's
+[operator token](getting-started.md#running-it).
+
+```sh
+pao version
+tmux -V
+codex --version
+pao config check pao.yaml
+```
+
+Install any missing [node prerequisites](getting-started.md#what-a-node-needs)
+and the [Codex CLI](https://developers.openai.com/codex/cli/). The
+[native tests](design/runtime-tests.md) used Codex 0.179.0. If the CLI
+is installed under the service user's home through npm, keep the platform
+binary installed alongside the launcher.
+
+The examples use the Linux home `/home/pao`, pao owner `alice` and
+project `/srv/agents/research`. Substitute your own values. Give the
+service user a dedicated writable directory. For a first trial, use
+an empty directory or a disposable checkout of a trusted project.
+
+```sh
+mkdir -p /srv/agents/research
+realpath /srv/agents/research
+```
+
+Use the exact absolute path returned by `realpath`. Keep it separate
+from `$HOME/.pao.codex` and outside the node's configuration directory.
+Review the project and parent directories first. Codex trusts the project
+and can load settings, instructions, hooks, skills and MCP servers.
+A build can execute code in the project, including changes just made
+by the agent. Keep secrets out of the project.
+
+## 2. Add the template
+
+Save this as `profiles/codex.yaml` in the node's profiles directory.
+If the name is taken, use a new filename and match its stem in step 3.
+
+```yaml
+# profiles/codex.yaml
+backend: codex
+tools:
+  disable: []
+inherit: [instructions, mcp, skills, settings]
+instructions: AGENTS.md
+startup:
+  command: codex -c forced_login_method=chatgpt --sandbox workspace-write --enable shell_tool
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+```
+
+Keep `-c forced_login_method=chatgpt` immediately after `codex`. A bare
+`codex` startup command selects API billing in pao. The subscription
+profile fails if its native login is unavailable.
+
+- For edits without shell commands, remove `--enable shell_tool`.
+- For the default read-only profile, remove both `--sandbox workspace-write`
+  and `--enable shell_tool`.
+- `disable: []` replaces node-wide tool exclusions, including the Claude
+  defaults in the starter config. Review [Codex exclusions](multi-runtime.md#exclude-codex-tools)
+  before clearing any restrictions your node requires.
+
+Put the agent's role in `AGENTS.md` in the project. If the project uses
+`AGENTS.override.md`, set `instructions` to that filename instead.
+
+## 3. Create the agent
+
+For one agent, leave `account` unset. If you need a pinned workspace or
+budget-gated scheduling, [configure a named account](multi-runtime.md#assign-named-chatgpt-accounts)
+before first launch.
+
+Choose **one** of these paths.
+
+- **UI.** Check the configuration and restart the [pao service](running.md)
+  to load the template. Open **New agent**, select `codex`, enter
+  `research` and the absolute workdir, then review the owner and tags.
+  The UI computes the transcript path. Save the agent.
+- **Files.** Run the command below and use the first field as the final
+  directory name under the service user's `$HOME/.pao.codex/`. Save
+  the YAML as `agents/research.yaml`. Use the actual absolute home path
+  in YAML. Check the configuration and restart the service.
+
+```sh
+printf %s /srv/agents/research | sha256sum
+```
+
+```yaml
+# agents/research.yaml
+name: research
+profile: codex
+user: alice
+tags: [alice]
+workdir: /srv/agents/research
+mode: ask
+transcript:
+  path: /home/pao/.pao.codex/eb88d920400dc361a29f871720f4e5c207c678152eed0612d2fb0f16c298c2b1
+```
+
+Run `pao config check pao.yaml` before each service restart. Confirm
+the agent appears in the configuration. If the operator lacks access,
+grant it for this agent on the running node.
+
+```sh
+pao access grant operator --agent research
+```
+
+## 4. Sign in once for this workdir
+
+```sh
+pao agent start research
+```
+
+On a fresh home this first start prepares the private directory and
+stops with a login command. The **Agents** page also shows it under
+**Sign-in help**. Run the exact command as the service user in a private
+terminal. Keep any workspace option pao supplied. For the unnamed
+account and example paths above, the equivalent commands are
+
+```sh
+(
+  export CODEX_HOME=/home/pao/.pao.codex/eb88d920400dc361a29f871720f4e5c207c678152eed0612d2fb0f16c298c2b1/live
+  codex -c cli_auth_credentials_store=file login --device-auth
+  codex -c cli_auth_credentials_store=file login status
+)
+```
+
+Complete the [device login](https://developers.openai.com/codex/auth/)
+yourself and check that status reports ChatGPT. Keep the one-time code
+private. For a browser on the same host, omit `--device-auth`.
+The subshell keeps your usual CLI home unchanged.
+
+Codex reuses this private login across restarts. It may require you to
+sign in again. Keep the directory private (0700) and `auth.json` private
+(0600). Processes running as the same Linux user can read credentials.
+Never copy the login file between agents or paste it into chat.
+
+## 5. Review the hook and verify the agent
+
+Start again in one terminal. While startup waits, attach in a second
+terminal on the same node.
+
+```sh
+# Terminal 1
+pao agent start research
+```
+
+```sh
+# Terminal 2
+pao attach research
+```
+
+Inspect the generated pao `PreToolUse` hook before accepting it in
+Codex. Skipping review leaves the agent unready. Detach with **Ctrl-b**
+then **d**. The agent keeps running.
+
+```sh
+pao agents --all
+pao chat --to research
+```
+
+Ask for a short reply first. Then try this in a disposable project where
+`pao-check.txt` does not already exist.
+
+> Create pao-check.txt containing only the word ready. Run
+> `cat pao-check.txt` and report what it printed. Leave all other files alone.
+
+Review any permission prompts. Verify the file yourself and inspect
+the session with `pao attach research --read-only`. Remove the test file
+when finished.
+
+## 6. Run approved work unattended
+
+After the first test, choose a [permission mode](permissions.md) on
+the **Agents** page or use the CLI. Auto and skip require confinement
+and Linux user namespaces. To switch from ask to auto, finish any work
+first. Stopping the agent ends the current conversation.
+
+```sh
+pao agent stop research
+pao agent mode research auto
+pao agent start research
+pao agent mode research
+```
+
+Check the effective mode. If the UI says the agent started unconfined,
+it will still ask. Check the [node prerequisites](getting-started.md#what-a-node-needs)
+and service permissions before leaving the agent unattended.
+
+- **auto** runs green actions without asking. **skip** also runs yellow
+  actions. Red actions still require a decision. Deny and ask rules
+  take precedence. Tags can impose a stricter mode.
+- Review `apply_patch` and `Bash` separately. A rule for Claude's `Edit`
+  tool does not authorize Codex patches. A task assignment alone gives
+  no shell approval. Check the exact build command before authorizing it.
+- Commands run with restricted filesystem access and networking disabled.
+  Prepare dependencies in the workspace. Test the actual build before
+  [scheduling work for this agent](multi-runtime.md#schedule-work-for-research).
+
+## If startup or delivery fails
+
+| Symptom | Check |
+|---|---|
+| Login fails after signing in | Compare the service user, home and `/live` path with **Sign-in help**. Stop the agent, sign in again there and start it. |
+| Startup times out | Attach to the pane. Check the hook review, model access and service PATH. After a template change, stop and start the agent and review the changed hook. |
+| The agent runs but cannot edit | Check the workspace option, real path, effective mode, model support for `apply_patch` and pao rules. |
+| The UI shows **stale link** after a daemon restart | Try a harmless granted tool. If it still fails, inspect the pane before restarting the agent. A restart starts a new conversation. Check completed actions before retrying. |
+
+See [compatibility and troubleshooting](multi-runtime.md#compatibility-and-troubleshooting)
+for more details.
