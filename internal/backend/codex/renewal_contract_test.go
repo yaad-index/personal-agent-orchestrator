@@ -31,15 +31,19 @@ import (
 // The two native servers use ordinary provider URLs. Only the test driver's
 // dialer can reach the synthetic upstreams. Neither role uses injection.
 func TestNativeRenewal(t *testing.T) {
-	runRenewal(t, false)
+	runRenewal(t, false, false)
 }
 
 // TestNativeSerialized runs two successive writers with a single native login.
 func TestNativeSerialized(t *testing.T) {
-	runRenewal(t, true)
+	runRenewal(t, true, false)
 }
 
-func runRenewal(t *testing.T, serial bool) {
+func TestNativeInterrupted(t *testing.T) {
+	runRenewal(t, true, true)
+}
+
+func runRenewal(t *testing.T, serial, interrupt bool) {
 	t.Helper()
 	planPrerequisites(t)
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
@@ -169,6 +173,7 @@ func runRenewal(t *testing.T, serial bool) {
 		require.Equal(t, 75, exit.ExitCode())
 		require.NoFileExists(t, marker)
 	}
+	var renewed os.FileInfo
 	start := func(home string, eg core.Egress, resume string) (fixtureTmux, *remoteSession) {
 		work := filepath.Join(filepath.Dir(home), "work")
 		require.NoError(t, os.MkdirAll(work, 0700))
@@ -201,7 +206,7 @@ trust_level="trusted"
 			requireBusy()
 			if home != owner {
 				next := filepath.Join(home, "auth.json")
-				require.NoError(t, unix.Renameat2(unix.AT_FDCWD, login, unix.AT_FDCWD, next, unix.RENAME_NOREPLACE))
+				require.NoError(t, recoverFixtureLogin(login, next, renewed))
 				requireBusy()
 			}
 			sendLease = fixtureLeaseSender(t, sockets, dir)
@@ -236,6 +241,15 @@ trust_level="trusted"
 		requireBusy()
 		first.stop()
 
+		// Interrupt the transfer after rename but before the new server
+		// starts. The retry must reconcile the completed move.
+		renewed = after
+		if interrupt {
+			interrupted := acquireFixtureLease(t, lease)
+			require.NoError(t, recoverFixtureLogin(login, filepath.Join(reader, "auth.json"), renewed))
+			requireBusy()
+			require.NoError(t, interrupted.Close())
+		}
 		second, successor := start(reader, writerPolicy, "")
 		info, err := os.Stat(filepath.Join(reader, "auth.json"))
 		require.NoError(t, err)
