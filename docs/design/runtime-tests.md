@@ -536,3 +536,34 @@ The client result is logged separately so that a test pass cannot
 establish client isolation. Keep socket access privileged and retain
 the trusted-owner warning. This experiment does not change ADR 0123
 or authorize concurrent use of a shared login.
+
+### Serialized native workers (#624)
+
+Run the [renewal fixture](#one-native-writer-with-confined-readers-609)
+with Linux flock from util-linux available inside the namespace.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeSerialized$' ./internal/backend/codex
+```
+
+The server inherits an exclusive directory lock through exec. The
+directory is stable across worker homes and independent of auth.json.
+A second invocation of the same lock command must return conflict
+status 75 without running its payload before and after the simulated
+expiry and again after the tmux client exits. The native server replaces
+the login inode during its single exchange.
+
+After killing the launcher, the harness waits for the same lock before
+moving the synthetic login into an empty home on the same filesystem.
+A new server and tmux client must complete a fresh two-message thread
+with a different ID using the renewed login. Both transcripts are
+checked for fixture tokens.
+
+This is an advisory lock between cooperating processes. The fixture
+supplies one lock directory and controls all launches, including the
+gap between moving the login and starting the successor. Production
+would need to bind the directory to a verified subscription, protect
+that entire transition and recover interrupted moves. This test does
+not exercise daemon adoption, revocation or a live subscription.

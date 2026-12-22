@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
@@ -29,6 +31,16 @@ import (
 // The two native servers use ordinary provider URLs. Only the test driver's
 // dialer can reach the synthetic upstreams. Neither role uses injection.
 func TestNativeRenewal(t *testing.T) {
+	runRenewal(t, false)
+}
+
+// TestNativeSerialized runs two successive writers with a single native login.
+func TestNativeSerialized(t *testing.T) {
+	runRenewal(t, true)
+}
+
+func runRenewal(t *testing.T, serial bool) {
+	t.Helper()
 	planPrerequisites(t)
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
 	if bin == "" {
@@ -48,6 +60,10 @@ func TestNativeRenewal(t *testing.T) {
 	login := filepath.Join(owner, "auth.json")
 	before, err := os.Stat(login)
 	require.NoError(t, err)
+	participants := int32(2)
+	if serial {
+		participants = 1
+	}
 	var expired atomic.Bool
 	var exchanges, denials, stale atomic.Int32
 	both := make(chan struct{})
@@ -72,8 +88,8 @@ func TestNativeRenewal(t *testing.T) {
 					writeFixtureReply(w, role+"-initial-answer")
 					return
 				}
-				// Neither server can renew before both have used the old generation.
-				if rejected.CompareAndSwap(false, true) && stale.Add(1) == 2 {
+				// Wait until all participants have used the old generation.
+				if rejected.CompareAndSwap(false, true) && stale.Add(1) == participants {
 					close(both)
 				}
 				select {
@@ -142,6 +158,21 @@ func TestNativeRenewal(t *testing.T) {
 	missing := exec.Command(pao, "egress-exec", "--", "touch", marker)
 	require.Error(t, missing.Run())
 	require.NoFileExists(t, marker)
+	// A stable directory survives replacement of both auth.json and the
+	// worker home. Exec in place so the server itself holds the lock.
+	lease := t.TempDir()
+	locked := func(path string, command ...string) []string {
+		return append([]string{"flock", "-n", "-E", "75", "-F", path}, command...)
+	}
+	requireBusy := func() {
+		t.Helper()
+		args := locked(lease, "touch", marker)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+		var exit *exec.ExitError
+		require.ErrorAs(t, cmd.Run(), &exit)
+		require.Equal(t, 75, exit.ExitCode())
+		require.NoFileExists(t, marker)
+	}
 	start := func(home string, eg core.Egress, resume string) (fixtureTmux, *remoteSession) {
 		work := filepath.Join(filepath.Dir(home), "work")
 		require.NoError(t, os.MkdirAll(work, 0700))
@@ -164,10 +195,15 @@ trust_level="trusted"
 			args = append(args, "--setenv", k, val)
 		}
 		args = append(args, "--ro-bind", roots, "/opt/roots", "--setenv", "SSL_CERT_FILE", "/opt/roots", "--bind", home, "/home/test/.codex", "--bind", work, "/work", "--chdir", "/work")
-		if home != owner {
+		if !serial && home != owner {
 			args = append(args, "--ro-bind", filepath.Join(owner, "auth.json"), "/home/test/.codex/auth.json")
 		}
-		cmd := exec.Command(pao, append(args, "--", "/opt/codex", "app-server", "--listen", addr)...)
+		server := []string{"/opt/codex", "app-server", "--listen", addr}
+		if serial {
+			args = append(args, "--ro-bind", lease, "/lease")
+			server = locked("/lease", server...)
+		}
+		cmd := exec.Command(pao, append(append(args, "--"), server...)...)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work}
 
 		require.NoError(t, cmd.Start())
@@ -176,33 +212,70 @@ trust_level="trusted"
 		s.wait(t)
 		return startFixtureTUI(t, base, t.TempDir(), addr, resume), s
 	}
-	w, _ := start(owner, writerPolicy, "")
-	r, server := start(reader, readerPolicy, "")
-	w.send(t, "writer-first")
-	r.send(t, "reader-first")
-	writerID := renewalRollout(t, owner, "writer-first", "writer-initial-answer")
-	id := renewalRollout(t, reader, "reader-first", "reader-initial-answer")
-	require.NotEqual(t, writerID, id)
-	expired.Store(true)
-	w.send(t, "writer-expired")
-	r.send(t, "reader-expired")
-	require.Equal(t, writerID, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
-	require.Eventually(t, func() bool { return denials.Load() > 0 }, 12*time.Second, 100*time.Millisecond)
-	// Retry against the native endpoint while the reader still sees
-	// the old inode. A policy check must reject each tunnel independently.
-	for range 2 {
-		requireTunnelDenied(t, readerPolicy, "auth.openai.com:443")
+	w, first := start(owner, writerPolicy, "")
+	if serial {
+		requireBusy()
+		w.send(t, "writer-first")
+		id := renewalRollout(t, owner, "writer-first", "writer-initial-answer")
+		expired.Store(true)
+		w.send(t, "writer-expired")
+		require.Equal(t, id, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
+		after, err := os.Stat(login)
+		require.NoError(t, err)
+		require.False(t, os.SameFile(before, after))
+		requireBusy()
+		require.NoError(t, w("kill-server").Run())
+		requireBusy()
+		first.stop()
+
+		// The namespace may outlive the launcher briefly. Move only the
+		// fixture login after obtaining the same exclusive lock.
+		next := filepath.Join(reader, "auth.json")
+		dir, err := os.Open(lease)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = dir.Close() })
+		require.Eventually(t, func() bool {
+			return unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
+		}, 5*time.Second, 50*time.Millisecond)
+		require.NoError(t, os.Rename(login, next))
+		require.NoError(t, dir.Close())
+		info, err := os.Stat(next)
+		require.NoError(t, err)
+		require.True(t, os.SameFile(after, info))
+		second, _ := start(reader, writerPolicy, "")
+		requireBusy()
+		second.send(t, "successor-first")
+		require.NotEqual(t, id, renewalRollout(t, reader, "successor-first", "writer-renewed-answer"))
+		require.Equal(t, int32(1), exchanges.Load())
+		require.Equal(t, int32(1), stale.Load())
+	} else {
+		r, server := start(reader, readerPolicy, "")
+		w.send(t, "writer-first")
+		r.send(t, "reader-first")
+		writerID := renewalRollout(t, owner, "writer-first", "writer-initial-answer")
+		id := renewalRollout(t, reader, "reader-first", "reader-initial-answer")
+		require.NotEqual(t, writerID, id)
+		expired.Store(true)
+		w.send(t, "writer-expired")
+		r.send(t, "reader-expired")
+		require.Equal(t, writerID, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
+		require.Eventually(t, func() bool { return denials.Load() > 0 }, 12*time.Second, 100*time.Millisecond)
+		// Retry against the native endpoint while the reader still sees
+		// the old inode. A policy check must reject each tunnel independently.
+		for range 2 {
+			requireTunnelDenied(t, readerPolicy, "auth.openai.com:443")
+		}
+		after, err := os.Stat(login)
+		require.NoError(t, err)
+		require.False(t, os.SameFile(before, after))
+		require.NoError(t, r("kill-server").Run())
+		server.stop()
+		r, _ = start(reader, readerPolicy, id)
+		r.send(t, "reader-resumed")
+		require.Equal(t, id, renewalRollout(t, reader, "reader-resumed", "reader-renewed-answer"))
+		require.Equal(t, int32(1), exchanges.Load())
+		require.Equal(t, int32(2), stale.Load())
 	}
-	after, err := os.Stat(login)
-	require.NoError(t, err)
-	require.False(t, os.SameFile(before, after))
-	require.NoError(t, r("kill-server").Run())
-	server.stop()
-	r, _ = start(reader, readerPolicy, id)
-	r.send(t, "reader-resumed")
-	require.Equal(t, id, renewalRollout(t, reader, "reader-resumed", "reader-renewed-answer"))
-	require.Equal(t, int32(1), exchanges.Load())
-	require.Equal(t, int32(2), stale.Load())
 	for _, home := range []string{owner, reader} {
 		path, err := (Reader{}).LocateTranscript(filepath.Dir(home))
 		require.NoError(t, err)
@@ -210,7 +283,7 @@ trust_level="trusted"
 		require.NoError(t, err)
 		requireNoFixtureToken(t, string(raw), old, fresh, grant)
 	}
-	t.Logf("roles seeing expiry=%d reader renewal denials (including probes)=%d exchanges=%d", stale.Load(), denials.Load(), exchanges.Load())
+	t.Logf("roles seeing expiry=%d renewal denials (including probes)=%d exchanges=%d", stale.Load(), denials.Load(), exchanges.Load())
 }
 
 type denialLog struct{ count *atomic.Int32 }
@@ -245,7 +318,8 @@ func renewalRollout(t *testing.T, home, prompt, answer string) string {
 		entries, err := mirror.Replay(dir, Reader{})
 		n := len(entries)
 		return err == nil && id != "" && n >= 2 && entries[n-2].Text == prompt && entries[n-1].Text == answer &&
-			entries[1].Text == strings.Split(prompt, "-")[0]+"-initial-answer"
+			((strings.HasSuffix(prompt, "-first") && n == 2) ||
+				(n > 2 && entries[1].Text == strings.Split(prompt, "-")[0]+"-initial-answer"))
 	}, 18*time.Second, 150*time.Millisecond)
 	return id
 }
