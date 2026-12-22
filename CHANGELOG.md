@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.18.0...pao-v0.18.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **egress:** judge an injected variable shared by two secrets per agent ([#619](https://github.com/yaad-index/personal-agent-orchestrator/issues/619)) ([e66d9be](https://github.com/yaad-index/personal-agent-orchestrator/commit/e66d9beb6060ada157fd6094b7f5d85784dce47f)), refs [#617](https://github.com/yaad-index/personal-agent-orchestrator/issues/617)
+
 ## [0.18.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.17.0...pao-v0.18.0) (2026-12-21)
 
 
