@@ -165,9 +165,13 @@ func runCommonHome(t *testing.T, bin string, layout historyLayout, expiry *paire
 		read["new-"+prompt] = make(chan struct{})
 	}
 	key := rand.Text()
+	if expiry != nil && expiry.proactive {
+		key = nearExpiryBearer()
+	}
 	env := subscriptionEnv(t, left, key, "fixture", commonProvider(t, key, prompts, read, expiry), nil)
+	var issuer string
 	if expiry != nil {
-		env = append(env, expiry.issuer(t))
+		issuer = expiry.issuer(t)
 	}
 	home := filepath.Join(left.Transcript.Path, "live")
 	cfg := `check_for_update_on_startup=false
@@ -188,7 +192,11 @@ approval_policy="never"
 			roots[p.Name] = t.TempDir()
 			require.NoError(t, os.Mkdir(filepath.Join(roots[p.Name], "sessions"), 0700))
 		}
-		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], env, calls[p.Name], layout)
+		paneEnv := env
+		if expiry != nil {
+			paneEnv = append(paneEnv, issuer+"?pane="+p.Name)
+		}
+		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], paneEnv, calls[p.Name], layout)
 	}
 	config := filepath.Join(home, "config.toml")
 	require.NoError(t, os.WriteFile(config, []byte(cfg), 0600))
@@ -212,13 +220,19 @@ approval_policy="never"
 	for _, prefix := range []string{"", "again-"} {
 		for _, p := range profiles {
 			calls[p.Name].Store(0)
-			require.NoError(t, plane.Launch(ctx, p))
+		}
+		if expiry != nil && expiry.proactive && prefix == "" {
+			expiry.launchPair(t, ctx, plane, profiles, home)
+		} else {
+			for _, p := range profiles {
+				require.NoError(t, plane.Launch(ctx, p))
+			}
 		}
 		for _, p := range profiles {
 			require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prefix + prompts[p.Name]}))
 		}
 		failed := ""
-		if expiry != nil && prefix == "" && expiry.simultaneous {
+		if expiry != nil && !expiry.proactive && prefix == "" && expiry.simultaneous {
 			failed = expiry.failedPane(t, ctx, driver, profiles)
 		}
 		for _, p := range profiles {
