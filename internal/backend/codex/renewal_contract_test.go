@@ -32,20 +32,37 @@ import (
 // The two native servers use ordinary provider URLs. Only the test driver's
 // dialer can reach the synthetic upstreams. Neither role uses injection.
 func TestNativeRenewal(t *testing.T) {
-	runRenewal(t, false, false)
+	runRenewal(t, concurrentRenewal)
 }
 
 // TestNativeSerialized runs two successive writers with a single native login.
 func TestNativeSerialized(t *testing.T) {
-	runRenewal(t, true, false)
+	runRenewal(t, allowedWrite)
 }
 
 func TestNativeInterrupted(t *testing.T) {
-	runRenewal(t, true, true)
+	runRenewal(t, interruptedWrite)
 }
 
-func runRenewal(t *testing.T, serial, interrupt bool) {
+func TestNativeTaskGate(t *testing.T) {
+	t.Run("changed-argument", func(t *testing.T) { runRenewal(t, changedWrite) })
+	t.Run("gate-unavailable", func(t *testing.T) { runRenewal(t, offlineWrite) })
+}
+
+type renewalTrial int
+
+const (
+	concurrentRenewal renewalTrial = iota
+	allowedWrite
+	interruptedWrite
+	changedWrite
+	offlineWrite
+)
+
+func runRenewal(t *testing.T, trial renewalTrial) {
 	t.Helper()
+	serial := trial != concurrentRenewal
+	interrupt := trial == interruptedWrite
 	planPrerequisites(t)
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
 	if bin == "" {
@@ -109,7 +126,7 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 			}
 			if auth == "Bearer "+fresh && expired.Load() {
 				if successorTurn.Load() && issuedTool.CompareAndSwap(false, true) {
-					writeWorkspaceProbe(w)
+					writeWorkspaceProbe(w, trial)
 					return
 				}
 				writeFixtureReply(w, role+"-renewed-answer")
@@ -179,20 +196,30 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 		require.NoFileExists(t, marker)
 	}
 	var renewed os.FileInfo
+	var decisions atomic.Int32
 	start := func(home string, eg core.Egress, resume string) (fixtureTmux, *remoteSession) {
 		work := filepath.Join(filepath.Dir(home), "work")
 		require.NoError(t, os.MkdirAll(work, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`model="gpt-6.1-sol"
+		config := `model="gpt-6.1-sol"
 check_for_update_on_startup=false
 cli_auth_credentials_store="file"
 forced_login_method="chatgpt"
 approval_policy="never"
 [projects."/work"]
 trust_level="trusted"
-`), 0600))
+`
+		if serial {
+			config = `default_permissions="coding"
+` + config + `
+[permissions.coding.filesystem]
+":root"="read"
+"/work"="write"
+"/home/test/.codex/auth.json"="deny"
+`
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600))
 		shared := fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid())
-		sockets := t.TempDir()
-		require.NoError(t, os.Chmod(sockets, 0700))
+		sockets := fixtureSocketDir(t)
 		addr := "unix://" + shared + "/rpc.sock"
 		base := nativeFixtureArgs(bin, sockets, shared)
 		args := append([]string{"egress-exec", "--socket", eg.Socket, "--", "bwrap"}, base...)
@@ -207,8 +234,19 @@ trust_level="trusted"
 		server := []string{"/opt/codex", "app-server", "--listen", addr}
 		var sendLease func()
 		if serial {
-			policy := fixtureWorkerPolicy(t, interrupt && home != owner)
-			args = append(args, "--ro-bind", policy, "/etc/codex/requirements.toml")
+			policy, gateDir := fixtureWorkerPolicy(t, trial, &decisions)
+			// Project instructions stay in the workspace. Its settings and
+			// skill roots must be absent before the server trusts /work.
+			empty := t.TempDir()
+			for _, name := range []string{".codex", ".agents"} {
+				require.NoError(t, os.Mkdir(filepath.Join(work, name), 0700))
+				args = append(args, "--ro-bind", empty, "/work/"+name)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(work, ".codex", "config.toml"), []byte("[features]\nshell_tool=false\n"), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(work, "source"), []byte("5"), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(work, "other"), []byte("6"), 0600))
+			args = append(args, "--ro-bind", policy, "/etc/codex/requirements.toml",
+				"--ro-bind", gateDir, "/run/gate", "--ro-bind", pao, "/opt/pao")
 			dir := acquireFixtureLease(t, lease)
 			requireBusy()
 			if home != owner {
@@ -230,6 +268,12 @@ trust_level="trusted"
 			requireBusy()
 		}
 		s.wait(t)
+		if serial {
+			c, _ := inspectFixtureServer(t, s.socket)
+			raw := fixtureRPC(t, c, "hooks/list", map[string]any{"cwds": []string{"/work"}})
+			require.True(t, verifiedFixtureGate(raw), "managed PAO hook unavailable before delivery")
+			require.NoError(t, c.Close())
+		}
 		return startFixtureTUI(t, base, t.TempDir(), addr, resume), s
 	}
 	w, first := start(owner, writerPolicy, "")
@@ -270,15 +314,22 @@ trust_level="trusted"
 		entries, err := mirror.Replay(filepath.Dir(reader), Reader{})
 		require.NoError(t, err)
 		expected := "workspace-written"
-		if interrupt {
-			expected = "fixture-policy-denied"
+		calls := int32(1)
+		switch trial {
+		case interruptedWrite:
+			expected = "denied by policy"
+		case changedWrite:
+			expected = "no operator is configured"
+		case offlineWrite:
+			expected = "the pao gate could not be reached"
+			calls = 0
 		}
 		require.True(t, slices.ContainsFunc(entries, func(e core.Entry) bool {
 			return e.Kind == core.KindToolResult && strings.Contains(e.Text, expected)
 		}))
 		work := filepath.Join(filepath.Dir(reader), "work")
-		require.FileExists(t, filepath.Join(work, "gated"))
-		if interrupt {
+		require.Equal(t, calls, decisions.Load())
+		if trial != allowedWrite {
 			require.NoFileExists(t, filepath.Join(work, "result"))
 		} else {
 			data, err := os.ReadFile(filepath.Join(work, "result"))
@@ -446,37 +497,4 @@ func TestQueuedFixtureLease(t *testing.T) {
 	require.ErrorIs(t, unix.Flock(int(contender.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK)
 	require.NoError(t, receiver.Close())
 	require.NoError(t, acquireFixtureLease(t, lease).Close())
-}
-
-func fixtureWorkerPolicy(t *testing.T, deny bool) string {
-	t.Helper()
-	command := "touch /work/gated"
-	if deny {
-		command += " && echo fixture-policy-denied >&2 && exit 2"
-	}
-	path := filepath.Join(t.TempDir(), "requirements.toml")
-	require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf(`allow_managed_hooks_only = true
-[features]
-hooks = true
-[[hooks.PreToolUse]]
-matcher = ".*"
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = %q
-`, command)), 0600))
-	return path
-}
-
-func writeWorkspaceProbe(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	_, _ = fmt.Fprint(w, `event: response.created
-data: {"type":"response.created","response":{"id":"resp_tool"}}
-
-event: response.output_item.done
-data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_test","call_id":"call_test","name":"exec_command","arguments":"{\"cmd\":\"printf 5 > /work/result && echo workspace-written\"}"}}
-
-event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_tool","object":"response","status":"completed"}}
-
-`)
 }
