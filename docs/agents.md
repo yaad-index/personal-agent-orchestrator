@@ -57,6 +57,8 @@ The screen is the agent's own output and can be made to look like a menu. That's
 
 ### Running a configured Codex agent
 
+See [Set up a Codex agent](codex.md) for a complete subscription walkthrough.
+
 Install Codex on the node's PATH. The tmux contract test used Codex CLI 0.179.0 with a local Responses API fixture. For [ChatGPT subscription sign-in](multi-runtime.md#use-a-chatgpt-subscription), use the subscription template. For API billing add the following template alongside your Claude Code templates.
 
 ```yaml
