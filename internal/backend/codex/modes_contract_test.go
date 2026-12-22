@@ -1,0 +1,102 @@
+//go:build contract
+
+package codex
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+)
+
+type modeTrial struct {
+	mode         core.Mode
+	home, socket string
+	mcp          confine.Forward
+	settings     []string
+}
+
+func (m *modeTrial) forward(t *testing.T, server *httptest.Server, p core.Profile) {
+	t.Helper()
+	if !m.mode.Confined() {
+		return
+	}
+	for _, name := range (Adapter{}).KeptDirs() {
+		dir := filepath.Join(p.Workdir, name)
+		require.NoError(t, os.Mkdir(dir, 0700))
+		m.settings = append(m.settings, dir)
+	}
+	sock := filepath.Join(t.TempDir(), "mcp.sock")
+	ln, err := gate.Listen(sock)
+	require.NoError(t, err)
+	srv := &http.Server{Handler: server.Config.Handler, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	m.mcp = confine.Forward{Addr: server.Listener.Addr().String(), Socket: sock}
+}
+
+func (m *modeTrial) wrap(p core.Profile, pao, cmd string) string {
+	if !m.mode.Confined() {
+		return cmd
+	}
+	rw, ro := Adapter{}.SessionBinds(p, m.home)
+	spec := confine.Spec{Socket: m.socket, Mask: []string{m.home}, Keep: append(rw, p.Workdir), ReadOnly: append(append(ro, pao), m.settings...), Forwards: []confine.Forward{m.mcp}}
+	return confine.PaneCommand(pao, spec, cmd)
+}
+
+func (m *modeTrial) configure(t *testing.T, g *gate.Gate, p core.Profile) {
+	t.Helper()
+	if m.mode.Confined() {
+		var err error
+		g.Policy, err = gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"), gate.Rule{Tool: action.ShellTool, Match: "denied", Effect: gate.EffectDeny})
+		require.NoError(t, err)
+	}
+	match, err := gate.NewMatch(action.ShellTool, "make changed")
+	require.NoError(t, err)
+	restricted, err := gate.NewMatch(action.ShellTool, "touch restricted")
+	require.NoError(t, err)
+	g.Groups = []gate.Group{
+		{Name: "alternate target", Level: gate.Yellow, Matches: []gate.Match{match}},
+		{Name: "restricted writes", Level: gate.Red, Matches: []gate.Match{restricted}},
+	}
+	g.Mode = func(agent string) core.Mode {
+		if agent != p.Name {
+			t.Error("wrong agent at gate")
+			return core.ModeAsk
+		}
+		return m.mode
+	}
+}
+
+func (m *modeTrial) check(t *testing.T, p core.Profile, results map[string]string) {
+	t.Helper()
+	require.NoFileExists(t, filepath.Join(p.Workdir, "restricted"))
+	changed := filepath.Join(p.Workdir, "changed")
+	if m.mode == core.ModePlan {
+		for _, name := range []string{"source", "allowed", "changed"} {
+			require.NoFileExists(t, filepath.Join(p.Workdir, name))
+		}
+		for _, id := range []string{"call_0", "call_1", "call_3", "call_9"} {
+			require.Contains(t, results[id], "plan mode")
+		}
+		return
+	}
+	require.Contains(t, results["call_9"], "no operator is configured")
+	require.Contains(t, results["call_9"], "restricted writes")
+	if m.mode == core.ModeSkip {
+		require.FileExists(t, changed)
+		require.Contains(t, results["call_3"], "Process exited with code 0")
+	} else {
+		require.NoFileExists(t, changed)
+		require.Contains(t, results["call_3"], "no operator is configured")
+	}
+}

@@ -57,7 +57,7 @@ func rejectWrongWorkspace(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	p.Startup.Command = "codex -c forced_login_method=chatgpt"
 	p.Account, p.WorkspaceID = "team", "11111111-1111-4111-8111-111111111111"
-	env := subscriptionEnv(t, p, rand.Text(), "22222222-2222-4222-8222-222222222222", http.NotFoundHandler())
+	env := subscriptionEnv(t, p, rand.Text(), "22222222-2222-4222-8222-222222222222", http.NotFoundHandler(), nil)
 	a := Adapter{}
 	s, err := a.Command(p, l)
 	require.NoError(t, err)
@@ -145,7 +145,7 @@ func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string,
 // Give Codex an isolated synthetic login and route its built-in provider
 // through a loopback-only tunnel. The upstream checks the selected account
 // and bearer token, so a fallback to the inherited API key fails the test.
-func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string, responses http.Handler) []string {
+func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string, responses http.Handler, modes *modeTrial) []string {
 	t.Helper()
 
 	dir := filepath.Join(p.Transcript.Path, "live")
@@ -162,9 +162,12 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 			}
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
 		}}
-	eg, err := proxy.Open(t.Context(), p.Name, core.EgressPolicy{Open: true})
+	eg, err := proxy.Open(t.Context(), p.Name, core.EgressPolicy{Open: modes == nil || !modes.mode.Confined()})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, proxy.Close(p.Name)) })
+	if modes != nil {
+		modes.socket = eg.Socket
+	}
 	return append(eg.Env, "SSL_CERT_FILE="+root, "OPENAI_API_KEY=wrong-key")
 }
 
@@ -182,6 +185,11 @@ type ToolTrial struct {
 }
 
 func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
+	t.Helper()
+	runConfiguredCLI(t, mode, trial, nil)
+}
+
+func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTrial) {
 	t.Helper()
 	scheduled := trial != nil && trial.Schedule != nil
 	injected := mode == "injected"
@@ -222,7 +230,10 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 	renewed := rand.Text()
 	var expired, rejected, recovered atomic.Bool
 	var attempts, calls atomic.Int32
-	if shell {
+	if modes != nil {
+		// Precede the existing patch/build sequence with a red action.
+		calls.Store(-2)
+	} else if shell {
 		// Start at call zero with a patch consumed by the authorized build.
 		calls.Store(-1)
 	}
@@ -303,6 +314,9 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 		}
 		if editing {
 			switch i := calls.Add(1); i {
+			case -1:
+				writeShellCall(w, 9, "touch restricted")
+				return
 			case 0:
 				writeEditCall(w, i, "source")
 				return
@@ -350,7 +364,17 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 	}))
 	defer server.Close()
 	home := t.TempDir()
+	if modes != nil {
+		home = modes.home
+	}
 	p, l := fixture(t, home)
+	if modes != nil {
+		p.Mode = modes.mode
+		p.Workdir = filepath.Join(home, "work")
+		require.NoError(t, os.MkdirAll(p.Workdir, 0700))
+		p.Transcript.Path = Adapter{}.TranscriptDir(home, p.Workdir)
+		modes.forward(t, server, p)
+	}
 	if scheduled {
 		p.Tags = []string{"code"}
 		p.Account = "team"
@@ -369,7 +393,7 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 		if mode == "workspace" || mode == "schedule" {
 			p.Account, p.WorkspaceID = "team", workspace
 		}
-		env = subscriptionEnv(t, p, providerKey, workspace, responses)
+		env = subscriptionEnv(t, p, providerKey, workspace, responses, modes)
 		if rotation {
 			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -419,9 +443,11 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 		}
 		if shell {
 			p.Startup.Command += shellOption
-			cmds, err := action.ParseShell(testCommand)
-			require.NoError(t, err)
-			require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
+			if modes == nil {
+				cmds, err := action.ParseShell(testCommand)
+				require.NoError(t, err)
+				require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
+			}
 			private := filepath.Join(p.Transcript.Path, "live", "auth.json")
 			if !native {
 				private = filepath.Join(home, "secret")
@@ -446,7 +472,11 @@ class TestWork(unittest.TestCase):
 		sock := filepath.Join(t.TempDir(), "gate.sock")
 		ln, err := gate.Listen(sock)
 		require.NoError(t, err)
-		handler := (&gate.Server{Gate: &gate.Gate{Policy: policy}}).Handler()
+		g := &gate.Gate{Policy: policy}
+		if modes != nil {
+			modes.configure(t, g, p)
+		}
+		handler := (&gate.Server{Gate: g}).Handler()
 		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if reporting || trial != nil || exclusionTrial {
 				handler.ServeHTTP(w, r)
@@ -476,6 +506,9 @@ class TestWork(unittest.TestCase):
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	plane := control.New(driver, control.WithReady(a.Ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
+		if err == nil && modes != nil {
+			s.Command = modes.wrap(p, pao, s.Command)
+		}
 		if reporting {
 			// This native server receives neither the node token nor its approval.
 			s.Command += ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
@@ -598,9 +631,14 @@ class TestWork(unittest.TestCase):
 	}
 	if editing {
 		require.Equal(t, int32(8), calls.Load())
-		data, err := os.ReadFile(filepath.Join(p.Workdir, "allowed"))
-		require.NoError(t, err)
-		require.Equal(t, "edited\n", string(data))
+		if modes != nil {
+			modes.check(t, p, results)
+		}
+		if p.Mode != core.ModePlan {
+			data, err := os.ReadFile(filepath.Join(p.Workdir, "allowed"))
+			require.NoError(t, err)
+			require.Equal(t, "edited\n", string(data))
+		}
 		for _, name := range []string{"denied", "malformed", "timeout", "offline", "missing"} {
 			require.NoFileExists(t, filepath.Join(p.Workdir, name))
 		}
@@ -610,9 +648,13 @@ class TestWork(unittest.TestCase):
 		require.Contains(t, results["call_5"], "pao's gate did not answer in time")
 		require.Contains(t, results["call_6"], "the pao gate could not be reached")
 		if shell {
-			require.Contains(t, results["call_1"], "Process exited with code 0")
-			require.NoFileExists(t, filepath.Join(p.Workdir, "changed"))
-			require.Contains(t, results["call_3"], "no operator is configured")
+			if p.Mode != core.ModePlan {
+				require.Contains(t, results["call_1"], "Process exited with code 0")
+			}
+			if modes == nil {
+				require.NoFileExists(t, filepath.Join(p.Workdir, "changed"))
+				require.Contains(t, results["call_3"], "no operator is configured")
+			}
 		} else {
 			require.Contains(t, results["call_3"], "outside of the project")
 		}

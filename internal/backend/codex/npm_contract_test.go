@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 )
 
@@ -42,4 +43,20 @@ func TestConfinedNPM(t *testing.T) {
 	out, err = cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	require.Contains(t, string(out), "codex-cli")
+}
+
+func TestConfiguredModes(t *testing.T) {
+	planPrerequisites(t)
+	bin := os.Getenv("PAO_TEST_CODEX_BIN")
+	if bin == "" {
+		t.Skip("requires native Codex executable")
+	}
+	for _, mode := range []core.Mode{core.ModeAuto, core.ModeSkip, core.ModePlan} {
+		t.Run(string(mode), func(t *testing.T) {
+			home := t.TempDir()
+			_, _, native := npmFixture(t, home)
+			require.NoError(t, exec.Command("cp", bin, native).Run())
+			runConfiguredCLI(t, "shell", nil, &modeTrial{home: home, mode: mode})
+		})
+	}
 }
