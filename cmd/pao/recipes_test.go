@@ -75,3 +75,16 @@ func TestRecipesPullInstallsUnderTheConfiguredDir(t *testing.T) {
 
 	require.Error(t, RecipesPullCmd{Config: cfgPath, URL: repo, Name: "other"}.run(&out), "a local repository needs --allow-local")
 }
+
+func TestRecipesListShowsTheGoodRecipesAndFailsOnABrokenFile(t *testing.T) {
+	_, dir := recipeConfig(t)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "researcher.yaml"), []byte(testRecipe), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("name: broken\n"), 0o600))
+
+	var out bytes.Buffer
+	err := listRecipes(&out, dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "broken.yaml")
+	assert.Contains(t, out.String(), "researcher", "a broken file hides no other recipe")
+}

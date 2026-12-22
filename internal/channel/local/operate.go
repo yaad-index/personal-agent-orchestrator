@@ -29,6 +29,12 @@ type RecipeJSON struct {
 	Tags        []string `json:"tags"`
 }
 
+// RecipeFailureJSON is a recipe file the node left out of its recipes, and why.
+type RecipeFailureJSON struct {
+	File  string `json:"file"`
+	Error string `json:"error"`
+}
+
 // TagJSON is a tag the node knows, as the UI offers it: one an agent or recipe
 // here carries, or a grant names.
 type TagJSON struct {
@@ -182,6 +188,12 @@ func WithRecipes(list func() ([]RecipeJSON, error)) Option {
 	return func(s *Server) { s.recipes = list }
 }
 
+// WithRecipeFailures serves the recipe files the node left out at
+// GET /v1/recipe-failures.
+func WithRecipeFailures(list func() ([]RecipeFailureJSON, error)) Option {
+	return func(s *Server) { s.recipeFailures = list }
+}
+
 // WithTags serves the tags the node knows at GET /v1/tags, for the UI to offer
 // in place of free text.
 func WithTags(list func() ([]TagJSON, error)) Option {
@@ -208,6 +220,16 @@ func (s *Server) registerOperate(mux *http.ServeMux) {
 	if s.recipes != nil {
 		mux.HandleFunc("GET /v1/recipes", s.auth(func(w http.ResponseWriter, _ *http.Request) {
 			list, err := s.recipes()
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, list)
+		}))
+	}
+	if s.recipeFailures != nil {
+		mux.HandleFunc("GET /v1/recipe-failures", s.auth(func(w http.ResponseWriter, _ *http.Request) {
+			list, err := s.recipeFailures()
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
@@ -255,6 +277,13 @@ func (c *Client) Questions(ctx context.Context) ([]QuestionJSON, error) {
 func (c *Client) Recipes(ctx context.Context) ([]RecipeJSON, error) {
 	var out []RecipeJSON
 	err := c.do(ctx, http.MethodGet, "/v1/recipes", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// RecipeFailures lists the recipe files the node left out of its recipes.
+func (c *Client) RecipeFailures(ctx context.Context) ([]RecipeFailureJSON, error) {
+	var out []RecipeFailureJSON
+	err := c.do(ctx, http.MethodGet, "/v1/recipe-failures", nil, http.StatusOK, &out)
 	return out, err
 }
 

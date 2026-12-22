@@ -98,11 +98,10 @@ func TestARecipeWhoseSkillsAreNotInTheNodesSourceFailsTheLoad(t *testing.T) {
 		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(recipe), 0o600))
 	o := config.Orchestrator{RecipesDir: dir, Skills: skillDir(t, "shelve"), Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
-	_, err := loadRecipes(o)
-	require.NoError(t, err)
+	require.NoError(t, loadErr(t, o))
 
 	o.Tags["books"] = config.Bundle{Skills: []string{"shelve", "lights"}}
-	_, err = loadRecipes(o)
+	err := loadErr(t, o)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "r.yaml")
 	assert.Contains(t, err.Error(), `skill "lights"`)
@@ -110,8 +109,7 @@ func TestARecipeWhoseSkillsAreNotInTheNodesSourceFailsTheLoad(t *testing.T) {
 	noFile := "name: r\ntags: [books]\nprofile:\n  backend: claude-code\n" +
 		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(noFile), 0o600))
-	_, err = loadRecipes(o)
-	assert.ErrorContains(t, err, "names no instructions file")
+	assert.ErrorContains(t, loadErr(t, o), "names no instructions file")
 }
 
 func TestASpawnWhoseTagsCarrySkillsNeedsAnInstructionsFile(t *testing.T) {

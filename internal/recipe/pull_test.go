@@ -155,8 +155,9 @@ func TestAPulledSetCannotReuseAnInstalledRecipeName(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"researcher" is already defined`)
 	assert.NoDirExists(t, filepath.Join(dir, "two"))
-	_, err = LoadDir(dir)
-	assert.NoError(t, err, "the installed recipes still load: no ambiguity was let in")
+	s, err := LoadDir(dir)
+	require.NoError(t, err)
+	assert.NoError(t, s.Err(), "the installed recipes still load: no ambiguity was let in")
 }
 
 func TestAPulledSetCannotReuseALooseRecipeName(t *testing.T) {

@@ -785,3 +785,17 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	}, 5*time.Second, 50*time.Millisecond)
 	require.Contains(t, fmt.Sprint(got.Log), `no longer holds tag "temp"`)
 }
+
+func TestDispatchOffersTheRecipesThatLoadWhenAnotherFileIsBroken(t *testing.T) {
+	dir := t.TempDir()
+	good := "name: ok\ntags: [t]\nprofile:\n  backend: claude-code\n" +
+		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ok.yaml"), []byte(good), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
+	o := config.Orchestrator{RecipesDir: dir}
+	one := taskOneOffs{mgr: &temp.Manager{Recipes: func() (*recipe.Set, error) { return loadRecipes(o) }}}
+	got := one.Recipes()
+	require.Len(t, got, 1, "a task a healthy recipe can run is not held back by a broken one")
+	assert.Equal(t, "ok", got[0].Name)
+	assert.Equal(t, []string{"t"}, got[0].Tags)
+}

@@ -46,7 +46,10 @@ func listRecipes(w io.Writer, dir string) error {
 			return err
 		}
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	return set.Err()
 }
 
 // RecipesPullCmd installs a set of recipes from a git repository. The

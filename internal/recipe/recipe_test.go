@@ -1,9 +1,11 @@
 package recipe
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -237,22 +239,72 @@ func TestLoadDirOnAMissingDirIsEmpty(t *testing.T) {
 	assert.Empty(t, s.Names())
 }
 
-func TestOneBadRecipeFailsTheWholeLoad(t *testing.T) {
+func TestABadRecipeIsLeftOutAndTheOthersLoad(t *testing.T) {
 	dir := t.TempDir()
 	writeRecipe(t, dir, "researcher", validRecipe)
 	writeRecipe(t, dir, "broken", "name: broken\n")
-	_, err := LoadDir(dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "broken.yaml")
+	s, err := LoadDir(dir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"researcher"}, s.Names())
+	f := s.Failed()
+	require.Len(t, f, 1)
+	assert.Equal(t, filepath.Join(dir, "broken.yaml"), f[0].Path)
+	require.Error(t, s.Err())
+	assert.Contains(t, s.Err().Error(), "broken.yaml")
 }
 
-func TestADuplicateNameAcrossSetsFailsTheLoad(t *testing.T) {
+func TestALoadWithNothingLeftOutHasNoError(t *testing.T) {
 	dir := t.TempDir()
+	writeRecipe(t, dir, "researcher", validRecipe)
+	s, err := LoadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, s.Failed())
+	assert.NoError(t, s.Err())
+}
+
+func TestADuplicateNameAcrossSetsLeavesOutEveryFileOfIt(t *testing.T) {
+	dir := t.TempDir()
+	writer := strings.Replace(validRecipe, "name: researcher", "name: writer", 1)
 	writeRecipe(t, filepath.Join(dir, "a"), "researcher", validRecipe)
 	writeRecipe(t, filepath.Join(dir, "b"), "researcher", validRecipe)
-	_, err := LoadDir(dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already defined")
+	writeRecipe(t, filepath.Join(dir, "c"), "researcher", validRecipe)
+	writeRecipe(t, filepath.Join(dir, "c"), "writer", writer)
+	s, err := LoadDir(dir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"writer"}, s.Names(), "neither copy of an ambiguous name is picked")
+	var paths []string
+	for _, f := range s.Failed() {
+		paths = append(paths, f.Path)
+		assert.Contains(t, f.Err.Error(), "defined in")
+	}
+	assert.ElementsMatch(t, []string{
+		filepath.Join(dir, "a", "researcher.yaml"),
+		filepath.Join(dir, "b", "researcher.yaml"),
+		filepath.Join(dir, "c", "researcher.yaml"),
+	}, paths)
+}
+
+func TestDropLeavesOutTheRecipesACheckRefuses(t *testing.T) {
+	dir := t.TempDir()
+	writeRecipe(t, dir, "researcher", validRecipe)
+	writer := strings.Replace(validRecipe, "name: researcher", "name: writer", 1)
+	writeRecipe(t, dir, "writer", strings.Replace(writer, "tags: [research]", "tags: [write]", 1))
+	s, err := LoadDir(dir)
+	require.NoError(t, err)
+	s.Drop(func(p core.Profile) error {
+		if slices.Contains(p.Tags, "write") {
+			return errors.New("cannot run here")
+		}
+		return nil
+	})
+	assert.Equal(t, []string{"researcher"}, s.Names())
+	_, ok := s.Get("writer")
+	assert.False(t, ok)
+	assert.Empty(t, s.Path("writer"))
+	f := s.Failed()
+	require.Len(t, f, 1)
+	assert.Equal(t, filepath.Join(dir, "writer.yaml"), f[0].Path)
+	assert.Equal(t, filepath.Join(dir, "writer.yaml")+": cannot run here", f[0].Err.Error())
 }
 
 func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {

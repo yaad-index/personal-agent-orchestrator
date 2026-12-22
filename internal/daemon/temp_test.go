@@ -374,7 +374,7 @@ func TestARecipeItsBackendCannotRunFailsTheLoad(t *testing.T) {
 	assert.Equal(t, []string{"r"}, set.Names())
 
 	o.ProfileDefaults.Tools.Disable = &[]string{"AskUserQuestion"}
-	_, err = loadRecipes(o)
+	err = loadErr(t, o)
 	require.Error(t, err, "the node's default tools apply to a recipe before any agent spawns from it")
 	assert.Contains(t, err.Error(), "r.yaml")
 	assert.Contains(t, err.Error(), "cannot turn its tools off")
@@ -503,4 +503,38 @@ func TestTheOperatorEndsATemporaryAgentWithoutCollecting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, hs, "nothing was harvested")
 	assert.Equal(t, "ended without collecting: nothing it made was kept", n.next(t).Text)
+}
+
+// loadErr loads the node's recipes and returns why files were left out, nil
+// when none was.
+func loadErr(t *testing.T, o config.Orchestrator) error {
+	t.Helper()
+	set, err := loadRecipes(o)
+	require.NoError(t, err)
+	return set.Err()
+}
+
+func TestARecipeTheNodeCannotRunIsLeftOutAndTheOthersStillLoad(t *testing.T) {
+	dir := t.TempDir()
+	good := "name: %s\nprofile:\n  backend: claude-code\n" +
+		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ok.yaml"), []byte(fmt.Sprintf(good, "ok")), 0o600))
+	bad := strings.Replace(fmt.Sprintf(good, "bad"), "backend: claude-code", "backend: nope", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(bad), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "torn.yaml"), []byte("name: torn\nprofile: {}\n"), 0o600))
+	o := config.Orchestrator{RecipesDir: dir}
+
+	set, err := loadRecipes(o)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ok"}, set.Names(), "neither a file that does not parse nor one the node cannot run hides the others")
+	var left []string
+	for _, f := range set.Failed() {
+		left = append(left, filepath.Base(f.Path))
+	}
+	assert.ElementsMatch(t, []string{"bad.yaml", "torn.yaml"}, left)
+
+	_, err = CheckRecipes(o)
+	require.Error(t, err, "config check still fails on a file left out")
+	assert.Contains(t, err.Error(), "bad.yaml")
+	assert.Contains(t, err.Error(), "torn.yaml")
 }

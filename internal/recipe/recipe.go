@@ -9,6 +9,7 @@
 package recipe
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -228,10 +229,47 @@ func Parse(path string) (Recipe, error) {
 	return r, nil
 }
 
-// Set is the recipes found under one directory.
+// Set is the recipes found under one directory, and the files under it that
+// gave no recipe.
 type Set struct {
 	byName map[string]Recipe
 	paths  map[string]string
+	failed []Failure
+}
+
+// Failure is a recipe file left out of a set, and why. Err names the file.
+type Failure struct {
+	Path string
+	Err  error
+}
+
+// Failed returns the files left out of the set, in the order they were found.
+func (s *Set) Failed() []Failure { return slices.Clone(s.failed) }
+
+// Err joins the reasons the set left a file out, or is nil when it left none.
+func (s *Set) Err() error {
+	errs := make([]error, 0, len(s.failed))
+	for _, f := range s.failed {
+		errs = append(errs, f.Err)
+	}
+	return errors.Join(errs...)
+}
+
+// fail leaves the file at path out of the set; err names the file.
+func (s *Set) fail(path string, err error) {
+	s.failed = append(s.failed, Failure{Path: path, Err: err})
+}
+
+// Drop holds every recipe in the set to check and leaves out each that fails,
+// recording its file as a failure, so the rest stay usable.
+func (s *Set) Drop(check func(core.Profile) error) {
+	for _, n := range s.Names() {
+		if err := s.byName[n].CheckWith(check); err != nil {
+			s.fail(s.paths[n], fmt.Errorf("%s: %w", s.paths[n], err))
+			delete(s.byName, n)
+			delete(s.paths, n)
+		}
+	}
 }
 
 // Get returns the named recipe.
@@ -266,9 +304,11 @@ func (s *Set) CheckWith(check func(core.Profile) error) error {
 
 // LoadDir loads every recipe in dir: *.yaml files directly in it, and in each
 // directory in it (a set pulled from git). Directories whose name starts with
-// '.' are skipped. A directory that does not exist holds no recipes. One bad
-// file fails the whole load, and so does a name used twice, so a broken or
-// ambiguous recipe is never silently dropped.
+// '.' are skipped. A directory that does not exist holds no recipes. A file
+// that does not parse is left out and recorded as a failure, and so is every
+// file of a name used twice, so a broken or ambiguous recipe never hides the
+// others and is never silently dropped. Only a directory that cannot be read
+// fails the load.
 func LoadDir(dir string) (*Set, error) {
 	s := &Set{byName: make(map[string]Recipe), paths: make(map[string]string)}
 	// The same walk migration converts, so the two never disagree on what a
@@ -277,13 +317,24 @@ func LoadDir(dir string) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
+	twice := map[string]string{}
 	for _, f := range files {
 		r, err := Parse(f)
 		if err != nil {
-			return nil, err
+			s.fail(f, err)
+			continue
+		}
+		if first, dup := twice[r.Name]; dup {
+			s.fail(f, fmt.Errorf("%s: recipe %q already defined in %s", f, r.Name, first))
+			continue
 		}
 		if prev, dup := s.paths[r.Name]; dup {
-			return nil, fmt.Errorf("%s: recipe %q already defined in %s", f, r.Name, prev)
+			s.fail(prev, fmt.Errorf("%s: recipe %q also defined in %s", prev, r.Name, f))
+			s.fail(f, fmt.Errorf("%s: recipe %q already defined in %s", f, r.Name, prev))
+			twice[r.Name] = prev
+			delete(s.byName, r.Name)
+			delete(s.paths, r.Name)
+			continue
 		}
 		s.byName[r.Name] = r
 		s.paths[r.Name] = f

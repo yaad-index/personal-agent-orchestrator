@@ -1,14 +1,15 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { recipes, type Recipe } from "../lib/api";
+  import { recipeFailures, recipes, type Recipe, type RecipeFailure } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let list: Recipe[] | null = $state(null);
+  let failed: RecipeFailure[] = $state([]);
   let error = $state("");
 
   onMount(async () => {
     try {
-      list = await recipes();
+      [list, failed] = await Promise.all([recipes(), recipeFailures()]);
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not load the recipes.";
@@ -24,6 +25,16 @@
     on every spawn. Spawn one from <a href="#/agents">Agents</a>.
   </p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if failed.length}
+    <div class="error" role="alert">
+      <p>These recipe files could not be read, so nothing spawns from them until they are fixed. The other recipes are unaffected.</p>
+      <ul>
+        {#each failed as f (f.file + f.error)}
+          <li><code>{f.file}</code>: {f.error}</li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
   {#if list && list.length === 0}
     <p class="muted">No recipes on this node.</p>
   {:else if list}

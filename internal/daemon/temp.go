@@ -72,15 +72,16 @@ func tempProfileCheck(o config.Orchestrator) func(core.Profile) error {
 }
 
 // loadRecipes loads the node's recipes, holding each to its backend with the
-// node's default tools applied: one that asks its backend for what it cannot
-// do fails the load, as a broken recipe does, so it is shown and nothing
-// spawns from the set until it is fixed.
+// node's default tools applied. A recipe that asks its backend for what it
+// cannot do is left out of the set as a file that does not parse is, and
+// recorded as its failure, so it is shown and nothing spawns from it until it
+// is fixed, while every other recipe stays usable.
 func loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
 	set, err := recipe.LoadDir(o.RecipesDir)
 	if err != nil {
 		return nil, err
 	}
-	if err := set.CheckWith(func(p core.Profile) error {
+	set.Drop(func(p core.Profile) error {
 		if err := config.CheckBackend(p, o); err != nil {
 			return err
 		}
@@ -94,20 +95,21 @@ func loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
 		}
 		// a recipe's agents have no user of their own: the node's source
 		return o.CheckSkillNames(p, "")
-	}); err != nil {
-		return nil, err
-	}
+	})
 	return set, nil
 }
 
-// CheckRecipes checks the node's recipes as config check does: as they are
-// loaded, and each account a recipe names is one the node has. It returns a
+// CheckRecipes checks the node's recipes as config check does: every file
+// loads, and each account a recipe names is one the node has. It returns a
 // note for each recipe that names no account: an agent may still be spawned
 // from it by hand, but no task's one-off starts from it, since an account
 // that cannot be read never has budget headroom.
 func CheckRecipes(o config.Orchestrator) ([]string, error) {
 	set, err := loadRecipes(o)
 	if err != nil {
+		return nil, err
+	}
+	if err := set.Err(); err != nil {
 		return nil, err
 	}
 	var notes []string

@@ -79,3 +79,15 @@ func TestTheSeedIsWrittenOnlyForANodeThatRanBeforeAndHasNoGrants(t *testing.T) {
 	require.NoError(t, seedOperator(open(upgraded), true, profiles, ""))
 	assert.Empty(t, open(upgraded).Document().Grants, "a revoked seed is not written back at the next start")
 }
+
+func TestTheSeedWaitsWhileARecipeFileIsLeftOut(t *testing.T) {
+	rdir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
+	path := filepath.Join(t.TempDir(), "grants.json")
+	s, err := grants.Open(path)
+	require.NoError(t, err)
+	err = seedOperator(s, true, []core.Profile{{Name: "assistant", Tags: []string{"home"}}}, rdir)
+	require.Error(t, err, "the seed is written once, so not from a set missing a file")
+	assert.Contains(t, err.Error(), "broken.yaml")
+	assert.NoFileExists(t, path)
+}
