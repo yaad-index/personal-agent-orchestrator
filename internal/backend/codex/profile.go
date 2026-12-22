@@ -104,7 +104,7 @@ func (a Adapter) checkSession(p core.Profile) error {
 func (Adapter) SessionBinds(p core.Profile, userHome string) ([]string, []string) {
 	home := filepath.Join(p.Transcript.Path, "live")
 	ro := []string{filepath.Join(home, "hooks.json")}
-	if path, err := homeExecutable(userHome); err == nil && path != "" && strings.HasPrefix(path, userHome+"/") {
+	if path, err := homeExecutable(userHome); err == nil && path != "" && inHome(userHome, path) {
 		ro = append(ro, path)
 	}
 	return []string{home}, ro

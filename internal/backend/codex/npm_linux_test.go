@@ -43,7 +43,10 @@ func TestHomeNPM(t *testing.T) {
 	require.NoError(t, os.WriteFile(unrelated, nil, 0700))
 	require.NoError(t, os.Symlink(unrelated, native))
 	_, err = a.Command(p, l)
-	require.ErrorContains(t, err, "unique native")
+	require.ErrorContains(t, err, "without symlinks")
+	resolved, err := sandboxBinary()
+	require.NoError(t, err)
+	require.Equal(t, unrelated, resolved)
 	require.NoError(t, os.Remove(native))
 	require.NoError(t, os.WriteFile(native, nil, 0700))
 	p.Startup.Command += editOption + shellOption
@@ -88,4 +91,22 @@ func TestHomeStandalone(t *testing.T) {
 	require.Contains(t, start.Command, "exec codex --model")
 	_, ro := a.SessionBinds(p, l.Home)
 	require.Equal(t, []string{filepath.Join(p.Transcript.Path, "live/hooks.json")}, ro)
+}
+
+func TestHomeNPMAlias(t *testing.T) {
+	real := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	require.NoError(t, os.Symlink(real, alias))
+	p, l := fixture(t, alias)
+	link, _, native := npmFixture(t, real)
+	require.NoError(t, os.WriteFile(native, nil, 0700))
+	for _, dir := range []string{filepath.Dir(link), filepath.Join(alias, "bin")} {
+		t.Setenv("PATH", dir)
+		a := Adapter{}
+		start, err := a.Command(p, l)
+		require.NoError(t, err)
+		require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+" --model")
+		_, ro := a.SessionBinds(p, l.Home)
+		require.Contains(t, ro, native)
+	}
 }

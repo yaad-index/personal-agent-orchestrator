@@ -356,9 +356,24 @@ func sandboxBinary() (string, error) {
 		return "", err
 	}
 	if filepath.Base(path) == "codex.js" {
-		return npmBinary(path)
+		binary, err := npmBinary(path)
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(binary)
 	}
 	return path, nil
+}
+
+func inHome(home, path string) bool {
+	if home == "" {
+		return false
+	}
+	if strings.HasPrefix(path, filepath.Clean(home)+"/") {
+		return true
+	}
+	real, err := filepath.EvalSymlinks(home)
+	return err == nil && strings.HasPrefix(path, real+"/")
 }
 
 // Confinement restores the npm symlink as a regular file. The launcher
@@ -374,12 +389,19 @@ func homeExecutable(home string) (string, error) {
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil || !strings.HasSuffix(real, "/@openai/codex/bin/codex.js") ||
-		(!strings.HasPrefix(path, home+"/") && !strings.HasPrefix(real, home+"/")) {
+		(!inHome(home, path) && !inHome(home, real)) {
 		return "", nil
 	}
 	binary, err := npmBinary(real)
 	if err != nil {
 		return "", err
+	}
+	// Only bind a regular file at the expected location. Shell-only
+	// permission checks outside home can still follow package links.
+	canonical, err := filepath.EvalSymlinks(binary)
+	info, statErr := os.Stat(binary)
+	if err != nil || canonical != binary || statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return "", errors.New("expected a regular native Codex executable without symlinks")
 	}
 	// A different optional package must never become our entry point.
 	target := map[string]string{
@@ -400,16 +422,7 @@ func npmBinary(launcher string) (string, error) {
 			break
 		}
 		if len(matches) == 1 {
-			path := filepath.Join(root, matches[0])
-			real, err := filepath.EvalSymlinks(path)
-			if err != nil || real != path {
-				break
-			}
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-				break
-			}
-			return path, nil
+			return filepath.Join(root, matches[0]), nil
 		}
 	}
 	return "", errors.New("cannot locate a unique native Codex executable in the npm installation")
