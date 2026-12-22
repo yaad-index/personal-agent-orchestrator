@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -68,7 +69,7 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 	if serial {
 		participants = 1
 	}
-	var expired atomic.Bool
+	var expired, successorTurn, issuedTool atomic.Bool
 	var exchanges, denials, stale atomic.Int32
 	both := make(chan struct{})
 	inference := func(role string) (string, string) {
@@ -107,6 +108,10 @@ func runRenewal(t *testing.T, serial, interrupt bool) {
 				return
 			}
 			if auth == "Bearer "+fresh && expired.Load() {
+				if successorTurn.Load() && issuedTool.CompareAndSwap(false, true) {
+					writeWorkspaceProbe(w)
+					return
+				}
 				writeFixtureReply(w, role+"-renewed-answer")
 				return
 			}
@@ -202,6 +207,8 @@ trust_level="trusted"
 		server := []string{"/opt/codex", "app-server", "--listen", addr}
 		var sendLease func()
 		if serial {
+			policy := fixtureWorkerPolicy(t, interrupt && home != owner)
+			args = append(args, "--ro-bind", policy, "/etc/codex/requirements.toml")
 			dir := acquireFixtureLease(t, lease)
 			requireBusy()
 			if home != owner {
@@ -256,9 +263,28 @@ trust_level="trusted"
 		require.True(t, os.SameFile(after, info))
 		require.NoFileExists(t, login)
 		requireBusy()
+		successorTurn.Store(true)
 		second.send(t, "successor-first")
 		require.NotEqual(t, id, renewalRollout(t, reader, "successor-first", "writer-renewed-answer"))
 		require.Equal(t, int32(1), exchanges.Load())
+		entries, err := mirror.Replay(filepath.Dir(reader), Reader{})
+		require.NoError(t, err)
+		expected := "workspace-written"
+		if interrupt {
+			expected = "fixture-policy-denied"
+		}
+		require.True(t, slices.ContainsFunc(entries, func(e core.Entry) bool {
+			return e.Kind == core.KindToolResult && strings.Contains(e.Text, expected)
+		}))
+		work := filepath.Join(filepath.Dir(reader), "work")
+		require.FileExists(t, filepath.Join(work, "gated"))
+		if interrupt {
+			require.NoFileExists(t, filepath.Join(work, "result"))
+		} else {
+			data, err := os.ReadFile(filepath.Join(work, "result"))
+			require.NoError(t, err)
+			require.Equal(t, "5", string(data))
+		}
 		require.Equal(t, int32(1), stale.Load())
 		requireBusy()
 		successor.stop()
@@ -331,6 +357,7 @@ func renewalRollout(t *testing.T, home, prompt, answer string) string {
 		}
 		id = meta.Payload.ID
 		entries, err := mirror.Replay(dir, Reader{})
+		entries = slices.DeleteFunc(entries, func(e core.Entry) bool { return e.Kind != core.KindMessage })
 		n := len(entries)
 		return err == nil && id != "" && n >= 2 && entries[n-2].Text == prompt && entries[n-1].Text == answer &&
 			((strings.HasSuffix(prompt, "-first") && n == 2) ||
@@ -419,4 +446,37 @@ func TestQueuedFixtureLease(t *testing.T) {
 	require.ErrorIs(t, unix.Flock(int(contender.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK)
 	require.NoError(t, receiver.Close())
 	require.NoError(t, acquireFixtureLease(t, lease).Close())
+}
+
+func fixtureWorkerPolicy(t *testing.T, deny bool) string {
+	t.Helper()
+	command := "touch /work/gated"
+	if deny {
+		command += " && echo fixture-policy-denied >&2 && exit 2"
+	}
+	path := filepath.Join(t.TempDir(), "requirements.toml")
+	require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf(`allow_managed_hooks_only = true
+[features]
+hooks = true
+[[hooks.PreToolUse]]
+matcher = ".*"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = %q
+`, command)), 0600))
+	return path
+}
+
+func writeWorkspaceProbe(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprint(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_tool"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_test","call_id":"call_test","name":"exec_command","arguments":"{\"cmd\":\"printf 5 > /work/result && echo workspace-written\"}"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_tool","object":"response","status":"completed"}}
+
+`)
 }

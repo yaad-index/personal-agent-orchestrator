@@ -590,3 +590,14 @@ ambiguous, substituted and unsafe files.
 The harness retains file metadata in memory and controls both homes.
 Inode equality cannot authenticate an account or detect an in-place
 edit. Durable recovery and fencing of untrusted peers remain open.
+
+#### Managed tools after replacement (#601, #610)
+
+The successor in both serialized tests receives the same shell write
+through the native tool path with unattended approvals. A read-only
+managed policy allows it in TestNativeSerialized and rejects it in
+TestNativeInterrupted. Check the hook marker, actual file contents or
+absence, and tool result in the new rollout separately from the final
+assistant answer. These positive and negative controls exercise a
+known fixture policy. Production still needs preflight verification of
+policy and identity before delivery and adoption.
