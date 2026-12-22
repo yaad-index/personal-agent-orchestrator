@@ -31,6 +31,9 @@ type Profile struct {
 	Backend string `yaml:"backend"`
 	// Workdir is the directory the agent runs in.
 	Workdir string `yaml:"workdir"`
+	// AssignedHome marks a configured agent whose directory the node
+	// supplies on first launch. Temporary sources use Provisioned instead.
+	AssignedHome bool `yaml:"-" json:"-"`
 	// Startup is the backend's startup procedure (ADR-0007 point 2).
 	Startup Startup `yaml:"startup"`
 	// Transcript says where the backend writes its transcript and how to read
