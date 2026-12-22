@@ -60,6 +60,7 @@ const (
 	scheduledWrite
 	canceledWrite
 	workspaceToken
+	nativeMemory
 )
 
 func runRenewal(t *testing.T, trial renewalTrial) {
@@ -80,16 +81,22 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	pao := filepath.Join(t.TempDir(), "pao")
 	out, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
 	require.NoError(t, err, string(out))
-	owner, reader := filepath.Join(t.TempDir(), "live"), filepath.Join(t.TempDir(), "live")
-	for _, home := range []string{owner, reader} {
+	newHome := func() string {
+		home := filepath.Join(t.TempDir(), "live")
 		require.NoError(t, os.Chmod(filepath.Dir(home), 0700))
 		require.NoError(t, os.Mkdir(home, 0700))
+		return home
 	}
+	owner, reader := newHome(), newHome()
 	old, fresh, grant := rand.Text(), rand.Text(), rand.Text()
 	login := filepath.Join(owner, "auth.json")
 	var before os.FileInfo
 	var scoped *workspaceCredential
-	if trial == workspaceToken {
+	var memory *memoryTrial
+	if trial == nativeMemory {
+		memory = newMemoryTrial(t)
+	}
+	if trial == workspaceToken || memory != nil {
 		scoped = &workspaceCredential{token: "at-" + rand.Text()}
 	} else {
 		nativeFixtureLogin(t, owner, old, grant)
@@ -127,6 +134,9 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 				if auth != "Bearer "+scoped.token || r.Header.Get("ChatGPT-Account-ID") != "fixture" || scoped.revoked.Load() {
 					t.Error("wrong credential")
 					w.WriteHeader(403)
+					return
+				}
+				if memory != nil && memory.respond(t, w, r) {
 					return
 				}
 				if issuedTool.CompareAndSwap(false, true) {
@@ -288,6 +298,9 @@ enabled=false
 		if scoped != nil {
 			config = `forced_chatgpt_workspace_id="fixture"` + "\n" + config
 		}
+		if memory != nil {
+			config = memoryConfig + config
+		}
 		withMCP := scheduled != nil && home == reader
 		if withMCP {
 			config += `
@@ -311,6 +324,9 @@ approval_mode="approve"
 			args = append(args, "--setenv", k, val)
 		}
 		args = append(args, "--ro-bind", roots, "/opt/roots", "--setenv", "SSL_CERT_FILE", "/opt/roots", "--bind", home, "/home/test/.codex", "--bind", work, "/work", "--chdir", "/work")
+		if memory != nil {
+			args = memory.mount(args)
+		}
 		if !serial && home != owner {
 			args = append(args, "--ro-bind", filepath.Join(owner, "auth.json"), "/home/test/.codex/auth.json")
 		}
@@ -331,6 +347,9 @@ approval_mode="approve"
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(work, ".codex", "config.toml"), []byte("[features]\nshell_tool=false\n"), 0600))
 			seedWorkerProject(t, work, shared)
+			if memory != nil {
+				memory.prepare(t, work)
+			}
 			args = append(args, "--ro-bind", policy, "/etc/codex/requirements.toml",
 				"--ro-bind", gateDir, "/run/gate", "--ro-bind", pao, "/opt/pao")
 			dir := acquireFixtureLease(t, lease)
@@ -363,7 +382,7 @@ approval_mode="approve"
 		}
 		s.wait(t)
 		if serial {
-			binding = bindWorker(t, s.socket, home, withMCP)
+			binding = bindWorker(t, s.socket, home, withMCP, memory != nil)
 		}
 		client := t.TempDir()
 		if scoped != nil {
@@ -373,21 +392,32 @@ approval_mode="approve"
 	}
 	if scoped != nil {
 		var lastID string
-		for _, home := range []string{owner, reader} {
+		homes := []string{owner, reader}
+		if memory != nil {
+			homes = append(homes, newHome(), newHome())
+		}
+		for i, home := range homes {
+			prompt := "workspace-first"
+			if memory != nil {
+				prompt = memory.begin(i)
+			}
 			beforeBundle := scoped.bundles.Load()
 			issuedTool.Store(false)
 			tm, worker := start(home, writerPolicy, "")
 			require.Greater(t, scoped.bundles.Load(), beforeBundle)
 			scoped.verifyMethod(t, worker.socket)
-			tm.send(t, "workspace-first")
-			id := renewalRollout(t, home, "workspace-first", "workspace-answer")
+			tm.send(t, prompt)
+			id := renewalRollout(t, home, prompt, "workspace-answer")
 			require.NotEqual(t, lastID, id)
 			lastID = id
 			require.True(t, binding.matches(t, worker.socket, id))
 			require.NoError(t, tm("kill-server").Run())
 			worker.stop()
 			scoped.check(t, home)
-			if home == reader {
+			if memory != nil {
+				memory.check(t, i, scoped)
+			}
+			if i == len(homes)-1 {
 				scoped.revoked.Store(true)
 				_, err := scoped.status()
 				require.Error(t, err)
@@ -395,7 +425,7 @@ approval_mode="approve"
 			}
 			require.NoError(t, os.Remove(filepath.Join(home, "auth.json")))
 		}
-		require.Equal(t, int32(2), decisions.Load())
+		require.Equal(t, int32(len(homes)), decisions.Load())
 		require.Zero(t, exchanges.Load())
 		return
 	}
