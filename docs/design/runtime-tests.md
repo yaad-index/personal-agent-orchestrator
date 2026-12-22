@@ -484,16 +484,18 @@ PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
 
 The test builds pao and runs each server through `egress-exec`.
 Codex uses its built-in provider and native renewal URL. Test-only
-dialers connect the allowed hostnames to local TLS fixtures. PAO
+resolvers map the simulated routes to numeric addresses and test dialers
+connect only to local TLS fixtures. PAO
 passes the encrypted connections through without injecting credentials.
-The writer can reach chatgpt.com and auth.openai.com. The reader can
+Under these fixture routes the writer can reach chatgpt.com and
+auth.openai.com. The reader can
 reach only chatgpt.com. Its private home has a read-only bind mount of
 the writer's synthetic login file.
 
 Each inference fixture waits for the other role to use the old bearer
 before returning simulated expiry. Both roles must have completed a
-turn before this barrier. The reader's native renewal refusal must
-appear before the test makes any explicit retry probes.
+turn before this barrier. After expiry the reader must try to resolve
+the issuer before the test makes any explicit retry probes.
 
 Results from three runs on Linux with Codex 0.179.0 and tmux 3.4
 
@@ -502,19 +504,19 @@ Results from three runs on Linux with Codex 0.179.0 and tmux 3.4
 | Initial authenticated inference and simultaneous expiry | Both roles |
 | Successful token exchanges across one generation | Exactly one |
 | Writer recovery | Login inode replaced and same thread continued |
-| Reader renewal | Native request and two further tunnel probes denied |
-| Empty allowlist | Both hosts denied |
+| Reader renewal | Issuer lookup observed and two tunnel probes denied |
+| All fixture destinations resolve to loopback | Both hosts denied |
 | Missing socket argument | Refused before the child ran |
 | Reader fallback probe to api.openai.com | Denied |
 | Restart reader with a new mount and resume by exact ID | First answer retained and new turn authenticated |
 | Synthetic access and original refresh markers in rollouts | None found |
 
-**Go for the tested routing only.** Host filtering depends on the
-issuer being separate from every allowed inference destination. A
-pass-through tunnel cannot distinguish paths on the same host. Verify
-actual workspace routing before enabling any profile. The fallback
-and retry probes exercise the policy directly. They do not enumerate
-every possible provider route.
+**Production limitation.** Since ADR 0125, public destinations pass
+by default. The profile pass list cannot restrict renewal to one writer.
+This test maps unavailable routes to loopback and checks that the
+proxy rejects those inward connections. It counts reader issuer lookups
+and checks refusal separately with explicit CONNECT probes. It does
+not establish production isolation. Keep shared logins disabled.
 
 The reader's expired turn was interrupted. The test sent a new prompt
 after resume and never automatically replayed the old one. Production
