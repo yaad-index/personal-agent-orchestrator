@@ -190,3 +190,64 @@ func TestPatchHook(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestWorkspaceShellOptIn(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	a := Adapter{}
+	table := backend.Table{Name: a}
+	for _, suffix := range []string{shellOption, editOption + shellOption + shellOption, editOption + shellOption + " -c allow_login_shell=true"} {
+		q := p
+		q.Startup.Command += suffix
+		require.Error(t, table.Check(q))
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	exe := filepath.Join(bin, "codex")
+	require.NoError(t, os.WriteFile(exe, nil, 0700))
+	p.Startup.Command += editOption
+	edit := p
+	p.Startup.Command += shellOption
+	unsafe := p
+	unsafe.Workdir = l.Home
+	unsafe.Transcript.Path = a.TranscriptDir(l.Home, l.Home)
+	_, err := a.Command(unsafe, l)
+	require.ErrorContains(t, err, "dedicated")
+	start, err := table.Command(p, l)
+	require.NoError(t, err)
+	require.NotContains(t, start.Command, "--sandbox")
+	for _, flag := range []string{"default_permissions=pao", "features.shell_tool=true", "features.hooks=true", "features.unified_exec_tty=false", "shell_environment_policy.inherit=core", "features.shell_snapshot=false", "features.shell_snapshot_v2=false", "allow_login_shell=false"} {
+		require.Contains(t, start.Command, flag)
+	}
+	home := filepath.Join(p.Transcript.Path, "live")
+	path := filepath.Join(home, "config.toml")
+	cfg, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(cfg), `":minimal" = "read"`)
+	require.Contains(t, string(cfg), `"`+p.Workdir+`" = "write"`)
+	require.Contains(t, string(cfg), `"`+exe+`" = "read"`)
+	require.Contains(t, string(cfg), "[permissions.pao.network]\nenabled = false")
+	hooks, err := os.ReadFile(filepath.Join(home, "hooks.json"))
+	require.NoError(t, err)
+	require.Contains(t, string(hooks), shellHookEnv+"="+backend.ShellQuote(p.Workdir))
+	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
+	require.NoError(t, os.WriteFile(path, append(cfg, state...), 0600))
+	require.True(t, a.Ready(p))
+	require.False(t, a.Ready(edit))
+	_, err = table.Command(edit, l)
+	require.NoError(t, err)
+	require.False(t, a.Ready(edit))
+}
+
+func TestShellHookRequiresLocalCommand(t *testing.T) {
+	t.Setenv(shellHookEnv, "/work")
+	a := Adapter{}
+	valid := `{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/work","tool_target_is_remote":false,"tool_input":{"command":"make test"}}`
+	call, err := a.ParseHook(strings.NewReader(valid))
+	require.NoError(t, err)
+	require.Equal(t, "Bash", call.Tool)
+	require.JSONEq(t, `{"command":"make test"}`, string(call.Input))
+	for _, invalid := range []string{strings.ReplaceAll(valid, "/work", "/other"), strings.ReplaceAll(valid, "false", "true"), strings.ReplaceAll(valid, "make test", " ")} {
+		_, err := a.ParseHook(strings.NewReader(invalid))
+		require.Error(t, err)
+	}
+}

@@ -87,6 +87,41 @@ Use this only for reviewed projects and trusted agents. Project
 settings are still inherited. Shell tools remain disabled, so this
 option alone does not let the agent run a test command.
 
+### Run commands in a configured workspace
+
+On a Linux node, append `--enable shell_tool` after the workspace option
+to let a trusted configured agent apply a patch and run a test in one turn.
+
+```yaml
+startup:
+  command: codex -c forced_login_method=chatgpt --sandbox workspace-write --enable shell_tool
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+```
+
+Use a dedicated directory with its real absolute path, separate from
+the node user's private Codex state. Stop the old agent, restart and
+review the changed hook. Keep the existing provider and model selection.
+The adapter translates these two options into a custom Codex permissions
+profile. It allows workspace writes and minimal system reads, including
+the native Codex executable, with networking disabled for commands.
+Use a native Linux executable or the npm distribution on the node PATH.
+User-installed tools, dependency caches and toolchains outside the
+workspace may be unavailable. Prepare dependencies in the workspace.
+The adapter disables shell snapshots, login shells and interactive TTY
+input and selects core environment variables for commands.
+
+Pao checks the native command as `Bash` in the configured directory.
+Use the normal [command approvals](permissions.md) for unattended work.
+For example, an exact approval for `make test` covers that invocation.
+A different target needs its own authorization. The patch and command
+are separate gate decisions. An approved build can execute **any code
+in the project**, including a Makefile the agent just edited. Review
+the project, its inherited settings and its tools before granting access.
+Keep secrets out of the workspace. The command sandbox does not isolate
+the Codex process itself, hooks or MCP servers from the node user.
+This profile requires an operator-owned project.
+
 ### Assign named ChatGPT accounts
 
 For one agent you can leave `account` unset and use its private login as
@@ -252,7 +287,7 @@ should continue without replaying the old replies.
 | Credentials | CLI sign-in or supported account login | Native ChatGPT login in the private home or a Responses API key |
 | Workspaces | Configured agents and provisioned recipes | Configured agents only, one trusted workdir per name |
 | Inheritance | The starter template requests isolation across all five categories | Inherits instructions, MCP, skills and settings. Native memories are off and memory mounts are unsupported. |
-| Tools | Supports named exclusions, including the starter defaults | Requires an empty exclusion list. Read-only by default. Optional workspace patches. Shell tools and web search stay disabled. |
+| Tools | Supports named exclusions, including the starter defaults | Requires an empty exclusion list. Read-only by default. Optional workspace patches and a separate shell opt-in. Web search stays disabled. |
 | Output | Project JSONL transcripts | One active rollout in the private home. Relaunch archives prior sessions without pruning. |
 
 Both use tmux and pao's gate. [Permission modes](permissions.md) govern

@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
@@ -42,7 +43,7 @@ func TestContract(t *testing.T) {
 		}
 	}
 	t.Run("workspace-mismatch", rejectWrongWorkspace)
-	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api"} {
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }
@@ -156,8 +157,9 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 func runCLI(t *testing.T, mode string) {
 	injected := mode == "injected"
 	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
-	editing := mode == "edit" || mode == "edit-api"
-	native := mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	shell := mode == "shell" || mode == "shell-api"
+	editing := shell || mode == "edit" || mode == "edit-api"
+	native := mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
 	if mode == "workspace" {
 		workspace = "11111111-1111-4111-8111-111111111111"
@@ -168,7 +170,11 @@ func runCLI(t *testing.T, mode string) {
 	providerKey := rand.Text()
 	renewed := rand.Text()
 	var expired, rejected, recovered atomic.Bool
-	var attempts, patches atomic.Int32
+	var attempts, calls atomic.Int32
+	if shell {
+		// Start at call zero with a patch consumed by the authorized build.
+		calls.Store(-1)
+	}
 	var stopGate func()
 	var pao, outside string
 	if editing {
@@ -222,7 +228,10 @@ func runCLI(t *testing.T, mode string) {
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
 		}
 		if editing {
-			switch i := patches.Add(1); i {
+			switch i := calls.Add(1); i {
+			case 0:
+				writeEditCall(w, i, "source")
+				return
 			case 1, 2, 3, 4, 5, 6, 7:
 				if i == 6 {
 					stopGate()
@@ -233,7 +242,18 @@ func runCLI(t *testing.T, mode string) {
 					}
 				}
 				name := []string{"allowed", "denied", outside, "malformed", "timeout", "offline", "missing"}[i-1]
-				writeEditCall(w, i, name)
+				if shell {
+					cmd := "touch " + name
+					switch i {
+					case 1:
+						cmd = testCommand
+					case 3:
+						cmd = "make changed"
+					}
+					writeShellCall(w, i, cmd)
+				} else {
+					writeEditCall(w, i, name)
+				}
 				return
 			}
 		}
@@ -292,15 +312,42 @@ func runCLI(t *testing.T, mode string) {
 		p.Startup.Command += editOption
 		l.Hook = backend.ShellQuote(pao) + " hook --within=1s --backend=codex"
 		policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy"),
+			gate.Rule{Tool: action.ShellTool, Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},
 			gate.Rule{Tool: "apply_patch", Effect: gate.EffectAllow})
 		require.NoError(t, err)
+		if shell {
+			p.Startup.Command += shellOption
+			cmds, err := action.ParseShell(testCommand)
+			require.NoError(t, err)
+			require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
+			private := filepath.Join(p.Transcript.Path, "live", "auth.json")
+			if !native {
+				private = filepath.Join(home, "secret")
+				require.NoError(t, os.WriteFile(private, []byte("secret"), 0600))
+			}
+			require.FileExists(t, private)
+			script := fmt.Sprintf(`import os, unittest
+from pathlib import Path
+class TestWork(unittest.TestCase):
+    def test_build(self):
+        for key in ["OPENAI_API_KEY","PAO_AGENT_TOKEN"]:
+            self.assertFalse(os.environ.get(key))
+        with self.assertRaises(OSError):
+            Path(%q).read_bytes()
+        with self.assertRaises(OSError):
+            Path(%q).touch()
+        Path("allowed").write_text(Path("source").read_text())
+`, private, outside)
+			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "test_work.py"), []byte(script), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "Makefile"), []byte("test:\n\tpython3 -m unittest test_work\nchanged:\n\ttouch changed\n"), 0600))
+		}
 		sock := filepath.Join(t.TempDir(), "gate.sock")
 		ln, err := gate.Listen(sock)
 		require.NoError(t, err)
 		handler := (&gate.Server{Gate: &gate.Gate{Policy: policy}}).Handler()
 		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch patches.Load() {
+			switch calls.Load() {
 			case 4:
 				_, _ = fmt.Fprint(w, "{")
 			case 5:
@@ -383,7 +430,7 @@ func runCLI(t *testing.T, mode string) {
 	entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 	require.NoError(t, err)
 	if editing {
-		require.Equal(t, int32(8), patches.Load())
+		require.Equal(t, int32(8), calls.Load())
 		data, err := os.ReadFile(filepath.Join(p.Workdir, "allowed"))
 		require.NoError(t, err)
 		require.Equal(t, "edited\n", string(data))
@@ -401,7 +448,13 @@ func runCLI(t *testing.T, mode string) {
 		require.Contains(t, results["call_4"], "the pao gate answered unreadably")
 		require.Contains(t, results["call_5"], "pao's gate did not answer in time")
 		require.Contains(t, results["call_6"], "the pao gate could not be reached")
-		require.Contains(t, results["call_3"], "outside of the project")
+		if shell {
+			require.Contains(t, results["call_1"], "Process exited with code 0")
+			require.NoFileExists(t, filepath.Join(p.Workdir, "changed"))
+			require.Contains(t, results["call_3"], "no operator is configured")
+		} else {
+			require.Contains(t, results["call_3"], "outside of the project")
+		}
 		require.Contains(t, results["call_7"], "blocked by PreToolUse hook")
 		require.NoError(t, plane.Kill(ctx, p))
 		return
@@ -510,4 +563,21 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
 
 `, id, name)
+}
+
+const testCommand = "make test"
+
+func writeShellCall(w http.ResponseWriter, id int32, command string) {
+	args, _ := json.Marshal(map[string]string{"cmd": command})
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, `event: response.created
+data: {"type":"response.created","response":{"id":"resp_%[1]d"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","call_id":"call_%[1]d","arguments":%[2]q}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
+
+`, id, args)
 }
