@@ -34,6 +34,9 @@ func TestManagedConfiguredGate(t *testing.T) {
 			require.NoError(t, exec.Command("cp", bin, native).Run())
 			gate := &managedTrial{native: native, gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
 			m := &modeTrial{mode: mode, assigned: true, home: home, managedSocket: gate.socket, managed: gate.launch, verify: gate.verify}
+			if mode == core.ModeAuto {
+				m.stopServer = gate.stopServer
+			}
 			runConfiguredCLI(t, "shell", nil, m)
 			// The driver killed the pane. No process in its pinned chain
 			// should still be running when the workspace is collected.
@@ -70,6 +73,10 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool
 		stale.rollout = filepath.Join("/other", filepath.Base(path))
 		require.False(t, stale.verify(t.Context(), p.Workdir), "same thread in a different directory")
 		m.rollout = path
+	} else if m.rollout != "" {
+		if err != nil || path != m.rollout {
+			return false
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
@@ -127,4 +134,21 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	spec.Policy = &confine.Place{From: dir, At: system}
 
 	return confine.PaneCommand(pao, *spec, cmd)
+}
+
+// Stop only this fixture's pinned server. A surviving terminal must
+// not be enough to authorize another paste.
+func (m *managedTrial) stopServer(t *testing.T, p core.Profile) {
+	t.Helper()
+	pid := m.owner.bound[0].pid
+	require.Positive(t, pid)
+	proc, err := os.FindProcess(pid)
+	require.NoError(t, err)
+	defer func() { _ = proc.Release() }()
+	require.True(t, m.verify(t, p, false), "same rollout and live server before exit")
+	require.NoError(t, proc.Kill())
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(fmt.Sprintf("/proc/%d/exe", pid))
+		return errors.Is(err, os.ErrNotExist)
+	}, 5*time.Second, 50*time.Millisecond)
 }

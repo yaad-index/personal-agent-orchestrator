@@ -122,6 +122,11 @@ inspection binds subsequent checks to that socket. Each check has an
 eight-second deadline and accepts responses up to 1 MiB. It sends no
 hook approval keys.
 
+The auto trial checks readiness again with the selected rollout, stops
+the fixture server and verifies that PAO refuses a follow-up message.
+The remote client can remain open after the server exits. The skip
+trial retains the normal shutdown path.
+
 On the same connection the adapter asks `thread/list` for interactive
 threads across all providers and working directories. A fresh worker
 must report an empty list. After the turn, PAO locates the primary
