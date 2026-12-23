@@ -2,6 +2,8 @@ package task
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -143,7 +145,8 @@ func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Status == Failed })
 	got = get(t, s, first.ID)
 	assert.Equal(t, MaxAttempts, got.Attempts)
-	assert.Contains(t, last(got).Text, "failed after 3 attempts")
+	// The one-off's removal runs on its own and may log after the failure.
+	assert.True(t, slices.ContainsFunc(got.Log, func(e LogEntry) bool { return strings.Contains(e.Text, "failed after 3 attempts") }))
 	passUntil(t, d, func() bool { return get(t, s, second.ID).Assignee == "writer-d" })
 }
 
