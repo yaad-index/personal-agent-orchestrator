@@ -26,6 +26,8 @@ Supersede ADR-0123.
 ## Residual risks and limits
 
 - The shared login directory is writable and readable by each agent's own process. A compromised or misbehaving configured agent can use the owner's account. This is the isolation the operator accepts giving up; it is not fixed, only bounded to trusted agents.
+- The exposure is the owner's **whole** native login directory, not only the credential: `auth.json`, the owner's other sessions and history, and `config.toml` are all readable and writable by each configured agent's process. The operator accepts this full-directory exposure for trusted agents; narrowing the bind to the credential alone is tracked as hardening, not a prerequisite.
+- On a native refresh the agent's view must remain the one shared login: the link is renewed in place, never silently forked to a private per-agent copy, which would diverge that agent from the owner's account. The implementation states and tests which happens.
 - Simultaneous native renewal can interrupt a turn; the interrupted turn is not blindly replayed.
 - Per-agent hook review remains required before delivery and adoption.
 - Live entitlement and the one-sign-in-per-30-days target stay open (#596, #604), tracked separately; they are not a release blocker for this configured-agent mode.
