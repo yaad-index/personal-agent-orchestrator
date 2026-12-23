@@ -19,7 +19,7 @@ type Triggers interface {
 	FireForOperator(ctx context.Context, who access.Subject, name, payload string) (task.Task, error)
 }
 
-// WithTriggers offers the trigger tools to every subject but the governor.
+// WithTriggers offers the trigger tools to every subject.
 func WithTriggers(t Triggers) Option { return func(s *Server) { s.triggers = t } }
 
 // The trigger tools.

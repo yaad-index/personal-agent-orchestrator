@@ -31,8 +31,7 @@ type Tasks interface {
 	PromoteForOperator(ctx context.Context, who access.Subject, id string) (task.Task, error)
 }
 
-// WithTasks offers the task tools to every subject but the governor, which
-// translates commands and runs no work.
+// WithTasks offers the task tools to every subject.
 func WithTasks(t Tasks) Option { return func(s *Server) { s.tasks = t } }
 
 // WithReportTurn identifies the turn of an agent report, if supported.

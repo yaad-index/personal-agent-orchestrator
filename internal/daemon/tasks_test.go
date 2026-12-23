@@ -184,16 +184,16 @@ func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
 	assert.ErrorContains(t, err, "404")
 }
 
-func TestTheFleetLeavesOutTheGovernorAndRemoteAgents(t *testing.T) {
+func TestTheFleetLeavesOutRemoteAgents(t *testing.T) {
 	reg := registry.New()
-	for _, p := range []core.Profile{{Name: "a", Tags: []string{"team"}, Account: "x"}, {Name: "gov", Tags: []string{"team"}}, {Name: "far", Tags: []string{"team"}, Node: "n2"}} {
+	for _, p := range []core.Profile{{Name: "a", Tags: []string{"team"}, Account: "x"}, {Name: "b", Tags: []string{"team"}}, {Name: "far", Tags: []string{"team"}, Node: "n2"}} {
 		require.NoError(t, reg.Add(p))
 	}
 	var names []string
-	for _, c := range (taskFleet{reg: reg, governor: "gov"}).Candidates() {
+	for _, c := range (taskFleet{reg: reg}).Candidates() {
 		names = append(names, c.Name)
 	}
-	assert.Equal(t, []string{"a"}, names)
+	assert.Equal(t, []string{"a", "b"}, names)
 	assert.Error(t, (taskFleet{reg: reg}).Deliver(context.Background(), "nobody", "operator", "x"))
 }
 

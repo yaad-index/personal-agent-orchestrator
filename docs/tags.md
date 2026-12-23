@@ -46,7 +46,7 @@ tags:
   - a one-off takes its recipe's tags and its task's, each of which the task's owner holds.
 
   No one else may, and never the agent itself.
-- **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries. pao's own tools that no tag carries, such as the governor's `propose_command`, are still reached by a grant naming the tool.
+- **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries.
 - **A tag with an `exec` block** carries the `exec` tool, and reaches the hosts its block names ([commands.md](commands.md)). Another tag may list `exec` too, which offers the tool and reaches no host: hosts come only from the `exec` blocks of the tags a subject carries.
 - **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.
 - **A task-admin tag** has `task_admin: true` in its bundle (ADR-0071). An agent carrying it sees the tasks you may see and may cancel them; see [tasks.md](tasks.md#an-agent-that-looks-after-tasks).

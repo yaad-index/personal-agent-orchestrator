@@ -285,14 +285,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	})
 	auth := opts.Authorizer
 	if auth == nil {
-		auth = access.Matrix{Grants: grantStore, Granted: func(tool string) bool { return slices.Contains(config.GrantedTools, tool) }, Carries: carried, Launched: launchedBy(reg)}
-	}
-	// governorServes says whether the governor is serving a request, set once
-	// the layer exists.
-	var governorServes func() bool
-	governorServing := func() bool { return governorServes != nil && governorServes() }
-	if g := cfg.Orchestrator.Governor.Agent; g != "" {
-		auth = governorScoped{inner: auth, governor: g, serving: governorServing}
+		auth = access.Matrix{Grants: grantStore, Carries: carried, Launched: launchedBy(reg)}
 	}
 
 	// prompts holds the menu questions put to the operator; it is made with
@@ -757,7 +750,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		socket = config.DefaultTmuxSocket
 	}
 	lifeOps := &lifecycleAPI{auth: auth, life: life, socket: socket}
-	ops := &mcpOps{reg: reg, thresholds: mgr.Thresholds, recipes: mgr.Recipes, mgr: mgr, store: harvests, layer: layer, auth: auth, resolve: router.Resolve, propose: cfg.Orchestrator.Governor.Propose}
+	ops := &mcpOps{reg: reg, thresholds: mgr.Thresholds, recipes: mgr.Recipes, mgr: mgr, store: harvests, layer: layer, auth: auth, resolve: router.Resolve}
 	resolver := mcpsrv.Chain{
 		mcpsrv.NewOperatorResolver(token),
 		mcpsrv.AgentResolver{Tokens: tokens, Alive: func(agent string) bool {
@@ -790,8 +783,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}}
 	// Its Warn and Tell are set below, before any surface serves.
 	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
-	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy), mcpsrv.WithGovernor(cfg.Orchestrator.Governor.Agent),
-		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
+	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy),
+		mcpsrv.WithTasks(tasks), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
 			p, _, ok := reg.Lookup(agent)
 			if !ok {
 				return ""
@@ -857,14 +850,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, local.WithMesh(meshStatusWith(meshNode, dir, cfg.Mesh)))
 	}
 
-	layer.SetGovernor(cfg.Orchestrator.Governor.Agent, cfg.Orchestrator.Governor.Prefix)
-	governorServes = servesAnOperator(layer.GovernorRequester, ids.IsOperator)
-	if g := cfg.Orchestrator.Governor.Agent; g != "" {
-		// A request from another subject than the last starts the governor on a
-		// fresh context (ADR-0031 point 6): its session is stopped, and the
-		// request's delivery starts it again.
-		layer.SetGovernorReset(func(ctx context.Context) error { return life.Stop(ctx, g) })
-	}
 	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
@@ -874,7 +859,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	output.budgetReader = workspaceReader(cfg.Orchestrator, book)
 	gateMux.Handle("POST "+budget.ReportPath, budget.ReportHandler(book, agentAccount(reg)))
 	// Set before any surface serves, so no create can race the hook.
-	fleet := taskFleet{reg: reg, turns: layer, governor: cfg.Orchestrator.Governor.Agent}
+	fleet := taskFleet{reg: reg, turns: layer}
 	dispatcher := task.NewDispatcher(tasks, fleet, book)
 	// A one-off spawn or removal under way when the node stops is ended with
 	// the dispatch context and waited for, so none writes a task after Run
@@ -939,7 +924,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	uiSessions := webui.NewSessions()
-	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr, defaultTools)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr, defaultTools)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(tagsOf(reg, mgr, grantStore)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	localOpts = append(localOpts, local.WithRestart(func() {
 		select {

@@ -123,16 +123,6 @@ type Layer struct {
 	media    Media
 	channels []Channel
 
-	// governor is the node's governor, by name; empty for none (ADR-0030).
-	// governorPrefix is the first word of a request to it.
-	governor, governorPrefix string
-	// governorReset ends the governor's session; governorSubject is the subject
-	// whose context it holds, empty until it has served anyone since the node
-	// started (serve).
-	governorReset   func(context.Context) error
-	governorMu      sync.Mutex
-	governorSubject string
-
 	mu    sync.RWMutex
 	bound map[string]string // agent name to the channel its output goes to
 	// origins is the origin of each agent's current turn, by agent name
@@ -147,8 +137,6 @@ type Layer struct {
 	routes sync.Map
 	// bindings are the node's standing bindings (ADR-0029 point 3).
 	bindings []Binding
-	// proposals are the proposals whose button is open (ADR-0030).
-	proposals proposalSet
 
 	// self is this node's id in a mesh, empty outside one; known says whether an id
 	// is a node of the mesh.

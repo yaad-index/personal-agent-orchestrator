@@ -188,9 +188,8 @@ func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string 
 // tagsOf lists the tags the node knows, by name: those its local agents and
 // recipes carry, and those grants name. Held is read afresh, as the operator's
 // access is now; Carried says whether something here would run a task tagged
-// with it alone, as dispatch picks: a local agent other than the governor, or
-// a recipe (ADR-0036 point 3).
-func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store, governor string) func() ([]local.TagJSON, error) {
+// with it alone, as dispatch picks: a local agent or a recipe (ADR-0036 point 3).
+func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store) func() ([]local.TagJSON, error) {
 	return func() ([]local.TagJSON, error) {
 		carried := map[string]bool{}
 		known := map[string]bool{}
@@ -200,9 +199,7 @@ func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store, governor 
 			}
 			for _, t := range a.Profile.Tags {
 				known[t] = true
-				if a.Profile.Name != governor {
-					carried[t] = true
-				}
+				carried[t] = true
 			}
 		}
 		// A recipe that cannot be read is shown on the recipes page; it does not

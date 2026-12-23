@@ -196,9 +196,6 @@ func (c *streamControl) SetStream(agent, channel string, level int, viewer strin
 	if level < 0 {
 		return fmt.Errorf("%w: level %d is below 0", temp.ErrBadRequest, level)
 	}
-	if channel != "" && agent == c.layer.Governor() {
-		return fmt.Errorf("%w: agent %q is the governor: what it says goes only where it was asked", temp.ErrBadRequest, agent)
-	}
 	// A request queued for the previous binding cannot change its successor.
 	w.delivery.Lock()
 	defer w.delivery.Unlock()

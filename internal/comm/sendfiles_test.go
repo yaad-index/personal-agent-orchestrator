@@ -84,7 +84,7 @@ func sentTo(chs map[string]*fileConv) map[string][]string {
 func setOrigin(l *Layer, agent, channel, conversation string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.origins[agent] = turn{at: origin{channel: channel, conversation: conversation}, requester: "x"}
+	l.origins[agent] = turn{at: origin{channel: channel, conversation: conversation}}
 }
 
 func TestWithNothingElseFilesGoToTheUsersOwnChannelPrivately(t *testing.T) {

@@ -142,11 +142,10 @@ func (l *Layer) onlyItsAgent(channel string, target core.Target) string {
 
 // othersOutput reports whether m is the words of an agent other than the
 // channel's own, which a channel with an agent never shows (ADR-0058 point 8).
-// pao's own messages, a person's words mirrored, and the governor's answers
-// are not. A channel with no agent shows what is bound to it, as a log channel
-// would (ADR-0058 point 7).
+// pao's own messages and a person's words mirrored are not. A channel with no
+// agent shows what is bound to it, as a log channel would (ADR-0058 point 7).
 func (l *Layer) othersOutput(channel string, m core.Message) bool {
-	if m.Kind == core.MessageSystemEvent || m.Sender == "" || m.Sender == l.governor {
+	if m.Kind == core.MessageSystemEvent || m.Sender == "" {
 		return false
 	}
 	agent, ok := l.channelAgent(channel)

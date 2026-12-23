@@ -5,10 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"strings"
 	"unicode/utf8"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
@@ -37,22 +35,6 @@ type RecipeInfo struct {
 	Name        string   `json:"name" jsonschema:"the recipe's name"`
 	Description string   `json:"description" jsonschema:"what the recipe is for"`
 	Tags        []string `json:"tags,omitempty" jsonschema:"the tags an agent spawned from it carries"`
-}
-
-// ChannelInfo is one channel as the governor is told of it. Every field is named
-// here, so nothing of a channel's configuration reaches it unless this lists it:
-// never a credential, the variable that holds one, an adapter option or an
-// endpoint.
-type ChannelInfo struct {
-	Name   string      `json:"name" jsonschema:"the channel's name"`
-	Kind   string      `json:"kind" jsonschema:"what kind of channel it is"`
-	Groups []GroupInfo `json:"groups,omitempty" jsonschema:"the group conversations it serves"`
-}
-
-// GroupInfo is one admitted group, by name and member policy.
-type GroupInfo struct {
-	Name    string `json:"name" jsonschema:"the group's name, as a destination names it: group:<name>"`
-	Members string `json:"members" jsonschema:"who may act in it"`
 }
 
 // KillInfo is what a kill reports.
@@ -93,19 +75,7 @@ const (
 	ActionRoute        = "pao.route"
 	ActionSpawn        = "pao.spawn"
 	ActionKill         = "pao.kill"
-	ActionPropose      = "pao.propose"
-	ActionListChannels = "pao.list_channels"
 )
-
-// ToolPropose is the tool a governor proposes a command with (ADR-0030). Unlike
-// pao's other tools it is offered only to a subject granted it by name, as a tool
-// (access.ToolResource): no upstream tool can share the name, since every
-// upstream tool's pao-side name holds "__".
-const ToolPropose = "propose_command"
-
-// ToolListChannels is the governor's tool for the node's channels. It is offered
-// to the governor alone.
-const ToolListChannels = "list_channels"
 
 // DefaultServerName is the name a backend gives pao's MCP server: the backend
 // adapter configures it under this name, and the gate's rules for pao's tools
@@ -136,7 +106,6 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 		{Tool: ActionListRecipes, Risk: gate.RiskRead},
 		{Tool: ActionListHarvests, Risk: gate.RiskRead},
 		{Tool: ActionReadHarvest, Risk: gate.RiskRead},
-		{Tool: ActionListChannels, Risk: gate.RiskRead},
 		{Tool: task.ActionList, Risk: gate.RiskRead},
 		{Tool: task.ActionRead, Risk: gate.RiskRead},
 	}
@@ -149,7 +118,6 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 	for _, t := range proxied {
 		names = append(names, t.Name)
 	}
-	names = append(names, ToolPropose, ToolListChannels)
 	names = append(names, TaskTools...)
 	names = append(names, TriggerTools...)
 	names = append(names, FileTools...)
@@ -157,9 +125,6 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 	for _, t := range names {
 		rules = append(rules, gate.Rule{Tool: action.MCPToolPrefix(server) + t, Effect: gate.EffectAllow})
 	}
-	// A proposal only puts a command in front of the operator, who runs it or
-	// not; asking first would put a second question to the same person.
-	rules = append(rules, gate.Rule{Tool: ActionPropose, Effect: gate.EffectAllow})
 	// A report changes only the record of the task the agent was given, and
 	// only that agent may make one; asking each time would ask about every
 	// step of the work.
@@ -195,10 +160,6 @@ type Operations interface {
 	// may be addressed are known and before anything is delivered; an error
 	// from it delivers nothing.
 	Send(ctx context.Context, who access.Subject, byTag bool, target, text string, approve func() error) ([]Delivered, error)
-	// Propose shows command, proposed by the agent who, to the subject who
-	// started the agent's current turn, for that subject to run or not
-	// (ADR-0030 point 3).
-	Propose(ctx context.Context, who access.Subject, command string) error
 }
 
 // Delivered is the outcome for one addressed agent.
@@ -261,20 +222,6 @@ func (s *Server) addTools(srv *mcp.Server) {
 		Description: "Read a harvest. With only an id it lists the harvest's files; with a path it returns that file's content (text as is, anything else base64).",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.readHarvest)
-}
-
-// ownTools are the names of pao's own tools, as addTools adds them.
-var ownTools = []string{"list_agents", "list_recipes", "send_message", "spawn_agent", "kill_agent", "list_harvests", "read_harvest"}
-
-// notGovernorTools are pao's own tools the governor is not offered.
-func (s *Server) notGovernorTools() []string {
-	var out []string
-	for _, n := range ownTools {
-		if !governorTools[n] {
-			out = append(out, n)
-		}
-	}
-	return out
 }
 
 type spawnInput struct {
@@ -427,31 +374,6 @@ func (s *Server) listRecipes(ctx context.Context, req *mcp.CallToolRequest, _ no
 	return nil, out, nil
 }
 
-type listChannelsOutput struct {
-	Channels []ChannelInfo `json:"channels"`
-}
-
-var listChannelsTool = &mcp.Tool{
-	Name:        ToolListChannels,
-	Description: "List the node's channels: each one's name and kind, and the groups it serves with their member policy. A destination names a group as group:<name>.",
-	Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-}
-
-func (s *Server) listChannels(ctx context.Context, req *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, listChannelsOutput, error) {
-	who := subject(req)
-	if !s.isGovernor(who) {
-		return nil, listChannelsOutput{Channels: []ChannelInfo{}}, fmt.Errorf("%w: only the governor lists channels", ErrDenied)
-	}
-	if err := s.approve(ctx, who, ActionListChannels, nil); err != nil {
-		return nil, listChannelsOutput{Channels: []ChannelInfo{}}, err
-	}
-	out := listChannelsOutput{Channels: s.channels()}
-	if out.Channels == nil {
-		out.Channels = []ChannelInfo{}
-	}
-	return nil, out, nil
-}
-
 type sendInput struct {
 	Name string `json:"name,omitempty" jsonschema:"the agent to send to; give this or tag"`
 	Tag  string `json:"tag,omitempty" jsonschema:"send to every agent carrying this tag; give this or name"`
@@ -479,38 +401,4 @@ func (s *Server) sendMessage(ctx context.Context, req *mcp.CallToolRequest, in s
 		ds = []Delivered{}
 	}
 	return nil, sendOutput{Delivered: ds}, err
-}
-
-type proposeInput struct {
-	Command string `json:"command" jsonschema:"exactly one /pao command, on one line, as the operator would type it"`
-}
-
-type proposeOutput struct {
-	Shown string `json:"shown" jsonschema:"the command as it was shown to the operator"`
-}
-
-var proposeTool = &mcp.Tool{
-	Name: ToolPropose,
-	Description: "Propose one exact /pao command to the operator whose message started your current turn. pao shows it to them privately, with a button that runs it as them; nothing runs unless they commit it. " +
-		"Help and answers to approval questions cannot be proposed.",
-}
-
-// propose shows the caller's proposal. A subject whose grant was revoked since
-// the tool was offered is refused as for a tool that does not exist.
-func (s *Server) propose(ctx context.Context, req *mcp.CallToolRequest, in proposeInput) (*mcp.CallToolResult, proposeOutput, error) {
-	who := subject(req)
-	if !s.mayPropose(who) {
-		return nil, proposeOutput{}, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", ToolPropose)}
-	}
-	if err := s.approve(ctx, who, ActionPropose, in); err != nil {
-		return nil, proposeOutput{}, err
-	}
-	if err := s.ops.Propose(ctx, who, in.Command); err != nil {
-		return nil, proposeOutput{}, err
-	}
-	return nil, proposeOutput{Shown: strings.TrimSpace(in.Command)}, nil
-}
-
-func (s *Server) mayPropose(who access.Subject) bool {
-	return who.Kind == access.KindAgent && access.Allowed(s.auth, who, access.CallTool, access.ToolResource(ToolPropose, nil))
 }
