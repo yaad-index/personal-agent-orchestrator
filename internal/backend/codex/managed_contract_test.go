@@ -28,6 +28,7 @@ func TestManagedConfiguredGate(t *testing.T) {
 	for _, mode := range []core.Mode{core.ModeAuto, core.ModeSkip} {
 		t.Run(string(mode), func(t *testing.T) {
 			home := t.TempDir()
+			require.NoError(t, os.Chmod(home, 0700))
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
 			gate := &managedTrial{native: native, gateInspection: gateInspection{socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
