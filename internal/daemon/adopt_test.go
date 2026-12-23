@@ -201,3 +201,63 @@ func TestAdoptionLeavesUnreadySessionUnknown(t *testing.T) {
 	assert.Empty(t, follow.started)
 	assert.Empty(t, tokens)
 }
+
+func TestRestartDoesNotReassignLiveSession(t *testing.T) {
+	for _, change := range []string{"owner", "workdir", "backend"} {
+		t.Run(change, func(t *testing.T) {
+			n := startNode(t, map[string]string{"a": ""})
+			p := &n.cfg.Profiles[0]
+			original := *p
+			if change == "backend" {
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+				t.Setenv("OPENAI_API_KEY", "synthetic")
+				require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+				n.stop(t)
+				configureRollout(t, home, p)
+				n.runAt(t, strings.TrimPrefix(n.url, "http://"))
+			}
+			ctx := t.Context()
+			require.NoError(t, n.client.AgentAction(ctx, "a", "start"))
+			pid := panePID(t, n, "a")
+			token := agentToken(t, n, "a")
+			if change == "owner" {
+				require.NoError(t, n.client.AddSubject(ctx, "bob"))
+			}
+			n.stop(t)
+			switch change {
+			case "owner":
+				p.User = "bob"
+				p.Tags = []string{"team", "bob"}
+			case "workdir":
+				p.Workdir = t.TempDir()
+			case "backend":
+				original.Workdir = p.Workdir
+				*p = original
+			}
+			n.runAt(t, strings.TrimPrefix(n.url, "http://"))
+			assert.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
+			assert.ErrorContains(t, n.client.AgentAction(ctx, "a", "start"), "session")
+			rep, err := n.client.Post(ctx, "human", "new work", "name", "a")
+			require.NoError(t, err)
+			require.Len(t, rep.Results, 1)
+			assert.Contains(t, rep.Results[0].Error, "session")
+			assert.Equal(t, pid, panePID(t, n, "a"))
+			require.NoError(t, n.client.AgentAction(ctx, "a", "restart"))
+			assert.NotEqual(t, pid, panePID(t, n, "a"))
+			assert.NotEqual(t, token, agentToken(t, n, "a"))
+		})
+	}
+}
+
+func TestSessionLabelFollowsAccountAndWorkspace(t *testing.T) {
+	p := core.Profile{Name: "research", Account: "owner", WorkspaceID: "one"}
+	label := sessionLabel(p)
+	p.Startup.Command = "updated"
+	assert.Equal(t, label, sessionLabel(p), "startup edits wait for an explicit restart")
+	p.Account = "second"
+	assert.NotEqual(t, label, sessionLabel(p))
+	p.Account, p.WorkspaceID = "owner", "two"
+	assert.NotEqual(t, label, sessionLabel(p))
+}

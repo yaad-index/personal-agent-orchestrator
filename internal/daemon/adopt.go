@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -9,6 +10,15 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
+
+// sessionLabel distinguishes successive agents with the same name. Only
+// a digest goes into the tmux environment. Changes to ordinary startup
+// options still take effect at the next explicit restart (ADR-0051).
+func sessionLabel(p core.Profile) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{
+		p.Name, p.User, p.Backend, p.Workdir, p.Account, p.WorkspaceID,
+	}, "\x00"))))
+}
 
 // adoption is what pao found running when it started: the agents it took back
 // and the sessions it has no record of (ADR-0051 point 2).
