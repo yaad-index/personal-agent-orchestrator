@@ -20,6 +20,8 @@ import (
 )
 
 type modeTrial struct {
+	managed            func(*testing.T, core.Profile, string, *confine.Spec, string) string
+	verify             func(*testing.T, core.Profile) bool
 	mode               core.Mode
 	assigned           bool
 	home, socket       string
@@ -74,6 +76,9 @@ func (m *modeTrial) wrap(t *testing.T, p core.Profile, pao string, start backend
 			confine.Place{From: m.reference, At: filepath.Join(p.Workdir, "reference")})
 		cmd = start.Project.Command
 		require.NotContains(t, cmd, "mcp_servers.pao")
+	}
+	if m.managed != nil {
+		return m.managed(t, p, pao, &spec, cmd)
 	}
 	return confine.PaneCommand(pao, spec, cmd)
 }

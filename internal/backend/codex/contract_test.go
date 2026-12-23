@@ -541,7 +541,14 @@ class TestWork(unittest.TestCase):
 	socket := fmt.Sprintf("pao-codex-%d", os.Getpid())
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
-	plane := control.New(driver, control.WithReady(func(p core.Profile) bool { return a.Ready(p, l) }), control.WithCommand(func(p core.Profile) (string, []string, error) {
+	ready := func(p core.Profile) bool { return a.Ready(p, l) }
+	managed := modes != nil && modes.verify != nil
+	if managed {
+		ready = func(core.Profile) bool {
+			return modes.verify(t, p)
+		}
+	}
+	plane := control.New(driver, control.WithReady(ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
 		if reporting {
 			// This native server receives neither the node token nor its approval.
@@ -564,31 +571,36 @@ class TestWork(unittest.TestCase):
 			t.Log(strings.ReplaceAll(pane, providerKey, "[redacted]"))
 		}
 	}()
-	// The only hook in the synthetic home belongs to this test.
-	// Exercise the real readiness check while a test operator reviews the
-	// isolated fixture hook, before delivery is possible.
-	started := make(chan error, 1)
-	go func() { started <- plane.Launch(ctx, p) }()
-	require.Eventually(t, func() bool {
-		pane, _ := driver.Capture(ctx, p.Name)
-		return strings.Contains(pane, "Hooks need review")
-	}, 6*time.Second, 50*time.Millisecond)
-	require.False(t, a.Ready(p, l))
-	pane, err := driver.Capture(ctx, p.Name)
-	require.NoError(t, err)
-	require.Contains(t, pane, "1 hook is new or changed")
-	require.Contains(t, pane, "2. Trust all and continue")
-	// Codex can paint the fixture prompt before it accepts keys. Move only
-	// from the first item and confirm only after observing the second.
-	require.Eventually(t, func() bool {
-		pane, _ := driver.Capture(ctx, p.Name)
-		if strings.Contains(pane, "› 1. Review hooks") && strings.Contains(pane, "1 hook is new or changed") {
-			_ = driver.SendKeys(ctx, p.Name, "Down")
-		}
-		return strings.Contains(pane, "› 2. Trust all and continue")
-	}, 3*time.Second, 200*time.Millisecond)
-	require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
-	require.NoError(t, <-started)
+	if managed {
+		require.NoError(t, plane.Launch(ctx, p))
+		require.False(t, a.Ready(p, l), "the fixture must not create user-level trust")
+	} else {
+		// The only hook in the synthetic home belongs to this test.
+		// Exercise the real readiness check while a test operator reviews the
+		// isolated fixture hook, before delivery is possible.
+		started := make(chan error, 1)
+		go func() { started <- plane.Launch(ctx, p) }()
+		require.Eventually(t, func() bool {
+			pane, _ := driver.Capture(ctx, p.Name)
+			return strings.Contains(pane, "Hooks need review")
+		}, 6*time.Second, 50*time.Millisecond)
+		require.False(t, a.Ready(p, l))
+		pane, err := driver.Capture(ctx, p.Name)
+		require.NoError(t, err)
+		require.Contains(t, pane, "1 hook is new or changed")
+		require.Contains(t, pane, "2. Trust all and continue")
+		// Codex can paint the fixture prompt before it accepts keys. Move only
+		// from the first item and confirm only after observing the second.
+		require.Eventually(t, func() bool {
+			pane, _ := driver.Capture(ctx, p.Name)
+			if strings.Contains(pane, "› 1. Review hooks") && strings.Contains(pane, "1 hook is new or changed") {
+				_ = driver.SendKeys(ctx, p.Name, "Down")
+			}
+			return strings.Contains(pane, "› 2. Trust all and continue")
+		}, 3*time.Second, 200*time.Millisecond)
+		require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
+		require.NoError(t, <-started)
+	}
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
 		// Native sessions may defer MCP initialization until the first prompt.
@@ -675,6 +687,9 @@ class TestWork(unittest.TestCase):
 		require.Equal(t, int32(8), calls.Load())
 		if modes != nil {
 			modes.check(t, p, results)
+			if managed {
+				require.True(t, modes.verify(t, p), "gate after delivery")
+			}
 		}
 		if p.Mode != core.ModePlan {
 			data, err := os.ReadFile(filepath.Join(p.Workdir, "allowed"))

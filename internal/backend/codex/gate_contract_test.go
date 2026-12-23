@@ -24,6 +24,10 @@ const fixtureGateCommand = "PAO_AGENT=worker PAO_GATE_SOCKET=/run/gate/sock /opt
 // Only the single synchronous managed hook in this isolated worker is
 // expected. A terminal ready prompt alone says nothing about hook trust.
 func verifiedFixtureGate(raw json.RawMessage) bool {
+	return matchesManagedGate(raw, "/work", fixtureGateCommand)
+}
+
+func matchesManagedGate(raw json.RawMessage, work, command string) bool {
 	var result struct {
 		Data []struct {
 			Cwd              string
@@ -41,12 +45,12 @@ func verifiedFixtureGate(raw json.RawMessage) bool {
 		return false
 	}
 	d := result.Data[0]
-	if d.Cwd != "/work" || len(d.Hooks) != 1 || d.Errors == nil || d.Warnings == nil || len(d.Errors)+len(d.Warnings) != 0 {
+	if d.Cwd != work || len(d.Hooks) != 1 || d.Errors == nil || d.Warnings == nil || len(d.Errors)+len(d.Warnings) != 0 {
 		return false
 	}
 	h := d.Hooks[0]
 	return h.EventName == "preToolUse" && h.HandlerType == "command" &&
-		h.Command == fixtureGateCommand && h.Matcher == ".*" && h.TimeoutSec == 5 &&
+		h.Command == command && h.Matcher == ".*" && h.TimeoutSec == 5 &&
 		h.Async != nil && !*h.Async && h.Enabled && h.IsManaged && h.TrustStatus == "managed" &&
 		h.Source == "system" && h.SourcePath == "/etc/codex/requirements.toml"
 }
