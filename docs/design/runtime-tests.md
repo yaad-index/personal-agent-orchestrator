@@ -779,6 +779,25 @@ It does not enforce per-role destinations in production, establish
 how long the reader will retry or test writer loss. The shared login
 remains readable by trusted worker processes. ADR 0123 still applies.
 
+### Writer exit with a completed build awaiting acknowledgment (#611)
+
+Use the #609 command with `-run '^TestNativeWriterExit$'`. The fixture
+holds the reader's second renewal connection attempt while the writer
+is stopped. It checks that the writer's lease was busy before shutdown,
+then acquires and holds the lease before allowing the reader to continue.
+No replacement writer starts. Both cases require one issuer request,
+one gate decision, one successful build marker and separate workspaces.
+
+| Writer exit point | Expected reader outcome |
+|---|---|
+| After the issuer receives the grant, before a response | The original login inode remains. The reader's transcript reports one failed turn and the same thread reports `systemError`. The normal idle check rejects it even though the reported account still matches. |
+| After replacement and a successful writer turn | The login inode changes. The same reader thread finishes with one accepted build result and returns to idle. |
+
+An unchanged file cannot establish whether the provider consumed the
+grant. The test stops there without resubmitting it or replaying the
+build. This synthetic trial does not implement production takeover,
+sign-in recovery or a guarantee about retry timing.
+
 ### Writable tools with a native login deny rule (#620)
 
 Use the #608 prerequisites and the `script` utility for a pseudo-terminal.

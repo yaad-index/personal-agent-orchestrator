@@ -58,6 +58,8 @@ type renewalTrial int
 const (
 	concurrentRenewal renewalTrial = iota
 	linkedRenewal
+	exitBeforeSave
+	exitAfterSave
 	allowedWrite
 	interruptedWrite
 	changedWrite
@@ -78,7 +80,8 @@ func runRenewal(t *testing.T, trial renewalTrial) {
 
 func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker) {
 	t.Helper()
-	linked := trial == linkedRenewal
+	exit := trial == exitBeforeSave || trial == exitAfterSave
+	linked := trial == linkedRenewal || exit
 	serial := trial != concurrentRenewal && !linked
 	interrupt := trial == interruptedWrite
 	planPrerequisites(t)
@@ -125,6 +128,8 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	var exchanges, readerIssuerLookups, stale atomic.Int32
 	both := make(chan struct{})
 	refused := make(chan struct{})
+	pending := make(chan struct{})
+	stopped := make(chan struct{})
 	var build renewalBuild
 	inference := func(role string) (string, string) {
 		var rejected atomic.Bool
@@ -261,6 +266,15 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 				t.Error("reader never attempted renewal")
 			}
 		}
+		if trial == exitBeforeSave {
+			close(pending)
+			select {
+			case <-stopped:
+			case <-time.After(12 * time.Second):
+				t.Error("writer did not stop")
+			}
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"replacement"}`, fresh)
 	}))
@@ -284,6 +298,13 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	routes := renewalRouting{issuer: issuer, mcp: mcpAddr, scoped: scoped != nil, readerLookup: func() {
 		if readerIssuerLookups.Add(1) == 2 {
 			close(refused)
+			if exit {
+				select {
+				case <-stopped:
+				case <-time.After(12 * time.Second):
+					t.Error("reader not released after writer exit")
+				}
+			}
 		}
 	}}
 	writerPolicy := routes.open(t, "writer", writerChat)
@@ -632,23 +653,49 @@ approval_mode="approve"
 		expired.Store(true)
 		w.send(t, "writer-expired")
 		r.send(t, "reader-expired")
-		require.Equal(t, writerID, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
+		if trial == exitBeforeSave {
+			select {
+			case <-pending:
+			case <-time.After(12 * time.Second):
+				t.Fatal("writer never submitted grant")
+			}
+		} else {
+			require.Equal(t, writerID, renewalRollout(t, owner, "writer-expired", "writer-renewed-answer"))
+		}
+		if exit {
+			requireBusy()
+			first.stop()
+			// The server holds the lease. Fence it before releasing the
+			// reader and retain the lease without launching another writer.
+			_ = acquireFixtureLease(t, lease) // held until test cleanup
+			require.Zero(t, build.accepted.Load(), "reader finished before the writer exited")
+			close(stopped)
+		}
 		require.Eventually(t, func() bool { return readerIssuerLookups.Load() > beforeLookup }, 12*time.Second, 100*time.Millisecond)
-		// Retry against the native endpoint while the reader still sees
-		// the old inode. A policy check must reject each tunnel independently.
+		// The reader must still be denied a tunnel to the issuer,
+		// independently of whether it can see a new login inode.
 		for range 2 {
 			requireTunnelDenied(t, readerPolicy, "auth.openai.com:443")
 		}
 		after, err := os.Stat(login)
 		require.NoError(t, err)
-		require.False(t, os.SameFile(before, after))
+		require.Equal(t, trial == exitBeforeSave, os.SameFile(before, after))
 		if linked {
-			require.Equal(t, id, renewalRollout(t, reader, "reader-expired", "reader-renewed-answer"))
-			require.Equal(t, int32(1), build.accepted.Load())
+			if trial == exitBeforeSave {
+				requireBuildInterruption(t, reader)
+				require.True(t, binding.matchesStatus(t, server.socket, id, "systemError"))
+				require.False(t, binding.matches(t, server.socket, id))
+				require.Zero(t, build.accepted.Load())
+			} else {
+				require.Equal(t, id, renewalRollout(t, reader, "reader-expired", "reader-renewed-answer"))
+				require.Equal(t, int32(1), build.accepted.Load())
+				require.True(t, binding.matches(t, server.socket, id))
+			}
 			require.Equal(t, int32(1), decisions.Load())
-			require.True(t, binding.matches(t, server.socket, id))
-			require.True(t, writerBinding.matches(t, first.socket, writerID))
-			requireBusy()
+			if !exit {
+				require.True(t, writerBinding.matches(t, first.socket, writerID))
+				requireBusy()
+			}
 			work := filepath.Join(filepath.Dir(reader), "work")
 			code, err := os.ReadFile(filepath.Join(work, "result.py"))
 			require.NoError(t, err)
