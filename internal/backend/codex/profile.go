@@ -180,7 +180,13 @@ func (a Adapter) Ready(p core.Profile, l backend.Launch) bool {
 		return false
 	}
 	got, err := readSetting(filepath.Join(p.Transcript.Path, "live", "hooks.json"))
-	return err == nil && bytes.Equal(got, want)
+	if err != nil || !bytes.Equal(got, want) {
+		return false
+	}
+	// Do not adopt a pane or paste into it when the transcript follower
+	// cannot identify a primary conversation.
+	_, err = scanRollout(p.Transcript.Path)
+	return err == nil
 }
 
 // readSetting refuses substituted links both when checking a running

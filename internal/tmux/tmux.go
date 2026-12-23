@@ -75,7 +75,9 @@ func (d *Driver) NewSession(ctx context.Context, agent, dir, command string, env
 	for _, e := range env {
 		args = append(args, "-e", e)
 	}
-	args = append(args, command)
+	// Record the initial pane in the same tmux command queue. The session
+	// option survives a daemon restart and stays put when focus moves.
+	args = append(args, command, ";", "set-option", "-F", "-t", exact(agent)+":", "@pao-pane", paneIdentity)
 	_, err := d.run(ctx, nil, args...)
 	return err
 }
@@ -95,8 +97,8 @@ func (d *Driver) HasSession(ctx context.Context, agent string) (bool, error) {
 // SessionLabel reads the launch label passed to NewSession. Older
 // sessions have no label. Read only this value from the environment.
 func (d *Driver) SessionLabel(ctx context.Context, agent string) (string, error) {
-	out, err := d.run(ctx, nil, "display-message", "-p", "-t", pane(agent), "#{PAO_SESSION_LABEL}")
-	return strings.TrimSuffix(string(out), "\n"), err
+	p, err := d.agentPane(ctx, agent)
+	return p.label, err
 }
 
 // Sessions lists the agents that have a session on this server. A server
@@ -126,15 +128,23 @@ func (d *Driver) KillSession(ctx context.Context, agent string) error {
 
 // Capture returns the visible text of the agent's pane.
 func (d *Driver) Capture(ctx context.Context, agent string) (string, error) {
-	out, err := d.run(ctx, nil, "capture-pane", "-p", "-t", pane(agent))
+	p, err := d.agentPane(ctx, agent)
+	if err != nil {
+		return "", err
+	}
+	out, err := d.run(ctx, nil, "capture-pane", "-p", "-t", p.target)
 	return string(out), err
 }
 
 // SendKeys sends tmux key names, such as "Down" or "Enter", to the agent's pane,
 // in order.
 func (d *Driver) SendKeys(ctx context.Context, agent string, keys ...string) error {
+	p, err := d.agentPane(ctx, agent)
+	if err != nil {
+		return err
+	}
 	for _, k := range keys {
-		if _, err := d.run(ctx, nil, "send-keys", "-t", pane(agent), k); err != nil {
+		if _, err := d.run(ctx, nil, "send-keys", "-t", p.target, k); err != nil {
 			return err
 		}
 	}
@@ -154,11 +164,15 @@ func (d *Driver) Paste(ctx context.Context, agent, text string) error {
 	lock.Lock()
 	defer lock.Unlock()
 
+	p, err := d.agentPane(ctx, agent)
+	if err != nil {
+		return err
+	}
 	buf := SessionName(agent)
 	if _, err := d.run(ctx, strings.NewReader(text), "load-buffer", "-b", buf, "-"); err != nil {
 		return err
 	}
-	if _, err := d.run(ctx, nil, "paste-buffer", "-p", "-d", "-b", buf, "-t", pane(agent)); err != nil {
+	if _, err := d.run(ctx, nil, "paste-buffer", "-p", "-d", "-b", buf, "-t", p.target); err != nil {
 		return err
 	}
 	// The text is now in the pane, unsubmitted. From here the paste is one unit
@@ -168,7 +182,14 @@ func (d *Driver) Paste(ctx context.Context, agent, text string) error {
 	commit, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
 	defer cancel()
 	time.Sleep(d.settle)
-	_, err := d.run(commit, nil, "send-keys", "-t", pane(agent), "Enter")
+	current, err := d.agentPane(commit, agent)
+	if err != nil {
+		return err
+	}
+	if current != p {
+		return fmt.Errorf("tmux pane for agent %q changed during paste", agent)
+	}
+	_, err = d.run(commit, nil, "send-keys", "-t", p.target, "Enter")
 	return err
 }
 
@@ -186,9 +207,39 @@ func (d *Driver) pasteLock(agent string) *sync.Mutex {
 // exact makes tmux match the session name exactly rather than by prefix.
 func exact(agent string) string { return "=" + SessionName(agent) }
 
-// pane targets the active pane of the agent's session, matching the session
-// name exactly (a pane target needs the trailing colon).
-func pane(agent string) string { return exact(agent) + ":" }
+const paneIdentity = "#{window_id}.#{pane_id}:#{pane_pid}"
+
+type agentPane struct{ target, pid, label string }
+
+// Resolve the agent by its launch identity. Keep the explicit window and pane
+// for the whole paste, including Enter. A respawn can reuse the pane ID
+// with a different process. Old sessions lack the option and can only be
+// identified when there is a single pane across all their windows.
+func (d *Driver) agentPane(ctx context.Context, agent string) (agentPane, error) {
+	const format = paneIdentity + " #{pane_dead} #{@pao-pane} #{PAO_SESSION_LABEL}"
+	out, err := d.run(ctx, nil, "list-panes", "-s", "-t", exact(agent), "-F", format)
+	if err != nil {
+		return agentPane{}, err
+	}
+	rows := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	for _, row := range rows {
+		fields := strings.SplitN(row, " ", 4)
+		if len(fields) != 4 || fields[1] != "0" {
+			continue
+		}
+		identity, recorded := fields[0], fields[2]
+		legacy := recorded == "" && len(rows) == 1
+		if !legacy && recorded != identity {
+			continue
+		}
+		target, pid, ok := strings.Cut(identity, ":")
+		if !ok || pid == "" || target == "" {
+			continue
+		}
+		return agentPane{target: exact(agent) + ":" + target, pid: pid, label: fields[3]}, nil
+	}
+	return agentPane{}, fmt.Errorf("cannot identify the original tmux pane for agent %q", agent)
+}
 
 type runError struct {
 	args   []string

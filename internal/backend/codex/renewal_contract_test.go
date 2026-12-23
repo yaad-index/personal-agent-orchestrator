@@ -242,8 +242,6 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"replacement"}`, fresh)
 	}))
-	roots := filepath.Join(t.TempDir(), "roots")
-	var pem []byte
 	certs := []string{ca, readerCA, authCA}
 	var mcpAddr string
 	if scheduled != nil {
@@ -260,56 +258,11 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 		}))
 		certs = append(certs, mcpCA)
 	}
-	for _, path := range certs {
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		pem = append(pem, data...)
-	}
-	require.NoError(t, os.WriteFile(roots, pem, 0600))
-	// ADR 0125 makes public egress open by default. Only this fixture
-	// has per-role routing. Never resolve a name or dial upstream on the host.
-	open := func(role, chat string) core.Egress {
-		d := &egress.Driver{Dir: t.TempDir()}
-		d.LookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
-			ip := "127.0.0.1" // PAO blocks inward addresses before dialing.
-			switch host {
-			case "api.openai.com":
-				if scoped != nil && role == "writer" {
-					t.Error("unexpected API host lookup by workspace worker")
-				}
-			case "chatgpt.com":
-				if role != "empty" {
-					ip = "192.0.2.1"
-				}
-			case "pao.test":
-				if role == "writer" && scheduled != nil {
-					ip = "192.0.2.3"
-				}
-			case "auth.openai.com":
-				if role == "writer" {
-					ip = "192.0.2.2"
-				}
-				if role == "reader" {
-					readerIssuerLookups.Add(1)
-				}
-			}
-			return []netip.Addr{netip.MustParseAddr(ip)}, nil
-		}
-		d.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			local := map[string]string{"192.0.2.1:443": chat, "192.0.2.2:443": issuer, "192.0.2.3:443": mcpAddr}[addr]
-			if local == "" {
-				return nil, fmt.Errorf("unexpected destination %q", addr)
-			}
-			return (&net.Dialer{}).DialContext(ctx, network, local)
-		}
-		eg, err := d.Open(t.Context(), role, core.EgressPolicy{})
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, d.Close(role)) })
-		return eg
-	}
-	writerPolicy := open("writer", writerChat)
-	readerPolicy := open("reader", readerChat)
-	empty := open("empty", readerChat)
+	roots := renewalRoots(t, certs...)
+	routes := renewalRouting{issuer: issuer, mcp: mcpAddr, scoped: scoped != nil, readerLookup: func() { readerIssuerLookups.Add(1) }}
+	writerPolicy := routes.open(t, "writer", writerChat)
+	readerPolicy := routes.open(t, "reader", readerChat)
+	empty := routes.open(t, "empty", readerChat)
 	requireTunnelDenied(t, empty, "chatgpt.com:443")
 	requireTunnelDenied(t, empty, "auth.openai.com:443")
 	requireTunnelDenied(t, readerPolicy, "api.openai.com:443")
@@ -779,4 +732,75 @@ func TestQueuedFixtureLease(t *testing.T) {
 	require.ErrorIs(t, unix.Flock(int(contender.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK)
 	require.NoError(t, receiver.Close())
 	require.NoError(t, acquireFixtureLease(t, lease).Close())
+}
+
+func renewalRoots(t *testing.T, certs ...string) string {
+	t.Helper()
+	roots := filepath.Join(t.TempDir(), "roots")
+	var pem []byte
+	for _, path := range certs {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		pem = append(pem, data...)
+	}
+	require.NoError(t, os.WriteFile(roots, pem, 0600))
+
+	return roots
+}
+
+type renewalRouting struct {
+	issuer, mcp      string
+	scoped, loopback bool
+	readerLookup     func()
+}
+
+// ADR 0125 makes public egress open by default. Only this fixture
+// has per-role routing. Never resolve a name or dial upstream on the host.
+func (r renewalRouting) open(t *testing.T, role, chat string) core.Egress {
+	t.Helper()
+	d := &egress.Driver{Dir: t.TempDir()}
+	d.LookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		ip := "127.0.0.1" // PAO blocks inward addresses before dialing.
+		switch host {
+		case "api.openai.com":
+			if r.scoped && role == "writer" {
+				t.Error("unexpected API host lookup by workspace worker")
+			}
+		case "chatgpt.com":
+			if role != "empty" {
+				ip = "192.0.2.1"
+			}
+		case "pao.test":
+			if role == "writer" && r.mcp != "" {
+				ip = "192.0.2.3"
+			}
+		case "auth.openai.com":
+			if role == "writer" {
+				ip = "192.0.2.2"
+			}
+			if role == "reader" {
+				r.readerLookup()
+			}
+		}
+		return []netip.Addr{netip.MustParseAddr(ip)}, nil
+	}
+	d.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		var local string
+		switch {
+		case addr == "192.0.2.1:443" && role != "empty":
+			local = chat
+		case addr == "192.0.2.2:443" && role == "writer":
+			local = r.issuer
+		case addr == "192.0.2.3:443" && role == "writer":
+			local = r.mcp
+		}
+		if local == "" {
+			return nil, fmt.Errorf("unexpected destination %q", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, local)
+	}
+	eg, err := d.Open(t.Context(), role, core.EgressPolicy{Open: r.loopback})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close(role)) })
+	return eg
 }

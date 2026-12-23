@@ -187,3 +187,33 @@ func TestEveryShippedGroupSaysWhatAllowingItDoes(t *testing.T) {
 		assert.NotEmpty(t, gr.Description, gr.Name)
 	}
 }
+
+func TestAnUnresolvedLineIsScannedOnEveryLineItHas(t *testing.T) {
+	m := core.ModeAuto
+	g, _, asker := moded(t, "", &m)
+	g.Groups = ShippedGroups()
+	for line, why := range map[string]string{
+		"eval \"$X\"; reboot":                   "it may run reboot on this node",
+		"eval \"$X\"\nreboot":                   "it may run reboot on this node",
+		"eval \"$X\"\n\tmkfs.ext4 /dev/sdb":     "it may run mkfs.ext4 on this node",
+		"eval \"$X\"\r\nsudo true":              "it may run sudo on this node",
+		"eval \"$X\"\nssh web1 shutdown -h now": "it may run shutdown on another host",
+		"echo \"$X\"\n\"shutdown\" now":         "it may run shutdown on this node",
+	} {
+		got, gotWhy := levelOf(t, g, bash(line))
+		assert.Equal(t, Red, got, line)
+		assert.Equal(t, why, gotWhy, line)
+		d := g.Decide(context.Background(), bash(line))
+		assert.False(t, d.Allow, "%q is asked, not run in auto mode", line)
+	}
+	assert.NotEmpty(t, asker.asked())
+	assert.Contains(t, g.described(bash("eval \"$X\"\nreboot"), mustAction(t, bash("eval \"$X\"\nreboot"))),
+		"Shuts the machine down or restarts it: everything running on it stops.", "the question names what it is")
+}
+
+func mustAction(t *testing.T, r Request) action.Action {
+	t.Helper()
+	a, err := action.Of(r.Tool, r.Input)
+	require.NoError(t, err)
+	return a
+}
