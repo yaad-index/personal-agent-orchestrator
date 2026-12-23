@@ -112,9 +112,22 @@ hook approval keys.
 
 The ordinary Go suite tests socket replacement, link removal during a
 check, stalled replies and mismatched hook metadata without an installed
-CLI. This inspection assumes a private directory supplied by the
-launcher. It cannot establish the identity of the process that first
-created a socket. Only the trial uses this managed launch path.
+CLI.
+
+On Linux the trial records the native executable and PAO binary before
+launch. Before the WebSocket handshake and again after reading the hooks,
+the adapter checks the Unix peer's UID and PID through `SO_PEERCRED`.
+It verifies the server and its parent run that native binary, and that
+the client's parent is the PAO process named in the host's confinement
+PID file. It pins the three PIDs and their start times across checks.
+The native trial rejects a different binary, a different confinement
+PID and a stale server start time on the same socket.
+
+This check requires a trusted host PID file, a private socket directory
+and access to the relevant host `/proc` entries. It verifies the peer
+of PAO's inspection connection. It does not authenticate every client
+connecting to the server or persist the binding across daemon restarts.
+Only the trial uses this managed launch path.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
