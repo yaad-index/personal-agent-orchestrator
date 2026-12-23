@@ -591,3 +591,91 @@ func TestReportedTurnUsesSelectedSession(t *testing.T) {
 		}
 	}
 }
+
+func TestWithdrawSharedLoginBeforeAdoption(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		p := &cfg.Profiles[0]
+		configureRollout(t, home, p)
+		p.Startup.Command = "codex -c forced_login_method=chatgpt"
+		p.Account, p.WorkspaceID, p.LoginOwner = "personal", "11111111-1111-4111-8111-111111111111", "alice"
+		metered := false
+		cfg.Orchestrator.Accounts = []config.Account{{Name: p.Account, WorkspaceID: p.WorkspaceID, LoginOwner: p.LoginOwner, Metered: &metered}}
+		dir := filepath.Join(home, ".codex")
+		require.NoError(t, os.MkdirAll(dir, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("research "+p.WorkspaceID+"\n"), 0600))
+	})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	pid := panePID(t, n, "research")
+	n.stop(t)
+	n.runAt(t, strings.TrimPrefix(n.url, "http://"))
+	require.Equal(t, pid, panePID(t, n, "research"))
+	token := agentToken(t, n, "research")
+	n.stop(t)
+	store := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
+	now := time.Now().UTC()
+	for i, status := range []task.Status{task.Assigned, task.Running} {
+		id := []string{"t-20261220-123456-a45678", "t-20261220-123456-b45678"}[i]
+		require.NoError(t, store.Put(task.FolderOpen, task.Task{ID: id, Title: "test", Description: "check", Done: "checked", Owner: "operator", Tags: []string{"team"}, Assignee: "research", Status: status, Created: now, Updated: now}))
+	}
+	n.cfg.Profiles[0].LoginOwner = ""
+	n.runAt(t, strings.TrimPrefix(n.url, "http://"))
+	require.False(t, tmuxHasSession(t, n, "research"))
+	require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
+	all, err := store.In(task.FolderOpen)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	for _, entry := range all {
+		require.Equal(t, task.Paused, entry.Task.Status)
+		require.Empty(t, entry.Task.Assignee)
+		require.Contains(t, entry.Task.Log[len(entry.Task.Log)-1].Text, "shared login withdrawn")
+	}
+	require.FileExists(t, filepath.Join(home, ".codex", "auth.json"))
+	require.Error(t, n.client.AgentAction(ctx, "research", "start"))
+	require.False(t, tmuxHasSession(t, n, "research"))
+}
+
+func TestWithdrawSharedLoginOnProfileSave(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, nil, func(dir, _ string, cfg *config.Config) {
+		o := &cfg.Orchestrator
+		o.ProfilesDir = filepath.Join(dir, "profiles")
+		o.AgentsDir = filepath.Join(dir, "agents")
+		require.NoError(t, os.MkdirAll(o.ProfilesDir, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(o.ProfilesDir, "chat.yaml"), []byte(`backend: codex
+account: work
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: READY>
+  ready_timeout: 3s
+transcript:
+  format: codex
+`), 0600))
+		metered := false
+		const workspace = "11111111-1111-4111-8111-111111111111"
+		o.Accounts = []config.Account{{Name: "work", WorkspaceID: workspace, LoginOwner: "alice", Metered: &metered}}
+		login := filepath.Join(home, ".codex")
+		require.NoError(t, os.MkdirAll(login, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(login, "auth.json"), []byte("research "+workspace+"\n"), 0600))
+	})
+	ctx := t.Context()
+	const text = "name: research\nprofile: chat\nuser: alice\ntags: [team, alice]\n"
+	_, err := n.client.CreateProfile(ctx, text+"share_login: true\n")
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	require.True(t, tmuxHasSession(t, n, "research"))
+	saved, err := n.client.SaveProfile(ctx, "research.yaml", text)
+	require.NoError(t, err)
+	require.False(t, saved.Running)
+	require.Contains(t, n.next(t).Text, "Shared login withdrawn for research")
+	require.False(t, tmuxHasSession(t, n, "research"))
+	require.Error(t, n.client.AgentAction(ctx, "research", "start"))
+}

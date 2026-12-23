@@ -158,6 +158,9 @@ func interruptedTurn(t *testing.T, p core.Profile, id string) string {
 			current = strings.Contains(e.Text, id)
 		}
 		if current && e.Kind == core.KindOther && e.IsError && e.Type == "task_complete" && e.ID != "" {
+			if usesServiceLogin(p) {
+				require.Contains(t, e.Text, "authorization failed")
+			}
 			if strings.Contains(e.Text, "private fixture detail") {
 				t.Error("turn notice exposed a provider diagnostic")
 			}

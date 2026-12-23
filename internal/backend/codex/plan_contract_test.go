@@ -377,7 +377,7 @@ func TestSubscriptionRotation(t *testing.T) {
 			t.Skip(bin + " missing")
 		}
 	}
-	for _, mode := range []string{"single-writer", "updated", "pinned"} {
+	for _, mode := range []string{"single-writer", "service-writer", "updated", "pinned"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }

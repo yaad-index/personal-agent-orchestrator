@@ -157,6 +157,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// everything the node runs is under this context.
 	ctx, stopRun := context.WithCancel(ctx)
 	defer stopRun()
+	// The configuration in effect, which a reload replaces (ADR-0120).
+	live := config.NewLive(cfg)
 	// Agents run under a tmux server this process starts, and a session inherits
 	// the server's environment. The operator's token must not be in it: an agent
 	// could otherwise read it from its own environment and speak as the operator.
@@ -313,10 +315,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return fmt.Errorf("agent tokens: %w", err)
 	}
 	var mcpURL atomic.Pointer[string]
-	launch, err := backendLaunch(cfg.Orchestrator.Gate.AskTimeout)
+	exe, home, err := launchPlaces()
 	if err != nil {
 		return err
 	}
+	launch := launchFor(live, exe, home)
 	// The MCP server is made after the control plane, which it asks whether an
 	// agent is alive. What it keeps for an agent is let go when the agent's
 	// session ends.
@@ -377,7 +380,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if checkAssignedHome(p, false) != nil {
 			return false
 		}
-		l := launch.For(p)
+		l := launch().For(p)
 		if p.Provisioned {
 			l.PolicyMounted = egressPl.policyCheck(p.Name)
 		}
@@ -400,7 +403,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			// The node's profile defaults apply to every agent, a temporary one's
 			// included, where its profile does not give its own (#179).
 			p = p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools)
-			l := launch.For(p)
+			l := launch().For(p)
 			if u := mcpURL.Load(); u != nil {
 				l.MCPURL = *u
 			}
@@ -640,7 +643,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	runner := &hostexec.Runner{
 		SSH: opts.ExecSSH,
 		Dir: filepath.Join(cfg.Orchestrator.StateDir, "exec"), Resolve: grantKeys(cfg.Orchestrator, secretValues),
-		Timeout: cfg.Orchestrator.Gate.Exec.Timeout, MaxOutput: cfg.Orchestrator.Gate.Exec.MaxOutput, Concurrent: cfg.Orchestrator.Gate.Exec.Concurrent,
+		Live: execCaps(live),
 	}
 	if err := runner.Sweep(); err != nil {
 		return fmt.Errorf("sweep exec runs: %w", err)
@@ -665,10 +668,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Every: opts.CompactEvery, PrepTimeout: opts.CompactPrep, CompactTimeout: opts.CompactWait,
 	}
 	output.watch = alongside(output.watch, compactor.Watch)
-	autoAllow := make(map[gate.Risk]bool)
-	for _, r := range cfg.Orchestrator.Gate.AutoAllow {
-		autoAllow[gate.Risk(r)] = true
-	}
 	// The task an agent runs is known once the task service is; the scopes
 	// read it only when a call is made.
 	var taskTags func(agent string) ([]string, bool)
@@ -682,10 +681,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// own (ADR-0085, ADR-0086).
 	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids),
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
-	gt := &gate.Gate{Policy: policy, Asker: pending, AutoAllow: autoAllow, AskTimeout: cfg.Orchestrator.Gate.AskTimeout,
+	gt := &gate.Gate{Policy: policy, Asker: pending, Live: gateSettings(live),
 		Grants: execScopes, Owned: owned,
-		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Rejudged: rejudged(mcpsrv.DefaultServerName),
-		Groups: cfg.Orchestrator.DangerGroups(mcpsrv.ProxiedAction)}
+		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
 	// An upstream's confirmation forms are put to the operator as the gate's
 	// questions, for this once alone (ADR-0103).
 	for _, u := range upstreams {
@@ -987,6 +985,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	table := opts.Adapters
 	if table == nil {
 		table = builtin.Table()
+	}
+	shared := sharedLogins{term: term, life: life, tasks: tasks, tell: tellOperators}
+	if err := shared.load(ctx, cfg.Orchestrator.StateDir, cfg.Profiles); err != nil {
+		return fmt.Errorf("apply shared login choices: %w", err)
+	}
+	if profiles != nil {
+		profiles.loginChange = func(p core.Profile, apply func() error) error { return shared.change(ctx, p, apply) }
 	}
 	// Agents still running from before this start are taken back before any
 	// channel can route to them (ADR-0051 point 2), and the tokens of agents not
@@ -1482,14 +1487,33 @@ const hookMargin = time.Minute
 // program as the gate hook, waited for longer than the gate asks, and pao's MCP
 // server under the name the gate's rules for it use.
 func backendLaunch(askTimeout time.Duration) (backend.Launch, error) {
-	exe, err := os.Executable()
+	exe, home, err := launchPlaces()
 	if err != nil {
-		return backend.Launch{}, fmt.Errorf("finding this program for the gate hook: %w", err)
+		return backend.Launch{}, err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return backend.Launch{}, fmt.Errorf("finding the home directory: %w", err)
+	return launchWith(exe, home, askTimeout), nil
+}
+
+// launchPlaces are this program, run as the gate hook, and the home directory.
+func launchPlaces() (exe, home string, err error) {
+	if exe, err = os.Executable(); err != nil {
+		return "", "", fmt.Errorf("finding this program for the gate hook: %w", err)
 	}
+	if home, err = os.UserHomeDir(); err != nil {
+		return "", "", fmt.Errorf("finding the home directory: %w", err)
+	}
+	return exe, home, nil
+}
+
+// launchFor is what an agent starting now is given: its hook waits by the
+// ask timeout in effect as it starts (ADR-0120 point 5).
+func launchFor(live *config.Live, exe, home string) func() backend.Launch {
+	return func() backend.Launch { return launchWith(exe, home, live.Orchestrator().Gate.AskTimeout) }
+}
+
+// launchWith is backendLaunch with its places found: an agent's hook waits by
+// the ask timeout in effect when the agent starts.
+func launchWith(exe, home string, askTimeout time.Duration) backend.Launch {
 	return backend.Launch{
 		MCPServer: mcpsrv.DefaultServerName,
 		// The hook answers, with a denial if need be, well before the backend
@@ -1499,5 +1523,5 @@ func backendLaunch(askTimeout time.Duration) (backend.Launch, error) {
 		HookTimeout: askTimeout + hookMargin,
 		StatusLine:  backend.ShellQuote(exe) + " statusline",
 		Home:        home,
-	}, nil
+	}
 }

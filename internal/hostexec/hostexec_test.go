@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -187,7 +188,7 @@ func TestRunsBeyondTheConcurrencyCapAreRefusedNotQueued(t *testing.T) {
 		res, _ := r.Run(context.Background(), Run{Target: target(), Argv: []string{"x"}})
 		first <- res
 	}()
-	require.Eventually(t, func() bool { return len(r.slots()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return r.underWay() == 1 }, 2*time.Second, 10*time.Millisecond)
 	start := time.Now()
 	res, err := r.Run(context.Background(), Run{Target: target(), Argv: []string{"x"}})
 	require.NoError(t, err)
@@ -398,4 +399,51 @@ func TestARealConnectionChecksTheKeyUnderTheHostsNameWhateverTheAddress(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, 255, res.Exit, "the key is pinned for web1, not web2, though the address is the same")
 	assert.Contains(t, string(res.Stderr), "Host key verification failed")
+}
+
+func TestEachRunTakesTheCapsInEffectAsItStarts(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "go")
+	ssh := fakeSSH(t, "while [ ! -e "+gate+" ]; do sleep 0.02; done; echo 0123456789")
+	r := runner(t, ssh)
+	r.Concurrent = 5
+	caps := Caps{Concurrent: 1}
+	var mu sync.Mutex
+	r.Live = func() Caps { mu.Lock(); defer mu.Unlock(); return caps }
+	set := func(c Caps) { mu.Lock(); caps = c; mu.Unlock() }
+
+	first := make(chan Result)
+	go func() {
+		res, _ := r.Run(context.Background(), Run{Target: target(), Argv: []string{"x"}})
+		first <- res
+	}()
+	require.Eventually(t, func() bool { return r.underWay() == 1 }, 2*time.Second, 10*time.Millisecond)
+	res, err := r.Run(context.Background(), Run{Target: target(), Argv: []string{"x"}})
+	require.NoError(t, err)
+	require.NotNil(t, res.Failure, "the live cap of one, not the runner's five")
+	assert.Equal(t, ClassBusy, res.Failure.Class)
+
+	set(Caps{Concurrent: 2, MaxOutput: 4})
+	second := make(chan Result)
+	go func() {
+		res, _ := r.Run(context.Background(), Run{Target: target(), Argv: []string{"x"}})
+		second <- res
+	}()
+	require.Eventually(t, func() bool { return r.underWay() == 2 }, 2*time.Second, 10*time.Millisecond, "a raised cap lets one more start")
+	set(Caps{Concurrent: 1})
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+	assert.Nil(t, (<-first).Failure, "a run keeps the caps it started with")
+	got := <-second
+	require.NotNil(t, got.Failure, "the second run started under an output cap of 4")
+	assert.Equal(t, ClassOutput, got.Failure.Class)
+	assert.Equal(t, 0, r.underWay())
+}
+
+func TestARunIsTimedByTheCapInEffect(t *testing.T) {
+	r := runner(t, fakeSSH(t, "sleep 5"))
+	r.Timeout = time.Hour
+	r.Live = func() Caps { return Caps{Timeout: 50 * time.Millisecond} }
+	res, err := r.Run(context.Background(), Run{Target: target(), Argv: []string{"x"}})
+	require.NoError(t, err)
+	require.NotNil(t, res.Failure)
+	assert.Equal(t, ClassTimeout, res.Failure.Class)
 }

@@ -59,6 +59,9 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	if _, err := toolOverrides(p); err != nil {
 		return err
 	}
+	if p.LoginOwner != "" && (p.WorkspaceID == "" || (p.Name != "" && p.User != p.LoginOwner)) {
+		return errors.New("shared Codex login requires workspace_id and an agent belonging to login_owner")
+	}
 	if p.Name == "" {
 		return nil
 	}
@@ -90,7 +93,7 @@ func (a Adapter) checkSession(p core.Profile) error {
 	if err := a.CheckProfile(p); err != nil {
 		return err
 	}
-	if !edits(p) && !shellEnabled(p) {
+	if !edits(p) && !shellEnabled(p) && p.LoginOwner == "" {
 		return nil
 	}
 	dir, err := filepath.EvalSymlinks(p.Workdir)
@@ -105,6 +108,12 @@ func (a Adapter) checkSession(p core.Profile) error {
 	if err != nil {
 		return err
 	}
+	if p.LoginOwner != "" {
+		shared := filepath.Join(home, ".codex")
+		if dir == shared || strings.HasPrefix(dir, shared+"/") || strings.HasPrefix(shared, dir+"/") {
+			return errors.New("codex workdir overlaps the service login directory")
+		}
+	}
 	private := filepath.Join(home, ".pao.codex")
 	if dir != p.Workdir || dir == "/" || dir == private || strings.HasPrefix(private, dir+"/") || strings.HasPrefix(dir, private+"/") {
 		return errors.New("codex patches and shell commands require a dedicated canonical workdir separate from private Codex state")
@@ -112,7 +121,7 @@ func (a Adapter) checkSession(p core.Profile) error {
 	return nil
 }
 
-// SessionBinds lets a confined session see only its own Codex home. The
+// SessionBinds exposes the agent home and any opted-in service login. The
 // generated gate definition must remain read-only inside the namespace.
 func (Adapter) SessionBinds(p core.Profile, userHome string) ([]string, []string) {
 	home := filepath.Join(p.Transcript.Path, "live")
@@ -120,7 +129,12 @@ func (Adapter) SessionBinds(p core.Profile, userHome string) ([]string, []string
 	if path, err := homeExecutable(userHome); err == nil && path != "" && inHome(userHome, path) {
 		ro = append(ro, path)
 	}
-	return []string{home}, ro
+	rw := []string{home}
+	if usesServiceLogin(p) {
+		// Native refresh atomically renames auth.json in its parent directory.
+		rw = append(rw, filepath.Join(userHome, ".codex"))
+	}
+	return rw, ro
 }
 
 func privateDirs(dir string) error {
@@ -239,7 +253,7 @@ func (a Adapter) Reviewed(p core.Profile) bool {
 		return false
 	}
 	native := bytes.Contains(config, []byte(`forced_login_method = "chatgpt"`))
-	if native != subscription(p) || (native && checkLoginFile(home) != nil) {
+	if native != subscription(p) || (native && checkProfileLogin(p, false) != nil) {
 		return false
 	}
 	return checkOwner(p) == nil

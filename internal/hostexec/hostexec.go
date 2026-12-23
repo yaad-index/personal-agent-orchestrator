@@ -111,9 +111,38 @@ type Runner struct {
 	MaxOutput int
 	// Concurrent caps how many runs are under way at once.
 	Concurrent int
+	// Live, when set, gives the caps the node's configuration holds now, read
+	// as each run starts; a run keeps the caps it started with. Nil keeps
+	// Timeout, MaxOutput and Concurrent as they are.
+	Live func() Caps
 
-	once sync.Once
-	sem  chan struct{}
+	mu      sync.Mutex
+	running int
+}
+
+// Caps are a run's limits. Zero in any is its default.
+type Caps struct {
+	Timeout    time.Duration
+	MaxOutput  int
+	Concurrent int
+}
+
+// caps are the limits a run starting now is held to.
+func (r *Runner) caps() Caps {
+	c := Caps{Timeout: r.Timeout, MaxOutput: r.MaxOutput, Concurrent: r.Concurrent}
+	if r.Live != nil {
+		c = r.Live()
+	}
+	if c.Timeout <= 0 {
+		c.Timeout = DefaultTimeout
+	}
+	if c.MaxOutput <= 0 {
+		c.MaxOutput = DefaultMaxOutput
+	}
+	if c.Concurrent <= 0 {
+		c.Concurrent = DefaultConcurrent
+	}
+	return c
 }
 
 var (
@@ -122,15 +151,29 @@ var (
 	portPattern = regexp.MustCompile(`^[0-9]{1,5}$`)
 )
 
-func (r *Runner) slots() chan struct{} {
-	r.once.Do(func() {
-		n := r.Concurrent
-		if n <= 0 {
-			n = DefaultConcurrent
-		}
-		r.sem = make(chan struct{}, n)
-	})
-	return r.sem
+// take holds a slot for a run, if fewer than limit are under way; a lower
+// limit leaves the runs already under way to end as they would.
+func (r *Runner) take(limit int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running >= limit {
+		return false
+	}
+	r.running++
+	return true
+}
+
+func (r *Runner) release() {
+	r.mu.Lock()
+	r.running--
+	r.mu.Unlock()
+}
+
+// underWay is how many runs hold a slot.
+func (r *Runner) underWay() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running
 }
 
 // Run runs one command and returns what it produced. An error means the run
@@ -141,12 +184,11 @@ func (r *Runner) Run(ctx context.Context, run Run) (Result, error) {
 	if err := run.validate(); err != nil {
 		return Result{}, err
 	}
-	select {
-	case r.slots() <- struct{}{}:
-		defer func() { <-r.sem }()
-	default:
-		return Result{Exit: -1, Failure: &Failure{Class: ClassBusy, Detail: fmt.Sprintf("%d runs are already under way", cap(r.sem))}}, nil
+	caps := r.caps()
+	if !r.take(caps.Concurrent) {
+		return Result{Exit: -1, Failure: &Failure{Class: ClassBusy, Detail: fmt.Sprintf("the limit of %d runs at once is reached", caps.Concurrent)}}, nil
 	}
+	defer r.release()
 
 	dir, err := r.materialize(run.Target)
 	if err != nil {
@@ -156,10 +198,7 @@ func (r *Runner) Run(ctx context.Context, run Run) (Result, error) {
 	// (ADR-0064 point 4); a crash leaves it for Sweep.
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	timeout := r.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
-	}
+	timeout := caps.Timeout
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -175,11 +214,7 @@ func (r *Runner) Run(ctx context.Context, run Run) (Result, error) {
 	if run.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(run.Stdin)
 	} // else stdin is the null device
-	max := r.MaxOutput
-	if max <= 0 {
-		max = DefaultMaxOutput
-	}
-	out := &capped{max: max, over: cancel}
+	out := &capped{max: caps.MaxOutput, over: cancel}
 	cmd.Stdout = out.stream(&out.stdout)
 	cmd.Stderr = out.stream(&out.stderr)
 	if err := cmd.Start(); err != nil {
@@ -199,7 +234,7 @@ func (r *Runner) Run(ctx context.Context, run Run) (Result, error) {
 	res := Result{Stdout: out.stdout.Bytes(), Stderr: out.stderr.Bytes(), Exit: cmd.ProcessState.ExitCode()}
 	switch {
 	case out.exceeded():
-		res.Exit, res.Failure = -1, &Failure{Class: ClassOutput, Detail: fmt.Sprintf("the output passed %d bytes", max)}
+		res.Exit, res.Failure = -1, &Failure{Class: ClassOutput, Detail: fmt.Sprintf("the output passed %d bytes", caps.MaxOutput)}
 	case ctx.Err() != nil:
 		res.Exit, res.Failure = -1, &Failure{Class: ClassCanceled, Detail: "the run was ended by its caller"}
 	case rctx.Err() != nil:

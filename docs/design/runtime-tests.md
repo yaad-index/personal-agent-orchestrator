@@ -331,15 +331,19 @@ This checks lost session state between calls. It does not cover a network
 outage or recovery of an interrupted tool call.
 
 Run `-run '^TestConfiguredSchedule$'` with zstd installed to check
-recurring work in both billing modes. After the initial hook review,
+recurring work with private and shared ChatGPT logins and an explicit
+API profile. The shared case checks the service login link before the
+first task. After the initial hook review,
 the test advances the trigger clock in one-hour steps. It checks a
 single assignment per firing, authenticated `running` and `done`
 reports from the assignee, an edit denied by the hook and a permitted
 file in the same workspace for the first two tasks.
 
 On the third task the model endpoint returns HTTP 401 after the allowed
-edit and before the completion report. The subscription case also checks
-that Codex attempted renewal against a local issuer that refused it.
+edit and before the completion report. Both subscription cases check that
+Codex attempted renewal against a local issuer that refused it. The
+shared case also checks that the turn notice identifies an authorization
+failure without disclosing the provider diagnostic.
 All three turns must share one rollout. The third must record a terminal
 error, preserve the edit and leave the task assigned and `running`.
 Two passes of a fresh dispatcher must leave the saved report unchanged
@@ -817,7 +821,7 @@ by default. The profile pass list cannot restrict renewal to one writer.
 This test maps unavailable routes to loopback and checks that the
 proxy rejects those inward connections. It counts reader issuer lookups
 and checks refusal separately with explicit CONNECT probes. It does
-not establish production isolation. Keep shared logins disabled.
+not establish production isolation. Keep this reader and writer split disabled.
 
 The reader's expired turn was interrupted. The test sent a new prompt
 after resume and never automatically replayed the old one. Production
@@ -1392,8 +1396,34 @@ produced two exchanges and one interrupted turn. The lock protects
 credential commits. It did not prevent duplicate redemption at the
 synthetic issuer. Both agents can reach the same writable credential
 directory. This experiment provides no credential isolation or provider
-authorization. Production continues to refuse linked login files.
-ADR 0123 still applies.
+authorization. ADR 0123 still applies to temporary agents.
+
+#### Configured agents sharing the service login
+
+Run `-run '^TestConfiguredSharedPair$|^TestConfiguredModes$/.*shared$'`
+with the native binary and the contract and spike build tags. The pair
+uses the configured adapter and a single synthetic service login. The
+test reviews each fixture hook, delivers a different marker to each
+tmux session and waits for both requests before replying. Each MCP
+server checks its own bearer. Replay must match each prompt and reply.
+Run `-run "^TestConfiguredMixedPair$"` with the same options to keep
+one agent private on the same account. Its first launch must refuse a
+missing login even with the service login present. After setup the two
+requests must use their respective synthetic sessions on the same workspace.
+
+The auto and skip cases exercise patching, a build and refusal to read
+the service credential from the command sandbox. See the
+[operator warning](../codex.md#share-your-native-login) for the trust
+required by the outer Codex process. These trials do not measure renewal
+frequency or establish a 30-day login interval.
+
+Run `-run '^TestSubscriptionRotation$/^service-writer$'` to exercise a
+401, native renewal and relaunch through the configured adapter. The test
+checks that the target inode changes, the link survives, readiness still
+passes and the next launch needs no extra renewal. Run
+`-run '^TestContract$/^service-mismatch$'` to verify that the pinned
+CLI refuses a different workspace before launch and leaves the synthetic
+login file and link in place.
 
 #### Reloading a login during a turn (#611)
 

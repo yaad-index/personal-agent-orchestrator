@@ -140,7 +140,8 @@ func makeParent(dst rooted) error {
 // copyIn copies the regular file src to dst, a new file, with src's mode. A
 // copy that fails leaves nothing at dst.
 func copyIn(src, dst rooted) (err error) {
-	in, err := src.root.OpenFile(src.rel, os.O_RDONLY|workfile.NoFollow, 0)
+	// A named pipe would block the open; it opens at once and is refused below.
+	in, err := src.root.OpenFile(src.rel, os.O_RDONLY|workfile.NoFollow|workfile.NoBlock, 0)
 	if err != nil {
 		return err
 	}

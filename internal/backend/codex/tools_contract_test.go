@@ -148,7 +148,7 @@ func TestConfiguredSchedule(t *testing.T) {
 			t.Skip(bin + " missing")
 		}
 	}
-	for _, mode := range []string{"schedule", "schedule-api"} {
+	for _, mode := range []string{"schedule", "schedule-service", "schedule-api"} {
 		t.Run(mode, func(t *testing.T) {
 			rules := []gate.Rule{
 				{Tool: "apply_patch", Match: "denied", Effect: gate.EffectDeny},

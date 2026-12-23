@@ -22,6 +22,7 @@ import (
 type modeTrial struct {
 	nodeDir                     string
 	closeMCP                    func()
+	shared                      bool
 	stopServer                  func(*testing.T, core.Profile)
 	managed                     func(*testing.T, core.Profile, backend.Launch, string, *confine.Spec, string) string
 	verify                      func(*testing.T, core.Profile, bool) bool

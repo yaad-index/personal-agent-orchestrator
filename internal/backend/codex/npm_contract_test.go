@@ -58,12 +58,16 @@ func TestConfiguredModes(t *testing.T) {
 		runConfiguredCLI(t, "report", nil, &modeTrial{mode: core.ModeAuto, assigned: true, home: home})
 	})
 	for _, tc := range []modeTrial{
+		{mode: core.ModeAuto, assigned: true, shared: true}, {mode: core.ModeSkip, assigned: true, shared: true},
 		{mode: core.ModeAuto}, {mode: core.ModeSkip}, {mode: core.ModePlan},
 		{mode: core.ModeAuto, assigned: true}, {mode: core.ModeSkip, assigned: true},
 	} {
 		name := string(tc.mode)
 		if tc.assigned {
 			name += "-assigned"
+		}
+		if tc.shared {
+			name += "-shared"
 		}
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
