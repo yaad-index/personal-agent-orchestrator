@@ -360,3 +360,14 @@ func TestARemoteProfileWithNoWayToReachItIsAnErrorNotALocalLaunch(t *testing.T) 
 	require.Error(t, res[0].Err)
 	assert.EqualValues(t, 0, l.launches.Load())
 }
+
+func TestResolvedSharedLoginCannotLaunchAfterWithdrawal(t *testing.T) {
+	p := core.Profile{Name: "worker", User: "alice", LoginOwner: "alice"}
+	r, reg, l, _ := newRouter(t, p)
+	next := p
+	next.LoginOwner = ""
+	require.NoError(t, reg.Replace(next))
+	_, err := r.Ensure(t.Context(), p)
+	require.ErrorContains(t, err, "shared login")
+	require.Zero(t, l.launches.Load())
+}

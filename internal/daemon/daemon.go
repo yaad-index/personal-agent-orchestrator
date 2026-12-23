@@ -988,6 +988,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if table == nil {
 		table = builtin.Table()
 	}
+	shared := sharedLogins{term: term, life: life, tasks: tasks, tell: tellOperators}
+	if err := shared.load(ctx, cfg.Orchestrator.StateDir, cfg.Profiles); err != nil {
+		return fmt.Errorf("apply shared login choices: %w", err)
+	}
+	if profiles != nil {
+		profiles.loginChange = func(p core.Profile, apply func() error) error { return shared.change(ctx, p, apply) }
+	}
 	// Agents still running from before this start are taken back before any
 	// channel can route to them (ADR-0051 point 2), and the tokens of agents not
 	// taken back are let go.

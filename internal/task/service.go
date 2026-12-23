@@ -613,6 +613,29 @@ type LostRun struct {
 // from it, since nothing removes a configured agent, and is dispatched again
 // only once the operator resumes it.
 func (s *Service) PauseRunsOn(agent string, lost []string) ([]LostRun, error) {
+	return s.pauseAssignments(agent, func(t Task) (string, string) {
+		for _, tag := range t.Tags {
+			if slices.Contains(lost, tag) {
+				return tag, fmt.Sprintf("paused: its agent %s no longer carries tag %q", agent, tag)
+			}
+		}
+		return "", ""
+	})
+}
+
+// PauseForLogin takes back configured work bound to the withdrawn login.
+// Unassigned tasks select a candidate by tags and have no login yet.
+func (s *Service) PauseForLogin(agent string) error {
+	_, err := s.pauseAssignments(agent, func(t Task) (string, string) {
+		if t.OneOff {
+			return "", ""
+		}
+		return "", fmt.Sprintf("paused: shared login withdrawn from %s", agent)
+	})
+	return err
+}
+
+func (s *Service) pauseAssignments(agent string, reason func(Task) (string, string)) ([]LostRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.Store.In(FolderOpen)
@@ -625,13 +648,11 @@ func (s *Service) PauseRunsOn(agent string, lost []string) ([]LostRun, error) {
 		if t.Assignee != agent || t.stopped() {
 			continue
 		}
-		i := slices.IndexFunc(t.Tags, func(tag string) bool { return slices.Contains(lost, tag) })
-		if i < 0 {
+		tag, text := reason(t)
+		if text == "" {
 			continue
 		}
-		tag := t.Tags[i]
 		t.Status = Paused
-		text := fmt.Sprintf("paused: its agent %s no longer carries tag %q", agent, tag)
 		if t.OneOff {
 			text += "; its one-off is stopped"
 		} else {

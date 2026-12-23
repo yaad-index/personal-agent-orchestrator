@@ -45,7 +45,8 @@ type profileFiles struct {
 
 	mu sync.Mutex
 	// pending are profiles saved while their agent ran, applied when it stops.
-	pending map[string]core.Profile
+	pending     map[string]core.Profile
+	loginChange func(core.Profile, func() error) error
 }
 
 var _ local.ProfilesAPI = (*profileFiles)(nil)
@@ -360,6 +361,13 @@ func (f *profileFiles) nameFree(name, except string) error {
 // takes p at once, and a running one keeps its profile until it stops, when
 // takePending hands p over.
 func (f *profileFiles) apply(p core.Profile) error {
+	if f.loginChange != nil {
+		return f.loginChange(p, func() error { return f.install(p) })
+	}
+	return f.install(p)
+}
+
+func (f *profileFiles) install(p core.Profile) error {
 	_, state, ok := f.reg.Lookup(p.Name)
 	switch {
 	case !ok:

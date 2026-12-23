@@ -159,9 +159,16 @@ assigned home. If the login is missing, follow the printed command once
 as the service user. Review each agent's hook separately. Pao preserves
 an existing private login and refuses to replace it with a link.
 
-To withdraw access, pause the agent's schedules, cancel pending tasks
-and stop the agent before changing its configuration. Editing YAML alone
-cannot revoke a running CLI's access. Remove `share_login` and use a
+To withdraw access, remove `share_login` in the agent editor and save.
+For a hand-edited file, restart pao so it reads the change. Remove agent
+opt-ins before removing the account’s `login_owner`. Pao records the
+authorized session labels in `shared-logins.json` in the node state
+directory. It stops matching sessions and pauses work already assigned
+to those agents before adoption. Only the operator can resume that work.
+Unassigned tasks have no login yet and remain eligible for other agents
+by tag. Pause the schedule too if you want to stop future firings.
+
+Withdrawal leaves the operator’s login and other agents intact. Use a
 fresh workdir for a private login. Pao refuses to treat the old link as
 a private login. Keep the old history private.
 
