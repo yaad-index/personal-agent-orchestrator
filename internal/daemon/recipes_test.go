@@ -23,7 +23,7 @@ profile:
   backend: claude-code
   account: team
   startup:
-    command: run --tools {tools} --in {workdir}
+    command: run --allow {tools} --in {workdir}
     ready_pattern: R
     ready_timeout: 5s
   transcript:
@@ -82,7 +82,7 @@ func TestARecipeShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, local.RecipeDetailJSON{
 		Name: "researcher", Description: "reads and reports", File: "researcher.yaml",
-		Backend: "claude-code", Account: "team", Command: "run --tools {tools} --in {workdir}", Format: "claude-code",
+		Backend: "claude-code", Account: "team", Command: "run --allow {tools} --in {workdir}", Format: "claude-code",
 		Tools: []string{"Read", "Grep"},
 		Tags: []local.RecipeTagJSON{
 			{Name: "books", Bundle: true, Tools: []string{"neodb__search"}, Skills: []string{"shelve"}},

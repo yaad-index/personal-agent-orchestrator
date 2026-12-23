@@ -5,17 +5,20 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
 // Only the CLI is simulated. The fixture writes the reviewed-hook marker
@@ -145,6 +148,12 @@ func TestRuntimeConformance(t *testing.T) {
 		}
 	}
 	exchange("first")
+	// An operator leaves a different pane active in both a subscription
+	// session and a legacy session. After adoption only the original agent
+	// can produce the expected transcript reply.
+	for _, name := range []string{"alpha", "legacy"} {
+		require.NoError(t, exec.CommandContext(ctx, "tmux", "-L", n.sock, "split-window", "-t", "=pao-"+name+":", "cat").Run())
+	}
 	pids, tokens := map[string]string{}, map[string]string{}
 	for name := range fixtures {
 		pids[name] = panePID(t, n, name)
@@ -305,12 +314,18 @@ func TestAssignedHomeLaunch(t *testing.T) {
 		cfg.Profiles[0] = p
 	})
 	ctx := t.Context()
+	a, ok := nodeAgent(t, n, "research")
+	require.True(t, ok)
+	require.Equal(t, dir, a.Workdir)
 	require.NoDirExists(t, dir)
 	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
 	require.DirExists(t, dir)
 	marker := filepath.Join(dir, "project.txt")
 	require.NoError(t, os.WriteFile(marker, []byte("kept"), 0600))
 	n.restartInPlace(t)
+	a, ok = nodeAgent(t, n, "research")
+	require.True(t, ok)
+	require.Equal(t, dir, a.Workdir)
 	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
 	data, err := os.ReadFile(marker)
 	require.NoError(t, err)
@@ -367,4 +382,81 @@ echo "$PWD" > "mounted/$PAO_AGENT"
 	for name := range dirs {
 		require.NoError(t, n.client.AgentAction(t.Context(), name, "stop"))
 	}
+}
+
+func TestReportedTurnFailureAfterAdoption(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+	})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	p := n.cfg.Profiles[0]
+	files, err := filepath.Glob(filepath.Join(p.Transcript.Path, "live", "sessions", "rollout-*.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	thread := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(files[0]), "rollout-"), ".jsonl")
+	const turn = "00000000-0000-7000-8000-000000000123"
+	const id = "t-20261220-123456-a45678"
+	store := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
+	now := time.Now().UTC()
+	require.NoError(t, store.Put(task.FolderOpen, task.Task{ID: id, Title: "test", Description: "check", Done: "checked", Owner: "operator", Tags: []string{"team"}, Assignee: p.Name, Status: task.Assigned, Created: now, Updated: now}))
+	cs := mcpSession(t, n, agentToken(t, n, p.Name))
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "report_task", Arguments: map[string]string{"id": id, "status": "running"}, Meta: mcp.Meta{"x-codex-turn-metadata": map[string]string{"thread_id": thread, "turn_id": turn}}})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	before, _, err := store.Get(id)
+	require.NoError(t, err)
+	require.NotEmpty(t, before.ReportTurn)
+	pid := panePID(t, n, p.Name)
+	n.restartInPlace(t)
+	require.Equal(t, pid, panePID(t, n, p.Name))
+	f, err := os.OpenFile(files[0], os.O_APPEND|os.O_WRONLY, 0600)
+	require.NoError(t, err)
+	_, err = f.WriteString(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"` + turn + `","error":{"message":"private diagnostic"}}}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.Eventually(t, func() bool {
+		got, _, err := store.Get(id)
+		return err == nil && got.Status == task.Running && len(got.Log) == len(before.Log)+1 && strings.Contains(got.Log[len(before.Log)].Text, "ended in error")
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
+func TestAmbiguousRolloutBlocksDeliveryAndAdoption(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+	})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	pid := panePID(t, n, "research")
+	token := agentToken(t, n, "research")
+	p := n.cfg.Profiles[0]
+	const id = "00000000-0000-7000-8000-000000000000"
+	extra := filepath.Join(p.Transcript.Path, "live", "sessions", "rollout-"+id+".jsonl")
+	meta := `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"` + p.Workdir + `","source":"cli"}}` + "\n"
+	require.NoError(t, os.WriteFile(extra, []byte(meta), 0600))
+	rep, err := n.client.Post(ctx, "human", "blocked", "name", "research")
+	require.NoError(t, err)
+	require.Len(t, rep.Results, 1)
+	require.Contains(t, rep.Results[0].Error, "readiness")
+	n.restartInPlace(t)
+	require.Equal(t, pid, panePID(t, n, "research"))
+	require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
+	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
+	require.NotEqual(t, pid, panePID(t, n, "research"))
+	require.NoFileExists(t, extra)
+	rep, err = n.client.Post(ctx, "human", "fresh", "name", "research")
+	require.NoError(t, err)
+	require.Len(t, rep.Results, 1)
+	require.Empty(t, rep.Results[0].Error)
+	require.Equal(t, "echo: [human]: fresh", n.next(t).Text)
 }

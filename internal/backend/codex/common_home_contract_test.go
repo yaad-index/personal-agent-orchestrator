@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -323,6 +322,8 @@ approval_policy="never"
 				require.NoError(t, plane.Launch(ctx, p))
 			}
 		}
+		// Codex can defer SessionStart until the first prompt. Bind after
+		// delivery and before the provider returns the first response.
 		for _, p := range profiles {
 			require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prefix + prompts[p.Name]}))
 		}
@@ -344,7 +345,7 @@ approval_policy="never"
 				prompt = "new-" + prompt
 				require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prompt}))
 			}
-			id := checkCommonStream(t, ctx, roots[p.Name], p, prompt, read[prompt])
+			id := checkCommonStream(t, ctx, roots[p.Name], commonBinding(t, p), prompt, read[prompt])
 			require.FileExists(t, filepath.Join(project, p.Name))
 			gate, err := os.ReadFile(filepath.Join(p.Workdir, "gated"))
 			require.NoError(t, err)
@@ -443,76 +444,22 @@ approval_policy="never"
 	require.NotContains(t, string(b), "mcp_servers")
 }
 
-// Background sessions can emit additional SessionStart events without
-// a transcript. Only bind a persisted session, then verify its ID and cwd.
-type commonReader struct {
-	Reader
-	id, cwd string
-}
-
-func (r commonReader) LocateTranscript(home string) (string, error) {
-	files, err := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+r.id+".jsonl"))
-	if err != nil {
-		return "", err
-	}
-	if len(files) == 0 {
-		return "", os.ErrNotExist
-	}
-	if len(files) != 1 {
-		return "", errors.New("duplicate session")
-	}
-	f, err := os.Open(files[0])
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	var meta struct {
-		Type    string
-		Payload struct{ ID, Cwd string }
-	}
-	if err := json.NewDecoder(f).Decode(&meta); err != nil {
-		return "", err
-	}
-	if meta.Type != "session_meta" || meta.Payload.ID != r.id || meta.Payload.Cwd != r.cwd {
-		return "", errors.New("session mismatch")
-	}
-	return files[0], nil
-}
-
-func checkCommonStream(t *testing.T, ctx context.Context, home string, p core.Profile, prompt string, read chan struct{}) string {
+func commonBinding(t *testing.T, p core.Profile) sessionReader {
 	t.Helper()
-	type start struct {
-		ID   string `json:"session_id"`
-		Path string `json:"transcript_path"`
-		Cwd  string
-	}
-	var hook start
+	var r sessionReader
 	require.Eventually(t, func() bool {
 		b, err := os.ReadFile(filepath.Join(p.Workdir, "started"))
 		if err != nil {
 			return false
 		}
-		dec := json.NewDecoder(bytes.NewReader(b))
-		var selected []start
-		for dec.More() {
-			var event start
-			if dec.Decode(&event) != nil {
-				return false
-			}
-			if event.Path != "" {
-				selected = append(selected, event)
-			}
-		}
-		if len(selected) != 1 {
-			return false
-		}
-		hook = selected[0]
-		return true
+		r, err = bindSession(b, "/home/test/.codex", p.Workdir)
+		return err == nil
 	}, 15*time.Second, 100*time.Millisecond)
-	require.True(t, strings.HasSuffix(hook.Path, "-"+hook.ID+".jsonl"))
-	require.Equal(t, p.Workdir, hook.Cwd)
-	require.Regexp(t, "^[0-9a-f-]{36}$", hook.ID)
-	r := commonReader{id: hook.ID, cwd: p.Workdir}
+	return r
+}
+
+func checkCommonStream(t *testing.T, ctx context.Context, home string, r sessionReader, prompt string, read chan struct{}) string {
+	t.Helper()
 	m := mirror.Mirror{Reader: r, Poll: 50 * time.Millisecond}
 	follow, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
@@ -542,7 +489,7 @@ func checkCommonStream(t *testing.T, ctx context.Context, home string, p core.Pr
 		}
 	}
 	require.Equal(t, want, messages)
-	return hook.ID
+	return r.id
 }
 
 func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string, env []string, calls *atomic.Int32, layout historyLayout, reader bool) string {

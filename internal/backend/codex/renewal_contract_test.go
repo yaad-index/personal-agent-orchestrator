@@ -694,8 +694,8 @@ approval_mode="approve"
 			require.Equal(t, int32(1), decisions.Load())
 			if !exit {
 				require.True(t, writerBinding.matches(t, first.socket, writerID))
+				requireBusy()
 			}
-			requireBusy()
 			work := filepath.Join(filepath.Dir(reader), "work")
 			code, err := os.ReadFile(filepath.Join(work, "result.py"))
 			require.NoError(t, err)

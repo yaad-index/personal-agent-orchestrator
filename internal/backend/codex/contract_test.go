@@ -432,6 +432,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		if rotation || scheduled {
 			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				if scheduled && !trial.Schedule.rejected.Load() {
+					t.Error("unexpected native renewal before the scheduled 401")
+				}
 				if attempts.Add(1) == 1 && mode == "single-writer" {
 					_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"replacement"}`, renewed)
 					return

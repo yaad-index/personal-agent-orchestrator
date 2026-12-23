@@ -367,8 +367,50 @@ func TestAProfilesDisabledToolsAreDeniedAndNothingElse(t *testing.T) {
 		var raw map[string]any
 		require.NoError(t, json.Unmarshal([]byte(value(t, args, "--settings")), &raw))
 		assert.NotContains(t, raw, "permissions", "no tool turned off, nothing denied")
+		assert.NotContains(t, args, "--tools", "nor any tool list")
 	}
 	var _ backend.ToolDisabler = Adapter{}
+
+	withSearch := []string{"Bash(git push *)", "ToolSearch"}
+	p.Tools = core.Tools{Disable: &withSearch}
+	args, _ = launched(t, p)
+	assert.Equal(t, []string{"Bash(git push *)"}, settingsOf(t, args).Permissions.Deny, "a rule is denied as given; the tool pao needs is not")
+	assert.NotContains(t, args, "--tools")
+}
+
+func TestAllOffOrAKeptListStartsWithOnlyThoseAndTheToolPaoNeeds(t *testing.T) {
+	keep := []string{"Read", "Grep"}
+	for name, c := range map[string]struct {
+		tools core.Tools
+		want  string
+	}{
+		"all":  {core.Tools{All: true}, "ToolSearch"},
+		"keep": {core.Tools{Keep: &keep}, "Grep,Read,ToolSearch"},
+	} {
+		p := core.Profile{Name: "a", Backend: Name, Workdir: "/srv/agents/a", Tools: c.tools}
+		args, _ := launched(t, p)
+		assert.Equal(t, c.want, value(t, args, "--tools"), name)
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal([]byte(value(t, args, "--settings")), &raw))
+		assert.NotContains(t, raw, "permissions", "%s: what is left out is never started, so nothing is denied", name)
+	}
+}
+
+func TestAProfileCannotSetTheToolListItself(t *testing.T) {
+	assert.Equal(t, []string{"--tools"}, Adapter{}.Owned("claude --tools Read"))
+	assert.Equal(t, []string{"--tools"}, Adapter{}.Owned("claude --tools=Read"))
+	assert.Empty(t, Adapter{}.Owned("claude --allowedTools Read"))
+}
+
+func TestTheToolListIsListedOnceWithTheToolPaoNeedsInIt(t *testing.T) {
+	assert.True(t, slices.IsSorted(builtinTools), "kept sorted, so a bump is a readable diff")
+	assert.Len(t, slices.Compact(slices.Clone(builtinTools)), len(builtinTools))
+	for _, n := range paoNeeds {
+		assert.Contains(t, builtinTools, n)
+	}
+	for _, n := range []string{"AskUserQuestion", "EnterPlanMode", "ExitPlanMode"} {
+		assert.Contains(t, builtinTools, n, "the starter configuration's default names it")
+	}
 }
 
 // An agent confined with none of the home directory is given back what Claude

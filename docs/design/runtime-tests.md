@@ -102,11 +102,32 @@ No policy or trust decision is written on the host.
 
 The adapter derives the managed policy and the configured agent's
 `hooks.json` from the same launch settings. Before delivery and after
-the turn, the fixture checks the socket identity and compares the
-PreToolUse command and timeout in `hooks/list` with those settings.
-It sends no hook approval keys. The ordinary Go suite checks both
-formats and rejects incomplete or mismatched hook metadata without
-requiring an installed CLI.
+the turn, the trial uses the adapter to compare the PreToolUse command and
+timeout in `hooks/list` with those settings. The adapter checks the
+worker's socket link, dials only the private mount source, and verifies
+the same socket before and after each inspection. The first successful
+inspection binds subsequent checks to that socket. Each check has an
+eight-second deadline and accepts responses up to 1 MiB. It sends no
+hook approval keys.
+
+The ordinary Go suite tests socket replacement, link removal during a
+check, stalled replies and mismatched hook metadata without an installed
+CLI.
+
+On Linux the trial records the native executable and PAO binary before
+launch. Before the WebSocket handshake and again after reading the hooks,
+the adapter checks the Unix peer's UID and PID through `SO_PEERCRED`.
+It verifies the server and its parent run that native binary, and that
+the client's parent is the PAO process named in the host's confinement
+PID file. It pins the three PIDs and their start times across checks.
+The native trial rejects a different binary, a different confinement
+PID and a stale server start time on the same socket.
+
+This check requires a trusted host PID file, a private socket directory
+and access to the relevant host `/proc` entries. It verifies the peer
+of PAO's inspection connection. It does not authenticate every client
+connecting to the server or persist the binding across daemon restarts.
+Only the trial uses this managed launch path.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
@@ -210,7 +231,10 @@ All three turns must share one rollout. The third must record a terminal
 error, preserve the edit and leave the task assigned and `running`.
 Two passes of a fresh dispatcher must leave the saved report unchanged
 without another delivery. This replaces the dispatcher only. The test
-keeps the same task service and live pane.
+keeps the same task service and live pane. It then matches the authenticated
+MCP report to the failed turn on the primary rollout and checks that the
+task log gains a warning. A separate daemon test uses a simulated CLI and
+a real MCP client to check that the match survives adoption of a tmux pane.
 
 The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
 run locally. A test fleet connects the dispatcher to the control plane
@@ -1135,11 +1159,19 @@ tool call in each pane. The fixture pre-trusts both directories and
 supplies the launch command in place of production adapter preparation.
 
 Codex can emit extra SessionStart events for background work with no
-transcript path. The probe selects the event with a rollout, then checks
-the session ID and working directory against the file metadata. The
-provider waits for PAO's mirror to stream the prompt before returning
-the answer. Replay must match. Both agents launch again with their
-previous rollouts still present.
+transcript path. On the pinned CLI, waiting for a persisted event before
+sending the first prompt stalled both panes. The fixture delivers the
+prompt first. The Codex adapter then binds the one persisted event to
+the assigned working directory and exact path below the native sessions
+directory. It checks the ID and directory against the primary transcript
+header on each lookup. The provider waits for PAO's mirror to stream the
+prompt before returning the answer. Replay must match. Both agents launch
+again with their previous rollouts still present.
+
+The fixture supplies a fresh event stream for each launch. The production
+launcher still uses private homes. Sharing native history allows trusted
+local processes to inspect peer files even when PAO routes messages to
+the correct agent.
 
 #### Check history beyond the current transcript (#705)
 

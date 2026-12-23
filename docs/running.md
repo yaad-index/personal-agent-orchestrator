@@ -35,4 +35,15 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 
 `pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for configured and temporary agents alike, and must run as the node's own user, since that user's tmux server holds the sessions. An agent on another node is attached to on that node itself; `pao watch` follows it read-only from the master.
 
+You can change focus or open another window while attached. PAO keeps
+sending messages and startup keys to the pane it launched, even after
+the daemon restarts. It records the window, pane and process IDs in the
+tmux session option `@pao-pane`. Leave this option in place.
+
+If you close, move or respawn the agent pane, PAO can lose track of
+the original process and refuse delivery. Inspect the session before
+restarting the agent. Restarting ends every pane in that session.
+For sessions started before PAO recorded pane IDs, keep just the agent
+pane open across all windows so PAO can identify it.
+
 > **This is an operator's debugging tool.** Typing into the pane is acting as the agent's terminal user: what you type reaches the agent the way a person at its keyboard would, not as a chat message or `pao message`, so it carries no sender and goes around their attribution. The gate still decides every tool call the agent then makes, since its hook runs whoever wrote the prompt. Use `--read-only` to look without that risk.

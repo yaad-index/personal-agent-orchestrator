@@ -31,7 +31,11 @@ transcript:
 
 For Claude Code and Codex, omit both `workdir` and `transcript.path` to let pao assign the agent a private working directory under `state_dir/homes`. Pao creates it on first launch. The same user and agent name reuse that directory across stops, restarts and template changes. Changing the owner or name selects a different directory. Removing an agent file leaves the directory on disk. A later agent with the same user and name will see its contents.
 
+To find a local configured agent's directory, expand **Working directory** on its **Agents** card or run `pao agent workdir NAME`. The command prints the absolute path on the node, even before first launch. Looking up the path leaves the filesystem untouched.
+
 Use tag mounts to put projects inside this directory in a confined session. For an existing working directory, set `workdir` to its absolute path. The selected adapter computes the transcript path when omitted. Explicit paths still work.
+
+Keep `state_dir/homes` and the assigned directory private to the node user (mode `0700`). If either disappears, becomes a symbolic link or gains group or other permissions, pao refuses new messages, skips skill and mount list updates and leaves a surviving pane running without adopting it on daemon restart. Check the pane for work in progress. Restore the original directories and permissions before restarting the agent. Only a fresh launch creates missing directories.
 
 Several agents can run on one template. To vary a template, copy it under a new name.
 
@@ -164,9 +168,19 @@ profile_defaults:
     disable: [AskUserQuestion, EnterPlanMode, ExitPlanMode]
 ```
 
-This default suits Claude Code agents reached through a chat. Backend restrictions still apply when this block is absent. Turning them all off, or keeping only a few, is not built yet ([#370](https://github.com/yaad-index/personal-agent-orchestrator/issues/370)): name each one.
+This default suits Claude Code agents reached through a chat. Backend restrictions still apply when this block is absent.
 
-A template, or a recipe's profile, can give its own list. That list replaces the default; it isn't added to it:
+`tools` takes one of three forms (ADR-0119):
+
+| Form | What the agent gets |
+| --- | --- |
+| `disable: [names]` | Every built-in tool but these. |
+| `disable: all` | None of the built-in tools. |
+| `keep: [names]` | Only these built-in tools. |
+
+`keep` and `disable` together are refused. With none set, every tool is on. These forms cover only the backend's own built-in tools. The tools pao gives an agent through its tags are granted separately, and no form takes them away.
+
+A template, or a recipe's profile, can give its own form. That form replaces the default; it isn't added to it:
 
 ```yaml
 # profiles/notes.yaml
@@ -174,9 +188,24 @@ tools:
   disable: [AskUserQuestion, EnterPlanMode, ExitPlanMode, Bash]
 ```
 
-An empty list (`disable: []`) gives that agent every tool back. Tools are named as the backend names them. With Claude Code, a turned-off tool is removed from the agent's tool list, and nothing the agent's own settings say can give it back.
+```yaml
+# recipes/reader.yaml, for a lean temporary agent
+profile:
+  tools:
+    keep: [Read, Grep, Glob]
+```
 
-A backend that can't turn its tools off refuses a profile that asks it to, whether the list comes from the profile or from `profile_defaults`. pao says so when it loads the configuration.
+An empty list (`disable: []`) gives that agent every tool back. Tools are named as the backend names them. With Claude Code:
+
+- A `disable` entry may be a permission rule for a tool, such as `Bash(rm *)`, as Claude Code's own deny rules are. It turns that much of the tool off.
+- A turned-off tool is removed from the agent's tool list, and nothing the agent's own settings say can give it back.
+- `keep` and `disable: all` start Claude Code with only the tools left on, through its `--tools` option. pao sets that option itself, so a template's `startup.command` can't.
+
+Each backend lists the built-in tools it has, as of a version of that backend. A name not on its list is refused when pao loads the configuration, so a misspelt name is caught there. A tool added in a newer version of the backend needs pao to list it first; the error says which version the list is from.
+
+Some built-in tools are how an agent reaches pao's own tools: with Claude Code, `ToolSearch`, which loads them on demand. No form turns those off. `pao config check` notes each template and recipe whose form would have, and says which tools it kept on.
+
+A backend that can't turn its tools off refuses a profile that asks it to, whether the form comes from the profile or from `profile_defaults`. So does a backend that can't turn off a tool the form would: Codex can't turn off `apply_patch`, so a Codex profile must keep it. pao says so when it loads the configuration.
 
 ## Recipes
 
