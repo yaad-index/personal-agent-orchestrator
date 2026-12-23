@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -177,4 +178,16 @@ func TestAnAgentWithTwoMemoryFoldersDoesNotStart(t *testing.T) {
 	})
 	err := n.client.AgentAction(context.Background(), "a", "start")
 	assert.ErrorContains(t, err, `agent "a": tags m1, m2 each name a memory folder`)
+}
+
+func TestMemoryLaunch(t *testing.T) {
+	p := core.Profile{Workdir: "/agent"}
+	var l backend.Launch
+	ms := []config.Mount{{At: "project", Folder: "/srv/shared"}}
+	require.Error(t, memoryLaunch(&l, p, ms, "project/notes"))
+	ms[0].Write = true
+	require.Error(t, memoryLaunch(&l, p, ms, "project2/notes"))
+	require.NoError(t, memoryLaunch(&l, p, ms, "project/notes"))
+	require.Equal(t, "/agent/project/notes", l.Memory)
+	require.Equal(t, "/srv/shared/notes", l.MemorySource)
 }

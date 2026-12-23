@@ -4,7 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
@@ -38,4 +42,21 @@ func (m memoryLoss) lost(ctx context.Context, agent string) {
 		return
 	}
 	slog.Info("memory folder: an agent that lost its memory folder was restarted", "agent", agent)
+}
+
+// memoryLaunch pairs the in-session path with the folder that supplies it.
+// A different volume can occupy the same mount point on the next launch.
+func memoryLaunch(l *backend.Launch, p core.Profile, ms []config.Mount, memory string) error {
+	if memory == "" {
+		return nil
+	}
+	for _, m := range ms {
+		rel, err := filepath.Rel(m.At, memory)
+		if err == nil && m.Write && filepath.IsLocal(rel) {
+			l.Memory = filepath.Join(p.Workdir, memory)
+			l.MemorySource = filepath.Join(m.Folder, rel)
+			return nil
+		}
+	}
+	return fmt.Errorf("memory folder %q has no writable mount", memory)
 }

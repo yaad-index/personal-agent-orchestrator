@@ -233,14 +233,14 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	var checkpoint compactTrial
 	compacting := strings.HasPrefix(mode, "compact")
 	limited := strings.HasPrefix(mode, "usage-limit")
-	native := limited || mode == "schedule-service" || mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	native := mode == "memory-extract" || limited || mode == "schedule-service" || mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	shared := mode == "schedule-service" || mode == "service-writer" || (modes != nil && modes.shared)
 	workspace := "fixture"
 	if mode == "workspace" || mode == "schedule" || limited || shared {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
 	managed := modes != nil && modes.verify != nil
-	var connected atomic.Bool
+	var connected, memorySeen, extracted atomic.Bool
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	var reports atomic.Int32
 	if reporting {
@@ -352,6 +352,14 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			_, _ = fmt.Fprint(w, `{"error":{"type":"usage_limit_reached","message":"private diagnostic","resets_at":1893456000,"limit_window_minutes":300}}`)
 			return
 		}
+		if mode == "memory-extract" {
+			body := modelRequest(t, r)
+			if strings.Contains(body, "rollout_summary") && strings.Contains(body, "raw_memory") && strings.Contains(body, "ping") {
+				extracted.Store(true)
+				writeFixtureReply(w, `{"raw_memory":"fixture extraction","rollout_slug":"fixture","rollout_summary":"fixture summary"}`)
+				return
+			}
+		}
 		if compacting && checkpoint.respond(t, w, r) {
 			return
 		}
@@ -378,6 +386,11 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 				t.Error(err)
 				w.WriteHeader(http.StatusBadRequest)
 				return
+			}
+			if req.Model == "gpt-6.1-sol" && modes.memoryFact != "" && !memorySeen.Swap(true) {
+				if !strings.Contains(body, modes.memoryFact) {
+					t.Error("previous memory missing from first foreground request")
+				}
 			}
 			if req.Model != "gpt-6.1-sol" {
 				writeFixtureReply(w, "background")
@@ -467,6 +480,20 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		require.NoError(t, os.MkdirAll(p.Workdir, 0700))
 		p.Transcript.Path = Adapter{}.TranscriptDir(home, p.Workdir)
 		modes.forward(t, server, p)
+		if modes.memoryFact != "" {
+			dir := filepath.Join(p.Transcript.Path, "live", "memories")
+			if modes.memoryFolder != "" {
+				modes.project = modes.memoryFolder
+				dir = filepath.Join(modes.project, "notes")
+				l.Memory = filepath.Join(p.Workdir, "project", "notes")
+				l.MemorySource = dir
+			}
+			require.NoError(t, os.MkdirAll(dir, 0700))
+			summary := filepath.Join(dir, "memory_summary.md")
+			if modes.memoryFolder == "" {
+				require.NoError(t, os.WriteFile(summary, []byte("v1\n"+modes.memoryFact+"\n"), 0600))
+			}
+		}
 	}
 	if scheduled {
 		p.Tags = []string{"code"}
@@ -514,6 +541,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		defer direct.Close()
 		a.endpoint = direct.URL + "/v1"
 		env = []string{"OPENAI_API_KEY=" + providerKey}
+	}
+	if mode == "memory-extract" || modes != nil && modes.memoryFact != "" {
+		p.Startup.Command += memoryOption
 	}
 	if editing || reading {
 		if !native {
@@ -760,6 +790,12 @@ class TestWork(unittest.TestCase):
 		require.Equal(t, int32(8), calls.Load())
 		if modes != nil {
 			modes.check(t, p, results)
+			if modes.memoryFact != "" {
+				require.True(t, memorySeen.Load())
+				db, err := filepath.Glob(filepath.Join(p.Transcript.Path, "live", "memory-state", "state_*.sqlite"))
+				require.NoError(t, err)
+				require.NotEmpty(t, db)
+			}
 			if managed {
 				modes.closeMCP()
 				require.True(t, modes.verify(t, p, true), "gate and history after delivery")
@@ -910,6 +946,9 @@ class TestWork(unittest.TestCase):
 		return
 	}
 	require.NoError(t, plane.Kill(ctx, p))
+	if mode == "memory-extract" {
+		ageMemoryFixture(t, p)
+	}
 	// An unchanged hook retains the operator's decision on a second launch.
 
 	require.NoError(t, plane.Launch(ctx, p))
@@ -919,6 +958,19 @@ class TestWork(unittest.TestCase):
 		entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 		return err == nil && len(entries) == 2 && entries[0].Text == "second" && entries[1].Text == "pong"
 	}, 10*time.Second, 100*time.Millisecond)
+	if mode == "memory-extract" {
+		require.Eventually(t, func() bool {
+			if !extracted.Load() {
+				return false
+			}
+			// Consolidation runs independently. Check the persisted extraction
+			// rather than requiring another model turn to finish on startup.
+			return exec.Command("python3", "-c", `import sqlite3,sys,glob
+path, = glob.glob(sys.argv[1]+"/memories_*.sqlite")
+with sqlite3.connect("file:"+path+"?mode=ro", uri=True) as db:
+ assert db.execute("select 1 from stage1_outputs where raw_memory=?", ("fixture extraction",)).fetchone()`, filepath.Join(p.Transcript.Path, "live", "memory-state")).Run() == nil
+		}, 8*time.Second, 200*time.Millisecond)
+	}
 	if mode == "chatgpt" {
 		// The pane still exists after the reviewed gate disappears.
 		require.NoError(t, os.Remove(filepath.Join(p.Transcript.Path, "live", "hooks.json")))
@@ -1174,4 +1226,20 @@ func launchReviewed(t *testing.T, ctx context.Context, plane *control.Plane, dri
 	}, 3*time.Second, 200*time.Millisecond)
 	require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
 	require.NoError(t, <-started)
+}
+
+func TestMemoryExtraction(t *testing.T) {
+	runCLI(t, "memory-extract")
+}
+
+// Simulate only the idle interval, using a disposable native database.
+func ageMemoryFixture(t *testing.T, p core.Profile) {
+	t.Helper()
+	db, err := filepath.Glob(filepath.Join(p.Transcript.Path, "live", "memory-state", "state_*.sqlite"))
+	require.NoError(t, err)
+	require.Len(t, db, 1)
+	out, err := exec.Command("python3", "-c", `import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as c:
+ assert c.execute("update threads set updated_at_ms=updated_at_ms-86400000 where memory_mode='enabled'").rowcount>0`, db[0]).CombinedOutput()
+	require.NoError(t, err, string(out))
 }
