@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -147,6 +148,12 @@ func TestRuntimeConformance(t *testing.T) {
 		}
 	}
 	exchange("first")
+	// An operator leaves a different pane active in both a subscription
+	// session and a legacy session. After adoption only the original agent
+	// can produce the expected transcript reply.
+	for _, name := range []string{"alpha", "legacy"} {
+		require.NoError(t, exec.CommandContext(ctx, "tmux", "-L", n.sock, "split-window", "-t", "=pao-"+name+":", "cat").Run())
+	}
 	pids, tokens := map[string]string{}, map[string]string{}
 	for name := range fixtures {
 		pids[name] = panePID(t, n, name)
