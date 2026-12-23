@@ -141,6 +141,25 @@ and access to the relevant host `/proc` entries. It verifies the peer
 of PAO's inspection connection. It does not authenticate every client
 connecting to the server or persist the binding across daemon restarts.
 
+For the writer trial, install util-linux `flock` with `-F` support.
+The fixture mounts a private empty lease directory read-only and runs
+`flock -n -F` before the native login check. The shell then replaces
+itself with the server. The tmux client starts separately. The adapter
+checks the verified server's Linux `fdinfo` for an exclusive whole-file
+lock acquired by that PID on the directory recorded before launch.
+A busy directory alone cannot identify its owner.
+
+The trial checks contention before and after the edit, rejects a lock
+held by another process and reconnects after the turn with no cached
+process IDs. The client does not own the writer lock. After teardown
+the host can lock the directory again. The ordinary suite checks a
+shared lock, a missing path, a symlink and a replacement directory.
+
+This advisory lock coordinates cooperating launchers only. An independent
+CLI can ignore it. The fixture keeps the original launch evidence in
+memory and uses a synthetic login. Durable account binding, restart
+adoption and renewal restrictions remain open under #599 and #600.
+
 The adapter also calls `account/read` with `refreshToken=false` on
 the same connection after checking the hooks. The trial supplies the
 expected ChatGPT user and workspace independently of that response.
