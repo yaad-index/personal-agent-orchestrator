@@ -48,6 +48,7 @@ func TestManagedConfiguredGate(t *testing.T) {
 // alone is insufficient and SessionStart can run after initial delivery.
 type managedTrial struct {
 	native string
+	pao    string
 	lease  string
 	owner  *writerPeer
 	gateInspection
@@ -74,13 +75,7 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool
 	require.ErrorIs(t, m.tryLease(t), unix.EWOULDBLOCK)
 	require.False(t, m.owner.lease.heldBy(m.owner.bound[1].pid))
 	if completed {
-		// Reconnect with the original launch evidence but no cached process IDs.
-		fresh := *m.owner
-		fresh.bound = [3]processID{}
-		check := m.gateInspection
-		check.checkPeer = fresh.accepts
-		require.True(t, check.verify(t.Context(), p.Workdir))
-		require.Equal(t, m.owner.bound, fresh.bound)
+		m.checkRestart(t, p)
 	}
 	if first {
 		// Keep the genuine socket and policy. Each bad identity must
@@ -130,6 +125,7 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	_, err := os.Lstat(system)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	dir := t.TempDir()
+	m.pao = pao
 	m.config = workerConfig{server: l.MCPServer, url: l.MCPURL, binary: m.native}
 	m.gate, err = launchGate(p, l)
 	require.NoError(t, err)
