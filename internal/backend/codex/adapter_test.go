@@ -45,6 +45,7 @@ func TestTerminalTurnError(t *testing.T) {
 	}
 	for _, line := range []string{
 		`{"type":"event_msg","payload":{"type":"task_complete","error":null}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete","error":"private provider text"}}`,
 		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"done"}}`,
 		`{"type":"event_msg","payload":{"type":"error","error":{"message":"transient"}}}`,
 		`{"type":"response_item","payload":{"type":"task_complete","error":{"message":"noise"}}}`,
