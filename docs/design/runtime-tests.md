@@ -1098,11 +1098,19 @@ tool call in each pane. The fixture pre-trusts both directories and
 supplies the launch command in place of production adapter preparation.
 
 Codex can emit extra SessionStart events for background work with no
-transcript path. The probe selects the event with a rollout, then checks
-the session ID and working directory against the file metadata. The
-provider waits for PAO's mirror to stream the prompt before returning
-the answer. Replay must match. Both agents launch again with their
-previous rollouts still present.
+transcript path. On the pinned CLI, waiting for a persisted event before
+sending the first prompt stalled both panes. The fixture delivers the
+prompt first. The Codex adapter then binds the one persisted event to
+the assigned working directory and exact path below the native sessions
+directory. It checks the ID and directory against the primary transcript
+header on each lookup. The provider waits for PAO's mirror to stream the
+prompt before returning the answer. Replay must match. Both agents launch
+again with their previous rollouts still present.
+
+The fixture supplies a fresh event stream for each launch. The production
+launcher still uses private homes. Sharing native history allows trusted
+local processes to inspect peer files even when PAO routes messages to
+the correct agent.
 
 #### Check history beyond the current transcript (#705)
 
