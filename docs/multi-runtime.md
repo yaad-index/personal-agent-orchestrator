@@ -510,6 +510,15 @@ turn from its latest report. Missing metadata, a later log entry or an
 ambiguous match can prevent that warning. The warning leaves the task
 status and assignment unchanged. Pao does not resend the brief.
 
+When pao takes back a surviving session after a restart, it checks
+the active transcript for failed turns tied to outstanding running
+reports. This can recover a warning written while pao was down. It
+does not resend old messages or replay work. If the first lookup is
+ambiguous, pao treats messages already present when it identifies the
+transcript as history. Check those messages in the session. If the pane
+was lost or the transcript cannot be verified, check the task and files
+manually.
+
 Attach to the agent and inspect the files it touched. A change
 may already be on disk. After restoring access, ask the assignee to
 verify the existing work and report on that task ID before starting

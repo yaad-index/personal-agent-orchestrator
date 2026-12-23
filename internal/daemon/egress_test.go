@@ -716,3 +716,102 @@ func TestRecipeMasks(t *testing.T) {
 		})
 	}
 }
+
+func TestRecipePolicyRequiresConfinedSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		configured bool
+	}{
+		{"configured", "/etc/fixture/policy", true},
+		{"escape", "/etc/fixture/../policy", false},
+		{"nested", "/etc/fixture/nested/policy", false},
+		{"relative", "etc/fixture/policy", false},
+		{"other-root", "/tmp/fixture/policy", false},
+		{"missing-file", "/etc/fixture/", false},
+		{"empty", "/etc/fixture/policy", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := autoPlane(t)
+			e.kept = []string{".driver"}
+			p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: !tc.configured}
+			require.NoError(t, e.register(p.Name))
+			start := backend.Start{Command: "fallback", Project: &backend.ProjectSettings{
+				Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")},
+				Policy: &backend.SystemPolicy{Path: tc.path, Data: []byte("example")},
+			}}
+			if tc.name == "empty" {
+				start.Project.Policy.Data = nil
+			}
+			cmd, _, err := e.wrapStart(p, start)
+			require.ErrorContains(t, err, "system policy")
+			require.Empty(t, cmd)
+			require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
+		})
+	}
+}
+
+func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
+	for _, mode := range []core.Mode{core.ModeAsk, core.ModePlan} {
+		for _, kind := range []string{"manual", "task", "no-mounts"} {
+			t.Run(string(mode)+"/"+kind, func(t *testing.T) {
+				plane := func() *egressPlane {
+					e, _ := autoPlane(t)
+					e.mode = func(string) core.Mode { return mode }
+					e.kept = []string{".driver"}
+					e.binds = nil
+					e.ssh = func(core.Profile) *core.SSHReach { t.Error("manual mode requested auto/skip SSH"); return nil }
+					e.mounts = newTagMounts(mountConfig())
+					return e
+				}
+				e := plane()
+				p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: true, Tags: []string{"docs"}}
+				start := backend.Start{Command: "fallback", Project: &backend.ProjectSettings{
+					Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")},
+					Policy: &backend.SystemPolicy{Path: "/etc/fixture/policy", Data: []byte("example")},
+				}}
+				if kind == "no-mounts" {
+					e.mounts = nil
+				}
+				e.why = errors.New("no user namespace")
+				cmd, _, err := e.wrapStart(p, start)
+				require.ErrorContains(t, err, "confined settings mount")
+				require.Empty(t, cmd)
+				e.why = nil
+				if kind == "task" {
+					require.NoError(t, e.register(p.Name))
+				}
+				cmd, _, err = e.wrapStart(p, start)
+				require.NoError(t, err)
+				require.Contains(t, cmd, "--mask '"+e.home+"'")
+				require.Contains(t, cmd, "managed")
+				require.Equal(t, mode, e.modeInEffect(e.mode)(p.Name))
+				dir := filepath.Join(e.drv.Dir, p.Name)
+				require.Contains(t, cmd, "--pid-file '"+filepath.Join(dir, nsPidFile)+"'")
+				if kind == "no-mounts" {
+					require.NoError(t, e.stop(p.Name))
+					return
+				}
+				marker, err := os.ReadFile(filepath.Join(dir, againMarker))
+				require.NoError(t, err)
+				held, err := os.ReadFile(filepath.Join(dir, heldFile))
+				require.NoError(t, err)
+				require.NoError(t, e.stop(p.Name))
+				// Simulate the recorded proxy state surviving a daemon restart.
+				next := plane()
+				dir = filepath.Join(next.drv.Dir, p.Name)
+				require.NoError(t, os.MkdirAll(dir, 0700))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, againMarker), marker, 0600))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, heldFile), held, 0600))
+				p.Tags = append(p.Tags, "data-ro")
+				ok, err := next.adopt(p)
+				require.NoError(t, err)
+				require.True(t, ok)
+				t.Cleanup(func() { require.NoError(t, next.stop(p.Name)) })
+				require.Equal(t, mode, next.modeInEffect(next.mode)(p.Name))
+				ms, _, known := next.heldMounts(p.Name)
+				require.True(t, known)
+				require.Equal(t, next.mounts.of([]string{"docs"}), ms)
+			})
+		}
+	}
+}

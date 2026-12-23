@@ -33,10 +33,14 @@ var errViewer = errors.New("the stream is for another viewer")
 // pause is holding back. It is local state, reported to the master but never needed
 // from it.
 type view struct {
-	level  int
-	viewer string
-	paused bool
-	held   []core.Message
+	// delivery pins the binding during a resume or backtrack. Live output
+	// can still join the pause while a channel is slow.
+	delivery sync.RWMutex
+	resume   sync.Mutex
+	level    int
+	viewer   string
+	paused   bool
+	held     []core.Message
 	// dropped counts messages a full pause let go of.
 	dropped int
 }
@@ -86,6 +90,35 @@ func (v *views) info(name string) (level int, viewer string) {
 	return 0, ""
 }
 
+// lockBinding waits for the current viewer's sends before changing where
+// the layer routes output. Never wait for a channel under the shared lock.
+func (v *views) lockBinding(agent string) func() {
+	for {
+		v.mu.Lock()
+		w := v.get(agent)
+		v.mu.Unlock()
+		w.delivery.Lock()
+		if v.current(agent, w) {
+			return w.delivery.Unlock
+		}
+		w.delivery.Unlock()
+	}
+}
+
+func (v *views) current(agent string, w *view) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.m[agent] == w
+}
+
+// get runs under v.mu.
+func (v *views) get(agent string) *view {
+	if v.m[agent] == nil {
+		v.m[agent] = &view{}
+	}
+	return v.m[agent]
+}
+
 // drop forgets the agent's view.
 func (v *views) drop(name string) {
 	v.mu.Lock()
@@ -102,7 +135,21 @@ type bindings struct {
 	saved *savedStreams
 }
 
+// Bind also invalidates a view created between the old worker's Unbind
+// and its removal from the registry.
+func (b bindings) Bind(agent, channel string) error {
+	unlock := b.views.lockBinding(agent)
+	defer unlock()
+	if err := b.Layer.Bind(agent, channel); err != nil {
+		return err
+	}
+	b.views.drop(agent)
+	return nil
+}
+
 func (b bindings) Unbind(agent string) {
+	unlock := b.views.lockBinding(agent)
+	defer unlock()
 	b.Layer.Unbind(agent)
 	b.views.drop(agent)
 	if err := b.saved.forget(agent); err != nil {
@@ -139,14 +186,24 @@ func (c *streamControl) profile(name string) (core.Profile, error) {
 // empty channel clears the binding and the view with it: the output goes to every
 // channel again at the node's level, and what a pause held is let go.
 func (c *streamControl) SetStream(agent, channel string, level int, viewer string) error {
+	c.views.mu.Lock()
 	if _, err := c.profile(agent); err != nil {
+		c.views.mu.Unlock()
 		return err
 	}
+	w := c.views.get(agent)
+	c.views.mu.Unlock()
 	if level < 0 {
 		return fmt.Errorf("%w: level %d is below 0", temp.ErrBadRequest, level)
 	}
 	if channel != "" && agent == c.layer.Governor() {
 		return fmt.Errorf("%w: agent %q is the governor: what it says goes only where it was asked", temp.ErrBadRequest, agent)
+	}
+	// A request queued for the previous binding cannot change its successor.
+	w.delivery.Lock()
+	defer w.delivery.Unlock()
+	if !c.views.current(agent, w) {
+		return errViewer
 	}
 	if channel == "" {
 		if err := c.saved.forget(agent); err != nil {
@@ -183,11 +240,7 @@ func (c *streamControl) check(agent, viewer string) (*view, error) {
 	if _, err := c.profile(agent); err != nil {
 		return nil, err
 	}
-	w, ok := c.views.m[agent]
-	if !ok {
-		w = &view{}
-		c.views.m[agent] = w
-	}
+	w := c.views.get(agent)
 	if w.viewer != "" && viewer != w.viewer {
 		return nil, fmt.Errorf("%w: %q's stream of %q is for %q", errViewer, agent, agent, w.viewer)
 	}
@@ -217,64 +270,64 @@ func (c *streamControl) Resume(ctx context.Context, agent, viewer string) error 
 		c.views.mu.Unlock()
 		return err
 	}
-	if !w.paused {
-		c.views.mu.Unlock()
-		return nil
-	}
 	c.views.mu.Unlock()
-	if d := c.takeDropped(agent); d > 0 {
-		if err := c.notice(ctx, agent, fmt.Sprintf("%d earlier message(s) were not kept while the view was paused; a backtrack shows them again", d)); err != nil {
-			return err
-		}
-	}
+	w.resume.Lock()
+	defer w.resume.Unlock()
 	for {
 		c.views.mu.Lock()
-		w := c.views.m[agent]
-		if w == nil || len(w.held) == 0 {
-			if w != nil {
-				w.paused = false
-			}
+		if c.views.m[agent] != w {
+			c.views.mu.Unlock()
+			return errViewer
+		}
+		if w.dropped == 0 && len(w.held) == 0 {
+			w.paused = false
 			c.views.mu.Unlock()
 			return nil
 		}
-		batch := w.held
-		w.held = nil
+		d, batch := w.dropped, w.held
+		w.dropped, w.held = 0, nil
 		c.views.mu.Unlock()
+		if d > 0 {
+			err := c.views.deliver(agent, w, func() error {
+				return c.notice(ctx, agent, fmt.Sprintf("%d earlier message(s) were not kept while the view was paused; a backtrack shows them again", d))
+			})
+			if err != nil {
+				c.putBack(w, batch, d)
+				return err
+			}
+		}
 		for i, m := range batch {
-			if err := c.send(ctx, agent, m); err != nil {
-				c.putBack(agent, batch[i:])
+			if err := c.views.deliver(agent, w, func() error { return c.send(ctx, agent, m) }); err != nil {
+				c.putBack(w, batch[i:], 0)
 				return err
 			}
 		}
 	}
 }
 
+// Pin only one send. A binding change need not wait for a busy agent's
+// entire backlog, and the next send must still belong to this view.
+func (v *views) deliver(agent string, w *view, send func() error) error {
+	w.delivery.RLock()
+	defer w.delivery.RUnlock()
+	if !v.current(agent, w) {
+		return errViewer
+	}
+	return send()
+}
+
 // putBack returns what a failed resume did not send to the front of what the view
 // holds, so a retry sends it, in order, before anything that arrived since. The view
 // stays paused.
-func (c *streamControl) putBack(agent string, unsent []core.Message) {
+func (c *streamControl) putBack(w *view, unsent []core.Message, dropped int) {
 	c.views.mu.Lock()
 	defer c.views.mu.Unlock()
-	w := c.views.m[agent]
-	if w == nil {
-		return
-	}
+	w.dropped += dropped
 	w.held = append(append([]core.Message(nil), unsent...), w.held...)
 	if over := len(w.held) - maxHeld; over > 0 {
 		w.held = w.held[over:]
 		w.dropped += over
 	}
-}
-
-func (c *streamControl) takeDropped(agent string) int {
-	c.views.mu.Lock()
-	defer c.views.mu.Unlock()
-	if w := c.views.m[agent]; w != nil {
-		d := w.dropped
-		w.dropped = 0
-		return d
-	}
-	return 0
 }
 
 // notice shows the viewer a message of pao's: to each operator privately on the
@@ -296,12 +349,15 @@ func (c *streamControl) notice(ctx context.Context, agent, text string) error {
 // transcript is read as it is on disk (ADR-0008 points 3 and 4).
 func (c *streamControl) Backtrack(ctx context.Context, agent, viewer string, level, entries int) error {
 	c.views.mu.Lock()
-	_, err := c.check(agent, viewer)
+	w, err := c.check(agent, viewer)
 	c.views.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	p, _ := c.profile(agent)
+	p, err := c.profile(agent)
+	if err != nil {
+		return err
+	}
 	switch {
 	case level < 1:
 		return fmt.Errorf("%w: a backtrack names the level to show, at least 1", temp.ErrBadRequest)
@@ -333,5 +389,5 @@ func (c *streamControl) Backtrack(ctx context.Context, agent, viewer string, lev
 	if len(lines) == 0 {
 		text = fmt.Sprintf("%s: nothing to show at level %d yet", agent, level)
 	}
-	return c.notice(ctx, agent, text)
+	return c.views.deliver(agent, w, func() error { return c.notice(ctx, agent, text) })
 }

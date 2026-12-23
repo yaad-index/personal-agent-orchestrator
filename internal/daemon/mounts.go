@@ -21,6 +21,14 @@ import (
 // the pid of its namespaces' first process.
 const nsPidFile = "ns.pid"
 
+func namespacePID(dir string) (int, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, nsPidFile))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(raw)))
+}
+
 // heldFile is where, in an agent's egress directory, the folders mounted in
 // its namespaces are recorded, so that a pao started again while it runs
 // knows what is mounted rather than what its tags now say.
@@ -222,11 +230,7 @@ func (t *tagMounts) retag(agent, dir string, tags []string) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, nsPidFile))
-	if err != nil {
-		return fmt.Errorf("agent %q's namespace cannot be found to take its folders back: %w", agent, err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	pid, err := namespacePID(dir)
 	if err != nil {
 		return fmt.Errorf("agent %q's namespace cannot be found to take its folders back: %w", agent, err)
 	}

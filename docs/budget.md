@@ -89,8 +89,12 @@ cannot turn its positive balance into permission for repeated dispatches.
 An exhausted window still holds work until its reset or a new compatible
 figure. With no reset time, it holds work until that figure grows stale.
 
-If Codex ends a turn with `usage_limit_exceeded`, the provider may
-omit both allowance windows. Pao marks the account **UNKNOWN** and
+Codex can end a turn at a usage limit or a rate limit without reporting
+either allowance window. Pao recognizes `usage_limit_exceeded`,
+`rate_limit_exceeded` and a final HTTP 429 after Codex exhausts retries.
+Intermediate retries alone do not trigger a pause.
+
+On a terminal limit, pao marks the account **UNKNOWN** and
 keeps the previous figure for reference. It pauses budget-gated work
 on that account for one `budget.max_stale` interval unless a newer
 compatible reading arrives. An exhausted window with a later reset

@@ -100,7 +100,7 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 		return home
 	}
 	owner, reader := newHome(), newHome()
-	old, fresh, grant := rand.Text(), rand.Text(), rand.Text()
+	old, fresh, grant, replacement := rand.Text(), rand.Text(), rand.Text(), rand.Text()
 	loginDir := owner
 	if linked {
 		loginDir = t.TempDir()
@@ -241,7 +241,7 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 				Token string
 				Hint  string `json:"token_type_hint"`
 			}
-			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&request) != nil || request.Token != "replacement" || request.Hint != "refresh_token" {
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&request) != nil || request.Token != replacement || request.Hint != "refresh_token" {
 				t.Error("unexpected logout request")
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -279,7 +279,7 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"replacement"}`, fresh)
+		_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":%q}`, fresh, replacement)
 	}))
 	certs := []string{ca, authCA}
 	for _, r := range readers {
@@ -607,7 +607,7 @@ approval_mode="approve"
 			second.send(t, prompt)
 		}
 		if trial == canceledWrite {
-			scheduled.finish(t, true)
+			scheduled.finish(t, true, old, fresh, grant, replacement)
 			require.False(t, issuedTool.Load())
 			require.Zero(t, decisions.Load())
 			_, err := (Reader{}).LocateTranscript(filepath.Dir(reader))
@@ -653,7 +653,7 @@ approval_mode="approve"
 			}
 			requireBusy()
 			if scheduled != nil {
-				scheduled.finish(t, false)
+				scheduled.finish(t, false, old, fresh, grant, replacement)
 			} else {
 				successor.stop()
 			}
@@ -744,6 +744,7 @@ approval_mode="approve"
 		require.NoError(t, err)
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
+		requireNoFixtureToken(t, string(raw), replacement)
 		requireNoFixtureToken(t, string(raw), old, fresh, grant)
 		if trial == twoReaders {
 			requireWorkerConversation(t, home, role)

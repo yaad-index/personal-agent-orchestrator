@@ -6,6 +6,9 @@ import "errors"
 
 var errNotLinux = errors.New("confining a command needs Linux user namespaces")
 
+// PolicyMounted requires a Linux mount namespace.
+func PolicyMounted(int, string, string, []byte) bool { return false }
+
 // IsInner is never true off Linux.
 func IsInner() bool { return false }
 

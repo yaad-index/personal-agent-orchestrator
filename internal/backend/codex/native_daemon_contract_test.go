@@ -27,12 +27,18 @@ func TestNativeRestartProcess(t *testing.T) {
 	}
 	var f codex.NativeRestart
 	require.NoError(t, json.NewDecoder(os.Stdin).Decode(&f))
+	const workspace = "11111111-1111-4111-8111-111111111111"
 	for i := range f.Profiles {
+		f.Profiles[i].Account, f.Profiles[i].WorkspaceID = "work", workspace
+		f.Profiles[i].Compact.Reader = codex.Name
+		f.Profiles[i].Compact.Window = 32000
 		f.Profiles[i].Tags = []string{"team", "alice"}
 		f.Profiles[i].User = "alice"
 		f.Profiles[i].Startup.ReadyTimeout = time.Second
 	}
 	cfg := &config.Config{Orchestrator: config.Orchestrator{Node: "n1", Owner: "alice", StateDir: f.State, TmuxSocket: f.Socket, MessageWindow: 100, Level: 1}, Profiles: f.Profiles}
+	enabled := true
+	cfg.Orchestrator.Accounts = []config.Account{{Name: "work", WorkspaceID: workspace, Metered: &enabled, Reader: "codex-subscription"}}
 	grants := `{"version":1,"grants":[{"subject":"operator","kind":"agent","tag":"team"}]}`
 	require.NoError(t, os.WriteFile(filepath.Join(f.State, "grants.json"), []byte(grants), 0600))
 	if f.Phase == "reject" {
@@ -86,6 +92,9 @@ func checkNativeWatch(t *testing.T, ctx context.Context, c local.Client, f codex
 		require.ErrorContains(t, err, "recorded session")
 		require.NoError(t, os.Rename(claim+".away", claim))
 	}
+	before, err := c.Budget(ctx)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
 	lines := make(chan local.WatchLineJSON, 32)
 	end := make(chan error, 1)
 	go func() {
@@ -143,6 +152,10 @@ func checkNativeWatch(t *testing.T, ctx context.Context, c local.Client, f codex
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	afterReplay, err := c.Budget(ctx)
+	require.NoError(t, err)
+	require.Len(t, afterReplay, 1)
+	require.Equal(t, before[0].ReadAt, afterReplay[0].ReadAt)
 	rep, err := c.Post(ctx, "human", "restart-"+f.Phase+"-"+prompt, "name", name)
 	require.NoError(t, err)
 	require.Len(t, rep.Results, 1)
@@ -158,6 +171,19 @@ func checkNativeWatch(t *testing.T, ctx context.Context, c local.Client, f codex
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	wantLeft := 90.0
+	if f.Phase == "second" {
+		wantLeft -= 20
+	}
+	if name == "right" {
+		wantLeft -= 5
+	}
+	require.Eventually(t, func() bool {
+		b, err := c.Budget(ctx)
+		return err == nil && len(b) == 1 && b[0].Account == "work" && b[0].State == "readable" &&
+			b[0].ReadAt.After(before[0].ReadAt) &&
+			b[0].FiveHour != nil && b[0].FiveHour.Left == wantLeft && b[0].Week != nil && b[0].Week.Left == 58
+	}, 3*time.Second, 50*time.Millisecond)
 	stop()
 	require.NoError(t, <-end)
 	<-stream

@@ -25,12 +25,14 @@ func (Adapter) ReportTurn(meta map[string]any) string {
 	return turnKey(thread, turn)
 }
 
-func (Adapter) FailedTurn(p core.Profile, e core.Entry) string {
-	if e.Sidechain || !e.IsError || e.Kind != core.KindOther || e.Type != "task_complete" || !threadID.MatchString(e.ID) {
+func (Adapter) FailedTurn(p core.Profile, locator core.TranscriptLocator, source string, e core.Entry) string {
+	if locator == nil || e.Sidechain || !e.IsError || e.Kind != core.KindOther || e.Type != "task_complete" || !threadID.MatchString(e.ID) {
 		return ""
 	}
-	file, err := (Reader{}).LocateTranscript(p.Transcript.Path)
-	if err != nil {
+	// A launch-specific locator may select a different native home.
+	// Never fall back to another conversation when its claim is gone.
+	file, err := locator.LocateTranscript(p.Transcript.Path)
+	if err != nil || file != source {
 		return ""
 	}
 	// LocateTranscript verifies the UUID suffix against the primary

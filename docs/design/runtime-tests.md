@@ -93,6 +93,19 @@ go test -race -tags contract,spike -count=3 -v -run '^TestManagedConfiguredGate$
 
 This Linux trial runs the assigned-home auto and skip workflow with a
 private app-server and a native `codex --remote` client in tmux.
+The adapter builds both commands from the profile. The server takes
+the lease before its native login check. The adapter sends the model
+and permission settings to the server
+and waits up to 160 short polls for its socket before starting the TUI.
+The ordinary command without mounted project settings exits immediately
+for this managed launch. Only the trial supplies a worker socket and lease directory.
+
+Use a model the installed CLI can start without a migration prompt.
+With CLI 0.179.0 and synthetic provider responses, the managed pair of
+auto and skip trials passed with `--model gpt-6.1-sol` and with
+`-m gpt-6.2-sol`. Selecting `gpt-5.4` showed a replacement prompt
+before the turn could proceed. Pao did not approve that change.
+
 PAO creates the missing `/etc/codex` mount point inside the agent namespace,
 preserves neighboring entries, hides the staging directory and makes both
 the policy and its parent read-only. The daemon socket directory is private.
@@ -109,6 +122,11 @@ the same socket before and after each inspection. The first successful
 inspection binds subsequent checks to that socket. Each check has an
 eight-second deadline and accepts responses up to 1 MiB. It sends no
 hook approval keys.
+
+The auto trial checks readiness again with the selected rollout, stops
+the fixture server and verifies that PAO refuses a follow-up message.
+The remote client can remain open after the server exits. The skip
+trial retains the normal shutdown path.
 
 On the same connection the adapter asks `thread/list` for interactive
 threads across all providers and working directories. A fresh worker
@@ -134,7 +152,9 @@ It verifies the server and its parent run that native binary, and that
 the client's parent is the PAO process named in the host's confinement
 PID file. It pins the three PIDs and their start times across checks.
 The native trial rejects a different binary, a different confinement
-PID and a stale server start time on the same socket.
+PID and a stale server start time on the same socket. After the control
+plane closes the tmux session, the trial checks that the app-server,
+TUI and namespace reaper no longer have live executables in `/proc`.
 
 This check requires a trusted host PID file, a private socket directory
 and access to the relevant host `/proc` entries. It verifies the peer
@@ -986,11 +1006,21 @@ and passes them through the daemon's provisioned mount path. It substitutes
 a local app-server inspection command for the interactive client. It makes
 no model request and uses no login. The unmasked control discovers a
 repository MCP endpoint and skills in both `.codex` and `.agents`.
-With the mounts, `config/read` must show PAO's endpoint and exclude the
+For both registered tasks and manually spawned temporary agents,
+`config/read` with the mounts must show PAO's endpoint and exclude the
 repository endpoint. A forced `skills/list` scan must omit both repository
 skills. The driver names the extra directory to cover only for recipes.
-This check covers discovery at the workspace root. The adapter still
-rejects provisioned launches.
+The adapter also renders a managed hook into a namespace-only policy.
+The probe checks `hooks/list` for exactly that blocking hook and rejects
+the same response under another working directory or a changed gate
+command. The host policy directory must remain absent. The unmasked
+control must fail this gate check.
+
+While the process runs, the daemon checks that its policy is the staged
+file on a read-only mount with the expected contents. The same check
+must fail before launch, after exit, for a different path and for a
+one-byte change. The probe covers discovery at the workspace root.
+The adapter still rejects provisioned launches.
 
 #### Managed tools after replacement (#601, #610)
 
@@ -1099,6 +1129,10 @@ exact command rules. The test checks the build, native tool discovery,
 completion through MCP, transcript replay, archival and harvested code.
 Canceling during startup must prevent delivery and leave no rollout or
 result file. Both cases check worker removal and token revocation.
+The test checks the archived task, harvest manifest and each harvested
+file for the original and renewed synthetic access and refresh tokens
+and the worker's pao token. This checks what the fixture leaves behind.
+It cannot prevent trusted code from writing sensitive data into its output.
 
 This exercises the dispatcher with a test launcher. Production recipe
 admission, daemon restart and live subscription behavior remain unverified.
@@ -1281,6 +1315,15 @@ message stream. The second also checks that removing the record blocks
 delivery and watch access until the operator restores it. The third
 starts without one record and must adopt only the other agent. Pane IDs
 and process IDs must stay the same throughout.
+
+Both agents use the same synthetic metered workspace. The provider sends
+a distinct five-hour reading for each pane and restart, plus a weekly
+reading. Each live reply must advance the budget timestamp and expose
+the expected balances through the local API. Replaying a conversation
+must leave the timestamp alone. The daemon regression test
+`TestMeteringKeepsTheSelectedTranscript` also leaves an older valid
+conversation in the private home. Context recovery and live metering
+must both follow the launch selected by the adapter.
 
 The contract adapter supplies launch paths and checks transcript readiness.
 The parent keeps the synthetic provider and MCP fixtures running. This

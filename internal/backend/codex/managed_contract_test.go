@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -36,9 +35,21 @@ func TestManagedConfiguredGate(t *testing.T) {
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
 			gate := &managedTrial{native: native, lease: t.TempDir(), gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
-			m := &modeTrial{mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
+			m := &modeTrial{mode: mode, assigned: true, home: home, managedSocket: gate.socket, managedLease: gate.lease, managed: gate.launch, verify: gate.verify}
+			if mode == core.ModeAuto {
+				m.stopServer = gate.stopServer
+			}
 			runConfiguredCLI(t, "shell", nil, m)
 			require.Eventually(t, func() bool { return gate.tryLease(t) == nil }, 5*time.Second, 50*time.Millisecond)
+			// The driver killed the pane. No process in its pinned chain
+			// should still be running when the workspace is collected.
+			for _, proc := range gate.owner.bound {
+				require.Positive(t, proc.pid)
+				require.Eventually(t, func() bool {
+					_, err := os.Stat(fmt.Sprintf("/proc/%d/exe", proc.pid))
+					return errors.Is(err, os.ErrNotExist)
+				}, 5*time.Second, 50*time.Millisecond, "worker process %d", proc.pid)
+			}
 			_, err := os.Lstat("/etc/codex")
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
@@ -67,6 +78,10 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool
 		stale.rollout = filepath.Join("/other", filepath.Base(path))
 		require.False(t, stale.verify(t.Context(), p.Workdir), "same thread in a different directory")
 		m.rollout = path
+	} else if m.rollout != "" {
+		if err != nil || path != m.rollout {
+			return false
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
@@ -149,27 +164,25 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	m.checkPeer = owner.accepts
 	spec.Policy = &confine.Place{From: dir, At: system}
 
-	// Keep the adapter's native login preflight and all -c options on
-	// the server, including shell_environment_policy.inherit=core.
-	prepare, launch, ok := strings.Cut(cmd, "&&\nexec ")
-	require.True(t, ok)
-	launch, ok = strings.CutSuffix(launch, " --strict-config --no-alt-screen")
-	require.True(t, ok)
-	launch = strings.Replace(launch, " --model gpt-6.1-sol", " -c model=gpt-6.1-sol", 1)
-	launch = strings.Replace(launch, " --ask-for-approval never", " -c approval_policy=never", 1)
 	spec.ReadOnly = append(spec.ReadOnly, m.lease)
-	server := prepare + fmt.Sprintf(`&&
-test -r /etc/codex/requirements.toml && test ! -w /etc/codex/requirements.toml || exit 1
-test ! -w /etc || exit 1
-exec %s app-server --strict-config --listen unix://%s`, launch, backend.ShellQuote(m.socket))
-	// Keep the TUI out of the lease. Only the server runs login status.
-	inner := fmt.Sprintf(`unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN
-flock -n -F %[3]s sh -c %[4]s >/dev/null &
-server=$!
-while ! test -S %[2]s; do kill -0 "$server" || exit 1; sleep 0.05; done
-exec %[1]s --no-alt-screen --remote unix://%[2]s`, backend.ShellQuote(m.native), backend.ShellQuote(m.socket), backend.ShellQuote(m.lease), backend.ShellQuote(server))
+	return confine.PaneCommand(pao, *spec, cmd)
+}
 
-	return confine.PaneCommand(pao, *spec, inner)
+// Stop only this fixture's pinned server. A surviving terminal must
+// not be enough to authorize another paste.
+func (m *managedTrial) stopServer(t *testing.T, p core.Profile) {
+	t.Helper()
+	pid := m.owner.bound[0].pid
+	require.Positive(t, pid)
+	proc, err := os.FindProcess(pid)
+	require.NoError(t, err)
+	defer func() { _ = proc.Release() }()
+	require.True(t, m.verify(t, p, false), "same rollout and live server before exit")
+	require.NoError(t, proc.Kill())
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(fmt.Sprintf("/proc/%d/exe", pid))
+		return errors.Is(err, os.ErrNotExist)
+	}, 5*time.Second, 50*time.Millisecond)
 }
 
 func (m *managedTrial) tryLease(t *testing.T) error {

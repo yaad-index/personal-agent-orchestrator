@@ -348,7 +348,7 @@ func (t Table) LoginIssue(p core.Profile) string {
 // transcript failure. Empty keys mean attribution is unavailable.
 type TaskTurns interface {
 	ReportTurn(meta map[string]any) string
-	FailedTurn(core.Profile, core.Entry) string
+	FailedTurn(core.Profile, core.TranscriptLocator, string, core.Entry) string
 }
 
 func (t Table) ReportTurn(p core.Profile, meta map[string]any) string {
@@ -358,9 +358,11 @@ func (t Table) ReportTurn(p core.Profile, meta map[string]any) string {
 	return ""
 }
 
-func (t Table) FailedTurn(p core.Profile, e core.Entry) string {
+func (t Table) FailedTurn(p core.Profile, rd core.TranscriptReader, source string, e core.Entry) string {
 	if a, ok := t[p.Backend].(TaskTurns); ok {
-		return a.FailedTurn(p, e)
+		if locator, ok := rd.(core.TranscriptLocator); ok {
+			return a.FailedTurn(p, locator, source, e)
+		}
 	}
 	return ""
 }
