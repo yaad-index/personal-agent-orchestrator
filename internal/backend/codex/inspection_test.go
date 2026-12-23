@@ -38,12 +38,14 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 			return
 		}
 		defer func() { _ = c.Close() }()
-		for _, method := range []string{"initialize", "initialized", "hooks/list", "account/read"} {
+		for _, method := range []string{"initialize", "initialized", "hooks/list", "account/read", "thread/list"} {
 			var msg struct {
 				ID, Method string
 				Params     struct {
-					Cwds         []string
-					RefreshToken *bool
+					Cwds           []string
+					RefreshToken   *bool
+					ModelProviders []string
+					Limit          int
 				}
 			}
 			if c.ReadJSON(&msg) != nil || msg.Method != method {
@@ -59,6 +61,12 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 				}
 				reply()
 				result = json.RawMessage(managedGateJSON)
+			}
+			if method == "thread/list" {
+				if msg.Params.ModelProviders == nil || len(msg.Params.ModelProviders) != 0 || msg.Params.Limit != 2 {
+					return
+				}
+				result = json.RawMessage(`{"data":[],"nextCursor":null}`)
 			}
 			if method == "account/read" {
 				if msg.Params.RefreshToken == nil || *msg.Params.RefreshToken {
@@ -167,5 +175,32 @@ func TestWorkerAccount(t *testing.T) {
 		changed := strings.Replace(response, "fixture-owner", want.user, 1)
 		changed = strings.Replace(changed, `"fixture"`, `"`+want.workspace+`"`, 1)
 		require.False(t, want.matches([]byte(changed)))
+	}
+}
+
+func TestWorkerHistory(t *testing.T) {
+	const id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	const path = "/home/test/.codex/sessions/rollout-" + id + ".jsonl"
+	const thread = `{"id":"` + id + `","sessionId":"` + id + `","cwd":"/work","path":"` + path + `","modelProvider":"openai","status":{"type":"idle"}}`
+	const history = `{"data":[` + thread + `],"nextCursor":null}`
+	require.True(t, matchesHistory([]byte(history), "/work", path))
+	require.False(t, matchesHistory([]byte(history), "/work", ""))
+	require.False(t, matchesHistory([]byte(history), "/other", path))
+	require.False(t, matchesHistory([]byte(history), "/work", filepath.Join("/other", filepath.Base(path))))
+	for _, raw := range []string{`{}`, `{"data":[]}`, `{"data":null,"nextCursor":null}`, `{"data":[],"nextCursor":"more"}`} {
+		require.False(t, matchesHistory([]byte(raw), "/work", ""))
+	}
+	for _, tc := range []struct{ name, from, to string }{
+		{"wrong thread", id, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"},
+		{"wrong session", `"sessionId":"` + id + `"`, `"sessionId":"other"`},
+		{"wrong provider", "openai", "other"},
+		{"two threads", thread, thread + "," + thread},
+		{"unfinished", "idle", "active"},
+		{"pagination", `"nextCursor":null`, `"nextCursor":"more"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := strings.Replace(history, tc.from, tc.to, 1)
+			require.False(t, matchesHistory([]byte(raw), "/work", path))
+		})
 	}
 }
