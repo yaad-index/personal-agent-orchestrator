@@ -129,6 +129,8 @@ type Orchestrator struct {
 	Gate Gate `yaml:"gate"`
 	// Temp configures temporary agents (ADR-0006).
 	Temp Temp `yaml:"temp"`
+	// Tasks are the settings of how tasks are run.
+	Tasks Tasks `yaml:"tasks"`
 	// ProfileDefaults apply to every agent profile that does not say otherwise,
 	// a temporary agent's included (#179).
 	ProfileDefaults ProfileDefaults `yaml:"profile_defaults"`
@@ -1012,6 +1014,18 @@ type Temp struct {
 	IdleAfter time.Duration `yaml:"idle_after"`
 }
 
+// Tasks are the settings of how tasks are run.
+type Tasks struct {
+	// UnresponsiveAfter is how long a task's one-off may go with no question
+	// waiting, no call running, and nothing written or sent to it, before
+	// its task is given back (ADR-0126 point 5).
+	// Default 10m.
+	UnresponsiveAfter time.Duration `yaml:"unresponsive_after"`
+}
+
+// DefaultUnresponsiveAfter is tasks.unresponsive_after when none is set.
+const DefaultUnresponsiveAfter = 10 * time.Minute
+
 // Gate is the approval gate's settings.
 type Gate struct {
 	// AutoAllow lists the risk levels that need no question. Default [read].
@@ -1393,6 +1407,12 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	}
 	if o.Temp.IdleAfter == 0 {
 		o.Temp.IdleAfter = DefaultIdleAfter
+	}
+	if o.Tasks.UnresponsiveAfter == 0 {
+		o.Tasks.UnresponsiveAfter = DefaultUnresponsiveAfter
+	}
+	if o.Tasks.UnresponsiveAfter < time.Minute {
+		return nil, fmt.Errorf("%s: tasks.unresponsive_after must be at least 1m", path)
 	}
 	if o.Temp.UnusedAfter < 0 || o.Temp.IdleAfter < 0 {
 		return nil, fmt.Errorf("%s: temp.unused_after and temp.idle_after must be positive", path)

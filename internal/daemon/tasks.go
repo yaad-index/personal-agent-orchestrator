@@ -21,6 +21,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -338,6 +339,48 @@ type taskLiveness struct {
 func (l taskLiveness) Stalled(agent string) bool {
 	v, ok := l.reg.TempOf(agent)
 	return ok && v.Flag(time.Now(), l.thresholds) == registry.FlagIdle
+}
+
+// taskResponsiveness says whether a task's one-off waits on the operator or
+// has stopped answering (ADR-0126 point 5).
+type taskResponsiveness struct {
+	// asking are the agents with a question waiting on the operator: a gate
+	// question or a menu put to them.
+	asking func() []string
+	reg    *registry.Registry
+	after  time.Duration
+	now    func() time.Time
+}
+
+func (r taskResponsiveness) Asking(agent string) bool {
+	return slices.Contains(r.asking(), agent)
+}
+
+// askingAgents are the agents a gate question or a menu question of waits
+// on the operator.
+func askingAgents(gates *gate.Pending, menus *prompt.Pending) func() []string {
+	return func() []string {
+		var out []string
+		for _, w := range gates.List() {
+			out = append(out, w.Agent)
+		}
+		for _, w := range menus.List() {
+			out = append(out, w.Agent)
+		}
+		return out
+	}
+}
+
+func (r taskResponsiveness) Unresponsive(agent string) (time.Duration, bool) {
+	if r.Asking(agent) || r.reg.Calling(agent) {
+		return 0, false
+	}
+	last, ok := r.reg.LastActive(agent)
+	if !ok || last.IsZero() {
+		return 0, false
+	}
+	silent := r.now().Sub(last)
+	return silent, silent >= r.after
 }
 
 // taskNoticeTo is where a task's notice to its owner can go: into a running

@@ -292,3 +292,21 @@ func TestSetTagsChangesARunningOrTemporaryAgentAtOnce(t *testing.T) {
 	p, _, _ = r.Lookup("a")
 	assert.Equal(t, []string{"q"}, p.Tags, "the registry keeps its own copy")
 }
+
+func TestAnAgentIsCallingUntilEachCallsResultComesBack(t *testing.T) {
+	r := New()
+	require.NoError(t, r.AddTemp(core.Profile{Name: "t"}, TempInfo{}))
+	assert.False(t, r.Calling("t"))
+	r.CallStarted("t", "c1")
+	r.CallStarted("t", "c2")
+	r.CallStarted("t", "")
+	assert.True(t, r.Calling("t"))
+	r.CallEnded("t", "c1")
+	assert.True(t, r.Calling("t"), "one call still runs")
+	r.CallEnded("t", "c2")
+	assert.False(t, r.Calling("t"), "an empty id is no call")
+	r.CallEnded("t", "unknown")
+	assert.False(t, r.Calling("t"))
+	assert.NotPanics(t, func() { r.CallStarted("nope", "c"); r.CallEnded("nope", "c") })
+	assert.False(t, r.Calling("nope"))
+}

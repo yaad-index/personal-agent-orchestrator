@@ -66,6 +66,9 @@ type entry struct {
 	// produced output; received is whether a message has ever reached it.
 	lastActive time.Time
 	received   bool
+	// calls are the agent's tool calls whose results have not come back,
+	// by id.
+	calls map[string]bool
 	// stale is set on an agent taken back after a restart, whose link to
 	// pao's tools may be one the old process held (ADR-0051 point 4).
 	stale bool
@@ -274,6 +277,39 @@ func (r *Registry) Touch(name string, at time.Time, inbound bool) {
 	if inbound {
 		e.received = true
 	}
+}
+
+// CallStarted records that agent made the tool call id, which runs until
+// CallEnded.
+func (r *Registry) CallStarted(name, id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.agents[name]
+	if !ok || id == "" {
+		return
+	}
+	if e.calls == nil {
+		e.calls = map[string]bool{}
+	}
+	e.calls[id] = true
+}
+
+// CallEnded records that the result of agent's tool call id came back.
+func (r *Registry) CallEnded(name, id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.agents[name]; ok {
+		delete(e.calls, id)
+	}
+}
+
+// Calling says a tool call of the named agent is still running: its result
+// has not come back.
+func (r *Registry) Calling(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.agents[name]
+	return ok && len(e.calls) > 0
 }
 
 // Thresholds say how long an agent may go without activity before it is

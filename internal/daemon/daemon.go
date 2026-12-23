@@ -902,6 +902,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
+	dispatcher.Responsive = taskResponsiveness{asking: askingAgents(pending, prompts), reg: reg, after: cmp.Or(cfg.Orchestrator.Tasks.UnresponsiveAfter, config.DefaultUnresponsiveAfter), now: time.Now}
+	dispatcher.FolderClash = cfg.Orchestrator.FolderClash
 	dispatcher.Gone = rt.Gone
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
@@ -1275,6 +1277,7 @@ func (f *followers) Follow(p core.Profile) {
 		err := m.Follow(ctx, path, mirror.FromEnd, func(e core.Entry) {
 			// Any line the agent writes is activity, shown to the human or not.
 			f.reg.Touch(p.Name, time.Now(), false)
+			noteCall(f.reg, p.Name, e)
 			if e.Kind == core.KindOther && e.IsError && !e.Sidechain {
 				if f.tasks != nil {
 					key := backends.Table().FailedTurn(p, e)
@@ -1306,6 +1309,17 @@ func (f *followers) Follow(p core.Profile) {
 			defer f.wg.Done()
 			f.watch(ctx, p)
 		}()
+	}
+}
+
+// noteCall records the tool call e starts or ends for agent, so a call
+// still running is known.
+func noteCall(reg *registry.Registry, agent string, e core.Entry) {
+	switch e.Kind {
+	case core.KindToolCall:
+		reg.CallStarted(agent, e.ToolID)
+	case core.KindToolResult:
+		reg.CallEnded(agent, e.ToolID)
 	}
 }
 
