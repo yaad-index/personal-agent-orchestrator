@@ -359,7 +359,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	// Launch and adoption must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
-		return backends.Table().Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools))
+		return backends.Table().Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), launch.For(p))
 	}
 	ctlOpts = append(ctlOpts,
 		control.WithEnv(func(agent string) []string {
@@ -379,6 +379,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			// included, where its profile does not give its own (#179).
 			p = p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools)
 			l := launch.For(p)
+			if u := mcpURL.Load(); u != nil {
+				l.MCPURL = *u
+			}
 			// Its tags give it one memory folder at most, or it does not start
 			// (ADR-0116 points 2 and 4).
 			memory, err := cfg.Orchestrator.MemoryFolder(p.Tags)
@@ -409,7 +412,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			if err := secrets.Sync(p.Name, fileSecrets.granted(carried(p.Name))); err != nil {
 				slog.Warn("an agent's file-held secrets could not all be put in place", "agent", p.Name, "error", err)
 			}
-			command, env, err := egressPl.wrap(p, s.Command, s.Env)
+			command, env, err := egressPl.wrapStart(p, s)
 			if err != nil {
 				return "", nil, err
 			}
@@ -423,7 +426,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 				}
 				command = loginFiles.loadAs(envName, p.Name, command)
 			}
-			return tokenFiles.load(p.Name, command), env, nil
+			return tokenFiles.load(p.Name, command), append(env, "PAO_SESSION_LABEL="+sessionLabel(p)), nil
 		}),
 		// A backend's start-up question, such as whether to trust the working
 		// directory, is answered for an agent the operator configured,
@@ -474,7 +477,23 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	term := tmux.New(tmux.WithSocket(cfg.Orchestrator.TmuxSocket))
 	plane := control.New(term, append(ctlOpts, control.WithMessagePrefix(cfg.Orchestrator.MessagePrefix))...)
 
-	node := &nodeRuntime{Plane: plane, sessions: term.Sessions}
+	reuse := func(ctx context.Context, p core.Profile) error {
+		label, err := term.SessionLabel(ctx, p.Name)
+		if err != nil {
+			return fmt.Errorf("check session for %q: %w", p.Name, err)
+		}
+		if label != "" && label != sessionLabel(p) {
+			return fmt.Errorf("agent %q has a session from a different profile, stop it before starting this one", p.Name)
+		}
+		return nil
+	}
+	node := &nodeRuntime{Plane: plane, sessions: term.Sessions, reuse: func(ctx context.Context, p core.Profile) error {
+		exists, err := term.HasSession(ctx, p.Name)
+		if err != nil || !exists {
+			return err
+		}
+		return reuse(ctx, p)
+	}}
 	var rt core.AgentRuntime = node
 	router := route.New(reg, rt, rt)
 	layer := comm.New(store, router)
@@ -934,7 +953,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// taken back are let go.
 	found, err := adopter{
 		sessions: rt.Sessions,
-		ready:    backendReady,
+		ready:    func(p core.Profile) bool { return reuse(ctx, p) == nil && backendReady(p) },
 		temps:    mgr,
 		tokens:   tokens,
 		files:    tokenFiles,

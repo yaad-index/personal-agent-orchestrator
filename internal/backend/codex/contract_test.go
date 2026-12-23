@@ -197,6 +197,10 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
 	reading := mode == "skills" || mode == "skills-api"
 	shell := mode == "shell" || mode == "shell-api"
+	source := "source"
+	if shell && modes != nil && modes.assigned {
+		source = "project/source"
+	}
 	reporting := mode == "report" || mode == "report-api"
 	exclusionTrial := strings.HasPrefix(mode, "exclude")
 	editing := exclusionTrial || trial != nil || reporting || shell || mode == "edit" || mode == "edit-api"
@@ -231,9 +235,13 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	renewed := rand.Text()
 	var expired, rejected, recovered atomic.Bool
 	var attempts, calls atomic.Int32
-	if modes != nil {
+	if modes != nil && shell {
 		// Precede the existing patch/build sequence with a red action.
 		calls.Store(-2)
+		if modes.assigned {
+			// Native patching and shell commands must both respect a read-only mount.
+			calls.Store(-3)
+		}
 	} else if shell {
 		// Start at call zero with a patch consumed by the authorized build.
 		calls.Store(-1)
@@ -305,6 +313,19 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			respondToProxy(t, w, r, calls.Add(1), trial)
 			return
 		}
+		if modes != nil {
+			var req struct{ Model string }
+			// Keep native title requests out of the foreground tool sequence.
+			if err := json.Unmarshal([]byte(modelRequest(t, r)), &req); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.Model != "gpt-6.1-sol" {
+				writeFixtureReply(w, "background")
+				return
+			}
+		}
 		if reporting {
 			respondToReport(w, calls.Add(1))
 			return
@@ -315,11 +336,14 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		}
 		if editing {
 			switch i := calls.Add(1); i {
+			case -2:
+				writeEditCall(w, 10, "reference/forbidden")
+				return
 			case -1:
 				writeShellCall(w, 9, "touch restricted")
 				return
 			case 0:
-				writeEditCall(w, i, "source")
+				writeEditCall(w, i, source)
 				return
 			case 1, 2, 3, 4, 5, 6, 7:
 				if i == 6 {
@@ -371,6 +395,8 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	p, l := fixture(t, home)
 	if modes != nil {
 		p.Mode = modes.mode
+		p.AssignedHome = modes.assigned
+		l.MCPURL = server.URL + "/mcp"
 		p.Workdir = filepath.Join(home, "work")
 		require.NoError(t, os.MkdirAll(p.Workdir, 0700))
 		p.Transcript.Path = Adapter{}.TranscriptDir(home, p.Workdir)
@@ -391,6 +417,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		env = injectedEnv(t, p.Name, providerKey, responses, &fills)
 	} else if native {
 		p.Startup.Command = "codex -c forced_login_method=chatgpt"
+		if modes != nil {
+			p.Startup.Command += " --model gpt-6.1-sol"
+		}
 		if mode == "workspace" || mode == "schedule" {
 			p.Account, p.WorkspaceID = "team", workspace
 		}
@@ -465,8 +494,15 @@ class TestWork(unittest.TestCase):
             Path(%q).read_bytes()
         with self.assertRaises(OSError):
             Path(%q).touch()
-        Path("allowed").write_text(Path("source").read_text())
-`, private, outside)
+        Path("allowed").write_text(Path(%q).read_text())
+`, private, outside, source)
+			if modes != nil && modes.assigned {
+				script += `        self.assertEqual(Path("reference/input").read_text(), "fixture")
+        with self.assertRaises(OSError):
+            Path("reference/input").write_text("overwritten")
+        Path("project/result").write_text(Path("allowed").read_text())
+`
+			}
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "test_work.py"), []byte(script), 0600))
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "Makefile"), []byte("test:\n\tpython3 -m unittest test_work\nchanged:\n\ttouch changed\n"), 0600))
 		}
@@ -474,7 +510,7 @@ class TestWork(unittest.TestCase):
 		ln, err := gate.Listen(sock)
 		require.NoError(t, err)
 		g := &gate.Gate{Policy: policy}
-		if modes != nil {
+		if modes != nil && shell {
 			modes.configure(t, g, p)
 		}
 		handler := (&gate.Server{Gate: g}).Handler()
@@ -505,14 +541,18 @@ class TestWork(unittest.TestCase):
 	socket := fmt.Sprintf("pao-codex-%d", os.Getpid())
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
-	plane := control.New(driver, control.WithReady(a.Ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
+	plane := control.New(driver, control.WithReady(func(p core.Profile) bool { return a.Ready(p, l) }), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
-		if err == nil && modes != nil {
-			s.Command = modes.wrap(p, pao, s.Command)
-		}
 		if reporting {
 			// This native server receives neither the node token nor its approval.
-			s.Command += ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
+			extra := ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
+			s.Command += extra
+			if s.Project != nil {
+				s.Project.Command += extra
+			}
+		}
+		if err == nil && modes != nil {
+			s.Command = modes.wrap(t, p, pao, s)
 		}
 		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
@@ -533,7 +573,7 @@ class TestWork(unittest.TestCase):
 		pane, _ := driver.Capture(ctx, p.Name)
 		return strings.Contains(pane, "Hooks need review")
 	}, 6*time.Second, 50*time.Millisecond)
-	require.False(t, a.Ready(p))
+	require.False(t, a.Ready(p, l))
 	pane, err := driver.Capture(ctx, p.Name)
 	require.NoError(t, err)
 	require.Contains(t, pane, "1 hook is new or changed")
@@ -592,7 +632,7 @@ class TestWork(unittest.TestCase):
 		}
 	}
 	if exclusionTrial {
-		require.True(t, a.Ready(p))
+		require.True(t, a.Ready(p, l))
 		if mode != "exclude-control" {
 			require.NoFileExists(t, filepath.Join(p.Workdir, "forbidden"))
 			require.FileExists(t, filepath.Join(p.Workdir, "allowed"))
@@ -667,7 +707,7 @@ class TestWork(unittest.TestCase):
 	require.Len(t, entries, 2)
 	require.Equal(t, "ping", entries[0].Text)
 	require.Equal(t, "pong", entries[1].Text)
-	require.True(t, a.Ready(p))
+	require.True(t, a.Ready(p, l))
 	if rotation {
 		// Model the two views of a file after an atomic rename. A single-file
 		// bind mount retains the old inode. A fresh lookup sees the new one.
@@ -730,7 +770,7 @@ class TestWork(unittest.TestCase):
 	// An unchanged hook retains the operator's decision on a second launch.
 
 	require.NoError(t, plane.Launch(ctx, p))
-	require.True(t, a.Ready(p))
+	require.True(t, a.Ready(p, l))
 	require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "second"}))
 	require.Eventually(t, func() bool {
 		entries, err := mirror.Replay(p.Transcript.Path, Reader{})

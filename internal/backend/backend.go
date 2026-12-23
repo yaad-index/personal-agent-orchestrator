@@ -56,6 +56,8 @@ type Launch struct {
 	// MCPServer is the name the backend gives pao's MCP server, which the
 	// gate's rules for pao's tools are written against.
 	MCPServer string
+	// MCPURL is the node endpoint for local settings. It contains no credentials.
+	MCPURL string
 	// Hook is the shell command the backend runs before each tool call: pao's
 	// gate hook.
 	Hook string
@@ -98,6 +100,24 @@ func ShellQuote(s string) string {
 type Start struct {
 	Command string
 	Env     []string
+	// Project offers a read-only settings directory for a confined agent.
+	// Configured agents can fall back to Command. For a provisioned
+	// directory this mount is mandatory and covers any source settings
+	// in that directory for the lifetime of the session (ADR-0033).
+	Project *ProjectSettings
+}
+
+// ProjectSettings is the selected adapter's contribution to an
+// agent home. Files are relative to one directory the adapter keeps.
+// Command is used only with those files mounted for this run.
+type ProjectSettings struct {
+	Dir   string
+	Files map[string][]byte
+	// RecipeMasks names other top-level dot directories this adapter
+	// loads from a checkout. Only provisioned agents see them empty
+	// and read-only. Configured projects retain their own files.
+	RecipeMasks []string
+	Command     string
 }
 
 // Adapter is one backend compiled into the build.
@@ -269,7 +289,17 @@ func (t Table) Command(p core.Profile, l Launch) (Start, error) {
 	if !ok {
 		return Start{Command: p.Startup.Command}, nil
 	}
-	return a.Command(p, l)
+	s, err := a.Command(p, l)
+	if err != nil {
+		return Start{}, err
+	}
+	if s.Project != nil {
+		k, ok := a.(Keeper)
+		if !ok || !slices.Contains(k.KeptDirs(), s.Project.Dir) {
+			return Start{}, errors.New("backend settings must use a directory kept by the selected adapter")
+		}
+	}
+	return s, nil
 }
 
 // ErrNoHook is a launch with no gate hook to install.

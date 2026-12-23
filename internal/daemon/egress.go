@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
@@ -192,7 +193,7 @@ func (e *egressPlane) register(agent string) error {
 	return nil
 }
 
-// wrap returns the pane command and environment for p. Every agent is given
+// wrapStart returns the pane command and environment for p. Every agent is given
 // a placeholder for each secret pao injects, put in at its egress while it
 // carries one of the secret's tags (ADR-0109). A registered task-agent, and an
 // agent in auto or skip mode, is confined behind its own proxy, the latter
@@ -200,7 +201,8 @@ func (e *egressPlane) register(agent string) error {
 // other agent, and every agent on a node that cannot confine, runs unconfined
 // behind an open egress, which only its https reaches. An agent in auto or
 // skip mode on a node that cannot confine is asked as in ask mode.
-func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string, []string, error) {
+func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []string, error) {
+	command, env := start.Command, start.Env
 	auto := e.mode != nil && e.mode(p.Name).Confined()
 	e.mu.Lock()
 	delete(e.confined, p.Name)
@@ -215,6 +217,9 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 		ms = e.mounts.of(p.Tags)
 	}
 	if (!task && !auto) || e.why != nil {
+		if p.Provisioned && start.Project != nil {
+			return "", nil, errors.New("agent settings: a provisioned project requires a confined settings mount")
+		}
 		if err := refuseUnconfined(p, ms); err != nil {
 			return "", nil, err
 		}
@@ -275,6 +280,16 @@ func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string
 		return "", nil, err
 	}
 	spec.Socket = eg.Socket
+	if start.Project != nil && (p.Provisioned || (auto && p.AssignedHome)) {
+		placed, err := e.placeSettings(&spec, p, start.Project, ms)
+		if err != nil {
+			_ = e.drv.Close(p.Name)
+			return "", nil, fmt.Errorf("agent settings: %w", err)
+		}
+		if placed {
+			command = start.Project.Command
+		}
+	}
 	spec.Keep = append([]string{p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox}, spec.Keep...)
 	if e.mounts != nil {
 		e.mu.Lock()
@@ -508,6 +523,85 @@ func (e *egressPlane) homeView(s *confine.Spec, p core.Profile) error {
 		s.ReadOnly = append(s.ReadOnly, d)
 	}
 	return nil
+}
+
+// Stage only in the new run directory. Keep an operator's project settings
+// in use, but cover settings from a recipe source for the entire session
+// (ADR-0033). Registered tasks can be confined without homeView.
+func (e *egressPlane) placeSettings(spec *confine.Spec, p core.Profile, settings *backend.ProjectSettings, ms []config.Mount) (bool, error) {
+	dir := settings.Dir
+	if !slices.Contains(e.kept, dir) || settings.Command == "" || len(settings.Files) == 0 {
+		return false, errors.New("invalid backend settings directory or command")
+	}
+	if !filepath.IsAbs(p.Workdir) || filepath.Clean(p.Workdir) != p.Workdir {
+		return false, errors.New("expected an absolute, clean agent workdir")
+	}
+	at, err := settingsTarget(p.Workdir, dir, ms)
+	if err != nil {
+		return false, err
+	}
+	if !p.Provisioned {
+		entries, err := os.ReadDir(at)
+		if err != nil {
+			return false, err
+		}
+		if len(entries) != 0 {
+			return false, nil
+		}
+	}
+	from := filepath.Join(filepath.Dir(spec.Socket), "settings")
+	if err := os.Mkdir(from, 0700); err != nil {
+		return false, err
+	}
+	for name, data := range settings.Files {
+		if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
+			return false, errors.New("invalid backend settings file")
+		}
+		if err := os.WriteFile(filepath.Join(from, name), data, 0600); err != nil {
+			return false, err
+		}
+	}
+	spec.Places = append(spec.Places, confine.Place{From: from, At: at})
+	if p.Provisioned && len(settings.RecipeMasks) > 0 {
+		empty := filepath.Join(filepath.Dir(spec.Socket), "empty-settings")
+		if err := os.Mkdir(empty, 0700); err != nil {
+			return false, err
+		}
+		for i, name := range settings.RecipeMasks {
+			if !strings.HasPrefix(name, ".") || name == ".git" || name == dir || slices.Contains(settings.RecipeMasks[:i], name) {
+				return false, errors.New("invalid recipe settings mask")
+			}
+			target, err := settingsTarget(p.Workdir, name, ms)
+			if err != nil {
+				return false, err
+			}
+			spec.Places = append(spec.Places, confine.Place{From: empty, At: target})
+		}
+	}
+	return true, nil
+}
+
+func settingsTarget(workdir, dir string, ms []config.Mount) (string, error) {
+	if !filepath.IsLocal(dir) || filepath.Base(dir) != dir || dir == "." {
+		return "", errors.New("invalid backend settings directory")
+	}
+	at := filepath.Join(workdir, dir)
+	for _, m := range ms {
+		if under(at, mountPoint(workdir, m)) {
+			return "", fmt.Errorf("mount overlaps settings at %s", at)
+		}
+	}
+	if err := os.Mkdir(at, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	info, err := os.Lstat(at)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("expected a settings directory at %s", at)
+	}
+	return at, nil
 }
 
 // program is what of the program p's startup command runs is in home, to be

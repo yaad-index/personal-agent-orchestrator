@@ -29,16 +29,16 @@ func TestNativeExclusions(t *testing.T) {
 	require.NoError(t, err)
 	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
 	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
-	require.True(t, a.Ready(p))
-	require.False(t, a.Ready(original))
+	require.True(t, a.Ready(p, l))
+	require.False(t, a.Ready(original, l))
 	p.Tools.Disable = &[]string{"web_search", "update_plan", "view_image", "exec_command", "request_user_input_async"}
-	require.True(t, a.Ready(p))
+	require.True(t, a.Ready(p, l))
 	p.Tools.Disable = &[]string{"view_image"}
-	require.False(t, a.Ready(p))
+	require.False(t, a.Ready(p, l))
 	_, err = table.Command(original, l)
 	require.NoError(t, err)
-	require.True(t, a.Ready(original))
-	require.False(t, a.Ready(p))
+	require.True(t, a.Ready(original, l))
+	require.False(t, a.Ready(p, l))
 }
 
 func TestUnsupportedExclusions(t *testing.T) {

@@ -7,13 +7,22 @@ is needed for this group.
 
 ```sh
 go test -race -count=1 -v \
-  -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
+  -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestProvisionedDriverSettings|TestRecipeMasks|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
   ./internal/daemon ./cmd/pao
 ```
 
 Check the verbose output for skips. Without tmux the node tests skip.
 A successful gate test alone leaves the session lifecycle untested.
 
+- The [driver settings tests](../../internal/daemon/egress_test.go) launch
+  a shell probe through PAO's confinement command in a provisioned workdir.
+  A driver that supplies project settings for a recipe requires a read-only
+  mount over its settings directory, even when the source provides files
+  there. Instructions and ordinary workspace writes remain available.
+  The node refuses to use the fallback command without confinement.
+  Linux user namespaces are required for the mount check. The probe covers
+  the daemon contract only. Codex recipes still require separate approval
+  and verification of authentication, isolation and managed hooks.
 - The [mixed node](../../internal/daemon/conformance_test.go) uses real
   tmux and the node's adapters with simulated CLIs. Each fixture goes
   through first delivery, adoption at the same address, another delivery,
@@ -60,6 +69,14 @@ the alternate target classified as yellow. A red command requires an
 operator in both modes. The plan case uses ordinary loopback egress and
 must refuse the patch even with an allow rule. All three cases check
 explicit denial, gate failures and workspace effects against the rollout.
+
+The assigned-home auto and skip cases place the driver's MCP settings
+beside writable and read-only mounts. Codex patches source under the
+writable mount and the build writes its result there. The test checks
+both files at the host source and verifies that the underlying agent
+directory stays empty at those paths. The build reads a reference file
+from the read-only mount. Both native patching and the build must fail
+to write there.
 
 The fixture supplies the mode and confinement spec directly. Daemon
 mode selection and fallback on hosts without confinement are separate
@@ -740,6 +757,28 @@ paused on uncertain ownership. Ordinary worker teardown preserves the
 login. This test uses no live account and does not exercise withdrawal
 during a running command.
 
+#### Project settings and skills in the PAO namespace (#601)
+
+Run the offline discovery check on Linux with user namespaces and the
+native CLI. The probe refuses to overlay an existing administrator policy.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeRecipeSettings$' ./internal/daemon
+```
+
+The test takes the Codex adapter's project settings for an assigned home
+and passes them through the daemon's provisioned mount path. It substitutes
+a local app-server inspection command for the interactive client. It makes
+no model request and uses no login. The unmasked control discovers a
+repository MCP endpoint and skills in both `.codex` and `.agents`.
+With the mounts, `config/read` must show PAO's endpoint and exclude the
+repository endpoint. A forced `skills/list` scan must omit both repository
+skills. The driver names the extra directory to cover only for recipes.
+This check covers discovery at the workspace root. The adapter still
+rejects provisioned launches.
+
 #### Managed tools after replacement (#601, #610)
 
 Run these Linux tests with the prerequisites above. They use the
@@ -952,6 +991,35 @@ and restart handling. An untrusted writable tree also needs protection
 against file substitution and links before a privileged reader consumes
 it. A successful explicit write alone does not satisfy native auto-memory.
 Do not persist the login, database or session tree to make extraction work.
+
+#### One memory mount and a private link (#661)
+
+Run the same four-worker trial with `-run '^TestNativeLinkedMemory$'`.
+Only `/work/notes` is mounted. A link from the fresh worker's
+`$CODEX_HOME/memories` points there. The native reader receives
+the explicitly saved summary on the next worker's first request.
+The worker without the mount receives no summary. Automatic extraction
+is still missing and the native note tool is still denied.
+
+A separate test exercises the node's real confinement driver with a
+shell probe. It checks both the original session and a simulated daemon
+restart that restores the mount record and namespace PID.
+
+```sh
+go test -race -count=1 -v -run '^TestMemoryLinkFollowsLiveRevocation$' ./internal/daemon
+```
+
+The same process writes through the link and reads through the mount.
+A second writer is refused. After tag removal neither path can open the
+saved file. Recreating the directory and writing through the link
+changes only the disposable working tree. The original file is intact
+and the next writer can acquire the mount.
+
+These experiments cover fresh path lookups. They do not revoke open
+file descriptors or remove context already delivered to a model.
+Keep the existing restart or one-off pause on memory loss. The probe
+does not establish safe handling of untrusted memory contents or links
+within a shared tree. Production Codex memory tags remain disabled.
 
 ### One native login and distinct configured agent homes (#702)
 

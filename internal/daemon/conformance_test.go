@@ -42,11 +42,13 @@ if ! grep -q trusted_hash config.toml; then
   printf '\n[hooks.state."%s/hooks.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:%064d"\n' "$CODEX_HOME" 0 >> config.toml
 fi
 mkdir -p sessions
+id=$(printf "00000000-0000-7000-8000-%012d" "$$")
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s","source":"cli"}}\n' "$id" "$OLDPWD" > sessions/rollout-$id.jsonl
 echo 'READY>'
 n=0
 while IFS= read -r line; do
   n=$((n+1))
-  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> sessions/rollout-$$.jsonl
+  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> sessions/rollout-$id.jsonl
 done
 `
 
@@ -183,6 +185,38 @@ func TestRuntimeConformance(t *testing.T) {
 	}
 }
 
+func TestAdoptionRejectsReplacedGate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+	})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	pid := panePID(t, n, "research")
+	token := agentToken(t, n, "research")
+	hooks := filepath.Join(n.cfg.Profiles[0].Transcript.Path, "live", "hooks.json")
+	original, err := os.ReadFile(hooks)
+	require.NoError(t, err)
+	n.stop(t)
+	require.NoError(t, os.WriteFile(hooks, []byte(`{"hooks":{}}`), 0600))
+	n.runAt(t, strings.TrimPrefix(n.url, "http://"))
+	require.Equal(t, pid, panePID(t, n, "research"))
+	require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
+	rep, err := n.client.Post(ctx, "human", "blocked", "name", "research")
+	require.NoError(t, err)
+	require.Len(t, rep.Results, 1)
+	require.NotEmpty(t, rep.Results[0].Error)
+	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
+	restored, err := os.ReadFile(hooks)
+	require.NoError(t, err)
+	require.Equal(t, original, restored)
+	require.NotEqual(t, pid, panePID(t, n, "research"))
+}
+
 func TestRuntimeConformanceRejectsUnsupportedTools(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -267,6 +301,11 @@ func TestAssignedHomeMounts(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("OPENAI_API_KEY", "synthetic")
 	probe := `test "$(ls -d "$HOME"/.pao.codex/*/live)" = "$CODEX_HOME"
+grep -Fq "url = \"$PAO_MCP_URL\"" .codex/config.toml
+grep -Fq 'bearer_token_env_var = "PAO_AGENT_TOKEN"' .codex/config.toml
+if grep -Fq "$PAO_AGENT_TOKEN" .codex/config.toml; then exit 1; fi
+test ! -w .codex/config.toml
+case "$*" in *mcp_servers.*) exit 1 ;; esac
 test "$(ls -d ../*)" = "../${PWD##*/}"
 echo "$PWD" > "mounted/$PAO_AGENT"
 `
@@ -292,6 +331,7 @@ echo "$PWD" > "mounted/$PAO_AGENT"
 		require.NoError(t, err)
 		require.Equal(t, dir+"\n", string(got))
 		require.NoFileExists(t, filepath.Join(dir, "mounted", name))
+		require.NoFileExists(t, filepath.Join(dir, ".codex", "config.toml"))
 	}
 	for name := range dirs {
 		require.NoError(t, n.client.AgentAction(t.Context(), name, "stop"))

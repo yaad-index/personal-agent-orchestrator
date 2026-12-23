@@ -93,6 +93,19 @@ An action that still needs a decision from pao will wait for the operator
 or be denied. The native approval setting applies only to the node's
 MCP server. The default interactive profile keeps its usual prompts.
 
+In an automatically assigned home, a confined auto or skip session
+receives the node's MCP configuration as a read-only
+`.codex/config.toml` mount. It contains the endpoint and the name of
+the token environment variable. The token stays out of the file.
+The mount disappears with the session. Keep tag mounts outside
+`.codex`. An overlapping mount or a link in place of that directory
+prevents startup.
+
+If the directory already contains files, pao preserves them and passes
+the MCP configuration on the command line as before. Explicit working
+directories and unconfined sessions also use the command line. This
+setting does not change sign-in or gate review.
+
 ### Read tag skills in a configured workspace
 
 Set `instructions: AGENTS.md` on the template. Put the agent's role in
@@ -143,6 +156,14 @@ paths, the filesystem root and directories that contain, equal or
 sit inside `$HOME/.pao.codex`. That private tree holds credentials,
 hook configuration and session history. A sibling project such as
 `$HOME/projects/research` is fine.
+
+When pao starts a session it records a label in tmux for the agent
+name, owner, backend, working directory, account and workspace. If any
+of these change, pao leaves the old session running for inspection,
+refuses its token and blocks new messages to it. Inspect the old pane
+before explicitly restarting the agent. Sessions launched before this
+check have no label and retain the previous adoption behavior. Restart
+them before reassigning an agent.
 
 Pao checks the paths before binding the transcript and when adopting
 a session after a daemon restart. A failed readiness check leaves an
@@ -450,6 +471,8 @@ platform binaries, install the standalone native CLI on the node PATH.
   be verified is left running without adoption. Inspect it before
   restarting with `pao agent restart research`, which starts a new session.
 - **Missing output**. Check the node log, ownership and transcript path.
-  Keep Codex directories private (0700). Multiple active rollouts pause
-  mirroring. Preserve the files and establish which session owns them
+  Keep Codex directories private (0700). PAO checks the session ID in
+  the filename against the first record and verifies the working directory.
+  It skips native subagent transcripts. Multiple primary conversations
+  pause mirroring. Preserve the files and establish which session owns them
   before moving any aside. Avoid sharing workdirs between agents.

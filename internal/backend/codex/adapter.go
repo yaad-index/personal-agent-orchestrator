@@ -27,6 +27,7 @@ type Adapter struct{ endpoint string }
 
 var (
 	_ backend.Adapter         = Adapter{}
+	_ backend.Readiness       = Adapter{}
 	_ backend.Transcripter    = Adapter{}
 	_ backend.ContextReporter = Adapter{}
 	_ backend.Hooker          = Adapter{}
@@ -203,16 +204,8 @@ wire_api = "responses"`, endpoint)
 		// gate at call time, including after a tag change (ADR-0024).
 		mcpApproval = `,default_tools_approval_mode=\"approve\"`
 		approval = "never"
-		// Keep PAO as the approval path. A changed hook command requires
-		// fresh operator review before a session with changed access.
-		editFlag := "0"
-		if edits(p) {
-			editFlag = "1"
-		}
-		l.Hook = editHookEnv + "=" + editFlag + " " + l.Hook
 		launch += " --ask-for-approval never -c features.hooks=true"
 		if shellEnabled(p) {
-			l.Hook = shellHookEnv + "=" + backend.ShellQuote(p.Workdir) + " " + l.Hook
 			profile, access := "pao-read", "read"
 			if edits(p) {
 				profile, access = "pao", "write"
@@ -259,16 +252,7 @@ trust_level = "trusted"
 		config = toolMarker + overrides + "\n" + config
 		launch += overrides
 	}
-	hook := map[string]any{
-		"type":    "command",
-		"command": l.Hook + " || exit 2",
-		"timeout": max(1, int(l.HookTimeout/time.Second)),
-	}
-	hooks, err := json.Marshal(map[string]any{
-		"hooks": map[string]any{
-			"PreToolUse": []any{map[string]any{"matcher": ".*", "hooks": []any{hook}}},
-		},
-	})
+	hooks, err := gateDefinition(p, l)
 	if err != nil {
 		return zero, err
 	}
@@ -276,12 +260,28 @@ trust_level = "trusted"
 	if err != nil {
 		return zero, err
 	}
-	// The MCP URL is supplied by the node at execution time. Only variable
-	// names go in config.toml. No provider or agent tokens go in argv.
-	cmd := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}" &&
-exec %s --strict-config --no-alt-screen -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`,
-		prepare, backend.EnvAgentToken, backend.EnvMCPURL, launch, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
-	return backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}, nil
+	// Keep the gate and credential checks identical with either source of
+	// MCP settings. The bearer itself is supplied only at execution time.
+	base := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}" &&
+exec %s --strict-config --no-alt-screen`, prepare, backend.EnvAgentToken, backend.EnvMCPURL, launch)
+	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
+	start := backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}
+	if p.AssignedHome && l.MCPURL != "" {
+		local := fmt.Sprintf(`[mcp_servers.%s]
+url = %q
+bearer_token_env_var = %q
+required = true
+`, l.MCPServer, l.MCPURL, backend.EnvAgentToken)
+		if mcpApproval != "" {
+			local += "default_tools_approval_mode = \"approve\"\n"
+		}
+		// Codex also discovers project skills outside its config directory.
+		start.Project = &backend.ProjectSettings{
+			Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)},
+			RecipeMasks: []string{".agents"}, Command: base,
+		}
+	}
+	return start, nil
 }
 
 // BindTranscript reserves the workdir before attaching a follower.
@@ -426,4 +426,32 @@ func npmBinary(launcher string) (string, error) {
 		}
 	}
 	return "", errors.New("cannot locate a unique native Codex executable in the npm installation")
+}
+
+// gateDefinition is shared by launch and adoption. A change to the
+// command, access flags or timeout requires a new native review.
+func gateDefinition(p core.Profile, l backend.Launch) ([]byte, error) {
+	if l.Hook == "" {
+		return nil, backend.ErrNoHook
+	}
+	if edits(p) || shellEnabled(p) {
+		editFlag := "0"
+		if edits(p) {
+			editFlag = "1"
+		}
+		l.Hook = editHookEnv + "=" + editFlag + " " + l.Hook
+		if shellEnabled(p) {
+			l.Hook = shellHookEnv + "=" + backend.ShellQuote(p.Workdir) + " " + l.Hook
+		}
+	}
+	hook := map[string]any{
+		"type":    "command",
+		"command": l.Hook + " || exit 2",
+		"timeout": max(1, int(l.HookTimeout/time.Second)),
+	}
+	return json.Marshal(map[string]any{
+		"hooks": map[string]any{
+			"PreToolUse": []any{map[string]any{"matcher": ".*", "hooks": []any{hook}}},
+		},
+	})
 }
