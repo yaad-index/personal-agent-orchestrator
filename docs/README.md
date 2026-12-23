@@ -8,7 +8,7 @@ These pages are how to set up, run and use a pao node, written from what the cod
 - [Concepts](concepts.md): the model in one page, with a link to the full page for each part.
 - [Set up Codex with a ChatGPT subscription](codex.md) walks through a writable agent on an existing node.
 - [Set up a Claude Code agent](claude-code.md) adds a configured Claude Code agent to a node you already run.
-- [Claude Code and Codex on one node](multi-runtime.md) covers setup, upgrades and troubleshooting.
+- [Compare Claude Code and Codex](multi-runtime.md#compare-workflows) and set up both on one node.
 
 ## Setting up a node
 
@@ -45,6 +45,9 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 
 | What | Page | Issue |
 |---|---|---|
+| One native ChatGPT sign-in across concurrent Codex agents | [backend comparison](multi-runtime.md#compare-workflows) | [#596](https://github.com/yaad-index/personal-agent-orchestrator/issues/596) |
+| Temporary Codex recipes and scheduled one-offs | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
+| Native Codex memory across disposable workers | [backend comparison](multi-runtime.md#compare-workflows) | [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661) |
 | A judge that answers gate questions before the operator; ask mode goes straight to the operator | [permissions](permissions.md) | [#521](https://github.com/yaad-index/personal-agent-orchestrator/issues/521) |
 | Reloading the configuration without restarting pao | [tags](tags.md) | [#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507) |
 | An agent taken back after a restart reaching pao's tools again without its own restart | [running](running.md) | [#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554) |

@@ -140,8 +140,8 @@ type Manager struct {
 	// every agent request.
 	Gate Gate
 	// Check refuses an instantiated profile the node cannot run (for example a
-	// transcript format it has no reader for) before anything is started. It
-	// may be nil.
+	// transcript format it has no reader for). It runs before provisioning
+	// and again before registration. It must not depend on files being present.
 	Check func(core.Profile) error
 	// Follow stops transcript followers; Surface reports a kill to its
 	// requester. Both may be nil.
@@ -440,6 +440,29 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	lock.Lock()
 	defer lock.Unlock()
 
+	// Reject the resolved account, owner or tags before touching a previous
+	// worker's files, cloning a repository or restoring a seed. Provision
+	// and Seed both use Workdirs.Dir for this name.
+	prof, err := rec.Instantiate(name, m.Workdirs.Dir(name), m.Locate)
+	if err != nil {
+		return core.Profile{}, err
+	}
+	prof.Tags = append(prof.Tags, extra...)
+	if req.Mode != "" {
+		prof.Mode = req.Mode
+	}
+	// An agent of a user carries the user's owner tag (ADR-0065 point 6),
+	// passed on with the user (ADR-0078).
+	prof.User = user
+	if !slices.Contains(prof.Tags, user) {
+		prof.Tags = append(prof.Tags, user)
+	}
+	if m.Check != nil {
+		if err := m.Check(prof); err != nil {
+			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+		}
+	}
+
 	// A workdir a restart left behind for this name is harvested and removed
 	// first, so the name can be spawned again (ADR-0084).
 	if _, err := m.reclaim(ctx, name); err != nil {
@@ -465,27 +488,13 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	}
 	undo := func() { _ = m.Workdirs.Remove(name) }
 
-	prof, err := rec.Instantiate(name, dir, m.Locate)
-	if err != nil {
-		undo()
-		return core.Profile{}, err
-	}
 	if seeded {
 		if _, err := skills.WriteBlock(dir, prof.Instructions, seedBlock, seedNote(seed, rec.Name)); err != nil {
 			undo()
 			return core.Profile{}, fmt.Errorf("tell the agent what its working directory continues, in %s: %w", prof.Instructions, err)
 		}
 	}
-	prof.Tags = append(prof.Tags, extra...)
-	if req.Mode != "" {
-		prof.Mode = req.Mode
-	}
-	// An agent of a user carries the user's owner tag (ADR-0065 point 6),
-	// passed on with the user (ADR-0078).
-	prof.User = user
-	if !slices.Contains(prof.Tags, user) {
-		prof.Tags = append(prof.Tags, user)
-	}
+	// A checkout can take long enough for the node's view to change.
 	if m.Check != nil {
 		if err := m.Check(prof); err != nil {
 			undo()
