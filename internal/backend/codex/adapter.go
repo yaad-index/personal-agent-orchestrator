@@ -97,7 +97,10 @@ func workspaceOption(p core.Profile) string {
 }
 
 func loginError(p core.Profile) error {
-	home := filepath.Join(p.Transcript.Path, "live")
+	home, err := loginHome(p)
+	if err != nil {
+		return err
+	}
 	return fmt.Errorf("ChatGPT login missing or failed for %s. Sign in again with CODEX_HOME=%s codex -c cli_auth_credentials_store=file%s login --device-auth", p.Name, backend.ShellQuote(home), workspaceOption(p))
 }
 
@@ -190,7 +193,7 @@ func (a Adapter) command(p core.Profile, l backend.Launch, socket, lease string)
 		if err := os.Remove(filepath.Join(home, loginFailed)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return zero, err
 		}
-		if err := checkLoginFile(home); err != nil {
+		if err := checkProfileLogin(p, true); err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				return zero, err
 			}
@@ -206,6 +209,10 @@ cli_auth_credentials_store = "file"`
 			provider += fmt.Sprintf("\nforced_chatgpt_workspace_id = %q", p.WorkspaceID)
 		}
 		launch += native
+		if p.LoginOwner != "" {
+			// Each interactive CLI must use its own PAO hook, environment and MCP settings.
+			launch += " --no-daemon"
+		}
 		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && { " + cli + chatLogin + native + ` login status >/dev/null 2>&1 || {
   status=$?
   mkdir "$CODEX_HOME/` + loginFailed + `"
@@ -380,7 +387,7 @@ func (a Adapter) LoginIssue(p core.Profile) string {
 	if _, err := os.Lstat(home); errors.Is(err, os.ErrNotExist) {
 		return "Prepare ChatGPT login with pao agent start " + p.Name
 	}
-	if err := checkLoginFile(home); err != nil {
+	if err := checkProfileLogin(p, false); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return loginError(p).Error()
 		}

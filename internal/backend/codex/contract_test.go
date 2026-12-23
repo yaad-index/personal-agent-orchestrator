@@ -45,7 +45,8 @@ func TestContract(t *testing.T) {
 			t.Skip(bin + " not installed")
 		}
 	}
-	t.Run("workspace-mismatch", rejectWrongWorkspace)
+	t.Run("workspace-mismatch", func(t *testing.T) { rejectWrongWorkspace(t, false) })
+	t.Run("service-mismatch", func(t *testing.T) { rejectWrongWorkspace(t, true) })
 	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "usage-limit", "usage-limit-no-windows", "usage-limit-throttle", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api", "exclude", "exclude-api", "exclude-control", "compact", "compact-api"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
@@ -53,10 +54,13 @@ func TestContract(t *testing.T) {
 
 // A valid login for another workspace must fail in the native preflight,
 // before the interactive CLI starts or can accept a prompt.
-func rejectWrongWorkspace(t *testing.T) {
+func rejectWrongWorkspace(t *testing.T, shared bool) {
 	p, l := fixture(t, t.TempDir())
 	p.Startup.Command = "codex -c forced_login_method=chatgpt"
 	p.Account, p.WorkspaceID = "team", "11111111-1111-4111-8111-111111111111"
+	if shared {
+		p.User, p.LoginOwner = "alice", "alice"
+	}
 	env := subscriptionEnv(t, p, rand.Text(), "22222222-2222-4222-8222-222222222222", http.NotFoundHandler(), nil)
 	a := Adapter{}
 	s, err := a.Command(p, l)
@@ -72,6 +76,10 @@ func rejectWrongWorkspace(t *testing.T) {
 	err = cmd.Run()
 	require.Error(t, err)
 	require.ErrorContains(t, a.LaunchError(p, err), "forced_chatgpt_workspace_id="+p.WorkspaceID)
+	if shared {
+		require.FileExists(t, filepath.Join(l.Home, ".codex", "auth.json"))
+		require.NoError(t, checkProfileLogin(p, false))
+	}
 }
 
 // Keep upstream trust on the proxy side. The CLI must use the generated
@@ -144,7 +152,8 @@ func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string,
 
 func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace string, managed bool) {
 	t.Helper()
-	dir := filepath.Join(p.Transcript.Path, "live")
+	dir, err := loginHome(p)
+	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
 	if managed {
@@ -162,6 +171,11 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 
 	writeSubscription(t, p, providerKey, workspace, modes != nil && modes.managed != nil)
 
+	return subscriptionTunnel(t, p, responses, modes)
+}
+
+func subscriptionTunnel(t *testing.T, p core.Profile, responses http.Handler, modes *modeTrial) []string {
+	t.Helper()
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
 	proxy := &egress.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),
 		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
@@ -204,7 +218,8 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	t.Helper()
 	scheduled := trial != nil && trial.Schedule != nil
 	injected := mode == "injected"
-	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
+	writer := mode == "single-writer" || mode == "service-writer"
+	rotation := mode == "updated" || mode == "pinned" || writer
 	reading := mode == "skills" || mode == "skills-api"
 	shell := mode == "shell" || mode == "shell-api"
 	source := "source"
@@ -217,9 +232,10 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	var checkpoint compactTrial
 	compacting := strings.HasPrefix(mode, "compact")
 	limited := strings.HasPrefix(mode, "usage-limit")
-	native := limited || mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	native := limited || mode == "schedule-service" || mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	shared := mode == "schedule-service" || mode == "service-writer" || (modes != nil && modes.shared)
 	workspace := "fixture"
-	if mode == "workspace" || mode == "schedule" || limited {
+	if mode == "workspace" || mode == "schedule" || limited || shared {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
 	var connected atomic.Bool
@@ -454,8 +470,11 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		if modes != nil {
 			p.Startup.Command += " --model gpt-6.1-sol"
 		}
-		if mode == "workspace" || mode == "schedule" || limited {
+		if mode == "workspace" || mode == "schedule" || limited || shared {
 			p.Account, p.WorkspaceID = "team", workspace
+		}
+		if shared {
+			p.User, p.LoginOwner = "alice", "alice"
 		}
 		env = subscriptionEnv(t, p, providerKey, workspace, responses, modes)
 		if rotation || scheduled {
@@ -464,7 +483,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 				if scheduled && !trial.Schedule.rejected.Load() {
 					t.Error("unexpected native renewal before the scheduled 401")
 				}
-				if attempts.Add(1) == 1 && mode == "single-writer" {
+				if attempts.Add(1) == 1 && writer {
 					_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"replacement"}`, renewed)
 					return
 				}
@@ -516,6 +535,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 				require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
 			}
 			private := filepath.Join(p.Transcript.Path, "live", "auth.json")
+			if shared {
+				private = filepath.Join(home, ".codex", "auth.json")
+			}
 			if !native {
 				private = filepath.Join(home, "secret")
 				require.NoError(t, os.WriteFile(private, []byte("secret"), 0600))
@@ -616,31 +638,7 @@ class TestWork(unittest.TestCase):
 		require.NoError(t, plane.Launch(ctx, p))
 		require.False(t, a.Ready(p, l), "the fixture must not create user-level trust")
 	} else {
-		// The only hook in the synthetic home belongs to this test.
-		// Exercise the real readiness check while a test operator reviews the
-		// isolated fixture hook, before delivery is possible.
-		started := make(chan error, 1)
-		go func() { started <- plane.Launch(ctx, p) }()
-		require.Eventually(t, func() bool {
-			pane, _ := driver.Capture(ctx, p.Name)
-			return strings.Contains(pane, "Hooks need review")
-		}, 6*time.Second, 50*time.Millisecond)
-		require.False(t, a.Ready(p, l))
-		pane, err := driver.Capture(ctx, p.Name)
-		require.NoError(t, err)
-		require.Contains(t, pane, "1 hook is new or changed")
-		require.Contains(t, pane, "2. Trust all and continue")
-		// Codex can paint the fixture prompt before it accepts keys. Move only
-		// from the first item and confirm only after observing the second.
-		require.Eventually(t, func() bool {
-			pane, _ := driver.Capture(ctx, p.Name)
-			if strings.Contains(pane, "› 1. Review hooks") && strings.Contains(pane, "1 hook is new or changed") {
-				_ = driver.SendKeys(ctx, p.Name, "Down")
-			}
-			return strings.Contains(pane, "› 2. Trust all and continue")
-		}, 3*time.Second, 200*time.Millisecond)
-		require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
-		require.NoError(t, <-started)
+		launchReviewed(t, ctx, plane, driver, p, l)
 	}
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
@@ -648,6 +646,11 @@ class TestWork(unittest.TestCase):
 		return strings.Contains(pane, "for shortcuts") && (native || connected.Load())
 	}, 8*time.Second, 100*time.Millisecond)
 	if scheduled {
+		if mode == "schedule-service" {
+			target, err := os.Readlink(filepath.Join(p.Transcript.Path, "live", "auth.json"))
+			require.NoError(t, err)
+			require.Equal(t, filepath.Join(home, ".codex", "auth.json"), target)
+		}
 		trial.Schedule.run(t, ctx, p, plane)
 		if native {
 			require.Positive(t, attempts.Load(), "the native client must attempt renewal")
@@ -810,6 +813,11 @@ class TestWork(unittest.TestCase):
 		// Model the two views of a file after an atomic rename. A single-file
 		// bind mount retains the old inode. A fresh lookup sees the new one.
 		path := filepath.Join(p.Transcript.Path, "live", "auth.json")
+		var before os.FileInfo
+		if shared {
+			before, err = os.Stat(path)
+			require.NoError(t, err)
+		}
 		if mode == "updated" {
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
@@ -823,7 +831,7 @@ class TestWork(unittest.TestCase):
 		require.Eventually(t, func() bool { return recovered.Load() || (mode == "pinned" && attempts.Load() > 0) }, 10*time.Second, 100*time.Millisecond)
 		t.Logf("old bearer rejected=%v new bearer accepted=%v refresh attempted=%v", rejected.Load(), recovered.Load(), attempts.Load() > 0)
 		if mode != "pinned" {
-			if mode == "single-writer" {
+			if writer {
 				require.Equal(t, int32(1), attempts.Load())
 				require.True(t, rejected.Load())
 				saved, err := os.ReadFile(path)
@@ -836,6 +844,15 @@ class TestWork(unittest.TestCase):
 				}
 				require.NoError(t, json.Unmarshal(saved, &auth))
 				require.True(t, auth.Tokens.Access == renewed && auth.Tokens.Refresh == "replacement")
+				if shared {
+					target, err := os.Readlink(path)
+					require.NoError(t, err)
+					require.Equal(t, filepath.Join(home, ".codex", "auth.json"), target)
+					after, err := os.Stat(target)
+					require.NoError(t, err)
+					require.False(t, os.SameFile(before, after))
+					require.True(t, a.Ready(p, l))
+				}
 			} else {
 				require.Zero(t, attempts.Load())
 			}
@@ -850,7 +867,7 @@ class TestWork(unittest.TestCase):
 			require.False(t, recovered.Load())
 		}
 		require.NoError(t, plane.Kill(ctx, p))
-		if mode == "single-writer" {
+		if writer {
 			recovered.Store(false)
 			require.NoError(t, plane.Launch(ctx, p))
 			require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "after restart"}))
@@ -1077,4 +1094,34 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
 
 `, i, data)
+}
+
+func launchReviewed(t *testing.T, ctx context.Context, plane *control.Plane, driver *tmux.Driver, p core.Profile, l backend.Launch) {
+	t.Helper()
+	a := Adapter{}
+	// The only hook in the synthetic home belongs to this test.
+	// Exercise the real readiness check while a test operator reviews the
+	// isolated fixture hook, before delivery is possible.
+	started := make(chan error, 1)
+	go func() { started <- plane.Launch(ctx, p) }()
+	require.Eventually(t, func() bool {
+		pane, _ := driver.Capture(ctx, p.Name)
+		return strings.Contains(pane, "Hooks need review")
+	}, 6*time.Second, 50*time.Millisecond)
+	require.False(t, a.Ready(p, l))
+	pane, err := driver.Capture(ctx, p.Name)
+	require.NoError(t, err)
+	require.Contains(t, pane, "1 hook is new or changed")
+	require.Contains(t, pane, "2. Trust all and continue")
+	// Codex can paint the fixture prompt before it accepts keys. Move only
+	// from the first item and confirm only after observing the second.
+	require.Eventually(t, func() bool {
+		pane, _ := driver.Capture(ctx, p.Name)
+		if strings.Contains(pane, "› 1. Review hooks") && strings.Contains(pane, "1 hook is new or changed") {
+			_ = driver.SendKeys(ctx, p.Name, "Down")
+		}
+		return strings.Contains(pane, "› 2. Trust all and continue")
+	}, 3*time.Second, 200*time.Millisecond)
+	require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
+	require.NoError(t, <-started)
 }

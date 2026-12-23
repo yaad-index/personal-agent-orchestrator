@@ -79,16 +79,23 @@ profile fails if its native login is unavailable.
 
 ## 3. Create the agent
 
-For one agent, leave `account` unset. If you need a pinned workspace or
+For a private login without a pinned workspace or scheduling, leave
+`account` unset. If you need a pinned workspace or
 budget-gated scheduling, [configure a named account](multi-runtime.md#assign-named-chatgpt-accounts)
 before first launch.
+
+For a shared login, [configure the account](#share-your-native-login)
+and set `account: personal` in the template before creating the agent.
 
 Choose **one** of these paths.
 
 - **UI.** Check the configuration and restart the [pao service](running.md)
   to load the template. Open **New agent**, select `codex`, enter
   `research` and leave **Working directory** blank. Review the owner
-  and tags, then save the agent.
+  and tags. If the account names you as its login owner, the draft
+  offers `# share_login: true`. Leave it commented for a private login.
+  Remove the leading `#` and space only if you trust this agent with
+  write access to the service login, settings and history. Save the agent.
 - **Files.** Save the following YAML as `agents/research.yaml`. Pao
   derives the transcript path from the assigned agent home.
 
@@ -109,13 +116,81 @@ grant it for this agent on the running node.
 pao access grant operator --agent research
 ```
 
-## 4. Sign in once for this workdir
+## 4. Choose the login
+
+### Share your native login
+
+For your own configured agents, including scheduled work, use one
+file-backed ChatGPT login under the Linux service user's `$HOME/.codex`.
+If you already use that login in a terminal, keep it. The adapter uses
+this fixed location even if your interactive shell sets `CODEX_HOME`.
+
+Before the first start, add this entry to the `accounts` list in
+`pao.yaml`. Substitute your [workspace ID](multi-runtime.md#assign-named-chatgpt-accounts)
+and PAO user. Choose the budget reader matching your plan.
+
+```yaml
+accounts:
+  - name: personal
+    login_owner: alice
+    workspace_id: 11111111-1111-4111-8111-111111111111
+    metered: true
+    reader: codex-subscription
+```
+
+Set `account: personal` in the Codex template or each participating
+agent file. The account selects a budget and workspace. To use the
+service login, set both of these fields in the individual agent file
+at setup, alongside its name, profile and tags.
+
+```yaml
+user: alice
+share_login: true
+```
+
+Leave `share_login` out for agents with their own login, even on the
+same account. Scheduled work uses the agent's selection. A failed
+private sign-in stops startup without switching to the service login.
+A shared agent cannot start with a different owner or an account
+without `login_owner`.
+
+Check the configuration and restart pao. Start each agent in its own
+assigned home. If the login is missing, follow the printed command once
+as the service user. Review each agent's hook separately. Pao preserves
+an existing private login and refuses to replace it with a link.
+
+To withdraw access, remove `share_login` in the agent editor and save.
+For a hand-edited file, restart pao so it reads the change. Remove agent
+opt-ins before removing the account’s `login_owner`. Pao records the
+authorized session labels in `shared-logins.json` in the node state
+directory. It stops matching sessions and pauses work already assigned
+to those agents before adoption. Only the operator can resume that work.
+Unassigned tasks have no login yet and remain eligible for other agents
+by tag. Pause the schedule too if you want to stop future firings.
+
+Withdrawal leaves the operator’s login and other agents intact. Use a
+fresh workdir for a private login. Pao refuses to treat the old link as
+a private login. Keep the old history private.
+
+**Only enable this for agents you trust with your account.** Each agent
+has its own tmux session, settings and transcripts. Pao links its
+`auth.json` to the service login. Codex needs the parent directory
+writable to renew credentials, so the Codex process can access the service
+user's entire `.codex` directory, including history. Logging out affects
+all agents using it. Simultaneous renewal can interrupt a turn. Stop
+affected agents, check their last edits and login status, and sign in
+again if required before restarting. Pao does not retry edits or switch
+to API billing. A monthly sign-in interval is still unverified.
+
+### Use a private login
+
+Omit `share_login` for separate sign-in per workdir. In either mode, run
 
 ```sh
 pao agent start research
 ```
 
-On a fresh home this first start prepares the private directory and
+When a private login is missing, the first start prepares the directory and
 stops with a login command. The **Agents** page also shows it under
 **Sign-in help**. Run the exact command as the service user in a private
 terminal. Keep any workspace option pao supplied.
@@ -261,7 +336,7 @@ a checkout or changing access.
 
 | Symptom | Check |
 |---|---|
-| Login fails after signing in | Compare the service user, home and `/live` path with **Sign-in help**. Stop the agent, sign in again there and start it. |
+| Login fails after signing in | Compare the service user and login path with **Sign-in help**. Stop the agent, sign in again there and start it. |
 | Codex reached a usage limit | Inspect completed work before retrying. Check `pao budget` for the [account pause](budget.md). A previous balance can still be visible when Codex omits the latest figures. |
 | Codex could not finish the turn | Pao sends a notice to the agent’s stderr destinations when the live transcript records a terminal error. If authorization failed, check sign-in. Inspect the pane and any changes already made before retrying. Pao omits the provider’s error text and does not replay the interrupted input. |
 | Delivery fails a readiness check or pao leaves the pane running without adopting it | Inspect the pane and hook review. If you opened a second conversation in the same session, check completed work before running `pao agent restart research`. This archives the active transcripts and starts a fresh conversation. |

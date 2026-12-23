@@ -171,6 +171,14 @@ func (r *Router) Ensure(ctx context.Context, p core.Profile) (bool, error) {
 	return r.ensureRunning(ctx, p)
 }
 
+// WithLaunchLock serializes a change of login authority with starts for this agent.
+func (r *Router) WithLaunchLock(name string, change func() error) error {
+	lock := r.lockFor(name)
+	lock.Lock()
+	defer lock.Unlock()
+	return change()
+}
+
 // ensureRunning launches the agent if it is not running. It serializes per
 // agent, so two inputs racing for a stopped agent start it once.
 func (r *Router) ensureRunning(ctx context.Context, p core.Profile) (bool, error) {
@@ -178,7 +186,11 @@ func (r *Router) ensureRunning(ctx context.Context, p core.Profile) (bool, error
 	lock.Lock()
 	defer lock.Unlock()
 
-	if _, state, _ := r.reg.Lookup(p.Name); state == core.Running {
+	current, state, ok := r.reg.Lookup(p.Name)
+	if p.LoginOwner != "" && (!ok || current.LoginOwner != p.LoginOwner || current.User != p.User || current.Backend != p.Backend || current.Account != p.Account || current.WorkspaceID != p.WorkspaceID || current.Workdir != p.Workdir) {
+		return false, fmt.Errorf("agent %q no longer has this shared login", p.Name)
+	}
+	if state == core.Running {
 		return false, nil
 	}
 	if err := r.launcher.Launch(ctx, p); err != nil {

@@ -257,6 +257,9 @@ func TestSessionLabelFollowsAccountAndWorkspace(t *testing.T) {
 	label := sessionLabel(p)
 	p.Startup.Command = "updated"
 	assert.Equal(t, label, sessionLabel(p), "startup edits wait for an explicit restart")
+	p.LoginOwner = "alice"
+	assert.NotEqual(t, label, sessionLabel(p))
+	p.LoginOwner = ""
 	p.Account = "second"
 	assert.NotEqual(t, label, sessionLabel(p))
 	p.Account, p.WorkspaceID = "owner", "two"

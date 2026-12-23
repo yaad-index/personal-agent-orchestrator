@@ -39,6 +39,9 @@ type Instance struct {
 	User string `yaml:"user"`
 	// Account overrides the template's account, when set.
 	Account string `yaml:"account"`
+	// ShareLogin selects the account owner's native login for this agent.
+	// An account alone shares only the budget and workspace selection.
+	ShareLogin bool `yaml:"share_login,omitempty"`
 	// Transcript is where the agent's transcript is: its path depends on the
 	// agent's working directory, so it is the agent's own.
 	Transcript struct {
@@ -135,6 +138,7 @@ func ParseInstance(b []byte) (Instance, error) {
 // over it.
 func (in Instance) Resolve(t core.Profile) core.Profile {
 	p := t
+	p.LoginOwner = ""
 	p.Name, p.Tags, p.Workdir, p.User = in.Name, in.Tags, in.Workdir, in.User
 	p.Transcript.Path = in.Transcript.Path
 	p.LogChannel, p.MessagePrefix, p.Levels, p.Budget = in.LogChannel, in.MessagePrefix, in.Levels, in.Budget
@@ -216,6 +220,13 @@ func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, er
 		return core.Profile{}, fmt.Errorf("profile %q is no template in the profiles directory", in.Profile)
 	}
 	p := o.withWorkspace(in.Resolve(t))
+	if in.ShareLogin {
+		account, ok := o.Account(p.Account)
+		if !ok || account.LoginOwner == "" || account.LoginOwner != p.User {
+			return core.Profile{}, errors.New("share_login requires an account with login_owner matching the agent user")
+		}
+		p.LoginOwner = account.LoginOwner
+	}
 	if err := o.resolveHome(&p); err != nil {
 		return core.Profile{}, err
 	}
