@@ -97,7 +97,10 @@ func workspaceOption(p core.Profile) string {
 }
 
 func loginError(p core.Profile) error {
-	home := loginHome(p)
+	home, err := loginHome(p)
+	if err != nil {
+		return err
+	}
 	return fmt.Errorf("ChatGPT login missing or failed for %s. Sign in again with CODEX_HOME=%s codex -c cli_auth_credentials_store=file%s login --device-auth", p.Name, backend.ShellQuote(home), workspaceOption(p))
 }
 

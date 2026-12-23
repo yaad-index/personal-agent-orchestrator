@@ -152,7 +152,8 @@ func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string,
 
 func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace string, managed bool) {
 	t.Helper()
-	dir := loginHome(p)
+	dir, err := loginHome(p)
+	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
 	if managed {

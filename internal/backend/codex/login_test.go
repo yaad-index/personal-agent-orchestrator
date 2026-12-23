@@ -95,3 +95,40 @@ func TestServiceLoginRefusesSubstitution(t *testing.T) {
 	_, err = a.Command(p, l)
 	require.ErrorContains(t, err, "overlaps")
 }
+
+func TestServiceLoginMatchesSessionBinds(t *testing.T) {
+	home := t.TempDir()
+	p, l := fixture(t, home)
+	p.Startup.Command = "codex" + chatLogin
+	p.User, p.LoginOwner, p.Account, p.WorkspaceID = "alice", "alice", "work", "11111111-1111-4111-8111-111111111111"
+	dir := filepath.Join(home, ".codex")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("synthetic"), 0600))
+	a := Adapter{}
+	_, err := a.Command(p, l)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		change func(*core.Profile)
+	}{
+		{"eligible", func(*core.Profile) {}},
+		{"different user", func(q *core.Profile) { q.User = "bob" }},
+		{"no owner", func(q *core.Profile) { q.LoginOwner = "" }},
+		{"no account", func(q *core.Profile) { q.Account = "" }},
+		{"no workspace", func(q *core.Profile) { q.WorkspaceID = "" }},
+		{"API", func(q *core.Profile) { q.Startup.Command = "codex" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := p
+			tc.change(&q)
+			rw, _ := a.SessionBinds(q, home)
+			if tc.name == "eligible" {
+				require.Contains(t, rw, dir)
+				require.NoError(t, checkProfileLogin(q, false))
+			} else {
+				require.NotContains(t, rw, dir)
+				require.Error(t, checkProfileLogin(q, false))
+			}
+		})
+	}
+}

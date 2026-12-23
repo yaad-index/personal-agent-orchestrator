@@ -121,7 +121,7 @@ func (a Adapter) checkSession(p core.Profile) error {
 	return nil
 }
 
-// SessionBinds lets a confined session see only its own Codex home. The
+// SessionBinds exposes the agent home and any opted-in service login. The
 // generated gate definition must remain read-only inside the namespace.
 func (Adapter) SessionBinds(p core.Profile, userHome string) ([]string, []string) {
 	home := filepath.Join(p.Transcript.Path, "live")
@@ -130,7 +130,7 @@ func (Adapter) SessionBinds(p core.Profile, userHome string) ([]string, []string
 		ro = append(ro, path)
 	}
 	rw := []string{home}
-	if p.LoginOwner != "" && p.LoginOwner == p.User && subscription(p) {
+	if usesServiceLogin(p) {
 		// Native refresh atomically renames auth.json in its parent directory.
 		rw = append(rw, filepath.Join(userHome, ".codex"))
 	}

@@ -5,22 +5,39 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// TranscriptDir is anchored at the service home by CheckProfile.
-func loginHome(p core.Profile) string {
+func usesServiceLogin(p core.Profile) bool {
+	return p.LoginOwner != "" && p.LoginOwner == p.User && p.Account != "" && backend.ValidWorkspaceID(p.WorkspaceID) && subscription(p)
+}
+
+func loginHome(p core.Profile) (string, error) {
 	if p.LoginOwner == "" {
-		return filepath.Join(p.Transcript.Path, "live")
+		return filepath.Join(p.Transcript.Path, "live"), nil
 	}
-	return filepath.Join(filepath.Dir(filepath.Dir(p.Transcript.Path)), ".codex")
+	if !usesServiceLogin(p) {
+		return "", errors.New("service login requires a named ChatGPT workspace belonging to login_owner")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(home) {
+		return "", errors.New("service login requires an absolute home directory")
+	}
+	return filepath.Join(home, ".codex"), nil
 }
 
 // Only Codex reads and rotates the credential. Link the one expected file
 // without copying tokens or replacing an existing agent login. Readiness
 // checks must never repair a missing or substituted link.
 func checkProfileLogin(p core.Profile, prepare bool) error {
-	dir := loginHome(p)
+	dir, err := loginHome(p)
+	if err != nil {
+		return err
+	}
 	if p.LoginOwner == "" {
 		return checkLoginFile(dir)
 	}
