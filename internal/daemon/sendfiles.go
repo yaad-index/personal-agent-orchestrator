@@ -56,6 +56,36 @@ func (s fileSender) SendFiles(ctx context.Context, who access.Subject, paths []s
 	return out, nil
 }
 
+// Present implements mcpsrv.FileSender: each path is a regular file of
+// who's own, there now, looked at through the directory it is in as read
+// does. A file that is missing or not who's is refused alike. read checks
+// again as it opens each.
+func (s fileSender) Present(who access.Subject, paths []string) error {
+	for _, p := range paths {
+		notOwned := fmt.Errorf("%s: %w", p, mcpsrv.ErrNotOwned)
+		if who.Kind != access.KindAgent {
+			return notOwned
+		}
+		dir, rel, ok := s.owned.Place(who.Name, p)
+		if !ok {
+			return notOwned
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return notOwned
+		}
+		info, err := root.Stat(rel)
+		_ = root.Close()
+		switch {
+		case err != nil:
+			return notOwned
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("%s: not a file of its own", p)
+		}
+	}
+	return nil
+}
+
 // read reads one of who's own files (ADR-0118 point 4): a regular file of its
 // own, where it really is, through the directory it is in opened as an
 // os.Root, so nothing it reads is past that directory whatever a link says by

@@ -3,6 +3,7 @@ package mcpsrv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -99,8 +100,18 @@ func TestTheGateRulesLetTheFileToolsThroughTheHook(t *testing.T) {
 
 // fakeSender records each send it is asked for.
 type fakeSender struct {
-	got []string
-	err error
+	got     []string
+	err     error
+	missing string
+}
+
+func (f *fakeSender) Present(_ access.Subject, paths []string) error {
+	for _, p := range paths {
+		if p == f.missing {
+			return fmt.Errorf("%s: %w", p, ErrNotOwned)
+		}
+	}
+	return nil
 }
 
 func (f *fakeSender) SendFiles(_ context.Context, who access.Subject, paths []string, text string) (FilesSent, error) {
@@ -152,6 +163,19 @@ func TestSendFileRefusesWhatItCannotSendWithoutAsking(t *testing.T) {
 		assert.True(t, res.IsError, "%v", args)
 	}
 	assert.Empty(t, asked, "refused before the gate")
+	assert.Empty(t, sender.got)
+}
+
+func TestSendFileRefusesAMissingFileBeforeTheGate(t *testing.T) {
+	sender := &fakeSender{missing: "/own/gone.png"}
+	var asked []gate.Request
+	url := serve(t, sampleOps, staticResolver{"agent-tok": access.Agent("boss")},
+		WithGate(recordingGate{allow: true, asked: &asked}), WithFiles(&fakeFiles{}), WithFileSender(sender))
+	res, err := connect(t, url, "agent-tok").CallTool(context.Background(), &mcp.CallToolParams{Name: ToolSendFile, Arguments: map[string]any{"paths": []string{"/own/a.png", "/own/gone.png"}}})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text, "/own/gone.png")
+	assert.Empty(t, asked, "the operator is not asked about a file that is not there")
 	assert.Empty(t, sender.got)
 }
 

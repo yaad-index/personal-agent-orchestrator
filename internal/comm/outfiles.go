@@ -132,6 +132,9 @@ func (l *Layer) SendFiles(ctx context.Context, agent, text string, files []outfi
 // limit and whose it is.
 func (l *Layer) fit(channel string, f outfile.File) (outfile.File, error) {
 	size := int64(len(f.Data))
+	// should the channel not take it as its kind, it goes as a document only
+	// within the document limit in effect here
+	f.DocumentLimit, _, _ = l.FileLimit(channel, config.FileKindDocument)
 	if max, _, _ := l.FileLimit(channel, f.Kind); size <= max {
 		return f, nil
 	}

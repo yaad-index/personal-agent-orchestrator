@@ -35,6 +35,9 @@ type FileSender interface {
 	// SendFiles sends the files at paths, each one who owns, with text, to
 	// who's user, and says where they went.
 	SendFiles(ctx context.Context, who access.Subject, paths []string, text string) (FilesSent, error)
+	// Present refuses a path that is not a file of who's there now, before
+	// the gate is asked about sending it (ADR-0118 point 4).
+	Present(who access.Subject, paths []string) error
 }
 
 // FilesSent is where a send's files went, and what each was.
@@ -141,6 +144,14 @@ func (s *Server) removeFile(ctx context.Context, req *mcp.CallToolRequest, in re
 // mayTouch refuses a path that is not one of who's own files, and then puts
 // the call to the gate, whose deny and ask rules still come first.
 func (s *Server) mayTouch(ctx context.Context, who access.Subject, tool string, input any, paths ...string) error {
+	if err := s.ownsAll(who, paths); err != nil {
+		return err
+	}
+	return s.approveWith(ctx, who, ProxiedAction(tool), input, "")
+}
+
+// ownsAll refuses a path that is not one of who's own files.
+func (s *Server) ownsAll(who access.Subject, paths []string) error {
 	for _, p := range paths {
 		if p == "" {
 			return errors.New("a path is required")
@@ -149,7 +160,7 @@ func (s *Server) mayTouch(ctx context.Context, who access.Subject, tool string, 
 			return fmt.Errorf("%s: %w", p, ErrNotOwned)
 		}
 	}
-	return s.approveWith(ctx, who, ProxiedAction(tool), input, "")
+	return nil
 }
 
 type sendFileInput struct {
@@ -174,7 +185,15 @@ func (s *Server) sendFile(ctx context.Context, req *mcp.CallToolRequest, in send
 	if len(in.Paths) == 0 {
 		return nil, FilesSent{}, errors.New("at least one path is required")
 	}
-	if err := s.mayTouch(ctx, who, ToolSendFile, in, in.Paths...); err != nil {
+	// Each file is there before anyone is asked about sending it; a copy's
+	// new destination may be missing, a file to send may not.
+	if err := s.ownsAll(who, in.Paths); err != nil {
+		return nil, FilesSent{}, err
+	}
+	if err := s.sender.Present(who, in.Paths); err != nil {
+		return nil, FilesSent{}, err
+	}
+	if err := s.approveWith(ctx, who, ProxiedAction(ToolSendFile), in, ""); err != nil {
 		return nil, FilesSent{}, err
 	}
 	sent, err := s.sender.SendFiles(ctx, who, in.Paths, in.Text)

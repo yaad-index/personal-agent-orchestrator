@@ -85,13 +85,19 @@ func TestAFileThatIsMissingOrNotTheAgentsIsRefusedAlike(t *testing.T) {
 		_, err := senderFor(f, l).SendFiles(context.Background(), access.Agent("a"), []string{p}, "")
 		require.Error(t, err, name)
 		assert.ErrorIs(t, err, mcpsrv.ErrNotOwned, name)
+		assert.ErrorIs(t, senderFor(f, l).Present(access.Agent("a"), []string{p}), mcpsrv.ErrNotOwned, "refused before the gate too: %s", name)
 	}
 	mine := filepath.Join(f.work, "mine.txt")
 	require.NoError(t, os.WriteFile(mine, []byte("x"), 0o600))
 	for _, who := range []access.Subject{access.Operator, {Kind: access.KindOperator, Name: "a"}} {
 		_, err := senderFor(f, l).SendFiles(context.Background(), who, []string{mine}, "")
 		assert.ErrorIs(t, err, mcpsrv.ErrNotOwned, "only an agent has files of its own, whatever the name")
+		assert.ErrorIs(t, senderFor(f, l).Present(who, []string{mine}), mcpsrv.ErrNotOwned)
 	}
+	assert.NoError(t, senderFor(f, l).Present(access.Agent("a"), []string{mine}))
+	dir := filepath.Join(f.work, "adir")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	assert.ErrorIs(t, senderFor(f, l).Present(access.Agent("a"), []string{mine, dir}), mcpsrv.ErrNotOwned, "every path, not the first alone")
 	assert.Nil(t, l.got, "nothing sent")
 }
 

@@ -283,6 +283,7 @@ func TestAPhotoPastAPhotosLimitGoesAsADocument(t *testing.T) {
 	got := chs["chat"].sends[0].files
 	assert.Equal(t, config.FileKindDocument, got[0].Kind, "too large for a photo, not for a document")
 	assert.Equal(t, config.FileKindPhoto, got[1].Kind, "within its kind's limit: as itself")
+	assert.Equal(t, int64(2<<20), got[1].DocumentLimit, "each carries the document limit in effect, should the channel refuse its kind")
 
 	atLimit := outfile.New("full.png", append(append([]byte{}, pngData...), make([]byte, 1<<20-len(pngData))...))
 	require.Len(t, atLimit.Data, 1<<20)
