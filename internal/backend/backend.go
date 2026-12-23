@@ -111,9 +111,13 @@ type Start struct {
 // agent home. Files are relative to one directory the adapter keeps.
 // Command is used only with those files mounted for this run.
 type ProjectSettings struct {
-	Dir     string
-	Files   map[string][]byte
-	Command string
+	Dir   string
+	Files map[string][]byte
+	// RecipeMasks names other top-level dot directories this adapter
+	// loads from a checkout. Only provisioned agents see them empty
+	// and read-only. Configured projects retain their own files.
+	RecipeMasks []string
+	Command     string
 }
 
 // Adapter is one backend compiled into the build.

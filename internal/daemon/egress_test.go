@@ -542,7 +542,7 @@ func TestDriverSettingsLifecycle(t *testing.T) {
 	e, _ := autoPlane(t)
 	e.kept = []string{".driver"}
 	p := core.Profile{Name: "auto-local", Workdir: t.TempDir(), AssignedHome: true}
-	project := &backend.ProjectSettings{Dir: ".driver", Command: "with-settings", Files: map[string][]byte{"config": []byte("first"), "rules": []byte("policy")}}
+	project := &backend.ProjectSettings{Dir: ".driver", Command: "with-settings", RecipeMasks: []string{".extra"}, Files: map[string][]byte{"config": []byte("first"), "rules": []byte("policy")}}
 	start := backend.Start{Command: "inline", Project: project}
 	run := filepath.Join(e.drv.Dir, p.Name, "settings")
 	at := filepath.Join(p.Workdir, project.Dir)
@@ -550,6 +550,8 @@ func TestDriverSettingsLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, cmd, "--place '"+run+"="+at+"'")
 	require.Contains(t, cmd, "with-settings")
+	require.NotContains(t, cmd, ".extra", "configured homes retain their own skill directories")
+	require.NoDirExists(t, filepath.Join(p.Workdir, ".extra"))
 	require.NotContains(t, cmd, "inline")
 	for name, data := range project.Files {
 		got, err := os.ReadFile(filepath.Join(run, name))
@@ -622,6 +624,7 @@ func TestProvisionedDriverSettings(t *testing.T) {
 			if name != "skip-worker" {
 				files[".driver/config"] = []byte("repository")
 				files[".driver/hooks"] = []byte("repository")
+				files[".extra/skills/example"] = []byte("repository")
 			}
 			dir, err := prov.Provision(t.Context(), name, workdir.Source{Files: files})
 			require.NoError(t, err)
@@ -631,13 +634,16 @@ func TestProvisionedDriverSettings(t *testing.T) {
 			t.Cleanup(func() { _ = e.stop(name) })
 			p := core.Profile{Name: name, Workdir: dir, Provisioned: true}
 			start := backend.Start{Command: "exit 99", Project: &backend.ProjectSettings{
-				Dir: ".driver", Files: map[string][]byte{"config": []byte("managed")},
+				Dir: ".driver", Files: map[string][]byte{"config": []byte("managed")}, RecipeMasks: []string{".extra"},
 				Command: `set -eu
 test "$(cat AGENTS.md)" = instructions
 test "$(cat .driver/config)" = managed
 test ! -e .driver/hooks
 test ! -w .driver/config
 test ! -w .driver
+test -d .extra
+test -z "$(ls -A .extra)"
+test ! -w .extra
 echo result > output`,
 			}}
 			command, env, err := e.wrapStart(p, start)
@@ -682,4 +688,31 @@ func TestProvisionedDriverSettingsRequireConfinement(t *testing.T) {
 	_, _, err = e.wrapStart(p, start)
 	require.ErrorContains(t, err, "expected a settings directory")
 	require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
+}
+
+func TestRecipeMasks(t *testing.T) {
+	for _, name := range []string{"link", "mount", "../escape", ".other/nested", "project", ".git", ".driver", "duplicate"} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := autoPlane(t)
+			e.kept = []string{".driver"}
+			p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: true}
+			require.NoError(t, e.register(p.Name))
+			masks := []string{name}
+			switch name {
+			case "link":
+				masks = []string{".extra"}
+				require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(p.Workdir, ".extra")))
+			case "mount":
+				masks = []string{".extra"}
+				e.mounts = newTagMounts(config.Orchestrator{Tags: map[string]config.Bundle{"team": {Mounts: []config.TagMount{{Folder: t.TempDir(), Mode: config.MountReadWrite, At: ".extra/skills"}}}}})
+				p.Tags = []string{"team"}
+			case "duplicate":
+				masks = []string{".extra", ".extra"}
+			}
+			start := backend.Start{Project: &backend.ProjectSettings{Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")}, RecipeMasks: masks}}
+			_, _, err := e.wrapStart(p, start)
+			require.ErrorContains(t, err, "agent settings")
+			require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
+		})
+	}
 }

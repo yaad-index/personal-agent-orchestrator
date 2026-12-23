@@ -530,27 +530,15 @@ func (e *egressPlane) homeView(s *confine.Spec, p core.Profile) error {
 // (ADR-0033). Registered tasks can be confined without homeView.
 func (e *egressPlane) placeSettings(spec *confine.Spec, p core.Profile, settings *backend.ProjectSettings, ms []config.Mount) (bool, error) {
 	dir := settings.Dir
-	if !filepath.IsLocal(dir) || filepath.Base(dir) != dir || dir == "." || !slices.Contains(e.kept, dir) || settings.Command == "" || len(settings.Files) == 0 {
+	if !slices.Contains(e.kept, dir) || settings.Command == "" || len(settings.Files) == 0 {
 		return false, errors.New("invalid backend settings directory or command")
 	}
 	if !filepath.IsAbs(p.Workdir) || filepath.Clean(p.Workdir) != p.Workdir {
 		return false, errors.New("expected an absolute, clean agent workdir")
 	}
-	at := filepath.Join(p.Workdir, dir)
-	for _, m := range ms {
-		if under(at, mountPoint(p.Workdir, m)) {
-			return false, fmt.Errorf("mount overlaps settings at %s", at)
-		}
-	}
-	if err := os.Mkdir(at, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return false, err
-	}
-	info, err := os.Lstat(at)
+	at, err := settingsTarget(p.Workdir, dir, ms)
 	if err != nil {
 		return false, err
-	}
-	if !info.IsDir() {
-		return false, fmt.Errorf("expected a settings directory at %s", at)
 	}
 	if !p.Provisioned {
 		entries, err := os.ReadDir(at)
@@ -574,7 +562,46 @@ func (e *egressPlane) placeSettings(spec *confine.Spec, p core.Profile, settings
 		}
 	}
 	spec.Places = append(spec.Places, confine.Place{From: from, At: at})
+	if p.Provisioned && len(settings.RecipeMasks) > 0 {
+		empty := filepath.Join(filepath.Dir(spec.Socket), "empty-settings")
+		if err := os.Mkdir(empty, 0700); err != nil {
+			return false, err
+		}
+		for i, name := range settings.RecipeMasks {
+			if !strings.HasPrefix(name, ".") || name == ".git" || name == dir || slices.Contains(settings.RecipeMasks[:i], name) {
+				return false, errors.New("invalid recipe settings mask")
+			}
+			target, err := settingsTarget(p.Workdir, name, ms)
+			if err != nil {
+				return false, err
+			}
+			spec.Places = append(spec.Places, confine.Place{From: empty, At: target})
+		}
+	}
 	return true, nil
+}
+
+func settingsTarget(workdir, dir string, ms []config.Mount) (string, error) {
+	if !filepath.IsLocal(dir) || filepath.Base(dir) != dir || dir == "." {
+		return "", errors.New("invalid backend settings directory")
+	}
+	at := filepath.Join(workdir, dir)
+	for _, m := range ms {
+		if under(at, mountPoint(workdir, m)) {
+			return "", fmt.Errorf("mount overlaps settings at %s", at)
+		}
+	}
+	if err := os.Mkdir(at, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	info, err := os.Lstat(at)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("expected a settings directory at %s", at)
+	}
+	return at, nil
 }
 
 // program is what of the program p's startup command runs is in home, to be
