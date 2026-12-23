@@ -33,6 +33,8 @@ For Claude Code and Codex, omit both `workdir` and `transcript.path` to let pao 
 
 Use tag mounts to put projects inside this directory in a confined session. For an existing working directory, set `workdir` to its absolute path. The selected adapter computes the transcript path when omitted. Explicit paths still work.
 
+Keep `state_dir/homes` and the assigned directory private to the node user (mode `0700`). If either disappears, becomes a symbolic link or gains group or other permissions, pao refuses new messages, skips skill and mount list updates and leaves a surviving pane running without adopting it on daemon restart. Check the pane for work in progress. Restore the original directories and permissions before restarting the agent. Only a fresh launch creates missing directories.
+
 Several agents can run on one template. To vary a template, copy it under a new name.
 
 A template can also say how its backend gets past a question it stops at while it starts, where no one is at the terminal to answer. pao answers the questions its adapter knows by itself, such as Claude Code's whether to trust the working directory. A template adds the ones its backend asks beyond those. Claude Code's first-run theme picker, for one:

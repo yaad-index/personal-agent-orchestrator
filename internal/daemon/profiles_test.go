@@ -448,7 +448,7 @@ func TestAssignedAgentHomeRefusesLinks(t *testing.T) {
 			path = dir
 		}
 		require.NoError(t, os.Symlink(target, path))
-		require.Error(t, prepareAssignedHome(dir))
+		require.Error(t, checkAssignedHome(core.Profile{AssignedHome: true, Workdir: dir}, true))
 		files, err := os.ReadDir(target)
 		require.NoError(t, err)
 		require.Empty(t, files)

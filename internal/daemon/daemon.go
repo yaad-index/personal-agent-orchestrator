@@ -359,6 +359,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
+		if checkAssignedHome(p, false) != nil {
+			return false
+		}
 		return backends.Table().Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), launch.For(p))
 	}
 	ctlOpts = append(ctlOpts,
@@ -491,6 +494,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		exists, err := term.HasSession(ctx, p.Name)
 		if err != nil || !exists {
 			return err
+		}
+		if err := checkAssignedHome(p, false); err != nil {
+			return fmt.Errorf("check session home for %q: %w", p.Name, err)
 		}
 		return reuse(ctx, p)
 	}}
