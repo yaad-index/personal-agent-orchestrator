@@ -28,14 +28,43 @@ type Files interface {
 // are only those its needs match.
 func WithFiles(f Files) Option { return func(s *Server) { s.files = f } }
 
+// FileSender sends an agent's own files to its user (ADR-0118). The node
+// reads each file, decides what it is, where it goes and whether it may; this
+// package never does.
+type FileSender interface {
+	// SendFiles sends the files at paths, each one who owns, with text, to
+	// who's user, and says where they went.
+	SendFiles(ctx context.Context, who access.Subject, paths []string, text string) (FilesSent, error)
+}
+
+// FilesSent is where a send's files went, and what each was.
+type FilesSent struct {
+	To    string     `json:"to"`
+	Files []SentFile `json:"files"`
+}
+
+// SentFile is one file sent: its name, its type as pao read it, and its size
+// in bytes.
+type SentFile struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Size int64  `json:"size"`
+}
+
+// WithFileSender offers send_file, beside the file tools, to every agent that
+// has them.
+func WithFileSender(f FileSender) Option { return func(s *Server) { s.sender = f } }
+
 // The file tools.
 const (
 	ToolCopyFile   = "copy_file"
 	ToolMoveFile   = "move_file"
 	ToolRemoveFile = "remove_file"
+	ToolSendFile   = "send_file"
 )
 
-// FileTools are the names of the file tools.
+// FileTools are the names of the file tools that act on an agent's files in
+// place. send_file, which sends them out, is offered beside them.
 var FileTools = []string{ToolCopyFile, ToolMoveFile, ToolRemoveFile}
 
 // ErrNotOwned is a file tool's refusal of a path that is not one of the
@@ -121,4 +150,36 @@ func (s *Server) mayTouch(ctx context.Context, who access.Subject, tool string, 
 		}
 	}
 	return s.approveWith(ctx, who, ProxiedAction(tool), input, "")
+}
+
+type sendFileInput struct {
+	Paths []string `json:"paths" jsonschema:"the absolute paths of the files to send, in the order they are shown"`
+	Text  string   `json:"text,omitempty" jsonschema:"optional words to send with them, shown with the first file"`
+}
+
+func (s *Server) addSendFile(srv *mcp.Server) {
+	notDestructive := false
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: ToolSendFile,
+		Description: "Send one or more of your own files to your user: a picture, a voice note, a video or a document, with optional words. " +
+			"It goes to the conversation your user is talking to you in, or else to where your output is bound, or else to your user's own channel; you never choose who or where. " +
+			"pao reads what each file is from its content. It answers with where they went, or why they were refused: a type this node does not send, a file too large, or too many files at once. " +
+			"Only your own files, in your working directory or your inbox, never in .git or your backend's own directory; anything else is refused.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
+	}, s.sendFile)
+}
+
+func (s *Server) sendFile(ctx context.Context, req *mcp.CallToolRequest, in sendFileInput) (*mcp.CallToolResult, FilesSent, error) {
+	who := subject(req)
+	if len(in.Paths) == 0 {
+		return nil, FilesSent{}, errors.New("at least one path is required")
+	}
+	if err := s.mayTouch(ctx, who, ToolSendFile, in, in.Paths...); err != nil {
+		return nil, FilesSent{}, err
+	}
+	sent, err := s.sender.SendFiles(ctx, who, in.Paths, in.Text)
+	if err != nil {
+		return nil, FilesSent{}, err
+	}
+	return nil, sent, nil
 }
