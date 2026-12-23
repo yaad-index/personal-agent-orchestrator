@@ -37,6 +37,10 @@ type Spec struct {
 	// looks for it, such as its ssh directory in a home it otherwise does not
 	// see, and a tag's folder inside an agent's home (ADR-0121 point 5).
 	Places []Place `json:"places,omitempty"`
+	// Policy supplies a read-only system policy directory at an absent
+	// direct child of /etc. Its mount point exists only in this namespace.
+	// The source is hidden. An existing target always blocks startup.
+	Policy *Place `json:"policy,omitempty"`
 	// Forwards are further loopback addresses, inside, carried to sockets on
 	// the host: pao's own surfaces an agent reaches over TCP.
 	Forwards []Forward `json:"forwards,omitempty"`
@@ -94,6 +98,9 @@ func PaneCommand(self string, s Spec, inner string) string {
 			flag = " --place-rw "
 		}
 		b.WriteString(flag + shell.Quote(pl.From+"="+pl.At))
+	}
+	if s.Policy != nil {
+		b.WriteString(" --policy " + shell.Quote(s.Policy.From+"="+s.Policy.At))
 	}
 	for _, f := range s.Forwards {
 		b.WriteString(" --forward " + shell.Quote(f.Addr+"="+f.Socket))

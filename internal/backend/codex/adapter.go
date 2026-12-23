@@ -3,7 +3,6 @@ package codex
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,7 +12,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -420,32 +418,4 @@ func npmBinary(launcher string) (string, error) {
 		}
 	}
 	return "", errors.New("cannot locate a unique native Codex executable in the npm installation")
-}
-
-// gateDefinition is shared by launch and adoption. A change to the
-// command, access flags or timeout requires a new native review.
-func gateDefinition(p core.Profile, l backend.Launch) ([]byte, error) {
-	if l.Hook == "" {
-		return nil, backend.ErrNoHook
-	}
-	if edits(p) || shellEnabled(p) {
-		editFlag := "0"
-		if edits(p) {
-			editFlag = "1"
-		}
-		l.Hook = editHookEnv + "=" + editFlag + " " + l.Hook
-		if shellEnabled(p) {
-			l.Hook = shellHookEnv + "=" + backend.ShellQuote(p.Workdir) + " " + l.Hook
-		}
-	}
-	hook := map[string]any{
-		"type":    "command",
-		"command": l.Hook + " || exit 2",
-		"timeout": max(1, int(l.HookTimeout/time.Second)),
-	}
-	return json.Marshal(map[string]any{
-		"hooks": map[string]any{
-			"PreToolUse": []any{map[string]any{"matcher": ".*", "hooks": []any{hook}}},
-		},
-	})
 }

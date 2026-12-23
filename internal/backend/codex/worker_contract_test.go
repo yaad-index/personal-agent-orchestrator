@@ -56,7 +56,7 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 		return false
 	}
 	hooks := rpc("hooks/list", map[string]any{"cwds": []string{"/work"}})
-	if !verifiedFixtureGate(hooks) {
+	if !fixtureGate().matches(hooks, "/work") {
 		return false
 	}
 	config := rpc("config/read", map[string]any{"cwd": "/work", "includeLayers": true})

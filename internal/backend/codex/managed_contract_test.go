@@ -3,7 +3,6 @@
 package codex
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -43,8 +42,9 @@ func TestManagedConfiguredGate(t *testing.T) {
 // Inspect the same private server the tmux client connects to. A prompt
 // alone is insufficient and SessionStart can run after initial delivery.
 type managedTrial struct {
-	native, socket, command string
-	bound                   os.FileInfo
+	native, socket string
+	gate           gateHook
+	bound          os.FileInfo
 }
 
 func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
@@ -59,50 +59,24 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
 	}
 	m.bound = info
 	hooks := fixtureRPC(t, c, "hooks/list", map[string]any{"cwds": []string{p.Workdir}})
-	return matchesManagedGate(hooks, p.Workdir, m.command)
+	return m.gate.matches(hooks, p.Workdir)
 }
 
-func (m *managedTrial) launch(t *testing.T, p core.Profile, pao string, spec *confine.Spec, cmd string) string {
+func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pao string, spec *confine.Spec, cmd string) string {
 	t.Helper()
 	const system = "/etc/codex"
 	_, err := os.Lstat(system)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	dir := t.TempDir()
-	// Use the exact gate command produced for this workspace. The
-	// managed layer replaces the unreviewed user hook in this trial.
-	raw, err := readSetting(filepath.Join(p.Transcript.Path, "live", "hooks.json"))
+	m.gate, err = launchGate(p, l)
 	require.NoError(t, err)
-	var generated struct {
-		Hooks struct {
-			PreToolUse []struct{ Hooks []struct{ Command string } }
-		}
-	}
-	require.NoError(t, json.Unmarshal(raw, &generated))
-	require.Len(t, generated.Hooks.PreToolUse, 1)
-	hooks := generated.Hooks.PreToolUse[0].Hooks
-	require.Len(t, hooks, 1)
-	m.command = hooks[0].Command
-	require.NotEmpty(t, m.command)
-	policy := fmt.Sprintf(`allow_managed_hooks_only = true
-[features]
-hooks = true
-[[hooks.PreToolUse]]
-matcher = ".*"
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = %q
-timeout = 5
-`, m.command)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.toml"), []byte(policy), 0600))
-	// Cover the staging directory too. The server sees the policy only
-	// through the read-only mount in this disposable namespace.
-	spec.Mask = append(spec.Mask, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.toml"), m.gate.policy(), 0600))
 	shared := fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid())
 	fi, err := os.Lstat(shared)
 	require.NoError(t, err)
 	require.True(t, fi.IsDir())
 	spec.Places = append(spec.Places, confine.Place{From: filepath.Dir(m.socket), At: shared, Write: true})
-	spec.Places = append(spec.Places, confine.Place{From: dir, At: system})
+	spec.Policy = &confine.Place{From: dir, At: system}
 
 	// Keep the adapter's native login preflight and all -c options on
 	// the server, including shell_environment_policy.inherit=core.
@@ -120,10 +94,5 @@ server=$!
 while ! test -S %[2]s; do kill -0 "$server" || exit 1; sleep 0.05; done
 exec %[1]s --no-alt-screen --remote unix://%[2]s`, backend.ShellQuote(m.native), backend.ShellQuote(m.socket), launch)
 
-	// Stand in for a host with a read-only /etc and an empty policy mount
-	// point. Never create it on the machine running this test.
-	pane := confine.PaneCommand(pao, *spec, inner)
-	return "exec bwrap --die-with-parent --unshare-user --bind / / --dev-bind /dev /dev --tmpfs /etc" +
-		" --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group --ro-bind /etc/hosts /etc/hosts" +
-		" --dir /etc/codex --remount-ro /etc -- " + strings.TrimPrefix(pane, "exec ")
+	return confine.PaneCommand(pao, *spec, inner)
 }

@@ -92,15 +92,23 @@ go test -race -tags contract,spike -count=3 -v -run '^TestManagedConfiguredGate$
 ```
 
 This Linux trial runs the assigned-home auto and skip workflow with a
-private app-server and a native `codex --remote` client in tmux. A disposable
-host fixture supplies a read-only `/etc` with an empty Codex directory.
-PAO mounts the test policy there and replaces the daemon directory with a
-private socket directory. The trial skips hosts with an existing Codex
-system policy. It never writes a policy or trust decision on the host.
+private app-server and a native `codex --remote` client in tmux.
+PAO creates the missing `/etc/codex` mount point inside the agent namespace,
+preserves neighboring entries, hides the staging directory and makes both
+the policy and its parent read-only. The daemon socket directory is private.
+The trial skips hosts where `/etc/codex` already exists. The launcher
+refuses to cover any existing entry there, including a dangling symlink.
+No policy or trust decision is written on the host.
 
-Before delivery and after the turn, the fixture checks the socket identity
-and the exact managed PreToolUse command through `hooks/list`. It sends
-no hook approval keys. The build checks that shell commands receive
+The adapter derives the managed policy and the configured agent's
+`hooks.json` from the same launch settings. Before delivery and after
+the turn, the fixture checks the socket identity and compares the
+PreToolUse command and timeout in `hooks/list` with those settings.
+It sends no hook approval keys. The ordinary Go suite checks both
+formats and rejects incomplete or mismatched hook metadata without
+requiring an installed CLI.
+
+The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
 and gate failures apply as in the configured test above.
 
