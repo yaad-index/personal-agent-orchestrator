@@ -1180,8 +1180,24 @@ blocking PreToolUse hook. The reader waits on the empty file. After it
 verifies the primary transcript, it records a digest of the host home,
 working directory and relative transcript path beside the mount source.
 Replay uses a fresh reader and requires that record. A missing, partial
-or mismatched record stops replay. This checks conversation routing and
-reopening the reader. Daemon adoption needs separate verification.
+or mismatched record stops replay. A running reader checks the saved
+record again on each lookup and cannot recreate it after removal.
+
+In the shared layout the second pair of panes stays up across three
+successive daemon processes. Each daemon gets the two launch paths and
+reconstructs the transcript selection from disk. The first two daemons
+recover each conversation through the local watch API. Each posts a new
+prompt through PAO and checks the reply on both the watch and the normal
+message stream. The second also checks that removing the record blocks
+delivery and watch access until the operator restores it. The third
+starts without one record and must adopt only the other agent. Pane IDs
+and process IDs must stay the same throughout.
+
+The contract adapter supplies launch paths and checks transcript readiness.
+The parent keeps the synthetic provider and MCP fixtures running. This
+trial covers daemon adoption and message routing with that adapter.
+Production launch preparation, gate verification, MCP reconnection and
+subscription renewal across daemon restarts remain separate checks.
 
 The production launcher still uses private homes. Sharing native history
 allows trusted local processes to inspect peer files even when PAO routes
