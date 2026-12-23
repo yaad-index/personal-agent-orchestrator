@@ -760,7 +760,7 @@ func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 					e.kept = []string{".driver"}
 					e.binds = nil
 					e.ssh = func(core.Profile) *core.SSHReach { t.Error("manual mode requested auto/skip SSH"); return nil }
-					e.mounts = newTagMounts(mountConfig())
+					e.mounts = newTagMounts(fixed(mountConfig()))
 					return e
 				}
 				e := plane()
