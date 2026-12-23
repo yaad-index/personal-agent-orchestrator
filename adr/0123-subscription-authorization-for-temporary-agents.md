@@ -2,7 +2,7 @@
 
 **Status:** Superseded by ADR-0127
 
-**Superseded-by:** ADR-0127 (a trusted operator's agents of any kind may reuse one native login; lifts this ADR's no-go and its release gates, keeping only the never-fall-back-to-API rule and that pao holds no credential)
+**Superseded-by:** ADR-0127 (a trusted operator's agents of any kind may reuse one native login; lifts this ADR's no-go and its release gates, keeping the safeguards ADR-0127 lists, among them never-fall-back-to-API, pao holding no credential, per-owner consent, and per-agent isolation of home, history and sockets)
 
 **Builds on:** 0004, 0033, 0077, 0111, 0122. **Relates to:** 0121 (Proposed), #596, #597, #598, #608, #609.
 
