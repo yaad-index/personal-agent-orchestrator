@@ -25,10 +25,6 @@ import (
 // until the operator confirms or renames it. The marker file records that the
 // conversion was done; carrying confers only on a node that has it.
 
-// GrantedTools are pao's own tools an agent still reaches by a grant naming
-// the tool, as the governor reaches its propose tool: no bundle carries them.
-var GrantedTools = []string{"propose_command"}
-
 // ConferralMarker is the file in the state directory that records the
 // conversion (ADR-0065 point 14).
 const ConferralMarker = "tags-0065"
@@ -95,8 +91,6 @@ func PlanConferral(cfg *Config) (Conferral, error) {
 			continue
 		}
 		switch _, known := agents[agent]; {
-		case e.Name != "" && slices.Contains(GrantedTools, e.Name):
-			// pao's own tool, still reached by its grant
 		case e.Name != "":
 			c.Refused = append(c.Refused, fmt.Sprintf("agent:%s reaches the tool %s by name; an agent now reaches a tool only by a tag it carries: put the tool in a tag's bundle and the tag on the agent, or revoke the grant", agent, e.Name))
 		case !known:

@@ -26,7 +26,6 @@ These pages are how to set up, run and use a pao node, written from what the cod
 - [Running pao as a service](running.md): systemd, what a restart keeps, and attaching to an agent's terminal.
 - [The management UI](ui.md): each page and what it does.
 - [The command line and chat commands](cli.md): every `pao` command and every `/pao` command.
-- [The governor](governor.md): driving pao in plain words.
 
 What pao does and does not promise about keeping an agent within bounds is in [SECURITY.md](../SECURITY.md).
 
@@ -57,7 +56,6 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 | Liveness for a configured agent, and a quiet-hours notifier | [running](running.md) | [#522](https://github.com/yaad-index/personal-agent-orchestrator/issues/522), [#526](https://github.com/yaad-index/personal-agent-orchestrator/issues/526) |
 | Mesh failover and promotion, and configuration pushed across the mesh | [concepts](concepts.md) | [#525](https://github.com/yaad-index/personal-agent-orchestrator/issues/525), [#527](https://github.com/yaad-index/personal-agent-orchestrator/issues/527) |
 | An agent fetching or quoting a message by id, and platform reactions | [channels](channels.md) | [#523](https://github.com/yaad-index/personal-agent-orchestrator/issues/523) |
-| The governor's removal (ADR-0048) | [governor](governor.md) | [#532](https://github.com/yaad-index/personal-agent-orchestrator/issues/532) |
 | Data sources that a task works on and writes back to | [tasks](tasks.md) | [#518](https://github.com/yaad-index/personal-agent-orchestrator/issues/518), [#531](https://github.com/yaad-index/personal-agent-orchestrator/issues/531) |
 | A task's capability from its tags alone, and an external task manager | [tasks](tasks.md) | [#520](https://github.com/yaad-index/personal-agent-orchestrator/issues/520) |
 | Tasks owned by a person rather than an agent | [tasks](tasks.md) | [#476](https://github.com/yaad-index/personal-agent-orchestrator/issues/476) |

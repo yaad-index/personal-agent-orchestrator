@@ -74,12 +74,11 @@ func TestTheChannelsListedForTheUIHoldNothingButNames(t *testing.T) {
 }
 
 func TestTheTagsOfferedAreThoseKnownHereWithWhatRunsThem(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": "", "gov": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
-		cfg.Orchestrator.Governor.Agent = "gov"
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "a" {
 				cfg.Profiles[i].Tags = []string{"team", "solo", "alice"}
@@ -97,10 +96,10 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatRunsThem(t *testing.T) {
 		{Name: "alice", Held: true, Carried: true},
 		{Name: "orphan", Held: true, Carried: false},
 		{Name: "solo", Held: true, Carried: true},
-		{Name: "steer", Held: true, Carried: false},
+		{Name: "steer", Held: true, Carried: true},
 		{Name: "team", Held: true, Carried: true},
 		{Name: "temp", Held: true, Carried: true},
-	}, got, "known from agents, recipes and grants; the governor runs no task; the operator holds every tag, granted or not (ADR-0068 point 4)")
+	}, got, "known from agents, recipes and grants; a tag only a grant names runs nothing; the operator holds every tag, granted or not (ADR-0068 point 4)")
 }
 
 func TestARecipeThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {

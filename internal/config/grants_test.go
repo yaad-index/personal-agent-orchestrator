@@ -178,3 +178,18 @@ func TestLocalIPIsTheNodeLoopbackOrUnspecified(t *testing.T) {
 	}
 	assert.Equal(t, "pao", n.User())
 }
+
+func TestTheRemovedGovernorKeyIsRefusedByName(t *testing.T) {
+	for _, conf := range []string{
+		"governor:\n  agent: a\n  prefix: /ask\n",
+		"governor: {}\n",
+		"governor:\n",
+	} {
+		_, err := loadNode(t, conf)
+		require.Error(t, err, conf)
+		assert.ErrorIs(t, err, ErrRemovedGovernor, conf)
+		assert.ErrorContains(t, err, "governor: this key was removed", conf)
+	}
+	_, err := loadNode(t, "")
+	require.NoError(t, err, "a node with no governor key loads")
+}

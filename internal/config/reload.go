@@ -80,7 +80,7 @@ var orchestratorReach = map[string]Reach{
 	"Channels":             Reloadable,
 	"MCPUpstreams":         RestartOnly, // each holds a live connection, its credential read from the environment once
 	"Bindings":             RestartOnly, // applied to the channels once, at start
-	"Governor":             RestartOnly, // the channel layer is made around it
+	"RemovedGovernor":      RestartOnly, // must be absent; kept only to name the change
 	"Accounts":             RestartOnly, // the budget book and its readers are made at start
 	"Budget":               RestartOnly, // the budget book polls on the schedule it starts with
 	"Priorities":           Reloadable,

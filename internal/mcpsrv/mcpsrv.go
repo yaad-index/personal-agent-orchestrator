@@ -114,12 +114,6 @@ type Server struct {
 	gate     Gate
 	ops      Operations
 	proxy    Proxy
-	// governor is the node's governor, offered only the tools matching needs;
-	// empty for none.
-	governor string
-	// channels lists the node's channels for the governor; nil for no
-	// list_channels tool.
-	channels func() []ChannelInfo
 
 	// exec is pao's exec tool; nil for none.
 	exec Exec
@@ -175,8 +169,6 @@ type offer struct {
 
 	mu      sync.Mutex
 	proxied map[string]upstream.Tool
-	// propose says whether the propose tool is on the server.
-	propose bool
 }
 
 // Proxy is the upstream servers' tools pao offers as its own (ADR-0024).
@@ -198,25 +190,6 @@ type Option func(*Server)
 // success. A session lives only in the process that opened it, so such an
 // answer shows the agent holds a link to this run of pao.
 func WithAnswered(f func(agent string)) Option { return func(s *Server) { s.answered = f } }
-
-// WithGovernor names the node's governor (ADR-0031). Of pao's own tools it is
-// offered only those matching a request needs, list_agents and list_recipes,
-// besides the proposal tool its grant gives it. Every other call is refused it
-// anyway; a tool it cannot use is not shown, so its model is not invited to try.
-func WithGovernor(agent string) Option { return func(s *Server) { s.governor = agent } }
-
-// WithChannels offers the governor list_channels, answered by list. No other
-// subject is offered it.
-func WithChannels(list func() []ChannelInfo) Option {
-	return func(s *Server) { s.channels = list }
-}
-
-func (s *Server) isGovernor(who access.Subject) bool {
-	return s.governor != "" && who.Kind == access.KindAgent && who.Name == s.governor
-}
-
-// governorTools are pao's own tools the governor is offered.
-var governorTools = map[string]bool{"list_agents": true, "list_recipes": true}
 
 // WithAuthorizer sets the access seam. The default is operator-only.
 func WithAuthorizer(a access.Authorizer) Option { return func(s *Server) { s.auth = a } }
@@ -297,22 +270,16 @@ func (s *Server) offerFor(who access.Subject) *offer {
 	if !ok {
 		srv := mcp.NewServer(&mcp.Implementation{Name: "pao", Version: "0"}, nil)
 		s.addTools(srv)
-		if s.tasks != nil && !s.isGovernor(who) {
+		if s.tasks != nil {
 			s.addTaskTools(srv)
 		}
-		if s.triggers != nil && !s.isGovernor(who) {
+		if s.triggers != nil {
 			s.addTriggerTools(srv)
 		}
-		if s.files != nil && who.Kind == access.KindAgent && !s.isGovernor(who) {
+		if s.files != nil && who.Kind == access.KindAgent {
 			s.addFileTools(srv)
 			if s.sender != nil {
 				s.addSendFile(srv)
-			}
-		}
-		if s.isGovernor(who) {
-			srv.RemoveTools(s.notGovernorTools()...)
-			if s.channels != nil {
-				mcp.AddTool(srv, listChannelsTool, s.listChannels)
 			}
 		}
 		o = &offer{srv: srv, proxied: map[string]upstream.Tool{}}
@@ -345,14 +312,6 @@ func (s *Server) sync(ctx context.Context, who access.Subject, o *offer) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if may := s.mayPropose(who); may != o.propose {
-		if may {
-			mcp.AddTool(o.srv, proposeTool, s.propose)
-		} else {
-			o.srv.RemoveTools(ToolPropose)
-		}
-		o.propose = may
-	}
 	var gone []string
 	for name := range o.proxied {
 		if _, ok := want[name]; !ok {

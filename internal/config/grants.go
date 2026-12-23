@@ -69,6 +69,11 @@ func (n Node) local(host string) bool {
 // grants it expects.
 var ErrRemovedCommandGrants = errors.New("command_grants: this key was removed (ADR-0074): a tag now names the hosts it reaches and the commands it may run there under tags.<tag>.exec {hosts, allow, deny}, and each host's connection (port, shell, key, known_hosts) is under hosts.<user@address>")
 
+// ErrRemovedGovernor is a configuration that still names governor, which
+// ADR-0048 removed: refused, so an operator learns that /gpao no longer reaches
+// an agent rather than finding it silently unanswered.
+var ErrRemovedGovernor = errors.New("governor: this key was removed with the governor (ADR-0048): run the /pao command directly, or set the node up from the UI, and delete the governor block")
+
 // validateHosts checks each host the exec tool reaches, keyed by
 // user@address, and the connection to it. A host that is the node itself, as
 // pao's own user, is refused: a command run as that user could read the

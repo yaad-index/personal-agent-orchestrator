@@ -108,14 +108,12 @@ func entry(t task.Task, err error) (local.TaskJSON, error) {
 	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
-// taskFleet is the node's agents as dispatch sees them: this node's agents, but
-// never the governor, which translates commands and runs no work.
+// taskFleet is the node's agents as dispatch sees them: this node's agents.
 type taskFleet struct {
 	reg *registry.Registry
 	// turns delivers pao's message about a task, starting the agent's turn
 	// for the task's owner (ADR-0088).
-	turns    taskTurns
-	governor string
+	turns taskTurns
 }
 
 // taskTurns delivers pao's message about a task of owner's to an agent.
@@ -127,7 +125,7 @@ func (f taskFleet) Candidates() []task.Candidate {
 	var out []task.Candidate
 	for _, a := range f.reg.All() {
 		p := a.Profile
-		if p.Node != "" || (f.governor != "" && p.Name == f.governor) {
+		if p.Node != "" {
 			continue
 		}
 		out = append(out, task.Candidate{Name: p.Name, Tags: p.Tags, Account: p.Account, Budget: p.Budget, Running: a.State == core.Running})

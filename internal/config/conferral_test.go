@@ -117,18 +117,18 @@ func TestATagWithAnExecBlockConfersTheExecTool(t *testing.T) {
 	assert.ErrorContains(t, err, "boss:lab", "a tag with an exec block carries the exec tool, so carrying it is a collision too")
 }
 
-func TestTheGovernorsProposeGrantIsKeptAndATaglessAgentGetsTags(t *testing.T) {
-	path := conferralNode(t, `{"version":1,"grants":[{"subject":"agent:gov","kind":"tool","name":"propose_command"},{"subject":"agent:boss","kind":"tool","tag":"ha"}]}`, "",
-		map[string]string{"gov": "name: gov\nprofile: cc\ntranscript:\n  path: /t/g\n", "boss": "name: boss\nprofile: cc\ntranscript:\n  path: /t/b\n"})
+func TestATaglessAgentGetsTags(t *testing.T) {
+	path := conferralNode(t, `{"version":1,"grants":[{"subject":"agent:boss","kind":"tool","tag":"ha"}]}`, "",
+		map[string]string{"boss": "name: boss\nprofile: cc\ntranscript:\n  path: /t/b\n"})
 	dir := filepath.Dir(path)
 	_, err := Migrate(path)
-	require.NoError(t, err, "the propose grant is no conversion to refuse")
+	require.NoError(t, err)
 	b, err := os.ReadFile(filepath.Join(dir, "agents", "boss.yaml"))
 	require.NoError(t, err)
 	assert.Equal(t, "name: boss\nprofile: cc\ntags: [ha]\ntranscript:\n  path: /t/b\nuser: op\n", string(b), "tags placed after name and profile")
 	store, err := grants.Open(filepath.Join(dir, "state", "grants.json"))
 	require.NoError(t, err)
-	assert.Equal(t, []grants.Entry{{Subject: "agent:gov", Kind: "tool", Name: "propose_command"}}, store.Document().Grants)
+	assert.Empty(t, store.Document().Grants, "the tool-tag grant became the tag")
 }
 
 func TestSetAgentModeKeepsTheRestOfTheFile(t *testing.T) {

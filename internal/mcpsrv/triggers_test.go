@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,14 +39,13 @@ func (f fakeTriggers) FireForOperator(_ context.Context, who access.Subject, nam
 	return f.fired, f.err
 }
 
-func TestTheTriggerToolsAreOfferedWithTriggersToEveryoneButTheGovernor(t *testing.T) {
-	res := staticResolver{"g": access.Agent("governor"), "b": access.Agent("boss")}
-	url := serve(t, sampleOps, res, WithAuthorizer(access.Matrix{Grants: grantList{governorMayPropose}}), WithGovernor("governor"), WithTriggers(newFakeTriggers()))
+func TestTheTriggerToolsAreOfferedWithTriggers(t *testing.T) {
+	res := staticResolver{"b": access.Agent("boss")}
+	url := serve(t, sampleOps, res, WithTriggers(newFakeTriggers()))
 	got := listed(t, connect(t, url, "b"))
 	for _, name := range TriggerTools {
 		assert.Contains(t, got, name)
 	}
-	assert.ElementsMatch(t, []string{"list_agents", "list_recipes", ToolPropose}, slices.Collect(maps.Keys(listed(t, connect(t, url, "g")))))
 
 	url = serve(t, sampleOps, res)
 	for _, name := range TriggerTools {

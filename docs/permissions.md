@@ -219,7 +219,7 @@ A configured agent's working directory is whatever its file names. Give it a dir
 
 What is sent to an agent is kept in its inbox, a directory of its own in pao's state, outside its working directory. The agent owns its inbox as it owns its working directory, under the same rules (ADR-0086). Another agent's inbox, and the rest of pao's state, stay gated.
 
-pao offers every agent but the governor three tools for its own files, which run unasked:
+pao offers every agent three tools for its own files, which run unasked:
 
 - `copy_file` copies one file, any content, to a new path: an attachment from the inbox into the working directory, say. The copy keeps the file's mode.
 - `move_file` moves one file to a new path.
@@ -231,4 +231,4 @@ Media in the inbox is still removed after `inbox_days`, wherever in the inbox th
 
 ### Sending its files to its user
 
-Every agent but the governor also has `send_file`, which sends one or more of its own files to its user, with optional words (ADR-0118). Unlike the three above it doesn't run unasked: it's green, so it runs in `auto` mode and is asked in `ask` mode, like any green tool. A group in `gate.groups` naming `pao.send_file` changes its level. A path that isn't one of the agent's own files is refused, not asked, whether the file is missing or someone else's. [Channels](channels.md#files-an-agent-sends-its-user) has where the files go and what may be sent.
+Every agent also has `send_file`, which sends one or more of its own files to its user, with optional words (ADR-0118). Unlike the three above it doesn't run unasked: it's green, so it runs in `auto` mode and is asked in `ask` mode, like any green tool. A group in `gate.groups` naming `pao.send_file` changes its level. A path that isn't one of the agent's own files is refused, not asked, whether the file is missing or someone else's. [Channels](channels.md#files-an-agent-sends-its-user) has where the files go and what may be sent.

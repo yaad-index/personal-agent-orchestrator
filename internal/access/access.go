@@ -192,10 +192,6 @@ type Matrix struct {
 	// reaches a tool only through them, never through a grant; nil leaves
 	// tools to grants, as before the conversion.
 	Carries func(agent string) []string
-	// Granted are the tools an agent still reaches by a grant naming the tool:
-	// pao's own tools that no bundle carries, such as the governor's propose
-	// tool.
-	Granted func(tool string) bool
 	// Launched reports whether s launched the temporary agent of that name,
 	// which it then reaches while the agent exists (ADR-0078). Nil reaches
 	// nothing by launching.
@@ -207,7 +203,7 @@ func (m Matrix) Allow(s Subject, _ Action, r Resource) bool {
 	if _, err := ParseSubject(s.String()); err != nil {
 		return false
 	}
-	if s.Kind == KindAgent && r.Kind == ResourceTool && m.Carries != nil && (m.Granted == nil || !m.Granted(r.Name)) {
+	if s.Kind == KindAgent && r.Kind == ResourceTool && m.Carries != nil {
 		for _, t := range m.Carries(s.Name) {
 			if slices.Contains(r.Tags, t) {
 				return true

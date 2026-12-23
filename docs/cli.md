@@ -33,7 +33,6 @@ refresh and pao does not poll the provider.
 | `pao mesh keygen <config>` | Make this node's mesh key and print its fingerprint. |
 | `pao mesh show <config>` | Show this node's identity and the nodes the mesh document lists. |
 | `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
-| `pao governor instructions <config>` | Print the governor's instructions, for its instructions file. |
 
 **Agents.**
 
@@ -105,4 +104,4 @@ In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot s
 | `/pao stream`, `bind`, `unbind`, `bindings` | Send an agent's output somewhere, and list where it goes. |
 | `/pao view <agent> pause\|resume`, `/pao log <agent> pause\|resume` | Hold or release an agent's output, or its log channel. |
 
-Three more are not `/pao` commands: `/register <secret>` answers an invitation, `/claim <token>` makes a conversation a channel defined in the UI, and `/gpao <request>` asks the governor ([governor.md](governor.md)).
+Two more are not `/pao` commands: `/register <secret>` answers an invitation, and `/claim <token>` makes a conversation a channel defined in the UI.

@@ -180,7 +180,7 @@ func TestAnAgentsOwnerTagIsItsUser(t *testing.T) {
 		return CheckOwnerTag(core.Profile{Name: "a", User: user, Tags: tags}, human)
 	}
 	assert.NoError(t, check("alice", "alice", "main", "team"))
-	assert.NoError(t, check("", "team"), "no user:, no owner tag: the governor, a shared agent")
+	assert.NoError(t, check("", "team"), "no user:, no owner tag: a shared agent")
 	assert.NoError(t, check("carol", "carol"), "user:'s own tag, though no subject of that name is on this node yet")
 	assert.ErrorContains(t, check("alice", "alice", "bob"), "2 owner tags")
 	assert.ErrorContains(t, check("", "bob"), `owner tag "bob" but has no user:`)

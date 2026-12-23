@@ -139,17 +139,6 @@ func TestAFailedDeliveryLeavesTheTurnAsItWas(t *testing.T) {
 	assert.Equal(t, map[string]map[string][]string{"team": {"-5": {"the group's"}}}, taken(chs), "a failed task's message leaves the conversation's turn")
 }
 
-// A task's turn has no one to propose to: a proposal is never put into the
-// conversation that spoke to the agent before the task.
-func TestATaskTurnHasNoOneToProposeTo(t *testing.T) {
-	l, _, chs := teamSetup(t)
-	inTeam(t, l, "hi")
-	forTask(t, l, "a", access.Operator)
-	_, err := l.Propose(context.Background(), "a", core.Message{Sender: "pao", Text: "remember this?"})
-	require.Error(t, err)
-	assert.Empty(t, taken(chs))
-}
-
 // A turn that moved while a delivery was on its way is left as it is when
 // that delivery fails: a task's turn begun meanwhile by a failed message from
 // a channel, and a conversation's begun meanwhile by a failed task message.
@@ -179,7 +168,7 @@ func TestAFailedDeliveryLeavesATurnBegunMeanwhile(t *testing.T) {
 	r.atRoute = func(core.Message) {
 		l.mu.Lock()
 		delete(l.tasked, "a")
-		l.origins["a"] = turn{at: origin{channel: "team", conversation: "-5"}, requester: "alice"}
+		l.origins["a"] = turn{at: origin{channel: "team", conversation: "-5"}}
 		l.mu.Unlock()
 	}
 	results := l.DeliverForTask(context.Background(), core.Profile{Name: "a"}, core.Message{Sender: "pao", Text: "lost"}, access.Operator)

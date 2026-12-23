@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
@@ -26,6 +24,12 @@ import (
 // as ADR-0068 point 6 amends it, at the call: a one-off carries its recipe's
 // tags and its task's, which it was started with, and only while it works the
 // task.
+
+// grantsOf is a grant list by subject.
+type grantsOf map[string][]access.Grant
+
+func (g grantsOf) Of(s access.Subject) []access.Grant { return g[s.String()] }
+
 func TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "boss", Tags: []string{"ha", "alice"}}))
@@ -95,17 +99,6 @@ func TestANodeWithAnAgentsToolGrantDoesNotStartUnconverted(t *testing.T) {
 	err := conferralGate(cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "agent:boss holds tool-tag grants ha, which become tags on it")
-}
-
-func TestTheGovernorStillReachesItsProposeToolByGrant(t *testing.T) {
-	assert.Contains(t, config.GrantedTools, mcpsrv.ToolPropose, "the list names pao's own tool")
-	m := access.Matrix{
-		Grants:  grantsOf{"agent:gov": {{Subject: access.Agent("gov"), Kind: access.ResourceTool, Name: mcpsrv.ToolPropose}}},
-		Granted: func(tool string) bool { return slices.Contains(config.GrantedTools, tool) },
-		Carries: func(string) []string { return nil },
-	}
-	assert.True(t, m.Allow(access.Agent("gov"), access.CallTool, access.ToolResource(mcpsrv.ToolPropose, nil)))
-	assert.False(t, m.Allow(access.Agent("bee"), access.CallTool, access.ToolResource(mcpsrv.ToolPropose, nil)), "only by its grant")
 }
 
 // TestAOneOffReachesOnlyWhatItsTasksTagsCarry runs ADR-0065 point 8 on a real

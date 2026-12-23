@@ -3,8 +3,6 @@ package mcpsrv
 import (
 	"context"
 	"errors"
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 
@@ -107,16 +105,15 @@ func (f fakeTasks) PromoteForOperator(_ context.Context, who access.Subject, id 
 
 func newFakeTasks() fakeTasks { return fakeTasks{calls: &[]string{}, news: &[]task.New{}} }
 
-func TestTheTaskToolsAreOfferedWithTasksToEveryoneButTheGovernor(t *testing.T) {
-	res := staticResolver{"g": access.Agent("governor"), "b": access.Agent("boss"), "op": access.Operator}
-	url := serve(t, sampleOps, res, WithAuthorizer(access.Matrix{Grants: grantList{governorMayPropose}}), WithGovernor("governor"), WithTasks(newFakeTasks()))
+func TestTheTaskToolsAreOfferedWithTasks(t *testing.T) {
+	res := staticResolver{"b": access.Agent("boss"), "op": access.Operator}
+	url := serve(t, sampleOps, res, WithTasks(newFakeTasks()))
 	for _, who := range []string{"b", "op"} {
 		got := listed(t, connect(t, url, who))
 		for _, name := range TaskTools {
 			assert.Contains(t, got, name, who)
 		}
 	}
-	assert.ElementsMatch(t, []string{"list_agents", "list_recipes", ToolPropose}, slices.Collect(maps.Keys(listed(t, connect(t, url, "g")))), "the governor runs no work")
 
 	url = serve(t, sampleOps, res)
 	for _, name := range TaskTools {

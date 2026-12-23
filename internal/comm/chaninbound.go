@@ -434,21 +434,6 @@ func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subjec
 		return ChannelResult{Reply: ReplyNotACommand}, l.reject(in, RecordMessage, "press not a command", in.Raw)
 	}
 
-	if in.Press {
-		defer l.closeProposal(in.Channel, in.Pressed)
-	}
-
-	// A /gpao request is pao's too: it goes to the governor alone, and leaves the
-	// sender's last address as it was.
-	_, toGovernor := l.governorRequest(in.Text)
-	if toGovernor {
-		target, request, reply := l.toGovernor(ctx, in.Text, subject)
-		if reply != "" {
-			return ChannelResult{Reply: reply}, nil
-		}
-		in.Target, in.Text = target, request
-	}
-
 	// A /pao command is pao's, whatever the target the adapter brings (ADR-0026
 	// point 1). One that addresses an agent or a tag routes its message there.
 	var addressed *core.Target
@@ -482,10 +467,8 @@ func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subjec
 		}
 	}
 	// A channel reaches its own agent and no other (ADR-0058 point 4).
-	if !toGovernor {
-		if reply := l.onlyItsAgent(in.Channel, target); reply != "" {
-			return ChannelResult{Reply: reply}, nil
-		}
+	if reply := l.onlyItsAgent(in.Channel, target); reply != "" {
+		return ChannelResult{Reply: reply}, nil
 	}
 	d, err := l.ReceiveAsOperator(ctx, Inbound{
 		Source:       in.Channel,
@@ -563,25 +546,12 @@ func (l *Layer) later(channel, subject string) func(context.Context, string) {
 	}
 }
 
-// CommandAsOperator runs a /pao command, or passes a /gpao request to the
-// governor, from the operator at a channel that
+// CommandAsOperator runs a /pao command from the operator at a channel that
 // routes as the operator without an identity binding, such as the node's local
 // channel. A command that addresses an agent or a tag is routed as the operator's
 // message; any other command's answer is returned as reply, for the sender alone.
 // ok is false when in.Text is not a command.
 func (l *Layer) CommandAsOperator(ctx context.Context, in Inbound) (reply string, d *Delivery, ok bool, err error) {
-	if _, isRequest := l.governorRequest(in.Text); isRequest {
-		target, request, reply := l.toGovernor(ctx, in.Text, in.Sender)
-		if reply != "" {
-			return reply, nil, true, nil
-		}
-		in.Target, in.Text = target, request
-		got, err := l.ReceiveAsOperator(ctx, in)
-		if err != nil {
-			return "", nil, true, err
-		}
-		return "", &got, true, nil
-	}
 	if !command.Is(in.Text) {
 		return "", nil, false, nil
 	}

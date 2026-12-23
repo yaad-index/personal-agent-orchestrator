@@ -860,36 +860,6 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 	defaultIs(t, n, "team", "")
 }
 
-func TestAGovernorRequestFromChatIsAnsweredToTheRequesterAlone(t *testing.T) {
-	const person, group = 4242, pairGroup
-	p := startPair(t, map[string]string{"bee": "", "gov": ""}, func(_, _ string, cfg *config.Config) {
-		cfg.Orchestrator.Governor = config.Governor{Agent: "gov"}
-	})
-	n, svc, gsvc := p.n, p.svc, p.gsvc
-	ctx := context.Background()
-	_, _, _ = n, svc, ctx
-
-	gsvc.push(groupUpdate(2, 11, person, group, "/gpao pause the bee"))
-	assert.Equal(t, "[gov]: echo: [alice]: pause the bee", lineWith(t, gsvc, group, "pause the bee"), "the governor's answer, in the group it was asked in")
-	assert.Nil(t, svc.sentWith(person, "echo: [alice]: pause the bee"), "and not privately")
-
-	svc.push(chatUpdate(3, 12, person, "/gpao list the agents"))
-	lineWith(t, svc, person, "echo: [alice]: list the agents")
-
-	svc.push(chatUpdate(4, 13, person, "/pao stream gov"))
-	assert.Equal(t, `[pao]: bad request: agent "gov" is the governor: what it says goes only where it was asked`, lineWith(t, svc, person, "is the governor"))
-	svc.push(chatUpdate(5, 14, person, "/pao bind gov group:team"))
-	refusal := `[pao]: agent "gov" is the governor: what it says goes only where it was asked`
-	require.Eventually(t, func() bool {
-		for _, s := range svc.texts(person) {
-			if s == refusal {
-				return true
-			}
-		}
-		return false
-	}, 10*time.Second, 20*time.Millisecond, "the bind is refused in the operation's words")
-}
-
 func TestAPressOfACommandWithAListIsAnsweredInThePressersPrivateChat(t *testing.T) {
 	svc := &service{}
 	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
@@ -913,43 +883,6 @@ func TestAPressOfACommandWithAListIsAnsweredInThePressersPrivateChat(t *testing.
 		"the command ran as the presser, and its whole answer is a message in the presser's chat")
 	require.Eventually(t, func() bool { return len(svc.calls("answerCallbackQuery")) == 1 }, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, "[pao]: done: the answer is in your private chat with the bot", svc.calls("answerCallbackQuery")[0]["text"])
-}
-
-func TestANoticeAboutTheGovernorGoesToItsRequesterAlone(t *testing.T) {
-	svc := &service{}
-	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
-	t.Cleanup(ts.Close)
-	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
-	const alice, bob, group = 4242, 4343, -700
-
-	n := startNodeWith(t, map[string]string{"gov": neverReady}, func(_, _ string, cfg *config.Config) {
-		cfg.Orchestrator.Governor = config.Governor{Agent: "gov"}
-		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
-		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: strconv.Itoa(group),
-			Groups: []config.Group{{ID: strconv.Itoa(group), Name: "team", Members: config.MembersOperators}}}}
-	}, func(o *Options) { o.Adapters = builtin.Table() })
-	ctx := context.Background()
-
-	for i, who := range []struct {
-		name string
-		id   int
-	}{{"alice", alice}, {"bob", bob}} {
-		if who.name == "alice" {
-			require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
-		} else {
-			require.NoError(t, n.client.AddSubject(ctx, who.name))
-		}
-		inv, err := n.client.Invite(ctx, who.name, time.Hour)
-		require.NoError(t, err)
-		svc.push(chatUpdate(1+i, 10+i, who.id, "/register "+inv.Secret))
-		lineWith(t, svc, float64(who.id), "registered.")
-		require.NoError(t, n.client.SetOperator(ctx, who.name, true))
-	}
-
-	svc.push(groupUpdate(3, 12, alice, group, "/gpao pause the bee"))
-	lineWith(t, svc, alice, `agent "gov" is not ready`)
-	assert.Nil(t, svc.sentWith(bob, `agent "gov" is not ready`), "the other operator is not shown it")
-	assert.Nil(t, svc.sentWith(group, `agent "gov" is not ready`), "nor the group it was asked in")
 }
 
 // pair is a node with two chat channels, as a test needs that shows a private

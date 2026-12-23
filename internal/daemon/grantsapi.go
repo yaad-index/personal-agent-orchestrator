@@ -3,13 +3,11 @@ package daemon
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 )
 
@@ -56,7 +54,7 @@ func (a grantsAPI) Grants(_ context.Context, subject string) (local.GrantsJSON, 
 // (ADR-0065 point 2), so a tool grant to an agent is refused, with what to do
 // instead; a person's grants to tools stay (point 3).
 func (a grantsAPI) AddGrant(_ context.Context, g local.GrantJSON) (local.GrantChangeJSON, error) {
-	if agent, ok := strings.CutPrefix(g.Subject, "agent:"); ok && g.Kind == string(access.ResourceTool) && !slices.Contains(config.GrantedTools, g.Name) {
+	if agent, ok := strings.CutPrefix(g.Subject, "agent:"); ok && g.Kind == string(access.ResourceTool) {
 		what := "tag " + g.Tag
 		if g.Name != "" {
 			what = "a tag whose bundle holds the tool " + g.Name

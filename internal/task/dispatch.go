@@ -28,8 +28,7 @@ type Candidate struct {
 
 // Fleet is the node's agents as dispatch sees them.
 type Fleet interface {
-	// Candidates are the agents work may be dispatched to on this node. The
-	// governor is never one: it runs no work.
+	// Candidates are the agents work may be dispatched to on this node.
 	Candidates() []Candidate
 	// Deliver hands text to the agent as a message from pao about a task of
 	// owner's, as grants name the owner: what the agent says to it is for the

@@ -24,8 +24,7 @@ type Files interface {
 	Remove(ctx context.Context, who access.Subject, path string) error
 }
 
-// WithFiles offers the file tools to every agent but the governor, whose tools
-// are only those its needs match.
+// WithFiles offers the file tools to every agent.
 func WithFiles(f Files) Option { return func(s *Server) { s.files = f } }
 
 // FileSender sends an agent's own files to its user (ADR-0118). The node
