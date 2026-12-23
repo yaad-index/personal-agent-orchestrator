@@ -207,10 +207,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	proxy.Handles = handles.Handle
 	formats := drivers.TranscriptReaders()
 	retirer := &agenthandle.Retirer{Ledger: handles, Upstreams: proxy}
-	for _, p := range cfg.Profiles {
-		if _, ok := formats[p.Transcript.Format]; !ok {
-			return fmt.Errorf("agent %q: unknown transcript format %q", p.Name, p.Transcript.Format)
-		}
+	if err := checkTranscripts(cfg, formats); err != nil {
+		return err
 	}
 
 	reg := registry.New()
