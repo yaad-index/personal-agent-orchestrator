@@ -542,6 +542,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		a.endpoint = direct.URL + "/v1"
 		env = []string{"OPENAI_API_KEY=" + providerKey}
 	}
+	if mode == "memory-extract" || modes != nil && modes.memoryFact != "" {
+		p.Startup.Command += memoryOption
+	}
 	if editing || reading {
 		if !native {
 			// Use a model with a native patch tool in the fixture CLI catalog.

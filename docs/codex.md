@@ -356,7 +356,16 @@ for more details.
 
 ## Native memory
 
-Each configured agent gets private Codex memory by default, including
+Native memory is off by default. To authorize extra model requests for
+one configured agent, add `--enable memories` to its startup command
+after the login and model options and before any sandbox options. For
+example, use `codex -c forced_login_method=chatgpt --enable memories`
+with a ChatGPT login. Restart the agent to apply the change. To turn it
+off, remove the option and any memory tag and restart the agent.
+A memory tag alone cannot enable memory. A launch with a memory mount
+and no opt-in is refused. Managed workers do not support this option.
+
+With memory enabled, the agent has private memory by default, including
 when a schedule sends it work. Sharing a ChatGPT login does not share
 memory. Codex 0.179.0 reads an existing summary at startup and can
 extract memories from older threads on a later launch after they have
@@ -379,6 +388,11 @@ at a time. Each writer can replace summaries and raw notes. Treat the
 whole folder as sensitive model input. Use only trusted writers and keep
 links and special files out of the folder. Startup checks cannot prevent
 changes by another process after launch.
+
+While memory stays enabled in the same folder, earlier rollouts remain
+in the live sessions directory across launches for extraction. They
+retain conversation text on disk. Disabling memory archives the sessions
+and database on the next launch and leaves private notes on disk.
 
 Removing the tag unmounts the folder and restarts the agent with its
 previous private memory. A folder change archives the old sessions and

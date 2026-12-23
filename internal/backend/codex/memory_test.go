@@ -13,6 +13,7 @@ import (
 func TestMemoryScope(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	p.Mode = core.ModeAuto
+	p.Startup.Command += memoryOption
 	dir := p.Transcript.Path
 	live := filepath.Join(dir, "live")
 	memories := filepath.Join(live, "memories")
@@ -72,6 +73,7 @@ func TestMemoryScope(t *testing.T) {
 func TestRejectUnsafeMemory(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	p.Mode = core.ModeAuto
+	p.Startup.Command += memoryOption
 	a := Adapter{}
 	_, err := a.Command(p, l)
 	require.NoError(t, err)
@@ -90,4 +92,32 @@ func TestRejectUnsafeMemory(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(p.Transcript.Path, indexName)))
 	_, err = (Reader{}).LocateTranscript(p.Transcript.Path)
 	require.Error(t, err)
+}
+
+func TestMemoryRequiresOptIn(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	p.Mode = core.ModeAuto
+	launch := func(want string) {
+		_, err := (Adapter{}).Command(p, l)
+		require.NoError(t, err)
+		require.True(t, memoryMatches(p, l))
+		b, err := os.ReadFile(filepath.Join(p.Transcript.Path, "live", "config.toml"))
+		require.NoError(t, err)
+		require.Contains(t, string(b), "memories = "+want)
+		if want == "false" {
+			require.NotContains(t, string(b), "generate_memories = true")
+		}
+	}
+	launch("false")
+	original := p.Startup.Command
+	p.Startup.Command += memoryOption
+	require.False(t, memoryMatches(p, l))
+	launch("true")
+	p.Startup.Command = original
+	require.False(t, memoryMatches(p, l))
+	launch("false")
+	l.Memory = filepath.Join(p.Workdir, "project", "notes")
+	l.MemorySource = t.TempDir()
+	_, err := (Adapter{}).Command(p, l)
+	require.ErrorContains(t, err, "--enable memories")
 }

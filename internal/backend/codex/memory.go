@@ -117,7 +117,8 @@ func memoryMatches(p core.Profile, l backend.Launch) bool {
 	if err != nil || checkMemoryTarget(p, l) != nil {
 		return false
 	}
-	if m.Scope != "" && m.Scope != memoryScope(p, l) {
+	enabled := strings.Contains(p.Startup.Command, memoryOption)
+	if enabled != (m.Scope != "") || enabled && m.Scope != memoryScope(p, l) {
 		return false
 	}
 	path := filepath.Join(dir, "live", "memories")

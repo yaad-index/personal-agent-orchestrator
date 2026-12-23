@@ -62,10 +62,11 @@ func subscription(p core.Profile) bool {
 }
 
 const (
+	memoryOption    = " --enable memories"
 	editOption      = " --sandbox workspace-write"
 	shellOption     = " --enable shell_tool"
 	readShellOption = " --sandbox read-only" + shellOption
-	startupUsage    = "codex [-c forced_login_method=chatgpt] [--model MODEL] [--sandbox workspace-write [--enable shell_tool] | --sandbox read-only --enable shell_tool]"
+	startupUsage    = "codex [-c forced_login_method=chatgpt] [--model MODEL] [--enable memories] [--sandbox workspace-write [--enable shell_tool] | --sandbox read-only --enable shell_tool]"
 )
 
 func shellEnabled(p core.Profile) bool {
@@ -76,7 +77,7 @@ func edits(p core.Profile) bool {
 	return strings.HasSuffix(strings.TrimSuffix(p.Startup.Command, shellOption), editOption)
 }
 
-var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?(` +
+var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?(` + regexp.QuoteMeta(memoryOption) + `)?(` +
 	regexp.QuoteMeta(editOption) + `(` + regexp.QuoteMeta(shellOption) + `)?|` + regexp.QuoteMeta(readShellOption) + `)?$`)
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
@@ -130,13 +131,21 @@ func (a Adapter) command(p core.Profile, l backend.Launch, socket, lease string)
 	if p.Provisioned || l.Login {
 		return zero, errors.New("codex does not support provisioned settings isolation or account login injection")
 	}
+	// Only the profile can authorize background model requests. A tag
+	// chooses storage and cannot enable memory on its own.
+	enabled := strings.Contains(p.Startup.Command, memoryOption)
+	if enabled && socket != "" {
+		return zero, errors.New("managed Codex workers do not support native memory")
+	}
+	if !enabled && l.Memory != "" {
+		return zero, errors.New("codex memory mounts require --enable memories in the startup command")
+	}
+	// Render the option in the managed config for both login methods.
+	p.Startup.Command = strings.Replace(p.Startup.Command, memoryOption, "", 1)
 	if err := checkMemoryTarget(p, l); err != nil {
 		return zero, err
 	}
 	if l.Memory != "" {
-		if socket != "" {
-			return zero, errors.New("managed Codex workers do not support memory mounts")
-		}
 		if err := checkMemorySource(l.MemorySource); err != nil {
 			return zero, err
 		}
@@ -291,7 +300,7 @@ enabled = false`, profile, binary, p.Workdir, access)
 	}
 	scope := ""
 	memory := "memories = false"
-	if socket == "" {
+	if enabled {
 		scope = memoryScope(p, l)
 		state := filepath.Join(p.Transcript.Path, "live", "memory-state")
 		sandbox += fmt.Sprintf("\nsqlite_home = %q", state)
