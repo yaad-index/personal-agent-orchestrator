@@ -162,6 +162,11 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 
 	writeSubscription(t, p, providerKey, workspace, modes != nil && modes.managed != nil)
 
+	return subscriptionTunnel(t, p, responses, modes)
+}
+
+func subscriptionTunnel(t *testing.T, p core.Profile, responses http.Handler, modes *modeTrial) []string {
+	t.Helper()
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
 	proxy := &egress.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),
 		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
@@ -215,8 +220,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	var checkpoint compactTrial
 	compacting := strings.HasPrefix(mode, "compact")
 	native := mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	shared := modes != nil && modes.shared
 	workspace := "fixture"
-	if mode == "workspace" || mode == "schedule" {
+	if mode == "workspace" || mode == "schedule" || shared {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
 	var connected atomic.Bool
@@ -428,10 +434,17 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		if modes != nil {
 			p.Startup.Command += " --model gpt-6.1-sol"
 		}
-		if mode == "workspace" || mode == "schedule" {
+		if mode == "workspace" || mode == "schedule" || shared {
 			p.Account, p.WorkspaceID = "team", workspace
 		}
+		if shared {
+			p.User, p.LoginOwner = "alice", "alice"
+		}
 		env = subscriptionEnv(t, p, providerKey, workspace, responses, modes)
+		if shared {
+			require.NoError(t, os.Mkdir(filepath.Join(home, ".codex"), 0700))
+			require.NoError(t, os.Rename(filepath.Join(p.Transcript.Path, "live", "auth.json"), filepath.Join(home, ".codex", "auth.json")))
+		}
 		if rotation || scheduled {
 			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -490,6 +503,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 				require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
 			}
 			private := filepath.Join(p.Transcript.Path, "live", "auth.json")
+			if shared {
+				private = filepath.Join(home, ".codex", "auth.json")
+			}
 			if !native {
 				private = filepath.Join(home, "secret")
 				require.NoError(t, os.WriteFile(private, []byte("secret"), 0600))
@@ -586,31 +602,7 @@ class TestWork(unittest.TestCase):
 		require.NoError(t, plane.Launch(ctx, p))
 		require.False(t, a.Ready(p, l), "the fixture must not create user-level trust")
 	} else {
-		// The only hook in the synthetic home belongs to this test.
-		// Exercise the real readiness check while a test operator reviews the
-		// isolated fixture hook, before delivery is possible.
-		started := make(chan error, 1)
-		go func() { started <- plane.Launch(ctx, p) }()
-		require.Eventually(t, func() bool {
-			pane, _ := driver.Capture(ctx, p.Name)
-			return strings.Contains(pane, "Hooks need review")
-		}, 6*time.Second, 50*time.Millisecond)
-		require.False(t, a.Ready(p, l))
-		pane, err := driver.Capture(ctx, p.Name)
-		require.NoError(t, err)
-		require.Contains(t, pane, "1 hook is new or changed")
-		require.Contains(t, pane, "2. Trust all and continue")
-		// Codex can paint the fixture prompt before it accepts keys. Move only
-		// from the first item and confirm only after observing the second.
-		require.Eventually(t, func() bool {
-			pane, _ := driver.Capture(ctx, p.Name)
-			if strings.Contains(pane, "› 1. Review hooks") && strings.Contains(pane, "1 hook is new or changed") {
-				_ = driver.SendKeys(ctx, p.Name, "Down")
-			}
-			return strings.Contains(pane, "› 2. Trust all and continue")
-		}, 3*time.Second, 200*time.Millisecond)
-		require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
-		require.NoError(t, <-started)
+		launchReviewed(t, ctx, plane, driver, p, l)
 	}
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
@@ -1008,4 +1000,34 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
 
 `, i, data)
+}
+
+func launchReviewed(t *testing.T, ctx context.Context, plane *control.Plane, driver *tmux.Driver, p core.Profile, l backend.Launch) {
+	t.Helper()
+	a := Adapter{}
+	// The only hook in the synthetic home belongs to this test.
+	// Exercise the real readiness check while a test operator reviews the
+	// isolated fixture hook, before delivery is possible.
+	started := make(chan error, 1)
+	go func() { started <- plane.Launch(ctx, p) }()
+	require.Eventually(t, func() bool {
+		pane, _ := driver.Capture(ctx, p.Name)
+		return strings.Contains(pane, "Hooks need review")
+	}, 6*time.Second, 50*time.Millisecond)
+	require.False(t, a.Ready(p, l))
+	pane, err := driver.Capture(ctx, p.Name)
+	require.NoError(t, err)
+	require.Contains(t, pane, "1 hook is new or changed")
+	require.Contains(t, pane, "2. Trust all and continue")
+	// Codex can paint the fixture prompt before it accepts keys. Move only
+	// from the first item and confirm only after observing the second.
+	require.Eventually(t, func() bool {
+		pane, _ := driver.Capture(ctx, p.Name)
+		if strings.Contains(pane, "› 1. Review hooks") && strings.Contains(pane, "1 hook is new or changed") {
+			_ = driver.SendKeys(ctx, p.Name, "Down")
+		}
+		return strings.Contains(pane, "› 2. Trust all and continue")
+	}, 3*time.Second, 200*time.Millisecond)
+	require.NoError(t, driver.SendKeys(ctx, p.Name, "Enter"))
+	require.NoError(t, <-started)
 }

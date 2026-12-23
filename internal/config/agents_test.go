@@ -257,8 +257,13 @@ func TestWorkspaceAccounts(t *testing.T) {
 	const one = "11111111-1111-4111-8111-111111111111"
 	const two = "22222222-2222-4222-8222-222222222222"
 	o := Orchestrator{Accounts: []Account{{Name: "work", Metered: boolp(true), Reader: "codex-subscription", WorkspaceID: one}, {Name: "personal", Metered: boolp(false), WorkspaceID: two}}}
+	o.Accounts[0].LoginOwner = "alice"
 	require.NoError(t, checkAccounts("pao.yaml", o.Accounts))
+	other := o.Accounts[1]
+	other.LoginOwner = "bob"
+	require.ErrorContains(t, checkAccounts("pao.yaml", []Account{o.Accounts[0], other}), "only one login_owner")
 	for _, a := range []Account{
+		{Name: "bad", LoginOwner: "alice", Metered: boolp(false)},
 		{Name: "bad", Metered: boolp(true), Reader: "codex-subscription"},
 		{Name: "bad", Metered: boolp(true), Reader: "claude-subscription", WorkspaceID: one},
 		{Name: "bad", WorkspaceID: "not-a-workspace", Metered: boolp(false)},
@@ -288,6 +293,13 @@ transcript:
 		p, err := ParseAgent([]byte(body), Templates{"chat": tmpl}, o)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, p.WorkspaceID)
+		if tc.override == "" {
+			require.Equal(t, "alice", p.LoginOwner)
+			_, err = ParseAgent([]byte(strings.ReplaceAll(body, "alice", "bob")), Templates{"chat": tmpl}, o)
+			require.ErrorContains(t, err, "login_owner")
+		} else {
+			require.Empty(t, p.LoginOwner)
+		}
 	}
 	tmpl.Startup.Command = "codex"
 	require.ErrorContains(t, CheckBackend(tmpl, o), "workspace_id")

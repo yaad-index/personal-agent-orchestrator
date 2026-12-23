@@ -173,7 +173,7 @@ func TestNativeCommonHome(t *testing.T) {
 }
 
 // Keep native conversation files in separate complete homes. Only a
-// synthetic login directory is shared. Production rejects linked logins.
+// synthetic login directory is shared. This fixture uses a separate login mount.
 func TestNativeLinkedLogin(t *testing.T) {
 	planPrerequisites(t)
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")

@@ -109,13 +109,54 @@ grant it for this agent on the running node.
 pao access grant operator --agent research
 ```
 
-## 4. Sign in once for this workdir
+## 4. Choose the login
+
+### Share your native login
+
+For your own configured agents, including scheduled work, use one
+file-backed ChatGPT login under the Linux service user's `$HOME/.codex`.
+If you already use that login in a terminal, keep it. The adapter uses
+this fixed location even if your interactive shell sets `CODEX_HOME`.
+
+Before the first start, add this entry to the `accounts` list in
+`pao.yaml`. Substitute your [workspace ID](multi-runtime.md#assign-named-chatgpt-accounts)
+and PAO user. Choose the budget reader matching your plan.
+
+```yaml
+accounts:
+  - name: personal
+    login_owner: alice
+    workspace_id: 11111111-1111-4111-8111-111111111111
+    metered: true
+    reader: codex-subscription
+```
+
+Set `account: personal` in the Codex template or each participating
+agent file. Use `user: alice` on those agents. Check the configuration
+and restart pao. Start each agent in its own assigned home. If the login
+is missing, follow the printed command once as the service user. Review
+each agent's hook separately. Pao preserves an existing private login
+and refuses to replace it with a link.
+
+**Only enable this for agents you trust with your account.** Each agent
+has its own tmux session, settings and transcripts. Pao links its
+`auth.json` to the service login. Codex needs the parent directory
+writable to renew credentials, so the Codex process can access the service
+user's entire `.codex` directory, including history. Logging out affects
+all agents using it. Simultaneous renewal can interrupt a turn. Stop
+affected agents, check their last edits and login status, and sign in
+again if required before restarting. Pao does not retry edits or switch
+to API billing. A monthly sign-in interval is still unverified.
+
+### Use a private login
+
+Omit `login_owner` for separate sign-in per workdir. In either mode, run
 
 ```sh
 pao agent start research
 ```
 
-On a fresh home this first start prepares the private directory and
+When a private login is missing, the first start prepares the directory and
 stops with a login command. The **Agents** page also shows it under
 **Sign-in help**. Run the exact command as the service user in a private
 terminal. Keep any workspace option pao supplied.
@@ -254,7 +295,7 @@ a checkout or changing access.
 
 | Symptom | Check |
 |---|---|
-| Login fails after signing in | Compare the service user, home and `/live` path with **Sign-in help**. Stop the agent, sign in again there and start it. |
+| Login fails after signing in | Compare the service user and login path with **Sign-in help**. Stop the agent, sign in again there and start it. |
 | Codex could not finish the turn | Pao sends a notice to the agent’s stderr destinations when the live transcript records a terminal error. If authorization failed, check sign-in. Inspect the pane and any changes already made before retrying. Pao omits the provider’s error text and does not replay the interrupted input. |
 | Delivery fails a readiness check or pao leaves the pane running without adopting it | Inspect the pane and hook review. If you opened a second conversation in the same session, check completed work before running `pao agent restart research`. This archives the active transcripts and starts a fresh conversation. |
 | Startup times out | Attach to the pane. Check the hook review, model access and service PATH. After a template change, stop and start the agent and review the changed hook. |

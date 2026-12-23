@@ -9,7 +9,7 @@ below leaves existing Claude Code logins, recipes and gate rules in place.
 
 | Workflow | [Claude Code](claude-code.md) | [Codex with ChatGPT](codex.md) |
 |---|---|---|
-| Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Sign in separately for each private agent home. Restarts reuse that login until Codex requires another sign-in. |
+| Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Use [one native login](codex.md#share-your-native-login) for your configured agents or sign in separately per home. |
 | Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders) in auto or skip mode. | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. |
 | Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | Review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
 | Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Commands run offline. |
@@ -81,7 +81,7 @@ The exact `-c forced_login_method=chatgpt` option immediately after
 `codex` selects the built-in provider. pao removes inherited API keys
 from the launch and requires a successful native login check. A plain
 `codex` command still selects API billing. Stop an existing agent before
-switching modes and log out of the private home before retiring it.
+switching modes. Logging out of a shared login affects every agent using it.
 
 ### Exclude Codex tools
 
@@ -330,14 +330,15 @@ login too. Codex checks the selected workspace on startup. A workspace
 ID selects a workspace, not a particular member within it. Check the
 user in the sign-in flow.
 
-Each agent needs a separate trusted workdir and a separate sign-in,
-including when two agents use the same workspace. Each CLI refreshes
-only its own login. New workdir claims include the agent, PAO user,
+Each agent needs a separate trusted workdir. By default each CLI signs
+in and refreshes independently. To share the node user's native login
+among your own agents, set [login_owner](codex.md#share-your-native-login)
+on the account. New workdir claims include the agent, PAO user,
 account name and workspace ID. To change one, stop the agent first, preserve its
 history, and use a fresh workdir with the matching transcript path.
 This also applies when pinning a previously unnamed login. Run
-`pao config check pao.yaml` before restarting. Sign in again in the
-new home. Never edit the owner file or copy a login to force a match.
+`pao config check pao.yaml` before restarting. Check the selected login.
+Never edit the owner file or copy a login to force a match.
 
 ### Use an API key
 
@@ -416,7 +417,7 @@ pao agent start notes
 
 For a subscription agent, run `pao agent start research` once to prepare
 its private directory. You can also choose **Start** on the **Agents**
-page. On first use the start stops with a login command. Expand
+page. If the login is missing, startup stops with a login command. Expand
 **Sign-in help** on the agent’s card to see the current guidance again
 after leaving or refreshing the page.
 
@@ -436,10 +437,10 @@ repeat the supplied command with `login status` in place of
 
 Codex stores and refreshes the session in this home across agent and node
 restarts. Treat `auth.json` as a secret. Keep it private (0600) and the
-directory private (0700). Sign in separately for each workdir. Never
+directory private (0700). With a private login, sign in per workdir. Never
 copy rotating credentials between agents. Processes with the same OS
 access may read the file. Use only trusted agents. For reauthentication
-stop the agent, run the login steps again and start it. Use `codex logout`
+stop all agents using that login before signing in again. Use `codex logout`
 with the same private `CODEX_HOME` to remove that login.
 
 For either mode, run `pao agent start research` once credentials are ready.

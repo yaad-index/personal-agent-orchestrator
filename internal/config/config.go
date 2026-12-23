@@ -219,6 +219,8 @@ func (o Orchestrator) Secret(name string) (Secret, bool) {
 // declaration that must be made (ADR-0035 point 2): an account that leaves it
 // out is refused, so an account is never unmetered by omission.
 type Account struct {
+	// LoginOwner is the PAO user allowed to reuse the service user's native login.
+	LoginOwner string `yaml:"login_owner,omitempty"`
 	// WorkspaceID pins a native subscription login to one provider workspace.
 	WorkspaceID string `yaml:"workspace_id,omitempty"`
 	// Name is how a profile names the account.
@@ -325,6 +327,7 @@ func (o Orchestrator) Account(name string) (Account, bool) {
 func (o Orchestrator) withWorkspace(p core.Profile) core.Profile {
 	a, _ := o.Account(p.Account)
 	p.WorkspaceID = a.WorkspaceID
+	p.LoginOwner = a.LoginOwner
 	return p
 }
 
@@ -926,6 +929,7 @@ func checkUpstreams(path string, us []MCPUpstream) error {
 }
 
 func checkAccounts(path string, as []Account) error {
+	var owner string
 	names := map[string]bool{}
 	for i, a := range as {
 		at := fmt.Sprintf("%s: accounts[%d]", path, i)
@@ -936,6 +940,15 @@ func checkAccounts(path string, as []Account) error {
 			return fmt.Errorf("%s: name %q is already used", at, a.Name)
 		}
 		names[a.Name] = true
+		if a.LoginOwner != "" {
+			if !namePattern.MatchString(a.LoginOwner) || a.WorkspaceID == "" {
+				return fmt.Errorf("%s: login_owner requires a PAO user name and workspace_id", at)
+			}
+			if owner != "" && owner != a.LoginOwner {
+				return fmt.Errorf("%s: the service login can have only one login_owner", at)
+			}
+			owner = a.LoginOwner
+		}
 		switch {
 		case a.Metered == nil:
 			return fmt.Errorf("%s: metered must be set: true for an account with a budget, false to declare it unmetered", at)

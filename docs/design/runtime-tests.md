@@ -726,7 +726,7 @@ by default. The profile pass list cannot restrict renewal to one writer.
 This test maps unavailable routes to loopback and checks that the
 proxy rejects those inward connections. It counts reader issuer lookups
 and checks refusal separately with explicit CONNECT probes. It does
-not establish production isolation. Keep shared logins disabled.
+not establish production isolation. Keep this reader and writer split disabled.
 
 The reader's expired turn was interrupted. The test sent a new prompt
 after resume and never automatically replayed the old one. Production
@@ -1233,8 +1233,21 @@ produced two exchanges and one interrupted turn. The lock protects
 credential commits. It did not prevent duplicate redemption at the
 synthetic issuer. Both agents can reach the same writable credential
 directory. This experiment provides no credential isolation or provider
-authorization. Production continues to refuse linked login files.
-ADR 0123 still applies.
+authorization. ADR 0123 still applies to temporary agents.
+
+#### Configured agents sharing the service login
+
+Run `-run '^TestConfiguredSharedPair$|^TestConfiguredModes$/.*shared$'`
+with the native binary and the contract and spike build tags. The pair
+uses the configured adapter and a single synthetic service login. The
+test reviews each fixture hook, delivers a different marker to each
+tmux session and waits for both requests before replying. Each MCP
+server checks its own bearer. Replay must match each prompt and reply.
+The auto and skip cases exercise patching, a build and refusal to read
+the service credential from the command sandbox. See the
+[operator warning](../codex.md#share-your-native-login) for the trust
+required by the outer Codex process. These trials do not measure renewal
+frequency or establish a 30-day login interval.
 
 #### Reloading a login during a turn (#611)
 
