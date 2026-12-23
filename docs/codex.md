@@ -7,9 +7,10 @@ For a Claude Code agent, see [Set up a Claude Code agent](claude-code.md).
 
 This guide uses native ChatGPT login without an API key. Automatic
 directory assignment requires a build with the optional working directory
-field. For pao 0.19.0, use the [explicit paths](multi-runtime.md#create-the-agent).
-Temporary Codex recipes are disabled. For
-separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
+field. For older builds that require both paths, use the
+[explicit paths](multi-runtime.md#explicit-paths-for-older-builds).
+Temporary Codex recipes are disabled. [Compare workflows with Claude Code](multi-runtime.md#compare-workflows).
+For separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
 
 ## 1. Check the node and choose a project
 
@@ -35,7 +36,8 @@ The example assumes the pao owner is `alice`. Leave the working directory
 blank to let pao create the agent home on first launch. For an existing
 project, mount it under that home with a tag in a confined mode. Start
 with an empty home for this walkthrough. The example uses ask mode
-until step 6, so add mount tags only after switching to auto or skip.
+until step 6. [Add the project mount](#7-mount-an-existing-project)
+after switching to auto or skip.
 
 If you specify a working directory yourself, create it first and use
 its real absolute path. Review the project and parent directories.
@@ -210,6 +212,43 @@ and service permissions before leaving the agent unattended.
 - Commands run with restricted filesystem access and networking disabled.
   Prepare dependencies in the workspace. Test the actual build before
   [scheduling work for this agent](multi-runtime.md#schedule-work-for-research).
+
+## 7. Mount an existing project
+
+For an existing checkout, keep the assigned agent home and its login.
+In this example, the agent works in `project/` under that home. The
+files stay in `/srv/projects/app` on the host. Choose a trusted checkout
+that the node user can read and write. Leave `project/` empty in the
+agent home so the mount cannot hide existing files.
+
+Finish any work and run `pao agent stop research`. Add this entry to
+the node's `tags` map in `pao.yaml`, keeping any other entries.
+
+```yaml
+tags:
+  app-rw:
+    mounts:
+      - {folder: /srv/projects/app, at: project, mode: rw}
+```
+
+In `agents/research.yaml`, keep the existing tags and add `app-rw`.
+For the agent from step 3, use these values.
+
+```yaml
+tags: [alice, app-rw]
+mode: auto
+```
+
+Run `pao config check pao.yaml`, restart the [service](running.md)
+and start `research` again. Ask it to read a known file such as
+`project/README.md`. Verify edits in the original host checkout.
+The mount exists only in the agent's view. The host path printed by
+`pao agent workdir research` still names the agent home.
+
+Use `mode: ro` on the mount for a read-only reference. By default,
+only one agent can hold a writable mount of the same folder at a time.
+See [mount permissions](permissions.md#a-tags-folders) before sharing
+a checkout or changing access.
 
 ## If startup or delivery fails
 
