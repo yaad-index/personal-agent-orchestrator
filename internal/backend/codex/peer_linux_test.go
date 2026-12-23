@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,4 +40,18 @@ func TestWorkerPeerRejectsUnrelatedListener(t *testing.T) {
 	require.False(t, g.verify(t.Context(), "/work"))
 	require.Zero(t, owner.bound)
 	require.Nil(t, g.bound)
+}
+
+// A process ID is meaningful only on a live local socket. A connection
+// without host peer credentials must never identify the launcher.
+func TestLocalPeerPID(t *testing.T) {
+	_, path := inspectionFixture(t, func() {})
+	conn, err := net.Dial("unix", path)
+	require.NoError(t, err)
+	require.Equal(t, os.Getpid(), localPeerPID(conn))
+	require.NoError(t, conn.Close())
+	require.Zero(t, localPeerPID(conn))
+	left, right := net.Pipe()
+	defer func() { _ = left.Close(); _ = right.Close() }()
+	require.Zero(t, localPeerPID(left))
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/outfile"
 )
 
 // botFake is an adapter that does nothing but expose the handler it was given.
@@ -51,6 +52,14 @@ func (f fakeFace) Send(_ context.Context, m core.Message) error {
 	f.b.sent = append(f.b.sent, m)
 	return nil
 }
+
+// FileLimit and SendFiles make the fake's channels carry files, of any kind,
+// up to 1 GB.
+func (f fakeFace) FileLimit(string) int64 { return 1 << 30 }
+func (f fakeFace) SendFiles(context.Context, string, core.Message, []outfile.File) error {
+	return nil
+}
+
 func (b *botFake) Run(ctx context.Context) error {
 	close(b.started)
 	<-ctx.Done()
@@ -200,6 +209,20 @@ func TestAConfiguredChannelBecomesAChannelOfTheLayer(t *testing.T) {
 	native, ok := l.NativeOf("chat", "4-9")
 	assert.True(t, ok, "the layer knows the channel's id")
 	assert.Equal(t, "9", native)
+}
+
+func TestAChannelsFileLimitIsTheNodesOutboundFileSize(t *testing.T) {
+	built := make(chan *botFake, 1)
+	cfg := &config.Config{Orchestrator: config.Orchestrator{StateDir: t.TempDir(), MessageWindow: 10,
+		Providers:     []config.Provider{{Name: "tg", Kind: "bot", CredentialEnv: "E"}},
+		Channels:      []config.Channel{{ID: 4, Name: "chat", Provider: "tg", Owner: "alice", Target: config.TargetPrivate}},
+		OutboundFiles: config.OutboundFiles{Providers: map[string]map[string]int{"tg": {config.FileKindVideo: 3}}}}}
+	l := comm.New(nil, nil)
+	_, err := wireChannels(cfg, map[string]string{"tg": "x"}, fakeTable(built), l, nil, nil)
+	require.NoError(t, err)
+	max, _, ok := l.FileLimit("chat", config.FileKindVideo)
+	assert.True(t, ok)
+	assert.Equal(t, int64(3<<20), max, "the provider's own size, from the configuration")
 }
 
 // wireChannelsForTest wires the channel chat, on a provider of kind whose

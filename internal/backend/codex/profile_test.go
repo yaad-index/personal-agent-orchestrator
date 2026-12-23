@@ -58,6 +58,36 @@ func TestHookFailureAndChangedTrust(t *testing.T) {
 	require.False(t, table.Ready(p, l), "the new command must be reviewed")
 }
 
+func TestReadinessRequiresUnambiguousRollout(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	a := Adapter{}
+	_, err := a.Command(p, l)
+	require.NoError(t, err)
+	home := filepath.Join(p.Transcript.Path, "live")
+	state := "[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(state), 0600))
+	require.True(t, a.Ready(p, l), "a new conversation has no sessions directory")
+	dir := filepath.Join(home, "sessions")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	require.True(t, a.Ready(p, l))
+	first := filepath.Join(dir, "rollout-"+firstThread+".jsonl")
+	child := filepath.Join(dir, "rollout-"+childThread+".jsonl")
+	require.NoError(t, os.WriteFile(child, []byte(rolloutMeta(childThread, p.Workdir, `{"subagent":{"thread_spawn":{}}}`)), 0600))
+	require.False(t, a.Ready(p, l), "a child alone cannot receive the next message")
+	for _, header := range []string{"", "{", "{}\n", rolloutMeta(firstThread, "/other", `"cli"`), rolloutMeta(secondThread, p.Workdir, `"cli"`)} {
+		require.NoError(t, os.WriteFile(first, []byte(header), 0600))
+		require.False(t, a.Ready(p, l), header)
+	}
+	require.NoError(t, os.WriteFile(first, []byte(rolloutMeta(firstThread, p.Workdir, `"cli"`)), 0600))
+	require.True(t, a.Ready(p, l), "a native child beside one primary is fine")
+	second := filepath.Join(dir, "rollout-"+secondThread+".jsonl")
+	require.NoError(t, os.WriteFile(second, nil, 0600))
+	require.False(t, a.Ready(p, l), "an incomplete header might be a second primary")
+	require.NoError(t, os.Remove(second))
+	require.NoError(t, os.Symlink(first, second))
+	require.False(t, a.Ready(p, l))
+}
+
 func TestFollowWaitsForAnUnambiguousRollout(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	a := Adapter{}

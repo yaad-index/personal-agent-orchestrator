@@ -269,7 +269,10 @@ All three turns must share one rollout. The third must record a terminal
 error, preserve the edit and leave the task assigned and `running`.
 Two passes of a fresh dispatcher must leave the saved report unchanged
 without another delivery. This replaces the dispatcher only. The test
-keeps the same task service and live pane.
+keeps the same task service and live pane. It then matches the authenticated
+MCP report to the failed turn on the primary rollout and checks that the
+task log gains a warning. A separate daemon test uses a simulated CLI and
+a real MCP client to check that the match survives adoption of a tmux pane.
 
 The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
 run locally. A test fleet connects the dispatcher to the control plane
@@ -613,8 +616,11 @@ server at the same path. For the second, the test also kills the terminal
 and launches a fresh one with `resume` and the exact thread ID. In both
 cases it runs `pao attach`, types a third message, checks that the terminal
 renders the reply and detaches. The same rollout must contain the original
-challenge and the new reply. A local pao daemon resolves the session for the real
-attachment command. The operator gets a 404 before the grant and after
+challenge and the new reply. The test selects a separate window before
+each attachment. The local daemon resolves the original window and
+pane for the real attachment command. The trial checks the tmux
+client’s read-only flag on the initial visit and confirms that later
+attachments allow input. The operator gets a 404 before the grant and after
 revocation. A grant for one agent leaves its peer inaccessible. Detaching
 preserves the pane ID and process. The fixture still starts the servers
 and terminals separately. This checks access at attachment time and
@@ -743,6 +749,35 @@ after resume and never automatically replayed the old one. Production
 reconciliation, reader restart orchestration, writer handover, live
 subscription eligibility and the 30-day target remain unverified.
 The trusted-owner credential warning in #608 still applies.
+
+### Confined renewal during a writable task (#611)
+
+Use the #609 command with `-run '^TestNativeConfinedReload$'`.
+The two native app-servers and their tmux clients have separate homes,
+workspaces, sockets and threads. Each server sees a private home with
+a link to a shared synthetic login directory. The reader sees that
+directory read-only. The writer holds the fixture's exclusive lease.
+
+Before starting the reader server, a probe in its namespace checks
+that the login is readable and cannot be written. A direct TCP
+connection to the host fixture's loopback address must be refused.
+The probe then runs the server in place. The #609 synthetic routes
+control the proxy connections separately.
+
+After an initial turn in each pane, the reader uses an exact PAO gate
+approval to copy source into `result.py` and run `make test`. The
+model rejects the build result and a writer request with 401. The
+issuer withholds the replacement until the reader has tried to reach
+the renewal host twice. The test checks that both original threads
+finish, the reader returns the original build result with the new
+login, the writer keeps its lease and the login inode changes.
+One gate decision, one successful build marker and one exchange
+are required. The source change must stay in the reader's workspace.
+
+This trial relies on synthetic routing and a responsive writer.
+It does not enforce per-role destinations in production, establish
+how long the reader will retry or test writer loss. The shared login
+remains readable by trusted worker processes. ADR 0123 still applies.
 
 ### Writable tools with a native login deny rule (#620)
 
@@ -1146,11 +1181,19 @@ tool call in each pane. The fixture pre-trusts both directories and
 supplies the launch command in place of production adapter preparation.
 
 Codex can emit extra SessionStart events for background work with no
-transcript path. The probe selects the event with a rollout, then checks
-the session ID and working directory against the file metadata. The
-provider waits for PAO's mirror to stream the prompt before returning
-the answer. Replay must match. Both agents launch again with their
-previous rollouts still present.
+transcript path. On the pinned CLI, waiting for a persisted event before
+sending the first prompt stalled both panes. The fixture delivers the
+prompt first. The Codex adapter then binds the one persisted event to
+the assigned working directory and exact path below the native sessions
+directory. It checks the ID and directory against the primary transcript
+header on each lookup. The provider waits for PAO's mirror to stream the
+prompt before returning the answer. Replay must match. Both agents launch
+again with their previous rollouts still present.
+
+The fixture supplies a fresh event stream for each launch. The production
+launcher still uses private homes. Sharing native history allows trusted
+local processes to inspect peer files even when PAO routes messages to
+the correct agent.
 
 #### Check history beyond the current transcript (#705)
 
@@ -1175,6 +1218,74 @@ block the atomic replacement used by [Codex index cleanup](https://github.com/op
 The test covers normal append and relaunch. It leaves archive and
 deletion, credential visibility and renewal, model tool access, the
 production gate and provider authorization for unattended work unverified.
+
+#### Private native homes with one synthetic login (#701)
+
+Run the same fixture with `-run '^TestNativeLinkedLogin$'`. It gives each
+tmux pane a complete private Codex home. Each home has its own trust
+settings, session directory, history, index, database and logs. A link
+inside each test namespace points at the same synthetic `auth.json` in
+a separate directory. No individual history files are mount points.
+The operator's real home and login are never mounted.
+
+The history trial checks both launches, hook visibility, project-local
+MCP routing, the unfiltered resume picker and prompt markers on disk.
+The shared directory contains only the synthetic login. On renewal,
+Codex also creates `auth.json.lock`. The two links survive and the
+target inode changes, consistent with the pinned CLI's
+[credential replacement](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/storage.rs#L367-L385)
+and [commit lock](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/storage_commit.rs#L64-L99).
+
+Staggered expiry produced one exchange. Simultaneous expiry still
+produced two exchanges and one interrupted turn. The lock protects
+credential commits. It did not prevent duplicate redemption at the
+synthetic issuer. Both agents can reach the same writable credential
+directory. This experiment provides no credential isolation or provider
+authorization. Production continues to refuse linked login files.
+ADR 0123 still applies.
+
+#### Reloading a login during a turn (#611)
+
+Run the linked login fixture with `-run '^TestNativeReaderReload$'`.
+Only the left pane can write the synthetic login directory. The right
+pane can read the credentials. The synthetic issuer identifies each
+pane and fails the test if the reader requests a refresh.
+
+The model fixture holds the right pane's tool result after its hook
+denies an image read. It rejects the left pane's request and waits
+for that pane to use the replacement token before returning a 401
+to the right pane. The reader must resubmit the same denial once
+with the replacement token. The fixture checks one hook invocation
+per task, one exchange overall and successful work after relaunch.
+
+This ordering requires the new login to be saved before the reader
+handles the 401. It leaves simultaneous expiry unresolved. The probe
+covers a denied tool call and uses no live subscription.
+
+#### Simultaneous expiry with a read-only login (#611)
+
+Run `-run '^TestNativeReaderDenial$'` with the same prerequisites.
+Both native tmux panes use the standard provider and renewal hostnames
+without a refresh URL override. Each has a separate PAO egress route.
+The fixture maps both destinations to local TLS servers for the writer.
+The reader can reach the model. Its attempts to reach the renewal host
+resolve to an address that PAO blocks before TLS. The fixture dialer
+also refuses to connect the reader to the issuer.
+
+The reader submits a denied tool result before the model returns 401
+to both panes. The issuer withholds the writer's replacement until the
+reader has tried to reach the renewal host twice. The pinned CLI retries
+the stale result, reloads the file and finishes the original turn.
+The test requires one exchange, one accepted submission of the reader's
+result with the new login, one hook invocation per task, separate
+transcripts and successful relaunch.
+
+Only this synthetic setup supplies the per-role routing. The worker
+can read the login and has a loopback proxy without network namespace
+enforcement. This test does not establish a production network boundary,
+a retry duration guarantee or recovery if the writer exits. It covers
+a denied tool call. It does not authorize sharing a live subscription.
+ADR 0123 still applies.
 
 #### Two configured panes renewing a shared login (#707)
 
@@ -1208,3 +1319,23 @@ The fixture deliberately keeps the replacement valid after duplicate
 redemption. Real provider behavior, a minimum login lifetime and
 permission to share a subscription across workers remain unverified.
 This test does not authorize automatic replay of interrupted tasks.
+
+#### Renewal before the first task (#707)
+
+Run the same fixture with `-run '^TestNativeProactiveExpiry$'`. It
+seeds a synthetic access token with three minutes left, inside the
+[five-minute window in Codex 0.179.0](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/manager.rs#L3911-L3926).
+The model endpoint never challenges the initial bearer. Each tmux
+pane has a distinct query parameter at the same loopback issuer so
+the test can tell two callers apart from a retry by one caller.
+
+When the second pane started after the first had saved a replacement,
+the issuer saw one exchange. When both launched together and the
+issuer held the first response, it saw the same grant from both
+panes before either received a task. The issuer rejected the duplicate
+and kept the replacement valid. Both panes completed their first tasks
+and passed the gate, streaming and relaunch checks in both cases.
+
+Ordering launches covered this startup case only. The foreground
+expiry test above exercises a separate race after startup. Neither
+result establishes how a live issuer would handle duplicate redemption.

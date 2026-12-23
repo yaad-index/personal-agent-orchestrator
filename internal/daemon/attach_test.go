@@ -50,3 +50,21 @@ func TestAnAgentsSessionNeedsTheOperatorsLifecycleAccess(t *testing.T) {
 	require.Error(t, err, "watching is not attaching")
 	assert.Contains(t, err.Error(), `no agent "bee"`, "told no more than for an agent that is not there")
 }
+
+func TestAttachTracksTheAgentWhenFocusMoves(t *testing.T) {
+	n := startNode(t, map[string]string{"bee": ""})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "bee", "start"))
+	s, err := n.client.AgentSession(ctx, "bee")
+	require.NoError(t, err)
+	require.Regexp(t, `^@[0-9]+\.%[0-9]+$`, s.Pane)
+	target := "=" + s.Session + ":" + s.Pane
+	require.NoError(t, exec.CommandContext(ctx, "tmux", "-L", s.Socket, "split-window", "-t", target, "cat").Run())
+	n.restartInPlace(t)
+	active, err := n.client.AgentSession(ctx, "bee")
+	require.NoError(t, err)
+	require.Equal(t, s, active)
+	require.NoError(t, exec.CommandContext(ctx, "tmux", "-L", s.Socket, "kill-pane", "-t", target).Run())
+	_, err = n.client.AgentSession(ctx, "bee")
+	require.ErrorContains(t, err, "409")
+}

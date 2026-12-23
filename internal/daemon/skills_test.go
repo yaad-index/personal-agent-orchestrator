@@ -651,3 +651,33 @@ func TestATagTakenAwayIsNoLongerListedWhenTheChangeReturns(t *testing.T) {
 	assert.Contains(t, got, "- `vault/`: read-write\n")
 	assert.Contains(t, got, "Your memory is kept in `vault/.memory/`")
 }
+
+func TestSkillsRejectReplacedAssignedHome(t *testing.T) {
+	d := skillDeliverer{ids: sourced{}, o: config.Orchestrator{
+		Skills: skillDir(t, "shelve"),
+		Tags:   map[string]config.Bundle{"books": {Skills: []string{"shelve"}, Mounts: []config.TagMount{{Folder: t.TempDir(), At: "library"}}}},
+	}}
+	for _, parent := range []bool{false, true} {
+		p := skilled("reader", "alice", "books")
+		p.AssignedHome = true
+		p.Workdir = filepath.Join(t.TempDir(), "homes", "reader")
+		require.NoError(t, checkAssignedHome(p, true))
+		path := p.Workdir
+		if parent {
+			path = filepath.Dir(path)
+		}
+		require.NoError(t, os.Rename(path, path+".old"))
+		target := t.TempDir()
+		require.NoError(t, os.Symlink(target, path))
+		if parent {
+			require.NoError(t, os.Mkdir(p.Workdir, 0700))
+		}
+		sums, problems := d.deliver(p, true)
+		require.Nil(t, sums)
+		require.Len(t, problems, 1)
+		require.Contains(t, problems[0], "private agent directory")
+		entries, err := os.ReadDir(p.Workdir)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+	}
+}

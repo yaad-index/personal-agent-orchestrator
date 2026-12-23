@@ -128,6 +128,9 @@ func (r *remoteFixture) launch(t *testing.T, p core.Profile, cmd string, env []s
 	t.Cleanup(session.stop)
 	session.wait(t)
 	client := t.TempDir()
+	// The remote TUI has its own home. Match the adapter's update policy
+	// so a resumed terminal cannot block on an installer prompt.
+	require.NoError(t, os.WriteFile(filepath.Join(client, "config.toml"), []byte("check_for_update_on_startup = false\n"), 0600))
 	clientPath := backend.ShellQuote(client)
 	tui := "exec bwrap --die-with-parent --unshare-user --unshare-pid --ro-bind / / --dev-bind /dev /dev " + mount + " --bind " + clientPath + " " + clientPath + " -- codex --no-alt-screen --remote " + backend.ShellQuote("unix://"+socket)
 	session.tui = tui
@@ -212,6 +215,18 @@ func (r *remoteFixture) attach(t *testing.T, socket, name, input, expected strin
 		return string(out)
 	}
 	before := pane()
+	// The PAO launcher records the initial pane. Leave a different window
+	// selected to catch an attach that targets only the session. The
+	// standalone isolation trial creates an older, single-pane session.
+	if r.sessions[name] != nil {
+		target := "=" + tmux.SessionName(name) + ":"
+		other, err := exec.CommandContext(ctx, "tmux", "-L", socket, "new-window", "-t", target, "-P", "-F", "#{window_id}", "cat").Output()
+		require.NoError(t, err)
+		defer func() {
+			_ = exec.Command("tmux", "-L", socket, "kill-window", "-t", target+strings.TrimSpace(string(other))).Run()
+		}()
+		require.NotEqual(t, before, pane())
+	}
 	denied := func(agent string) {
 		out, err := run("attach", agent)
 		require.Error(t, err)
@@ -225,7 +240,13 @@ func (r *remoteFixture) attach(t *testing.T, socket, name, input, expected strin
 			denied(peer)
 		}
 	}
-	cmd := exec.CommandContext(ctx, "script", "-qec", "stty rows 36 cols 120 && exec "+backend.ShellQuote(r.pao)+" attach "+name, "/dev/null")
+	attach := " attach " + name
+	readonly := "0"
+	if input == "" {
+		attach += " --read-only"
+		readonly = "1"
+	}
+	cmd := exec.CommandContext(ctx, "script", "-qec", "stty rows 36 cols 120 && exec "+backend.ShellQuote(r.pao)+attach, "/dev/null")
 	cmd.Env = r.nodeEnv
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
@@ -244,9 +265,9 @@ func (r *remoteFixture) attach(t *testing.T, socket, name, input, expected strin
 	// tmux registers a client before its first draw. Wait for the
 	// attached terminal to render before sending keys, including detach.
 	require.Eventually(t, func() bool {
-		b, _ := exec.CommandContext(ctx, "tmux", "-L", socket, "list-clients", "-F", "#{session_name}").Output()
+		b, _ := exec.CommandContext(ctx, "tmux", "-L", socket, "list-clients", "-F", "#{session_name} #{client_readonly}").Output()
 		screen, err := os.ReadFile(output.Name())
-		return err == nil && strings.Contains(string(screen), "Codex") && strings.TrimSpace(string(b)) == tmux.SessionName(name)
+		return err == nil && strings.Contains(string(screen), "Codex") && strings.TrimSpace(string(b)) == tmux.SessionName(name)+" "+readonly
 	}, 4*time.Second, 50*time.Millisecond)
 	if input != "" {
 		driver := tmux.New(tmux.WithSocket(socket))
