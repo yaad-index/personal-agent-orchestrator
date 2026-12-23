@@ -170,6 +170,10 @@ type Orchestrator struct {
 	// hands a bot less refuses past its own limit. Default 20, at most
 	// MaxInboxMaxMB.
 	InboxMaxMB int `yaml:"inbox_max_mb"`
+	// OutboundFiles is what an agent may send its user and how large, per
+	// platform and per kind (ADR-0118 point 7); the sizes are also the
+	// command path's.
+	OutboundFiles OutboundFiles `yaml:"outbound_files"`
 }
 
 // Secret is one secret a task may name. Its value is in the daemon's
@@ -1486,6 +1490,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		return nil, fmt.Errorf("%s: inbox_max_mb must be 1 to %d", path, MaxInboxMaxMB)
 	case o.InboxMaxMB == 0:
 		o.InboxMaxMB = DefaultInboxMaxMB
+	}
+	if err := checkOutboundFiles(&o); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := checkUpstreamSecrets(path, o.MCPUpstreams, o.Secrets); err != nil {
 		return nil, err
