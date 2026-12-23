@@ -146,7 +146,7 @@ func WithCommand(f func(core.Profile) (string, []string, error)) Option {
 }
 
 // WithOnStop sets a function called with an agent's name once its session is
-// ended by Kill, whether Kill ended it or found it already gone. It is how what
+// ended by Kill or confirmed absent by ReleaseIfGone. It is how what
 // is tied to a live session (an agent's credential) ends with it.
 func WithOnStop(f func(agent string)) Option { return func(p *Plane) { p.onStop = f } }
 
@@ -418,6 +418,18 @@ func (p *Plane) Kill(ctx context.Context, prof core.Profile) error {
 		p.onStop(prof.Name)
 	}
 	return nil
+}
+
+// ReleaseIfGone releases resources left by a failed launch only when
+// the terminal confirms there is no session. It never kills a pane.
+func (p *Plane) ReleaseIfGone(ctx context.Context, agent string) bool {
+	if !p.Gone(ctx, agent) {
+		return false
+	}
+	if p.onStop != nil {
+		p.onStop(agent)
+	}
+	return true
 }
 
 // Gone reports whether the agent is known to have no session: an error
