@@ -118,6 +118,28 @@ func TestFollowFromEndSkipsExistingContent(t *testing.T) {
 	eventually(t, s, "new")
 }
 
+func TestHistoryEndsAtLiveOffset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	appendTo(t, path, "old\npar")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var history, live []string
+	m := Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(file string) func(core.Entry) {
+		require.Equal(t, path, file)
+		// The boundary must already be fixed when reconciliation starts.
+		appendTo(t, path, "tial\nnew\n")
+		return func(e core.Entry) { history = append(history, e.Text) }
+	}}
+	require.NoError(t, m.Follow(ctx, path, FromEnd, func(e core.Entry) {
+		live = append(live, e.Text)
+		if e.Text == "new" {
+			cancel()
+		}
+	}))
+	require.Equal(t, []string{"old"}, history)
+	require.Equal(t, []string{"partial", "new"}, live)
+}
+
 func TestFollowWaitsForAFileThatDoesNotExistYet(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "later.jsonl")
 	s, stop := follow(t, p, FromEnd)
@@ -248,6 +270,93 @@ func TestFilter(t *testing.T) {
 	assert.Equal(t, []string{"m", "c", "r", "m2"}, texts(3), "a higher level re-renders the same entries with more shown")
 }
 
+type retryLocator struct {
+	lineReader
+	first error
+}
+
+func (r *retryLocator) LocateTranscript(path string) (string, error) {
+	if r.first != nil {
+		err := r.first
+		r.first = nil
+		return "", err
+	}
+	return path, nil
+}
+
+func TestFromEndDistinguishesUnresolvedFromAbsent(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first         error
+		history, live []string
+	}{
+		{"unresolved", errors.New("ambiguous session"), []string{"old"}, []string{"new"}},
+		{"absent", os.ErrNotExist, nil, []string{"old"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "log")
+			appendTo(t, path, "old\n")
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			var history, live []string
+			m := Mirror{Reader: &retryLocator{first: tc.first}, Poll: pollEvery,
+				OnError: func(err error) { require.ErrorIs(t, err, tc.first) },
+				History: func(file string) func(core.Entry) {
+					appendTo(t, file, "new\n")
+					return func(e core.Entry) { history = append(history, e.Text) }
+				}}
+			require.NoError(t, m.Follow(ctx, path, FromEnd, func(e core.Entry) {
+				live = append(live, e.Text)
+				cancel()
+			}))
+			assert.Equal(t, tc.history, history)
+			assert.Equal(t, tc.live, live)
+		})
+	}
+}
+
+func TestFollowFileKeepsBatchSource(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first.jsonl"), filepath.Join(dir, "second.jsonl")
+	appendTo(t, first, "one\ntwo\n")
+	require.NoError(t, os.Chtimes(first, time.Unix(1, 0), time.Unix(1, 0)))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var files []string
+	m := Mirror{Reader: lineReader{}, Poll: pollEvery}
+	require.NoError(t, m.FollowFile(ctx, dir, FromStart, func(file string, e core.Entry) {
+		files = append(files, file)
+		switch e.Text {
+		case "one":
+			appendTo(t, second, "three\n")
+		case "three":
+			cancel()
+		}
+	}))
+	require.Equal(t, []string{first, first, second}, files)
+}
+
+func TestHistoryRotationKeepsFollowing(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first.jsonl")
+	second := filepath.Join(dir, "second.jsonl")
+	appendTo(t, first, "old\n")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var live []string
+	m := Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(file string) func(core.Entry) {
+		require.Equal(t, first, file)
+		require.NoError(t, os.Remove(first))
+		appendTo(t, second, "next\n")
+		return func(e core.Entry) { require.Equal(t, "old", e.Text) }
+	}}
+	require.NoError(t, m.Follow(ctx, dir, FromEnd, func(e core.Entry) {
+		live = append(live, e.Text)
+		cancel()
+	}))
+	require.Equal(t, []string{"next"}, live)
+}
+
 func TestFollowFromEndHandsWhatWasThereToTheBacklog(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.jsonl")
 	appendTo(t, p, "old\nolder\nhalf")
@@ -256,7 +365,7 @@ func TestFollowFromEndHandsWhatWasThereToTheBacklog(t *testing.T) {
 
 	s, backlog := &sink{}, &sink{}
 	caught := make(chan time.Time, 2)
-	m := &Mirror{Reader: lineReader{}, Poll: pollEvery, Backlog: backlog.emit, CaughtUp: func(at time.Time) {
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(string) func(core.Entry) { return backlog.emit }, CaughtUp: func(at time.Time) {
 		assert.Equal(t, []string{"old", "older"}, backlog.texts(), "the backlog comes first")
 		caught <- at
 	}}
@@ -303,9 +412,11 @@ func TestFollowCatchesUpBeforeAnythingWrittenDuringTheBacklog(t *testing.T) {
 	var order []string
 	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
 	m := &Mirror{Reader: lineReader{}, Poll: pollEvery,
-		Backlog: func(e core.Entry) {
-			note("backlog " + e.Text)
-			appendTo(t, p, "during\n")
+		History: func(string) func(core.Entry) {
+			return func(e core.Entry) {
+				note("backlog " + e.Text)
+				appendTo(t, p, "during\n")
+			}
 		},
 		CaughtUp: func(time.Time) { note("caught up") },
 	}
@@ -331,7 +442,7 @@ func TestFollowReadsTheBacklogWithItsOwnReader(t *testing.T) {
 	appendTo(t, p, "old\n")
 	s, backlog := &sink{}, &sink{}
 	caught := make(chan struct{})
-	m := &Mirror{Reader: prefixReader("live:"), BacklogReader: prefixReader("plain:"), Poll: pollEvery, Backlog: backlog.emit, CaughtUp: func(time.Time) { close(caught) }}
+	m := &Mirror{Reader: prefixReader("live:"), BacklogReader: prefixReader("plain:"), Poll: pollEvery, History: func(string) func(core.Entry) { return backlog.emit }, CaughtUp: func(time.Time) { close(caught) }}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = m.Follow(ctx, p, FromEnd, s.emit) }()

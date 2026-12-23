@@ -175,6 +175,8 @@ func TestARunningAgentsMenuThatChangedIsAskedAgain(t *testing.T) {
 	stalled.Store(true)
 	watching(t, p, &stalled, &stops)
 	require.Eventually(t, func() bool { return a.count() == 2 }, 2*time.Second, time.Millisecond)
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	assert.ErrorIs(t, a.errs[0], prompt.ErrChanged)
 }
 

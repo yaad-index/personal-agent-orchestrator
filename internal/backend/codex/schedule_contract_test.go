@@ -143,7 +143,12 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 
 // Require a terminal error after the current brief in this reused rollout.
 func interruptedTurn(t *testing.T, p core.Profile, id string) string {
-	entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+	file, err := Reader{}.LocateTranscript(p.Transcript.Path)
+	if err != nil {
+		return ""
+	}
+	// Replay the selected file without a second directory lookup.
+	entries, err := mirror.Replay(file, struct{ core.TranscriptReader }{Reader{}})
 	if err != nil {
 		return ""
 	}
@@ -159,7 +164,7 @@ func interruptedTurn(t *testing.T, p core.Profile, id string) string {
 			if strings.Contains(e.Text, "private fixture detail") {
 				t.Error("turn notice exposed a provider diagnostic")
 			}
-			return Adapter{}.FailedTurn(p, e)
+			return Adapter{}.FailedTurn(p, Reader{}, file, e)
 		}
 	}
 	return ""

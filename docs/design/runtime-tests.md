@@ -175,10 +175,22 @@ process IDs. The client does not own the writer lock. After teardown
 the host can lock the directory again. The ordinary suite checks a
 shared lock, a missing path, a symlink and a replacement directory.
 
-This advisory lock coordinates cooperating launchers only. An independent
-CLI can ignore it. The fixture keeps the original launch evidence in
-memory and uses a synthetic login. Durable account binding, restart
-adoption and renewal restrictions remain open under #599 and #600.
+After an idle turn the trial saves one digest in a private host file
+using PAO’s atomic state writer. It covers the host boot ID, process
+chain and start times, executable, socket and lease identities, profile
+owner, worker account, gate, MCP settings and primary rollout path.
+A second process receives the synthetic launch configuration on stdin.
+It discovers the primary rollout again and compares the live writer
+with the saved digest before the WebSocket handshake and after the
+inspection. The trial rejects another PAO user, a missing or linked
+record and a record with a different server start time.
+
+The state directory must remain trusted. The digest checks continuity
+and grants no authority to use an account. This advisory lock coordinates
+cooperating launchers only. An independent CLI can ignore it. The trial
+uses a synthetic login and restarts the inspector only. Full daemon
+adoption, consent and renewal restrictions remain open under #599 and
+#600.
 
 The adapter also calls `account/read` with `refreshToken=false` on
 the same connection after checking the hooks. The trial supplies the
@@ -985,11 +997,21 @@ and passes them through the daemon's provisioned mount path. It substitutes
 a local app-server inspection command for the interactive client. It makes
 no model request and uses no login. The unmasked control discovers a
 repository MCP endpoint and skills in both `.codex` and `.agents`.
-With the mounts, `config/read` must show PAO's endpoint and exclude the
+For both registered tasks and manually spawned temporary agents,
+`config/read` with the mounts must show PAO's endpoint and exclude the
 repository endpoint. A forced `skills/list` scan must omit both repository
 skills. The driver names the extra directory to cover only for recipes.
-This check covers discovery at the workspace root. The adapter still
-rejects provisioned launches.
+The adapter also renders a managed hook into a namespace-only policy.
+The probe checks `hooks/list` for exactly that blocking hook and rejects
+the same response under another working directory or a changed gate
+command. The host policy directory must remain absent. The unmasked
+control must fail this gate check.
+
+While the process runs, the daemon checks that its policy is the staged
+file on a read-only mount with the expected contents. The same check
+must fail before launch, after exit, for a different path and for a
+one-byte change. The probe covers discovery at the workspace root.
+The adapter still rejects provisioned launches.
 
 #### Managed tools after replacement (#601, #610)
 
