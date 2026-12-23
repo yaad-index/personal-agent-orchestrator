@@ -645,3 +645,31 @@ func TestTheGateHookAnswersBeforeTheBackendStopsWaitingForIt(t *testing.T) {
 	assert.Greater(t, d, 15*time.Minute, "it outlasts the operator's time to answer")
 	assert.Less(t, d, l.HookTimeout, "and answers before the backend gives up on it, which would let the call through")
 }
+
+func TestFollowerShutdown(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	f := &followers{
+		ctx: t.Context(), seen: make(map[string]context.CancelFunc),
+		watch: func(ctx context.Context, p core.Profile) {
+			if p.Name != "running" {
+				t.Errorf("started a late watcher for %s", p.Name)
+				return
+			}
+			close(started)
+			<-ctx.Done()
+			close(stopped)
+		},
+	}
+	p := core.Profile{Name: "running", Transcript: core.Transcript{Path: filepath.Join(t.TempDir(), "rollout.jsonl")}}
+	f.Follow(p)
+	<-started
+	f.shutdown()
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("shutdown returned with a watcher still running")
+	}
+	p.Name = "late"
+	f.Follow(p)
+	require.Empty(t, f.seen)
+}
