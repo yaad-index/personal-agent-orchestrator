@@ -102,7 +102,7 @@ No policy or trust decision is written on the host.
 
 The adapter derives the managed policy and the configured agent's
 `hooks.json` from the same launch settings. Before delivery and after
-the trial uses the adapter to compare the PreToolUse command and
+the turn, the trial uses the adapter to compare the PreToolUse command and
 timeout in `hooks/list` with those settings. The adapter checks the
 worker's socket link, dials only the private mount source, and verifies
 the same socket before and after each inspection. The first successful
@@ -110,11 +110,46 @@ inspection binds subsequent checks to that socket. Each check has an
 eight-second deadline and accepts responses up to 1 MiB. It sends no
 hook approval keys.
 
+On the same connection the adapter asks `thread/list` for interactive
+threads across all providers and working directories. A fresh worker
+must report an empty list. After the turn, PAO locates the primary
+rollout on disk and requires exactly one idle OpenAI thread with that
+absolute path, matching thread and session IDs and the expected working
+directory. A second result or a continuation cursor fails the check.
+The trial rejects the same thread under a different directory and
+rejects the populated worker when asked to verify a fresh start.
+
+This checks the server's visible interactive history at those two
+points. It does not identify a selected pane after a manual thread
+switch or authorize adoption on daemon restart.
+
 The ordinary Go suite tests socket replacement, link removal during a
 check, stalled replies and mismatched hook metadata without an installed
-CLI. This inspection assumes a private directory supplied by the
-launcher. It cannot establish the identity of the process that first
-created a socket. Only the trial uses this managed launch path.
+CLI.
+
+On Linux the trial records the native executable and PAO binary before
+launch. Before the WebSocket handshake and again after reading the hooks,
+the adapter checks the Unix peer's UID and PID through `SO_PEERCRED`.
+It verifies the server and its parent run that native binary, and that
+the client's parent is the PAO process named in the host's confinement
+PID file. It pins the three PIDs and their start times across checks.
+The native trial rejects a different binary, a different confinement
+PID and a stale server start time on the same socket.
+
+This check requires a trusted host PID file, a private socket directory
+and access to the relevant host `/proc` entries. It verifies the peer
+of PAO's inspection connection. It does not authenticate every client
+connecting to the server or persist the binding across daemon restarts.
+
+The adapter also calls `account/read` with `refreshToken=false` on
+the same connection after checking the hooks. The trial supplies the
+expected ChatGPT user and workspace independently of that response.
+A missing identity, different user or workspace, API login or unexpected
+backend origin blocks the check. The trial uses synthetic credentials
+and the `https://chatgpt.com` origin. The routing field is experimental
+in the pinned CLI. This check compares the reported session identity.
+It cannot establish consent, continued provider access or exclusive
+renewal ownership. Only the trial uses this managed launch path.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
@@ -218,7 +253,10 @@ All three turns must share one rollout. The third must record a terminal
 error, preserve the edit and leave the task assigned and `running`.
 Two passes of a fresh dispatcher must leave the saved report unchanged
 without another delivery. This replaces the dispatcher only. The test
-keeps the same task service and live pane.
+keeps the same task service and live pane. It then matches the authenticated
+MCP report to the failed turn on the primary rollout and checks that the
+task log gains a warning. A separate daemon test uses a simulated CLI and
+a real MCP client to check that the match survives adoption of a tmux pane.
 
 The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
 run locally. A test fleet connects the dispatcher to the control plane
@@ -562,8 +600,11 @@ server at the same path. For the second, the test also kills the terminal
 and launches a fresh one with `resume` and the exact thread ID. In both
 cases it runs `pao attach`, types a third message, checks that the terminal
 renders the reply and detaches. The same rollout must contain the original
-challenge and the new reply. A local pao daemon resolves the session for the real
-attachment command. The operator gets a 404 before the grant and after
+challenge and the new reply. The test selects a separate window before
+each attachment. The local daemon resolves the original window and
+pane for the real attachment command. The trial checks the tmux
+client’s read-only flag on the initial visit and confirms that later
+attachments allow input. The operator gets a 404 before the grant and after
 revocation. A grant for one agent leaves its peer inaccessible. Detaching
 preserves the pane ID and process. The fixture still starts the servers
 and terminals separately. This checks access at attachment time and
@@ -692,6 +733,35 @@ after resume and never automatically replayed the old one. Production
 reconciliation, reader restart orchestration, writer handover, live
 subscription eligibility and the 30-day target remain unverified.
 The trusted-owner credential warning in #608 still applies.
+
+### Confined renewal during a writable task (#611)
+
+Use the #609 command with `-run '^TestNativeConfinedReload$'`.
+The two native app-servers and their tmux clients have separate homes,
+workspaces, sockets and threads. Each server sees a private home with
+a link to a shared synthetic login directory. The reader sees that
+directory read-only. The writer holds the fixture's exclusive lease.
+
+Before starting the reader server, a probe in its namespace checks
+that the login is readable and cannot be written. A direct TCP
+connection to the host fixture's loopback address must be refused.
+The probe then runs the server in place. The #609 synthetic routes
+control the proxy connections separately.
+
+After an initial turn in each pane, the reader uses an exact PAO gate
+approval to copy source into `result.py` and run `make test`. The
+model rejects the build result and a writer request with 401. The
+issuer withholds the replacement until the reader has tried to reach
+the renewal host twice. The test checks that both original threads
+finish, the reader returns the original build result with the new
+login, the writer keeps its lease and the login inode changes.
+One gate decision, one successful build marker and one exchange
+are required. The source change must stay in the reader's workspace.
+
+This trial relies on synthetic routing and a responsive writer.
+It does not enforce per-role destinations in production, establish
+how long the reader will retry or test writer loss. The shared login
+remains readable by trusted worker processes. ADR 0123 still applies.
 
 ### Writable tools with a native login deny rule (#620)
 
@@ -1199,6 +1269,31 @@ per task, one exchange overall and successful work after relaunch.
 This ordering requires the new login to be saved before the reader
 handles the 401. It leaves simultaneous expiry unresolved. The probe
 covers a denied tool call and uses no live subscription.
+
+#### Simultaneous expiry with a read-only login (#611)
+
+Run `-run '^TestNativeReaderDenial$'` with the same prerequisites.
+Both native tmux panes use the standard provider and renewal hostnames
+without a refresh URL override. Each has a separate PAO egress route.
+The fixture maps both destinations to local TLS servers for the writer.
+The reader can reach the model. Its attempts to reach the renewal host
+resolve to an address that PAO blocks before TLS. The fixture dialer
+also refuses to connect the reader to the issuer.
+
+The reader submits a denied tool result before the model returns 401
+to both panes. The issuer withholds the writer's replacement until the
+reader has tried to reach the renewal host twice. The pinned CLI retries
+the stale result, reloads the file and finishes the original turn.
+The test requires one exchange, one accepted submission of the reader's
+result with the new login, one hook invocation per task, separate
+transcripts and successful relaunch.
+
+Only this synthetic setup supplies the per-role routing. The worker
+can read the login and has a loopback proxy without network namespace
+enforcement. This test does not establish a production network boundary,
+a retry duration guarantee or recovery if the writer exits. It covers
+a denied tool call. It does not authorize sharing a live subscription.
+ADR 0123 still applies.
 
 #### Two configured panes renewing a shared login (#707)
 

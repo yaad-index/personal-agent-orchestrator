@@ -14,8 +14,10 @@ import (
 	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/outfile"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 )
 
@@ -80,6 +82,22 @@ type Channel interface {
 type ActionChannel interface {
 	Channel
 	CloseActions(ctx context.Context, id, outcome string) error
+}
+
+// FileChannel is a channel that can carry a file (ADR-0118 point 8). A channel
+// that is not one is passed over when pao sends a file.
+type FileChannel interface {
+	Channel
+	// FileLimit is the largest file of kind, in bytes, the channel carries:
+	// the platform's limit, or the adapter's where it is lower.
+	FileLimit(kind string) int64
+	// SendFiles sends files to one conversation, by the id the layer knows it
+	// by, each shown as its kind where the platform has one, else as a
+	// document. m is the agent's text with them, rendered as its output is on
+	// the channel: the first file's caption, or a message of its own before
+	// the files when it is longer than a caption holds. Empty text sends no
+	// caption. It stops at the first file that fails.
+	SendFiles(ctx context.Context, conversation string, m core.Message, files []outfile.File) error
 }
 
 // CloseActions asks every channel that shows buttons to close the ones it showed
@@ -164,6 +182,10 @@ type Layer struct {
 
 	// operatorAllow bounds the operator's routing; nil narrows nothing.
 	operatorAllow func(core.Profile) bool
+
+	// files is what an agent may send its user and how large (ADR-0118
+	// point 7); the sizes are also a command's file's.
+	files config.OutboundFiles
 
 	// channelIDs and composites are the composite message id (ADR-0021).
 	channelIDs map[string]int

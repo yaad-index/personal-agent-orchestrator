@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"syscall"
 )
 
@@ -25,6 +26,8 @@ var execTmux = func(argv []string) error {
 	return syscall.Exec(bin, argv, os.Environ())
 }
 
+var paneSelector = regexp.MustCompile(`^@[0-9]+\.%[0-9]+$`)
+
 // Run implements attach.
 func (c AttachCmd) Run() error { return c.run(context.Background()) }
 
@@ -37,7 +40,14 @@ func (c AttachCmd) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	argv := []string{"tmux", "-L", s.Socket, "attach-session", "-t", "=" + s.Session}
+	target := "=" + s.Session
+	if s.Pane != "" {
+		if !paneSelector.MatchString(s.Pane) {
+			return fmt.Errorf("invalid agent pane returned by node")
+		}
+		target += ":" + s.Pane
+	}
+	argv := []string{"tmux", "-L", s.Socket, "attach-session", "-t", target}
 	if c.ReadOnly {
 		argv = append(argv, "-r")
 	}

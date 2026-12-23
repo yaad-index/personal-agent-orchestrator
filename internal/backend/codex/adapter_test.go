@@ -399,3 +399,33 @@ func TestRolloutIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, path, got)
 }
+
+func TestReportTurnNeedsMatchingPrimaryRollout(t *testing.T) {
+	p, _ := fixture(t, t.TempDir())
+	dir := filepath.Join(p.Transcript.Path, "live", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	a := Adapter{}
+	const turn = "00000000-0000-7000-8000-000000000123"
+	e := core.Entry{Kind: core.KindOther, IsError: true, Type: "task_complete", ID: turn}
+	report := func(thread, id string) string {
+		return a.ReportTurn(map[string]any{"x-codex-turn-metadata": map[string]any{"thread_id": thread, "turn_id": id}})
+	}
+	require.Empty(t, a.ReportTurn(nil))
+	require.Empty(t, report("bad", turn))
+	require.Empty(t, report(firstThread, ""))
+	require.Empty(t, a.FailedTurn(p, e))
+	write := func(id string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "rollout-"+id+".jsonl"), []byte(rolloutMeta(id, p.Workdir, `"cli"`)), 0600))
+	}
+	write(firstThread)
+	key := a.FailedTurn(p, e)
+	require.NotEmpty(t, key)
+	require.Equal(t, report(firstThread, turn), key)
+	require.NotEqual(t, report(secondThread, turn), key)
+	require.NotEqual(t, report(firstThread, secondThread), key)
+	e.Sidechain = true
+	require.Empty(t, a.FailedTurn(p, e))
+	e.Sidechain = false
+	write(secondThread)
+	require.Empty(t, a.FailedTurn(p, e))
+}

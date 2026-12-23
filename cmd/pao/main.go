@@ -5,8 +5,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/alecthomas/kong"
@@ -124,6 +126,15 @@ func (c ConfigCheckCmd) run(w io.Writer) error {
 		return err
 	}
 	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
+	templates, err := config.LoadTemplates(cfg.Orchestrator.ProfilesDir)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(templates)) {
+		if n := config.ToolsNote(fmt.Sprintf("template %q", name), templates[name], cfg.Orchestrator); n != "" {
+			notes = append(notes, n)
+		}
+	}
 	if _, err := fmt.Fprintf(w, "ok: node %q, %d agent profile(s)\n", cfg.Orchestrator.Node, len(cfg.Profiles)); err != nil {
 		return err
 	}

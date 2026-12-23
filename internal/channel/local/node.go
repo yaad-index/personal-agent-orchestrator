@@ -14,6 +14,8 @@ type NodeJSON struct {
 
 // NodeAgentJSON is one of the node's agents.
 type NodeAgentJSON struct {
+	// Workdir is the absolute working directory of a local configured agent.
+	Workdir    string   `json:"workdir,omitempty"`
 	LoginIssue string   `json:"login_issue,omitempty"`
 	Name       string   `json:"name"`
 	Tags       []string `json:"tags"`
