@@ -318,3 +318,25 @@ func TestFollowCatchesUpBeforeAnythingWrittenDuringTheBacklog(t *testing.T) {
 		assert.Equal(c, []string{"backlog old", "caught up", "live during"}, order)
 	}, 3*time.Second, 5*time.Millisecond)
 }
+
+// prefixReader is lineReader with each text prefixed.
+type prefixReader string
+
+func (r prefixReader) Parse(line []byte) ([]core.Entry, error) {
+	return []core.Entry{{Kind: core.KindMessage, Text: string(r) + string(line)}}, nil
+}
+
+func TestFollowReadsTheBacklogWithItsOwnReader(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, p, "old\n")
+	s, backlog := &sink{}, &sink{}
+	caught := make(chan struct{})
+	m := &Mirror{Reader: prefixReader("live:"), BacklogReader: prefixReader("plain:"), Poll: pollEvery, Backlog: backlog.emit, CaughtUp: func(time.Time) { close(caught) }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = m.Follow(ctx, p, FromEnd, s.emit) }()
+	<-caught
+	appendTo(t, p, "new\n")
+	eventually(t, s, "live:new")
+	assert.Equal(t, []string{"plain:old"}, backlog.texts())
+}
