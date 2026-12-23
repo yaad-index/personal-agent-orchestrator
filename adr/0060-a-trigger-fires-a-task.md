@@ -1,6 +1,6 @@
 # ADR 0060: A trigger fires a task, from a signal, under its owner's tags read afresh
 
-**Status:** Implemented, amended by ADR-0073; point 5 amended by #547
+**Status:** Implemented, amended by ADR-0073; point 5 amended by #547 and #760 (Proposed)
 
 Builds on ADR-0037 (the task and its dispatch-and-report model), ADR-0041 (task-agents), ADR-0044 (the tag as the capability primitive), ADR-0012 (grants and the access matrix), ADR-0006 (temporary agents) and ADR-0058 point 6 (where pao tells a user about their agents). Supersedes nothing.
 
@@ -31,6 +31,8 @@ This ADR adds the *when*. It keeps the *what* and the *how* where ADR-0037 and A
 5. **A trigger does not pile work up.** A trigger whose last task is still open does not fire again; the skipped firing is recorded on the trigger. Firing again is the owner's to ask for, by manual signal, once the last task is over.
 
    *Amended by #547:* a firing is never refused. Every firing makes its task, and a trigger's tasks run one at a time: the others wait open until the one before is over. A one-off that never gets ready, or dies, gives its task back, and after three tries the task fails and its owner is told.
+
+   *Amended by #760 (Proposed):* a task whose one-off has stopped does not keep its trigger's turn. When pao notes that a task's one-off has gone quiet (ADR-0007 point 5, the node's `temp.idle_after`), it gives the task back: the one-off is harvested and removed, as when the operator takes a task back, and the task is dispatched afresh. That counts as one of its three tries, so a task that keeps stopping fails after the third, its owner is told why, and the trigger's next task goes on. A stopped task holds its trigger's turn for at most about three times `idle_after`, never until someone notices. A configured agent, which has no quiet flag, is unchanged.
 
 6. **A trigger may tell instead of run.** A trigger may carry a message for its owner in place of a task: a reminder. Firing it sends the message to the owner's permission channel (ADR-0058 point 6), with no agent and no task. The checks of point 3 do not apply to it, as it reaches only its owner. No existing reminder is moved onto triggers until this path has proved itself.
 
