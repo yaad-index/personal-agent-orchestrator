@@ -19,6 +19,7 @@ import (
 // gateInspection belongs to one launch. The lifecycle owner serializes
 // checks and supplies the private socket directory mounted into that worker.
 type gateInspection struct {
+	rollout   string
 	account   workerAccount
 	gate      gateHook
 	socket    string
@@ -89,6 +90,10 @@ func (g *gateInspection) verify(ctx context.Context, work string) bool {
 	if !g.account.matches(account) {
 		return false
 	}
+	history := inspectRPC(c, "thread/list", historyQuery())
+	if !matchesHistory(history, work, g.rollout) {
+		return false
+	}
 	current, after := g.target()
 	if !g.checkPeer(c.UnderlyingConn()) || current != path || after == nil || !os.SameFile(before, after) || ctx.Err() != nil {
 		return false
@@ -142,4 +147,34 @@ func (want workerAccount) matches(raw json.RawMessage) bool {
 	}
 	return json.Unmarshal(raw, &a) == nil && a.Account.Type == "chatgpt" && a.RequiresOpenAIAuth &&
 		a.UserID == want.user && a.WorkspaceRouting.ChatGPTAccountID == want.workspace && a.WorkspaceRouting.BackendOrigin == "https://chatgpt.com"
+}
+
+// Ask for all providers and leave the working directory unfiltered.
+// Two interactive threads already make the worker ambiguous.
+func historyQuery() map[string]any {
+	return map[string]any{"modelProviders": []string{}, "limit": 2}
+}
+
+// An empty path requires a fresh worker. For a completed turn the caller
+// supplies the sole primary rollout validated by Reader.LocateTranscript.
+func matchesHistory(raw json.RawMessage, work, path string) bool {
+	var list struct {
+		Data []struct {
+			ID, SessionID, Cwd, ModelProvider, Path string
+			Status                                  struct{ Type string }
+		}
+		NextCursor json.RawMessage
+	}
+	if json.Unmarshal(raw, &list) != nil || list.Data == nil || string(list.NextCursor) != "null" {
+		return false
+	}
+	if path == "" {
+		return len(list.Data) == 0
+	}
+	if len(list.Data) != 1 {
+		return false
+	}
+	h := list.Data[0]
+	return threadID.MatchString(h.ID) && h.SessionID == h.ID && h.Cwd == work && h.ModelProvider == "openai" && h.Status.Type == "idle" &&
+		h.Path == path && strings.HasSuffix(h.Path, "-"+h.ID+".jsonl")
 }

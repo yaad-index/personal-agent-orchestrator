@@ -110,6 +110,19 @@ inspection binds subsequent checks to that socket. Each check has an
 eight-second deadline and accepts responses up to 1 MiB. It sends no
 hook approval keys.
 
+On the same connection the adapter asks `thread/list` for interactive
+threads across all providers and working directories. A fresh worker
+must report an empty list. After the turn, PAO locates the primary
+rollout on disk and requires exactly one idle OpenAI thread with that
+absolute path, matching thread and session IDs and the expected working
+directory. A second result or a continuation cursor fails the check.
+The trial rejects the same thread under a different directory and
+rejects the populated worker when asked to verify a fresh start.
+
+This checks the server's visible interactive history at those two
+points. It does not identify a selected pane after a manual thread
+switch or authorize adoption on daemon restart.
+
 The ordinary Go suite tests socket replacement, link removal during a
 check, stalled replies and mismatched hook metadata without an installed
 CLI.

@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -48,9 +49,21 @@ type managedTrial struct {
 	gateInspection
 }
 
-func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
+func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool {
 	t.Helper()
 	first := m.bound == nil
+	path, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+	if completed {
+		require.NoError(t, err)
+		require.NotEmpty(t, path)
+		stale := m.gateInspection
+		require.False(t, stale.verify(t.Context(), p.Workdir), "fresh worker check must reject existing history")
+		stale.rollout = filepath.Join("/other", filepath.Base(path))
+		require.False(t, stale.verify(t.Context(), p.Workdir), "same thread in a different directory")
+		m.rollout = path
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
 	if !m.gateInspection.verify(t.Context(), p.Workdir) {
 		return false
 	}
