@@ -102,11 +102,19 @@ No policy or trust decision is written on the host.
 
 The adapter derives the managed policy and the configured agent's
 `hooks.json` from the same launch settings. Before delivery and after
-the turn, the fixture checks the socket identity and compares the
-PreToolUse command and timeout in `hooks/list` with those settings.
-It sends no hook approval keys. The ordinary Go suite checks both
-formats and rejects incomplete or mismatched hook metadata without
-requiring an installed CLI.
+the trial uses the adapter to compare the PreToolUse command and
+timeout in `hooks/list` with those settings. The adapter checks the
+worker's socket link, dials only the private mount source, and verifies
+the same socket before and after each inspection. The first successful
+inspection binds subsequent checks to that socket. Each check has an
+eight-second deadline and accepts responses up to 1 MiB. It sends no
+hook approval keys.
+
+The ordinary Go suite tests socket replacement, link removal during a
+check, stalled replies and mismatched hook metadata without an installed
+CLI. This inspection assumes a private directory supplied by the
+launcher. It cannot establish the identity of the process that first
+created a socket. Only the trial uses this managed launch path.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
