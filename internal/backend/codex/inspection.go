@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -18,6 +19,7 @@ import (
 // gateInspection belongs to one launch. The lifecycle owner serializes
 // checks and supplies the private socket directory mounted into that worker.
 type gateInspection struct {
+	account   workerAccount
 	gate      gateHook
 	socket    string
 	bound     os.FileInfo
@@ -83,6 +85,10 @@ func (g *gateInspection) verify(ctx context.Context, work string) bool {
 	if !g.gate.matches(hooks, work) {
 		return false
 	}
+	account := inspectRPC(c, "account/read", map[string]bool{"refreshToken": false})
+	if !g.account.matches(account) {
+		return false
+	}
 	current, after := g.target()
 	if !g.checkPeer(c.UnderlyingConn()) || current != path || after == nil || !os.SameFile(before, after) || ctx.Err() != nil {
 		return false
@@ -115,4 +121,25 @@ func inspectRPC(c *websocket.Conn, method string, params any) json.RawMessage {
 		}
 		return msg.Result
 	}
+}
+
+// workerAccount is the expected native identity for a managed worker.
+// The launcher supplies both IDs independently of the inspected server.
+// Request only account metadata and never ask Codex to refresh here.
+type workerAccount struct {
+	user, workspace string
+}
+
+func (want workerAccount) matches(raw json.RawMessage) bool {
+	if strings.TrimSpace(want.user) == "" || strings.TrimSpace(want.workspace) == "" {
+		return false
+	}
+	var a struct {
+		Account            struct{ Type string }
+		UserID             string
+		RequiresOpenAIAuth bool
+		WorkspaceRouting   struct{ ChatGPTAccountID, BackendOrigin string }
+	}
+	return json.Unmarshal(raw, &a) == nil && a.Account.Type == "chatgpt" && a.RequiresOpenAIAuth &&
+		a.UserID == want.user && a.WorkspaceRouting.ChatGPTAccountID == want.workspace && a.WorkspaceRouting.BackendOrigin == "https://chatgpt.com"
 }

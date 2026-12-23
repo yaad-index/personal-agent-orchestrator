@@ -30,7 +30,7 @@ func TestManagedConfiguredGate(t *testing.T) {
 			home := t.TempDir()
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
-			gate := &managedTrial{native: native, gateInspection: gateInspection{socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
+			gate := &managedTrial{native: native, gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
 			m := &modeTrial{mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
 			runConfiguredCLI(t, "shell", nil, m)
 			_, err := os.Lstat("/etc/codex")
@@ -56,6 +56,12 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
 	if first {
 		// Keep the genuine socket and policy. Each bad identity must
 		// independently prevent the same inspection from succeeding.
+		other := m.gateInspection
+		other.account.user = "other-owner"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.account.workspace = "other-workspace"
+		require.False(t, other.verify(t.Context(), p.Workdir))
 		wrong := *m.owner
 		wrong.native = wrong.pao
 		check := m.gateInspection
