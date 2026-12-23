@@ -75,9 +75,6 @@ profile fails if its native login is unavailable.
   defaults in the starter config. Review [Codex exclusions](multi-runtime.md#exclude-codex-tools)
   before clearing any restrictions your node requires.
 
-Put the agent's role in `AGENTS.md` in the project. If the project uses
-`AGENTS.override.md`, set `instructions` to that filename instead.
-
 ## 3. Create the agent
 
 For one agent, leave `account` unset. If you need a pinned workspace or
@@ -120,6 +117,18 @@ On a fresh home this first start prepares the private directory and
 stops with a login command. The **Agents** page also shows it under
 **Sign-in help**. Run the exact command as the service user in a private
 terminal. Keep any workspace option pao supplied.
+
+On the node, run `pao agent workdir research` or expand **Working directory**
+on the agent card to find the project folder. Add the agent's role to
+`AGENTS.md` there. If the project uses `AGENTS.override.md`, set
+`instructions` to that filename instead. Keep `CODEX_HOME` from the
+login command separate. It holds private Codex state.
+
+Pao supplies the MCP connection automatically. In a confined auto or
+skip session with an assigned home and an empty `.codex` directory,
+the driver provides a read-only `.codex/config.toml` inside the session.
+If the directory already contains files, pao preserves them and passes
+the connection on the command line.
 
 Complete the [device login](https://developers.openai.com/codex/auth/)
 yourself and check that status reports ChatGPT. Keep the one-time code
@@ -164,9 +173,15 @@ Ask for a short reply first. Then try this in a disposable project where
 > Create pao-check.txt containing only the word ready. Run
 > `cat pao-check.txt` and report what it printed. Leave all other files alone.
 
-Review any permission prompts. Verify the file yourself and inspect
-the session with `pao attach research --read-only`. Remove the test file
-when finished.
+Review any permission prompts. On the node, check that the file contains
+`ready`. On pao 0.19.0, use your explicit working directory.
+
+```sh
+workdir=$(pao agent workdir research) && cat "$workdir/pao-check.txt"
+```
+
+Inspect the session with `pao attach research --read-only`. Remove the
+test file when finished.
 
 ## 6. Run approved work unattended
 

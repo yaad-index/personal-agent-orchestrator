@@ -31,6 +31,8 @@ transcript:
 
 For Claude Code and Codex, omit both `workdir` and `transcript.path` to let pao assign the agent a private working directory under `state_dir/homes`. Pao creates it on first launch. The same user and agent name reuse that directory across stops, restarts and template changes. Changing the owner or name selects a different directory. Removing an agent file leaves the directory on disk. A later agent with the same user and name will see its contents.
 
+To find a local configured agent's directory, expand **Working directory** on its **Agents** card or run `pao agent workdir NAME`. The command prints the absolute path on the node, even before first launch. Looking up the path leaves the filesystem untouched.
+
 Use tag mounts to put projects inside this directory in a confined session. For an existing working directory, set `workdir` to its absolute path. The selected adapter computes the transcript path when omitted. Explicit paths still work.
 
 Several agents can run on one template. To vary a template, copy it under a new name.
