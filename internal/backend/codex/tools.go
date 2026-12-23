@@ -5,16 +5,35 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-func (Adapter) DisablesTools() {}
+// toolsVersion is the Codex version builtinTools was taken from.
+const toolsVersion = "Codex 0.179.0"
+
+// builtinTools are Codex's built-in tools as of toolsVersion: those
+// toolOverrides can switch off, and apply_patch, which it cannot.
+var builtinTools = []string{
+	"apply_patch", "exec_command", "request_user_input", "request_user_input_async",
+	"update_plan", "view_image", "web_search", "write_stdin",
+}
+
+// BuiltinTools implements backend.ToolDisabler.
+func (Adapter) BuiltinTools() []string { return builtinTools }
+
+// ToolsVersion implements backend.ToolDisabler.
+func (Adapter) ToolsVersion() string { return toolsVersion }
+
+// PaoNeeds implements backend.ToolDisabler: Codex lists pao's tools itself.
+func (Adapter) PaoNeeds() []string { return nil }
 
 // toolOverrides translates only switches that remove native tools from
 // discovery. A hook denial alone would leave the tool visible (#657).
 func toolOverrides(p core.Profile) (string, error) {
 	var settings []string
-	for _, name := range p.DisabledTools() {
+	off, _ := backend.ToolsOff(p, Adapter{})
+	for _, name := range off {
 		switch name {
 		case "exec_command", "write_stdin":
 			if shellEnabled(p) {
@@ -30,6 +49,9 @@ func toolOverrides(p core.Profile) (string, error) {
 		case "web_search":
 			settings = append(settings, "web_search=disabled")
 		default:
+			if _, keeps := p.KeptTools(); keeps {
+				return "", fmt.Errorf("codex cannot turn %q off, which this tools form would: keep it, or name what to turn off in tools.disable", name)
+			}
 			return "", fmt.Errorf("codex tools.disable cannot remove %q: supported names are exec_command, write_stdin, view_image, request_user_input, request_user_input_async, update_plan and web_search", name)
 		}
 	}

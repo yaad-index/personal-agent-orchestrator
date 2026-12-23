@@ -74,6 +74,11 @@ project settings cannot turn the tools back on.
 | `update_plan` | Removes plan updates |
 | `web_search` | Pins web search off even if the project enables it |
 
+`keep: [names]` turns off every tool in this table that it doesn't name.
+It must name `apply_patch`, which pao can't turn off, so `disable: all`
+is refused for Codex. To keep shell tools off, remove
+`--enable shell_tool` from startup first, as above.
+
 Pao rejects other names, including Claude-specific defaults and
 `apply_patch`. Use a read-only profile to prevent writes. Excluding
 questions does not grant tool permissions or bypass hook review.
