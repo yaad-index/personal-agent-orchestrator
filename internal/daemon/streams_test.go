@@ -324,3 +324,91 @@ func TestACompactionRecordIsShownInTheAgentsOutputMarkedAsPaos(t *testing.T) {
 	assert.Equal(t, "[pao]: "+rec.String(), got[0].Text, "but its words are pao's, and marked so once")
 	assert.Equal(t, 1, strings.Count(got[0].Shown(), "[pao]"), "shown with the agent's name, still marked once")
 }
+
+func TestResumeKeepsItsBindingUntilDeliveryFinishes(t *testing.T) {
+	r := newStreamRig(t)
+	const name = "worker"
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: name, Backend: "codex"}, registry.TempInfo{}))
+	require.NoError(t, r.sc.SetStream(name, "chat", 1, "alice"))
+	require.NoError(t, r.sc.Pause(name, "alice"))
+	require.True(t, r.sc.views.hold(name, core.Message{Sender: name, Text: "old task"}))
+	require.True(t, r.sc.views.hold(name, core.Message{Sender: name, Text: "old tail"}))
+	old := r.sc.views.m[name]
+	started, release := make(chan struct{}), make(chan struct{})
+	send := r.sc.send
+	r.sc.send = func(ctx context.Context, agent string, m core.Message) error {
+		if m.Text == "old task" {
+			close(started)
+			<-release
+		}
+		return send(ctx, agent, m)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.sc.Resume(t.Context(), name, "alice") }()
+	<-started
+	// A stalled channel must not hold up an unrelated agent.
+	require.NoError(t, r.sc.SetStream("bee", "local", 1, "bob"))
+	rebound := make(chan error, 1)
+	go func() {
+		bindings{r.layer, r.sc.views, r.sc.saved}.Unbind(name)
+		if err := r.reg.Remove(name); err != nil {
+			rebound <- err
+			return
+		}
+		if err := r.reg.AddTemp(core.Profile{Name: name, Backend: "claude-code"}, registry.TempInfo{}); err != nil {
+			rebound <- err
+			return
+		}
+		rebound <- r.sc.SetStream(name, "local", 1, "bob")
+	}()
+	// Wait for Unbind to queue behind the in-flight delivery. Once a
+	// writer is waiting, another read of this binding cannot start.
+	assert.Eventually(t, func() bool {
+		if !old.delivery.TryRLock() {
+			return true
+		}
+		old.delivery.RUnlock()
+		return false
+	}, time.Second, time.Millisecond)
+	close(release)
+	require.ErrorIs(t, <-done, errViewer)
+	require.NoError(t, <-rebound)
+	require.NoError(t, send(t.Context(), name, core.Message{Sender: name, Text: "new task"}))
+	assert.Equal(t, []string{"old task"}, r.other.texts())
+	assert.Equal(t, []string{"new task"}, r.local.texts())
+}
+
+type delayedReplay struct {
+	core.TranscriptReader
+	started, release chan struct{}
+}
+
+func (d delayedReplay) Parse(line []byte) ([]core.Entry, error) {
+	close(d.started)
+	<-d.release
+	return d.TranscriptReader.Parse(line)
+}
+
+func TestBacktrackDoesNotSendOldHistoryToNewBinding(t *testing.T) {
+	r := newStreamRig(t)
+	const name = "worker"
+	p := core.Profile{Name: name, Backend: "claude-code", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}
+	require.NoError(t, r.reg.AddTemp(p, registry.TempInfo{}))
+	r.write(t, `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"old task"}]}}`)
+	rd := delayedReplay{readers[p.Transcript.Format], make(chan struct{}), make(chan struct{})}
+	r.sc.formats = transcriptReaders{p.Transcript.Format: rd}
+	b := bindings{r.layer, r.sc.views, r.sc.saved}
+	require.NoError(t, b.Bind(name, "chat"))
+	// The registry entry remains visible briefly after teardown unbinds it.
+	b.Unbind(name)
+	done := make(chan error, 1)
+	go func() { done <- r.sc.Backtrack(t.Context(), name, "alice", 1, 1) }()
+	<-rd.started
+	require.NoError(t, r.reg.Remove(name))
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: name, Backend: "codex"}, registry.TempInfo{}))
+	require.NoError(t, b.Bind(name, "local"))
+	close(rd.release)
+	require.ErrorIs(t, <-done, errViewer)
+	require.Empty(t, r.local.texts())
+	require.Empty(t, r.other.texts())
+}
