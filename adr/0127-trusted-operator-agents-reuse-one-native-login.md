@@ -1,6 +1,6 @@
 # ADR 0127: A trusted operator's agents may reuse one native login
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Supersedes:** [0123](0123-subscription-authorization-for-temporary-agents.md) (its no-go for a shared native login and its release gates are lifted; see below). **Builds on:** 0122, 0033, 0004, 0040, 0041. **Relates to:** 0124 (Proposed), #773, #599, #637, #701, #596, #604.
 
@@ -14,7 +14,7 @@ Temporary agents and tags are backbone and must work. Isolation is very importan
 
 ## Decision
 
-Supersede ADR-0123. A single local operator's own trusted agents, of any kind (configured, scheduled, temporary and unattended), may reuse one file-backed native login on their subscription, selected by `login_owner` on a named account. This scope, all four agent kinds plus the shared login with the reduced isolation accepted, is the operator's stated decision; this ADR is Proposed, and the operator's acceptance of it here is the formal approval.
+Supersede ADR-0123. A single local operator's own trusted agents, of any kind (configured, scheduled, temporary and unattended), may reuse one file-backed native login on their subscription, selected by `login_owner` on a named account. This scope covers all four agent kinds plus the shared login, with the reduced isolation accepted.
 
 **Preferred arrangement: a per-agent login on the same account.** An agent that can complete an interactive sign-in gets its own native login to the operator's account, holding its own credential file rather than binding a shared one. This is the target for the operator's standing agents: one and the same account and subscription, signed into once per agent, so each holds its own credential and the reduced isolation below does not apply to it. The shared file-backed login is the fallback for agents that cannot sign in interactively on each spawn (the disposable temporary and unattended panes), and the reduced isolation accepted here is the price for that fallback alone. pao uses a per-agent login wherever the agent can establish one and falls back to the shared login otherwise. Whether one account tolerates several concurrent independent native logins without a token refresh on one invalidating another is an acceptance item to verify (with #596, #604), not a gate; until it is shown, the shared login stays available as the proven path.
 

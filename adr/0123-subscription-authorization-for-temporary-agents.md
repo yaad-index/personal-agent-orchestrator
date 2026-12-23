@@ -1,8 +1,8 @@
 # ADR 0123: Keep concurrent temporary agents off a shared Codex login
 
-**Status:** Accepted
+**Status:** Superseded by ADR-0127
 
-**Successor proposed:** ADR-0127 (Proposed) would supersede this ADR, lifting its no-go and release gates so a trusted operator's agents of any kind may reuse one native login. Until ADR-0127 is Accepted, this ADR remains in force; its status flips to Superseded in the commit that accepts ADR-0127.
+**Superseded-by:** [0127](0127-trusted-operator-agents-reuse-one-native-login.md). ADR-0127 lifts this ADR's no-go for a shared native login and its release-acceptance gates, so a trusted operator's own trusted agents of any kind may reuse one native login on their subscription, the reduced isolation accepted. It keeps the hard rules this ADR set that are not isolation trade-offs: never switch billing on a subscription failure and never fall back to paid API usage; pao parses or holds no credential and keeps it out of its records; only the named owner selects the shared login, the adapter refuses to replace an existing private login, and private logins stay the default; revocable per-owner consent in force; and provider-terms compliance in its own right.
 
 **Builds on:** 0004, 0033, 0077, 0111, 0122. **Relates to:** 0121 (Proposed), #596, #597, #598, #608, #609.
 
