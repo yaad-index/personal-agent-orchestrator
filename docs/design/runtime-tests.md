@@ -1111,6 +1111,31 @@ The test covers normal append and relaunch. It leaves archive and
 deletion, credential visibility and renewal, model tool access, the
 production gate and provider authorization for unattended work unverified.
 
+#### Private native homes with one synthetic login (#701)
+
+Run the same fixture with `-run '^TestNativeLinkedLogin$'`. It gives each
+tmux pane a complete private Codex home. Each home has its own trust
+settings, session directory, history, index, database and logs. A link
+inside each test namespace points at the same synthetic `auth.json` in
+a separate directory. No individual history files are mount points.
+The operator's real home and login are never mounted.
+
+The history trial checks both launches, hook visibility, project-local
+MCP routing, the unfiltered resume picker and prompt markers on disk.
+The shared directory contains only the synthetic login. On renewal,
+Codex also creates `auth.json.lock`. The two links survive and the
+target inode changes, consistent with the pinned CLI's
+[credential replacement](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/storage.rs#L367-L385)
+and [commit lock](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/storage_commit.rs#L64-L99).
+
+Staggered expiry produced one exchange. Simultaneous expiry still
+produced two exchanges and one interrupted turn. The lock protects
+credential commits. It did not prevent duplicate redemption at the
+synthetic issuer. Both agents can reach the same writable credential
+directory. This experiment provides no credential isolation or provider
+authorization. Production continues to refuse linked login files.
+ADR 0123 still applies.
+
 #### Two configured panes renewing a shared login (#707)
 
 Using the private history layout above, run
