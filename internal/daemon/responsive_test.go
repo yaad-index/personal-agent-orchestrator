@@ -2,6 +2,10 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +31,9 @@ func TestAOneOffIsUnresponsiveOnlyWithNothingWaitingNothingRunningAndSilence(t *
 	assert.False(t, ok)
 
 	reg.Touch("a", now.Add(-10*time.Minute), true)
+	_, ok = r.Unresponsive("a")
+	assert.False(t, ok, "its transcript is not read up yet, so a call may be running")
+	reg.Recovered("a", nil, time.Time{})
 	silent, ok := r.Unresponsive("a")
 	assert.True(t, ok)
 	assert.Equal(t, 10*time.Minute, silent)
@@ -77,4 +84,163 @@ func TestAGateQuestionAndAMenuQuestionBothWaitOnTheOperator(t *testing.T) {
 	assert.ElementsMatch(t, []string{"a", "b"}, asking())
 	cancel()
 	require.Eventually(t, func() bool { return len(asking()) == 0 }, 5*time.Second, 10*time.Millisecond, "an ended question waits no more")
+}
+
+// callReader reads "call ID" and "result ID" lines.
+type callReader struct{}
+
+func (callReader) Parse(line []byte) ([]core.Entry, error) {
+	kind, id, _ := strings.Cut(string(line), " ")
+	switch kind {
+	case "call":
+		return []core.Entry{{Kind: core.KindToolCall, ToolID: id}}, nil
+	case "result":
+		return []core.Entry{{Kind: core.KindToolResult, ToolID: id}}, nil
+	}
+	return []core.Entry{{Kind: core.KindMessage, Text: string(line)}}, nil
+}
+
+func TestAOneOffTakenBackMidCallIsNotTakenAsSilent(t *testing.T) {
+	now := time.Now()
+	reg := registry.New()
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	p := core.Profile{Name: "a", Transcript: core.Transcript{Path: path, Format: "calls"}}
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{Created: now.Add(-time.Hour), OneOff: true}))
+	require.NoError(t, os.WriteFile(path, []byte("call done\nresult done\ncall long\n"), 0o600))
+	written := now.Add(-time.Second)
+	require.NoError(t, os.Chtimes(path, written, written))
+
+	r := taskResponsiveness{asking: func() []string { return nil }, reg: reg, after: 10 * time.Minute, now: func() time.Time { return now }}
+	_, ok := r.Unresponsive("a")
+	assert.False(t, ok, "not read up yet")
+
+	f := &followers{ctx: t.Context(), seen: map[string]context.CancelFunc{}, reg: reg, formats: transcriptReaders{"calls": callReader{}}, poll: time.Millisecond}
+	f.Follow(p)
+	defer f.shutdown()
+	require.Eventually(t, func() bool { return reg.ActivityKnown("a") }, 5*time.Second, time.Millisecond)
+	assert.True(t, reg.Calling("a"), "the call it started before the restart still runs")
+	_, ok = r.Unresponsive("a")
+	assert.False(t, ok)
+
+	reg.CallEnded("a", "long")
+	at, _ := reg.LastActive("a")
+	assert.True(t, written.Equal(at), "its last write, not its creation")
+	silent, ok := r.Unresponsive("a")
+	assert.False(t, ok)
+	assert.Equal(t, time.Second, silent)
+}
+
+func TestOpenCalls(t *testing.T) {
+	var open []string
+	for _, e := range []core.Entry{
+		{Kind: core.KindToolCall, ToolID: "a"},
+		{Kind: core.KindToolCall, ToolID: "b"},
+		{Kind: core.KindToolCall, ToolID: "a"},
+		{Kind: core.KindToolCall},
+		{Kind: core.KindMessage, ToolID: "b"},
+		{Kind: core.KindToolResult, ToolID: "a"},
+	} {
+		open = openCalls(open, e)
+	}
+	assert.Equal(t, []string{"b"}, open)
+}
+
+// operatorWait is a one-off with a 1m threshold that last wrote at start,
+// on a clock the test moves.
+type operatorWait struct {
+	reg   *registry.Registry
+	gates *gate.Pending
+	menus *prompt.Pending
+	r     taskResponsiveness
+	now   time.Time
+	mu    sync.Mutex
+}
+
+func newOperatorWait(t *testing.T) *operatorWait {
+	w := &operatorWait{reg: registry.New(), now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	require.NoError(t, w.reg.AddTemp(core.Profile{Name: "a"}, registry.TempInfo{OneOff: true}))
+	w.reg.Recovered("a", nil, w.now)
+	quiet := gate.NotifyFunc(func(context.Context, string) error { return nil })
+	w.gates, w.menus = gate.NewPending(quiet), prompt.NewPending(quiet)
+	w.gates.OnSettled(answeredAt(w.reg, w.clock))
+	w.menus.OnSettled(answeredAt(w.reg, w.clock))
+	w.r = taskResponsiveness{asking: askingAgents(w.gates, w.menus), reg: w.reg, after: time.Minute, now: w.clock}
+	return w
+}
+
+func (w *operatorWait) clock() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.now
+}
+
+func (w *operatorWait) wait(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.now = w.now.Add(d)
+}
+
+func (w *operatorWait) unresponsive() bool {
+	_, ok := w.r.Unresponsive("a")
+	return ok
+}
+
+func TestTimeWaitingOnAMenuIsNotSilence(t *testing.T) {
+	w := newOperatorWait(t)
+	applying, release := make(chan struct{}), make(chan struct{})
+	asked := make(chan error, 1)
+	go func() {
+		asked <- w.menus.Ask(t.Context(), prompt.Question{Agent: "a", Parsed: true, Menu: prompt.Menu{Options: []string{"yes"}}, Apply: func(context.Context, prompt.Choice) error {
+			close(applying)
+			<-release
+			return nil
+		}})
+	}()
+	require.Eventually(t, func() bool { return len(w.menus.List()) == 1 }, 5*time.Second, time.Millisecond)
+	w.wait(90 * time.Second)
+	assert.False(t, w.unresponsive(), "held by the operator")
+
+	answered := make(chan error, 1)
+	go func() { answered <- w.menus.Answer(t.Context(), w.menus.List()[0].ID, prompt.Choice{Option: 0}) }()
+	<-applying
+	assert.False(t, w.unresponsive(), "the answer is still being carried out")
+	close(release)
+	require.NoError(t, <-answered)
+	require.NoError(t, <-asked)
+	assert.Empty(t, w.menus.List())
+	assert.False(t, w.unresponsive(), "silence starts afresh once the question settles")
+	w.wait(59 * time.Second)
+	assert.False(t, w.unresponsive())
+	w.wait(time.Second)
+	assert.True(t, w.unresponsive())
+}
+
+func TestAMenuThatTimesOutStartsSilenceAfresh(t *testing.T) {
+	w := newOperatorWait(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	asked := make(chan error, 1)
+	go func() { asked <- w.menus.Ask(ctx, prompt.Question{Agent: "a"}) }()
+	require.Eventually(t, func() bool { return len(w.menus.List()) == 1 }, 5*time.Second, time.Millisecond)
+	w.wait(90 * time.Second)
+	cancel()
+	<-asked
+	assert.Empty(t, w.menus.List())
+	assert.False(t, w.unresponsive())
+}
+
+func TestADeniedGateQuestionStartsSilenceAfresh(t *testing.T) {
+	w := newOperatorWait(t)
+	asked := make(chan struct{})
+	go func() {
+		_, _ = w.gates.Ask(t.Context(), gate.Request{Agent: "a", Tool: "Bash"}, "{}")
+		close(asked)
+	}()
+	require.Eventually(t, func() bool { return len(w.gates.List()) == 1 }, 5*time.Second, time.Millisecond)
+	w.wait(90 * time.Second)
+	require.NoError(t, w.gates.Answer(w.gates.List()[0].ID, gate.Answer{}))
+	assert.False(t, w.unresponsive(), "answered, and its asker not yet told")
+	<-asked
+	assert.False(t, w.unresponsive())
+	w.wait(time.Minute)
+	assert.True(t, w.unresponsive())
 }

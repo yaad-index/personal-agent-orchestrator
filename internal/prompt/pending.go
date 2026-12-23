@@ -77,6 +77,9 @@ type entry struct {
 	q       Question
 	waiting Waiting
 	done    chan error
+	// answering is set while an answer is carried out; the question stays
+	// waiting until it has been.
+	answering bool
 }
 
 // Pending puts prompt questions to the operator through the same notifier as
@@ -89,6 +92,7 @@ type Pending struct {
 	seq     int
 	waiting map[string]*entry
 	now     func() time.Time
+	settled func(agent string)
 }
 
 // NewPending returns a Pending that announces through notify.
@@ -103,6 +107,14 @@ func (p *Pending) SetNode(id string) {
 	p.node = id
 }
 
+// OnSettled has settled told of each question's agent as the question stops
+// waiting, however it ends, before it leaves List.
+func (p *Pending) OnSettled(settled func(agent string)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.settled = settled
+}
+
 // Ask puts q to the operator and waits until it is answered or ctx ends. It
 // returns the answer's error: ErrChanged when the menu had gone.
 func (p *Pending) Ask(ctx context.Context, q Question) error {
@@ -115,8 +127,12 @@ func (p *Pending) Ask(ctx context.Context, q Question) error {
 	text, actions := render(id, q)
 	e := &entry{q: q, waiting: Waiting{ID: id, Agent: q.Agent, Text: text, Asked: p.now()}, done: make(chan error, 1)}
 	p.waiting[id] = e
+	settled := p.settled
 	p.mu.Unlock()
 	defer func() {
+		if settled != nil {
+			settled(q.Agent)
+		}
 		p.mu.Lock()
 		delete(p.waiting, id)
 		p.mu.Unlock()
@@ -148,20 +164,16 @@ func (p *Pending) Ask(ctx context.Context, q Question) error {
 func (p *Pending) Answer(ctx context.Context, id string, c Choice) error {
 	p.mu.Lock()
 	e, ok := p.waiting[id]
-	if ok {
-		delete(p.waiting, id)
-	}
-	p.mu.Unlock()
-	if !ok {
+	if !ok || e.answering {
+		p.mu.Unlock()
 		return fmt.Errorf("%w: %s", ErrNoSuchQuestion, id)
 	}
 	if !c.Leave && !c.Stop && (!e.q.Parsed || c.Option < 0 || c.Option >= len(e.q.Menu.Options)) {
-		err := fmt.Errorf("%w: %s offers no option %d", ErrNoOption, id, c.Option+1)
-		p.mu.Lock()
-		p.waiting[id] = e
 		p.mu.Unlock()
-		return err
+		return fmt.Errorf("%w: %s offers no option %d", ErrNoOption, id, c.Option+1)
 	}
+	e.answering = true
+	p.mu.Unlock()
 	err := e.q.Apply(ctx, c)
 	e.done <- err
 	return err

@@ -310,3 +310,26 @@ func TestAnAgentIsCallingUntilEachCallsResultComesBack(t *testing.T) {
 	assert.NotPanics(t, func() { r.CallStarted("nope", "c"); r.CallEnded("nope", "c") })
 	assert.False(t, r.Calling("nope"))
 }
+
+func TestRecoveredSetsTheCallsStillRunningAndTheLastWrite(t *testing.T) {
+	r := New()
+	created := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	require.NoError(t, r.AddTemp(core.Profile{Name: "a"}, TempInfo{Created: created}))
+	assert.False(t, r.ActivityKnown("a"), "not read up yet")
+	r.CallStarted("a", "stale")
+
+	r.Recovered("a", []string{"c1", ""}, created.Add(time.Hour))
+	assert.True(t, r.ActivityKnown("a"))
+	assert.True(t, r.Calling("a"))
+	r.CallEnded("a", "c1")
+	assert.False(t, r.Calling("a"), "what the transcript holds replaces what was noted before")
+	at, _ := r.LastActive("a")
+	assert.Equal(t, created.Add(time.Hour), at)
+
+	r.Recovered("a", nil, created)
+	at, _ = r.LastActive("a")
+	assert.Equal(t, created.Add(time.Hour), at, "an older write moves nothing back")
+
+	r.Recovered("gone", nil, created)
+	assert.False(t, r.ActivityKnown("gone"))
+}

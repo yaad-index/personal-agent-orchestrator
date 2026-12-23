@@ -69,6 +69,10 @@ type entry struct {
 	// calls are the agent's tool calls whose results have not come back,
 	// by id.
 	calls map[string]bool
+	// known is set once the agent's transcript has been read up to when its
+	// follower began, so its calls and last activity are not only what was
+	// seen since.
+	known bool
 	// stale is set on an agent taken back after a restart, whose link to
 	// pao's tools may be one the old process held (ADR-0051 point 4).
 	stale bool
@@ -301,6 +305,42 @@ func (r *Registry) CallEnded(name, id string) {
 	if e, ok := r.agents[name]; ok {
 		delete(e.calls, id)
 	}
+}
+
+// Recovered records what the named agent's transcript held when its
+// follower began: the tool calls still running, by id, and when it was last
+// written, zero when there is no transcript. From then on its activity is
+// known.
+func (r *Registry) Recovered(name string, calls []string, written time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.agents[name]
+	if !ok {
+		return
+	}
+	e.calls = nil
+	for _, id := range calls {
+		if id == "" {
+			continue
+		}
+		if e.calls == nil {
+			e.calls = map[string]bool{}
+		}
+		e.calls[id] = true
+	}
+	if written.After(e.lastActive) {
+		e.lastActive = written
+	}
+	e.known = true
+}
+
+// ActivityKnown says the named agent's calls and last activity have been
+// recovered from its transcript (Recovered).
+func (r *Registry) ActivityKnown(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.agents[name]
+	return ok && e.known
 }
 
 // Calling says a tool call of the named agent is still running: its result

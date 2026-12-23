@@ -372,7 +372,7 @@ func askingAgents(gates *gate.Pending, menus *prompt.Pending) func() []string {
 }
 
 func (r taskResponsiveness) Unresponsive(agent string) (time.Duration, bool) {
-	if r.Asking(agent) || r.reg.Calling(agent) {
+	if r.Asking(agent) || r.reg.Calling(agent) || !r.reg.ActivityKnown(agent) {
 		return 0, false
 	}
 	last, ok := r.reg.LastActive(agent)

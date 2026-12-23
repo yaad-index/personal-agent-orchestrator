@@ -13,8 +13,9 @@ type Responsiveness interface {
 	// Asking says a question a call of agent raised waits on the operator.
 	Asking(agent string) bool
 	// Unresponsive says agent has no question waiting, no call running, and
-	// has written nothing and been sent nothing for the node's
-	// tasks.unresponsive_after; silent is for how long.
+	// has written nothing, been sent nothing and had no question settle for
+	// the node's tasks.unresponsive_after; silent is for how long. An agent
+	// whose calls and last activity are not yet known is not unresponsive.
 	Unresponsive(agent string) (silent time.Duration, ok bool)
 }
 

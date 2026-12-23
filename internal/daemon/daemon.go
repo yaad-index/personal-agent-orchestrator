@@ -522,6 +522,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	layer := comm.New(store, router)
 	// made before any agent is launched, so the plane's ask always finds it
 	prompts = prompt.NewPending(gateNotifier{layer: layer})
+	prompts.OnSettled(answeredAt(reg, time.Now))
 	// The agents' log channels, as their profiles name them now.
 	logChannels := logChannelsOf(reg, cfg.Orchestrator.Channels)
 	layer.SetLogChannels(logChannels)
@@ -643,6 +644,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return fmt.Errorf("sweep exec runs: %w", err)
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
+	pending.OnSettled(answeredAt(reg, time.Now))
 	decider := &gateDecider{pending: pending}
 	// An agent with a compact policy is watched beside its menus, and
 	// prepared and compacted at its policy's moments (ADR-0069).
@@ -1270,6 +1272,14 @@ func (f *followers) Follow(p core.Profile) {
 		Poll:    f.poll,
 		OnError: func(err error) { slog.Warn("transcript read error", "agent", p.Name, "error", err) },
 	}
+	if _, temp := f.tempOf(p.Name); temp {
+		// A temporary agent taken back after a restart may be mid-call: what
+		// its transcript already holds says which calls still run and when it
+		// last wrote, before it can be judged silent (ADR-0126 point 5).
+		var open []string
+		m.Backlog = func(e core.Entry) { open = openCalls(open, e) }
+		m.CaughtUp = func(written time.Time) { f.reg.Recovered(p.Name, open, written) }
+	}
 
 	f.wg.Add(1)
 	go func() {
@@ -1321,6 +1331,37 @@ func noteCall(reg *registry.Registry, agent string, e core.Entry) {
 	case core.KindToolResult:
 		reg.CallEnded(agent, e.ToolID)
 	}
+}
+
+// tempOf is the registry's TempOf, with no registry holding no temporary
+// agent.
+func (f *followers) tempOf(name string) (registry.TempView, bool) {
+	if f.reg == nil {
+		return registry.TempView{}, false
+	}
+	return f.reg.TempOf(name)
+}
+
+// answeredAt records activity on an agent whose question has settled, so
+// the time it waited on the operator is not counted as its silence
+// (ADR-0126 point 5).
+func answeredAt(reg *registry.Registry, now func() time.Time) func(agent string) {
+	return func(agent string) { reg.Touch(agent, now(), false) }
+}
+
+// openCalls is open, the ids of the tool calls whose results have not come
+// back, after entry e.
+func openCalls(open []string, e core.Entry) []string {
+	switch {
+	case e.ToolID == "":
+	case e.Kind == core.KindToolCall:
+		if !slices.Contains(open, e.ToolID) {
+			open = append(open, e.ToolID)
+		}
+	case e.Kind == core.KindToolResult:
+		open = slices.DeleteFunc(open, func(id string) bool { return id == e.ToolID })
+	}
+	return open
 }
 
 // Close registration under the same lock that protects both Add calls.

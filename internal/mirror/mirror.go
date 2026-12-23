@@ -37,6 +37,15 @@ type Mirror struct {
 	// OnError receives a line the reader could not parse. The line is skipped
 	// and following continues. May be nil.
 	OnError func(error)
+	// Backlog, when set, receives under FromEnd the entries already in the
+	// transcript when following began, in place of skipping them; they are
+	// never passed to emit. May be nil.
+	Backlog func(core.Entry)
+	// CaughtUp, when set, is called once following has first looked at the
+	// transcript: after the backlog, with the transcript's modification time,
+	// or with the zero time when there is no transcript yet. It is not called
+	// while the transcript cannot be located for another reason. May be nil.
+	CaughtUp func(modified time.Time)
 }
 
 // Locate returns the live transcript file for path. A file is itself. A
@@ -125,6 +134,10 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 		ticked  bool
 		// left are the transcripts following moved on from.
 		left = map[string]bool{}
+		// caught is the existing transcript's modification time; told is
+		// whether CaughtUp has been called.
+		caught time.Time
+		told   bool
 	)
 	for {
 		file, err := locate(path, left, m.Reader)
@@ -144,6 +157,13 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 				if first && existed && start == FromEnd {
 					if fi, serr := os.Stat(file); serr == nil {
 						off = fi.Size()
+						if m.Backlog != nil {
+							var rerr error
+							if off, pending, rerr = m.readTo(file, 0, nil, fi.Size(), m.Backlog); rerr != nil {
+								return rerr
+							}
+						}
+						caught = fi.ModTime()
 					}
 				}
 			}
@@ -152,8 +172,16 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 			if rerr != nil {
 				return rerr
 			}
+			if !told && m.CaughtUp != nil {
+				m.CaughtUp(caught)
+			}
+			told = true
 		case errors.Is(err, fs.ErrNotExist):
 			// Not written yet; keep waiting.
+			if !told && m.CaughtUp != nil {
+				m.CaughtUp(time.Time{})
+			}
+			told = true
 		case usesLocator(m.Reader) && m.OnError != nil:
 			// A locator can temporarily lose the binding. Never fall back
 			// to an arbitrary transcript or reset the last verified offset.
@@ -177,6 +205,12 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 // readNew reads whatever was appended to file since off, emits each complete
 // line's entries, and returns the new offset and the unfinished tail.
 func (m *Mirror) readNew(file string, off int64, pending []byte, emit func(core.Entry)) (int64, []byte, error) {
+	return m.readTo(file, off, pending, -1, emit)
+}
+
+// readTo is readNew stopping at offset end, or at the end of the file when
+// end is negative.
+func (m *Mirror) readTo(file string, off int64, pending []byte, end int64, emit func(core.Entry)) (int64, []byte, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -190,16 +224,20 @@ func (m *Mirror) readNew(file string, off int64, pending []byte, emit func(core.
 	if err != nil {
 		return off, pending, err
 	}
-	if fi.Size() < off {
+	size := fi.Size()
+	if size < off {
 		off, pending = 0, nil // truncated or replaced: start over
 	}
-	if fi.Size() == off {
+	if end >= 0 && end < size {
+		size = end
+	}
+	if size <= off {
 		return off, pending, nil
 	}
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		return off, pending, err
 	}
-	chunk, err := io.ReadAll(io.LimitReader(f, fi.Size()-off))
+	chunk, err := io.ReadAll(io.LimitReader(f, size-off))
 	if err != nil {
 		return off, pending, err
 	}
