@@ -1,6 +1,6 @@
 # ADR 0118: An agent sends a file to its own user
 
-**Status:** Accepted
+**Status:** Implemented
 
 **Builds on:** 0078 (every agent has a user), 0081 (the one channel a person is reached on), 0029 and 0079 (an agent's output bound to a channel), 0087 (an unaddressed message reaches each person once), 0052 (a file sent from a workdir, as a command's answer), 0085 and 0086 (the files an agent owns), 0050 (formatting per channel), 0105 and 0106 (danger levels). **Relates to:** #475.
 

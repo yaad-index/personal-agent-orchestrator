@@ -787,7 +787,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			return backends.Table().ReportTurn(p, meta)
 		}), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs),
-		mcpsrv.WithFiles(ownFiles{owned}), mcpsrv.WithAnswered(func(agent string) {
+		mcpsrv.WithFiles(ownFiles{owned}), mcpsrv.WithFileSender(fileSender{owned: owned, layer: layer}), mcpsrv.WithAnswered(func(agent string) {
 			if reg.ClearStale(agent) {
 				slog.Info("an agent taken back after the restart reached pao on a new link, so it is no longer marked stale", "agent", agent)
 			}
