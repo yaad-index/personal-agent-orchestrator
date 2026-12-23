@@ -61,6 +61,14 @@ operator in both modes. The plan case uses ordinary loopback egress and
 must refuse the patch even with an allow rule. All three cases check
 explicit denial, gate failures and workspace effects against the rollout.
 
+The assigned-home auto and skip cases place the driver's MCP settings
+beside writable and read-only mounts. Codex patches source under the
+writable mount and the build writes its result there. The test checks
+both files at the host source and verifies that the underlying agent
+directory stays empty at those paths. The build reads a reference file
+from the read-only mount. Both native patching and the build must fail
+to write there.
+
 The fixture supplies the mode and confinement spec directly. Daemon
 mode selection and fallback on hosts without confinement are separate
 tests. These checks cover configured agents after initial hook review.
