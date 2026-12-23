@@ -14,10 +14,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 )
 
 type switchReader struct {
@@ -622,4 +625,57 @@ func TestWorkspaceTerminalUsageLimit(t *testing.T) {
 	require.False(t, open().Admit("work", rule).Allowed)
 	now = spent.FiveHour.Resets
 	require.True(t, open().Admit("work", rule).Bootstrap)
+}
+
+type selectedTranscript struct {
+	core.TranscriptReader
+	file string
+}
+
+func (r *selectedTranscript) LocateTranscript(string) (string, error) {
+	if r.file == "" {
+		return "", errors.New("launch record missing")
+	}
+	return r.file, nil
+}
+
+func TestMeteringKeepsTheSelectedTranscript(t *testing.T) {
+	enabled := true
+	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
+	book := budget.New(o.Accounts, accountReader)
+	p := core.Profile{Name: "worker", Account: "work", WorkspaceID: "one", Backend: "codex"}
+	p.Transcript.Format = "codex"
+	p.Compact.Reader = "codex"
+	p.Compact.Window = 1000
+	p.Workdir = t.TempDir()
+	path := builtin.Table().TranscriptDirs()[p.Backend](t.TempDir(), p.Workdir)
+	sessions := filepath.Join(path, "live", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0700))
+	selected := &selectedTranscript{TranscriptReader: readers["codex"], file: filepath.Join(path, "selected.jsonl")}
+	f := followers{formats: transcriptReaders{"codex": selected}, budgetReader: workspaceReader(o, book), gauge: &compact.Gauge{}}
+	line := fmt.Sprintf(`{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":125}},"rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":23},"secondary":{"window_minutes":10080,"used_percent":42}}}}`, time.Now().UTC().Format(time.RFC3339Nano))
+	require.NoError(t, os.WriteFile(selected.file, []byte(line+"\n"), 0600))
+	// A valid older conversation in the private home must not supply
+	// context or usage for the currently selected launch.
+	const id = "0194f308-24e8-78a1-9522-05d06fbb76d1"
+	old := filepath.Join(sessions, "rollout-"+id+".jsonl")
+	meta := fmt.Sprintf(`{"type":"session_meta","payload":{"cwd":%q,"id":%q,"source":"cli"}}`, p.Workdir, id)
+	require.NoError(t, os.WriteFile(old, []byte(meta+"\n"+strings.Replace(line, "125}", "999}", 1)+"\n"), 0600))
+	fallback, err := mirror.LocateFor(path, readers[p.Transcript.Format])
+	require.NoError(t, err)
+	require.Equal(t, old, fallback)
+	rd := f.reader(p, path)
+	got, err := mirror.LocateFor(path, rd)
+	require.NoError(t, err)
+	require.Equal(t, selected.file, got)
+	usage, ok := f.gauge.Latest(p.Name)
+	require.True(t, ok)
+	require.Equal(t, 125, usage.Tokens)
+	require.Equal(t, budget.Unknown, book.Status("work").State, "context recovery cannot spend or refresh allowance")
+	_, err = rd.Parse([]byte(line))
+	require.NoError(t, err)
+	require.Equal(t, 77.0, book.Status("work").Figure.FiveHour.Left)
+	selected.file = ""
+	_, err = mirror.LocateFor(path, rd)
+	require.ErrorContains(t, err, "launch record missing")
 }

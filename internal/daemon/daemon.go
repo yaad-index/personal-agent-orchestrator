@@ -1386,14 +1386,29 @@ func (f *followers) shutdown() {
 // reading already in the transcript, since following starts at its end.
 func (f *followers) reader(p core.Profile, path string) core.TranscriptReader {
 	rd, _ := f.formats.lookup(p.Transcript.Format)
+	// The adapter selected the launch. Metering changes how we parse
+	// new lines, never which conversation we follow (ADR-0122).
+	locator, _ := rd.(core.TranscriptLocator)
 	if f.budgetReader != nil {
 		if live := f.budgetReader(p); live != nil {
 			rd = live
+			if locator != nil {
+				rd = struct {
+					core.TranscriptReader
+					core.TranscriptLocator
+				}{live, locator}
+			}
 		}
 	}
 	cr, ok := backends.Table().ContextReaders()[p.Compact.Reader]
 	if f.gauge == nil || !ok {
 		return rd
+	}
+	if locator != nil {
+		cr = struct {
+			core.ContextReader
+			core.TranscriptLocator
+		}{cr, locator}
 	}
 	window := p.Compact.Window
 	if r, ok, err := compact.Last(path, cr); err != nil {
