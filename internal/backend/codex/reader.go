@@ -21,6 +21,8 @@ type record struct {
 	Timestamp time.Time `json:"timestamp"`
 	Type      string    `json:"type"`
 	Payload   struct {
+		TurnID     string          `json:"turn_id"`
+		Error      json.RawMessage `json:"error"`
 		RateLimits json.RawMessage `json:"rate_limits"`
 		Type       string          `json:"type"`
 		ID         string          `json:"id"`
@@ -54,6 +56,22 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 			if f, ok := limits(p.RateLimits, rd.weeklyOnly); ok {
 				rd.report(f, r.Timestamp)
 			}
+		}
+		if p.Type == "task_complete" && len(p.Error) != 0 {
+			// Terminal errors can include credentials or request bodies.
+			// Report only a fixed description, never the provider text.
+			var failure *struct {
+				Code json.RawMessage `json:"codex_error_info"`
+			}
+			if json.Unmarshal(p.Error, &failure) != nil || failure == nil {
+				return nil, nil
+			}
+			e.Kind, e.Type, e.ID, e.IsError = core.KindOther, p.Type, p.TurnID, true
+			e.Text = "Codex could not finish the turn. Inspect the pane and check completed work before retrying."
+			if string(failure.Code) == `"unauthorized"` {
+				e.Text = "Codex could not finish the turn because authorization failed. Check sign-in and completed work before retrying."
+			}
+			return []core.Entry{e}, nil
 		}
 		if p.Type != "item_completed" {
 			return nil, nil
