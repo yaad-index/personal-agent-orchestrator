@@ -357,7 +357,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	if egressPl.why != nil {
 		slog.Warn("task-agents will not be confined behind the egress plane", "reason", egressPl.why)
 	}
-	// Launch and adoption must check the same effective exclusions.
+	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
 		return backends.Table().Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), launch.For(p))
 	}
