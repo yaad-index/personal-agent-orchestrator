@@ -948,7 +948,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if channelConfig != nil {
 		restartCheck = channelConfig.RestartCheck
 	}
-	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, noticeProbe(notices, cfg.Orchestrator, mgr.Recipes, restartCheck))}))
+	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, noticeProbe(notices, orch, mgr.Recipes, restartCheck))}))
 	uiSessions := webui.NewSessions()
 	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr, defaultTools)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(tagsOf(reg, mgr, grantStore)), local.WithBundles(bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)

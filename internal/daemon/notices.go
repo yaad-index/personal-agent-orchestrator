@@ -113,10 +113,11 @@ func noteRecipes(s *notice.Store, dir string, set *recipe.Set, err error) {
 // noticeProbe looks again for the conditions found by looking: the recipes
 // load (through recipes, which notes what it finds), the templates load, the
 // node's skills source reads, and the configuration on disk would start pao
-// again. A nil recipes or restartCheck, and an unset directory, is not looked
-// at.
-func noticeProbe(s *notice.Store, o config.Orchestrator, recipes func() (*recipe.Set, error), restartCheck func() error) func() {
+// again, each by the configuration in effect at that look. A nil recipes or
+// restartCheck, and an unset directory, is not looked at.
+func noticeProbe(s *notice.Store, orch orchestrator, recipes func() (*recipe.Set, error), restartCheck func() error) func() {
 	return func() {
+		o := orch()
 		if recipes != nil {
 			_, _ = recipes()
 		}
