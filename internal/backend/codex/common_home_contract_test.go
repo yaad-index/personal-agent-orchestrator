@@ -83,6 +83,15 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 					t.Error("mixed panes")
 				}
 			}
+			for _, phase := range []string{"second", "first"} {
+				if strings.Contains(body, "restart-"+phase+"-"+prompt) {
+					if !strings.Contains(body, "answer-again-"+prompt) {
+						t.Error("lost original conversation")
+					}
+					writeFixtureReply(w, "reply-"+phase+"-"+prompt)
+					return
+				}
+			}
 			result := strings.Contains(body, "call_test")
 			reader := expiry.reader(name) && !strings.Contains(body, "again-"+prompt)
 			if reader && result {
@@ -388,6 +397,9 @@ approval_policy="never"
 					}
 				}
 			}
+		}
+		if layout == sharedHistory && prefix == "again-" {
+			checkNativeRestart(t, socket, home, profiles, readers, prompts)
 		}
 		for _, p := range profiles {
 			require.NoError(t, plane.Kill(ctx, p))
