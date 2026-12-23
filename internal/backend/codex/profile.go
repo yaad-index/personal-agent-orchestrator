@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
 // Include the account in the existing exclusive workdir claim. Leave the
@@ -131,7 +133,17 @@ func privateDirs(dir string) error {
 func hookState(home string, data []byte) []byte {
 	section := fmt.Sprintf("[hooks.state.%q]", filepath.Join(home, "hooks.json")+":pre_tool_use:0:0")
 	re := regexp.MustCompile("(?m)^" + regexp.QuoteMeta(section) + `\ntrusted_hash = "sha256:[a-f0-9]{64}"$`)
-	return re.Find(data)
+	match := re.FindIndex(data)
+	if match == nil {
+		return nil
+	}
+	// Only carry forward a standalone review entry. In particular,
+	// never discard a following enabled=false and reactivate the hook.
+	rest := bytes.TrimSpace(data[match[1]:])
+	if len(rest) > 0 && rest[0] != '[' {
+		return nil
+	}
+	return data[match[0]:match[1]]
 }
 
 // Inspect only file metadata. Native login status checks the credential.
@@ -148,12 +160,51 @@ func checkLoginFile(home string) error {
 
 // Ready requires an operator-reviewed gate even if the pane briefly shows
 // a prompt before review, or the operator skips the hook review menu.
-func (a Adapter) Ready(p core.Profile) bool {
+func (a Adapter) Ready(p core.Profile, l backend.Launch) bool {
+	if !a.Reviewed(p) {
+		return false
+	}
+	want, err := gateDefinition(p, l)
+	if err != nil {
+		return false
+	}
+	got, err := readSetting(filepath.Join(p.Transcript.Path, "live", "hooks.json"))
+	return err == nil && bytes.Equal(got, want)
+}
+
+// readSetting refuses substituted links both when checking a running
+// session and when considering its review for the next launch.
+func readSetting(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || workfile.Links(info) != 1 {
+		return nil, errors.New("expected a regular Codex settings file")
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|workfile.NoFollow, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) || workfile.Links(opened) != 1 {
+		return nil, errors.New("codex settings file changed while opening")
+	}
+	return io.ReadAll(file)
+}
+
+// Reviewed checks profile state for the external live-test client. The
+// daemon also checks the exact launch definition in Ready.
+func (a Adapter) Reviewed(p core.Profile) bool {
 	if a.checkSession(p) != nil {
 		return false
 	}
 	home := filepath.Join(p.Transcript.Path, "live")
-	config, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	config, err := readSetting(filepath.Join(home, "config.toml"))
 	if err != nil || len(hookState(home, config)) == 0 || !toolSettingsMatch(config, p) {
 		return false
 	}
@@ -179,9 +230,9 @@ func refreshHome(dir string, config, hooks []byte) (string, error) {
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return "", err
 	}
-	old, err := os.ReadFile(filepath.Join(home, "hooks.json"))
+	old, err := readSetting(filepath.Join(home, "hooks.json"))
 	if err == nil && bytes.Equal(old, hooks) {
-		prior, _ := os.ReadFile(filepath.Join(home, "config.toml"))
+		prior, _ := readSetting(filepath.Join(home, "config.toml"))
 		if state := hookState(home, prior); len(state) > 0 {
 			config = append(config, '\n')
 			config = append(config, state...)

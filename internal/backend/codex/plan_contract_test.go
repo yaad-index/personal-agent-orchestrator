@@ -258,7 +258,7 @@ command = "echo fixture-policy-denied >&2; exit 2"
 	for _, p := range profiles {
 		require.NoError(t, plane.Launch(ctx, p))
 		pids[p.Name] = pid(p)
-		require.False(t, a.Ready(p), "production readiness still requires per-home hook review")
+		require.False(t, a.Ready(p, l), "production readiness still requires per-home hook review")
 		t.Logf("%s loaded managed policy without interactive review", p.Name)
 	}
 	if remote != nil {

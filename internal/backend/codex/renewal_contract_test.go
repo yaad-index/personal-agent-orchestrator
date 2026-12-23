@@ -61,6 +61,7 @@ const (
 	canceledWrite
 	workspaceToken
 	nativeMemory
+	linkedMemory
 	logoutAccepted
 	logoutUnavailable
 )
@@ -84,9 +85,8 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	out, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
 	require.NoError(t, err, string(out))
 	newHome := func() string {
-		home := filepath.Join(t.TempDir(), "live")
-		require.NoError(t, os.Chmod(filepath.Dir(home), 0700))
-		require.NoError(t, os.Mkdir(home, 0700))
+		home := filepath.Join(Adapter{}.TranscriptDir(t.TempDir(), "/work"), "live")
+		require.NoError(t, os.MkdirAll(home, 0700))
 		return home
 	}
 	owner, reader := newHome(), newHome()
@@ -95,7 +95,7 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	var before os.FileInfo
 	var scoped *workspaceCredential
 	var memory *memoryTrial
-	if trial == nativeMemory {
+	if trial == nativeMemory || trial == linkedMemory {
 		memory = newMemoryTrial(t)
 	}
 	if trial == workspaceToken || memory != nil {
@@ -391,7 +391,7 @@ approval_mode="approve"
 		}
 		args = append(args, "--ro-bind", roots, "/opt/roots", "--setenv", "SSL_CERT_FILE", "/opt/roots", "--bind", home, "/home/test/.codex", "--bind", work, "/work", "--chdir", "/work")
 		if memory != nil {
-			args = memory.mount(args)
+			args = memory.mount(t, args, home, trial == linkedMemory)
 		}
 		if !serial && home != owner {
 			args = append(args, "--ro-bind", filepath.Join(owner, "auth.json"), "/home/test/.codex/auth.json")
