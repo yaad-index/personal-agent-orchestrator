@@ -553,6 +553,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// pile up; its next start delivers afresh.
 		forget: skillsRef.forget,
 	}
+	defer output.shutdown()
 	node.output = output
 	// The node's profiles, read and written from the management UI (ADR-0047
 	// point 2); a profile saved while its agent runs is applied when it stops.
@@ -731,6 +732,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
 		HasSecret: taskHasSecret(cfg.Orchestrator), SecretTags: taskSecretTags(cfg.Orchestrator), TaskAdmin: cfg.Orchestrator.TaskAdmin,
 		Priorities: taskPriorities(cfg.Orchestrator)}
+	output.tasks = tasks
 	for _, n := range cfg.Orchestrator.Priorities.Notes() {
 		slog.Warn(n)
 	}
@@ -752,7 +754,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// Its Warn and Tell are set below, before any surface serves.
 	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
 	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy), mcpsrv.WithGovernor(cfg.Orchestrator.Governor.Agent),
-		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs),
+		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
+			p, _, ok := reg.Lookup(agent)
+			if !ok {
+				return ""
+			}
+			return backends.Table().ReportTurn(p, meta)
+		}), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs),
 		mcpsrv.WithFiles(ownFiles{owned}), mcpsrv.WithAnswered(func(agent string) {
 			if reg.ClearStale(agent) {
 				slog.Info("an agent taken back after the restart reached pao on a new link, so it is no longer marked stale", "agent", agent)
@@ -1140,7 +1148,6 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	<-meshDone
 	stopAdapters()
 	adaptersWG.Wait()
-	output.wait()
 	if restarting && err == nil {
 		return ErrRestart
 	}
@@ -1171,6 +1178,7 @@ func surface(layer *comm.Layer, router *route.Router) temp.Surface {
 // followers runs one mirror per agent, started the first time the agent is
 // up, and sends what the agent says to the human.
 type followers struct {
+	tasks        *task.Service
 	budgetReader func(core.Profile) core.TranscriptReader
 	ctx          context.Context
 	layer        *comm.Layer
@@ -1220,7 +1228,7 @@ func (f *followers) Stop(name string) {
 func (f *followers) Follow(p core.Profile) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.seen[p.Name]; ok {
+	if _, ok := f.seen[p.Name]; f.seen == nil || ok {
 		return
 	}
 	ctx, cancel := context.WithCancel(f.ctx)
@@ -1241,6 +1249,12 @@ func (f *followers) Follow(p core.Profile) {
 			// Any line the agent writes is activity, shown to the human or not.
 			f.reg.Touch(p.Name, time.Now(), false)
 			if e.Kind == core.KindOther && e.IsError && !e.Sidechain {
+				if f.tasks != nil {
+					key := backends.Table().FailedTurn(p, e)
+					if err := f.tasks.NoteInterruption(p.Name, key); err != nil {
+						slog.Warn("could not record interrupted task", "agent", p.Name, "error", err)
+					}
+				}
 				// A failed turn is a notice for this agent's stderr, never
 				// a reply from the agent or a reason to resend the task.
 				text := fmt.Sprintf("Agent %q: %s", p.Name, e.Text)
@@ -1268,7 +1282,18 @@ func (f *followers) Follow(p core.Profile) {
 	}
 }
 
-func (f *followers) wait() { f.wg.Wait() }
+// Close registration under the same lock that protects both Add calls.
+// A launch still unwinding during shutdown must not start a new follower
+// after we begin waiting for the last one.
+func (f *followers) shutdown() {
+	f.mu.Lock()
+	for _, cancel := range f.seen {
+		cancel()
+	}
+	f.seen = nil
+	f.mu.Unlock()
+	f.wg.Wait()
+}
 
 // reader is how p's transcript at path is read: by its format's reader, and,
 // when p's template says how its context is read and the node keeps a gauge,
