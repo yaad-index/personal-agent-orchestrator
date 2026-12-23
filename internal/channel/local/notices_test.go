@@ -20,9 +20,12 @@ type fakeNotices struct {
 
 func (f *fakeNotices) Notices(context.Context) ([]NoticeJSON, error) { return f.out, f.err }
 
-func (f *fakeNotices) DismissNotice(_ context.Context, key string) error {
+func (f *fakeNotices) DismissNotice(_ context.Context, key string, rev uint64) error {
 	if key != "recipe:a.yaml" {
 		return fmt.Errorf("notice %q: %w", key, ErrNotFound)
+	}
+	if rev != 3 {
+		return fmt.Errorf("notice %q: %w", key, ErrNoticeChanged)
 	}
 	f.dismissed = append(f.dismissed, key)
 	return nil
@@ -35,7 +38,7 @@ func TestTheNoticesRoutesAreAbsentWithoutAnAPI(t *testing.T) {
 }
 
 func TestTheOperatorListsAndDismissesNotices(t *testing.T) {
-	want := []NoticeJSON{{Key: "recipe:a.yaml", Text: "recipe file a.yaml is left out: bad", Since: time.Unix(5, 0).UTC()}}
+	want := []NoticeJSON{{Key: "recipe:a.yaml", Text: "recipe file a.yaml is left out: bad", Since: time.Unix(5, 0).UTC(), Rev: 3}}
 	f := &fakeNotices{out: want}
 	_, ts := newServer(t, &fakeLayer{}, WithNotices(f))
 	c := &Client{URL: ts.URL, Token: token}
@@ -45,12 +48,14 @@ func TestTheOperatorListsAndDismissesNotices(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 
-	require.NoError(t, c.DismissNotice(ctx, "recipe:a.yaml"))
+	assert.ErrorContains(t, c.DismissNotice(ctx, "recipe:a.yaml", 2), "409", "a revision that is not the one shown dismisses nothing")
+	require.NoError(t, c.DismissNotice(ctx, "recipe:a.yaml", 3))
 	assert.Equal(t, []string{"recipe:a.yaml"}, f.dismissed)
 
-	err = c.DismissNotice(ctx, "nope")
+	err = c.DismissNotice(ctx, "nope", 1)
 	assert.ErrorContains(t, err, "404")
 	assert.Equal(t, http.StatusBadRequest, do(t, ts, "POST", "/v1/notices/dismiss", `{}`, bearer()).StatusCode)
+	assert.Equal(t, http.StatusBadRequest, do(t, ts, "POST", "/v1/notices/dismiss", `{"key":"recipe:a.yaml"}`, bearer()).StatusCode, "a dismissal names the revision shown")
 	assert.Equal(t, http.StatusBadRequest, do(t, ts, "POST", "/v1/notices/dismiss", `not json`, bearer()).StatusCode)
 	assert.Len(t, f.dismissed, 1, "none of those dismissed anything")
 }

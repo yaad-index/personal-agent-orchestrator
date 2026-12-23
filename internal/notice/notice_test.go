@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // clock is a time that moves a second each time it is read.
@@ -50,15 +51,15 @@ func TestDismissingOneLeavesTheOthers(t *testing.T) {
 	s := New(clock())
 	s.Raise("a", "one")
 	s.Raise("b", "two")
-	assert.True(t, s.Dismiss("a"))
+	require.NoError(t, s.Dismiss("a", rev(s, "a")))
 	assert.Equal(t, []string{"b"}, keys(s.List()))
-	assert.False(t, s.Dismiss("nope"), "no such notice")
+	assert.ErrorIs(t, s.Dismiss("nope", 1), ErrNotFound)
 }
 
 func TestADismissedNoticeStaysHiddenWhileItsConditionHoldsAsItWas(t *testing.T) {
 	s := New(clock())
 	s.Raise("a", "one")
-	s.Dismiss("a")
+	require.NoError(t, s.Dismiss("a", rev(s, "a")))
 	s.Raise("a", "one")
 	assert.Empty(t, s.List())
 	s.Sync("", map[string]string{"a": "one"})
@@ -69,7 +70,7 @@ func TestADismissedNoticeShowsAgainWhenItsTextChanges(t *testing.T) {
 	s := New(clock())
 	s.Raise("a", "one")
 	before := s.List()[0].Since
-	s.Dismiss("a")
+	require.NoError(t, s.Dismiss("a", rev(s, "a")))
 	s.Raise("a", "another reason")
 	got := s.List()
 	assert.Equal(t, []string{"a"}, keys(got))
@@ -80,7 +81,7 @@ func TestADismissedNoticeShowsAgainWhenItsTextChanges(t *testing.T) {
 func TestADismissedNoticeShowsAgainWhenItClearedAndCameBack(t *testing.T) {
 	s := New(clock())
 	s.Raise("a", "one")
-	s.Dismiss("a")
+	require.NoError(t, s.Dismiss("a", rev(s, "a")))
 	s.Clear("a")
 	s.Raise("a", "one")
 	assert.Equal(t, []string{"a"}, keys(s.List()))
@@ -111,7 +112,7 @@ func TestANilStoreDoesNothing(t *testing.T) {
 	s.Set("a", "")
 	s.Clear("a")
 	s.Sync("", map[string]string{"a": "one"})
-	assert.False(t, s.Dismiss("a"))
+	assert.ErrorIs(t, s.Dismiss("a", 1), ErrNotFound)
 	assert.NotNil(t, s.List())
 	assert.Empty(t, s.List())
 }
@@ -123,4 +124,43 @@ func TestNoticesSyncedTogetherListByKey(t *testing.T) {
 		assert.Equal(t, []string{"recipe:a", "recipe:b", "recipe:c"}, keys(s.List()))
 		s.Sync("recipe:", nil)
 	}
+}
+
+// rev is the revision the notice key shows at now.
+func rev(s *Store, key string) uint64 {
+	for _, n := range s.List() {
+		if n.Key == key {
+			return n.Rev
+		}
+	}
+	return 0
+}
+
+func TestADismissalOfANoticeThatChangedSinceItWasShownLeavesItShowing(t *testing.T) {
+	s := New(clock())
+	s.Raise("config", "A")
+	shown := rev(s, "config")
+	s.Raise("config", "B")
+	assert.ErrorIs(t, s.Dismiss("config", shown), ErrChanged)
+	got := s.List()
+	require.Len(t, got, 1, "the text not seen stays")
+	assert.Equal(t, "B", got[0].Text)
+
+	shown = got[0].Rev
+	s.Clear("config")
+	s.Raise("config", "B")
+	assert.ErrorIs(t, s.Dismiss("config", shown), ErrChanged, "a notice that cleared and came back is a new one, even with the same text")
+	assert.Len(t, s.List(), 1)
+
+	require.NoError(t, s.Dismiss("config", rev(s, "config")))
+	assert.Empty(t, s.List())
+}
+
+func TestTheSameTextRaisedAgainKeepsItsRevision(t *testing.T) {
+	s := New(clock())
+	s.Raise("a", "one")
+	shown := rev(s, "a")
+	s.Raise("a", "one")
+	s.Sync("", map[string]string{"a": "one"})
+	require.NoError(t, s.Dismiss("a", shown), "nothing changed, so what was shown is what is dismissed")
 }

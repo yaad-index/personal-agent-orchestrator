@@ -4,7 +4,7 @@ pao serves its management UI at `/ui` on the same address as its API, `listen` i
 
 The top bar holds what you do day to day: **Agents**, **People**, **Conversations**, **Tasks**, **Approvals** (with the number of questions waiting) and **Live**. Everything else, the pages that show pao's own records as stored, is under **Advanced**, where each is described in a line (ADR-0076). On a phone the bar folds into a menu. The sun and moon button switches between the light and dark themes; without a choice, the page follows the system's, and the choice is remembered in that browser only.
 
-A condition you must know of shows as a banner above every page, saying what failed and why, until you dismiss it: it never expires on its own. Several stack, and **Dismiss** clears only that one. A dismissed banner stays hidden while its condition holds as it did; it shows again when the reason changes, or when the condition clears and comes back. A condition that clears takes its banner away, dismissed or not. The banners are:
+A condition you must know of shows as a banner above every page, saying what failed and why, until you dismiss it: it never expires on its own. Several stack, and **Dismiss** clears only that one. A dismissed banner stays hidden while its condition holds as it did; it shows again when the reason changes, or when the condition clears and comes back. **Dismiss** hides the banner as you saw it: if its reason changed in the meantime, it is not dismissed, and the page shows what it says now. A condition that clears takes its banner away, dismissed or not. The banners are:
 - a recipe file left out (it does not parse, or asks what the node cannot give), so nothing spawns from it and a task only it could serve waits, one banner per file; and the recipes directory not reading at all;
 - the templates not loading, so no agent file can be created or saved;
 - the node's skills source not reading, so skills from it are not delivered or kept current and a recipe whose tags carry skills is left out;
@@ -13,7 +13,7 @@ A condition you must know of shows as a banner above every page, saying what fai
 - agents that cannot be confined behind the egress plane, so task one-offs run with the node's open network;
 - an agent that could not be handed its token as it started, so its calls to pao are refused.
 
-The banners are read again with the header, every 15 seconds and on each page change; the recipes, templates, skills source and configuration are looked at afresh each time. pao keeps them in memory only: after a restart each condition still there shows again, including one dismissed before.
+The banners are read again with the header, every 15 seconds and on each page change; the recipes, templates, skills source and configuration are looked at afresh, at most once every 10 seconds. pao keeps them in memory only: after a restart each condition still there shows again, including one dismissed before.
 
 The Node page, **This node** under Advanced, lists each backend in use, with the templates that run it and the account each defaults to, the recipes that spawn onto it, and every agent on it: its state, where it comes from (its template, its recipe, or the node hosting it) and the account it draws on. A template that would not load is left out there; the Profiles page shows it with why. A template's model is part of its start-up command, shown on the template's page.
 

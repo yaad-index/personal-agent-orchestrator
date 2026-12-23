@@ -12,6 +12,7 @@
 package notice
 
 import (
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -24,11 +25,15 @@ type Notice struct {
 	Key   string
 	Text  string
 	Since time.Time
+	// Rev is the notice's revision: it changes each time the notice is
+	// raised anew, and a dismissal names the one it saw.
+	Rev uint64
 }
 
 type entry struct {
 	text      string
 	since     time.Time
+	rev       uint64
 	dismissed bool
 }
 
@@ -37,8 +42,9 @@ type entry struct {
 type Store struct {
 	now func() time.Time
 
-	mu sync.Mutex
-	m  map[string]*entry
+	mu  sync.Mutex
+	m   map[string]*entry
+	rev uint64
 }
 
 // New returns an empty store that stamps notices with the time now gives;
@@ -66,7 +72,8 @@ func (s *Store) raise(key, text string, now time.Time) {
 	if e, ok := s.m[key]; ok && e.text == text {
 		return
 	}
-	s.m[key] = &entry{text: text, since: now}
+	s.rev++
+	s.m[key] = &entry{text: text, since: now, rev: s.rev}
 }
 
 // Clear says the condition key no longer holds. Raised again later, it shows
@@ -110,19 +117,32 @@ func (s *Store) Sync(prefix string, current map[string]string) {
 	}
 }
 
-// Dismiss hides the notice key until its condition changes. It reports
-// whether there was such a notice.
-func (s *Store) Dismiss(key string) bool {
+// ErrNotFound is a dismissal of a notice there is none of.
+var ErrNotFound = errors.New("no such notice")
+
+// ErrChanged is a dismissal of a notice that has changed since it was read:
+// what it says now was not seen, so it stays.
+var ErrChanged = errors.New("the notice has changed since it was read")
+
+// Dismiss hides the notice key, as it read at revision rev, until its
+// condition changes. A notice raised again since, with other text or after
+// it cleared, is not dismissed (ErrChanged); one there is none of is
+// ErrNotFound.
+func (s *Store) Dismiss(key string, rev uint64) error {
 	if s == nil {
-		return false
+		return ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.m[key]
-	if ok {
-		e.dismissed = true
+	switch {
+	case !ok:
+		return ErrNotFound
+	case e.rev != rev:
+		return ErrChanged
 	}
-	return ok
+	e.dismissed = true
+	return nil
 }
 
 // List returns the notices not dismissed, oldest first, those raised at the
@@ -136,7 +156,7 @@ func (s *Store) List() []Notice {
 	defer s.mu.Unlock()
 	for k, e := range s.m {
 		if !e.dismissed {
-			out = append(out, Notice{Key: k, Text: e.text, Since: e.since})
+			out = append(out, Notice{Key: k, Text: e.text, Since: e.since, Rev: e.rev})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

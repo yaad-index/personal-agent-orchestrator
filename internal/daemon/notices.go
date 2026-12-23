@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -43,14 +44,17 @@ func (a noticesAPI) Notices(context.Context) ([]local.NoticeJSON, error) {
 	}
 	out := []local.NoticeJSON{}
 	for _, n := range a.store.List() {
-		out = append(out, local.NoticeJSON{Key: n.Key, Text: n.Text, Since: n.Since})
+		out = append(out, local.NoticeJSON{Key: n.Key, Text: n.Text, Since: n.Since, Rev: n.Rev})
 	}
 	return out, nil
 }
 
-func (a noticesAPI) DismissNotice(_ context.Context, key string) error {
-	if !a.store.Dismiss(key) {
+func (a noticesAPI) DismissNotice(_ context.Context, key string, rev uint64) error {
+	switch err := a.store.Dismiss(key, rev); {
+	case errors.Is(err, notice.ErrNotFound):
 		return fmt.Errorf("notice %q: %w", key, local.ErrNotFound)
+	case errors.Is(err, notice.ErrChanged):
+		return fmt.Errorf("notice %q: %w", key, local.ErrNoticeChanged)
 	}
 	return nil
 }
@@ -128,12 +132,12 @@ func noticeProbe(s *notice.Store, orch orchestrator, recipes func() (*recipe.Set
 				s.Clear(noticeTemplates)
 			}
 		}
-		if o.Skills != "" {
-			if _, err := skills.Load(o.Skills); err != nil {
-				s.Raise(noticeSkillsSource, fmt.Sprintf("The node's skills source does not read, so no agent's skills from it are delivered or kept current, and a recipe whose tags carry skills is left out: %v", err))
-			} else {
-				s.Clear(noticeSkillsSource)
-			}
+		if o.Skills == "" {
+			s.Clear(noticeSkillsSource)
+		} else if _, err := skills.Load(o.Skills); err != nil {
+			s.Raise(noticeSkillsSource, fmt.Sprintf("The node's skills source does not read, so no agent's skills from it are delivered or kept current, and a recipe whose tags carry skills is left out: %v", err))
+		} else {
+			s.Clear(noticeSkillsSource)
 		}
 		if restartCheck != nil {
 			if err := restartCheck(); err != nil {

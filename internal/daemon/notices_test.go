@@ -41,7 +41,7 @@ func TestARecipeThatFailsToLoadIsANoticeUntilItIsFixed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{noticeEgress, "recipe:broken.yaml", "recipe:other.yaml"}, noticeKeys(got), "a test node cannot confine, which is a notice too")
 	assert.Contains(t, got[0].Text, "no pao binary to confine with")
-	require.NoError(t, n.client.DismissNotice(ctx, noticeEgress))
+	require.NoError(t, n.client.DismissNotice(ctx, noticeEgress, got[0].Rev))
 
 	got, err = n.client.Notices(ctx)
 	require.NoError(t, err)
@@ -51,11 +51,11 @@ func TestARecipeThatFailsToLoadIsANoticeUntilItIsFixed(t *testing.T) {
 	assert.NotContains(t, got[0].Text, rdir, "named under the recipes directory")
 	assert.Contains(t, got[1].Text, `name "mismatch" must match the file name "other"`, "the reason is given")
 
-	require.NoError(t, n.client.DismissNotice(ctx, "recipe:other.yaml"))
+	require.NoError(t, n.client.DismissNotice(ctx, "recipe:other.yaml", got[1].Rev))
 	got, err = n.client.Notices(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"recipe:broken.yaml"}, noticeKeys(got), "dismissing one leaves the other")
-	assert.ErrorContains(t, n.client.DismissNotice(ctx, "recipe:nope.yaml"), "404")
+	assert.ErrorContains(t, n.client.DismissNotice(ctx, "recipe:nope.yaml", 1), "404")
 
 	require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(tempRecipe(script, "broken", "READY>", "claude-code")), 0o600))
 	got, err = n.client.Notices(ctx)
@@ -171,4 +171,10 @@ func TestTheProbeLooksAtTheSkillsSourceInEffect(t *testing.T) {
 	in.Skills = good
 	probe()
 	assert.Empty(t, s.List(), "and moving it back clears it")
+	in.Skills = bad
+	probe()
+	require.Len(t, s.List(), 1)
+	in.Skills = ""
+	probe()
+	assert.Empty(t, s.List(), "a node with no skills source has no source that fails to read")
 }

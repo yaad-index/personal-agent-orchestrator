@@ -86,11 +86,16 @@
       .catch(lost);
   }
 
-  async function dismiss(key: string) {
+  async function dismiss(key: string, rev: number) {
     dismissError = "";
     try {
-      await dismissNotice(key);
+      await dismissNotice(key, rev);
     } catch (err) {
+      // a notice that changed since it was shown stays, as it reads now
+      if (err instanceof APIError && err.status === 409) {
+        refreshShell();
+        return;
+      }
       // a notice whose condition cleared meanwhile is gone already
       if (!(err instanceof APIError && err.status === 404)) {
         lost(err);
@@ -191,7 +196,7 @@
             <p class="break-words whitespace-pre-wrap">{b.text}</p>
             <p class="text-xs opacity-60">since {new Date(b.since).toLocaleString()}</p>
           </div>
-          <button class="d-btn d-btn-ghost d-btn-sm" aria-label="Dismiss this notice" onclick={() => dismiss(b.key)}>Dismiss</button>
+          <button class="d-btn d-btn-ghost d-btn-sm" aria-label="Dismiss this notice" onclick={() => dismiss(b.key, b.rev)}>Dismiss</button>
         </div>
       {/each}
       {#if dismissError}<div class="d-alert d-alert-error d-alert-soft" role="alert">{dismissError}</div>{/if}

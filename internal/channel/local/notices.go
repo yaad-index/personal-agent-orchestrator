@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 )
@@ -12,19 +13,28 @@ type NoticeJSON struct {
 	Key   string    `json:"key"`
 	Text  string    `json:"text"`
 	Since time.Time `json:"since"`
+	// Rev is the notice's revision, which a dismissal names.
+	Rev uint64 `json:"rev"`
 }
 
-// DismissJSON names the notice to dismiss.
+// DismissJSON names the notice to dismiss, as it read when it was shown.
 type DismissJSON struct {
 	Key string `json:"key"`
+	Rev uint64 `json:"rev"`
 }
+
+// ErrNoticeChanged is a dismissal of a notice that has changed since it was
+// shown, so what it says now was not seen; it is answered 409.
+var ErrNoticeChanged = errors.New("the notice has changed since it was shown")
 
 // NoticesAPI lists the operator's notices and dismisses one.
 type NoticesAPI interface {
 	Notices(ctx context.Context) ([]NoticeJSON, error)
-	// DismissNotice hides the notice key until its condition changes. It
-	// returns an error wrapping ErrNotFound for a key no notice has.
-	DismissNotice(ctx context.Context, key string) error
+	// DismissNotice hides the notice key, as it read at revision rev, until
+	// its condition changes. It returns an error wrapping ErrNotFound for a
+	// key no notice has, and one wrapping ErrNoticeChanged when the notice
+	// has changed since rev.
+	DismissNotice(ctx context.Context, key string, rev uint64) error
 }
 
 // WithNotices serves the notices at GET /v1/notices and dismisses one at
@@ -51,12 +61,16 @@ func (s *Server) registerNotices(mux *http.ServeMux) {
 		if !decode(w, r, &req) {
 			return
 		}
-		if req.Key == "" {
-			writeError(w, http.StatusBadRequest, "the body must name the notice to dismiss")
+		if req.Key == "" || req.Rev == 0 {
+			writeError(w, http.StatusBadRequest, "the body must name the notice to dismiss and the revision of it that was shown")
 			return
 		}
-		if err := s.notices.DismissNotice(r.Context(), req.Key); err != nil {
-			writeError(w, tempStatus(err), err.Error())
+		if err := s.notices.DismissNotice(r.Context(), req.Key, req.Rev); err != nil {
+			status := tempStatus(err)
+			if errors.Is(err, ErrNoticeChanged) {
+				status = http.StatusConflict
+			}
+			writeError(w, status, err.Error())
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -70,7 +84,7 @@ func (c *Client) Notices(ctx context.Context) ([]NoticeJSON, error) {
 	return out, err
 }
 
-// DismissNotice dismisses the notice key.
-func (c *Client) DismissNotice(ctx context.Context, key string) error {
-	return c.do(ctx, http.MethodPost, "/v1/notices/dismiss", DismissJSON{Key: key}, http.StatusNoContent, nil)
+// DismissNotice dismisses the notice key as it read at revision rev.
+func (c *Client) DismissNotice(ctx context.Context, key string, rev uint64) error {
+	return c.do(ctx, http.MethodPost, "/v1/notices/dismiss", DismissJSON{Key: key, Rev: rev}, http.StatusNoContent, nil)
 }
