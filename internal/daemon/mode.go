@@ -6,7 +6,6 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
@@ -14,8 +13,9 @@ import (
 // modeOf is an agent's permission mode as it stands (ADR-0094): the most
 // restrictive of the one its file sets and those of the tags it carries now
 // (point 5), ask where none is set. An agent the node does not run asks.
-func modeOf(reg *registry.Registry, tags map[string]config.Bundle) func(agent string) core.Mode {
+func modeOf(reg *registry.Registry, o orchestrator) func(agent string) core.Mode {
 	return func(agent string) core.Mode {
+		tags := o().Tags
 		p, _, ok := reg.Lookup(agent)
 		if !ok {
 			return core.ModeAsk
@@ -32,8 +32,9 @@ func modeOf(reg *registry.Registry, tags map[string]config.Bundle) func(agent st
 // point 6): its own, the one in effect, and the tags the one in effect is
 // taken from where it is not its own. ok is false for an agent the node does
 // not run.
-func modeView(reg *registry.Registry, tags map[string]config.Bundle, confined func(agent string) bool) func(agent string) (local.AgentModeJSON, bool) {
+func modeView(reg *registry.Registry, o orchestrator, confined func(agent string) bool) func(agent string) (local.AgentModeJSON, bool) {
 	return func(agent string) (local.AgentModeJSON, bool) {
+		tags := o().Tags
 		p, _, ok := reg.Lookup(agent)
 		if !ok {
 			return local.AgentModeJSON{}, false
@@ -65,8 +66,9 @@ func rejudged(server string) func(string) bool {
 
 // loosens names a tag among tags that carries auto or skip mode: one only the
 // operator may give an agent (ADR-0094 point 5, ADR-0104 point 2).
-func loosens(bundles map[string]config.Bundle) func([]string) (string, bool) {
+func loosens(o orchestrator) func([]string) (string, bool) {
 	return func(tags []string) (string, bool) {
+		bundles := o().Tags
 		for _, t := range tags {
 			if bundles[t].Mode.Confined() {
 				return t, true

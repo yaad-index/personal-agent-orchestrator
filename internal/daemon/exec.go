@@ -162,12 +162,21 @@ type runner interface {
 	Run(ctx context.Context, run hostexec.Run) (hostexec.Result, error)
 }
 
+// execVersion is what an exec run takes from one configuration: the hosts
+// and how to connect to them, who reaches which, checked again at the run,
+// and the hosts' keys.
+type execVersion struct {
+	o      config.Orchestrator
+	scopes *scopes
+	keys   func(name string) ([]byte, error)
+}
+
 // execer runs an exec call's command once the gate has allowed it.
 type execer struct {
-	o config.Orchestrator
-	// scopes are who reaches which host, checked again at the run.
-	scopes *scopes
-	runner runner
+	// version is what one run takes from the configuration in effect, all
+	// from the same one.
+	version func() execVersion
+	runner  runner
 	// node is who and where pao runs, read at each run so an address the
 	// node gains since start counts: a run never reaches it as pao's own
 	// user.
@@ -273,7 +282,7 @@ func readScript(dir, name string) ([]byte, error) {
 var _ mcpsrv.Exec = (*execer)(nil)
 
 // Tools lists the exec tool.
-func (e *execer) Tools() []upstream.Tool { return execTools(e.o) }
+func (e *execer) Tools() []upstream.Tool { return execTools(e.version().o) }
 
 // Run runs a prepared call's command on the host it names, as that host's
 // user, with the script's held bytes on its stdin when it runs one. The gate
@@ -288,17 +297,18 @@ func (e *execer) Run(ctx context.Context, who access.Subject, tool string, p mcp
 		return execError(act.Refused.Error()), nil
 	}
 	t := *act.Target
-	if !e.scopes.Reaches(who, t) {
+	v := e.version()
+	if !v.scopes.Reaches(who, t) {
 		return execError(notReached(t)), nil
 	}
-	conn, ok := e.o.Hosts[t.String()]
+	conn, ok := v.o.Hosts[t.String()]
 	if !ok {
 		return execError(fmt.Sprintf("the node does not say how to connect to %s", t)), nil
 	}
 	if act.Refused != nil {
 		return execError("pao runs one simple command it can resolve: " + act.Refused.Error()), nil
 	}
-	if o := e.scopes.Scope(who, act.Commands, false); o.Effect == action.Denied {
+	if o := v.scopes.Scope(who, act.Commands, false); o.Effect == action.Denied {
 		return execError(o.Reason.Error()), nil
 	}
 	addr, err := e.address(ctx, t)
@@ -307,7 +317,7 @@ func (e *execer) Run(ctx context.Context, who access.Subject, tool string, p mcp
 	}
 	res, err := e.runner.Run(ctx, hostexec.Run{Target: hostexec.Target{
 		Host: t.Host, Address: addr, User: t.User, Port: conn.Port, KnownHosts: conn.KnownHosts, Key: conn.Key,
-	}, Argv: act.Argv, Stdin: p.Stdin})
+	}, Argv: act.Argv, Stdin: p.Stdin, Resolve: v.keys})
 	if err != nil {
 		return execError("the run could not start: " + err.Error()), nil
 	}

@@ -40,7 +40,7 @@ type tagMounts struct {
 	// of gives the mounts a set of tags gives; folders are every folder any
 	// tag mounts, hidden from a confined agent that carries no tag naming it.
 	of      func(tags []string) []config.Mount
-	folders []string
+	folders func() []string
 	// writer holds, by folder, the agent holding it read-write alone
 	// (point 3); held holds each confined agent's mounts.
 	writer map[string]string
@@ -62,12 +62,15 @@ type tagMounts struct {
 	unmount, readOnly func(pid int, path string) error
 }
 
-func newTagMounts(o config.Orchestrator) *tagMounts {
-	return &tagMounts{of: o.Mounts, folders: o.MountFolders(), writer: map[string]string{}, held: map[string][]config.Mount{}, home: map[string]string{},
+func newTagMounts(o orchestrator) *tagMounts {
+	return &tagMounts{
+		of:      func(tags []string) []config.Mount { return o().Mounts(tags) },
+		folders: func() []string { return o().MountFolders() },
+		writer:  map[string]string{}, held: map[string][]config.Mount{}, home: map[string]string{},
 		unsure: map[string]bool{}, memory: map[string]string{}, unmount: confine.Unmount, readOnly: confine.RemountReadOnly,
 		memoryOf: func(tags []string) string {
 			// Tags naming more than one memory folder do not start.
-			m, _ := o.MemoryFolder(tags)
+			m, _ := o().MemoryFolder(tags)
 			return m
 		}}
 }
@@ -152,7 +155,7 @@ func (t *tagMounts) release(agent string) {
 // The place each goes is made in the home, empty; one already holding
 // something is refused, as a mount over it would hide what is there.
 func (t *tagMounts) apply(spec *confine.Spec, home string, ms []config.Mount) error {
-	spec.Mask = append(spec.Mask, t.folders...)
+	spec.Mask = append(spec.Mask, t.folders()...)
 	if len(ms) > 0 && !filepath.IsAbs(home) {
 		return fmt.Errorf("it carries %s, whose folders are mounted inside an agent's home, and it has no home to mount them in", mountTags(ms))
 	}

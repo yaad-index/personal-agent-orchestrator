@@ -59,3 +59,26 @@ func TestAReloadedGateTakesItsAutoAllowedRisksAndItsAskTimeout(t *testing.T) {
 		t.Fatal("the ask timeout in effect was not the one waited by")
 	}
 }
+
+// A decision takes the mode, grants and standing authorization from the one
+// version of the settings it read as it started, never the gate's own, which
+// may be another version's.
+func TestADecisionTakesItsModeGrantsAndStandingFromTheSettingsItRead(t *testing.T) {
+	m := core.ModeAsk
+	g, _, asker := moded(t, "", &m)
+	g.Mode = func(string) core.Mode {
+		t.Error("the gate's own mode was read beside the settings'")
+		return core.ModeAsk
+	}
+	g.Standing = coverAll{Refused}
+	skip := func(string) core.Mode { return core.ModeSkip }
+	g.Live = func() Settings {
+		return Settings{AutoAllow: g.AutoAllow, Groups: ShippedGroups(), Mode: skip, Grants: &oneGrant{}, Standing: coverAll{Covered}}
+	}
+	d := g.Decide(context.Background(), bash("systemctl restart app"))
+	assert.True(t, d.Allow, "green under the settings' skip mode")
+	d = g.Decide(context.Background(), execReq("uptime"))
+	assert.True(t, d.Allow, "admitted by the settings' grants")
+	assert.Equal(t, "standing", d.Via, "covered by the settings' standing authorization")
+	assert.Empty(t, asker.asked())
+}

@@ -138,7 +138,7 @@ func TestAConfiguredAgentsModeIsSetInItsFile(t *testing.T) {
 func TestAnAgentOnAnotherNodeHasItsModeSetThere(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "far", Node: "n-b", Mode: core.ModeAuto}))
-	a := agentModer{reg: reg, view: modeView(reg, nil, func(string) bool { return true })}
+	a := agentModer{reg: reg, view: modeView(reg, fixed(config.Orchestrator{}), func(string) bool { return true })}
 	_, err := a.SetAgentMode(context.Background(), "far", "plan")
 	assert.ErrorContains(t, err, "set its mode there")
 	_, err = a.AgentMode(context.Background(), "far")

@@ -11,8 +11,9 @@ import (
 // the hosts its tags name, the node's key and the host keys it trusts, and
 // self, the pao binary its ssh reaches the proxy through. A node with no ssh
 // key gives none.
-func sshOf(o config.Orchestrator, self string) func(core.Profile) *core.SSHReach {
+func sshOf(orch orchestrator, self string) func(core.Profile) *core.SSHReach {
 	return func(p core.Profile) *core.SSHReach {
+		o := orch()
 		if o.SSH == nil {
 			return nil
 		}

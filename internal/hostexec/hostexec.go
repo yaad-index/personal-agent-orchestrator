@@ -53,6 +53,9 @@ type Run struct {
 	// Stdin is what the command reads, such as a script's fixed bytes; nil
 	// for none.
 	Stdin []byte
+	// Resolve, when set, resolves the run's key in place of the runner's
+	// Resolve: by the configuration its host was taken from.
+	Resolve func(name string) ([]byte, error)
 }
 
 // Class is why a run ended short of the command's own exit.
@@ -190,7 +193,7 @@ func (r *Runner) Run(ctx context.Context, run Run) (Result, error) {
 	}
 	defer r.release()
 
-	dir, err := r.materialize(run.Target)
+	dir, err := r.materialize(run)
 	if err != nil {
 		return Result{}, err
 	}
@@ -268,7 +271,14 @@ func (run Run) validate() error {
 
 // materialize makes the run's private directory with its key and known
 // hosts, readable by the node user alone.
-func (r *Runner) materialize(t Target) (string, error) {
+func (r *Runner) materialize(run Run) (string, error) {
+	t, resolve := run.Target, run.Resolve
+	if resolve == nil {
+		resolve = r.Resolve
+	}
+	if resolve == nil {
+		return "", errors.New("no way to resolve the run's key")
+	}
 	if r.Dir == "" {
 		return "", errors.New("no directory for run material")
 	}
@@ -282,7 +292,7 @@ func (r *Runner) materialize(t Target) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key, err := r.Resolve(t.Key)
+	key, err := resolve(t.Key)
 	if err == nil && len(key) == 0 {
 		err = fmt.Errorf("key %q is empty", t.Key)
 	}
