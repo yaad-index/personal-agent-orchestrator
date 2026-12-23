@@ -43,12 +43,13 @@ if ! grep -q trusted_hash config.toml; then
 fi
 mkdir -p sessions
 id=$(printf "00000000-0000-7000-8000-%012d" "$$")
-printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s","source":"cli"}}\n' "$id" "$OLDPWD" > sessions/rollout-$id.jsonl
+rollout=sessions/rollout-$id.jsonl
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s","source":"cli"}}\n' "$id" "$OLDPWD" > "$rollout"
 echo 'READY>'
 n=0
 while IFS= read -r line; do
   n=$((n+1))
-  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> sessions/rollout-$id.jsonl
+  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> "$rollout"
 done
 `
 
@@ -236,7 +237,7 @@ func TestFailedTurnReachesAgentStderr(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "synthetic")
 	cli := strings.Replace(rolloutCLI, "  n=$((n+1))", `  n=$((n+1))
   if [ "$n" = 1 ]; then
-    echo '{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"private diagnostic","codex_error_info":"unauthorized"}}}' >> sessions/rollout-$$.jsonl
+    echo '{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"private diagnostic","codex_error_info":"unauthorized"}}}' >> "$rollout"
     continue
   fi`, 1)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(cli), 0700))
