@@ -167,6 +167,9 @@ func workspaceReader(o config.Orchestrator, book *budget.Book) func(core.Profile
 		if m.Transcript == nil {
 			return nil
 		}
-		return m.Transcript(func(f core.BudgetFigure, at time.Time) { book.ReportWorkspace(a.Name, a.WorkspaceID, f, at) })
+		return m.Transcript(
+			func(f core.BudgetFigure, at time.Time) { book.ReportWorkspace(a.Name, a.WorkspaceID, f, at) },
+			func(at time.Time) { book.ReportUnsupportedWindows(a.Name, a.WorkspaceID, at) },
+		)
 	}
 }
