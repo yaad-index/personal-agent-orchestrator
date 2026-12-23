@@ -553,6 +553,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		// pile up; its next start delivers afresh.
 		forget: skillsRef.forget,
 	}
+	defer output.shutdown()
 	node.output = output
 	// The node's profiles, read and written from the management UI (ADR-0047
 	// point 2); a profile saved while its agent runs is applied when it stops.
@@ -1147,7 +1148,6 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	<-meshDone
 	stopAdapters()
 	adaptersWG.Wait()
-	output.wait()
 	if restarting && err == nil {
 		return ErrRestart
 	}
@@ -1228,7 +1228,7 @@ func (f *followers) Stop(name string) {
 func (f *followers) Follow(p core.Profile) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.seen[p.Name]; ok {
+	if _, ok := f.seen[p.Name]; f.seen == nil || ok {
 		return
 	}
 	ctx, cancel := context.WithCancel(f.ctx)
@@ -1282,7 +1282,18 @@ func (f *followers) Follow(p core.Profile) {
 	}
 }
 
-func (f *followers) wait() { f.wg.Wait() }
+// Close registration under the same lock that protects both Add calls.
+// A launch still unwinding during shutdown must not start a new follower
+// after we begin waiting for the last one.
+func (f *followers) shutdown() {
+	f.mu.Lock()
+	for _, cancel := range f.seen {
+		cancel()
+	}
+	f.seen = nil
+	f.mu.Unlock()
+	f.wg.Wait()
+}
 
 // reader is how p's transcript at path is read: by its format's reader, and,
 // when p's template says how its context is read and the node keeps a gauge,
