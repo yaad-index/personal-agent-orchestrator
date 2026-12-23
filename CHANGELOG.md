@@ -4,6 +4,18 @@
 
 - Configured Codex agents can opt into native memory with `--enable memories`. Existing agents keep memory disabled. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.21.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.20.0...pao-v0.21.0) (2026-12-23)
+
+
+### Features
+
+* **codex:** keep private memories and share them through mount tags ([#794](https://github.com/yaad-index/personal-agent-orchestrator/issues/794)) ([813abf5](https://github.com/yaad-index/personal-agent-orchestrator/commit/813abf56c87d022b7ae8d8e7b0f67136df3e4228))
+* **config:** spawn checks, recipes, task settings, defaults and labels read the configuration in effect ([#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507)) ([#789](https://github.com/yaad-index/personal-agent-orchestrator/issues/789)) ([486bf65](https://github.com/yaad-index/personal-agent-orchestrator/commit/486bf6530df88c10aae9c726b9973629e2270dc9))
+* pao reload, SIGHUP and a report put a new configuration in effect ([#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507), slice 5) ([#790](https://github.com/yaad-index/personal-agent-orchestrator/issues/790)) ([2aee036](https://github.com/yaad-index/personal-agent-orchestrator/commit/2aee036ec395283821583ca3007e814a85bb97ad))
+* remove the governor (ADR-0048) ([#787](https://github.com/yaad-index/personal-agent-orchestrator/issues/787)) ([60bb4bf](https://github.com/yaad-index/personal-agent-orchestrator/commit/60bb4bfacb5d59d0a91e0ee428b694c761f60960))
+* **ui:** a caveats page and a per-agent caveat indicator ([#793](https://github.com/yaad-index/personal-agent-orchestrator/issues/793)) ([3961a05](https://github.com/yaad-index/personal-agent-orchestrator/commit/3961a050be164154c77f42508e28a21a40c19e93)), refs [#513](https://github.com/yaad-index/personal-agent-orchestrator/issues/513)
+* **ui:** a dismissible banner for each condition the operator must know of ([#767](https://github.com/yaad-index/personal-agent-orchestrator/issues/767)) ([#792](https://github.com/yaad-index/personal-agent-orchestrator/issues/792)) ([a2b669f](https://github.com/yaad-index/personal-agent-orchestrator/commit/a2b669f9e1843c09b5bb8f1fcef689acf4632f22))
+
 ## [0.20.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.19.1...pao-v0.20.0) (2026-12-23)
 
 
