@@ -35,13 +35,18 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 
 `pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for configured and temporary agents alike, and must run as the node's own user, since that user's tmux server holds the sessions. An agent on another node is attached to on that node itself; `pao watch` follows it read-only from the master.
 
+When another window or pane has focus, `pao attach` selects the original
+agent pane. Other clients on the same tmux session may see that focus
+change, even when you attach read-only. An older daemon that returns
+only a session name opens the current window.
+
 You can change focus or open another window while attached. PAO keeps
 sending messages and startup keys to the pane it launched, even after
 the daemon restarts. It records the window, pane and process IDs in the
 tmux session option `@pao-pane`. Leave this option in place.
 
 If you close, move or respawn the agent pane, PAO can lose track of
-the original process and refuse delivery. Inspect the session before
+the original process and refuse attachment or delivery. Inspect the session before
 restarting the agent. Restarting ends every pane in that session.
 For sessions started before PAO recorded pane IDs, keep just the agent
 pane open across all windows so PAO can identify it.
