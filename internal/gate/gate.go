@@ -224,11 +224,36 @@ type Gate struct {
 	// Groups are the node's danger groups, each with its level (ADR-0106);
 	// an action no group names is green. Nil names nothing.
 	Groups []Group
+	// Live, when set, gives the settings the node's configuration holds now:
+	// they are read once as each decision starts, and that decision runs on
+	// them to its end (ADR-0120 point 4). Nil keeps AutoAllow, AskTimeout
+	// and Groups as they are.
+	Live func() Settings
 	// JudgeTimeout bounds how long a judge is waited for. A judge is an
 	// ordinary routed agent and can be wedged; one that does not answer in time
 	// counts as inconclusive, so the operator is asked instead of the decision
 	// stalling. Zero means DefaultJudgeTimeout.
 	JudgeTimeout time.Duration
+}
+
+// Settings are what of the gate the node's configuration sets, and a reload
+// changes.
+type Settings struct {
+	AutoAllow  map[Risk]bool
+	AskTimeout time.Duration
+	Groups     []Group
+}
+
+// current is the gate as one decision sees it: with the settings in effect
+// as it starts.
+func (g *Gate) current() *Gate {
+	if g.Live == nil {
+		return g
+	}
+	s := g.Live()
+	c := *g
+	c.AutoAllow, c.AskTimeout, c.Groups = s.AutoAllow, s.AskTimeout, s.Groups
+	return &c
 }
 
 // DefaultAskTimeout is how long the operator is waited for when none is set
@@ -246,6 +271,7 @@ func DefaultAutoAllow() map[Risk]bool { return map[Risk]bool{RiskRead: true} }
 // of an error: a malformed request, a policy or judge failure, an operator who
 // cannot be reached and an unanswered question are all denials.
 func (g *Gate) Decide(ctx context.Context, req Request) Decision {
+	g = g.current()
 	act, err := action.Of(req.Tool, req.Input)
 	if err != nil {
 		return closed("the action's input could not be read: " + err.Error())
@@ -573,6 +599,7 @@ func (g *Gate) ask(ctx context.Context, req Request, canon string, remember func
 // remembered (ADR-0103 point 3). Attached carries the server's message. No
 // answer within the ask timeout refuses it.
 func (g *Gate) Confirm(ctx context.Context, req Request) Decision {
+	g = g.current()
 	act, err := action.Of(req.Tool, req.Input)
 	if err != nil {
 		return closed("the action's input could not be read: " + err.Error())
@@ -591,6 +618,7 @@ func (g *Gate) Confirm(ctx context.Context, req Request) Decision {
 // but a deny binds them as it binds an agent (ADR-0062 point 5). An input that
 // cannot be read is refused, as Decide refuses it.
 func (g *Gate) Denied(tool string, input json.RawMessage) (string, bool) {
+	g = g.current()
 	canon, err := action.Canonical(input)
 	if err != nil {
 		return "the action's input could not be read: " + err.Error(), true
