@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,4 +43,29 @@ func TestDeliveriesToAHeldAgentWaitAndKeepTheirOrder(t *testing.T) {
 	pane, err := p.Pane(ctx, "a")
 	require.NoError(t, err)
 	assert.Equal(t, "pane", pane)
+}
+
+func TestDeliveryRechecksBackendBeforeEachPaste(t *testing.T) {
+	term := &fakeTerm{panes: []string{"READY>"}}
+	prof := profile(time.Second)
+	ready := true
+	plane := New(term, WithReady(func(p core.Profile) bool {
+		require.Equal(t, prof.Name, p.Name)
+		return ready
+	}))
+	require.NoError(t, plane.Launch(t.Context(), prof))
+	send := func(text string) error {
+		return plane.Deliver(t.Context(), prof, core.Message{Text: text})
+	}
+	require.NoError(t, send("first"))
+	release := plane.Hold(prof.Name)
+	require.NoError(t, send("queued"))
+	ready = false
+	release()
+	require.ErrorContains(t, send("direct"), "backend readiness")
+	require.Equal(t, []string{"a:first"}, term.gotPasted())
+	ready = true
+	require.NoError(t, send("new"))
+	require.Equal(t, []string{"a:first", "a:new"}, term.gotPasted())
+	require.Empty(t, term.killed)
 }
