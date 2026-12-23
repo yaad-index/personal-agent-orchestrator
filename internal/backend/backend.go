@@ -244,6 +244,20 @@ func (t Table) Builtins(p core.Profile, d core.Tools) (Builtins, bool) {
 		}
 		b.Off = append(b.Off, name)
 	}
+	// A tool its backend turns off by a switch it shares goes off with the
+	// rest of that switch's tools, named or not.
+	if ss, ok := a.(SwitchSharer); ok {
+		for _, group := range ss.SharedSwitches() {
+			if !slices.ContainsFunc(group, func(t string) bool { return slices.Contains(b.Off, t) }) {
+				continue
+			}
+			for _, t := range group {
+				if !slices.Contains(b.Off, t) {
+					b.Off = append(b.Off, t)
+				}
+			}
+		}
+	}
 	for _, name := range a.BuiltinTools() {
 		if !slices.Contains(b.Off, name) {
 			b.On = append(b.On, name)
