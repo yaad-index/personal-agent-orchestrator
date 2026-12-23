@@ -192,10 +192,20 @@ outage or recovery of an interrupted tool call.
 
 Run `-run '^TestConfiguredSchedule$'` with zstd installed to check
 recurring work in both billing modes. After the initial hook review,
-the test advances the trigger clock twice by one hour. It checks a
+the test advances the trigger clock in one-hour steps. It checks a
 single assignment per firing, authenticated `running` and `done`
 reports from the assignee, an edit denied by the hook and a permitted
-file in the same workspace. Both turns must share one rollout.
+file in the same workspace for the first two tasks.
+
+On the third task the model endpoint returns HTTP 401 after the allowed
+edit and before the completion report. The subscription case also checks
+that Codex attempted renewal against a local issuer that refused it.
+All three turns must share one rollout. The third must record a terminal
+error, preserve the edit and leave the task assigned and `running`.
+Two passes of a fresh dispatcher must leave the saved report unchanged
+without another delivery. This replaces the dispatcher only. The test
+keeps the same task service and live pane.
+
 The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
 run locally. A test fleet connects the dispatcher to the control plane
 with one unmetered candidate. The model responses and credentials are
