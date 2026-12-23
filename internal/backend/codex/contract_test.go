@@ -791,6 +791,15 @@ class TestWork(unittest.TestCase):
 		entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 		return err == nil && len(entries) == 2 && entries[0].Text == "second" && entries[1].Text == "pong"
 	}, 10*time.Second, 100*time.Millisecond)
+	if mode == "chatgpt" {
+		// The pane still exists after the reviewed gate disappears.
+		require.NoError(t, os.Remove(filepath.Join(p.Transcript.Path, "live", "hooks.json")))
+		err := plane.Deliver(ctx, p, core.Message{Text: "must not reach the pane"})
+		require.ErrorContains(t, err, "backend readiness")
+		pane, err := driver.Capture(ctx, p.Name)
+		require.NoError(t, err)
+		require.NotContains(t, pane, "must not reach the pane")
+	}
 	require.NoError(t, plane.Kill(ctx, p))
 	if injected {
 		require.Positive(t, fills.Load())
