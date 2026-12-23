@@ -115,12 +115,10 @@ func (r *launchReader) LocateTranscript(home string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if r.session.id == "" {
-		if err := session.claim(r.events+".claim", home, r.newLaunch); err != nil {
-			return "", err
-		}
-		r.home, r.session = home, session
+	if err := session.claim(r.events+".claim", home, r.newLaunch && r.session.id == ""); err != nil {
+		return "", err
 	}
+	r.home, r.session = home, session
 	return path, nil
 }
 

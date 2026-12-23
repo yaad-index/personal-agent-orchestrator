@@ -89,6 +89,14 @@ cannot turn its positive balance into permission for repeated dispatches.
 An exhausted window still holds work until its reset or a new compatible
 figure. With no reset time, it holds work until that figure grows stale.
 
+If Codex ends a turn with `usage_limit_exceeded`, the provider may
+omit both allowance windows. Pao marks the account **UNKNOWN** and
+keeps the previous figure for reference. It pauses budget-gated work
+on that account for one `budget.max_stale` interval unless a newer
+compatible reading arrives. An exhausted window with a later reset
+still holds work. The pause survives restart. Check the interrupted
+task before retrying it.
+
 Without a fresh compatible figure the account is unknown. A budget-gated task
 can use at most one dispatch per account per `budget.max_stale` to obtain
 a new figure, subject to the reset times below. History reads cannot renew

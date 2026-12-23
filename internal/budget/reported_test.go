@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -436,4 +437,37 @@ func TestWeeklyMeterSurvivesNoLimitsFault(t *testing.T) {
 		require.True(t, book.Headroom(a.Name, core.BudgetRule{}))
 		require.False(t, book.Headroom(a.Name, core.BudgetRule{Windows: []string{core.WindowFiveHour}}))
 	}
+}
+
+func TestWorkspaceLimitOrdering(t *testing.T) {
+	a := metered("work")
+	a.WorkspaceID = "one"
+	now := t0
+	file := filepath.Join(t.TempDir(), "figures")
+	open := func() *Book {
+		return New([]config.Account{a}, func(config.Account) (Reader, error) { return nil, ErrReported }, WithClock(func() time.Time { return now }), WithMaxStale(time.Hour), WithFigures(file))
+	}
+	book := open()
+	book.ReportWorkspace(a.Name, a.WorkspaceID, fig(60, 70), now)
+	// Newer than the last reading, but already stale when delivered.
+	now = t0.Add(2 * time.Hour)
+	book.ReportWorkspaceLimit(a.Name, a.WorkspaceID, t0.Add(time.Minute))
+	require.Zero(t, open().Status(a.Name).limitedAt)
+	book.ReportWorkspaceLimit(a.Name, a.WorkspaceID, now)
+	book.ReportWorkspace(a.Name, a.WorkspaceID, fig(90, 90), now)
+	require.Contains(t, book.Status(a.Name).Unknown, "usage limit")
+	require.False(t, open().Admit(a.Name, core.BudgetRule{}).Allowed)
+	// Switching the reader discards the old windows, but retains the hold.
+	a.Reader = "codex-subscription-weekly"
+	weekly := open()
+	require.True(t, weekly.Status(a.Name).WeeklyOnly)
+	require.Contains(t, weekly.Status(a.Name).Unknown, "usage limit")
+	require.False(t, weekly.Admit(a.Name, core.BudgetRule{}).Allowed)
+
+	// Exercise restoration independently of which fields the current writer clears.
+	saved := keptFigure{WorkspaceID: a.WorkspaceID, WeeklyOnly: true, LimitedAt: now, UnsupportedAt: now.Add(-time.Minute)}
+	raw, err := json.Marshal(map[string]keptFigure{a.Name: saved})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file, raw, 0600))
+	require.Contains(t, open().Status(a.Name).Unknown, "usage limit")
 }

@@ -67,6 +67,18 @@ import (
 // adapter's own (ADR-0011, ADR-0077).
 var readers = backends.Table().TranscriptReaders()
 
+// A running node uses the same adapter table for adoption, live output
+// and replay. Standalone components default to the compiled readers.
+type transcriptReaders map[string]core.TranscriptReader
+
+func (r transcriptReaders) lookup(format string) (core.TranscriptReader, bool) {
+	if r == nil {
+		r = readers
+	}
+	rd, ok := r[format]
+	return rd, ok
+}
+
 // keptDirs are the directories a backend keeps for itself inside a working
 // directory, never read out to a person (ADR-0052).
 var keptDirs = backends.Table().KeptDirs()
@@ -137,6 +149,10 @@ type Options struct {
 // Run serves the node until ctx is done. token is the local channel's bearer
 // token.
 func Run(ctx context.Context, cfg *config.Config, token string, opts Options) error {
+	return run(ctx, cfg, token, opts, backends.Table())
+}
+
+func run(ctx context.Context, cfg *config.Config, token string, opts Options, drivers backend.Table) error {
 	// A restart asked from the management UI stops the node as a signal does:
 	// everything the node runs is under this context.
 	ctx, stopRun := context.WithCancel(ctx)
@@ -189,9 +205,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return err
 	}
 	proxy.Handles = handles.Handle
+	formats := drivers.TranscriptReaders()
 	retirer := &agenthandle.Retirer{Ledger: handles, Upstreams: proxy}
 	for _, p := range cfg.Profiles {
-		if _, ok := readers[p.Transcript.Format]; !ok {
+		if _, ok := formats[p.Transcript.Format]; !ok {
 			return fmt.Errorf("agent %q: unknown transcript format %q", p.Name, p.Transcript.Format)
 		}
 	}
@@ -323,7 +340,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// it (ADR-0049); pao's MCP is also served on a socket, so a confined agent
 	// reaches it through its own network's forward.
 	mcpSock := filepath.Join(sockDir, "mcp.sock")
-	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, backends.Table().Pass)
+	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, drivers.Pass)
 	logins := accountLogins{o: cfg.Orchestrator, home: opts.Home}
 	if logins.home == "" {
 		logins.home, _ = os.UserHomeDir()
@@ -344,13 +361,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	egressPl.drv.Carries = carried
 	egressPl.drv.SSHHosts = func(agent string) []string { return cfg.Orchestrator.SSHHosts(carried(agent)) }
 	egressPl.home, _ = os.UserHomeDir()
-	egressPl.binds = func(p core.Profile) (rw, ro []string) { return backends.Table().HomeBinds(p, egressPl.home) }
+	egressPl.binds = func(p core.Profile) (rw, ro []string) { return drivers.HomeBinds(p, egressPl.home) }
 	egressPl.kept = keptDirs
 	egressPl.mode = modeOf(reg, cfg.Orchestrator.Tags)
 	egressPl.ssh = sshOf(cfg.Orchestrator, opts.Self)
 	egressPl.mounts = newTagMounts(cfg.Orchestrator)
-	egressPl.hides = func(p core.Profile) []string { return backends.Table().HomeHides(p, egressPl.home) }
-	egressPl.unconfined = backends.Table().CheckUnconfined
+	egressPl.hides = func(p core.Profile) []string { return drivers.HomeHides(p, egressPl.home) }
+	egressPl.unconfined = drivers.CheckUnconfined
 	if err := egressPl.sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
@@ -362,7 +379,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		if checkAssignedHome(p, false) != nil {
 			return false
 		}
-		return backends.Table().Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), launch.For(p))
+		return drivers.Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), launch.For(p))
 	}
 	ctlOpts = append(ctlOpts,
 		control.WithEnv(func(agent string) []string {
@@ -403,7 +420,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 				return "", nil, err
 			}
 			l.Login = login
-			s, err := backends.Table().Command(p, l)
+			s, err := drivers.Command(p, l)
 			if err != nil {
 				return "", nil, err
 			}
@@ -445,7 +462,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 				return nil
 			}
 			var out []control.Prompt
-			for _, q := range backends.Table().Prompts(p) {
+			for _, q := range drivers.Prompts(p) {
 				out = append(out, control.Prompt{About: q.About, Pattern: q.Pattern, Keys: q.Keys, Tries: q.Tries})
 			}
 			// then what the template knows of its backend's menus (ADR-0065
@@ -547,14 +564,15 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		})
 	node.skills = skillsRef.atStart
 	output := &followers{
-		ctx:   ctx,
-		layer: layer,
-		reg:   reg,
-		level: cfg.Orchestrator.Level,
-		poll:  opts.MirrorPoll,
-		seen:  make(map[string]context.CancelFunc),
-		views: newViews(),
-		gauge: &compact.Gauge{},
+		formats: formats,
+		ctx:     ctx,
+		layer:   layer,
+		reg:     reg,
+		level:   cfg.Orchestrator.Level,
+		poll:    opts.MirrorPoll,
+		seen:    make(map[string]context.CancelFunc),
+		views:   newViews(),
+		gauge:   &compact.Gauge{},
 		// A stopped or killed agent's skills state goes, so one-offs do not
 		// pile up; its next start delivers afresh.
 		forget: skillsRef.forget,
@@ -592,7 +610,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return err
 	}
 	streams := &streamControl{
-		layer: layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
+		formats: formats,
+		layer:   layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
 		send: func(ctx context.Context, agent string, m core.Message) error {
 			_, err := layer.Send(ctx, agent, m)
 			return err
@@ -715,6 +734,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	tempOps := &tempAPI{auth: auth, reg: reg, mgr: mgr, store: harvests}
 	watch := newWatcher(reg, opts.MirrorPoll)
 	watch.auth = auth
+	watch.formats = formats
 	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch}
 	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured)
 	if err != nil {
@@ -1184,6 +1204,7 @@ func surface(layer *comm.Layer, router *route.Router) temp.Surface {
 // followers runs one mirror per agent, started the first time the agent is
 // up, and sends what the agent says to the human.
 type followers struct {
+	formats      transcriptReaders
 	tasks        *task.Service
 	budgetReader func(core.Profile) core.TranscriptReader
 	ctx          context.Context
@@ -1349,7 +1370,7 @@ func (f *followers) shutdown() {
 // through a tap that takes each reading. The gauge starts from the last
 // reading already in the transcript, since following starts at its end.
 func (f *followers) reader(p core.Profile, path string) core.TranscriptReader {
-	rd := readers[p.Transcript.Format]
+	rd, _ := f.formats.lookup(p.Transcript.Format)
 	if f.budgetReader != nil {
 		if live := f.budgetReader(p); live != nil {
 			rd = live

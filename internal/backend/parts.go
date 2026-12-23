@@ -52,6 +52,14 @@ type Hooker interface {
 	HookReply(allow bool, reason string) []byte
 }
 
+// WorkspaceReports delivers only native, timestamped observations.
+// A terminal limit does not necessarily include a new figure.
+type WorkspaceReports struct {
+	Figure      func(core.BudgetFigure, time.Time)
+	Unsupported func(time.Time)
+	Limited     func(time.Time)
+}
+
 // Meter gives a metered account's figure (ADR-0035) for an account whose
 // reader names it: read by a reader, or reported by the account's agents.
 type Meter struct {
@@ -64,8 +72,7 @@ type Meter struct {
 	// WeeklyOnly indicates a plan with no five-hour limit.
 	WeeklyOnly bool
 	// Transcript builds a live reader for a workspace that reports native limits.
-	// Unsupported reports a complete observation with incompatible windows.
-	Transcript func(report func(core.BudgetFigure, time.Time), unsupported func(time.Time)) core.TranscriptReader
+	Transcript func(WorkspaceReports) core.TranscriptReader
 	// New returns the reader for an account, given its credentials path.
 	New func(credentials string) core.AccountReader
 	// Login, when set, is how the account's agents can be given a long-lived
