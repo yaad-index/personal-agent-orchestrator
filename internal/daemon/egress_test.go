@@ -728,6 +728,7 @@ func TestRecipePolicyRequiresConfinedSettings(t *testing.T) {
 		{"relative", "etc/fixture/policy", false},
 		{"other-root", "/tmp/fixture/policy", false},
 		{"missing-file", "/etc/fixture/", false},
+		{"empty", "/etc/fixture/policy", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := autoPlane(t)
@@ -738,6 +739,9 @@ func TestRecipePolicyRequiresConfinedSettings(t *testing.T) {
 				Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")},
 				Policy: &backend.SystemPolicy{Path: tc.path, Data: []byte("example")},
 			}}
+			if tc.name == "empty" {
+				start.Project.Policy.Data = nil
+			}
 			cmd, _, err := e.wrapStart(p, start)
 			require.ErrorContains(t, err, "system policy")
 			require.Empty(t, cmd)
@@ -748,7 +752,7 @@ func TestRecipePolicyRequiresConfinedSettings(t *testing.T) {
 
 func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 	for _, mode := range []core.Mode{core.ModeAsk, core.ModePlan} {
-		for _, kind := range []string{"manual", "task"} {
+		for _, kind := range []string{"manual", "task", "no-mounts"} {
 			t.Run(string(mode)+"/"+kind, func(t *testing.T) {
 				plane := func() *egressPlane {
 					e, _ := autoPlane(t)
@@ -765,6 +769,9 @@ func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 					Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")},
 					Policy: &backend.SystemPolicy{Path: "/etc/fixture/policy", Data: []byte("example")},
 				}}
+				if kind == "no-mounts" {
+					e.mounts = nil
+				}
 				e.why = errors.New("no user namespace")
 				cmd, _, err := e.wrapStart(p, start)
 				require.ErrorContains(t, err, "confined settings mount")
@@ -775,9 +782,15 @@ func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 				}
 				cmd, _, err = e.wrapStart(p, start)
 				require.NoError(t, err)
+				require.Contains(t, cmd, "--mask '"+e.home+"'")
 				require.Contains(t, cmd, "managed")
 				require.Equal(t, mode, e.modeInEffect(e.mode)(p.Name))
 				dir := filepath.Join(e.drv.Dir, p.Name)
+				require.Contains(t, cmd, "--pid-file '"+filepath.Join(dir, nsPidFile)+"'")
+				if kind == "no-mounts" {
+					require.NoError(t, e.stop(p.Name))
+					return
+				}
 				marker, err := os.ReadFile(filepath.Join(dir, againMarker))
 				require.NoError(t, err)
 				held, err := os.ReadFile(filepath.Join(dir, heldFile))
