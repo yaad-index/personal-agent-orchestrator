@@ -99,7 +99,8 @@ func (c Chain) Resolve(token string) (access.Subject, bool) {
 
 // Server is pao's MCP server.
 type Server struct {
-	tasks Tasks
+	tasks      Tasks
+	reportTurn func(string, map[string]any) string
 	// triggers are the operator's triggers as a task-admin agent may ask to
 	// set and fire them (ADR-0073); nil offers no trigger tools.
 	triggers Triggers

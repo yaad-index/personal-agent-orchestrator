@@ -67,6 +67,9 @@ type Attachments struct {
 
 // Task is one task file.
 type Task struct {
+	// ReportTurn is the last running report's opaque correlation key.
+	// Keep it in the local store only, never in task responses.
+	ReportTurn string `yaml:"report_turn,omitempty" json:"-"`
 	// ID names the task. pao gives it at creation.
 	ID string `yaml:"id" json:"id"`
 	// Title is a short name for the task.
@@ -177,6 +180,7 @@ func (t Task) stopped() bool { return t.Status.Terminal() || t.Status == Paused 
 
 // add appends e to the log, letting the oldest entries go past MaxLog.
 func (t *Task) add(e LogEntry) {
+	t.ReportTurn = ""
 	t.Log = append(t.Log, e)
 	if over := len(t.Log) - MaxLog; over > 0 {
 		t.Log = append([]LogEntry(nil), t.Log[over:]...)
