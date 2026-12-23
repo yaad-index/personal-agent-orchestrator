@@ -377,7 +377,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if checkAssignedHome(p, false) != nil {
 			return false
 		}
-		return drivers.Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), launch.For(p))
+		l := launch.For(p)
+		if p.Provisioned {
+			l.PolicyMounted = egressPl.policyCheck(p.Name)
+		}
+		return drivers.Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), l)
 	}
 	ctlOpts = append(ctlOpts,
 		control.WithEnv(func(agent string) []string {
