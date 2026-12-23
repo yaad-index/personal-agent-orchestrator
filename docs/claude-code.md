@@ -25,6 +25,12 @@ Install any missing [node prerequisites](getting-started.md#what-a-node-needs).
 Install [Claude Code](https://code.claude.com/docs) for the service user,
 so that `claude` is on the service's `PATH`, not only your own shell's.
 
+To let pao assign the [agent home](agents.md), skip the directory setup
+below. In step 4, leave the working directory blank in the UI or omit
+both `workdir` and `transcript` in YAML. Find the path on the **Agents**
+card under **Working directory** or run `pao agent workdir helper`.
+Pao creates the directory on first launch.
+
 The examples use the Linux home `/home/pao`, pao owner `alice` and
 project `/srv/agents/helper`. Substitute your own values. Give the agent
 a directory of its own: it owns every file in it
