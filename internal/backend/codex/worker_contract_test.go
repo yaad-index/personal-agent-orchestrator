@@ -62,7 +62,7 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 	config := rpc("config/read", map[string]any{"cwd": "/work", "includeLayers": true})
 	account := rpc("account/read", map[string]any{"refreshToken": false})
 	history := rpc("thread/list", struct{}{})
-	if !fixtureAccount(account) || !fixtureConfig(config, b.withMCP, b.withMemory) {
+	if !fixtureWorkerAccount.matches(account) || !fixtureConfig(config, b.withMCP, b.withMemory) {
 		return false
 	}
 	path, err := (Reader{}).LocateTranscript(filepath.Dir(b.home))
@@ -74,17 +74,6 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 	}
 	rel, err := filepath.Rel(b.home, path)
 	return err == nil && fixtureHistory(history, id, filepath.Join("/home/test/.codex", rel))
-}
-
-func fixtureAccount(raw json.RawMessage) bool {
-	var a struct {
-		Account            struct{ Type string }
-		UserID             string
-		RequiresOpenAIAuth bool
-		WorkspaceRouting   struct{ ChatGPTAccountID, BackendOrigin string }
-	}
-	return json.Unmarshal(raw, &a) == nil && a.Account.Type == "chatgpt" && a.RequiresOpenAIAuth &&
-		a.UserID == "fixture-owner" && a.WorkspaceRouting.ChatGPTAccountID == "fixture" && a.WorkspaceRouting.BackendOrigin == "https://chatgpt.com"
 }
 
 func fixtureHistory(raw json.RawMessage, id, path string) bool {
@@ -198,7 +187,7 @@ class TestWorker(unittest.TestCase):
 }
 
 func TestWorkerPreflight(t *testing.T) {
-	const account = `{"account":{"type":"chatgpt"},"userId":"fixture-owner","requiresOpenaiAuth":true,"workspaceRouting":{"chatgptAccountId":"fixture","backendOrigin":"https://chatgpt.com"}}`
+	const account = fixtureAccountResponse
 	const config = `{"config":{"model_provider":"openai","approval_policy":"never","forced_login_method":"chatgpt","cli_auth_credentials_store":"file","default_permissions":"coding","mcp_servers":{},"plugins":{},"permissions":{"coding":{"filesystem":{"glob_scan_max_depth":null,":minimal":"read","/opt/codex":"read","/work":"write"},"network":{"enabled":false}}}},"layers":[
 	{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"config":{}},
 	{"name":{"type":"user","file":"/home/test/.codex/config.toml"},"config":{"default_permissions":"coding","allow_login_shell":false,"features":{"shell_snapshot":false,"shell_snapshot_v2":false,"unified_exec_tty":false},"shell_environment_policy":{"inherit":"core"}}},
@@ -206,7 +195,7 @@ func TestWorkerPreflight(t *testing.T) {
 	const path = "/home/test/.codex/sessions/rollout-abc.jsonl"
 	const thread = `{"id":"abc","sessionId":"abc","cwd":"/work","path":"` + path + `","modelProvider":"openai","status":{"type":"idle"}}`
 	const history = `{"data":[` + thread + `],"nextCursor":null}`
-	require.True(t, fixtureAccount([]byte(account)))
+	require.True(t, fixtureWorkerAccount.matches([]byte(account)))
 	require.True(t, fixtureConfig([]byte(config), false, false))
 	require.True(t, fixtureHistory([]byte(history), "abc", path))
 	require.False(t, fixtureHistory([]byte(history), "", ""))
@@ -230,7 +219,7 @@ func TestWorkerPreflight(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			change := func(s string) json.RawMessage { return []byte(strings.Replace(s, tc.from, tc.to, 1)) }
-			require.False(t, fixtureAccount(change(account)) && fixtureConfig(change(config), false, false) && fixtureHistory(change(history), "abc", path))
+			require.False(t, fixtureWorkerAccount.matches(change(account)) && fixtureConfig(change(config), false, false) && fixtureHistory(change(history), "abc", path))
 		})
 	}
 }

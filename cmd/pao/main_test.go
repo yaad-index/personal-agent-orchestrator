@@ -345,3 +345,43 @@ func TestConfigCheckRefusesAnAgentGivenTwoSecretsForOneVariable(t *testing.T) {
 	conf(token("tok-a", "") + token("tok-b", ""))
 	assert.ErrorContains(t, check(), "GH_TOKEN", "two secrets with no tags give every agent both")
 }
+
+func TestConfigCheckSaysWhichToolsPaoKeptOn(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "recipes"), 0o755))
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: recipes\n"+
+		"accounts:\n  - name: local\n    metered: false\n"), 0o600))
+	const body = "  backend: claude-code\n  instructions: CLAUDE.md\n  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\n"
+	tmpl := func(tools string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "t.yaml"), []byte(strings.ReplaceAll(body, "\n  ", "\n")[2:]+tools), 0o600))
+	}
+	recipe := func(tools string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "recipes", "r.yaml"), []byte("name: r\naccount: local\nprofile:\n"+body+tools+"workdir:\n  files:\n    README.md: hi\n"), 0o600))
+	}
+	check := func() string {
+		var out strings.Builder
+		require.NoError(t, ConfigCheckCmd{Path: path}.run(&out))
+		return out.String()
+	}
+
+	tmpl("tools:\n  keep: [Read]\n")
+	recipe("  tools:\n    disable: all\n")
+	out := check()
+	assert.Contains(t, out, `note: template "t": its tools setting would turn off ToolSearch, which pao's own tools are reached through; pao keeps ToolSearch on`)
+	assert.Contains(t, out, `note: recipe "r" (`)
+	assert.Contains(t, out, "its tools setting would turn off ToolSearch")
+
+	tmpl("tools:\n  keep: [Read, ToolSearch]\n")
+	recipe("  tools:\n    disable: [Bash]\n")
+	assert.NotContains(t, check(), "note:", "nothing kept that the form did not already leave on")
+
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append(b, "profile_defaults:\n  tools:\n    disable: all\n"...), 0o600))
+	tmpl("")
+	out = check()
+	assert.Contains(t, out, `note: template "t": its tools setting would turn off ToolSearch`, "the node's default form, as the template is launched with it")
+	assert.NotContains(t, out, `note: recipe`, "a recipe's own form replaces the default")
+}

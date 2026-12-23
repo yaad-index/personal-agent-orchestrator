@@ -109,7 +109,9 @@ func TestABackendsOwnHostsArePassedBeforeAProfilesEachOnce(t *testing.T) {
 // disabler is a partial adapter that can also turn its backend's tools off.
 type disabler struct{ partial }
 
-func (disabler) DisablesTools() {}
+func (disabler) BuiltinTools() []string { return []string{"Bash", "Find", "Read", "Search"} }
+func (disabler) ToolsVersion() string   { return "Fake 1.2" }
+func (disabler) PaoNeeds() []string     { return []string{"Search"} }
 
 func TestATurnedOffToolIsRefusedOnABackendThatCannotTurnItOff(t *testing.T) {
 	off, none := []string{"Bash"}, []string{}
@@ -130,6 +132,70 @@ func TestATurnedOffToolIsRefusedOnABackendThatCannotTurnItOff(t *testing.T) {
 	require.NoError(t, tb.Check(with("d", &off)), "an adapter that can turn tools off takes it")
 	require.NoError(t, tb.Check(with("p", &none)), "an empty list asks nothing of the backend")
 	require.NoError(t, tb.Check(with("p", nil)))
+
+	for name, tools := range map[string]core.Tools{
+		"all":  {All: true},
+		"keep": {Keep: &off},
+	} {
+		p := profile("p", all...)
+		p.Tools = tools
+		err := tb.Check(p)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), `but the "p" backend cannot turn its tools off`, name)
+		assert.Contains(t, err.Error(), map[string]string{"all": "tools.disable is all", "keep": "tools.keep is set"}[name])
+		p.Backend = "d"
+		require.NoError(t, tb.Check(p), name)
+	}
+	empty := core.Tools{Keep: &none}
+	p := profile("p", all...)
+	p.Tools = empty
+	require.Error(t, tb.Check(p), "keep: [] turns every tool off, so it too asks the backend")
+}
+
+func TestANameTheBackendDoesNotListIsRefusedAndSaysWhy(t *testing.T) {
+	tb := Table{"d": disabler{partial{can: Categories}}}
+	for name, tools := range map[string]core.Tools{
+		"disable": {Disable: &[]string{"Read", "Grep"}},
+		"keep":    {Keep: &[]string{"Read", "Grep"}},
+	} {
+		p := profile("d", all...)
+		p.Tools = tools
+		assert.EqualError(t, tb.Check(p), `tools.`+name+` names "Grep", which is not a built-in tool of the "d" backend as pao lists them for Fake 1.2: a tool newer than that needs pao to list it`)
+	}
+	p := profile("d", all...)
+	p.Tools = core.Tools{Disable: &[]string{"Bash(git push *)", "Read"}}
+	require.NoError(t, tb.Check(p), "a rule names the tool it is a rule for")
+	p.Tools = core.Tools{Disable: &[]string{"Grep(x)"}}
+	assert.ErrorContains(t, tb.Check(p), `names "Grep(x)"`, "and that tool must be listed")
+}
+
+func TestToolsPaoNeedsStayOnWhateverTheForm(t *testing.T) {
+	d := disabler{}
+	p := profile("d")
+	for name, c := range map[string]struct {
+		tools         core.Tools
+		off, kept, on []string
+		keeps         bool
+	}{
+		"none":         {core.Tools{}, nil, nil, nil, false},
+		"disable":      {core.Tools{Disable: &[]string{"Bash", "Search", "Search(x)"}}, []string{"Bash"}, []string{"Search"}, nil, false},
+		"disable rule": {core.Tools{Disable: &[]string{"Bash(git *)"}}, []string{"Bash(git *)"}, nil, nil, false},
+		"all":          {core.Tools{All: true}, []string{"Bash", "Find", "Read"}, []string{"Search"}, []string{"Search"}, true},
+		"keep":         {core.Tools{Keep: &[]string{"Read"}}, []string{"Bash", "Find"}, []string{"Search"}, []string{"Read", "Search"}, true},
+		"keep needed":  {core.Tools{Keep: &[]string{"Search", "Read"}}, []string{"Bash", "Find"}, nil, []string{"Read", "Search"}, true},
+	} {
+		p.Tools = c.tools
+		off, kept := ToolsOff(p, d)
+		assert.Equal(t, c.off, off, name)
+		assert.Equal(t, c.kept, kept, name)
+		on, keeps := ToolsOn(p, d)
+		assert.Equal(t, c.keeps, keeps, name)
+		if c.keeps {
+			assert.Equal(t, c.on, on, name)
+		} else {
+			assert.Nil(t, on, name)
+		}
+	}
 }
 
 type withProject struct{ partial }

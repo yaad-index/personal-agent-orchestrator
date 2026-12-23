@@ -171,6 +171,30 @@ Text sent with media that is refused still reaches the agent, after a note of wh
 what does rule 4 say?
 ```
 
+### Files pao sends
+
+`outbound_files` sets how large a file pao sends may be, per kind and per platform. A file asked for with `/pao file` is held to the `document` size:
+
+```yaml
+outbound_files:
+  max_mb:              # optional: the largest file of each kind, in megabytes
+    photo: 10          # the defaults
+    voice: 20
+    video: 20
+    document: 20
+  providers:           # optional: one provider's own sizes, kind by kind
+    tg:
+      document: 15
+```
+
+Each size is 1 to 2000. A provider's own size replaces the node's for that kind on its channels. Neither ever passes what the channel itself carries. Telegram's Bot API takes a photo of up to 10 MB, and pao sends any other file there up to 20 MB. Discord takes up to 10 MB from a bot.
+
+A file larger than its limit is refused before anything is uploaded. The answer gives the file's size, the limit, and whose limit it is:
+
+```
+report.pdf: it is 25.3 MB, more than the 20 MB this node sends
+```
+
 ## The file pao manages
 
 pao never writes `pao.yaml`. Settings the management UI sets go in a second file, `managed.yaml` beside `pao.yaml` unless you name another:
