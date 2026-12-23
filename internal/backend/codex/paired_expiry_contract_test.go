@@ -42,6 +42,21 @@ func TestNativePairedExpiry(t *testing.T) {
 	}
 }
 
+// Keep a reader's tool result in flight while the writer renews the
+// synthetic login. Only after the writer uses the replacement does the
+// model reject the reader's old bearer.
+func TestNativeReaderReload(t *testing.T) {
+	planPrerequisites(t)
+	bin := os.Getenv("PAO_TEST_CODEX_BIN")
+	if bin == "" {
+		t.Skip("requires native executable")
+	}
+	trial := &pairedExpiry{fresh: rand.Text(), updated: make(chan struct{}), result: make(chan struct{})}
+	runCommonHome(t, bin, linkedLogin, trial)
+	require.Equal(t, int32(1), trial.rejected.Load())
+	require.Equal(t, int32(1), trial.retried.Load())
+}
+
 func TestNativeProactiveExpiry(t *testing.T) {
 	planPrerequisites(t)
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
@@ -92,12 +107,18 @@ func (e *pairedExpiry) launchPair(t *testing.T, ctx context.Context, plane *cont
 }
 
 type pairedExpiry struct {
-	proactive    bool
-	simultaneous bool
-	fresh        string
-	attempts     atomic.Int32
-	once         sync.Once
-	updated      chan struct{}
+	result            chan struct{}
+	rejected, retried atomic.Int32
+	proactive         bool
+	simultaneous      bool
+	fresh             string
+	attempts          atomic.Int32
+	once              sync.Once
+	updated           chan struct{}
+}
+
+func (e *pairedExpiry) reader(name string) bool {
+	return e != nil && e.result != nil && name == "right"
 }
 
 // Only reactive cases reject a foreground request. In the staggered
@@ -142,6 +163,11 @@ func (e *pairedExpiry) issuer(t *testing.T) string {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		pane := r.URL.Query().Get("pane")
+		if e.reader(pane) {
+			t.Error("reader attempted its own exchange")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if _, repeat := submitted.LoadOrStore(pane, true); repeat || (pane != "left" && pane != "right") {
 			t.Error("expected at most one exchange per named pane")
 		}

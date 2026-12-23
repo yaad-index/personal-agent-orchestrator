@@ -102,11 +102,19 @@ No policy or trust decision is written on the host.
 
 The adapter derives the managed policy and the configured agent's
 `hooks.json` from the same launch settings. Before delivery and after
-the turn, the fixture checks the socket identity and compares the
-PreToolUse command and timeout in `hooks/list` with those settings.
-It sends no hook approval keys. The ordinary Go suite checks both
-formats and rejects incomplete or mismatched hook metadata without
-requiring an installed CLI.
+the trial uses the adapter to compare the PreToolUse command and
+timeout in `hooks/list` with those settings. The adapter checks the
+worker's socket link, dials only the private mount source, and verifies
+the same socket before and after each inspection. The first successful
+inspection binds subsequent checks to that socket. Each check has an
+eight-second deadline and accepts responses up to 1 MiB. It sends no
+hook approval keys.
+
+The ordinary Go suite tests socket replacement, link removal during a
+check, stalled replies and mismatched hook metadata without an installed
+CLI. This inspection assumes a private directory supplied by the
+launcher. It cannot establish the identity of the process that first
+created a socket. Only the trial uses this managed launch path.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
@@ -1144,6 +1152,24 @@ synthetic issuer. Both agents can reach the same writable credential
 directory. This experiment provides no credential isolation or provider
 authorization. Production continues to refuse linked login files.
 ADR 0123 still applies.
+
+#### Reloading a login during a turn (#611)
+
+Run the linked login fixture with `-run '^TestNativeReaderReload$'`.
+Only the left pane can write the synthetic login directory. The right
+pane can read the credentials. The synthetic issuer identifies each
+pane and fails the test if the reader requests a refresh.
+
+The model fixture holds the right pane's tool result after its hook
+denies an image read. It rejects the left pane's request and waits
+for that pane to use the replacement token before returning a 401
+to the right pane. The reader must resubmit the same denial once
+with the replacement token. The fixture checks one hook invocation
+per task, one exchange overall and successful work after relaunch.
+
+This ordering requires the new login to be saved before the reader
+handles the 401. It leaves simultaneous expiry unresolved. The probe
+covers a denied tool call and uses no live subscription.
 
 #### Two configured panes renewing a shared login (#707)
 

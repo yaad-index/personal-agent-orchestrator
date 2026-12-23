@@ -1,0 +1,108 @@
+package codex
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// gateInspection belongs to one launch. The lifecycle owner serializes
+// checks and supplies the private socket directory mounted into that worker.
+type gateInspection struct {
+	gate   gateHook
+	socket string
+	bound  os.FileInfo
+}
+
+var nativeSocketName = regexp.MustCompile("^[0-9a-f]{64}$")
+
+// The link names a path inside the worker. Never dial the host daemon
+// directory or follow a second link out of the private mount source.
+func (g *gateInspection) target() (string, os.FileInfo) {
+	link, err := os.Readlink(g.socket)
+	name := filepath.Base(link)
+	if err != nil || !nativeSocketName.MatchString(name) || link != fmt.Sprintf("/tmp/codex-daemon-%d/%s", os.Getuid(), name) {
+		return "", nil
+	}
+	path := filepath.Join(filepath.Dir(g.socket), name)
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSocket == 0 || (g.bound != nil && !os.SameFile(info, g.bound)) {
+		return "", nil
+	}
+	return path, info
+}
+
+func (g *gateInspection) verify(ctx context.Context, work string) bool {
+	path, before := g.target()
+	if before == nil || !filepath.IsAbs(work) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	d := websocket.Dialer{NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+	}}
+	c, resp, err := d.DialContext(ctx, "ws://localhost/", nil)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		return false
+	}
+	defer func() { _ = c.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	if current, info := g.target(); current != path || info == nil || !os.SameFile(before, info) {
+		return false
+	}
+	c.SetReadLimit(1 << 20)
+	client := map[string]string{"name": "pao_inspection", "version": "0.1.0"}
+	if inspectRPC(c, "initialize", map[string]any{"clientInfo": client}) == nil ||
+		c.WriteJSON(map[string]string{"method": "initialized"}) != nil {
+		return false
+	}
+	hooks := inspectRPC(c, "hooks/list", map[string]any{"cwds": []string{work}})
+	if !g.gate.matches(hooks, work) {
+		return false
+	}
+	current, after := g.target()
+	if current != path || after == nil || !os.SameFile(before, after) || ctx.Err() != nil {
+		return false
+	}
+	g.bound = before
+	return true
+}
+
+// Ignore notifications. Never log a server response or propagate its
+// error text, which can include configuration supplied by the worker.
+func inspectRPC(c *websocket.Conn, method string, params any) json.RawMessage {
+	id := rand.Text()
+	if c.WriteJSON(map[string]any{"id": id, "method": method, "params": params}) != nil {
+		return nil
+	}
+	for {
+		var msg struct {
+			ID            any
+			Method        string
+			Result, Error json.RawMessage
+		}
+		if c.ReadJSON(&msg) != nil {
+			return nil
+		}
+		if msg.ID == nil && msg.Method != "" {
+			continue
+		}
+		if msg.ID != id || msg.Error != nil || msg.Method != "" || string(msg.Result) == "null" {
+			return nil
+		}
+		return msg.Result
+	}
+}
