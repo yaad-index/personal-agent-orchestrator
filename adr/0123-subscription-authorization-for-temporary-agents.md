@@ -1,6 +1,8 @@
 # ADR 0123: Keep concurrent temporary agents off a shared Codex login
 
-**Status:** Accepted
+**Status:** Superseded by ADR-0127
+
+**Superseded-by:** ADR-0127 (a trusted operator's configured agents may reuse one native login; keeps this ADR's temporary-agent no-go and release gates, changes only the configured-agent case)
 
 **Builds on:** 0004, 0033, 0077, 0111, 0122. **Relates to:** 0121 (Proposed), #596, #597, #598, #608, #609.
 
