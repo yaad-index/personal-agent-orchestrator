@@ -284,7 +284,10 @@ approval_policy="never"
 	socket := "pao-common-" + rand.Text()[:10]
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
-	plane := control.New(driver, control.WithCommand(func(p core.Profile) (string, []string, error) { return commands[p.Name], nil, nil }))
+	readers := map[string]*launchReader{}
+	plane := control.New(driver, control.WithCommand(func(p core.Profile) (string, []string, error) {
+		return strings.Replace(commands[p.Name], "exec bwrap ", "exec bwrap --bind "+backend.ShellQuote(readers[p.Name].events)+" "+launchEvents+" ", 1), nil, nil
+	}))
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	// Keep the isolated tmux server up between the last kill and relaunch.
@@ -301,6 +304,12 @@ approval_policy="never"
 	for _, prefix := range []string{"", "again-"} {
 		for _, p := range profiles {
 			calls[p.Name].Store(0)
+			file := filepath.Join(t.TempDir(), "events")
+			require.NoError(t, os.WriteFile(file, nil, 0600))
+			r := &launchReader{newLaunch: true, events: file, nativeHome: "/home/test/.codex", cwd: p.Workdir}
+			readers[p.Name] = r
+			_, err := r.LocateTranscript(roots[p.Name])
+			require.ErrorIs(t, err, os.ErrNotExist)
 		}
 		if expiry != nil && expiry.proactive && prefix == "" {
 			expiry.launchPair(t, ctx, plane, profiles, home)
@@ -332,7 +341,7 @@ approval_policy="never"
 				prompt = "new-" + prompt
 				require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prompt}))
 			}
-			id := checkCommonStream(t, ctx, roots[p.Name], commonBinding(t, p), prompt, read[prompt])
+			id := checkCommonStream(t, ctx, roots[p.Name], readers[p.Name], prompt, read[prompt])
 			require.FileExists(t, filepath.Join(project, p.Name))
 			gate, err := os.ReadFile(filepath.Join(p.Workdir, "gated"))
 			require.NoError(t, err)
@@ -369,7 +378,7 @@ approval_policy="never"
 		}
 		for _, p := range profiles {
 			require.NoError(t, plane.Kill(ctx, p))
-			require.NoError(t, os.Remove(filepath.Join(p.Workdir, "started")))
+			require.NoFileExists(t, filepath.Join(p.Workdir, "started"))
 		}
 	}
 	if expiry != nil {
@@ -431,21 +440,7 @@ approval_policy="never"
 	require.NotContains(t, string(b), "mcp_servers")
 }
 
-func commonBinding(t *testing.T, p core.Profile) sessionReader {
-	t.Helper()
-	var r sessionReader
-	require.Eventually(t, func() bool {
-		b, err := os.ReadFile(filepath.Join(p.Workdir, "started"))
-		if err != nil {
-			return false
-		}
-		r, err = bindSession(b, "/home/test/.codex", p.Workdir)
-		return err == nil
-	}, 15*time.Second, 100*time.Millisecond)
-	return r
-}
-
-func checkCommonStream(t *testing.T, ctx context.Context, home string, r sessionReader, prompt string, read chan struct{}) string {
+func checkCommonStream(t *testing.T, ctx context.Context, home string, r *launchReader, prompt string, read chan struct{}) string {
 	t.Helper()
 	m := mirror.Mirror{Reader: r, Poll: 50 * time.Millisecond}
 	follow, stop := context.WithTimeout(ctx, 10*time.Second)
@@ -467,7 +462,9 @@ func checkCommonStream(t *testing.T, ctx context.Context, home string, r session
 		}
 	}))
 	require.Equal(t, want, messages)
-	entries, err := mirror.Replay(home, r)
+	// Replay from a fresh reader with no in-memory binding.
+	fresh := &launchReader{events: r.events, nativeHome: r.nativeHome, cwd: r.cwd}
+	entries, err := mirror.Replay(home, fresh)
 	require.NoError(t, err)
 	messages = nil
 	for _, e := range entries {
@@ -476,7 +473,8 @@ func checkCommonStream(t *testing.T, ctx context.Context, home string, r session
 		}
 	}
 	require.Equal(t, want, messages)
-	return r.id
+	require.Equal(t, r.session.id, fresh.session.id)
+	return r.session.id
 }
 
 func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string, env []string, calls *atomic.Int32, layout historyLayout, reader bool) string {
@@ -507,21 +505,8 @@ log_dir="/opt/private/log"
 	if reader {
 		probe = "echo called >> attempts; test -r /opt/login/auth.json && test ! -w /opt/login/auth.json && touch readonly; "
 	}
-	rules := fmt.Sprintf(`allow_managed_hooks_only=true
-[features]
-hooks=true
-[[hooks.SessionStart]]
-[[hooks.SessionStart.hooks]]
-type="command"
-command="cat >> started; touch project/%s"
-[[hooks.PreToolUse]]
-matcher=".*"
-[[hooks.PreToolUse.hooks]]
-type="command"
-command="cat > gated; %sgrep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > visible; echo denied-%s >&2; exit 2"
-`, p.Name, probe, p.Name)
-
-	require.NoError(t, os.WriteFile(policy, []byte(rules), 0600))
+	gate := gateHook{command: fmt.Sprintf("cat > gated; touch project/%s; %sgrep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > visible; echo denied-%s >&2; exit 2", p.Name, probe, p.Name), timeout: 5}
+	require.NoError(t, os.WriteFile(policy, gate.sessionPolicy(), 0600))
 	args := nativeFixtureArgs(bin, fixtureSocketDir(t), fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid()))
 	for _, v := range env {
 		k, value, _ := strings.Cut(v, "=")

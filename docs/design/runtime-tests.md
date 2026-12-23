@@ -1104,10 +1104,18 @@ header on each lookup. The provider waits for PAO's mirror to stream the
 prompt before returning the answer. Replay must match. Both agents launch
 again with their previous rollouts still present.
 
-The fixture supplies a fresh event stream for each launch. The production
-launcher still uses private homes. Sharing native history allows trusted
-local processes to inspect peer files even when PAO routes messages to
-the correct agent.
+Each launch gets a fresh event file mounted outside the project. The
+managed policy adds a SessionStart hook for startup and retains the
+blocking PreToolUse hook. The reader waits on the empty file. After it
+verifies the primary transcript, it records a digest of the host home,
+working directory and relative transcript path beside the mount source.
+Replay uses a fresh reader and requires that record. A missing, partial
+or mismatched record stops replay. This checks conversation routing and
+reopening the reader. Daemon adoption needs separate verification.
+
+The production launcher still uses private homes. Sharing native history
+allows trusted local processes to inspect peer files even when PAO routes
+messages to the correct agent.
 
 #### Check history beyond the current transcript (#705)
 
