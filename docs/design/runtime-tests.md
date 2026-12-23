@@ -61,6 +61,14 @@ operator in both modes. The plan case uses ordinary loopback egress and
 must refuse the patch even with an allow rule. All three cases check
 explicit denial, gate failures and workspace effects against the rollout.
 
+The assigned-home auto and skip cases place the driver's MCP settings
+beside writable and read-only mounts. Codex patches source under the
+writable mount and the build writes its result there. The test checks
+both files at the host source and verifies that the underlying agent
+directory stays empty at those paths. The build reads a reference file
+from the read-only mount. Both native patching and the build must fail
+to write there.
+
 The fixture supplies the mode and confinement spec directly. Daemon
 mode selection and fallback on hosts without confinement are separate
 tests. These checks cover configured agents after initial hook review.
@@ -952,6 +960,35 @@ and restart handling. An untrusted writable tree also needs protection
 against file substitution and links before a privileged reader consumes
 it. A successful explicit write alone does not satisfy native auto-memory.
 Do not persist the login, database or session tree to make extraction work.
+
+#### One memory mount and a private link (#661)
+
+Run the same four-worker trial with `-run '^TestNativeLinkedMemory$'`.
+Only `/work/notes` is mounted. A link from the fresh worker's
+`$CODEX_HOME/memories` points there. The native reader receives
+the explicitly saved summary on the next worker's first request.
+The worker without the mount receives no summary. Automatic extraction
+is still missing and the native note tool is still denied.
+
+A separate test exercises the node's real confinement driver with a
+shell probe. It checks both the original session and a simulated daemon
+restart that restores the mount record and namespace PID.
+
+```sh
+go test -race -count=1 -v -run '^TestMemoryLinkFollowsLiveRevocation$' ./internal/daemon
+```
+
+The same process writes through the link and reads through the mount.
+A second writer is refused. After tag removal neither path can open the
+saved file. Recreating the directory and writing through the link
+changes only the disposable working tree. The original file is intact
+and the next writer can acquire the mount.
+
+These experiments cover fresh path lookups. They do not revoke open
+file descriptors or remove context already delivered to a model.
+Keep the existing restart or one-off pause on memory loss. The probe
+does not establish safe handling of untrusted memory contents or links
+within a shared tree. Production Codex memory tags remain disabled.
 
 ### One native login and distinct configured agent homes (#702)
 

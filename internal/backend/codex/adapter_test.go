@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +64,16 @@ func TestAdapter(t *testing.T) {
 	require.Error(t, table.Check(q))
 }
 
+const (
+	firstThread  = "00000000-0000-7000-8000-000000000001"
+	secondThread = "00000000-0000-7000-8000-000000000002"
+	childThread  = "00000000-0000-7000-8000-000000000003"
+)
+
+func rolloutMeta(id, wd, source string) string {
+	return fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q,"source":%s}}`+"\n", id, wd, source)
+}
+
 func TestBoundRollout(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	a := Adapter{}
@@ -74,9 +85,8 @@ func TestBoundRollout(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	root := filepath.Join(strings.TrimPrefix(s.Env[0], "CODEX_HOME="), "sessions", "2026", "12", "21")
 	require.NoError(t, os.MkdirAll(root, 0700))
-	file := filepath.Join(root, "rollout-a.jsonl")
-	const lines = `{"type":"session_meta","payload":{"session_id":"a"}}
-{"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"private context"}]}}
+	file := filepath.Join(root, "rollout-"+firstThread+".jsonl")
+	const lines = `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"private context"}]}}
 {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"text":"ping"}]}}}
 {"type":"response_item","payload":{"type":"tool_search_call","call_id":"search","execution":"client","arguments":{"query":"report_task"}}}
 {"type":"response_item","payload":{"type":"tool_search_output","call_id":"search","tools":[{"type":"namespace","name":"mcp__pao"}]}}
@@ -87,7 +97,7 @@ func TestBoundRollout(t *testing.T) {
 {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":999},"last_token_usage":{"total_tokens":45}}}}
 {"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"pong"}}
 `
-	require.NoError(t, os.WriteFile(file, []byte(lines), 0600))
+	require.NoError(t, os.WriteFile(file, []byte(rolloutMeta(firstThread, p.Workdir, `"cli"`)+lines), 0600))
 	var gauge compact.Gauge
 	tapped := compact.Tap(rd, rd, func(r core.ContextReading) { gauge.Record(p.Name, 100, r) })
 	entries, err := mirror.Replay(dir, tapped)
@@ -112,7 +122,7 @@ func TestBoundRollout(t *testing.T) {
 	usage, _ = gauge.Latest(p.Name)
 	require.True(t, usage.Compacted)
 	require.Zero(t, usage.Tokens)
-	require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-b.jsonl"), []byte(lines), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-"+secondThread+".jsonl"), []byte(rolloutMeta(secondThread, p.Workdir, `"cli"`)+lines), 0600))
 	_, err = mirror.Replay(dir, rd)
 	require.ErrorContains(t, err, "ambiguous")
 	_, err = a.Command(p, l)
@@ -168,20 +178,20 @@ func TestWorkspaceEditOptIn(t *testing.T) {
 	hooks, err := os.ReadFile(filepath.Join(home, "hooks.json"))
 	require.NoError(t, err)
 	require.Contains(t, string(hooks), editHookEnv+"=1 false || exit 2")
-	require.False(t, a.Ready(p))
+	require.False(t, a.Ready(p, l))
 	// Synthetic state exercises adoption only, never passed to the CLI.
 	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
 	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
-	require.True(t, a.Ready(p))
-	require.False(t, a.Ready(readonly))
+	require.True(t, a.Ready(p, l))
+	require.False(t, a.Ready(readonly, l))
 	_, err = table.Command(readonly, l)
 	require.NoError(t, err)
-	require.False(t, a.Ready(readonly), "changing write access requires review")
+	require.False(t, a.Ready(readonly, l), "changing write access requires review")
 	config, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(config), `sandbox_mode = "read-only"`)
 	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
-	require.False(t, a.Ready(p))
+	require.False(t, a.Ready(p, l))
 	p.Provisioned = true
 	_, err = table.Command(p, l)
 	require.Error(t, err)
@@ -247,25 +257,25 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	require.Contains(t, string(hooks), shellHookEnv+"="+backend.ShellQuote(p.Workdir))
 	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
 	require.NoError(t, os.WriteFile(path, append(cfg, state...), 0600))
-	require.True(t, a.Ready(p))
-	require.False(t, a.Ready(edit))
-	require.False(t, a.Ready(read))
+	require.True(t, a.Ready(p, l))
+	require.False(t, a.Ready(edit, l))
+	require.False(t, a.Ready(read, l))
 	start, err = table.Command(read, l)
 	require.NoError(t, err)
 	require.Contains(t, start.Command, "default_permissions=pao-read")
 	require.Contains(t, start.Command, `default_tools_approval_mode=\"approve\"`)
-	require.False(t, a.Ready(read), "switching to read-only commands needs fresh hook review")
+	require.False(t, a.Ready(read, l), "switching to read-only commands needs fresh hook review")
 	cfg, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(cfg), `"`+p.Workdir+`" = "read"`)
 	require.NotContains(t, string(cfg), `= "write"`)
 	require.NoError(t, os.WriteFile(path, append(cfg, state...), 0600))
-	require.True(t, a.Ready(read))
-	require.False(t, a.Ready(p))
-	require.False(t, a.Ready(edit))
+	require.True(t, a.Ready(read, l))
+	require.False(t, a.Ready(p, l))
+	require.False(t, a.Ready(edit, l))
 	_, err = table.Command(edit, l)
 	require.NoError(t, err)
-	require.False(t, a.Ready(edit))
+	require.False(t, a.Ready(edit, l))
 }
 
 func TestShellHookRequiresLocalCommand(t *testing.T) {
@@ -333,4 +343,29 @@ func TestAssignedHomeMCPSettings(t *testing.T) {
 			require.NotContains(t, data, "never-store-me")
 		}
 	}
+}
+
+func TestRolloutIdentity(t *testing.T) {
+	p, _ := fixture(t, t.TempDir())
+	dir := filepath.Join(p.Transcript.Path, "live", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	const id = firstThread
+	path := filepath.Join(dir, "rollout-"+id+".jsonl")
+	meta := rolloutMeta(id, p.Workdir, `"cli"`)
+	for _, header := range []string{
+		strings.TrimSuffix(meta, "\n"),
+		"invalid\n",
+		rolloutMeta(id, t.TempDir(), `"cli"`),
+		rolloutMeta(secondThread, p.Workdir, `"cli"`),
+		rolloutMeta("000000000001", p.Workdir, `"cli"`),
+	} {
+		require.NoError(t, os.WriteFile(path, []byte(header), 0600))
+		got, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+		require.Error(t, err)
+		require.Empty(t, got)
+	}
+	require.NoError(t, os.WriteFile(path, []byte(meta), 0600))
+	got, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+	require.NoError(t, err)
+	require.Equal(t, path, got)
 }
