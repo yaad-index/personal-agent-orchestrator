@@ -108,3 +108,33 @@ func TestAReloadThatChangesChannelsIsRefusedWhole(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"level"}, got.Applied, "the level alone, with no channel change, is taken")
 }
+
+func TestAReloadPutsTheSkillsSourceInEffectOnTheSkillsPage(t *testing.T) {
+	n, write := reloadingNode(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	write("skills: " + dir + "\n")
+	got, err := n.client.Reload(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"skills"}, got.Applied)
+	v, err := n.client.Skills(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, dir, v.Node.Dir, "the skills page lists the source the reload set")
+}
+
+func TestAReloadPutsTheTagsInEffectOnTheRecipePage(t *testing.T) {
+	rdir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(goodRecipe("fake")), 0o600))
+	n, write := reloadingNode(t, "recipes_dir: "+rdir+"\n")
+	ctx := context.Background()
+
+	write("tags:\n  temp: {}\n")
+	got, err := n.client.Reload(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tags"}, got.Applied)
+	r, err := n.client.Recipe(ctx, "fake")
+	require.NoError(t, err)
+	require.Len(t, r.Tags, 1)
+	assert.True(t, r.Tags[0].Bundle, "the recipe's tag is shown as the bundle the reload declared")
+}

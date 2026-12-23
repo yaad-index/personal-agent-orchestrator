@@ -937,12 +937,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if profiles != nil {
 		localOpts = append(localOpts, local.WithProfiles(profiles))
 	}
-	localOpts = append(localOpts, local.WithSkills(skillsView(cfg.Orchestrator, reg, ids, skillsRef)))
+	localOpts = append(localOpts, local.WithSkills(skillsView(orch, reg, ids, skillsRef)))
 	var files templateLister // a nil *profileFiles would be a non-nil one
 	if profiles != nil {
 		files = profiles
 	}
-	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithRecipe(recipeOf(cfg.Orchestrator, reg, mgr)))
+	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithRecipe(recipeOf(orch, reg, mgr)))
 	modes := modeView(reg, orch, egressPl.confinedNow)
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modes}))
 	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,

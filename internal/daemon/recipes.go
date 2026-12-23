@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
@@ -15,7 +14,7 @@ import (
 // recipeOf reads one recipe for the Recipes page, afresh: what its agents run
 // on, the tags they carry with what each tag's bundle gives, where their
 // workdir comes from, and the temporary agents on this node spawned from it.
-func recipeOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager) func(name string) (local.RecipeDetailJSON, error) {
+func recipeOf(orch orchestrator, reg *registry.Registry, m *temp.Manager) func(name string) (local.RecipeDetailJSON, error) {
 	return func(name string) (local.RecipeDetailJSON, error) {
 		if m == nil || m.Recipes == nil {
 			return local.RecipeDetailJSON{}, fmt.Errorf("recipe %q: %w", name, local.ErrNotFound)
@@ -28,6 +27,7 @@ func recipeOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager) fu
 		if !ok {
 			return local.RecipeDetailJSON{}, fmt.Errorf("recipe %q: %w", name, local.ErrNotFound)
 		}
+		o := orch()
 		file := set.Path(name)
 		if rel, err := filepath.Rel(o.RecipesDir, file); err == nil {
 			file = rel

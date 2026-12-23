@@ -18,8 +18,9 @@ import (
 // afresh: its own source and each person's, with the tags carrying each
 // skill, and what each local agent resolves to, last had delivered, and the
 // operator was last told of.
-func skillsView(o config.Orchestrator, reg *registry.Registry, ids subjectLister, ref *skillRefresher) func(context.Context) (local.SkillsJSON, error) {
+func skillsView(orch orchestrator, reg *registry.Registry, ids subjectLister, ref *skillRefresher) func(context.Context) (local.SkillsJSON, error) {
 	return func(context.Context) (local.SkillsJSON, error) {
+		o := orch()
 		out := local.SkillsJSON{Node: sourceView("", o.Skills, o), Users: []local.SkillSourceJSON{}, Agents: []local.AgentSkillsJSON{}}
 		if ids != nil {
 			subs, err := ids.Subjects()
