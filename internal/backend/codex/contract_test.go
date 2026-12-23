@@ -142,17 +142,22 @@ func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string,
 	return nil
 }
 
+func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace string) {
+	t.Helper()
+	dir := filepath.Join(p.Transcript.Path, "live")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
+	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":"synthetic","account_id":%q},"last_refresh":%q}`, base64.RawURLEncoding.EncodeToString([]byte(claims)), providerKey, workspace, time.Now().UTC().Format(time.RFC3339))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
+}
+
 // Give Codex an isolated synthetic login and route its built-in provider
 // through a loopback-only tunnel. The upstream checks the selected account
 // and bearer token, so a fallback to the inherited API key fails the test.
 func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string, responses http.Handler, modes *modeTrial) []string {
 	t.Helper()
 
-	dir := filepath.Join(p.Transcript.Path, "live")
-	require.NoError(t, os.MkdirAll(dir, 0700))
-	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
-	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":"synthetic","account_id":%q},"last_refresh":%q}`, base64.RawURLEncoding.EncodeToString([]byte(claims)), providerKey, workspace, time.Now().UTC().Format(time.RFC3339))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
+	writeSubscription(t, p, providerKey, workspace)
 
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
 	proxy := &egress.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),

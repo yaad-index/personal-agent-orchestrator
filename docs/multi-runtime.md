@@ -8,7 +8,7 @@ assume Linux, tmux, a node user with home `/home/pao` and an operator named
 ```sh
 claude --version
 codex --version
-mkdir -p /srv/agents/notes /srv/agents/research
+mkdir -p /srv/agents/notes
 pao config check pao.yaml
 ```
 
@@ -333,9 +333,14 @@ restart, so plan for that when rotating a directly inherited key.
 
 ### Create the agent
 
-Create `agents/research.yaml` beside `agents/notes.yaml`. The path below
-assumes the exact home and workdir shown. Omit `transcript` to derive it automatically.
-Omit both `workdir` and `transcript` for a [pao-assigned agent home](agents.md#running-a-configured-codex-agent).
+Create `agents/research.yaml` beside `agents/notes.yaml`. For a
+[pao-assigned agent home](agents.md#running-a-configured-codex-agent),
+omit both `workdir` and `transcript` from the example. Pao creates the
+directory on first launch. Find it with `pao agent workdir research`.
+
+For the explicit paths shown below, create `/srv/agents/research` first.
+The transcript path assumes the exact home and workdir shown. On builds
+with automatic path assignment, omit `transcript` to derive it automatically.
 
 ```yaml
 # agents/research.yaml

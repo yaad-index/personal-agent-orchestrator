@@ -91,12 +91,15 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 					t.Error("missing original gate denial")
 				}
 				if old {
-					if expiry.rejected.Add(1) != 1 {
+					n := expiry.rejected.Add(1)
+					if n != 1 && expiry.blocked == nil {
 						t.Error("repeated stale tool result")
 						w.WriteHeader(403)
 						return
 					}
-					close(expiry.result)
+					if n == 1 {
+						close(expiry.result)
+					}
 					expiry.expire(t, w, name, true)
 					return
 				}
@@ -216,10 +219,18 @@ func runCommonHome(t *testing.T, bin string, layout historyLayout, expiry *paire
 	if expiry != nil && expiry.proactive {
 		key = nearExpiryBearer()
 	}
-	env := subscriptionEnv(t, left, key, "fixture", commonProvider(t, key, prompts, read, expiry), nil)
+	model := commonProvider(t, key, prompts, read, expiry)
+	var env []string
 	var issuer string
-	if expiry != nil {
-		issuer = expiry.issuer(t)
+	var routes map[string][]string
+	if expiry != nil && expiry.blocked != nil {
+		writeSubscription(t, left, key, "fixture")
+		routes = expiry.denialRoutes(t, model)
+	} else {
+		env = subscriptionEnv(t, left, key, "fixture", model, nil)
+		if expiry != nil {
+			issuer = expiry.issuer(t)
+		}
 	}
 	home := filepath.Join(left.Transcript.Path, "live")
 	cfg := `check_for_update_on_startup=false
@@ -248,7 +259,9 @@ approval_policy="never"
 			require.NoError(t, os.Symlink("/opt/login/auth.json", filepath.Join(roots[p.Name], "auth.json")))
 		}
 		paneEnv := env[:len(env):len(env)]
-		if expiry != nil {
+		if routes != nil {
+			paneEnv = routes[p.Name]
+		} else if expiry != nil {
 			paneEnv = append(paneEnv, issuer+"?pane="+p.Name)
 		}
 		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], paneEnv, calls[p.Name], layout, expiry.reader(p.Name))

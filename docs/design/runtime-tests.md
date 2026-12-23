@@ -1171,6 +1171,31 @@ This ordering requires the new login to be saved before the reader
 handles the 401. It leaves simultaneous expiry unresolved. The probe
 covers a denied tool call and uses no live subscription.
 
+#### Simultaneous expiry with a read-only login (#611)
+
+Run `-run '^TestNativeReaderDenial$'` with the same prerequisites.
+Both native tmux panes use the standard provider and renewal hostnames
+without a refresh URL override. Each has a separate PAO egress route.
+The fixture maps both destinations to local TLS servers for the writer.
+The reader can reach the model. Its attempts to reach the renewal host
+resolve to an address that PAO blocks before TLS. The fixture dialer
+also refuses to connect the reader to the issuer.
+
+The reader submits a denied tool result before the model returns 401
+to both panes. The issuer withholds the writer's replacement until the
+reader has tried to reach the renewal host twice. The pinned CLI retries
+the stale result, reloads the file and finishes the original turn.
+The test requires one exchange, one accepted submission of the reader's
+result with the new login, one hook invocation per task, separate
+transcripts and successful relaunch.
+
+Only this synthetic setup supplies the per-role routing. The worker
+can read the login and has a loopback proxy without network namespace
+enforcement. This test does not establish a production network boundary,
+a retry duration guarantee or recovery if the writer exits. It covers
+a denied tool call. It does not authorize sharing a live subscription.
+ADR 0123 still applies.
+
 #### Two configured panes renewing a shared login (#707)
 
 Using the private history layout above, run
