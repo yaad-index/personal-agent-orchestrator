@@ -456,7 +456,13 @@ can interrupt unattended work.
 
 If a Codex turn fails after reporting `running`, the task can still show
 `running` even though the agent has stopped working on it. Check the
-task log, attach to the agent and inspect the files it touched. A change
+task log with `pao tasks show TASK_ID`. Pao adds an interruption warning
+when exactly one running task matches the assignee, thread and failed
+turn from its latest report. Missing metadata, a later log entry or an
+ambiguous match can prevent that warning. The warning leaves the task
+status and assignment unchanged. Pao does not resend the brief.
+
+Attach to the agent and inspect the files it touched. A change
 may already be on disk. After restoring access, ask the assignee to
 verify the existing work and report on that task ID before starting
 another run.

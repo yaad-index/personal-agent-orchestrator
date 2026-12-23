@@ -102,11 +102,19 @@ No policy or trust decision is written on the host.
 
 The adapter derives the managed policy and the configured agent's
 `hooks.json` from the same launch settings. Before delivery and after
-the turn, the fixture checks the socket identity and compares the
-PreToolUse command and timeout in `hooks/list` with those settings.
-It sends no hook approval keys. The ordinary Go suite checks both
-formats and rejects incomplete or mismatched hook metadata without
-requiring an installed CLI.
+the trial uses the adapter to compare the PreToolUse command and
+timeout in `hooks/list` with those settings. The adapter checks the
+worker's socket link, dials only the private mount source, and verifies
+the same socket before and after each inspection. The first successful
+inspection binds subsequent checks to that socket. Each check has an
+eight-second deadline and accepts responses up to 1 MiB. It sends no
+hook approval keys.
+
+The ordinary Go suite tests socket replacement, link removal during a
+check, stalled replies and mismatched hook metadata without an installed
+CLI. This inspection assumes a private directory supplied by the
+launcher. It cannot establish the identity of the process that first
+created a socket. Only the trial uses this managed launch path.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
@@ -210,7 +218,10 @@ All three turns must share one rollout. The third must record a terminal
 error, preserve the edit and leave the task assigned and `running`.
 Two passes of a fresh dispatcher must leave the saved report unchanged
 without another delivery. This replaces the dispatcher only. The test
-keeps the same task service and live pane.
+keeps the same task service and live pane. It then matches the authenticated
+MCP report to the failed turn on the primary rollout and checks that the
+task log gains a warning. A separate daemon test uses a simulated CLI and
+a real MCP client to check that the match survives adoption of a tmux pane.
 
 The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
 run locally. A test fleet connects the dispatcher to the control plane

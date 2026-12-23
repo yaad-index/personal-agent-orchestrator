@@ -30,7 +30,7 @@ func TestManagedConfiguredGate(t *testing.T) {
 			home := t.TempDir()
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
-			gate := &managedTrial{native: native, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}
+			gate := &managedTrial{native: native, gateInspection: gateInspection{socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
 			m := &modeTrial{mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
 			runConfiguredCLI(t, "shell", nil, m)
 			_, err := os.Lstat("/etc/codex")
@@ -42,24 +42,13 @@ func TestManagedConfiguredGate(t *testing.T) {
 // Inspect the same private server the tmux client connects to. A prompt
 // alone is insufficient and SessionStart can run after initial delivery.
 type managedTrial struct {
-	native, socket string
-	gate           gateHook
-	bound          os.FileInfo
+	native string
+	gateInspection
 }
 
 func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
 	t.Helper()
-	c, target := inspectFixtureServer(t, m.socket)
-	defer func() { _ = c.Close() }()
-	info, err := os.Lstat(target)
-	require.NoError(t, err)
-	require.NotZero(t, info.Mode()&os.ModeSocket)
-	if m.bound != nil && !os.SameFile(info, m.bound) {
-		return false
-	}
-	m.bound = info
-	hooks := fixtureRPC(t, c, "hooks/list", map[string]any{"cwds": []string{p.Workdir}})
-	return m.gate.matches(hooks, p.Workdir)
+	return m.gateInspection.verify(t.Context(), p.Workdir)
 }
 
 func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pao string, spec *confine.Spec, cmd string) string {
