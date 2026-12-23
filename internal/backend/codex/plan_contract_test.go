@@ -333,7 +333,7 @@ func requireNoFixtureToken(t *testing.T, data string, tokens ...string) {
 	t.Helper()
 	for _, token := range tokens {
 		if strings.Contains(data, token) {
-			t.Fatal("proxy credential reached a worker")
+			t.Fatal("unexpected fixture credential in checked data")
 		}
 	}
 }
