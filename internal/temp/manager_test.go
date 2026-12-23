@@ -1429,3 +1429,23 @@ func TestABrokenRecipeFileDoesNotStopASpawnFromAnother(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.NotContains(t, err.Error(), "broken.yaml", "nor is anyone else")
 }
+
+func TestSpawnRechecksAfterProvisioning(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	checks := 0
+	e.m.Check = func(p core.Profile) error {
+		checks++
+		if checks == 1 {
+			require.NoDirExists(t, p.Workdir)
+			return nil
+		}
+		require.FileExists(t, filepath.Join(p.Workdir, "README.md"))
+		return ErrDenied
+	}
+	_, err := e.m.Spawn(t.Context(), SpawnRequest{Recipe: "researcher", Name: "test", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrBadRequest)
+	require.Equal(t, 2, checks)
+	require.NoDirExists(t, e.prov.Dir("test"))
+	require.Empty(t, e.reg.Temps())
+	require.Empty(t, e.ev.all())
+}
