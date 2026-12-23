@@ -28,6 +28,7 @@
   import Conversations from "./pages/Conversations.svelte";
   import Access from "./pages/Access.svelte";
   import Advanced from "./pages/Advanced.svelte";
+  import Caveats from "./pages/Caveats.svelte";
   import { route } from "./lib/route";
   import { node, questions } from "./lib/api";
   import { current, toggle, type Theme } from "./lib/theme";
@@ -80,7 +81,7 @@
   let theme: Theme = $state(current());
   let menuOpen = $state(false);
   const here = $derived(section(page));
-  const legacy = $derived(!(["agents", "advanced", "conversations", "channels", "access", "tasks", "approvals", "triggers", "watch", "bindings", "harvests"].includes(at.path) || /^(tasks|triggers|watch|harvests)\//.test(at.path)));
+  const legacy = $derived(!(["agents", "advanced", "conversations", "channels", "access", "tasks", "approvals", "triggers", "watch", "bindings", "harvests", "caveats"].includes(at.path) || /^(tasks|triggers|watch|harvests)\//.test(at.path)));
 
   async function signOut() {
     try {
@@ -164,7 +165,7 @@
       <div class="d-breadcrumbs py-0">
         <ul>
           <li><a href="#/advanced">Advanced</a></li>
-          <li>{advanced.find((a) => page === a.href.slice(2) || page.startsWith(a.href.slice(2) + "/"))?.label ?? page}</li>
+          <li>{advanced.find((a) => at.path === a.href.slice(2) || at.path.startsWith(a.href.slice(2) + "/"))?.label ?? at.path}</li>
         </ul>
       </div>
     </div>
@@ -186,6 +187,8 @@
       <Harvests onLost={lost} />
     {:else if page.startsWith("harvests/")}
       {#key page}<HarvestView id={decodeURIComponent(page.slice("harvests/".length))} onLost={lost} />{/key}
+    {:else if at.path === "caveats"}
+      {#key page}<Caveats agent={at.params.get("agent") ?? ""} onLost={lost} />{/key}
     {:else if page === "rejected"}
       <Rejected onLost={lost} />
     {:else if page === "conversations" || page === "channels"}

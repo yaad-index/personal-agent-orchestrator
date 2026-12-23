@@ -27,6 +27,7 @@ export const advanced: NavItem[] = [
   { key: "skills", label: "Skills", href: "#/skills", about: "The instructions agents can be given, from the node's skills source." },
   { key: "harvests", label: "Harvests", href: "#/harvests", about: "What temporary agents left behind when they were ended." },
   { key: "rejected", label: "Turned-away messages", href: "#/rejected", about: "Every message pao did not act on, why, and what it said." },
+  { key: "caveats", label: "Caveats", href: "#/caveats", about: "What pao does not enforce on this node, for every agent and for each one." },
   { key: "nodes", label: "Other nodes", href: "#/nodes", about: "The pao nodes this one is connected to." },
 ];
 

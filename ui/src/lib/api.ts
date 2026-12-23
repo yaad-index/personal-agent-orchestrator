@@ -199,6 +199,24 @@ export const logout = () => call<void>("POST", "/ui/api/logout");
 export const session = () => call<void>("GET", "/ui/api/session");
 export const node = () => call<NodeInfo>("GET", "/v1/node");
 
+// Caveat is one thing pao does not enforce: a short title, what it means in a
+// sentence, and what the operator can do about it.
+export interface Caveat {
+  key: string;
+  title: string;
+  means: string;
+  remedy: string;
+}
+
+// Caveats is what pao does not enforce on this node: for every agent, and for
+// each agent that has a caveat now. An agent with none is not listed.
+export interface Caveats {
+  node: Caveat[];
+  agents: { agent: string; caveats: Caveat[] }[];
+}
+
+export const caveats = () => call<Caveats>("GET", "/v1/caveats");
+
 // MeshPeer is what this node knows of another node in the mesh.
 export interface MeshPeer {
   id: string;

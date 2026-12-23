@@ -4,7 +4,7 @@
   import TagChip from "../components/TagChip.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
   import BuiltinToolsLine from "../components/BuiltinToolsLine.svelte";
-  import { harvest, node, recipes, channels, channelDefaults, channelConfig, bindings, people, bundles, fences, agentAction, spawn, kill, collect, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
+  import { harvest, node, caveats, recipes, channels, channelDefaults, channelConfig, bindings, people, bundles, fences, agentAction, spawn, kill, collect, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
   import { answerers, answersOn, defaultsByKey, how } from "../lib/answering";
@@ -19,6 +19,8 @@
   let left: Left[] = $state([]);
   let tagDefs: Bundle[] = $state.raw([]);
   let rules: Fence[] = $state.raw([]);
+  // the titles of each agent's own caveats now; an agent with none is absent
+  let caveated: Record<string, string[]> = $state({});
   let recipeList: Recipe[] = $state([]);
   let recipe = $state("");
   const chosen = $derived(recipeList.find((r) => r.name === recipe));
@@ -73,6 +75,9 @@
       const [info, b, f, r, cs] = await Promise.all([node(), bundles(), fences(), recipes(), channels()]);
       agents = info.agents;
       left = await leftAgents().catch(() => []);
+      caveats()
+        .then((c) => (caveated = Object.fromEntries(c.agents.map((x) => [x.agent, x.caveats.map((v) => v.title)]))))
+        .catch(() => {});
       tagDefs = b;
       rules = f;
       recipeList = r;
@@ -257,6 +262,12 @@
                   {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.one_off ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}{a.mode && a.mode !== "ask" ? ` · ${a.mode} mode` : ""}
                 </span>
                 {#if a.stale}<span class="d-badge d-badge-sm d-badge-warning">stale link</span>{/if}
+                {#if caveated[a.name]?.length}
+                  {@const cs = caveated[a.name]}
+                  <a class="d-badge d-badge-sm d-badge-warning d-badge-soft gap-1" href={"#/caveats?agent=" + encodeURIComponent(a.name)} title={`What pao does not enforce for ${a.name}: ${cs.join("; ")}`}>
+                    <span aria-hidden="true">⚠</span>{cs.length} {cs.length === 1 ? "caveat" : "caveats"}
+                  </a>
+                {/if}
               </div>
             </div>
             {#if a.workdir}

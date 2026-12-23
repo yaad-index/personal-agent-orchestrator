@@ -72,6 +72,7 @@ type Server struct {
 	sessions   *webui.Sessions
 	profiles   ProfilesAPI
 	node       func() NodeJSON
+	caveats    func() CaveatsJSON
 	restart    func()
 	// restartCheck, when set, must pass before a restart is asked.
 	restartCheck func() error
@@ -208,6 +209,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerRemembered(mux)
 	s.registerFences(mux)
 	s.registerTriggers(mux)
+	s.registerCaveats(mux)
 	if s.node != nil {
 		mux.HandleFunc("GET /v1/node", s.auth(func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.node()) }))
 	}
