@@ -112,3 +112,4 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 
 - [0121 — Running and temporary agents are one launchable instance](0121-running-and-temporary-agents-are-one-launchable-instance.md)
 - [0124 — Serialize temporary Codex workers per subscription](0124-serialized-codex-workers.md) (#624)
+- [0127 — One native Codex login for one operator’s configured agents](0127-personal-codex-login.md) (#637)
