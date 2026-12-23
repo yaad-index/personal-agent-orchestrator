@@ -7,13 +7,22 @@ is needed for this group.
 
 ```sh
 go test -race -count=1 -v \
-  -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
+  -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestProvisionedDriverSettings|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
   ./internal/daemon ./cmd/pao
 ```
 
 Check the verbose output for skips. Without tmux the node tests skip.
 A successful gate test alone leaves the session lifecycle untested.
 
+- The [driver settings tests](../../internal/daemon/egress_test.go) launch
+  a shell probe through PAO's confinement command in a provisioned workdir.
+  A driver that supplies project settings for a recipe requires a read-only
+  mount over its settings directory, even when the source provides files
+  there. Instructions and ordinary workspace writes remain available.
+  The node refuses to use the fallback command without confinement.
+  Linux user namespaces are required for the mount check. The probe covers
+  the daemon contract only. Codex recipes still require separate approval
+  and verification of authentication, isolation and managed hooks.
 - The [mixed node](../../internal/daemon/conformance_test.go) uses real
   tmux and the node's adapters with simulated CLIs. Each fixture goes
   through first delivery, adoption at the same address, another delivery,

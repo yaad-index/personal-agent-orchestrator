@@ -217,6 +217,9 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 		ms = e.mounts.of(p.Tags)
 	}
 	if (!task && !auto) || e.why != nil {
+		if p.Provisioned && start.Project != nil {
+			return "", nil, errors.New("agent settings: a provisioned project requires a confined settings mount")
+		}
 		if err := refuseUnconfined(p, ms); err != nil {
 			return "", nil, err
 		}
@@ -277,7 +280,7 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 		return "", nil, err
 	}
 	spec.Socket = eg.Socket
-	if auto && p.AssignedHome && start.Project != nil {
+	if start.Project != nil && (p.Provisioned || (auto && p.AssignedHome)) {
 		placed, err := e.placeSettings(&spec, p, start.Project, ms)
 		if err != nil {
 			_ = e.drv.Close(p.Name)
@@ -522,19 +525,25 @@ func (e *egressPlane) homeView(s *confine.Spec, p core.Profile) error {
 	return nil
 }
 
-// Stage only in the new run directory. homeView has already created
-// the destination. Preserve existing project files and their normal
-// command-line configuration if that directory is in use.
+// Stage only in the new run directory. Keep an operator's project settings
+// in use, but cover settings from a recipe source for the entire session
+// (ADR-0033). Registered tasks can be confined without homeView.
 func (e *egressPlane) placeSettings(spec *confine.Spec, p core.Profile, settings *backend.ProjectSettings, ms []config.Mount) (bool, error) {
 	dir := settings.Dir
 	if !filepath.IsLocal(dir) || filepath.Base(dir) != dir || dir == "." || !slices.Contains(e.kept, dir) || settings.Command == "" || len(settings.Files) == 0 {
 		return false, errors.New("invalid backend settings directory or command")
+	}
+	if !filepath.IsAbs(p.Workdir) || filepath.Clean(p.Workdir) != p.Workdir {
+		return false, errors.New("expected an absolute, clean agent workdir")
 	}
 	at := filepath.Join(p.Workdir, dir)
 	for _, m := range ms {
 		if under(at, mountPoint(p.Workdir, m)) {
 			return false, fmt.Errorf("mount overlaps settings at %s", at)
 		}
+	}
+	if err := os.Mkdir(at, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return false, err
 	}
 	info, err := os.Lstat(at)
 	if err != nil {
@@ -543,12 +552,14 @@ func (e *egressPlane) placeSettings(spec *confine.Spec, p core.Profile, settings
 	if !info.IsDir() {
 		return false, fmt.Errorf("expected a settings directory at %s", at)
 	}
-	entries, err := os.ReadDir(at)
-	if err != nil {
-		return false, err
-	}
-	if len(entries) != 0 {
-		return false, nil
+	if !p.Provisioned {
+		entries, err := os.ReadDir(at)
+		if err != nil {
+			return false, err
+		}
+		if len(entries) != 0 {
+			return false, nil
+		}
 	}
 	from := filepath.Join(filepath.Dir(spec.Socket), "settings")
 	if err := os.Mkdir(from, 0700); err != nil {

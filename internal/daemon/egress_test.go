@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
 func testPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
@@ -603,4 +605,81 @@ func TestDriverSettingsRejectUnsafePaths(t *testing.T) {
 			require.Empty(t, entries)
 		})
 	}
+}
+
+func TestProvisionedDriverSettings(t *testing.T) {
+	if _, ok := confining(t); !ok {
+		t.Skip("requires user namespaces")
+	}
+	for _, name := range []string{"task", "auto-worker", "skip-worker"} {
+		t.Run(name, func(t *testing.T) {
+			e, o := autoPlane(t)
+			e.kept = []string{".driver"}
+			e.self = paoBin
+			e.binds = nil
+			prov := workdir.Provisioner{Root: filepath.Join(o.StateDir, "temp")}
+			files := map[string][]byte{"AGENTS.md": []byte("instructions")}
+			if name != "skip-worker" {
+				files[".driver/config"] = []byte("repository")
+				files[".driver/hooks"] = []byte("repository")
+			}
+			dir, err := prov.Provision(t.Context(), name, workdir.Source{Files: files})
+			require.NoError(t, err)
+			if name == "task" {
+				require.NoError(t, e.register(name))
+			}
+			t.Cleanup(func() { _ = e.stop(name) })
+			p := core.Profile{Name: name, Workdir: dir, Provisioned: true}
+			start := backend.Start{Command: "exit 99", Project: &backend.ProjectSettings{
+				Dir: ".driver", Files: map[string][]byte{"config": []byte("managed")},
+				Command: `set -eu
+test "$(cat AGENTS.md)" = instructions
+test "$(cat .driver/config)" = managed
+test ! -e .driver/hooks
+test ! -w .driver/config
+test ! -w .driver
+echo result > output`,
+			}}
+			command, env, err := e.wrapStart(p, start)
+			require.NoError(t, err)
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", command)
+			cmd.Dir = dir
+			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + e.home}, env...)
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+			require.NoError(t, e.stop(name))
+			require.NoDirExists(t, filepath.Join(e.drv.Dir, name, "settings"))
+			require.FileExists(t, filepath.Join(dir, "output"))
+			for file, data := range files {
+				got, err := os.ReadFile(filepath.Join(dir, file))
+				require.NoError(t, err)
+				require.Equal(t, data, got)
+			}
+			if name == "skip-worker" {
+				require.NoFileExists(t, filepath.Join(dir, ".driver", "config"))
+			}
+		})
+	}
+}
+
+func TestProvisionedDriverSettingsRequireConfinement(t *testing.T) {
+	e, _ := autoPlane(t)
+	e.kept = []string{".driver"}
+	start := backend.Start{Command: "inline", Project: &backend.ProjectSettings{Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")}}}
+	p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: true}
+	cmd, _, err := e.wrapStart(p, start)
+	require.ErrorContains(t, err, "confined settings mount")
+	require.Empty(t, cmd)
+	require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
+	require.NoError(t, e.register(p.Name))
+	e.why = errors.New("no user namespace")
+	cmd, _, err = e.wrapStart(p, start)
+	require.ErrorContains(t, err, "confined settings mount")
+	require.Empty(t, cmd)
+	require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
+	e.why = nil
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(p.Workdir, ".driver")))
+	_, _, err = e.wrapStart(p, start)
+	require.ErrorContains(t, err, "expected a settings directory")
+	require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
 }
