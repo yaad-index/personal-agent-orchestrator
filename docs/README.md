@@ -8,7 +8,7 @@ These pages are how to set up, run and use a pao node, written from what the cod
 - [Concepts](concepts.md): the model in one page, with a link to the full page for each part.
 - [Set up Codex with a ChatGPT subscription](codex.md) walks through a writable agent on an existing node.
 - [Set up a Claude Code agent](claude-code.md) adds a configured Claude Code agent to a node you already run.
-- [Claude Code and Codex on one node](multi-runtime.md) covers setup, upgrades and troubleshooting.
+- [Compare Claude Code and Codex](multi-runtime.md#compare-workflows) and set up both on one node.
 
 ## Setting up a node
 
@@ -45,11 +45,12 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 
 | What | Page | Issue |
 |---|---|---|
+| One native ChatGPT sign-in across concurrent Codex agents | [backend comparison](multi-runtime.md#compare-workflows) | [#596](https://github.com/yaad-index/personal-agent-orchestrator/issues/596) |
+| Temporary Codex recipes and scheduled one-offs | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
+| Native Codex memory across disposable workers | [backend comparison](multi-runtime.md#compare-workflows) | [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661) |
 | A judge that answers gate questions before the operator; ask mode goes straight to the operator | [permissions](permissions.md) | [#521](https://github.com/yaad-index/personal-agent-orchestrator/issues/521) |
 | Reloading the configuration without restarting pao | [tags](tags.md) | [#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507) |
 | An agent taken back after a restart reaching pao's tools again without its own restart | [running](running.md) | [#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554) |
-| `disable: all` or a keep-list for a backend's own tools | [agents](agents.md) | [#370](https://github.com/yaad-index/personal-agent-orchestrator/issues/370) |
-| An agent sending a file to its user on its own | [channels](channels.md) | [#475](https://github.com/yaad-index/personal-agent-orchestrator/issues/475) |
 | Memory kept by pao itself (namespaces, memory tools), and memory carried by a template | [tags](tags.md) | [#519](https://github.com/yaad-index/personal-agent-orchestrator/issues/519), [#528](https://github.com/yaad-index/personal-agent-orchestrator/issues/528), [#529](https://github.com/yaad-index/personal-agent-orchestrator/issues/529) |
 | Each agent confined under a uid of its own | [permissions](permissions.md) | [#514](https://github.com/yaad-index/personal-agent-orchestrator/issues/514) |
 | A person other than the operator steering pao from a channel they own | [channels](channels.md) | [#530](https://github.com/yaad-index/personal-agent-orchestrator/issues/530), [#524](https://github.com/yaad-index/personal-agent-orchestrator/issues/524) |

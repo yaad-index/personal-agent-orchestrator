@@ -17,6 +17,7 @@ type AgentCmd struct {
 	Stop    AgentStopCmd    `cmd:"" help:"Stop a configured agent; its next message starts it again."`
 	Restart AgentRestartCmd `cmd:"" help:"Stop a configured agent and start it again."`
 	Tags    AgentTagsCmd    `cmd:"" help:"Add or remove tags an agent carries, from its next call on, without a restart (ADR-0068)."`
+	Workdir AgentWorkdirCmd `cmd:"" help:"Print the working directory of a configured agent on this node."`
 	Mode    AgentModeCmd    `cmd:"" help:"Show an agent's permission mode, or set it to ask, auto, skip or plan, from its next call on (ADR-0094, ADR-0104)."`
 }
 
@@ -90,6 +91,39 @@ func (c AgentTagsCmd) run(w io.Writer) error {
 	}
 	_, err = fmt.Fprintf(w, "agent %s carries: %s\n", c.Name, tagList(tags))
 	return err
+}
+
+// AgentWorkdirCmd prints the path resolved by the running node.
+type AgentWorkdirCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"Configured agent on this node."`
+}
+
+// Run implements agent workdir.
+func (c AgentWorkdirCmd) Run() error { return c.run(os.Stdout) }
+
+func (c AgentWorkdirCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	node, err := cl.Node(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range node.Agents {
+		if a.Name != c.Name {
+			continue
+		}
+		if a.Workdir == "" {
+			return fmt.Errorf("agent %q has no working directory available on this node", c.Name)
+		}
+		_, err = fmt.Fprintln(w, a.Workdir)
+		return err
+	}
+	return fmt.Errorf("unknown agent %q", c.Name)
 }
 
 // AgentModeCmd shows or sets an agent's own permission mode (ADR-0094 point

@@ -70,8 +70,9 @@ type Pending struct {
 	waiting map[string]chan Answer
 	// asked are the waiting questions themselves, for a surface that lists
 	// them rather than being told of each as it is asked.
-	asked map[string]Waiting
-	now   func() time.Time
+	asked   map[string]Waiting
+	now     func() time.Time
+	settled func(agent string)
 }
 
 // Waiting is a question waiting for its answer, and when it was asked.
@@ -104,6 +105,16 @@ func (p *Pending) Node() string {
 	return p.node
 }
 
+// OnSettled has settled told of each question's agent as the question stops
+// waiting, however it ends: as it is answered, before it leaves List, and
+// again once its asker has the answer or gives up. settled must not call back
+// into p.
+func (p *Pending) OnSettled(settled func(agent string)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.settled = settled
+}
+
 // Ask announces the question and blocks until it is answered, ctx ends, or the
 // notification cannot be sent. The text names the agent and the action, and how
 // to answer.
@@ -116,8 +127,12 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 	}
 	ch := make(chan Answer, 1)
 	p.waiting[id] = ch
+	settled := p.settled
 	p.mu.Unlock()
 	defer func() {
+		if settled != nil {
+			settled(req.Agent)
+		}
 		p.mu.Lock()
 		delete(p.waiting, id)
 		delete(p.asked, id)
@@ -219,6 +234,9 @@ func (p *Pending) Answer(id string, ans Answer) error {
 	p.mu.Lock()
 	ch, ok := p.waiting[id]
 	if ok {
+		if w, asked := p.asked[id]; asked && p.settled != nil {
+			p.settled(w.Agent)
+		}
 		delete(p.waiting, id)
 		delete(p.asked, id)
 	}

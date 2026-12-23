@@ -11,8 +11,10 @@ import (
 // Reader reads the interactive CLI's JSONL rollout, shared by replay,
 // live output and the context gauge. It holds no per-agent mutable state.
 type Reader struct {
-	weeklyOnly bool
-	report     func(core.BudgetFigure, time.Time)
+	weeklyOnly  bool
+	report      func(core.BudgetFigure, time.Time)
+	unsupported func(time.Time)
+	limited     func(time.Time)
 }
 
 func (Reader) Format() string { return Name }
@@ -53,8 +55,13 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 	switch r.Type {
 	case "event_msg":
 		if p.Type == "token_count" && rd.report != nil && !r.Timestamp.IsZero() {
-			if f, ok := limits(p.RateLimits, rd.weeklyOnly); ok {
+			switch f, status := limits(p.RateLimits, rd.weeklyOnly); status {
+			case knownLimits:
 				rd.report(f, r.Timestamp)
+			case unsupportedWindows:
+				if rd.unsupported != nil {
+					rd.unsupported(r.Timestamp)
+				}
 			}
 		}
 		if p.Type == "task_complete" && len(p.Error) != 0 {
@@ -68,7 +75,13 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 			}
 			e.Kind, e.Type, e.ID, e.IsError = core.KindOther, p.Type, p.TurnID, true
 			e.Text = "Codex could not finish the turn. Inspect the pane and check completed work before retrying."
-			if string(failure.Code) == `"unauthorized"` {
+			switch string(failure.Code) {
+			case `"usage_limit_exceeded"`:
+				e.Text = "Codex reached a usage limit. Check the allowance and completed work before retrying."
+				if rd.limited != nil && !r.Timestamp.IsZero() && p.TurnID != "" {
+					rd.limited(r.Timestamp)
+				}
+			case `"unauthorized"`:
 				e.Text = "Codex could not finish the turn because authorization failed. Check sign-in and completed work before retrying."
 			}
 			return []core.Entry{e}, nil

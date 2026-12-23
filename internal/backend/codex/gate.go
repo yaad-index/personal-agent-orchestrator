@@ -97,3 +97,17 @@ func (gate gateHook) matches(raw json.RawMessage, work string) bool {
 		h.Async != nil && !*h.Async && h.Enabled && h.IsManaged && h.TrustStatus == "managed" &&
 		h.Source == "system" && h.SourcePath == "/etc/codex/requirements.toml"
 }
+
+// A native launch with a shared history gets one writable file mounted
+// at this fixed path. Never write session metadata into the project.
+const launchEvents = "/opt/pao-session-events"
+
+func (g gateHook) sessionPolicy() []byte {
+	return fmt.Appendf(g.policy(), `[[hooks.SessionStart]]
+matcher = "startup"
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "cat >> %s"
+timeout = 5
+`, launchEvents)
+}

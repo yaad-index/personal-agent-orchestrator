@@ -99,12 +99,16 @@ func (c Chain) Resolve(token string) (access.Subject, bool) {
 
 // Server is pao's MCP server.
 type Server struct {
-	tasks Tasks
+	tasks      Tasks
+	reportTurn func(string, map[string]any) string
 	// triggers are the operator's triggers as a task-admin agent may ask to
 	// set and fire them (ADR-0073); nil offers no trigger tools.
 	triggers Triggers
 	// files are the callers' own files, for the file tools; nil offers none.
-	files    Files
+	files Files
+	// sender sends an agent's own files to its user, for send_file; nil
+	// offers none.
+	sender   FileSender
 	resolver Resolver
 	auth     access.Authorizer
 	gate     Gate
@@ -301,6 +305,9 @@ func (s *Server) offerFor(who access.Subject) *offer {
 		}
 		if s.files != nil && who.Kind == access.KindAgent && !s.isGovernor(who) {
 			s.addFileTools(srv)
+			if s.sender != nil {
+				s.addSendFile(srv)
+			}
 		}
 		if s.isGovernor(who) {
 			srv.RemoveTools(s.notGovernorTools()...)

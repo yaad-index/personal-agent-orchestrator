@@ -27,6 +27,7 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 - **Sessions pao has no record of**, such as a temporary agent started by a pao from before these records, keep running but take no messages. pao tells the operator which sessions it found and leaves them running, never ending one by itself. End one with `pao kill <name>`, the **End and harvest** button under "Left by a restart" on the Agents page, or `/pao kill <name>` in chat: pao stops its session, keeps what is in its working directory as a harvest (the operator's to read, since pao has no record of its tags), and removes the directory. **End without collect**, `pao kill --no-collect <name>` or `/pao kill <name> --no-collect` ends it the same way but keeps nothing: the directory is removed with no harvest (ADR-0092). Until then its name can't be started again, and pao says how to end it.
 - **A temporary agent you launched that was stopped**, or whose session ended while pao was down, is taken back stopped from its record, with its working directory as it was: nothing is harvested or removed, and it starts again at its next message or `pao agent start` (ADR-0121).
 - A task one-off's working directory whose session has ended, while pao was down or since, is harvested and removed when pao next starts, or when its name is started again. A recorded agent's harvest carries its recipe and tags, as its kill's would. A directory is removed only after a complete harvest; otherwise it is kept and pao says where.
+- When you reuse a name, pao checks the new agent’s profile, account and tags before reclaiming a previous working directory, cloning a repository or restoring a harvest. If that first check fails, the previous directory stays in place. If the check fails after provisioning, pao removes the new directory.
 - A pending approval question is gone. The agent's tool call was refused when pao stopped, and the agent may ask again.
 - An agent's link to pao's tools is not kept. Its MCP session lived only in the old pao process, so the new one answers a call on it with "session not found" (404), though the agent's token still works. A harness that does not open a new session, as Claude Code doesn't mid-conversation, has none of pao's tools (`report_task` among them) until it is restarted. pao says which agents it took back, and marks each one stale on the Agents page, in the node's agent JSON and in `pao agents --all`, until pao starts it again (`pao agent restart <name>`) or it reaches pao on a new session. The mark is apart from a temporary agent's idle or unused flag. Restarting the agent is the first thing to try when one errors after a pao restart, at the cost of its conversation. Restoring the link without that restart is not built yet ([#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554)).
 - A restart of the tmux server, or of the host, still ends every agent.
@@ -34,5 +35,21 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 ## Attaching to an agent's terminal
 
 `pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for configured and temporary agents alike, and must run as the node's own user, since that user's tmux server holds the sessions. An agent on another node is attached to on that node itself; `pao watch` follows it read-only from the master.
+
+When another window or pane has focus, `pao attach` selects the original
+agent pane. Other clients on the same tmux session may see that focus
+change, even when you attach read-only. An older daemon that returns
+only a session name opens the current window.
+
+You can change focus or open another window while attached. PAO keeps
+sending messages and startup keys to the pane it launched, even after
+the daemon restarts. It records the window, pane and process IDs in the
+tmux session option `@pao-pane`. Leave this option in place.
+
+If you close, move or respawn the agent pane, PAO can lose track of
+the original process and refuse attachment or delivery. Inspect the session before
+restarting the agent. Restarting ends every pane in that session.
+For sessions started before PAO recorded pane IDs, keep just the agent
+pane open across all windows so PAO can identify it.
 
 > **This is an operator's debugging tool.** Typing into the pane is acting as the agent's terminal user: what you type reaches the agent the way a person at its keyboard would, not as a chat message or `pao message`, so it carries no sender and goes around their attribution. The gate still decides every tool call the agent then makes, since its hook runs whoever wrote the prompt. Use `--read-only` to look without that risk.

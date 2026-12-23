@@ -46,7 +46,7 @@ func TestContract(t *testing.T) {
 		}
 	}
 	t.Run("workspace-mismatch", rejectWrongWorkspace)
-	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api", "exclude", "exclude-api", "exclude-control", "compact", "compact-api"} {
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "usage-limit", "usage-limit-no-windows", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api", "exclude", "exclude-api", "exclude-control", "compact", "compact-api"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }
@@ -142,20 +142,25 @@ func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string,
 	return nil
 }
 
+func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace string, managed bool) {
+	t.Helper()
+	dir := filepath.Join(p.Transcript.Path, "live")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
+	if managed {
+		claims = fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q,"chatgpt_user_id":"fixture-owner"}}`, workspace)
+	}
+	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":"synthetic","account_id":%q},"last_refresh":%q}`, base64.RawURLEncoding.EncodeToString([]byte(claims)), providerKey, workspace, time.Now().UTC().Format(time.RFC3339))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
+}
+
 // Give Codex an isolated synthetic login and route its built-in provider
 // through a loopback-only tunnel. The upstream checks the selected account
 // and bearer token, so a fallback to the inherited API key fails the test.
 func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string, responses http.Handler, modes *modeTrial) []string {
 	t.Helper()
 
-	dir := filepath.Join(p.Transcript.Path, "live")
-	require.NoError(t, os.MkdirAll(dir, 0700))
-	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
-	if modes != nil && modes.managed != nil {
-		claims = fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q,"chatgpt_user_id":"fixture-owner"}}`, workspace)
-	}
-	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":"synthetic","account_id":%q},"last_refresh":%q}`, base64.RawURLEncoding.EncodeToString([]byte(claims)), providerKey, workspace, time.Now().UTC().Format(time.RFC3339))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
+	writeSubscription(t, p, providerKey, workspace, modes != nil && modes.managed != nil)
 
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
 	proxy := &egress.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),
@@ -211,9 +216,10 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	editing := exclusionTrial || trial != nil || reporting || shell || mode == "edit" || mode == "edit-api"
 	var checkpoint compactTrial
 	compacting := strings.HasPrefix(mode, "compact")
-	native := mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	limited := strings.HasPrefix(mode, "usage-limit")
+	native := limited || mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
 	workspace := "fixture"
-	if mode == "workspace" || mode == "schedule" {
+	if mode == "workspace" || mode == "schedule" || limited {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
 	var connected atomic.Bool
@@ -302,6 +308,17 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			w.Header().Set("x-codex-secondary-used-percent", "42")
 			w.Header().Set("x-codex-secondary-window-minutes", "10080")
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
+		}
+		if limited && rejected.Load() {
+			if mode == "usage-limit-no-windows" {
+				clear(w.Header())
+			} else {
+				w.Header().Set("x-codex-primary-used-percent", "100")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = fmt.Fprint(w, `{"error":{"type":"usage_limit_reached","message":"private diagnostic","resets_at":1893456000,"limit_window_minutes":300}}`)
+			return
 		}
 		if compacting && checkpoint.respond(t, w, r) {
 			return
@@ -433,13 +450,16 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		if modes != nil {
 			p.Startup.Command += " --model gpt-6.1-sol"
 		}
-		if mode == "workspace" || mode == "schedule" {
+		if mode == "workspace" || mode == "schedule" || limited {
 			p.Account, p.WorkspaceID = "team", workspace
 		}
 		env = subscriptionEnv(t, p, providerKey, workspace, responses, modes)
 		if rotation || scheduled {
 			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				if scheduled && !trial.Schedule.rejected.Load() {
+					t.Error("unexpected native renewal before the scheduled 401")
+				}
 				if attempts.Add(1) == 1 && mode == "single-writer" {
 					_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"replacement"}`, renewed)
 					return
@@ -739,6 +759,36 @@ class TestWork(unittest.TestCase):
 	require.Equal(t, "ping", entries[0].Text)
 	require.Equal(t, "pong", entries[1].Text)
 	require.True(t, a.Ready(p, l))
+	if limited {
+		rejected.Store(true)
+		require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "over limit"}))
+		require.Eventually(t, func() bool {
+			e, err := mirror.Replay(p.Transcript.Path, Reader{})
+			return err == nil && len(e) >= 4 && e[len(e)-1].IsError
+		}, 10*time.Second, 100*time.Millisecond)
+		var last core.BudgetFigure
+		var notices []time.Time
+		events, err := mirror.Replay(p.Transcript.Path, Reader{
+			report:  func(f core.BudgetFigure, _ time.Time) { last = f },
+			limited: func(at time.Time) { notices = append(notices, at) },
+		})
+		require.NoError(t, err)
+		require.Len(t, events, 4)
+		require.Equal(t, "over limit", events[2].Text)
+		require.True(t, events[3].IsError)
+		require.NotEmpty(t, events[3].ID)
+		require.Contains(t, events[3].Text, "usage limit")
+		require.NotContains(t, events[3].Text, "private")
+		require.Len(t, notices, 1)
+		require.False(t, notices[0].IsZero())
+		if mode == "usage-limit-no-windows" {
+			require.Equal(t, 77.0, last.FiveHour.Left)
+		} else {
+			require.Zero(t, last.FiveHour.Left)
+			require.Equal(t, int64(1893456000), last.FiveHour.Resets.Unix())
+		}
+		rejected.Store(false)
+	}
 	if rotation {
 		// Model the two views of a file after an atomic rename. A single-file
 		// bind mount retains the old inode. A fresh lookup sees the new one.

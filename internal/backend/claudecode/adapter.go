@@ -50,16 +50,12 @@ var _ backend.Adapter = Adapter{}
 
 var _ backend.ToolDisabler = Adapter{}
 
-// DisablesTools implements backend.ToolDisabler: a tool in the profile's
-// tools.disable is denied in the settings the adapter always gives.
-func (Adapter) DisablesTools() {}
-
 // owned are the options and environment variables the adapter sets, or that
 // change what Claude Code loads (--bare and --safe-mode also drop the hook that
 // is pao's gate). --disable-slash-commands is no longer set (ADR-0117 point
 // 1) but stays owned: a profile that set it would turn off the compact
 // command pao types into the agent's pane.
-var owned = []string{"--strict-mcp-config", "--mcp-config", "--disable-slash-commands", "--setting-sources", "--settings", "--bare", "--safe-mode", envSyncPlugins, envSyncSkills}
+var owned = []string{"--strict-mcp-config", "--mcp-config", "--disable-slash-commands", "--setting-sources", "--settings", "--tools", "--bare", "--safe-mode", envSyncPlugins, envSyncSkills}
 
 // Claude Code's switches for loading plugins and skills synced from the user's
 // account. Whether they keep synced ones out has not been seen: no account they
@@ -170,7 +166,8 @@ func (Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) 
 		// settings as they are (ADR-0110 point 2).
 		settings["statusLine"] = statusLine(l.StatusLine)
 	}
-	if off := p.DisabledTools(); len(off) > 0 {
+	on, keeps := backend.ToolsOn(p, Adapter{})
+	if off, _ := backend.ToolsOff(p, Adapter{}); len(off) > 0 && !keeps {
 		// Claude Code takes a denied tool out of the agent's tool list, and a
 		// deny wins over any allow, so nothing the profile loads can give it back.
 		settings["permissions"] = map[string]any{"deny": off}
@@ -220,6 +217,11 @@ func (Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) 
 		env = append(env, envSyncPlugins+"=0")
 	}
 	args = append(args, "--settings", string(sb))
+	if keeps {
+		// Claude Code starts with only the built-in tools --tools names
+		// (ADR-0119 point 2).
+		args = append(args, "--tools", strings.Join(on, ","))
+	}
 
 	var b strings.Builder
 	if l.Login {

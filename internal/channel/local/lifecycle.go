@@ -60,6 +60,8 @@ func (c *Client) AgentAction(ctx context.Context, name, action string) error {
 type AgentSessionJSON struct {
 	Socket  string `json:"socket"`
 	Session string `json:"session"`
+	// Pane is the window and pane selector. Older nodes omit it.
+	Pane string `json:"pane,omitempty"`
 }
 
 // Sessions says where an agent's terminal is, for the operator to attach to
