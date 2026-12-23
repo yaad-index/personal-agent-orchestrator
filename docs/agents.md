@@ -29,6 +29,10 @@ transcript:
   path: /home/pao/.claude/projects/-srv-agents-notes
 ```
 
+For Claude Code and Codex, omit both `workdir` and `transcript.path` to let pao assign the agent a private working directory under `state_dir/homes`. Pao creates it on first launch. The same user and agent name reuse that directory across stops, restarts and template changes. Changing the owner or name selects a different directory. Removing an agent file leaves the directory on disk. A later agent with the same user and name will see its contents.
+
+Use tag mounts to put projects inside this directory in a confined session. For an existing working directory, set `workdir` to its absolute path. The selected adapter computes the transcript path when omitted. Explicit paths still work.
+
 Several agents can run on one template. To vary a template, copy it under a new name.
 
 A template can also say how its backend gets past a question it stops at while it starts, where no one is at the terminal to answer. pao answers the questions its adapter knows by itself, such as Claude Code's whether to trust the working directory. A template adds the ones its backend asks beyond those. Claude Code's first-run theme picker, for one:
@@ -78,11 +82,11 @@ transcript:
 
 The empty tool list overrides the Claude-specific exclusions in the [starter configuration](getting-started.md). Use it only if the generated Codex restrictions fit your policy. See [running both backends](multi-runtime.md) for a complete example.
 
-Choose **New agent** and select that template. Give each agent a dedicated, operator-owned working directory. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Recipe validation rejects temporary Codex workspaces with `codex requires an operator-owned workdir`. Account login injection and memory mounts are unsupported. See [supported tool exclusions](multi-runtime.md#exclude-codex-tools) before changing the template. The default is read-only with on-request approvals. For [tag skills](multi-runtime.md#read-tag-skills-in-a-configured-workspace), enable read-only commands so Codex can open the files listed in `AGENTS.md`. For [workspace edits](multi-runtime.md#allow-patches-in-a-configured-workspace), opt in on the template and review the changed gate hook. To run tests, [enable shell commands](multi-runtime.md#run-commands-in-a-configured-workspace) separately and review the hook again. Web search and native memories stay disabled.
+Choose **New agent** and select that template. Leave the working directory blank for a private agent home. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Recipe validation rejects temporary Codex workspaces with `codex requires an operator-owned workdir`. Account login injection and memory mounts are unsupported. See [supported tool exclusions](multi-runtime.md#exclude-codex-tools) before changing the template. The default is read-only with on-request approvals. For [tag skills](multi-runtime.md#read-tag-skills-in-a-configured-workspace), enable read-only commands so Codex can open the files listed in `AGENTS.md`. For [workspace edits](multi-runtime.md#allow-patches-in-a-configured-workspace), opt in on the template and review the changed gate hook. To run tests, [enable shell commands](multi-runtime.md#run-commands-in-a-configured-workspace) separately and review the hook again. Web search and native memories stay disabled.
 
-For patches or shell commands, create the workdir before launch. Use its real absolute path without symlinks. Keep it separate from `$HOME/.pao.codex` and its contents. The home directory itself contains that private state, so choose a project subdirectory instead.
+If you supply a workdir for patches or shell commands, create it before launch. Use its real absolute path without symlinks. Keep it separate from `$HOME/.pao.codex` and its contents. The home directory itself contains that private state, so choose a project subdirectory instead.
 
-The UI fills in `transcript.path`. For a hand-written agent file, use the absolute path under the node user's `$HOME/.pao.codex/` named by the lowercase SHA-256 digest of the clean absolute working directory. For example, run `printf %s /srv/agents/notes | sha256sum` and use the first field. The directory is bound to the agent name.
+Pao derives the transcript directory from the working directory and binds it to the agent name. Omit `transcript.path` to use that location.
 
 For the API template supply `OPENAI_API_KEY` to the agent. For [secret injection](tasks.md), set `inject.hosts` to `[api.openai.com]` and `inject.env` to `OPENAI_API_KEY`, and match the agent's tags. Allow egress to that host.
 
@@ -146,7 +150,7 @@ An agent is edited as the text of its file, so comments and layout stay as you w
 
 The page also lists the templates, each with the backend it runs or why it wouldn't load, and shows each one's text read-only. Templates are edited as files. The node reads them when it starts, so a change to one applies when pao restarts, or to one agent when its file is saved again from the UI.
 
-"New agent" asks for a name, a working directory, a template and tags, and fills in a starting agent file for you to read and change before it's created, belonging to the node's `owner`. Only templates whose backend tells where a new agent's transcripts go are offered, and the node's only one is chosen for you. A model belongs to a template, so it is not asked for: pick the template that runs the model you want.
+"New agent" asks for a name, an optional working directory, a template and tags, and fills in a starting agent file for you to read and change before it's created, belonging to the node's `owner`. Only templates whose backend tells where a new agent's transcripts go are offered, and the node's only one is chosen for you. A model belongs to a template, so it is not asked for: pick the template that runs the model you want.
 
 ## Turning an agent's own tools off
 

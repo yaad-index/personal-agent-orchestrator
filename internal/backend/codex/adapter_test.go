@@ -333,3 +333,33 @@ func TestToolOutputText(t *testing.T) {
 		}
 	}
 }
+
+func TestAssignedHomeMCPSettings(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	l.MCPURL = "http://127.0.0.1:2345/mcp"
+	t.Setenv(backend.EnvAgentToken, "never-store-me")
+	for _, assigned := range []bool{false, true} {
+		p.AssignedHome = assigned
+		for _, option := range []string{"", editOption} {
+			p.Startup.Command = "codex" + option
+			s, err := Adapter{}.Command(p, l)
+			require.NoError(t, err)
+			require.Contains(t, s.Command, "mcp_servers.pao")
+			if !assigned {
+				require.Nil(t, s.Project)
+				continue
+			}
+			require.NotNil(t, s.Project)
+			require.Equal(t, ".codex", s.Project.Dir)
+			require.NotContains(t, s.Project.Command, "mcp_servers.")
+			require.NotContains(t, s.Project.Command, "never-store-me")
+			data := string(s.Project.Files["config.toml"])
+			require.Contains(t, data, `[mcp_servers.pao]`)
+			require.Contains(t, data, l.MCPURL)
+			require.Contains(t, data, `bearer_token_env_var = "PAO_AGENT_TOKEN"`)
+			require.Contains(t, data, "required = true")
+			require.Equal(t, option != "", strings.Contains(data, `default_tools_approval_mode = "approve"`))
+			require.NotContains(t, data, "never-store-me")
+		}
+	}
+}

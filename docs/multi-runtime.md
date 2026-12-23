@@ -93,6 +93,19 @@ An action that still needs a decision from pao will wait for the operator
 or be denied. The native approval setting applies only to the node's
 MCP server. The default interactive profile keeps its usual prompts.
 
+In an automatically assigned home, a confined auto or skip session
+receives the node's MCP configuration as a read-only
+`.codex/config.toml` mount. It contains the endpoint and the name of
+the token environment variable. The token stays out of the file.
+The mount disappears with the session. Keep tag mounts outside
+`.codex`. An overlapping mount or a link in place of that directory
+prevents startup.
+
+If the directory already contains files, pao preserves them and passes
+the MCP configuration on the command line as before. Explicit working
+directories and unconfined sessions also use the command line. This
+setting does not change sign-in or gate review.
+
 ### Read tag skills in a configured workspace
 
 Set `instructions: AGENTS.md` on the template. Put the agent's role in
@@ -137,8 +150,8 @@ startup:
   ready_timeout: 120s
 ```
 
-Before starting an agent with patches or shell commands, create the
-workdir and use its canonical absolute path. Pao refuses symlinked
+If you set a workdir for patches or shell commands, create it before
+launch and use its canonical absolute path. Pao refuses symlinked
 paths, the filesystem root and directories that contain, equal or
 sit inside `$HOME/.pao.codex`. That private tree holds credentials,
 hook configuration and session history. A sibling project such as
@@ -294,9 +307,8 @@ restart, so plan for that when rotating a directly inherited key.
 ### Create the agent
 
 Create `agents/research.yaml` beside `agents/notes.yaml`. The path below
-assumes the exact home and workdir shown. For different paths use
-**New agent** in the UI to compute the transcript directory or follow
-the [path instructions](agents.md#running-a-configured-codex-agent).
+assumes the exact home and workdir shown. Omit `transcript` to derive it automatically.
+Omit both `workdir` and `transcript` for a [pao-assigned agent home](agents.md#running-a-configured-codex-agent).
 
 ```yaml
 # agents/research.yaml

@@ -5,8 +5,10 @@ It can edit files and run tests in one trusted project. You can chat with
 it, schedule work for it and attach to its terminal. Claude Code is optional.
 For a Claude Code agent, see [Set up a Claude Code agent](claude-code.md).
 
-This walkthrough targets pao 0.19.0 or later. It uses the native ChatGPT
-login and needs no API key. Temporary Codex recipes are disabled. For
+This guide uses native ChatGPT login without an API key. Automatic
+directory assignment requires a build with the optional working directory
+field. For pao 0.19.0, use the [explicit paths](multi-runtime.md#create-the-agent).
+Temporary Codex recipes are disabled. For
 separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
 
 ## 1. Check the node and choose a project
@@ -29,20 +31,16 @@ and the [Codex CLI](https://developers.openai.com/codex/cli/). The
 is installed under the service user's home through npm, keep the platform
 binary installed alongside the launcher.
 
-The examples use the Linux home `/home/pao`, pao owner `alice` and
-project `/srv/agents/research`. Substitute your own values. Give the
-service user a dedicated writable directory. For a first trial, use
-an empty directory or a disposable checkout of a trusted project.
+The example assumes the pao owner is `alice`. Leave the working directory
+blank to let pao create the agent home on first launch. For an existing
+project, mount it under that home with a tag in a confined mode. Start
+with an empty home for this walkthrough. The example uses ask mode
+until step 6, so add mount tags only after switching to auto or skip.
 
-```sh
-mkdir -p /srv/agents/research
-realpath /srv/agents/research
-```
-
-Use the exact absolute path returned by `realpath`. Keep it separate
-from `$HOME/.pao.codex` and outside the node's configuration directory.
-Review the project and parent directories first. Codex trusts the project
-and can load settings, instructions, hooks, skills and MCP servers.
+If you specify a working directory yourself, create it first and use
+its real absolute path. Review the project and parent directories.
+Codex trusts the project and can load settings, instructions, hooks,
+skills and MCP servers.
 A build can execute code in the project, including changes just made
 by the agent. Keep secrets out of the project.
 
@@ -90,16 +88,10 @@ Choose **one** of these paths.
 
 - **UI.** Check the configuration and restart the [pao service](running.md)
   to load the template. Open **New agent**, select `codex`, enter
-  `research` and the absolute workdir, then review the owner and tags.
-  The UI computes the transcript path. Save the agent.
-- **Files.** Run the command below and use the first field as the final
-  directory name under the service user's `$HOME/.pao.codex/`. Save
-  the YAML as `agents/research.yaml`. Use the actual absolute home path
-  in YAML. Check the configuration and restart the service.
-
-```sh
-printf %s /srv/agents/research | sha256sum
-```
+  `research` and leave **Working directory** blank. Review the owner
+  and tags, then save the agent.
+- **Files.** Save the following YAML as `agents/research.yaml`. Pao
+  derives the transcript path from the assigned agent home.
 
 ```yaml
 # agents/research.yaml
@@ -107,10 +99,7 @@ name: research
 profile: codex
 user: alice
 tags: [alice]
-workdir: /srv/agents/research
 mode: ask
-transcript:
-  path: /home/pao/.pao.codex/eb88d920400dc361a29f871720f4e5c207c678152eed0612d2fb0f16c298c2b1
 ```
 
 Run `pao config check pao.yaml` before each service restart. Confirm
@@ -130,21 +119,11 @@ pao agent start research
 On a fresh home this first start prepares the private directory and
 stops with a login command. The **Agents** page also shows it under
 **Sign-in help**. Run the exact command as the service user in a private
-terminal. Keep any workspace option pao supplied. For the unnamed
-account and example paths above, the equivalent commands are
-
-```sh
-(
-  export CODEX_HOME=/home/pao/.pao.codex/eb88d920400dc361a29f871720f4e5c207c678152eed0612d2fb0f16c298c2b1/live
-  codex -c cli_auth_credentials_store=file login --device-auth
-  codex -c cli_auth_credentials_store=file login status
-)
-```
+terminal. Keep any workspace option pao supplied.
 
 Complete the [device login](https://developers.openai.com/codex/auth/)
 yourself and check that status reports ChatGPT. Keep the one-time code
 private. For a browser on the same host, omit `--device-auth`.
-The subshell keeps your usual CLI home unchanged.
 
 Codex reuses this private login across restarts. It may require you to
 sign in again. Keep the directory private (0700) and `auth.json` private
