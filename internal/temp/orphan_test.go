@@ -205,3 +205,25 @@ func TestTheOperatorEndsALeftAgentWithoutCollecting(t *testing.T) {
 	require.Len(t, *e.reports, 1)
 	assert.Equal(t, "ended without collecting: nothing it made was kept", (*e.reports)[0].text)
 }
+
+func TestRefusedSpawnPreservesPriorWorkdir(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	dir := leftover(t, e, "test")
+	e.m.Check = func(p core.Profile) error {
+		require.Equal(t, "carol", p.User)
+		require.Contains(t, p.Tags, "carol")
+		require.Contains(t, p.Tags, "project")
+		require.Equal(t, dir, p.Workdir)
+		require.Equal(t, core.ModeAuto, p.Mode)
+		return ErrDenied
+	}
+	_, err := e.m.Spawn(t.Context(), SpawnRequest{Recipe: "researcher", Name: "test", User: "carol", Tags: []string{"project"}, Mode: core.ModeAuto, Requester: access.Operator})
+	require.ErrorIs(t, err, ErrBadRequest)
+	data, err := os.ReadFile(filepath.Join(dir, "notes.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "work from before the restart", string(data))
+	list, err := e.store.List(access.Operator)
+	require.NoError(t, err)
+	require.Empty(t, list)
+	require.Empty(t, e.ev.all())
+}

@@ -64,7 +64,8 @@ type Meter struct {
 	// WeeklyOnly indicates a plan with no five-hour limit.
 	WeeklyOnly bool
 	// Transcript builds a live reader for a workspace that reports native limits.
-	Transcript func(func(core.BudgetFigure, time.Time)) core.TranscriptReader
+	// Unsupported reports a complete observation with incompatible windows.
+	Transcript func(report func(core.BudgetFigure, time.Time), unsupported func(time.Time)) core.TranscriptReader
 	// New returns the reader for an account, given its credentials path.
 	New func(credentials string) core.AccountReader
 	// Login, when set, is how the account's agents can be given a long-lived
@@ -332,6 +333,27 @@ type LoginReporter interface{ LoginIssue(core.Profile) string }
 func (t Table) LoginIssue(p core.Profile) string {
 	if r, ok := t[p.Backend].(LoginReporter); ok {
 		return r.LoginIssue(p)
+	}
+	return ""
+}
+
+// TaskTurns correlates an authenticated task report with a terminal
+// transcript failure. Empty keys mean attribution is unavailable.
+type TaskTurns interface {
+	ReportTurn(meta map[string]any) string
+	FailedTurn(core.Profile, core.Entry) string
+}
+
+func (t Table) ReportTurn(p core.Profile, meta map[string]any) string {
+	if a, ok := t[p.Backend].(TaskTurns); ok {
+		return a.ReportTurn(meta)
+	}
+	return ""
+}
+
+func (t Table) FailedTurn(p core.Profile, e core.Entry) string {
+	if a, ok := t[p.Backend].(TaskTurns); ok {
+		return a.FailedTurn(p, e)
 	}
 	return ""
 }

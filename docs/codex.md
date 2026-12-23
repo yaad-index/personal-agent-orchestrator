@@ -7,9 +7,10 @@ For a Claude Code agent, see [Set up a Claude Code agent](claude-code.md).
 
 This guide uses native ChatGPT login without an API key. Automatic
 directory assignment requires a build with the optional working directory
-field. For pao 0.19.0, use the [explicit paths](multi-runtime.md#create-the-agent).
-Temporary Codex recipes are disabled. For
-separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
+field. For older builds that require both paths, use the
+[explicit paths](multi-runtime.md#explicit-paths-for-older-builds).
+Temporary Codex recipes are disabled. [Compare workflows with Claude Code](multi-runtime.md#compare-workflows).
+For separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
 
 ## 1. Check the node and choose a project
 
@@ -35,7 +36,8 @@ The example assumes the pao owner is `alice`. Leave the working directory
 blank to let pao create the agent home on first launch. For an existing
 project, mount it under that home with a tag in a confined mode. Start
 with an empty home for this walkthrough. The example uses ask mode
-until step 6, so add mount tags only after switching to auto or skip.
+until step 6. [Add the project mount](#7-mount-an-existing-project)
+after switching to auto or skip.
 
 If you specify a working directory yourself, create it first and use
 its real absolute path. Review the project and parent directories.
@@ -74,9 +76,6 @@ profile fails if its native login is unavailable.
 - `disable: []` replaces node-wide tool exclusions, including the Claude
   defaults in the starter config. Review [Codex exclusions](multi-runtime.md#exclude-codex-tools)
   before clearing any restrictions your node requires.
-
-Put the agent's role in `AGENTS.md` in the project. If the project uses
-`AGENTS.override.md`, set `instructions` to that filename instead.
 
 ## 3. Create the agent
 
@@ -121,6 +120,18 @@ stops with a login command. The **Agents** page also shows it under
 **Sign-in help**. Run the exact command as the service user in a private
 terminal. Keep any workspace option pao supplied.
 
+On the node, run `pao agent workdir research` or expand **Working directory**
+on the agent card to find the project folder. Add the agent's role to
+`AGENTS.md` there. If the project uses `AGENTS.override.md`, set
+`instructions` to that filename instead. Keep `CODEX_HOME` from the
+login command separate. It holds private Codex state.
+
+Pao supplies the MCP connection automatically. In a confined auto or
+skip session with an assigned home and an empty `.codex` directory,
+the driver provides a read-only `.codex/config.toml` inside the session.
+If the directory already contains files, pao preserves them and passes
+the connection on the command line.
+
 Complete the [device login](https://developers.openai.com/codex/auth/)
 yourself and check that status reports ChatGPT. Keep the one-time code
 private. For a browser on the same host, omit `--device-auth`.
@@ -164,9 +175,15 @@ Ask for a short reply first. Then try this in a disposable project where
 > Create pao-check.txt containing only the word ready. Run
 > `cat pao-check.txt` and report what it printed. Leave all other files alone.
 
-Review any permission prompts. Verify the file yourself and inspect
-the session with `pao attach research --read-only`. Remove the test file
-when finished.
+Review any permission prompts. On the node, check that the file contains
+`ready`. On pao 0.19.0, use your explicit working directory.
+
+```sh
+workdir=$(pao agent workdir research) && cat "$workdir/pao-check.txt"
+```
+
+Inspect the session with `pao attach research --read-only`. Remove the
+test file when finished.
 
 ## 6. Run approved work unattended
 
@@ -196,15 +213,60 @@ and service permissions before leaving the agent unattended.
   Prepare dependencies in the workspace. Test the actual build before
   [scheduling work for this agent](multi-runtime.md#schedule-work-for-research).
 
+## 7. Mount an existing project
+
+For an existing checkout, keep the assigned agent home and its login.
+In this example, the agent works in `project/` under that home. The
+files stay in `/srv/projects/app` on the host. Choose a trusted checkout
+that the node user can read and write. Leave `project/` empty in the
+agent home so the mount cannot hide existing files.
+
+Finish any work and run `pao agent stop research`. Add this entry to
+the node's `tags` map in `pao.yaml`, keeping any other entries.
+
+```yaml
+tags:
+  app-rw:
+    mounts:
+      - {folder: /srv/projects/app, at: project, mode: rw}
+```
+
+In `agents/research.yaml`, keep the existing tags and add `app-rw`.
+For the agent from step 3, use these values.
+
+```yaml
+tags: [alice, app-rw]
+mode: auto
+```
+
+Run `pao config check pao.yaml`, restart the [service](running.md)
+and start `research` again. Ask it to read a known file such as
+`project/README.md`. Verify edits in the original host checkout.
+The mount exists only in the agent's view. The host path printed by
+`pao agent workdir research` still names the agent home.
+
+Use `mode: ro` on the mount for a read-only reference. By default,
+only one agent can hold a writable mount of the same folder at a time.
+See [mount permissions](permissions.md#a-tags-folders) before sharing
+a checkout or changing access.
+
 ## If startup or delivery fails
 
 | Symptom | Check |
 |---|---|
 | Login fails after signing in | Compare the service user, home and `/live` path with **Sign-in help**. Stop the agent, sign in again there and start it. |
 | Codex could not finish the turn | Pao sends a notice to the agent’s stderr destinations when the live transcript records a terminal error. If authorization failed, check sign-in. Inspect the pane and any changes already made before retrying. Pao omits the provider’s error text and does not replay the interrupted input. |
+| Delivery fails a readiness check or pao leaves the pane running without adopting it | Inspect the pane and hook review. If you opened a second conversation in the same session, check completed work before running `pao agent restart research`. This archives the active transcripts and starts a fresh conversation. |
 | Startup times out | Attach to the pane. Check the hook review, model access and service PATH. After a template change, stop and start the agent and review the changed hook. |
 | The agent runs but cannot edit | Check the workspace option, real path, effective mode, model support for `apply_patch` and pao rules. |
 | The UI shows **stale link** after a daemon restart | Try a harmless granted tool. If it still fails, inspect the pane before restarting the agent. A restart starts a new conversation. Check completed actions before retrying. |
+
+Pao can deliver the first message before Codex creates a transcript.
+Once transcripts appear, pao needs one identifiable primary conversation
+in the agent's working directory. Native child threads can coexist with
+it. An incomplete transcript header can temporarily prevent delivery.
+Let Codex finish writing it before retrying. Avoid switching conversations
+inside a managed pane.
 
 See [compatibility and troubleshooting](multi-runtime.md#compatibility-and-troubleshooting)
 for more details.

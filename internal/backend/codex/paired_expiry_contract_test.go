@@ -23,6 +23,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
@@ -55,6 +56,20 @@ func TestNativeReaderReload(t *testing.T) {
 	runCommonHome(t, bin, linkedLogin, trial)
 	require.Equal(t, int32(1), trial.rejected.Load())
 	require.Equal(t, int32(1), trial.retried.Load())
+}
+
+func TestNativeReaderDenial(t *testing.T) {
+	planPrerequisites(t)
+	bin := os.Getenv("PAO_TEST_CODEX_BIN")
+	if bin == "" {
+		t.Skip("requires native executable")
+	}
+	trial := &pairedExpiry{fresh: rand.Text(), updated: make(chan struct{}), result: make(chan struct{}), blocked: make(chan struct{})}
+	runCommonHome(t, bin, linkedLogin, trial)
+	require.GreaterOrEqual(t, trial.refusals.Load(), int32(2))
+	require.GreaterOrEqual(t, trial.rejected.Load(), int32(2))
+	require.Equal(t, int32(1), trial.retried.Load())
+	t.Logf("refused tunnels=%d stale requests=%d", trial.refusals.Load(), trial.rejected.Load())
 }
 
 func TestNativeProactiveExpiry(t *testing.T) {
@@ -107,6 +122,8 @@ func (e *pairedExpiry) launchPair(t *testing.T, ctx context.Context, plane *cont
 }
 
 type pairedExpiry struct {
+	blocked           chan struct{}
+	refusals          atomic.Int32
 	result            chan struct{}
 	rejected, retried atomic.Int32
 	proactive         bool
@@ -135,7 +152,7 @@ func (e *pairedExpiry) expire(t *testing.T, w http.ResponseWriter, name string, 
 		e.once.Do(func() { close(e.updated) })
 		return false
 	}
-	if name == "right" && !e.simultaneous {
+	if name == "right" && !e.simultaneous && e.blocked == nil {
 		select {
 		case <-e.updated:
 		case <-time.After(8 * time.Second):
@@ -150,9 +167,16 @@ func (e *pairedExpiry) expire(t *testing.T, w http.ResponseWriter, name string, 
 
 func (e *pairedExpiry) issuer(t *testing.T) string {
 	t.Helper()
-	duplicate := make(chan struct{})
+	srv := httptest.NewServer(e.issuerHandler(t))
+	t.Cleanup(srv.Close)
+	return "CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + srv.URL + "/oauth/token"
+}
+
+func (e *pairedExpiry) issuerHandler(t *testing.T) http.HandlerFunc {
+	t.Helper()
 	var submitted sync.Map
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	duplicate := make(chan struct{})
+	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Token string `json:"refresh_token"`
 		}
@@ -163,6 +187,12 @@ func (e *pairedExpiry) issuer(t *testing.T) string {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		pane := r.URL.Query().Get("pane")
+		if e.blocked != nil {
+			if pane != "" {
+				t.Error("unexpected pane override")
+			}
+			pane = "left"
+		}
 		if e.reader(pane) {
 			t.Error("reader attempted its own exchange")
 			w.WriteHeader(http.StatusForbidden)
@@ -173,6 +203,13 @@ func (e *pairedExpiry) issuer(t *testing.T) string {
 		}
 		switch e.attempts.Add(1) {
 		case 1:
+			if e.blocked != nil {
+				select {
+				case <-e.blocked:
+				case <-time.After(8 * time.Second):
+					t.Error("reader did not retry renewal")
+				}
+			}
 			// Hold the first reply until the peer has presented the same grant.
 			if e.simultaneous {
 				select {
@@ -190,9 +227,7 @@ func (e *pairedExpiry) issuer(t *testing.T) string {
 			t.Error("repeated redemption")
 			w.WriteHeader(403)
 		}
-	}))
-	t.Cleanup(srv.Close)
-	return "CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + srv.URL + "/oauth/token"
+	}
 }
 
 func (e *pairedExpiry) failedPane(t *testing.T, ctx context.Context, driver *tmux.Driver, profiles []core.Profile) string {
@@ -210,4 +245,25 @@ func (e *pairedExpiry) failedPane(t *testing.T, ctx context.Context, driver *tmu
 	}, 10*time.Second, 100*time.Millisecond)
 	require.Equal(t, int32(2), e.attempts.Load())
 	return failed
+}
+
+// Both native hosts terminate at synthetic TLS fixtures. Only the writer
+// can reach the issuer. PAO rejects the reader's CONNECT before TLS.
+func (e *pairedExpiry) denialRoutes(t *testing.T, model http.Handler) map[string][]string {
+	t.Helper()
+	chat, chatCA := egresstest.TunnelTLS(t, "chatgpt.com", model)
+	auth, authCA := egresstest.TunnelTLS(t, "auth.openai.com", e.issuerHandler(t))
+	roots := renewalRoots(t, chatCA, authCA)
+	routing := renewalRouting{issuer: auth, loopback: true, readerLookup: func() {
+		// Hold the writer until the reader has tried renewal twice.
+		if e.refusals.Add(1) == 2 {
+			close(e.blocked)
+		}
+	}}
+	routes := map[string][]string{}
+	for name, role := range map[string]string{"left": "writer", "right": "reader"} {
+		eg := routing.open(t, role, chat)
+		routes[name] = append(eg.Env, "SSL_CERT_FILE="+roots, "OPENAI_API_KEY=wrong-key")
+	}
+	return routes
 }

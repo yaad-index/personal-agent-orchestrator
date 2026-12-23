@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -17,9 +19,12 @@ import (
 // gateInspection belongs to one launch. The lifecycle owner serializes
 // checks and supplies the private socket directory mounted into that worker.
 type gateInspection struct {
-	gate   gateHook
-	socket string
-	bound  os.FileInfo
+	rollout   string
+	account   workerAccount
+	gate      gateHook
+	socket    string
+	bound     os.FileInfo
+	checkPeer func(net.Conn) bool
 }
 
 var nativeSocketName = regexp.MustCompile("^[0-9a-f]{64}$")
@@ -42,13 +47,21 @@ func (g *gateInspection) target() (string, os.FileInfo) {
 
 func (g *gateInspection) verify(ctx context.Context, work string) bool {
 	path, before := g.target()
-	if before == nil || !filepath.IsAbs(work) {
+	if g.checkPeer == nil || before == nil || !filepath.IsAbs(work) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	d := websocket.Dialer{NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+		if err != nil {
+			return nil, err
+		}
+		if !g.checkPeer(conn) {
+			_ = conn.Close()
+			return nil, errors.New("unexpected worker process")
+		}
+		return conn, nil
 	}}
 	c, resp, err := d.DialContext(ctx, "ws://localhost/", nil)
 	if resp != nil {
@@ -73,8 +86,16 @@ func (g *gateInspection) verify(ctx context.Context, work string) bool {
 	if !g.gate.matches(hooks, work) {
 		return false
 	}
+	account := inspectRPC(c, "account/read", map[string]bool{"refreshToken": false})
+	if !g.account.matches(account) {
+		return false
+	}
+	history := inspectRPC(c, "thread/list", historyQuery())
+	if !matchesHistory(history, work, g.rollout) {
+		return false
+	}
 	current, after := g.target()
-	if current != path || after == nil || !os.SameFile(before, after) || ctx.Err() != nil {
+	if !g.checkPeer(c.UnderlyingConn()) || current != path || after == nil || !os.SameFile(before, after) || ctx.Err() != nil {
 		return false
 	}
 	g.bound = before
@@ -105,4 +126,55 @@ func inspectRPC(c *websocket.Conn, method string, params any) json.RawMessage {
 		}
 		return msg.Result
 	}
+}
+
+// workerAccount is the expected native identity for a managed worker.
+// The launcher supplies both IDs independently of the inspected server.
+// Request only account metadata and never ask Codex to refresh here.
+type workerAccount struct {
+	user, workspace string
+}
+
+func (want workerAccount) matches(raw json.RawMessage) bool {
+	if strings.TrimSpace(want.user) == "" || strings.TrimSpace(want.workspace) == "" {
+		return false
+	}
+	var a struct {
+		Account            struct{ Type string }
+		UserID             string
+		RequiresOpenAIAuth bool
+		WorkspaceRouting   struct{ ChatGPTAccountID, BackendOrigin string }
+	}
+	return json.Unmarshal(raw, &a) == nil && a.Account.Type == "chatgpt" && a.RequiresOpenAIAuth &&
+		a.UserID == want.user && a.WorkspaceRouting.ChatGPTAccountID == want.workspace && a.WorkspaceRouting.BackendOrigin == "https://chatgpt.com"
+}
+
+// Ask for all providers and leave the working directory unfiltered.
+// Two interactive threads already make the worker ambiguous.
+func historyQuery() map[string]any {
+	return map[string]any{"modelProviders": []string{}, "limit": 2}
+}
+
+// An empty path requires a fresh worker. For a completed turn the caller
+// supplies the sole primary rollout validated by Reader.LocateTranscript.
+func matchesHistory(raw json.RawMessage, work, path string) bool {
+	var list struct {
+		Data []struct {
+			ID, SessionID, Cwd, ModelProvider, Path string
+			Status                                  struct{ Type string }
+		}
+		NextCursor json.RawMessage
+	}
+	if json.Unmarshal(raw, &list) != nil || list.Data == nil || string(list.NextCursor) != "null" {
+		return false
+	}
+	if path == "" {
+		return len(list.Data) == 0
+	}
+	if len(list.Data) != 1 {
+		return false
+	}
+	h := list.Data[0]
+	return threadID.MatchString(h.ID) && h.SessionID == h.ID && h.Cwd == work && h.ModelProvider == "openai" && h.Status.Type == "idle" &&
+		h.Path == path && strings.HasSuffix(h.Path, "-"+h.ID+".jsonl")
 }

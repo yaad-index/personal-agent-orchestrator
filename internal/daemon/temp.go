@@ -115,6 +115,9 @@ func CheckRecipes(o config.Orchestrator) ([]string, error) {
 	var notes []string
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)
+		if note := config.ToolsNote(fmt.Sprintf("recipe %q (%s)", n, set.Path(n)), r.Profile, o); note != "" {
+			notes = append(notes, note)
+		}
 		account := r.AccountName()
 		if account == "" {
 			notes = append(notes, fmt.Sprintf("recipe %q (%s) names no account: no task's one-off will start from it", n, set.Path(n)))

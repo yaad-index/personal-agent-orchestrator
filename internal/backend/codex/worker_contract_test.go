@@ -61,8 +61,8 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 	}
 	config := rpc("config/read", map[string]any{"cwd": "/work", "includeLayers": true})
 	account := rpc("account/read", map[string]any{"refreshToken": false})
-	history := rpc("thread/list", struct{}{})
-	if !fixtureAccount(account) || !fixtureConfig(config, b.withMCP, b.withMemory) {
+	history := rpc("thread/list", historyQuery())
+	if !fixtureWorkerAccount.matches(account) || !fixtureConfig(config, b.withMCP, b.withMemory) {
 		return false
 	}
 	path, err := (Reader{}).LocateTranscript(filepath.Dir(b.home))
@@ -76,37 +76,11 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 	return err == nil && fixtureHistory(history, id, filepath.Join("/home/test/.codex", rel))
 }
 
-func fixtureAccount(raw json.RawMessage) bool {
-	var a struct {
-		Account            struct{ Type string }
-		UserID             string
-		RequiresOpenAIAuth bool
-		WorkspaceRouting   struct{ ChatGPTAccountID, BackendOrigin string }
-	}
-	return json.Unmarshal(raw, &a) == nil && a.Account.Type == "chatgpt" && a.RequiresOpenAIAuth &&
-		a.UserID == "fixture-owner" && a.WorkspaceRouting.ChatGPTAccountID == "fixture" && a.WorkspaceRouting.BackendOrigin == "https://chatgpt.com"
-}
-
 func fixtureHistory(raw json.RawMessage, id, path string) bool {
-	var list struct {
-		Data []struct {
-			ID, SessionID, Cwd, ModelProvider, Path string
-			Status                                  struct{ Type string }
-		}
-		NextCursor *string
-	}
-	if json.Unmarshal(raw, &list) != nil || list.Data == nil || list.NextCursor != nil {
+	if (id == "") != (path == "") || (id != "" && !strings.HasSuffix(path, "-"+id+".jsonl")) {
 		return false
 	}
-	if id == "" {
-		return len(list.Data) == 0
-	}
-	if len(list.Data) != 1 {
-		return false
-	}
-	h := list.Data[0]
-	return h.ID == id && h.SessionID == id && h.Cwd == "/work" && h.ModelProvider == "openai" && h.Status.Type == "idle" &&
-		h.Path == path && strings.HasSuffix(h.Path, "-"+id+".jsonl")
+	return matchesHistory(raw, "/work", path)
 }
 
 // Verify the resolved provider and permission profile as well as the
@@ -198,19 +172,13 @@ class TestWorker(unittest.TestCase):
 }
 
 func TestWorkerPreflight(t *testing.T) {
-	const account = `{"account":{"type":"chatgpt"},"userId":"fixture-owner","requiresOpenaiAuth":true,"workspaceRouting":{"chatgptAccountId":"fixture","backendOrigin":"https://chatgpt.com"}}`
+	const account = fixtureAccountResponse
 	const config = `{"config":{"model_provider":"openai","approval_policy":"never","forced_login_method":"chatgpt","cli_auth_credentials_store":"file","default_permissions":"coding","mcp_servers":{},"plugins":{},"permissions":{"coding":{"filesystem":{"glob_scan_max_depth":null,":minimal":"read","/opt/codex":"read","/work":"write"},"network":{"enabled":false}}}},"layers":[
 	{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"config":{}},
 	{"name":{"type":"user","file":"/home/test/.codex/config.toml"},"config":{"default_permissions":"coding","allow_login_shell":false,"features":{"shell_snapshot":false,"shell_snapshot_v2":false,"unified_exec_tty":false},"shell_environment_policy":{"inherit":"core"}}},
 	{"name":{"type":"system","file":"/etc/codex/config.toml"},"config":{}}]}`
-	const path = "/home/test/.codex/sessions/rollout-abc.jsonl"
-	const thread = `{"id":"abc","sessionId":"abc","cwd":"/work","path":"` + path + `","modelProvider":"openai","status":{"type":"idle"}}`
-	const history = `{"data":[` + thread + `],"nextCursor":null}`
-	require.True(t, fixtureAccount([]byte(account)))
+	require.True(t, fixtureWorkerAccount.matches([]byte(account)))
 	require.True(t, fixtureConfig([]byte(config), false, false))
-	require.True(t, fixtureHistory([]byte(history), "abc", path))
-	require.False(t, fixtureHistory([]byte(history), "", ""))
-	require.False(t, fixtureHistory([]byte(history), "abc", "/other/rollout-abc.jsonl"))
 	for _, tc := range []struct{ name, from, to string }{
 		{"owner", "fixture-owner", "other-owner"},
 		{"workspace", `"fixture"`, `"other"`},
@@ -223,14 +191,10 @@ func TestWorkerPreflight(t *testing.T) {
 		{"project settings", `"config":{}`, `"config":{"features":{"hooks":false}}`},
 		{"plugin", `"plugins":{}`, `"plugins":{"unknown":true}`},
 		{"MCP", `"mcp_servers":{}`, `"mcp_servers":{"extra":{}}`},
-		{"wrong thread", `"id":"abc"`, `"id":"other"`},
-		{"two threads", thread, thread + "," + thread},
-		{"unfinished", "idle", "active"},
-		{"pagination", `"nextCursor":null`, `"nextCursor":"more"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			change := func(s string) json.RawMessage { return []byte(strings.Replace(s, tc.from, tc.to, 1)) }
-			require.False(t, fixtureAccount(change(account)) && fixtureConfig(change(config), false, false) && fixtureHistory(change(history), "abc", path))
+			require.False(t, fixtureWorkerAccount.matches(change(account)) && fixtureConfig(change(config), false, false))
 		})
 	}
 }

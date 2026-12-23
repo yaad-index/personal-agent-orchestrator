@@ -103,6 +103,24 @@ func TestLaunchReader(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, first, got)
 	}
+	// A second claimant cannot replace the first selection even if it
+	// verifies another valid rollout for the same working directory.
+	write(other)
+	competing := fresh()
+	competing.newLaunch = true
+	_, err = competing.LocateTranscript(home)
+	require.ErrorContains(t, err, "no longer matches")
+	// Valid JSON with trailing whitespace isolates the size check from
+	// decode failures or a different session identity.
+	atLimit := event + strings.Repeat(" ", (1<<20)-len(event))
+	write(atLimit + " ")
+	_, err = fresh().LocateTranscript(home)
+	require.ErrorContains(t, err, "within limit")
+	write(atLimit)
+	got, err := fresh().LocateTranscript(home)
+	require.NoError(t, err)
+	require.Equal(t, first, got)
+	write(event)
 	require.NoError(t, os.Rename(events+".claim", events+".away"))
 	_, err = r.LocateTranscript(home)
 	require.Error(t, err)
@@ -118,7 +136,7 @@ func TestLaunchReader(t *testing.T) {
 		_, err := reader.LocateTranscript(otherHome)
 		require.Error(t, err)
 	}
-	for _, bad := range []string{other, event + other, strings.Repeat(" ", 1<<20) + event} {
+	for _, bad := range []string{other, event + other} {
 		write(bad)
 		for _, reader := range []*launchReader{r, fresh()} {
 			_, err := reader.LocateTranscript(home)
