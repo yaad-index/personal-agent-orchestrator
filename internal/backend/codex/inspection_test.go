@@ -17,6 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const fixtureAccountResponse = `{"account":{"type":"chatgpt"},"userId":"fixture-owner","requiresOpenaiAuth":true,"workspaceRouting":{"chatgptAccountId":"fixture","backendOrigin":"https://chatgpt.com"}}`
+
+var fixtureWorkerAccount = workerAccount{user: "fixture-owner", workspace: "fixture"}
+
 func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "pg-")
@@ -24,7 +28,7 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
 	name := strings.Repeat("a", 64)
 	path := filepath.Join(dir, name)
-	g := &gateInspection{checkPeer: func(net.Conn) bool { return true }, gate: fixtureGate(), socket: filepath.Join(dir, "rpc.sock")}
+	g := &gateInspection{account: fixtureWorkerAccount, checkPeer: func(net.Conn) bool { return true }, gate: fixtureGate(), socket: filepath.Join(dir, "rpc.sock")}
 	require.NoError(t, os.Symlink(fmt.Sprintf("/tmp/codex-daemon-%d/%s", os.Getuid(), name), g.socket))
 	listener, err := net.Listen("unix", path)
 	require.NoError(t, err)
@@ -34,10 +38,13 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 			return
 		}
 		defer func() { _ = c.Close() }()
-		for _, method := range []string{"initialize", "initialized", "hooks/list"} {
+		for _, method := range []string{"initialize", "initialized", "hooks/list", "account/read"} {
 			var msg struct {
 				ID, Method string
-				Params     struct{ Cwds []string }
+				Params     struct {
+					Cwds         []string
+					RefreshToken *bool
+				}
 			}
 			if c.ReadJSON(&msg) != nil || msg.Method != method {
 				return
@@ -52,6 +59,12 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 				}
 				reply()
 				result = json.RawMessage(managedGateJSON)
+			}
+			if method == "account/read" {
+				if msg.Params.RefreshToken == nil || *msg.Params.RefreshToken {
+					return
+				}
+				result = json.RawMessage(fixtureAccountResponse)
 			}
 			if c.WriteJSON(map[string]string{"method": "notification"}) != nil ||
 				c.WriteJSON(map[string]any{"id": msg.ID, "result": result}) != nil {
@@ -82,6 +95,20 @@ func TestGateInspection(t *testing.T) {
 	require.False(t, g.verify(t.Context(), "/work"))
 	require.NoError(t, replacement.Close())
 	require.NoError(t, os.Symlink(path+".old", path))
+	require.False(t, g.verify(t.Context(), "/work"))
+}
+
+// The socket, hooks and account response stay the same. A mismatch must
+// reject the first inspection and every later check of a bound socket.
+func TestGateInspectionRequiresAccount(t *testing.T) {
+	g, _ := inspectionFixture(t, func() {})
+	g.account.user = "another-user"
+	require.False(t, g.verify(t.Context(), "/work"))
+	require.Nil(t, g.bound)
+
+	g.account = fixtureWorkerAccount
+	require.True(t, g.verify(t.Context(), "/work"))
+	g.account.workspace = "another-workspace"
 	require.False(t, g.verify(t.Context(), "/work"))
 }
 
@@ -127,4 +154,32 @@ func TestGateInspectionRequiresPeer(t *testing.T) {
 	require.False(t, g.verify(t.Context(), "/work"))
 	require.Equal(t, 2, checks)
 	require.Nil(t, g.bound)
+}
+
+func TestWorkerAccount(t *testing.T) {
+	const response = fixtureAccountResponse
+	require.True(t, fixtureWorkerAccount.matches([]byte(response)))
+	require.False(t, fixtureWorkerAccount.matches(nil))
+	for _, tc := range []struct{ name, from, to string }{
+		{"logged out", `{"type":"chatgpt"}`, "null"},
+		{"other user", "fixture-owner", "other"},
+		{"missing user", `"userId":"fixture-owner",`, ""},
+		{"other workspace", `"fixture"`, `"other"`},
+		{"missing routing", "workspaceRouting", "different"},
+		{"other origin", "https://chatgpt.com", "https://chatgpt.com.example.test"},
+		{"API fallback", `"chatgpt"`, `"apiKey"`},
+		{"no auth", "true", "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := strings.Replace(response, tc.from, tc.to, 1)
+			require.NotEqual(t, response, changed)
+			require.True(t, json.Valid([]byte(changed)))
+			require.False(t, fixtureWorkerAccount.matches([]byte(changed)))
+		})
+	}
+	for _, want := range []workerAccount{{user: "fixture-owner"}, {workspace: "fixture"}, {user: " ", workspace: "fixture"}} {
+		changed := strings.Replace(response, "fixture-owner", want.user, 1)
+		changed = strings.Replace(changed, `"fixture"`, `"`+want.workspace+`"`, 1)
+		require.False(t, want.matches([]byte(changed)))
+	}
 }

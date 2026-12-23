@@ -127,7 +127,16 @@ This check requires a trusted host PID file, a private socket directory
 and access to the relevant host `/proc` entries. It verifies the peer
 of PAO's inspection connection. It does not authenticate every client
 connecting to the server or persist the binding across daemon restarts.
-Only the trial uses this managed launch path.
+
+The adapter also calls `account/read` with `refreshToken=false` on
+the same connection after checking the hooks. The trial supplies the
+expected ChatGPT user and workspace independently of that response.
+A missing identity, different user or workspace, API login or unexpected
+backend origin blocks the check. The trial uses synthetic credentials
+and the `https://chatgpt.com` origin. The routing field is experimental
+in the pinned CLI. This check compares the reported session identity.
+It cannot establish consent, continued provider access or exclusive
+renewal ownership. Only the trial uses this managed launch path.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
