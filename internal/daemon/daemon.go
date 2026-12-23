@@ -389,6 +389,19 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return false
 		}
 		l := launch().For(p)
+		ms, memory, known := egressPl.heldMounts(p.Name)
+		if !known {
+			o := orch()
+			var err error
+			memory, err = o.MemoryFolder(p.Tags)
+			if err != nil {
+				return false
+			}
+			ms = o.Mounts(p.Tags)
+		}
+		if memoryLaunch(&l, p, ms, memory) != nil {
+			return false
+		}
 		if p.Provisioned {
 			l.PolicyMounted = egressPl.policyCheck(p.Name)
 		}
@@ -417,15 +430,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			// Its tags give it one memory folder at most, or it does not start
 			// (ADR-0116 points 2 and 4).
-			memory, err := memoryIn(orch)(p.Tags)
+			o := orch()
+			memory, err := o.MemoryFolder(p.Tags)
 			if err != nil {
 				return "", nil, err
 			}
-			if memory != "" {
-				// within its mount, inside its home (ADR-0121 point 5)
-				memory = filepath.Join(p.Workdir, memory)
+			if err := memoryLaunch(&l, p, o.Mounts(p.Tags), memory); err != nil {
+				return "", nil, err
 			}
-			l.Memory = memory
 			// An agent given its account's login at the proxy holds no other
 			// credential, or it does not start (ADR-0111).
 			login, err := logins.check(p)

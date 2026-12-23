@@ -21,6 +21,8 @@ func (Reader) LocateTranscript(dir string) (string, error) {
 	return path, err
 }
 
+var errAmbiguousRollout = errors.New("ambiguous codex session transcript")
+
 // A fresh CLI can accept the first message before creating a rollout.
 // Once any candidate exists, readiness requires a complete primary header.
 // The follower can keep waiting on os.ErrNotExist in either case.
@@ -28,10 +30,14 @@ func scanRollout(dir string) (string, error) {
 	if err := privateDirs(dir); err != nil {
 		return "", err
 	}
+	index, err := readMemoryIndex(dir)
+	if err != nil {
+		return "", err
+	}
 	base := filepath.Join(dir, "live", "sessions")
 	var found string
 	var candidate bool
-	err := filepath.WalkDir(base, func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(base, func(path string, d os.DirEntry, err error) error {
 		if path == base && d == nil && errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -48,7 +54,7 @@ func scanRollout(dir string) (string, error) {
 			return errors.New("unexpected link in codex session")
 		}
 		match, _ := filepath.Match("rollout-*.jsonl", d.Name())
-		if !match {
+		if !match || index.Prior[path] {
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -60,7 +66,7 @@ func scanRollout(dir string) (string, error) {
 			return err
 		}
 		if found != "" {
-			return errors.New("ambiguous codex session transcript")
+			return errAmbiguousRollout
 		}
 		found = path
 		return nil

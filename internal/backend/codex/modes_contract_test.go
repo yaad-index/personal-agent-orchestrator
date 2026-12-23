@@ -20,6 +20,7 @@ import (
 )
 
 type modeTrial struct {
+	memoryFact, memoryFolder    string
 	nodeDir                     string
 	closeMCP                    func()
 	shared                      bool

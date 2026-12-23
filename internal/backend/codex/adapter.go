@@ -127,8 +127,19 @@ func (a Adapter) command(p core.Profile, l backend.Launch, socket, lease string)
 	if !startup.MatchString(p.Startup.Command) {
 		return zero, errors.New("expected " + startupUsage)
 	}
-	if p.Provisioned || l.Login || l.Memory != "" {
-		return zero, errors.New("codex does not support provisioned settings isolation, account login injection or memory mounts")
+	if p.Provisioned || l.Login {
+		return zero, errors.New("codex does not support provisioned settings isolation or account login injection")
+	}
+	if err := checkMemoryTarget(p, l); err != nil {
+		return zero, err
+	}
+	if l.Memory != "" {
+		if socket != "" {
+			return zero, errors.New("managed Codex workers do not support memory mounts")
+		}
+		if err := checkMemorySource(l.MemorySource); err != nil {
+			return zero, err
+		}
 	}
 	overrides, err := toolOverrides(p)
 	if err != nil {
@@ -278,6 +289,23 @@ enabled = false`, profile, binary, p.Workdir, access)
 				" -c sandbox_workspace_write.exclude_tmpdir_env_var=true"
 		}
 	}
+	scope := ""
+	memory := "memories = false"
+	if socket == "" {
+		scope = memoryScope(p, l)
+		state := filepath.Join(p.Transcript.Path, "live", "memory-state")
+		sandbox += fmt.Sprintf("\nsqlite_home = %q", state)
+		memory = `memories = true
+[memories]
+version = "v1"
+dual_write = false
+generate_memories = true
+use_memories = true
+dedicated_tools = false`
+		if l.Memory != "" {
+			prepare = "mkdir -p -- " + backend.ShellQuote(l.Memory) + " && " + prepare
+		}
+	}
 	config := fmt.Sprintf(`check_for_update_on_startup = false
 %s
 approval_policy = %q
@@ -285,16 +313,22 @@ web_search = "disabled"
 %s
 [features]
 shell_tool = %t
-memories = false
+%s
 [projects.%q]
 trust_level = "trusted"
-`, sandbox, approval, provider, shellEnabled(p), p.Workdir)
+`, sandbox, approval, provider, shellEnabled(p), memory, p.Workdir)
 	if overrides != "" {
 		config = toolMarker + overrides + "\n" + config
 		launch += overrides
 	}
 	hooks, err := gateDefinition(p, l)
 	if err != nil {
+		return zero, err
+	}
+	if err := os.MkdirAll(filepath.Join(p.Transcript.Path, "live"), 0700); err != nil {
+		return zero, err
+	}
+	if err := prepareMemory(p.Transcript.Path, scope, l); err != nil {
 		return zero, err
 	}
 	home, err := refreshHome(p.Transcript.Path, []byte(config), hooks)

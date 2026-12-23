@@ -353,3 +353,41 @@ inside a managed pane.
 
 See [compatibility and troubleshooting](multi-runtime.md#compatibility-and-troubleshooting)
 for more details.
+
+## Native memory
+
+Each configured agent gets private Codex memory by default, including
+when a schedule sends it work. Sharing a ChatGPT login does not share
+memory. Codex 0.179.0 reads an existing summary at startup and can
+extract memories from older threads on a later launch after they have
+been idle (six hours by default). Consolidation into a summary is separate.
+Use an explicit project file for a handoff that must be available immediately.
+
+To share native memory, give trusted, confined agents a
+[memory tag](permissions.md#a-memory-folder) such as `reviewer` and
+restart them. Use a dedicated folder on the node.
+
+```yaml
+tags:
+  reviewer:
+    mounts:
+      - {folder: /srv/reviewer, mode: rw, memory: notes}
+```
+
+Codex uses `reviewer/notes` through the existing mount. Run one writer
+at a time. Each writer can replace summaries and raw notes. Treat the
+whole folder as sensitive model input. Use only trusted writers and keep
+links and special files out of the folder. Startup checks cannot prevent
+changes by another process after launch.
+
+Removing the tag unmounts the folder and restarts the agent with its
+previous private memory. A folder change archives the old sessions and
+native SQLite state privately so the new folder will not receive earlier
+turns through extraction. The login stays in the agent profile. Archives
+take disk space and may contain sensitive text.
+
+Memory processing can make additional model requests on the configured
+provider. ChatGPT agents keep using their subscription. An explicitly
+configured API agent can incur additional charges. The native note tool
+stays disabled. Automatic extraction across disposable workers remains
+open in [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661).

@@ -79,6 +79,8 @@ type Launch struct {
 	// backend with an auto-memory of its own keeps it there (ADR-0116 point
 	// 2). Empty names none.
 	Memory string
+	// MemorySource identifies the backing folder on the host. Never expose it to the agent.
+	MemorySource string
 }
 
 // For is the launch of an agent of p: the gate hook told which backend runs

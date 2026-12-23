@@ -186,7 +186,7 @@ func checkLoginFile(home string) error {
 // Ready requires an operator-reviewed gate even if the pane briefly shows
 // a prompt before review, or the operator skips the hook review menu.
 func (a Adapter) Ready(p core.Profile, l backend.Launch) bool {
-	if !a.Reviewed(p) {
+	if !a.Reviewed(p) || !memoryMatches(p, l) {
 		return false
 	}
 	want, err := gateDefinition(p, l)
@@ -259,13 +259,9 @@ func (a Adapter) Reviewed(p core.Profile) bool {
 	return checkOwner(p) == nil
 }
 
-// refreshHome keeps the hook at a stable path between launches. Archive
-// rollouts separately from the active session for retention (ADR-0008).
+// refreshHome keeps the hook at a stable path between launches.
 func refreshHome(dir string, config, hooks []byte) (string, error) {
 	home := filepath.Join(dir, "live")
-	if err := os.MkdirAll(home, 0700); err != nil {
-		return "", err
-	}
 	old, err := readSetting(filepath.Join(home, "hooks.json"))
 	if err == nil && bytes.Equal(old, hooks) {
 		prior, _ := readSetting(filepath.Join(home, "config.toml"))
@@ -274,21 +270,6 @@ func refreshHome(dir string, config, hooks []byte) (string, error) {
 			config = append(config, state...)
 			config = append(config, '\n')
 		}
-	}
-	sessions := filepath.Join(home, "sessions")
-	if info, err := os.Lstat(sessions); err == nil {
-		if !info.IsDir() {
-			return "", errors.New("invalid codex sessions directory")
-		}
-		archive, err := os.MkdirTemp(dir, "history-")
-		if err != nil {
-			return "", err
-		}
-		if err := os.Rename(sessions, filepath.Join(archive, "sessions")); err != nil {
-			return "", err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
 	}
 	for _, f := range []struct {
 		name string

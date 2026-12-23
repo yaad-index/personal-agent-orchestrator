@@ -1281,7 +1281,23 @@ These experiments cover fresh path lookups. They do not revoke open
 file descriptors or remove context already delivered to a model.
 Keep the existing restart or one-off pause on memory loss. The probe
 does not establish safe handling of untrusted memory contents or links
-within a shared tree. Production Codex memory tags remain disabled.
+within a shared tree. Configured agents use the single mount and private link described above.
+
+#### Configured Codex memory
+
+Run with the native Codex 0.179.0 binary, Python 3 with SQLite, tmux,
+bubblewrap and the other contract prerequisites.
+
+```sh
+PAO_TEST_CODEX_BIN=/path/to/native/codex go test -race -count=1 -tags contract,spike -run '^Test(ConfiguredMemory|MemoryExtraction)$' ./internal/backend/codex
+```
+
+The confined shell trial checks a seeded private summary and one shared
+summary on two separate agents' first requests. The restart trial ages a
+disposable thread by a day, serves a synthetic extraction response and
+checks the native database for the result. These trials use a local
+provider fixture. They do not measure live model quality, billing or
+completion of the separate consolidation step.
 
 ### One native login and distinct configured agent homes (#702)
 
