@@ -13,6 +13,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
@@ -143,7 +144,8 @@ func (d skillDeliverer) listMounts(p core.Profile, running bool) error {
 // skillRefresher keeps each agent's delivered skills current (ADR-0070 points
 // 6 and 7): at its start, after a change to its tags, and at an interval for
 // a change to a source. A running agent whose skills changed is sent one
-// notice. A problem is told to the operator once, until it changes.
+// notice. A problem is told to the operator once, until it changes, and is
+// a notice in the management UI while it holds.
 type skillRefresher struct {
 	d   skillDeliverer
 	reg *registry.Registry
@@ -152,6 +154,8 @@ type skillRefresher struct {
 	// notice sends a running agent pao's labelled notice.
 	notice func(ctx context.Context, agent, text string) error
 	every  time.Duration
+	// notices holds each agent's skill problems while they hold.
+	notices *notice.Store
 
 	mu   sync.Mutex
 	last map[string]map[string]string
@@ -192,6 +196,7 @@ func (r *skillRefresher) forget(name string) {
 	defer r.mu.Unlock()
 	delete(r.last, name)
 	delete(r.told, name)
+	r.notices.Clear(noticeAgentSkills + name)
 }
 
 // run refreshes every running agent at each interval, until ctx ends.
@@ -212,12 +217,14 @@ func (r *skillRefresher) run(ctx context.Context) {
 
 func (r *skillRefresher) apply(ctx context.Context, p core.Profile, running bool) {
 	sums, problems := r.d.deliver(p, running)
-	if said := strings.Join(problems, "\n"); said != r.told[p.Name] {
+	said := strings.Join(problems, "\n")
+	if said != r.told[p.Name] {
 		if said != "" {
 			r.tell(ctx, said)
 		}
 		r.told[p.Name] = said
 	}
+	r.notices.Set(noticeAgentSkills+p.Name, said)
 	if sums == nil && len(problems) > 0 {
 		// nothing was changed, so what was delivered stands
 		return

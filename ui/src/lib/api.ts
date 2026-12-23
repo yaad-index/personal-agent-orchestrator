@@ -455,6 +455,18 @@ export interface RecipeFailure {
   error: string;
 }
 export const recipeFailures = () => call<RecipeFailure[]>("GET", "/v1/recipe-failures");
+// Notice is a condition the operator must know of, shown as a banner until
+// dismissed: what failed and why, and since when it has read so.
+export interface Notice {
+  key: string;
+  text: string;
+  since: string;
+  rev: number;
+}
+export const notices = () => call<Notice[]>("GET", "/v1/notices");
+// dismissNotice hides a notice, as it read at rev, until its condition
+// changes or clears and comes back.
+export const dismissNotice = (key: string, rev: number) => call<void>("POST", "/v1/notices/dismiss", { key, rev });
 export const recipe = (name: string) => call<RecipeDetail>("GET", `/v1/recipes/${encodeURIComponent(name)}`);
 export const tags = () => call<Tag[]>("GET", "/v1/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart") =>

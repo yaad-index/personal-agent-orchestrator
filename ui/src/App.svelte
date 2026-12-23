@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { session, logout, Unauthorized } from "./lib/api";
+  import { session, logout, Unauthorized, APIError } from "./lib/api";
   import Login from "./pages/Login.svelte";
   import Node from "./pages/Node.svelte";
   import Profiles from "./pages/Profiles.svelte";
@@ -30,7 +30,7 @@
   import Advanced from "./pages/Advanced.svelte";
   import Caveats from "./pages/Caveats.svelte";
   import { route } from "./lib/route";
-  import { node, questions } from "./lib/api";
+  import { node, questions, notices, dismissNotice, type Notice } from "./lib/api";
   import { current, toggle, type Theme } from "./lib/theme";
   import { main, advanced, section } from "./lib/nav";
 
@@ -57,7 +57,8 @@
         refreshShell();
       })
       .catch(() => (phase = "out"));
-    // the count of waiting questions is kept fresh while the page is open
+    // the count of waiting questions and the notices are kept fresh while the
+    // page is open
     const every = setInterval(() => phase === "in" && refreshShell(), 15000);
     return () => {
       window.removeEventListener("hashchange", onHash);
@@ -65,10 +66,14 @@
     };
   });
 
-  // The node's name and how many questions wait, for the header. Either may
-  // fail without the page failing: the header shows what it has.
+  // The node's name, how many questions wait, and the notices, for the
+  // header. Any may fail without the page failing: the header shows what it
+  // has.
   let nodeName = $state("");
   let waiting = $state(0);
+  // banners are the node's notices: each stays until dismissed here.
+  let banners: Notice[] = $state([]);
+  let dismissError = $state("");
   function refreshShell() {
     node()
       .then((n) => (nodeName = n.node))
@@ -76,6 +81,29 @@
     questions()
       .then((q) => (waiting = q.length))
       .catch(lost);
+    notices()
+      .then((n) => (banners = n))
+      .catch(lost);
+  }
+
+  async function dismiss(key: string, rev: number) {
+    dismissError = "";
+    try {
+      await dismissNotice(key, rev);
+    } catch (err) {
+      // a notice that changed since it was shown stays, as it reads now
+      if (err instanceof APIError && err.status === 409) {
+        refreshShell();
+        return;
+      }
+      // a notice whose condition cleared meanwhile is gone already
+      if (!(err instanceof APIError && err.status === 404)) {
+        lost(err);
+        dismissError = err instanceof Error ? err.message : String(err);
+        return;
+      }
+    }
+    banners = banners.filter((b) => b.key !== key);
   }
 
   let theme: Theme = $state(current());
@@ -160,6 +188,20 @@
       </nav>
     {/if}
   </header>
+  {#if banners.length > 0 || dismissError}
+    <section class="mx-auto flex max-w-6xl flex-col gap-2 px-3 pt-3 sm:px-4" aria-label="Notices">
+      {#each banners as b (b.key)}
+        <div class="d-alert d-alert-warning d-alert-soft items-start" role="alert">
+          <div class="min-w-0 flex-1">
+            <p class="break-words whitespace-pre-wrap">{b.text}</p>
+            <p class="text-xs opacity-60">since {new Date(b.since).toLocaleString()}</p>
+          </div>
+          <button class="d-btn d-btn-ghost d-btn-sm" aria-label="Dismiss this notice" onclick={() => dismiss(b.key, b.rev)}>Dismiss</button>
+        </div>
+      {/each}
+      {#if dismissError}<div class="d-alert d-alert-error d-alert-soft" role="alert">{dismissError}</div>{/if}
+    </section>
+  {/if}
   {#if here === "advanced" && page !== "advanced"}
     <div class="mx-auto max-w-6xl px-4 pt-3 text-sm">
       <div class="d-breadcrumbs py-0">
