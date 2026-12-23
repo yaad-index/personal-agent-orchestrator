@@ -38,12 +38,33 @@ func TestNativePairedExpiry(t *testing.T) {
 	}
 }
 
+// Keep a reader's tool result in flight while the writer renews the
+// synthetic login. Only after the writer uses the replacement does the
+// model reject the reader's old bearer.
+func TestNativeReaderReload(t *testing.T) {
+	planPrerequisites(t)
+	bin := os.Getenv("PAO_TEST_CODEX_BIN")
+	if bin == "" {
+		t.Skip("requires native executable")
+	}
+	trial := &pairedExpiry{fresh: rand.Text(), updated: make(chan struct{}), result: make(chan struct{})}
+	runCommonHome(t, bin, linkedLogin, trial)
+	require.Equal(t, int32(1), trial.rejected.Load())
+	require.Equal(t, int32(1), trial.retried.Load())
+}
+
 type pairedExpiry struct {
-	simultaneous bool
-	fresh        string
-	attempts     atomic.Int32
-	once         sync.Once
-	updated      chan struct{}
+	result            chan struct{}
+	rejected, retried atomic.Int32
+	simultaneous      bool
+	fresh             string
+	attempts          atomic.Int32
+	once              sync.Once
+	updated           chan struct{}
+}
+
+func (e *pairedExpiry) reader(name string) bool {
+	return e != nil && e.result != nil && name == "right"
 }
 
 // Both panes have already submitted the old bearer. In the staggered

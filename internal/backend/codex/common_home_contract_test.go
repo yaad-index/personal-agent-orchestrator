@@ -84,12 +84,29 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 					t.Error("mixed panes")
 				}
 			}
-			if expiry != nil && old && (strings.Contains(body, "call_test") || strings.Contains(body, "again-"+prompt)) {
+			result := strings.Contains(body, "call_test")
+			reader := expiry.reader(name) && !strings.Contains(body, "again-"+prompt)
+			if reader && result {
+				if !strings.Contains(body, "denied-right") {
+					t.Error("missing original gate denial")
+				}
+				if old {
+					if expiry.rejected.Add(1) != 1 {
+						t.Error("repeated stale tool result")
+						w.WriteHeader(403)
+						return
+					}
+					close(expiry.result)
+					expiry.expire(t, w, name, true)
+					return
+				}
+				expiry.retried.Add(1)
+			} else if expiry != nil && old && (result || strings.Contains(body, "again-"+prompt)) {
 				t.Error("old credential after renewal")
 				w.WriteHeader(403)
 				return
 			}
-			if strings.Contains(body, "call_test") {
+			if result {
 				if strings.Contains(body, "again-"+prompt) {
 					prompt = "again-" + prompt
 				} else if strings.Contains(body, "new-"+prompt) {
@@ -116,7 +133,18 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 			mu.Unlock()
 			select {
 			case <-both:
-				if expiry != nil && expiry.expire(t, w, name, old) {
+				if reader {
+					if !old {
+						t.Error("reader restarted the tool call after renewal")
+					}
+				} else if expiry != nil && expiry.result != nil && old && name == "left" {
+					select {
+					case <-expiry.result:
+					case <-time.After(8 * time.Second):
+						t.Error("no reader tool result")
+					}
+				}
+				if !reader && expiry != nil && expiry.expire(t, w, name, old) {
 					return
 				}
 				writeImageProbe(w)
@@ -215,7 +243,7 @@ approval_policy="never"
 			require.NoError(t, os.WriteFile(filepath.Join(roots[p.Name], "config.toml"), []byte(cfg+trust), 0600))
 			require.NoError(t, os.Symlink("/opt/login/auth.json", filepath.Join(roots[p.Name], "auth.json")))
 		}
-		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], env, calls[p.Name], layout)
+		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], env, calls[p.Name], layout, expiry.reader(p.Name))
 	}
 	config := filepath.Join(home, "config.toml")
 	if layout == linkedLogin {
@@ -298,6 +326,16 @@ approval_policy="never"
 			}
 			require.NoError(t, json.Unmarshal(gate, &pre))
 			require.Equal(t, id, pre.ID)
+			if expiry.reader(p.Name) {
+				require.FileExists(t, filepath.Join(p.Workdir, "readonly"))
+				attempts, err := os.ReadFile(filepath.Join(p.Workdir, "attempts"))
+				require.NoError(t, err)
+				want := "called\n"
+				if prefix != "" {
+					want += want
+				}
+				require.Equal(t, want, string(attempts))
+			}
 			require.False(t, ids[id])
 			ids[id] = true
 			require.Positive(t, calls[p.Name].Load())
@@ -480,7 +518,7 @@ func checkCommonStream(t *testing.T, ctx context.Context, home string, p core.Pr
 	return hook.ID
 }
 
-func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string, env []string, calls *atomic.Int32, layout historyLayout) string {
+func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string, env []string, calls *atomic.Int32, layout historyLayout, reader bool) string {
 	t.Helper()
 	m := mcp.NewServer(&mcp.Implementation{Name: p.Name, Version: "1"}, nil)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -504,6 +542,10 @@ log_dir="/opt/private/log"
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(local), 0600))
 	policy := filepath.Join(t.TempDir(), "requirements.toml")
+	probe := ""
+	if reader {
+		probe = "echo called >> attempts; test -r /opt/login/auth.json && test ! -w /opt/login/auth.json && touch readonly; "
+	}
 	rules := fmt.Sprintf(`allow_managed_hooks_only=true
 [features]
 hooks=true
@@ -515,14 +557,23 @@ command="cat >> started; touch project/%s"
 matcher=".*"
 [[hooks.PreToolUse.hooks]]
 type="command"
-command="cat > gated; grep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > visible; echo denied-%s >&2; exit 2"
-`, p.Name, p.Name)
+command="cat > gated; %sgrep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > visible; echo denied-%s >&2; exit 2"
+`, p.Name, probe, p.Name)
+
 	require.NoError(t, os.WriteFile(policy, []byte(rules), 0600))
 	args := nativeFixtureArgs(bin, fixtureSocketDir(t), fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid()))
 	for _, v := range env {
 		k, value, _ := strings.Cut(v, "=")
 		if k == "OPENAI_API_KEY" {
 			continue
+		}
+		if reader && k == "CODEX_REFRESH_TOKEN_URL_OVERRIDE" {
+			trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				t.Error("reader attempted its own exchange")
+				w.WriteHeader(http.StatusForbidden)
+			}))
+			t.Cleanup(trap.Close)
+			value = trap.URL + "/oauth/token"
 		}
 		if k == "SSL_CERT_FILE" {
 			args = append(args, "--ro-bind", value, "/opt/roots")
@@ -531,7 +582,11 @@ command="cat > gated; grep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > 
 		args = append(args, "--setenv", k, value)
 	}
 	if layout == linkedLogin {
-		args = append(args, "--bind", home, "/opt/login")
+		bind := "--bind"
+		if reader {
+			bind = "--ro-bind"
+		}
+		args = append(args, bind, home, "/opt/login")
 		home = root
 	}
 	args = append(args, "--unsetenv", "CODEX_HOME", "--setenv", "PAO_AGENT_TOKEN", p.Name,
