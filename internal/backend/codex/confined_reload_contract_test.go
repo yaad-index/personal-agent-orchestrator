@@ -5,6 +5,7 @@ package codex
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -52,7 +53,7 @@ func (b *renewalBuild) handle(t *testing.T, w http.ResponseWriter, r *http.Reque
 		writeFixtureReply(w, "background")
 		return true
 	}
-	if role == "reader" {
+	if role != "writer" {
 		if b.issued.CompareAndSwap(false, true) {
 			if auth != "Bearer "+old {
 				t.Error("reader already renewed before build")
@@ -96,4 +97,53 @@ func requireBuildInterruption(t *testing.T, home string) {
 		}
 		return failures == 1 && len(messages) == 3 && messages[0] == "reader-first" && messages[1] == "reader-initial-answer" && messages[2] == "reader-expired"
 	}, 25*time.Second, 150*time.Millisecond)
+}
+
+func TestNativeTwoReaders(t *testing.T) {
+	runRenewal(t, twoReaders)
+}
+
+type renewalReader struct {
+	role, home, chat, id string
+	policy               core.Egress
+	pane                 fixtureTmux
+	server               *remoteSession
+	binding              workerBinding
+	build                renewalBuild
+	lookups, decisions   atomic.Int32
+}
+
+func (r *renewalReader) checkBuild(t *testing.T, interrupted bool) {
+	t.Helper()
+	if interrupted {
+		requireBuildInterruption(t, r.home)
+		require.True(t, r.binding.matchesStatus(t, r.server.socket, r.id, "systemError"))
+		require.False(t, r.binding.matches(t, r.server.socket, r.id))
+		require.Zero(t, r.build.accepted.Load())
+	} else {
+		require.Equal(t, r.id, renewalRollout(t, r.home, r.role+"-expired", r.role+"-renewed-answer"))
+		require.Equal(t, int32(1), r.build.accepted.Load())
+		require.True(t, r.binding.matches(t, r.server.socket, r.id))
+	}
+	require.Equal(t, int32(1), r.decisions.Load())
+	work := filepath.Join(filepath.Dir(r.home), "work")
+	code, err := os.ReadFile(filepath.Join(work, "result.py"))
+	require.NoError(t, err)
+	require.Equal(t, workerSource, string(code))
+	builds, err := os.ReadFile(filepath.Join(work, "builds"))
+	require.NoError(t, err)
+	require.Equal(t, "passed\n", string(builds))
+}
+
+func requireWorkerConversation(t *testing.T, home, role string) {
+	t.Helper()
+	entries, err := mirror.Replay(filepath.Dir(home), Reader{})
+	require.NoError(t, err)
+	var messages []string
+	for _, entry := range entries {
+		if entry.Kind == core.KindMessage {
+			messages = append(messages, entry.Text)
+		}
+	}
+	require.Equal(t, []string{role + "-first", role + "-initial-answer", role + "-expired", role + "-renewed-answer"}, messages)
 }

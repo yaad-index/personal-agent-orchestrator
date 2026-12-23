@@ -714,6 +714,16 @@ It does not enforce per-role destinations in production, establish
 how long the reader will retry or test writer loss. The shared login
 remains readable by trusted worker processes. ADR 0123 still applies.
 
+Run `-run '^TestNativeTwoReaders$'` to add a second active reader.
+The model waits for all three workers to submit requests with the
+original login, including a completed build result from each reader.
+The issuer waits for two denied renewal attempts from **each** reader
+before releasing the writer's only replacement. Each reader has its
+own gate, egress route, tmux pane and workspace. The test checks one
+approval and one build per reader. Replay must yield exactly that
+worker's two prompts and two answers in the original thread.
+The same synthetic routing and trusted-worker limitations apply.
+
 ### Writer exit with a completed build awaiting acknowledgment (#611)
 
 Use the #609 command with `-run '^TestNativeWriterExit$'`. The fixture
