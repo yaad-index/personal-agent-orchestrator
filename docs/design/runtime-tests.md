@@ -151,6 +151,22 @@ in the pinned CLI. This check compares the reported session identity.
 It cannot establish consent, continued provider access or exclusive
 renewal ownership. Only the trial uses this managed launch path.
 
+For this writable worker, the adapter requests `config/read` for the
+launch directory over the same connection. It checks the native ChatGPT
+provider and file store, the required local PAO MCP server and its
+bearer environment variable name, and the absence of additional servers,
+custom providers and plugins. The check compares the reported permission
+profile with the expected binary and workspace paths, requires disabled
+shell networking and verifies the shell environment, snapshots, hooks,
+memory and web search settings used by the trial.
+
+The native trial also repeats the inspection with a different expected
+server name, endpoint and binary path. Each must fail. This check covers
+the effective settings reported by Codex 0.179.0. It neither verifies the
+bearer value nor restricts operator-selected MCP servers in ordinary
+configured sessions. The existing managed hook and runtime probes still
+check actual tool execution.
+
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
 and gate failures apply as in the configured test above.

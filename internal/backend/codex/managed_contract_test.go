@@ -75,6 +75,15 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool
 		other = m.gateInspection
 		other.account.workspace = "other-workspace"
 		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.url += "/other"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.server = "other"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.binary = "/different/codex"
+		require.False(t, other.verify(t.Context(), p.Workdir))
 		wrong := *m.owner
 		wrong.native = wrong.pao
 		check := m.gateInspection
@@ -98,6 +107,7 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	_, err := os.Lstat(system)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	dir := t.TempDir()
+	m.config = workerConfig{server: l.MCPServer, url: l.MCPURL, binary: m.native}
 	m.gate, err = launchGate(p, l)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.toml"), m.gate.policy(), 0600))

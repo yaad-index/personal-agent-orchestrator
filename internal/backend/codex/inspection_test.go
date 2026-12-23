@@ -28,7 +28,7 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
 	name := strings.Repeat("a", 64)
 	path := filepath.Join(dir, name)
-	g := &gateInspection{account: fixtureWorkerAccount, checkPeer: func(net.Conn) bool { return true }, gate: fixtureGate(), socket: filepath.Join(dir, "rpc.sock")}
+	g := &gateInspection{config: fixtureWorkerConfig, account: fixtureWorkerAccount, checkPeer: func(net.Conn) bool { return true }, gate: fixtureGate(), socket: filepath.Join(dir, "rpc.sock")}
 	require.NoError(t, os.Symlink(fmt.Sprintf("/tmp/codex-daemon-%d/%s", os.Getuid(), name), g.socket))
 	listener, err := net.Listen("unix", path)
 	require.NoError(t, err)
@@ -38,10 +38,12 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 			return
 		}
 		defer func() { _ = c.Close() }()
-		for _, method := range []string{"initialize", "initialized", "hooks/list", "account/read", "thread/list"} {
+		for _, method := range []string{"initialize", "initialized", "hooks/list", "account/read", "config/read", "thread/list"} {
 			var msg struct {
 				ID, Method string
 				Params     struct {
+					Cwd            string
+					IncludeLayers  *bool
 					Cwds           []string
 					RefreshToken   *bool
 					ModelProviders []string
@@ -61,6 +63,12 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 				}
 				reply()
 				result = json.RawMessage(managedGateJSON)
+			}
+			if method == "config/read" {
+				if msg.Params.Cwd != "/work" || msg.Params.IncludeLayers == nil || *msg.Params.IncludeLayers {
+					return
+				}
+				result = json.RawMessage(fixtureConfigResponse)
 			}
 			if method == "thread/list" {
 				if msg.Params.ModelProviders == nil || len(msg.Params.ModelProviders) != 0 || msg.Params.Limit != 2 {
