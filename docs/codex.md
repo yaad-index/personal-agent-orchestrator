@@ -188,6 +188,13 @@ stops with a login command. The **Agents** page also shows it under
 **Sign-in help**. Run the exact command as the service user in a private
 terminal. Keep any workspace option pao supplied.
 
+When startup leaves the agent stopped with a login problem, pao sends
+a private notice to the node operators, including for a start triggered
+by scheduled work. The notice names the agent and points to **Sign-in
+help**. It omits the login command and provider output. Repeated starts
+during the same outage give one notice per agent until a launch succeeds
+or the daemon restarts.
+
 On the node, run `pao agent workdir research` or expand **Working directory**
 on the agent card to find the project folder. Add the agent's role to
 `AGENTS.md` there. If the project uses `AGENTS.override.md`, set

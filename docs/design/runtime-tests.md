@@ -93,6 +93,19 @@ go test -race -tags contract,spike -count=3 -v -run '^TestManagedConfiguredGate$
 
 This Linux trial runs the assigned-home auto and skip workflow with a
 private app-server and a native `codex --remote` client in tmux.
+The adapter builds both commands from the profile. The server takes
+the lease before its native login check. The adapter sends the model
+and permission settings to the server
+and waits up to 160 short polls for its socket before starting the TUI.
+The ordinary command without mounted project settings exits immediately
+for this managed launch. Only the trial supplies a worker socket and lease directory.
+
+Use a model the installed CLI can start without a migration prompt.
+With CLI 0.179.0 and synthetic provider responses, the managed pair of
+auto and skip trials passed with `--model gpt-6.1-sol` and with
+`-m gpt-6.2-sol`. Selecting `gpt-5.4` showed a replacement prompt
+before the turn could proceed. Pao did not approve that change.
+
 PAO creates the missing `/etc/codex` mount point inside the agent namespace,
 preserves neighboring entries, hides the staging directory and makes both
 the policy and its parent read-only. The daemon socket directory is private.
@@ -109,6 +122,11 @@ the same socket before and after each inspection. The first successful
 inspection binds subsequent checks to that socket. Each check has an
 eight-second deadline and accepts responses up to 1 MiB. It sends no
 hook approval keys.
+
+The auto trial checks readiness again with the selected rollout, stops
+the fixture server and verifies that PAO refuses a follow-up message.
+The remote client can remain open after the server exits. The skip
+trial retains the normal shutdown path.
 
 On the same connection the adapter asks `thread/list` for interactive
 threads across all providers and working directories. A fresh worker
@@ -134,7 +152,9 @@ It verifies the server and its parent run that native binary, and that
 the client's parent is the PAO process named in the host's confinement
 PID file. It pins the three PIDs and their start times across checks.
 The native trial rejects a different binary, a different confinement
-PID and a stale server start time on the same socket.
+PID and a stale server start time on the same socket. After the control
+plane closes the tmux session, the trial checks that the app-server,
+TUI and namespace reaper no longer have live executables in `/proc`.
 
 This check requires a trusted host PID file, a private socket directory
 and access to the relevant host `/proc` entries. It verifies the peer
@@ -1078,6 +1098,10 @@ exact command rules. The test checks the build, native tool discovery,
 completion through MCP, transcript replay, archival and harvested code.
 Canceling during startup must prevent delivery and leave no rollout or
 result file. Both cases check worker removal and token revocation.
+The test checks the archived task, harvest manifest and each harvested
+file for the original and renewed synthetic access and refresh tokens
+and the worker's pao token. This checks what the fixture leaves behind.
+It cannot prevent trusted code from writing sensitive data into its output.
 
 This exercises the dispatcher with a test launcher. Production recipe
 admission, daemon restart and live subscription behavior remain unverified.

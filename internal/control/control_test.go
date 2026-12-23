@@ -308,6 +308,19 @@ func (erroringHas) HasSession(context.Context, string) (bool, error) {
 	return true, errors.New("tmux unreachable")
 }
 
+func TestReleaseIfGoneRequiresConfirmedAbsence(t *testing.T) {
+	ft := &fakeTerm{sessions: map[string]bool{"a": true}}
+	var stopped []string
+	hook := WithOnStop(func(a string) { stopped = append(stopped, a) })
+	p := New(ft, hook)
+	assert.False(t, p.ReleaseIfGone(t.Context(), "a"))
+	assert.False(t, New(erroringHas{ft}, hook).ReleaseIfGone(t.Context(), "b"))
+	assert.Empty(t, stopped)
+	assert.True(t, p.ReleaseIfGone(t.Context(), "b"))
+	assert.Equal(t, []string{"b"}, stopped)
+	assert.Empty(t, ft.killed)
+}
+
 func TestAnErrorAskingIsNotAlive(t *testing.T) {
 	assert.False(t, New(erroringHas{&fakeTerm{}}).Alive(context.Background(), "a"), "a question that cannot be answered is not a yes")
 }
