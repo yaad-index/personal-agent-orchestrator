@@ -128,6 +128,12 @@ func TestARunThatCannotStartSafelyNeverStarts(t *testing.T) {
 	r.Resolve = func(string) ([]byte, error) { return nil, nil }
 	_, err = r.Run(context.Background(), Run{Target: target(), Argv: []string{"uptime"}})
 	assert.ErrorContains(t, err, "empty")
+
+	_, err = r.Run(context.Background(), Run{Target: target(), Argv: []string{"uptime"}, Resolve: func(string) ([]byte, error) { return nil, errors.New("not this version's key") }})
+	assert.ErrorContains(t, err, "not this version's key", "a run's own resolver takes the runner's place")
+	r.Resolve = nil
+	_, err = r.Run(context.Background(), Run{Target: target(), Argv: []string{"uptime"}})
+	assert.ErrorContains(t, err, "no way to resolve")
 }
 
 func TestARunPastItsTimeIsEndedWithEverythingItStarted(t *testing.T) {

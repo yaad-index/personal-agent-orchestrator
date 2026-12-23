@@ -642,8 +642,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// A run's key and host keys live in a directory of its own for the run
 	// alone; at start no run is under way, so whatever is left is swept.
 	runner := &hostexec.Runner{
-		SSH: opts.ExecSSH,
-		Dir: filepath.Join(cfg.Orchestrator.StateDir, "exec"), Resolve: grantKeys(cfg.Orchestrator, secretValues),
+		SSH:  opts.ExecSSH,
+		Dir:  filepath.Join(cfg.Orchestrator.StateDir, "exec"),
 		Live: execCaps(live),
 	}
 	if err := runner.Sweep(); err != nil {
@@ -672,21 +672,21 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The task an agent runs is known once the task service is; the scopes
 	// read it only when a call is made.
 	var taskTags func(agent string) ([]string, bool)
-	execScopes := liveScopes(perConfig(live, func(o config.Orchestrator) *scopes {
-		return newScopes(o, auth, func(agent string) ([]string, bool) {
+	link := &standingLink{}
+	versions := perConfig(live, versionParts{reg: reg, auth: auth, inEffect: egressPl.modeInEffect, standing: link, secrets: secretValues,
+		taskTags: func(agent string) ([]string, bool) {
 			if taskTags == nil {
 				return nil, false
 			}
 			return taskTags(agent)
-		})
-	}))
+		}}.of)
 	// An agent's own files, in its working directory and its inbox, are its
 	// own (ADR-0085, ADR-0086).
 	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids),
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
-	gt := &gate.Gate{Policy: policy, Asker: pending, Live: gateSettings(live),
-		Grants: execScopes, Owned: owned,
-		Mode: egressPl.modeInEffect(modeOf(reg, orch)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
+	gt := &gate.Gate{Policy: policy, Asker: pending, Live: func() gate.Settings { return versions().gate },
+		Owned: owned,
+		Mode:  egressPl.modeInEffect(modeOf(reg, orch)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
 	// An upstream's confirmation forms are put to the operator as the gate's
 	// questions, for this once alone (ADR-0103).
 	for _, u := range upstreams {
@@ -771,7 +771,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		t, ok := tasks.RunOf(agent)
 		return t.Tags, ok
 	}
-	execs := &execer{o: orch, scopes: execScopes, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
+	execs := &execer{version: func() execVersion { return versions().exec }, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
 		workdir: func(agent string) (string, bool) {
 			p, _, ok := reg.Lookup(agent)
 			return p.Workdir, ok
@@ -879,7 +879,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}()
 	// A task's standing authorization (ADR-0062), set before any surface
 	// serves, so no call is decided without it.
-	gt.Standing = standingIn(live, tasks, dispatcher.PauseRun)
+	link.runs, link.pause = tasks, dispatcher.PauseRun
 	runOfTasks := tasks.RunOf
 	runOf.Store(&runOfTasks)
 	notifyLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)

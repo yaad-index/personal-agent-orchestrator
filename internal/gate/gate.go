@@ -242,6 +242,11 @@ type Settings struct {
 	AutoAllow  map[Risk]bool
 	AskTimeout time.Duration
 	Groups     []Group
+	// Mode, Grants and Standing, when set, take the place of the gate's own
+	// for the decision, from the same configuration as the rest.
+	Mode     func(agent string) core.Mode
+	Grants   Grants
+	Standing Standing
 }
 
 // current is the gate as one decision sees it: with the settings in effect
@@ -253,6 +258,15 @@ func (g *Gate) current() *Gate {
 	s := g.Live()
 	c := *g
 	c.AutoAllow, c.AskTimeout, c.Groups = s.AutoAllow, s.AskTimeout, s.Groups
+	if s.Mode != nil {
+		c.Mode = s.Mode
+	}
+	if s.Grants != nil {
+		c.Grants = s.Grants
+	}
+	if s.Standing != nil {
+		c.Standing = s.Standing
+	}
 	return &c
 }
 

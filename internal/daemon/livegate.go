@@ -3,10 +3,13 @@ package daemon
 import (
 	"sync"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 // orchestrator gives the node-level configuration in effect, read at each
@@ -33,11 +36,42 @@ func perConfig[T any](live *config.Live, make func(config.Orchestrator) T) func(
 	}
 }
 
-// gateSettings gives the gate the settings of the configuration in effect:
-// its auto-allowed risks, its ask timeout, and the node's and the tags'
-// danger groups (ADR-0120 point 5).
-func gateSettings(live *config.Live) func() gate.Settings { return perConfig(live, settingsOf) }
+// fixed is an orchestrator that is always o: one configuration, read as
+// the live one is.
+func fixed(o config.Orchestrator) orchestrator { return func() config.Orchestrator { return o } }
 
+// version is what one gate decision and one exec run take from one
+// configuration, so neither mixes two (ADR-0120 point 4).
+type version struct {
+	gate gate.Settings
+	exec execVersion
+}
+
+// versionParts are what a version is made with beside the configuration.
+type versionParts struct {
+	reg      *registry.Registry
+	auth     access.Authorizer
+	taskTags func(agent string) ([]string, bool)
+	// inEffect narrows a mode by the agent's confinement; nil for none.
+	inEffect func(func(agent string) core.Mode) func(agent string) core.Mode
+	standing *standingLink
+	secrets  map[string]string
+}
+
+func (p versionParts) of(o config.Orchestrator) version {
+	sc := newScopes(o, p.auth, p.taskTags)
+	mode := modeOf(p.reg, fixed(o))
+	if p.inEffect != nil {
+		mode = p.inEffect(mode)
+	}
+	s := settingsOf(o)
+	s.Mode, s.Grants, s.Standing = mode, sc, standingFor(o, p.standing, p.standing.pauseRun)
+	return version{gate: s, exec: execVersion{o: o, scopes: sc, keys: grantKeys(o, p.secrets)}}
+}
+
+// settingsOf are the gate's settings of a configuration: its auto-allowed
+// risks, its ask timeout, and the node's and the tags' danger groups
+// (ADR-0120 point 5).
 func settingsOf(o config.Orchestrator) gate.Settings {
 	auto := make(map[gate.Risk]bool, len(o.Gate.AutoAllow))
 	for _, r := range o.Gate.AutoAllow {

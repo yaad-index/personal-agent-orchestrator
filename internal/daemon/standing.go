@@ -35,18 +35,34 @@ type standing struct {
 	toolTags map[string][]string
 }
 
-// liveStanding is the standing authorization of the configuration in
-// effect: the tags it clears and the tags of each tool it offers.
-type liveStanding func() *standing
-
-// Covers implements gate.Standing.
-func (l liveStanding) Covers(ctx context.Context, agent, tool string) (gate.Coverage, string) {
-	return l().Covers(ctx, agent, tool)
+// standingLink is the task service and the dispatcher's pause, for a
+// standing authorization made before either exists; until they are linked
+// no run is found, so nothing is covered.
+type standingLink struct {
+	runs  standingRuns
+	pause func(ctx context.Context, id, tag string)
 }
 
-// standingIn is the standing authorization of the configuration in effect.
-func standingIn(live *config.Live, runs standingRuns, pause func(ctx context.Context, id, tag string)) liveStanding {
-	return liveStanding(perConfig(live, func(o config.Orchestrator) *standing { return standingFor(o, runs, pause) }))
+// RunOf implements standingRuns.
+func (l *standingLink) RunOf(agent string) (task.Task, bool) {
+	if l.runs == nil {
+		return task.Task{}, false
+	}
+	return l.runs.RunOf(agent)
+}
+
+// Unauthorized implements standingRuns.
+func (l *standingLink) Unauthorized(t task.Task) (string, bool) {
+	if l.runs == nil {
+		return "", false
+	}
+	return l.runs.Unauthorized(t)
+}
+
+func (l *standingLink) pauseRun(ctx context.Context, id, tag string) {
+	if l.pause != nil {
+		l.pause(ctx, id, tag)
+	}
 }
 
 // standingFor is the node's standing authorization: over every tool pao

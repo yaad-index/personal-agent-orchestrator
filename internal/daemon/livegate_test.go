@@ -10,6 +10,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 func groupNames(gs []gate.Group) []string {
@@ -25,7 +26,8 @@ func TestTheGateReadsTheSettingsOfTheConfigurationInEffect(t *testing.T) {
 		Gate: config.Gate{AutoAllow: []string{"read"}, AskTimeout: time.Minute},
 	}}
 	live := config.NewLive(before)
-	settings := gateSettings(live)
+	versions := perConfig(live, versionParts{reg: registry.New(), standing: &standingLink{}}.of)
+	settings := func() gate.Settings { return versions().gate }
 	s := settings()
 	assert.Equal(t, map[gate.Risk]bool{gate.RiskRead: true}, s.AutoAllow)
 	assert.Equal(t, time.Minute, s.AskTimeout)
@@ -46,6 +48,3 @@ func TestTheGateReadsTheSettingsOfTheConfigurationInEffect(t *testing.T) {
 	assert.Equal(t, hostexec.Caps{Timeout: time.Second, MaxOutput: 7, Concurrent: 3}, execCaps(live)())
 	assert.Contains(t, launchFor(live, "/bin/pao", "/home/a")().Hook, "--within=2m30s", "an agent starting now waits by the ask timeout in effect")
 }
-
-// fixed is an orchestrator that is always o.
-func fixed(o config.Orchestrator) orchestrator { return func() config.Orchestrator { return o } }
