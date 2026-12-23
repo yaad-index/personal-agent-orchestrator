@@ -73,9 +73,10 @@ type Service struct {
 	// TaskAdmin says whether a tag's bundle marks it a task-admin tag, read
 	// afresh (ADR-0071 point 1). Nil marks none.
 	TaskAdmin func(tag string) bool
-	// Priorities are the node's task priorities (ADR-0113); empty is
+	// Priorities gives the node's task priorities (ADR-0113), read at each
+	// use so a reload is seen (ADR-0120 point 4); nil or empty is
 	// DefaultPriorities.
-	Priorities Priorities
+	Priorities func() Priorities
 
 	// mu serialises read-modify-write of one task file.
 	mu sync.Mutex

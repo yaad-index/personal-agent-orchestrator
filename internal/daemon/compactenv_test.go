@@ -39,7 +39,7 @@ func compactTestEnv(t *testing.T, state core.State) (compactEnv, *registry.Regis
 	require.NoError(t, reg.SetState("b", state))
 	quiet := gate.NotifyFunc(func(context.Context, string) error { return nil })
 	return compactEnv{gauge: &compact.Gauge{}, reg: reg, gates: gate.NewPending(quiet), menus: prompt.NewPending(quiet),
-		plane: control.New(paneTerm{pane: "working"}), label: "[note]", quiet: time.Minute, now: time.Now}, reg
+		plane: control.New(paneTerm{pane: "working"}), label: func() string { return "[note]" }, quiet: time.Minute, now: time.Now}, reg
 }
 
 func TestAPendingQuestionAboutTheAgentAloneHoldsItsCompaction(t *testing.T) {

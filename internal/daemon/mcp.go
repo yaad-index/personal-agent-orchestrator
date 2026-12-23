@@ -29,7 +29,7 @@ import (
 // to, so the access seam and the approval gate decide here exactly as there.
 type mcpOps struct {
 	reg        *registry.Registry
-	thresholds registry.Thresholds
+	thresholds func() registry.Thresholds
 	recipes    func() (*recipe.Set, error)
 	mgr        *temp.Manager
 	store      *harvest.Store
@@ -58,7 +58,7 @@ func (o mcpOps) Agents() []mcpsrv.AgentInfo {
 			info.Temporary = true
 			info.Recipe = a.Temp.Info.Recipe
 			info.Channel = a.Temp.Info.Channel
-			info.Flag = string(a.Temp.Flag(now, o.thresholds))
+			info.Flag = string(a.Temp.Flag(now, thresholdsOf(o.thresholds)))
 		}
 		out = append(out, info)
 	}

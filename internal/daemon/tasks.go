@@ -333,12 +333,12 @@ func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent strin
 // quiet.
 type taskLiveness struct {
 	reg        *registry.Registry
-	thresholds registry.Thresholds
+	thresholds func() registry.Thresholds
 }
 
 func (l taskLiveness) Stalled(agent string) bool {
 	v, ok := l.reg.TempOf(agent)
-	return ok && v.Flag(time.Now(), l.thresholds) == registry.FlagIdle
+	return ok && v.Flag(time.Now(), thresholdsOf(l.thresholds)) == registry.FlagIdle
 }
 
 // taskResponsiveness says whether a task's one-off waits on the operator or
@@ -397,8 +397,9 @@ type taskNoticeTo interface {
 // written to the task, so a failed notice is not itself a change.
 func notifyOwner(to taskNoticeTo, operators interface {
 	NotifyOperators(ctx context.Context, m core.Message) (core.Message, error)
-}, label string) func(ctx context.Context, owner, body string) {
+}, notice func() string) func(ctx context.Context, owner, body string) {
 	return func(ctx context.Context, owner, body string) {
+		label := notice()
 		text := label + " " + body
 		if s, err := access.ParseSubject(owner); err == nil && s.Kind == access.KindAgent {
 			why := "which is not running"
@@ -588,23 +589,26 @@ func upstreamOAuth(oa config.UpstreamOAuth, o config.Orchestrator, fromEnv map[s
 // and is not a server's, a provider's or an exec host's credential, which to
 // a task is not configured (ADR-0053 point 1, ADR-0057 point 3, ADR-0064 point
 // 4).
-func taskHasSecret(o config.Orchestrator) func(name string) bool {
+func taskHasSecret(o orchestrator) func(name string) bool {
 	return func(name string) bool {
-		return o.ForAgents(name)
+		return o().ForAgents(name)
 	}
 }
 
 // taskSecretTags are the tags a task must carry one of to name a secret
 // (ADR-0044 point 2); none for a secret that sets none.
-func taskSecretTags(o config.Orchestrator) func(name string) []string {
+func taskSecretTags(o orchestrator) func(name string) []string {
 	return func(name string) []string {
-		s, _ := o.Secret(name)
+		s, _ := o().Secret(name)
 		return s.Tags
 	}
 }
 
-// taskPriorities are the node's task priorities as the task service keeps
-// them (ADR-0113).
-func taskPriorities(o config.Orchestrator) task.Priorities {
-	return task.Priorities{Order: o.Priorities.Order(), Exempt: o.Priorities.Exempt(), Default: o.Priorities.Default}
+// taskPriorities gives the node's task priorities in effect, as the task
+// service keeps them (ADR-0113).
+func taskPriorities(o orchestrator) func() task.Priorities {
+	return func() task.Priorities {
+		p := o().Priorities
+		return task.Priorities{Order: p.Order(), Exempt: p.Exempt(), Default: p.Default}
+	}
 }

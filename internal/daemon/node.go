@@ -30,7 +30,7 @@ import (
 
 // nodeInfo is what the node is and the agents it holds, for the management
 // UI's node page.
-func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.AgentModeJSON, bool), defaults core.Tools) func() local.NodeJSON {
+func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools) func() local.NodeJSON {
 	build := buildRevision()
 	return func() local.NodeJSON {
 		out := local.NodeJSON{Node: node, Build: build, Agents: []local.NodeAgentJSON{}}
@@ -48,7 +48,7 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.Agen
 					na.Workdir = dir
 				}
 				na.LoginIssue = builtin.Table().LoginIssue(a.Profile)
-				na.BuiltinTools = builtinTools(a.Profile, defaults)
+				na.BuiltinTools = builtinTools(a.Profile, defaults())
 			}
 			if m, ok := mode(a.Profile.Name); ok {
 				na.Mode, na.ModeSet, na.ModeFrom, na.ModeUnconfined = m.Mode, m.Set, m.From, m.Unconfined
@@ -128,7 +128,7 @@ func recipeFailuresOf(dir string, m *temp.Manager) func() ([]local.RecipeFailure
 }
 
 // recipesOf is the recipes a temporary agent can be spawned from, for the UI.
-func recipesOf(m *temp.Manager, defaults core.Tools) func() ([]local.RecipeJSON, error) {
+func recipesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.RecipeJSON, error) {
 	return func() ([]local.RecipeJSON, error) {
 		out := []local.RecipeJSON{}
 		if m == nil || m.Recipes == nil {
@@ -144,7 +144,7 @@ func recipesOf(m *temp.Manager, defaults core.Tools) func() ([]local.RecipeJSON,
 			if tags == nil {
 				tags = []string{}
 			}
-			out = append(out, local.RecipeJSON{Name: n, Description: r.Description, Backend: r.Profile.Backend, Tags: tags, BuiltinTools: builtinTools(r.Profile, defaults)})
+			out = append(out, local.RecipeJSON{Name: n, Description: r.Description, Backend: r.Profile.Backend, Tags: tags, BuiltinTools: builtinTools(r.Profile, defaults())})
 		}
 		return out, nil
 	}
@@ -207,7 +207,7 @@ func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store, governor 
 		}
 		// A recipe that cannot be read is shown on the recipes page; it does not
 		// keep the agents' and grants' tags from being offered.
-		recipes, err := recipesOf(m, core.Tools{})()
+		recipes, err := recipesOf(m, func() core.Tools { return core.Tools{} })()
 		if err != nil {
 			slog.Warn("tags: the recipes could not be read, so their tags are not offered", "error", err)
 		}
@@ -342,7 +342,7 @@ func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, g
 				get(t).Agents = append(get(t).Agents, a.Profile.Name)
 			}
 		}
-		recipes, err := recipesOf(m, core.Tools{})()
+		recipes, err := recipesOf(m, func() core.Tools { return core.Tools{} })()
 		if err != nil {
 			slog.Warn("tags: the recipes could not be read, so what they carry is not shown", "error", err)
 		}

@@ -699,10 +699,13 @@ func TestListShowsTheFlagAndNeverKills(t *testing.T) {
 
 func TestListUsesConfiguredThresholds(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	e.m.Thresholds = registry.Thresholds{UnusedAfter: time.Minute, IdleAfter: time.Minute}
+	th := registry.Thresholds{UnusedAfter: time.Minute, IdleAfter: time.Minute}
+	e.m.Thresholds = func() registry.Thresholds { return th }
 	e.spawn(t, "a")
 	*e.now = e.now.Add(2 * time.Minute)
 	assert.Equal(t, registry.FlagUnused, e.m.List()[0].Flag)
+	th = registry.Thresholds{UnusedAfter: time.Hour, IdleAfter: time.Hour}
+	assert.Equal(t, registry.FlagActive, e.m.List()[0].Flag, "the thresholds are read at each listing, so a reload is seen")
 }
 
 func TestSpawnRefusesAProfileTheNodeCannotRunBeforeStartingAnything(t *testing.T) {

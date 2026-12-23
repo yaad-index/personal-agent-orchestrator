@@ -22,7 +22,7 @@ func TestAServersSecretIsNeverATasks(t *testing.T) {
 		Secrets:      []config.Secret{{Name: "srv", File: file}, {Name: "task", Env: "TASK_SECRET"}},
 		MCPUpstreams: []config.MCPUpstream{{Name: "s", URL: "https://mcp.example", Secret: "srv"}},
 	}
-	has := taskHasSecret(o)
+	has := taskHasSecret(fixed(o))
 	assert.True(t, has("task"))
 	assert.False(t, has("srv"), "a task naming a server's secret is told there is no such secret")
 	assert.False(t, has("missing"))

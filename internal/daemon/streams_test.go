@@ -339,7 +339,7 @@ func TestACompactionRecordIsShownInTheAgentsOutputMarkedAsPaos(t *testing.T) {
 	r := newStreamRig(t)
 	require.NoError(t, r.sc.SetStream("bee", "chat", core.LevelLog, "alice"))
 	rec := compact.Record{Agent: "bee", Started: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Trigger: compact.Due, Before: 90, After: 20, Done: true}
-	compactLog(context.Background(), r.layer, r.sc.views, 1)(rec)
+	compactLog(context.Background(), r.layer, r.sc.views, func() int { return 1 })(rec)
 	r.other.mu.Lock()
 	got := append([]core.Message(nil), r.other.got...)
 	r.other.mu.Unlock()

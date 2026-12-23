@@ -114,7 +114,7 @@ func TestARecipeWhoseSkillsAreNotInTheNodesSourceFailsTheLoad(t *testing.T) {
 
 func TestASpawnWhoseTagsCarrySkillsNeedsAnInstructionsFile(t *testing.T) {
 	o := config.Orchestrator{Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
-	check := tempProfileCheck(o)
+	check := tempProfileCheck(fixed(o))
 	p := skilled("t", "", "books")
 	p.Backend = "claude-code"
 	assert.NoError(t, check(p))

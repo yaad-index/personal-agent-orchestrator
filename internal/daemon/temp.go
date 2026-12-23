@@ -53,8 +53,9 @@ func checkProfile(p core.Profile) error {
 // comes from a recipe, which may name an account this node does not have or
 // ask its backend for what it cannot do; it is refused then as a profile file
 // is refused at load.
-func tempProfileCheck(o config.Orchestrator) func(core.Profile) error {
+func tempProfileCheck(live orchestrator) func(core.Profile) error {
 	return func(p core.Profile) error {
+		o := live()
 		if err := checkProfile(p); err != nil {
 			return err
 		}
