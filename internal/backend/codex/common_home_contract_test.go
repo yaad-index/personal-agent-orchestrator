@@ -213,9 +213,13 @@ func runCommonHome(t *testing.T, bin string, layout historyLayout, expiry *paire
 		read["new-"+prompt] = make(chan struct{})
 	}
 	key := rand.Text()
+	if expiry != nil && expiry.proactive {
+		key = nearExpiryBearer()
+	}
 	env := subscriptionEnv(t, left, key, "fixture", commonProvider(t, key, prompts, read, expiry), nil)
+	var issuer string
 	if expiry != nil {
-		env = append(env, expiry.issuer(t))
+		issuer = expiry.issuer(t)
 	}
 	home := filepath.Join(left.Transcript.Path, "live")
 	cfg := `check_for_update_on_startup=false
@@ -243,7 +247,11 @@ approval_policy="never"
 			require.NoError(t, os.WriteFile(filepath.Join(roots[p.Name], "config.toml"), []byte(cfg+trust), 0600))
 			require.NoError(t, os.Symlink("/opt/login/auth.json", filepath.Join(roots[p.Name], "auth.json")))
 		}
-		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], env, calls[p.Name], layout, expiry.reader(p.Name))
+		paneEnv := env[:len(env):len(env)]
+		if expiry != nil {
+			paneEnv = append(paneEnv, issuer+"?pane="+p.Name)
+		}
+		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], paneEnv, calls[p.Name], layout, expiry.reader(p.Name))
 	}
 	config := filepath.Join(home, "config.toml")
 	if layout == linkedLogin {
@@ -294,13 +302,19 @@ approval_policy="never"
 	for _, prefix := range []string{"", "again-"} {
 		for _, p := range profiles {
 			calls[p.Name].Store(0)
-			require.NoError(t, plane.Launch(ctx, p))
+		}
+		if expiry != nil && expiry.proactive && prefix == "" {
+			expiry.launchPair(t, ctx, plane, profiles, home)
+		} else {
+			for _, p := range profiles {
+				require.NoError(t, plane.Launch(ctx, p))
+			}
 		}
 		for _, p := range profiles {
 			require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prefix + prompts[p.Name]}))
 		}
 		failed := ""
-		if expiry != nil && prefix == "" && expiry.simultaneous {
+		if expiry != nil && !expiry.proactive && prefix == "" && expiry.simultaneous {
 			failed = expiry.failedPane(t, ctx, driver, profiles)
 		}
 		for _, p := range profiles {
@@ -567,14 +581,7 @@ command="cat > gated; %sgrep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions 
 		if k == "OPENAI_API_KEY" {
 			continue
 		}
-		if reader && k == "CODEX_REFRESH_TOKEN_URL_OVERRIDE" {
-			trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				t.Error("reader attempted its own exchange")
-				w.WriteHeader(http.StatusForbidden)
-			}))
-			t.Cleanup(trap.Close)
-			value = trap.URL + "/oauth/token"
-		}
+
 		if k == "SSL_CERT_FILE" {
 			args = append(args, "--ro-bind", value, "/opt/roots")
 			value = "/opt/roots"

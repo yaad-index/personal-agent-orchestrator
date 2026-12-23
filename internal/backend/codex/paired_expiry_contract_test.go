@@ -5,19 +5,23 @@ package codex
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
@@ -53,9 +57,59 @@ func TestNativeReaderReload(t *testing.T) {
 	require.Equal(t, int32(1), trial.retried.Load())
 }
 
+func TestNativeProactiveExpiry(t *testing.T) {
+	planPrerequisites(t)
+	bin := os.Getenv("PAO_TEST_CODEX_BIN")
+	if bin == "" {
+		t.Skip("requires native executable")
+	}
+	for _, simultaneous := range []bool{false, true} {
+		t.Run(fmt.Sprintf("simultaneous=%t", simultaneous), func(t *testing.T) {
+			e := &pairedExpiry{proactive: true, simultaneous: simultaneous, fresh: rand.Text()}
+			runCommonHome(t, bin, privateHistory, e)
+		})
+	}
+}
+
+// A synthetic bearer inside the pinned CLI's five-minute refresh window.
+func nearExpiryBearer() string {
+	claims := fmt.Sprintf(`{"exp":%d}`, time.Now().Add(3*time.Minute).Unix())
+	return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".fixture"
+}
+
+func (e *pairedExpiry) launchPair(t *testing.T, ctx context.Context, plane *control.Plane, profiles []core.Profile, home string) {
+	t.Helper()
+	saved := func() bool {
+		b, err := os.ReadFile(filepath.Join(home, "auth.json"))
+		var auth struct {
+			Tokens struct {
+				Access string `json:"access_token"`
+			}
+		}
+		return err == nil && json.Unmarshal(b, &auth) == nil && auth.Tokens.Access == e.fresh
+	}
+	if e.simultaneous {
+		done := make(chan error, len(profiles))
+		for _, p := range profiles {
+			go func() { done <- plane.Launch(ctx, p) }()
+		}
+		for range profiles {
+			assert.NoError(t, <-done)
+		}
+		require.Eventually(t, func() bool { return e.attempts.Load() == 2 && saved() }, 8*time.Second, 50*time.Millisecond)
+		return
+	}
+	for _, p := range profiles {
+		require.NoError(t, plane.Launch(ctx, p))
+		require.Eventually(t, saved, 8*time.Second, 50*time.Millisecond)
+		require.Equal(t, int32(1), e.attempts.Load())
+	}
+}
+
 type pairedExpiry struct {
 	result            chan struct{}
 	rejected, retried atomic.Int32
+	proactive         bool
 	simultaneous      bool
 	fresh             string
 	attempts          atomic.Int32
@@ -67,9 +121,16 @@ func (e *pairedExpiry) reader(name string) bool {
 	return e != nil && e.result != nil && name == "right"
 }
 
-// Both panes have already submitted the old bearer. In the staggered
+// Only reactive cases reject a foreground request. In the staggered
 // case the second 401 arrives after a successful reload is possible.
 func (e *pairedExpiry) expire(t *testing.T, w http.ResponseWriter, name string, old bool) bool {
+	if e.proactive {
+		// No provider 401 is needed to trigger a proactive refresh.
+		if old {
+			t.Error("foreground request used the original bearer")
+		}
+		return false
+	}
 	if !old {
 		e.once.Do(func() { close(e.updated) })
 		return false
@@ -90,6 +151,7 @@ func (e *pairedExpiry) expire(t *testing.T, w http.ResponseWriter, name string, 
 func (e *pairedExpiry) issuer(t *testing.T) string {
 	t.Helper()
 	duplicate := make(chan struct{})
+	var submitted sync.Map
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Token string `json:"refresh_token"`
@@ -100,6 +162,15 @@ func (e *pairedExpiry) issuer(t *testing.T) string {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		pane := r.URL.Query().Get("pane")
+		if e.reader(pane) {
+			t.Error("reader attempted its own exchange")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if _, repeat := submitted.LoadOrStore(pane, true); repeat || (pane != "left" && pane != "right") {
+			t.Error("expected at most one exchange per named pane")
+		}
 		switch e.attempts.Add(1) {
 		case 1:
 			// Hold the first reply until the peer has presented the same grant.
