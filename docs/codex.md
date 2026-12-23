@@ -75,9 +75,6 @@ profile fails if its native login is unavailable.
   defaults in the starter config. Review [Codex exclusions](multi-runtime.md#exclude-codex-tools)
   before clearing any restrictions your node requires.
 
-Put the agent's role in `AGENTS.md` in the project. If the project uses
-`AGENTS.override.md`, set `instructions` to that filename instead.
-
 ## 3. Create the agent
 
 For one agent, leave `account` unset. If you need a pinned workspace or
@@ -120,6 +117,18 @@ On a fresh home this first start prepares the private directory and
 stops with a login command. The **Agents** page also shows it under
 **Sign-in help**. Run the exact command as the service user in a private
 terminal. Keep any workspace option pao supplied.
+
+On the node, run `pao agent workdir research` or expand **Working directory**
+on the agent card to find the project folder. Add the agent's role to
+`AGENTS.md` there. If the project uses `AGENTS.override.md`, set
+`instructions` to that filename instead. Keep `CODEX_HOME` from the
+login command separate. It holds private Codex state.
+
+Pao supplies the MCP connection automatically. In a confined auto or
+skip session with an assigned home and an empty `.codex` directory,
+the driver provides a read-only `.codex/config.toml` inside the session.
+If the directory already contains files, pao preserves them and passes
+the connection on the command line.
 
 Complete the [device login](https://developers.openai.com/codex/auth/)
 yourself and check that status reports ChatGPT. Keep the one-time code
@@ -164,9 +173,15 @@ Ask for a short reply first. Then try this in a disposable project where
 > Create pao-check.txt containing only the word ready. Run
 > `cat pao-check.txt` and report what it printed. Leave all other files alone.
 
-Review any permission prompts. Verify the file yourself and inspect
-the session with `pao attach research --read-only`. Remove the test file
-when finished.
+Review any permission prompts. On the node, check that the file contains
+`ready`. On pao 0.19.0, use your explicit working directory.
+
+```sh
+workdir=$(pao agent workdir research) && cat "$workdir/pao-check.txt"
+```
+
+Inspect the session with `pao attach research --read-only`. Remove the
+test file when finished.
 
 ## 6. Run approved work unattended
 
@@ -203,9 +218,17 @@ and service permissions before leaving the agent unattended.
 | Login fails after signing in | Compare the service user, home and `/live` path with **Sign-in help**. Stop the agent, sign in again there and start it. |
 | Codex reached a usage limit | Inspect completed work before retrying. Check `pao budget` for the [account pause](budget.md). A previous balance can still be visible when Codex omits the latest figures. |
 | Codex could not finish the turn | Pao sends a notice to the agent’s stderr destinations when the live transcript records a terminal error. If authorization failed, check sign-in. Inspect the pane and any changes already made before retrying. Pao omits the provider’s error text and does not replay the interrupted input. |
+| Delivery fails a readiness check or pao leaves the pane running without adopting it | Inspect the pane and hook review. If you opened a second conversation in the same session, check completed work before running `pao agent restart research`. This archives the active transcripts and starts a fresh conversation. |
 | Startup times out | Attach to the pane. Check the hook review, model access and service PATH. After a template change, stop and start the agent and review the changed hook. |
 | The agent runs but cannot edit | Check the workspace option, real path, effective mode, model support for `apply_patch` and pao rules. |
 | The UI shows **stale link** after a daemon restart | Try a harmless granted tool. If it still fails, inspect the pane before restarting the agent. A restart starts a new conversation. Check completed actions before retrying. |
+
+Pao can deliver the first message before Codex creates a transcript.
+Once transcripts appear, pao needs one identifiable primary conversation
+in the agent's working directory. Native child threads can coexist with
+it. An incomplete transcript header can temporarily prevent delivery.
+Let Codex finish writing it before retrying. Avoid switching conversations
+inside a managed pane.
 
 See [compatibility and troubleshooting](multi-runtime.md#compatibility-and-troubleshooting)
 for more details.
