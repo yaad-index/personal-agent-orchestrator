@@ -675,7 +675,8 @@ approval_mode="approve"
 		require.NoError(t, err)
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
-		requireNoFixtureToken(t, string(raw), old, fresh, grant, replacement)
+		requireNoFixtureToken(t, string(raw), replacement)
+		requireNoFixtureToken(t, string(raw), old, fresh, grant)
 		if scheduled != nil {
 			requireNoFixtureToken(t, string(raw), scheduled.token)
 		}
