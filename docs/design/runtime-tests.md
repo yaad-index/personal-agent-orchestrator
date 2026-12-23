@@ -1074,6 +1074,10 @@ exact command rules. The test checks the build, native tool discovery,
 completion through MCP, transcript replay, archival and harvested code.
 Canceling during startup must prevent delivery and leave no rollout or
 result file. Both cases check worker removal and token revocation.
+The test checks the archived task, harvest manifest and each harvested
+file for the original and renewed synthetic access and refresh tokens
+and the worker's pao token. This checks what the fixture leaves behind.
+It cannot prevent trusted code from writing sensitive data into its output.
 
 This exercises the dispatcher with a test launcher. Production recipe
 admission, daemon restart and live subscription behavior remain unverified.
