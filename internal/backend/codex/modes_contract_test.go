@@ -20,12 +20,12 @@ import (
 )
 
 type modeTrial struct {
-	managedSocket      string
 	managed            func(*testing.T, core.Profile, backend.Launch, string, *confine.Spec, string) string
 	verify             func(*testing.T, core.Profile, bool) bool
 	mode               core.Mode
 	assigned           bool
 	home, socket       string
+	managedSocket      string
 	project, reference string
 	mcp                confine.Forward
 	settings           []string
