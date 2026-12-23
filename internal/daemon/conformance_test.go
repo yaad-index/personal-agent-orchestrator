@@ -368,3 +368,38 @@ echo "$PWD" > "mounted/$PAO_AGENT"
 		require.NoError(t, n.client.AgentAction(t.Context(), name, "stop"))
 	}
 }
+
+func TestAmbiguousRolloutBlocksDeliveryAndAdoption(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+	})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	pid := panePID(t, n, "research")
+	token := agentToken(t, n, "research")
+	p := n.cfg.Profiles[0]
+	const id = "00000000-0000-7000-8000-000000000000"
+	extra := filepath.Join(p.Transcript.Path, "live", "sessions", "rollout-"+id+".jsonl")
+	meta := `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"` + p.Workdir + `","source":"cli"}}` + "\n"
+	require.NoError(t, os.WriteFile(extra, []byte(meta), 0600))
+	rep, err := n.client.Post(ctx, "human", "blocked", "name", "research")
+	require.NoError(t, err)
+	require.Len(t, rep.Results, 1)
+	require.Contains(t, rep.Results[0].Error, "readiness")
+	n.restartInPlace(t)
+	require.Equal(t, pid, panePID(t, n, "research"))
+	require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
+	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
+	require.NotEqual(t, pid, panePID(t, n, "research"))
+	require.NoFileExists(t, extra)
+	rep, err = n.client.Post(ctx, "human", "fresh", "name", "research")
+	require.NoError(t, err)
+	require.Len(t, rep.Results, 1)
+	require.Empty(t, rep.Results[0].Error)
+	require.Equal(t, "echo: [human]: fresh", n.next(t).Text)
+}

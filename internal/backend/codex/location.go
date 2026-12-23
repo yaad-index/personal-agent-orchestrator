@@ -14,14 +14,32 @@ import (
 // LocateTranscript follows only the launch selected by prepare. Native
 // subagents can write their own rollouts alongside the interactive thread.
 func (Reader) LocateTranscript(dir string) (string, error) {
+	path, err := scanRollout(dir)
+	if err == nil && path == "" {
+		return "", os.ErrNotExist
+	}
+	return path, err
+}
+
+// A fresh CLI can accept the first message before creating a rollout.
+// Once any candidate exists, readiness requires a complete primary header.
+// The follower can keep waiting on os.ErrNotExist in either case.
+func scanRollout(dir string) (string, error) {
 	if err := privateDirs(dir); err != nil {
 		return "", err
 	}
 	base := filepath.Join(dir, "live", "sessions")
 	var found string
+	var candidate bool
 	err := filepath.WalkDir(base, func(path string, d os.DirEntry, err error) error {
+		if path == base && d == nil && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
+		}
+		if path == base && !d.IsDir() {
+			return errors.New("invalid codex sessions directory")
 		}
 		if d.IsDir() {
 			return nil
@@ -36,6 +54,7 @@ func (Reader) LocateTranscript(dir string) (string, error) {
 		if !d.Type().IsRegular() {
 			return errors.New("unexpected codex transcript file type")
 		}
+		candidate = true
 		primary, err := primaryRollout(dir, path)
 		if err != nil || !primary {
 			return err
@@ -49,7 +68,7 @@ func (Reader) LocateTranscript(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if found == "" {
+	if candidate && found == "" {
 		return "", os.ErrNotExist
 	}
 	return found, nil
