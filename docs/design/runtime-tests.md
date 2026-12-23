@@ -175,10 +175,22 @@ process IDs. The client does not own the writer lock. After teardown
 the host can lock the directory again. The ordinary suite checks a
 shared lock, a missing path, a symlink and a replacement directory.
 
-This advisory lock coordinates cooperating launchers only. An independent
-CLI can ignore it. The fixture keeps the original launch evidence in
-memory and uses a synthetic login. Durable account binding, restart
-adoption and renewal restrictions remain open under #599 and #600.
+After an idle turn the trial saves one digest in a private host file
+using PAO’s atomic state writer. It covers the host boot ID, process
+chain and start times, executable, socket and lease identities, profile
+owner, worker account, gate, MCP settings and primary rollout path.
+A second process receives the synthetic launch configuration on stdin.
+It discovers the primary rollout again and compares the live writer
+with the saved digest before the WebSocket handshake and after the
+inspection. The trial rejects another PAO user, a missing or linked
+record and a record with a different server start time.
+
+The state directory must remain trusted. The digest checks continuity
+and grants no authority to use an account. This advisory lock coordinates
+cooperating launchers only. An independent CLI can ignore it. The trial
+uses a synthetic login and restarts the inspector only. Full daemon
+adoption, consent and renewal restrictions remain open under #599 and
+#600.
 
 The adapter also calls `account/read` with `refreshToken=false` on
 the same connection after checking the hooks. The trial supplies the

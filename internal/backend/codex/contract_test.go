@@ -419,6 +419,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	p, l := fixture(t, home)
 	if modes != nil {
 		p.Mode = modes.mode
+		if modes.managed != nil {
+			p.User = "alice"
+		}
 		p.AssignedHome = modes.assigned
 		l.MCPURL = server.URL + "/mcp"
 		p.Workdir = filepath.Join(home, "work")
