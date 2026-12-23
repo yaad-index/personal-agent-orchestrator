@@ -100,9 +100,15 @@ The trial skips hosts where `/etc/codex` already exists. The launcher
 refuses to cover any existing entry there, including a dangling symlink.
 No policy or trust decision is written on the host.
 
-Before delivery and after the turn, the fixture checks the socket identity
-and the exact managed PreToolUse command through `hooks/list`. It sends
-no hook approval keys. The build checks that shell commands receive
+The adapter derives the managed policy and the configured agent's
+`hooks.json` from the same launch settings. Before delivery and after
+the turn, the fixture checks the socket identity and compares the
+PreToolUse command and timeout in `hooks/list` with those settings.
+It sends no hook approval keys. The ordinary Go suite checks both
+formats and rejects incomplete or mismatched hook metadata without
+requiring an installed CLI.
+
+The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
 and gate failures apply as in the configured test above.
 
