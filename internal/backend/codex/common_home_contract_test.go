@@ -88,6 +88,21 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 					if !strings.Contains(body, "answer-again-"+prompt) {
 						t.Error("lost original conversation")
 					}
+					// Distinct usage per pane and restart proves the live
+					// follower observed this response rather than replay.
+					used := 10
+					if phase == "second" {
+						used += 20
+					}
+					if name == "right" {
+						used += 5
+					}
+					w.Header().Set("x-codex-primary-used-percent", fmt.Sprint(used))
+					w.Header().Set("x-codex-primary-window-minutes", "300")
+					w.Header().Set("x-codex-primary-reset-at", "1893456000")
+					w.Header().Set("x-codex-secondary-used-percent", "42")
+					w.Header().Set("x-codex-secondary-window-minutes", "10080")
+					w.Header().Set("x-codex-secondary-reset-at", "1893556000")
 					writeFixtureReply(w, "reply-"+phase+"-"+prompt)
 					return
 				}

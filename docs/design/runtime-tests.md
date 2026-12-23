@@ -1123,6 +1123,15 @@ delivery and watch access until the operator restores it. The third
 starts without one record and must adopt only the other agent. Pane IDs
 and process IDs must stay the same throughout.
 
+Both agents use the same synthetic metered workspace. The provider sends
+a distinct five-hour reading for each pane and restart, plus a weekly
+reading. Each live reply must advance the budget timestamp and expose
+the expected balances through the local API. Replaying a conversation
+must leave the timestamp alone. The daemon regression test
+`TestMeteringKeepsTheSelectedTranscript` also leaves an older valid
+conversation in the private home. Context recovery and live metering
+must both follow the launch selected by the adapter.
+
 The contract adapter supplies launch paths and checks transcript readiness.
 The parent keeps the synthetic provider and MCP fixtures running. This
 trial covers daemon adoption and message routing with that adapter.
