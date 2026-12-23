@@ -567,6 +567,16 @@ func TestWorkspaceWindowMismatch(t *testing.T) {
 }
 
 func TestWorkspaceTerminalUsageLimit(t *testing.T) {
+	for name, code := range map[string]string{
+		"usage": `"usage_limit_exceeded"`,
+		"rate":  `"rate_limit_exceeded"`,
+		"retry": `{"response_too_many_failed_attempts":{"http_status_code":429}}`,
+	} {
+		t.Run(name, func(t *testing.T) { checkWorkspaceLimit(t, code) })
+	}
+}
+
+func checkWorkspaceLimit(t *testing.T, code string) {
 	enabled := true
 	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -584,10 +594,10 @@ func TestWorkspaceTerminalUsageLimit(t *testing.T) {
 	p := core.Profile{Name: "worker", Account: "work", WorkspaceID: "one", Backend: "codex"}
 	p.Transcript.Format = "codex"
 	rd := f.reader(p, "")
-	line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn","error":{"message":"private","codex_error_info":"usage_limit_exceeded"}}}`, now.Format(time.RFC3339))
+	line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn","error":{"message":"private","codex_error_info":%s}}}`, now.Format(time.RFC3339), code)
 	_, err := readers["codex"].Parse([]byte(line))
 	require.NoError(t, err)
-	for _, other := range []string{strings.Replace(line, "task_complete", "error", 1), strings.Replace(line, `"turn"`, `""`, 1), strings.Replace(line, "usage_limit_exceeded", "unauthorized", 1)} {
+	for _, other := range []string{strings.Replace(line, "task_complete", "error", 1), strings.Replace(line, `"turn"`, `""`, 1), strings.Replace(line, code, `"unauthorized"`, 1), strings.Replace(line, code, `{"response_too_many_failed_attempts":{"http_status_code":503}}`, 1)} {
 		_, err = rd.Parse([]byte(other))
 		require.NoError(t, err)
 	}
