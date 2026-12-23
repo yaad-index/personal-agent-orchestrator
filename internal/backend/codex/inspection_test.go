@@ -24,7 +24,7 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
 	name := strings.Repeat("a", 64)
 	path := filepath.Join(dir, name)
-	g := &gateInspection{gate: fixtureGate(), socket: filepath.Join(dir, "rpc.sock")}
+	g := &gateInspection{checkPeer: func(net.Conn) bool { return true }, gate: fixtureGate(), socket: filepath.Join(dir, "rpc.sock")}
 	require.NoError(t, os.Symlink(fmt.Sprintf("/tmp/codex-daemon-%d/%s", os.Getuid(), name), g.socket))
 	listener, err := net.Listen("unix", path)
 	require.NoError(t, err)
@@ -111,5 +111,20 @@ func TestGateInspectionStalled(t *testing.T) {
 	defer cancel()
 	require.False(t, g.verify(ctx, "/work"))
 	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+	require.Nil(t, g.bound)
+}
+
+func TestGateInspectionRequiresPeer(t *testing.T) {
+	g, _ := inspectionFixture(t, func() {})
+	g.checkPeer = nil
+	require.False(t, g.verify(t.Context(), "/work"))
+	checks := 0
+	g.checkPeer = func(net.Conn) bool { checks++; return false }
+	require.False(t, g.verify(t.Context(), "/work"))
+	require.Equal(t, 1, checks)
+	checks = 0
+	g.checkPeer = func(net.Conn) bool { checks++; return checks == 1 }
+	require.False(t, g.verify(t.Context(), "/work"))
+	require.Equal(t, 2, checks)
 	require.Nil(t, g.bound)
 }
