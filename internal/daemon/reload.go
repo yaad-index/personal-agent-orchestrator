@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
@@ -106,6 +108,10 @@ type Reloader struct {
 	// Check is what the running node checks beyond the file, such as the
 	// owner tags against the people it knows; nil checks nothing more.
 	Check func(*config.Config) error
+	// Applied is told of each configuration a reload put in effect, after it
+	// is in effect, for what is made from the configuration once rather than
+	// read at each use; nil tells nothing.
+	Applied func(next *config.Config)
 
 	mu sync.Mutex
 }
@@ -136,5 +142,24 @@ func (r *Reloader) Reload() (Reloaded, error) {
 	if !r.Live.Replace(cur, next) {
 		return Reloaded{}, errors.New("the configuration was not reloaded: it changed while it was read; reload again")
 	}
+	if r.Applied != nil {
+		r.Applied(next)
+	}
 	return Reloaded{Applied: d.Reloadable, Notes: notes}, nil
+}
+
+// reloadReport is what the operator is told of a reload that changed
+// something (ADR-0120 point 6): what applies now, and that what an agent is
+// started with waits for its next start.
+func reloadReport(r Reloaded) string {
+	return "the configuration was reloaded: " + strings.Join(r.Applied, ", ") + " changed. " +
+		"What is read at each call applies now; what an agent is started with applies at its next start."
+}
+
+// reloadAPI serves a reload to the management surface.
+type reloadAPI func() (Reloaded, error)
+
+func (f reloadAPI) Reload(context.Context) (local.ReloadJSON, error) {
+	r, err := f()
+	return local.ReloadJSON{Applied: r.Applied, Notes: r.Notes}, err
 }

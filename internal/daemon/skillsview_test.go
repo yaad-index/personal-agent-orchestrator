@@ -24,7 +24,7 @@ func skillsPage(t *testing.T, o config.Orchestrator, ids subjectLister, ps ...co
 	}
 	var said told
 	var n noticed
-	ref := newSkillRefresher(skillDeliverer{o: o, ids: ids}, reg, time.Hour, said.tell, n.notice)
+	ref := newSkillRefresher(skillDeliverer{o: fixed(o), ids: ids}, reg, time.Hour, said.tell, n.notice)
 	v, err := skillsView(o, reg, ids, ref)(context.Background())
 	require.NoError(t, err)
 	return v, ref, reg

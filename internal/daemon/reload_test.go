@@ -101,3 +101,24 @@ func TestAReloadRacedByAnotherKeepsNeither(t *testing.T) {
 	assert.ErrorContains(t, err, "changed while it was read")
 	assert.Same(t, other, r.Live.Current())
 }
+
+func TestOnlyAReloadThatChangesSomethingIsApplied(t *testing.T) {
+	path, r := reloadNode(t, "tags:\n  team: {}\n")
+	var told []*config.Config
+	r.Applied = func(next *config.Config) { told = append(told, next) }
+
+	_, err := r.Reload()
+	require.NoError(t, err)
+	assert.Empty(t, told, "an unchanged file applies nothing")
+
+	require.NoError(t, os.WriteFile(path, []byte(reloadBase+"tags:\n  team: {}\nlisten: 127.0.0.1:7999\n"), 0o600))
+	_, err = r.Reload()
+	require.Error(t, err)
+	assert.Empty(t, told, "a refused reload applies nothing")
+
+	require.NoError(t, os.WriteFile(path, []byte(reloadBase+"tags:\n  team: {}\n  ops: {}\n"), 0o600))
+	_, err = r.Reload()
+	require.NoError(t, err)
+	require.Len(t, told, 1)
+	assert.Same(t, r.Live.Current(), told[0], "it is told of the configuration now in effect")
+}

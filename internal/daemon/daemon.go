@@ -13,12 +13,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	ossignal "os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
@@ -550,7 +552,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	egressPl.drv.Answered = (&refusals{o: cfg.Orchestrator, tell: tellOperators}).answered
 	// An agent's skills are delivered as it starts and kept current while it
 	// runs (ADR-0070 points 4 to 7).
-	skillsRef := newSkillRefresher(skillDeliverer{o: cfg.Orchestrator, ids: ids, held: egressPl.heldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
+	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, held: egressPl.heldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
 			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
 				slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)
@@ -963,6 +965,54 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		},
 		memory:   memoryIn(orch),
 		remember: memoryLoss{reg: reg, pause: dispatcher.PauseRunOf, restart: life.restartSession, tell: tellOperators}.lost}))
+	// A reload puts a new configuration in effect whole or not at all
+	// (ADR-0120). What reads the configuration at each use sees it at once;
+	// what is made from it once is made again here, and the operator is told
+	// what changed (point 6).
+	reloader := &Reloader{
+		Path:  opts.ConfigPath,
+		Live:  live,
+		Check: func(next *config.Config) error { return checkOwnerTags(ids, next.Profiles) },
+		Applied: func(next *config.Config) {
+			if err := policy.SetBuiltin(mcpsrv.GateRules(mcpsrv.DefaultServerName, offeredTools(next.Orchestrator)...)...); err != nil {
+				slog.Error("reload: the gate's rules for pao's own tools were left as they were", "error", err)
+			}
+			mcpServer.Refresh(ctx)
+			for _, a := range reg.All() {
+				skillsRef.refresh(ctx, a.Profile.Name)
+			}
+		},
+	}
+	reload := func() (Reloaded, error) {
+		got, err := reloader.Reload()
+		if err != nil {
+			slog.Warn("reload refused", "error", err)
+			return got, err
+		}
+		slog.Info("reloaded", "applied", got.Applied)
+		if len(got.Applied) > 0 {
+			tellOperators(reloadReport(got))
+		}
+		return got, nil
+	}
+	if opts.ConfigPath != "" {
+		localOpts = append(localOpts, local.WithReload(reloadAPI(reload)))
+		hup := make(chan os.Signal, 1)
+		ossignal.Notify(hup, syscall.SIGHUP)
+		defer ossignal.Stop(hup)
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-hup:
+					if _, err := reload(); err != nil {
+						tellOperators(err.Error())
+					}
+				}
+			}
+		}()
+	}
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{tasks}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
 		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
 		local.WithMount("/mcp", mcpHandler),

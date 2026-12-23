@@ -38,6 +38,7 @@ refresh and pao does not poll the provider.
 
 | Command | What it does |
 |---|---|
+| `pao reload` | Read the configuration again and put it in effect without a restart ([running](running.md#reloading-the-configuration)). |
 | `pao agents [--all]` | List the temporary agents, and with `--all` the configured ones too. |
 | `pao agent start\|stop\|restart <name>` | Start, stop or restart a configured agent, or a temporary agent you launched. A stopped agent starts again at its next message. A task's one-off has end only. |
 | `pao agent tags <name> --add <tag> --remove <tag>` | Change the tags an agent carries, from its next call. |

@@ -1,0 +1,73 @@
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+)
+
+// reloadingNode runs a node from a configuration file it loaded itself, so a
+// reload of the same file reads what the node runs.
+func reloadingNode(t *testing.T) (*node, func(extra string)) {
+	t.Helper()
+	var path, base string
+	n := startNodeWith(t, map[string]string{}, func(dir, _ string, cfg *config.Config) {
+		path = filepath.Join(dir, "pao.yaml")
+		base = "node: n1\nowner: alice\nstate_dir: " + cfg.Orchestrator.StateDir + "\ntmux_socket: " + cfg.Orchestrator.TmuxSocket +
+			"\ntoken_env: PAO_TEST_RELOAD_TOKEN\nmanaged: none\nprofiles_dir: " + filepath.Join(dir, "profiles") + "\n"
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(base), 0o600))
+		loaded, err := config.Load(path)
+		require.NoError(t, err)
+		*cfg = *loaded
+	}, func(o *Options) { o.ConfigPath = path })
+	return n, func(extra string) { require.NoError(t, os.WriteFile(path, []byte(base+extra), 0o600)) }
+}
+
+func operatorTold(t *testing.T, n *node, want string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case m := <-n.events:
+			if strings.Contains(m.Text, want) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("the operator was not told %q", want)
+		}
+	}
+}
+
+func TestARunningNodeReloadsWhenAskedAndOnSIGHUP(t *testing.T) {
+	n, write := reloadingNode(t)
+	ctx := context.Background()
+
+	got, err := n.client.Reload(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, got.Applied, "the file the node runs changes nothing")
+
+	write("level: 3\ntags:\n  ops: {}\n")
+	got, err = n.client.Reload(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"level", "tags"}, got.Applied)
+	operatorTold(t, n, "the configuration was reloaded: level, tags changed")
+
+	write("level: 3\ntags:\n  ops: {}\nmessage_window: 9\n")
+	_, err = n.client.Reload(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "message_window", "a restart-only setting is named and nothing is taken")
+
+	write("level: 2\ntags:\n  ops: {}\n")
+	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGHUP))
+	operatorTold(t, n, "the configuration was reloaded: level changed")
+}

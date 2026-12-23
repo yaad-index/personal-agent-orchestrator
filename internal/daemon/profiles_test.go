@@ -407,7 +407,7 @@ transcript:
 	require.Equal(t, "AGENTS.md", p.Instructions)
 	require.NoError(t, o.CheckSkillsDelivered(p))
 	require.NoError(t, os.WriteFile(filepath.Join(wd, p.Instructions), []byte("Review books.\n"), 0600))
-	d := skillDeliverer{o: o, ids: sourced{}}
+	d := skillDeliverer{o: fixed(o), ids: sourced{}}
 	_, problems := d.deliver(p, false)
 	require.Empty(t, problems)
 	b, err := os.ReadFile(filepath.Join(wd, p.Instructions))
