@@ -19,6 +19,9 @@ type Action struct {
 	Tool string
 	// Input is the tool's arguments as JSON with sorted keys.
 	Input string
+	// Line is a shell call's command line as the shell reads it; empty for
+	// any other tool, and for a shell call that carries no command.
+	Line string
 	// Commands are what a shell command line runs, outermost first; nil for
 	// any other tool, and for a line that was refused.
 	Commands []Command
@@ -54,6 +57,7 @@ func Of(tool string, input json.RawMessage) (Action, error) {
 		a.Refused = &Refusal{Class: ClassSyntax, Detail: "the shell call carries no command"}
 		return a, nil
 	}
+	a.Line = *in.Command
 	cmds, err := ParseShell(*in.Command)
 	var r *Refusal
 	switch {
