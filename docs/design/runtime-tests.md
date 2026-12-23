@@ -1142,6 +1142,24 @@ directory. This experiment provides no credential isolation or provider
 authorization. Production continues to refuse linked login files.
 ADR 0123 still applies.
 
+#### Reloading a login during a turn (#611)
+
+Run the linked login fixture with `-run '^TestNativeReaderReload$'`.
+Only the left pane can write the synthetic login directory. The right
+pane can read the credentials. The synthetic issuer identifies each
+pane and fails the test if the reader requests a refresh.
+
+The model fixture holds the right pane's tool result after its hook
+denies an image read. It rejects the left pane's request and waits
+for that pane to use the replacement token before returning a 401
+to the right pane. The reader must resubmit the same denial once
+with the replacement token. The fixture checks one hook invocation
+per task, one exchange overall and successful work after relaunch.
+
+This ordering requires the new login to be saved before the reader
+handles the 401. It leaves simultaneous expiry unresolved. The probe
+covers a denied tool call and uses no live subscription.
+
 #### Two configured panes renewing a shared login (#707)
 
 Using the private history layout above, run
