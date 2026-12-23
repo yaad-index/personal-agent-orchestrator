@@ -66,6 +66,34 @@ mode selection and fallback on hosts without confinement are separate
 tests. These checks cover configured agents after initial hook review.
 Temporary subscription enrollment remains disabled.
 
+Run the managed gate trial with the same prerequisites and an existing
+native daemon directory at `/tmp/codex-daemon-$(id -u)`. The directory
+serves as a mount point only. Check verbose output for skips.
+
+```sh
+go test -race -tags contract,spike -count=3 -v -run '^TestManagedConfiguredGate$' ./internal/backend/codex
+```
+
+This Linux trial runs the assigned-home auto and skip workflow with a
+private app-server and a native `codex --remote` client in tmux. A disposable
+host fixture supplies a read-only `/etc` with an empty Codex directory.
+PAO mounts the test policy there and replaces the daemon directory with a
+private socket directory. The trial skips hosts with an existing Codex
+system policy. It never writes a policy or trust decision on the host.
+
+Before delivery and after the turn, the fixture checks the socket identity
+and the exact managed PreToolUse command through `hooks/list`. It sends
+no hook approval keys. The build checks that shell commands receive
+neither the agent token nor the API key. The same denials, approval rules
+and gate failures apply as in the configured test above.
+
+This is a test-only readiness check. The production adapter continues to
+require operator review. Creating a missing policy path by masking it
+alone left the private parent directory writable in an earlier trial.
+The test requires both the policy and its parent to be read-only.
+It does not establish a production policy installation path, provider
+authorization or live subscription renewal.
+
 The Codex test uses a disposable home, a local MCP server and synthetic
 credentials. The default launch cases start the installed CLI twice in
 tmux, review the fixture hook once and check both replies in the transcript.

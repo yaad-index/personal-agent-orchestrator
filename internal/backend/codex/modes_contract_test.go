@@ -22,6 +22,8 @@ import (
 type modeTrial struct {
 	mode         core.Mode
 	assigned     bool
+	managed      func(*testing.T, core.Profile, string, *confine.Spec, string) string
+	verify       func(*testing.T, core.Profile) bool
 	home, socket string
 	mcp          confine.Forward
 	settings     []string
@@ -63,6 +65,9 @@ func (m *modeTrial) wrap(t *testing.T, p core.Profile, pao string, start backend
 		spec.Places = append(spec.Places, confine.Place{From: dir, At: filepath.Join(p.Workdir, start.Project.Dir)})
 		cmd = start.Project.Command
 		require.NotContains(t, cmd, "mcp_servers.pao")
+	}
+	if m.managed != nil {
+		return m.managed(t, p, pao, &spec, cmd)
 	}
 	return confine.PaneCommand(pao, spec, cmd)
 }
