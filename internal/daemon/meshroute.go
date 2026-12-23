@@ -101,7 +101,7 @@ func (s meshNodeServer) Deliver(ctx context.Context, req *pb.DeliverRequest) (*p
 // stream bindings they have.
 type registrySource struct {
 	reg        *registry.Registry
-	thresholds registry.Thresholds
+	thresholds func() registry.Thresholds
 	layer      *comm.Layer
 	views      *views
 }
@@ -118,7 +118,7 @@ func (s registrySource) Snapshot() []*pb.AgentInfo {
 			info.Temporary = true
 			info.Recipe = a.Temp.Info.Recipe
 			info.Channel = a.Temp.Info.Channel
-			info.Flag = string(a.Temp.Flag(now, s.thresholds))
+			info.Flag = string(a.Temp.Flag(now, thresholdsOf(s.thresholds)))
 		}
 		if ch, ok := s.layer.Bound(a.Profile.Name); ok {
 			level, viewer := s.views.info(a.Profile.Name)

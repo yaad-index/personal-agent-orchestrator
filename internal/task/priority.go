@@ -51,10 +51,13 @@ func (p Priorities) Rank(v string) int {
 
 // priorities is the service's set, the default where none is given.
 func (s *Service) priorities() Priorities {
-	if len(s.Priorities.Order) == 0 {
+	if s.Priorities == nil {
 		return DefaultPriorities
 	}
-	return s.Priorities
+	if p := s.Priorities(); len(p.Order) > 0 {
+		return p
+	}
+	return DefaultPriorities
 }
 
 // mayCarry checks that who may give a task priority v: one of the set, and

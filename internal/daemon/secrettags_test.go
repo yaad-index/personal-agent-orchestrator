@@ -13,7 +13,7 @@ func TestASecretsTagsAreTheTagsATaskMustCarryOneOfToNameIt(t *testing.T) {
 		{Name: "review-token", File: "/s/review", Tags: []string{"review"}},
 		{Name: "report-api", Env: "PAO_SECRET_REPORT"},
 	}}
-	tags := taskSecretTags(o)
+	tags := taskSecretTags(fixed(o))
 	assert.Equal(t, []string{"review"}, tags("review-token"))
 	assert.Empty(t, tags("report-api"), "a secret that sets none leaves it to any task")
 	assert.Empty(t, tags("nope"))

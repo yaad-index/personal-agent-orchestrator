@@ -36,6 +36,23 @@ func perConfig[T any](live *config.Live, make func(config.Orchestrator) T) func(
 	}
 }
 
+// tempThresholds gives what flags a temporary agent idle or unused, from the
+// configuration in effect.
+func tempThresholds(o orchestrator) func() registry.Thresholds {
+	return func() registry.Thresholds {
+		t := o().Temp
+		return registry.Thresholds{UnusedAfter: t.UnusedAfter, IdleAfter: t.IdleAfter}
+	}
+}
+
+// thresholdsOf reads th, the thresholds in effect; nil reads none.
+func thresholdsOf(th func() registry.Thresholds) registry.Thresholds {
+	if th == nil {
+		return registry.Thresholds{}
+	}
+	return th()
+}
+
 // fixed is an orchestrator that is always o: one configuration, read as
 // the live one is.
 func fixed(o config.Orchestrator) orchestrator { return func() config.Orchestrator { return o } }

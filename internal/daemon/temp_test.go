@@ -387,10 +387,10 @@ func TestATemporaryAgentsBackendIsCheckedWithTheNodesDefaults(t *testing.T) {
 	p := core.Profile{Name: "t", Backend: "other", Inherit: []string{"instructions", "mcp", "skills", "settings", "memory"},
 		Transcript: core.Transcript{Format: "claude-code"}}
 	o := config.Orchestrator{}
-	require.NoError(t, tempProfileCheck(o)(p))
+	require.NoError(t, tempProfileCheck(fixed(o))(p))
 
 	o.ProfileDefaults.Tools.Disable = &[]string{"AskUserQuestion"}
-	err := tempProfileCheck(o)(p)
+	err := tempProfileCheck(fixed(o))(p)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "with profile_defaults")
 }

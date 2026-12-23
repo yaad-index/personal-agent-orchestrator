@@ -32,8 +32,9 @@ type compactEnv struct {
 	menus  *prompt.Pending
 	plane  core.SessionContext
 	router *route.Router
-	// label marks the prep prompt as pao's own notice (ADR-0061 point 3).
-	label string
+	// label gives what marks the prep prompt as pao's own notice (ADR-0061
+	// point 3), as configured now.
+	label func() string
 	quiet time.Duration
 	now   func() time.Time
 }
@@ -104,7 +105,7 @@ func (e compactEnv) Notice(ctx context.Context, agent, text string) error {
 	if !ok || state != core.Running {
 		return fmt.Errorf("agent %q is not running", agent)
 	}
-	for _, r := range e.router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: "pao", Text: e.label + " " + text}) {
+	for _, r := range e.router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: "pao", Text: e.label() + " " + text}) {
 		if r.Err != nil {
 			return r.Err
 		}
@@ -123,12 +124,12 @@ func (e compactEnv) Hold(agent string) func() { return e.plane.Hold(agent) }
 // other activity (ADR-0069 point 5). The record is pao's words, not the
 // agent's, so its text is marked as pao's; it stays the agent's message, which
 // is what routes it to the agent's output.
-func compactLog(ctx context.Context, layer *comm.Layer, views *views, level int) func(compact.Record) {
+func compactLog(ctx context.Context, layer *comm.Layer, views *views, level func() int) func(compact.Record) {
 	return func(r compact.Record) {
 		slog.Info("compaction", "agent", r.Agent, "moment", r.Trigger, "prepped", r.Prepped, "before", r.Before, "after", r.After, "done", r.Done)
 		m := core.Message{Sender: r.Agent, Kind: core.MessageSystemEvent, Text: core.FromPao(r.String()), Time: time.Now()}
 		at := func(l int) (core.Message, bool) { return m, l >= core.LevelLog }
-		if err := layer.SendEntry(ctx, r.Agent, views.level(r.Agent, level), at, nil); err != nil {
+		if err := layer.SendEntry(ctx, r.Agent, views.level(r.Agent, level()), at, nil); err != nil {
 			slog.Warn("could not show a compaction in the agent's output", "agent", r.Agent, "error", err)
 		}
 	}

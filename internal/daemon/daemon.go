@@ -160,6 +160,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The configuration in effect, which a reload replaces (ADR-0120).
 	live := config.NewLive(cfg)
 	orch := orchestrator(live.Orchestrator)
+	// defaultTools are the node's default tools in effect, which a launch and
+	// the UI apply where a profile gives none of its own.
+	defaultTools := func() core.Tools { return orch().ProfileDefaults.Tools }
+	// level is the node's default output level in effect, and notifyLabel
+	// what marks pao's own notices to an agent.
+	level := func() int { return orch().Level }
+	notifyLabel := func() string { return cmp.Or(orch().NotifyLabel, config.DefaultNotifyLabel) }
 	// Agents run under a tmux server this process starts, and a session inherits
 	// the server's environment. The operator's token must not be in it: an agent
 	// could otherwise read it from its own environment and speak as the operator.
@@ -385,7 +392,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if p.Provisioned {
 			l.PolicyMounted = egressPl.policyCheck(p.Name)
 		}
-		return drivers.Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), l)
+		return drivers.Ready(p.WithToolDefaults(defaultTools()), l)
 	}
 	ctlOpts = append(ctlOpts,
 		control.WithEnv(func(agent string) []string {
@@ -403,7 +410,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		control.WithCommand(func(p core.Profile) (string, []string, error) {
 			// The node's profile defaults apply to every agent, a temporary one's
 			// included, where its profile does not give its own (#179).
-			p = p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools)
+			p = p.WithToolDefaults(defaultTools())
 			l := launch().For(p)
 			if u := mcpURL.Load(); u != nil {
 				l.MCPURL = *u
@@ -550,7 +557,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	egressPl.drv.Answered = (&refusals{o: cfg.Orchestrator, tell: tellOperators}).answered
 	// An agent's skills are delivered as it starts and kept current while it
 	// runs (ADR-0070 points 4 to 7).
-	skillLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
 	skillsRef := newSkillRefresher(skillDeliverer{o: cfg.Orchestrator, ids: ids, held: egressPl.heldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
 			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
@@ -562,7 +568,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if !ok || state != core.Running {
 				return fmt.Errorf("agent %q is not running", agent)
 			}
-			for _, r := range router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: "pao", Text: skillLabel + " " + text}) {
+			for _, r := range router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: "pao", Text: notifyLabel() + " " + text}) {
 				if r.Err != nil {
 					return r.Err
 				}
@@ -575,7 +581,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		ctx:     ctx,
 		layer:   layer,
 		reg:     reg,
-		level:   cfg.Orchestrator.Level,
+		level:   level,
 		poll:    opts.MirrorPoll,
 		seen:    make(map[string]context.CancelFunc),
 		views:   newViews(),
@@ -657,10 +663,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	compactor := &compact.Compactor{
 		Env: compactEnv{
 			gauge: output.gauge, reg: reg, gates: pending, menus: prompts, plane: rt, router: router,
-			label: cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel),
+			label: notifyLabel,
 			quiet: cmp.Or(opts.CompactQuiet, DefaultCompactQuiet), now: time.Now,
 		},
-		Log: compactLog(ctx, layer, output.views, cfg.Orchestrator.Level),
+		Log: compactLog(ctx, layer, output.views, level),
 		Tell: func(agent, text string) {
 			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
 				slog.Warn("could not tell the operator a compaction did not complete", "agent", agent, "error", err)
@@ -706,14 +712,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	gateSrv := &http.Server{Handler: gateMux, ReadHeaderTimeout: 10 * time.Second}
 
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
-	check := tempProfileCheck(cfg.Orchestrator)
+	check := tempProfileCheck(orch)
 	mgr := &temp.Manager{
 		Loosens:  loosens(orch),
 		Registry: reg, Plane: rt, Starter: router, Channels: bindings{layer, output.views, saved},
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
 		Sessions: rt.Sessions,
 		Harvests: harvests, Auth: auth, Carries: carried,
-		Recipes: func() (*recipe.Set, error) { return loadRecipes(cfg.Orchestrator) },
+		Recipes: func() (*recipe.Set, error) { return loadRecipes(orch()) },
 		Locate:  locate, Check: check, Gate: gt, Follow: rt.Output(),
 		NodeOwner: func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),
 		Answer:  defaultsCtl,
@@ -727,7 +733,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				s.EndRuns(ctx, access.Agent(agent))
 			}
 		},
-		Thresholds: registry.Thresholds{UnusedAfter: cfg.Orchestrator.Temp.UnusedAfter, IdleAfter: cfg.Orchestrator.Temp.IdleAfter},
+		Thresholds: tempThresholds(orch),
 		Gone:       retirer.Gone,
 	}
 	// Each temporary agent is kept on record while it exists, so a restart
@@ -761,8 +767,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}},
 	}
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
-		HasSecret: taskHasSecret(cfg.Orchestrator), SecretTags: taskSecretTags(cfg.Orchestrator), TaskAdmin: taskAdminIn(orch),
-		Priorities: taskPriorities(cfg.Orchestrator)}
+		HasSecret: taskHasSecret(orch), SecretTags: taskSecretTags(orch), TaskAdmin: taskAdminIn(orch),
+		Priorities: taskPriorities(orch)}
 	output.tasks = tasks
 	for _, n := range cfg.Orchestrator.Priorities.Notes() {
 		slog.Warn(n)
@@ -882,7 +888,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	link.runs, link.pause = tasks, dispatcher.PauseRun
 	runOfTasks := tasks.RunOf
 	runOf.Store(&runOfTasks)
-	notifyLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
 	warnOperators := func(text string) {
 		if _, err := layer.NotifyOperators(budgetCtx, core.Message{Sender: "pao", Text: text}); err != nil {
 			slog.Warn("could not warn the operator", "error", err)
@@ -913,7 +918,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
-		return fleet.Deliver(ctx, agent, owner, notifyLabel+" "+text)
+		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)
 	}
 	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithBudgetOverrides(budgetOverrides{book: book, def: cfg.Orchestrator.Budget.OverrideFor, now: time.Now}))
 	var channelConfig *channelConfigAPI
@@ -934,7 +939,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	uiSessions := webui.NewSessions()
-	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr, cfg.Orchestrator.ProfileDefaults.Tools)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr, defaultTools)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	localOpts = append(localOpts, local.WithRestart(func() {
 		select {
@@ -979,7 +984,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
 		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
-		local.WithNode(nodeInfo(cfg.Orchestrator.Node, reg, modes, cfg.Orchestrator.ProfileDefaults.Tools))}, localOpts...)...)
+		local.WithNode(nodeInfo(cfg.Orchestrator.Node, reg, modes, defaultTools))}, localOpts...)...)
 	if err != nil {
 		return err
 	}
@@ -1224,8 +1229,9 @@ type followers struct {
 	ctx          context.Context
 	layer        *comm.Layer
 	reg          *registry.Registry
-	level        int
-	poll         time.Duration
+	// level gives the node's default level, as configured now; nil is 0.
+	level func() int
+	poll  time.Duration
 	// views holds how each agent's output is shown: its level, and a pause.
 	views *views
 
@@ -1251,6 +1257,14 @@ const (
 
 // Stop ends the follower of the named agent, so a name that is spawned again
 // later is followed afresh. Stopping one that is not followed does nothing.
+// defaultLevel is the node's default level in effect.
+func (f *followers) defaultLevel() int {
+	if f.level == nil {
+		return 0
+	}
+	return f.level()
+}
+
 func (f *followers) Stop(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1325,7 +1339,7 @@ func (f *followers) Follow(p core.Profile) {
 			}
 			at := func(level int) (core.Message, bool) { return entryMessage(p, e, levels, level) }
 			hold := func(m core.Message) bool { return f.views.hold(p.Name, m) }
-			if err := f.layer.SendEntry(ctx, p.Name, f.views.level(p.Name, f.level), at, hold); err != nil {
+			if err := f.layer.SendEntry(ctx, p.Name, f.views.level(p.Name, f.defaultLevel()), at, hold); err != nil {
 				slog.Warn("could not send agent output", "agent", p.Name, "error", err)
 			}
 		})

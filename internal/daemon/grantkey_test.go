@@ -19,7 +19,7 @@ func TestAHostsKeyIsNeverATasks(t *testing.T) {
 		Secrets: []config.Secret{{Name: "web1-key", File: file}, {Name: "task", Env: "TASK_SECRET"}},
 		Hosts:   map[string]action.Conn{"deploy@web1": {Key: "web1-key", KnownHosts: "web1 k"}},
 	}
-	has := taskHasSecret(o)
+	has := taskHasSecret(fixed(o))
 	assert.True(t, has("task"))
 	assert.False(t, has("web1-key"), "a task naming a host's key is told there is no such secret")
 

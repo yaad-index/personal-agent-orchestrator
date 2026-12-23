@@ -39,7 +39,7 @@ func TestAProvidersSecretIsNeverATasks(t *testing.T) {
 		Secrets:   []config.Secret{{Name: "bot", Env: "B"}, {Name: "free", Env: "F"}},
 		Providers: []config.Provider{{Name: "tg", CredentialSecret: "bot"}},
 	}
-	has := taskHasSecret(o)
+	has := taskHasSecret(fixed(o))
 	assert.False(t, has("bot"), "to a task, a provider's secret is not configured")
 	assert.True(t, has("free"))
 	_, err := resolveSecret(o, map[string]string{"bot": "v", "free": "w"})("bot")

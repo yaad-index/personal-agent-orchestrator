@@ -41,7 +41,7 @@ func TestAnUpstreamsOAuthSecretsAreReadFromTheNodesAndTheRefreshTokenWrittenToIt
 	require.NoError(t, err)
 	assert.Equal(t, "refresh-2\n", v, "read afresh from the file it was written to")
 
-	has := taskHasSecret(o)
+	has := taskHasSecret(fixed(o))
 	assert.False(t, has("client"), "no task may name either")
 	assert.False(t, has("refresh"))
 }

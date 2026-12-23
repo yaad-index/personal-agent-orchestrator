@@ -48,7 +48,8 @@ func TestATaskCarriesAPriorityAnExemptOneOnlyFromTheOperator(t *testing.T) {
 // exempt ones and its default.
 func TestANodesOwnPrioritiesAreUsed(t *testing.T) {
 	s, _ := adminService(t)
-	s.Priorities = Priorities{Order: []string{"p0", "p1"}, Exempt: []string{"p0"}, Default: "p1"}
+	set := Priorities{Order: []string{"p0", "p1"}, Exempt: []string{"p0"}, Default: "p1"}
+	s.Priorities = func() Priorities { return set }
 	ctx := context.Background()
 	got, err := s.Create(ctx, access.Agent("bee"), newTask("r"))
 	require.NoError(t, err)
@@ -60,8 +61,9 @@ func TestANodesOwnPrioritiesAreUsed(t *testing.T) {
 
 	// A default the operator made exempt is taken by a task that names none,
 	// an agent's too: the operator's choice, which config check notes; naming
-	// it is still the operator's alone.
-	s.Priorities.Default = "p0"
+	// it is still the operator's alone. The set is read at each use, so the
+	// change is seen without a new service.
+	set.Default = "p0"
 	got, err = s.Create(ctx, access.Agent("bee"), newTask("r"))
 	require.NoError(t, err)
 	assert.Equal(t, "p0", got.Priority)
@@ -70,7 +72,7 @@ func TestANodesOwnPrioritiesAreUsed(t *testing.T) {
 	assert.Equal(t, "p0", got.Priority)
 	_, err = s.Create(ctx, access.Agent("bee"), withPriority(newTask("r"), "p0"))
 	assert.ErrorIs(t, err, ErrDenied)
-	s.Priorities.Default = "p1"
+	set.Default = "p1"
 
 	ps := s.priorities()
 	assert.Equal(t, 0, ps.Rank("p0"))

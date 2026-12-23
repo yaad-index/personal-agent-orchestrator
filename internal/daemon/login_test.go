@@ -126,7 +126,7 @@ func TestAnAccountsLoginIsResolvedOnlyForTheProxy(t *testing.T) {
 	v, err = egressSecret(o, fromEnv)("tool")
 	require.NoError(t, err)
 	assert.Equal(t, "tool-value", string(v), "the other secrets as before")
-	assert.False(t, taskHasSecret(o)("claude-login"), "no task names it")
+	assert.False(t, taskHasSecret(fixed(o))("claude-login"), "no task names it")
 }
 
 // A host that refuses a secret pao put in is told once, an account's login by

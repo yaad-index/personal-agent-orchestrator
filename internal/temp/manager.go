@@ -162,8 +162,9 @@ type Manager struct {
 	// Book keeps a record of each temporary agent while it exists, so a
 	// restart takes it back (ADR-0093). Nil keeps none.
 	Book *Book
-	// Thresholds flag idle and unused agents; DefaultThresholds if zero.
-	Thresholds registry.Thresholds
+	// Thresholds gives what flags idle and unused agents, read at each use
+	// (ADR-0120 point 4); DefaultThresholds if nil or zero.
+	Thresholds func() registry.Thresholds
 	// Now is the clock; time.Now if nil.
 	Now func() time.Time
 
@@ -791,9 +792,11 @@ func (r KillResult) Summary() string {
 
 // List returns every temporary agent with its status flag, ordered by name.
 func (m *Manager) List() []Status {
-	th := m.Thresholds
-	if th == (registry.Thresholds{}) {
-		th = registry.DefaultThresholds
+	th := registry.DefaultThresholds
+	if m.Thresholds != nil {
+		if t := m.Thresholds(); t != (registry.Thresholds{}) {
+			th = t
+		}
 	}
 	now := m.now()
 	var out []Status

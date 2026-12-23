@@ -660,7 +660,7 @@ func (f *noticeFleet) Deliver(_ context.Context, agent, owner, text string) erro
 func TestATaskNoticeGoesIntoARunningOwnersSessionElseToTheOperators(t *testing.T) {
 	fleet := &noticeFleet{running: map[string]bool{"boss": true}}
 	inbox := operatorInbox{got: make(chan core.Message, 4)}
-	notify := notifyOwner(fleet, inbox, "[auto]")
+	notify := notifyOwner(fleet, inbox, func() string { return "[auto]" })
 	ctx := context.Background()
 
 	notify(ctx, "agent:boss", "Task t-1 (x): picked up by agent bee.")
