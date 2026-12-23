@@ -132,11 +132,31 @@ accounts:
 ```
 
 Set `account: personal` in the Codex template or each participating
-agent file. Use `user: alice` on those agents. Check the configuration
-and restart pao. Start each agent in its own assigned home. If the login
-is missing, follow the printed command once as the service user. Review
-each agent's hook separately. Pao preserves an existing private login
-and refuses to replace it with a link.
+agent file. The account selects a budget and workspace. To use the
+service login, set both of these fields in the individual agent file
+at setup, alongside its name, profile and tags.
+
+```yaml
+user: alice
+share_login: true
+```
+
+Leave `share_login` out for agents with their own login, even on the
+same account. Scheduled work uses the agent's selection. A failed
+private sign-in stops startup without switching to the service login.
+A shared agent cannot start with a different owner or an account
+without `login_owner`.
+
+Check the configuration and restart pao. Start each agent in its own
+assigned home. If the login is missing, follow the printed command once
+as the service user. Review each agent's hook separately. Pao preserves
+an existing private login and refuses to replace it with a link.
+
+To withdraw access, pause the agent's schedules, cancel pending tasks
+and stop the agent before changing its configuration. Editing YAML alone
+cannot revoke a running CLI's access. Remove `share_login` and use a
+fresh workdir for a private login. Pao refuses to treat the old link as
+a private login. Keep the old history private.
 
 **Only enable this for agents you trust with your account.** Each agent
 has its own tmux session, settings and transcripts. Pao links its
@@ -150,7 +170,7 @@ to API billing. A monthly sign-in interval is still unverified.
 
 ### Use a private login
 
-Omit `login_owner` for separate sign-in per workdir. In either mode, run
+Omit `share_login` for separate sign-in per workdir. In either mode, run
 
 ```sh
 pao agent start research

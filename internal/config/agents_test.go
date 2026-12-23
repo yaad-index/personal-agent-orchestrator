@@ -293,13 +293,25 @@ transcript:
 		p, err := ParseAgent([]byte(body), Templates{"chat": tmpl}, o)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, p.WorkspaceID)
-		if tc.override == "" {
-			require.Equal(t, "alice", p.LoginOwner)
-			_, err = ParseAgent([]byte(strings.ReplaceAll(body, "alice", "bob")), Templates{"chat": tmpl}, o)
+		require.Empty(t, p.LoginOwner)
+		service := filepath.Join(home, ".codex")
+		rw, _ := builtin.Table().HomeBinds(p, home)
+		require.NotContains(t, rw, service)
+
+		optIn := body + "share_login: true\n"
+		shared, err := ParseAgent([]byte(optIn), Templates{"chat": tmpl}, o)
+		if tc.override != "" {
 			require.ErrorContains(t, err, "login_owner")
-		} else {
-			require.Empty(t, p.LoginOwner)
+			continue
 		}
+		require.NoError(t, err)
+		require.Equal(t, p.Account, shared.Account)
+		require.Equal(t, p.WorkspaceID, shared.WorkspaceID)
+		require.Equal(t, "alice", shared.LoginOwner)
+		rw, _ = builtin.Table().HomeBinds(shared, home)
+		require.Contains(t, rw, service)
+		_, err = ParseAgent([]byte(strings.ReplaceAll(optIn, "alice", "bob")), Templates{"chat": tmpl}, o)
+		require.ErrorContains(t, err, "login_owner")
 	}
 	tmpl.Startup.Command = "codex"
 	require.ErrorContains(t, CheckBackend(tmpl, o), "workspace_id")

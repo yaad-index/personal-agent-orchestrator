@@ -1259,6 +1259,11 @@ uses the configured adapter and a single synthetic service login. The
 test reviews each fixture hook, delivers a different marker to each
 tmux session and waits for both requests before replying. Each MCP
 server checks its own bearer. Replay must match each prompt and reply.
+Run `-run "^TestConfiguredMixedPair$"` with the same options to keep
+one agent private on the same account. Its first launch must refuse a
+missing login even with the service login present. After setup the two
+requests must use their respective synthetic sessions on the same workspace.
+
 The auto and skip cases exercise patching, a build and refusal to read
 the service credential from the command sandbox. See the
 [operator warning](../codex.md#share-your-native-login) for the trust

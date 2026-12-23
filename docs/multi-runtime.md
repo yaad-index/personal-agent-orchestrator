@@ -9,7 +9,7 @@ below leaves existing Claude Code logins, recipes and gate rules in place.
 
 | Workflow | [Claude Code](claude-code.md) | [Codex with ChatGPT](codex.md) |
 |---|---|---|
-| Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Use [one native login](codex.md#share-your-native-login) for your configured agents or sign in separately per home. |
+| Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Sign in separately per home or [choose the service login](codex.md#share-your-native-login) for individual agents on the same account. |
 | Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders) in auto or skip mode. | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. |
 | Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | Review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
 | Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Commands run offline. |
@@ -333,7 +333,8 @@ user in the sign-in flow.
 Each agent needs a separate trusted workdir. By default each CLI signs
 in and refreshes independently. To share the node user's native login
 among your own agents, set [login_owner](codex.md#share-your-native-login)
-on the account. New workdir claims include the agent, PAO user,
+on the account and `share_login: true` on each participating agent.
+New workdir claims include the agent, PAO user,
 account name and workspace ID. To change one, stop the agent first, preserve its
 history, and use a fresh workdir with the matching transcript path.
 This also applies when pinning a previously unnamed login. Run

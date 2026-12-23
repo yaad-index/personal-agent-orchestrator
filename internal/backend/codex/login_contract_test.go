@@ -26,6 +26,14 @@ import (
 )
 
 func TestConfiguredSharedPair(t *testing.T) {
+	runConfiguredPair(t, false)
+}
+
+func TestConfiguredMixedPair(t *testing.T) {
+	runConfiguredPair(t, true)
+}
+
+func runConfiguredPair(t *testing.T, privateRight bool) {
 	planPrerequisites(t)
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
 	if bin == "" {
@@ -38,7 +46,7 @@ func TestConfiguredSharedPair(t *testing.T) {
 	output, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
 	require.NoError(t, err, string(output))
 	const workspace = "11111111-1111-4111-8111-111111111111"
-	key := rand.Text()
+	serviceKey := rand.Text()
 	both := make(chan struct{})
 	var arrived atomic.Int32
 	socket := "pao-pair-" + rand.Text()[:8]
@@ -52,6 +60,11 @@ func TestConfiguredSharedPair(t *testing.T) {
 	for i, name := range []string{"left", "right"} {
 		p, l := fixture(t, home)
 		p.Name, p.User, p.LoginOwner, p.Account, p.WorkspaceID = name, "alice", "alice", "work", workspace
+		key := serviceKey
+		if privateRight && i == 1 {
+			p.LoginOwner = ""
+			key = rand.Text()
+		}
 		p.AssignedHome, p.Mode = true, core.ModeAuto
 		p.Workdir = filepath.Join(home, name)
 		require.NoError(t, os.Mkdir(p.Workdir, 0700))
@@ -113,7 +126,14 @@ func TestConfiguredSharedPair(t *testing.T) {
 				w.WriteHeader(408)
 			}
 		})
-		if i == 0 {
+		if p.LoginOwner == "" {
+			// A valid service login exists. The private agent must still
+			// stop until its own login has been set up.
+			_, err := (Adapter{}).Command(p, l)
+			require.ErrorContains(t, err, "ChatGPT login")
+			require.NoFileExists(t, filepath.Join(p.Transcript.Path, "live", "auth.json"))
+		}
+		if i == 0 || p.LoginOwner == "" {
 			writeSubscription(t, p, key, workspace, false)
 		}
 		env := subscriptionTunnel(t, p, responses, m)

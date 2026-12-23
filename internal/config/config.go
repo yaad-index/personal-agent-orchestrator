@@ -327,7 +327,6 @@ func (o Orchestrator) Account(name string) (Account, bool) {
 func (o Orchestrator) withWorkspace(p core.Profile) core.Profile {
 	a, _ := o.Account(p.Account)
 	p.WorkspaceID = a.WorkspaceID
-	p.LoginOwner = a.LoginOwner
 	return p
 }
 
