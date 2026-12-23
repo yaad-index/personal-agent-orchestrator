@@ -68,3 +68,67 @@ func TestBindSession(t *testing.T) {
 	_, err = r.LocateTranscript(home)
 	require.Error(t, err)
 }
+
+func TestLaunchReader(t *testing.T) {
+	home := t.TempDir()
+	events := filepath.Join(t.TempDir(), "events")
+	fresh := func() *launchReader {
+		return &launchReader{events: events, nativeHome: "/native", cwd: "/work"}
+	}
+	write := func(data string) {
+		require.NoError(t, os.WriteFile(events, []byte(data), 0600))
+	}
+	rollout := func(id string) (string, string) {
+		rel := "sessions/rollout-now-" + id + ".jsonl"
+		path := filepath.Join(home, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		meta := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":"/work","source":"cli"}}`, id)
+		require.NoError(t, os.WriteFile(path, []byte(meta+"\n"), 0600))
+		return path, fmt.Sprintf(`{"session_id":%q,"cwd":"/work","transcript_path":%q}`, id, "/native/"+rel)
+	}
+	first, event := rollout("0194f308-24e8-78a1-9522-05d06fbb76d1")
+	_, other := rollout("1194f308-24e8-78a1-9522-05d06fbb76d1")
+	write("")
+	r := fresh()
+	r.newLaunch = true
+	_, err := r.LocateTranscript(home)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoFileExists(t, events+".claim")
+	write(event)
+	_, err = fresh().LocateTranscript(home)
+	require.Error(t, err, "replay must never create a missing claim")
+	require.NoFileExists(t, events+".claim")
+	for _, reader := range []*launchReader{r, fresh()} {
+		got, err := reader.LocateTranscript(home)
+		require.NoError(t, err)
+		require.Equal(t, first, got)
+	}
+	otherHome := t.TempDir()
+	otherPath := filepath.Join(otherHome, "sessions", filepath.Base(first))
+	require.NoError(t, os.Mkdir(filepath.Dir(otherPath), 0700))
+	content, err := os.ReadFile(first)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(otherPath, content, 0600))
+	for _, reader := range []*launchReader{r, fresh()} {
+		_, err := reader.LocateTranscript(otherHome)
+		require.Error(t, err)
+	}
+	for _, bad := range []string{other, event + other, strings.Repeat(" ", 1<<20) + event} {
+		write(bad)
+		for _, reader := range []*launchReader{r, fresh()} {
+			_, err := reader.LocateTranscript(home)
+			require.Error(t, err)
+		}
+	}
+	require.NoError(t, os.Rename(events, events+".old"))
+	write(event)
+	_, err = r.LocateTranscript(home)
+	require.Error(t, err)
+	require.NoError(t, os.Chmod(events, 0644))
+	_, err = fresh().LocateTranscript(home)
+	require.Error(t, err)
+	require.NoError(t, os.Chmod(events, 0600))
+	require.NoError(t, os.WriteFile(events+".claim", nil, 0600))
+	_, err = fresh().LocateTranscript(home)
+	require.Error(t, err)
+}
