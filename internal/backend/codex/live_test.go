@@ -56,7 +56,7 @@ func TestLiveSubscription(t *testing.T) {
 	var answers []string
 	for _, name := range names {
 		p, ok := authorizedProfile(name, cfg.Profiles, backends)
-		if !ok || !(codex.Adapter{}).Ready(p) {
+		if !ok || !(codex.Adapter{}).Reviewed(p) {
 			t.Fatal("expected a signed-in local workspace with reviewed hooks")
 		}
 		if len(profiles) > 0 && (profiles[0].WorkspaceID == p.WorkspaceID || profiles[0].Account == p.Account || profiles[0].Transcript.Path == p.Transcript.Path) {

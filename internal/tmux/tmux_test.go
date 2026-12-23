@@ -207,3 +207,20 @@ func TestAServerThatIsGoneOrGoingHoldsNoSession(t *testing.T) {
 	assert.False(t, isNoSession(&runError{stderr: "unknown option -- z", err: errors.New("exit status 1")}))
 	assert.False(t, isNoSession(errors.New("exit status 1")))
 }
+
+func TestSessionLabel(t *testing.T) {
+	d, ctx := newDriver(t), t.Context()
+	for _, name := range []string{"a-long", "a"} {
+		require.NoError(t, d.NewSession(ctx, name, "", "sleep 60", []string{"PAO_SESSION_LABEL=" + name}))
+	}
+	require.NoError(t, d.NewSession(ctx, "old", "", "sleep 60", nil))
+	for _, name := range []string{"a", "a-long", "old"} {
+		label, err := d.SessionLabel(ctx, name)
+		require.NoError(t, err)
+		if name == "old" {
+			assert.Empty(t, label)
+		} else {
+			assert.Equal(t, name, label)
+		}
+	}
+}

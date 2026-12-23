@@ -157,6 +157,14 @@ sit inside `$HOME/.pao.codex`. That private tree holds credentials,
 hook configuration and session history. A sibling project such as
 `$HOME/projects/research` is fine.
 
+When pao starts a session it records a label in tmux for the agent
+name, owner, backend, working directory, account and workspace. If any
+of these change, pao leaves the old session running for inspection,
+refuses its token and blocks new messages to it. Inspect the old pane
+before explicitly restarting the agent. Sessions launched before this
+check have no label and retain the previous adoption behavior. Restart
+them before reassigning an agent.
+
 Pao checks the paths before binding the transcript and when adopting
 a session after a daemon restart. A failed readiness check leaves an
 existing tmux session running without adoption. Stop that session
@@ -463,6 +471,8 @@ platform binaries, install the standalone native CLI on the node PATH.
   be verified is left running without adoption. Inspect it before
   restarting with `pao agent restart research`, which starts a new session.
 - **Missing output**. Check the node log, ownership and transcript path.
-  Keep Codex directories private (0700). Multiple active rollouts pause
-  mirroring. Preserve the files and establish which session owns them
+  Keep Codex directories private (0700). PAO checks the session ID in
+  the filename against the first record and verifies the working directory.
+  It skips native subagent transcripts. Multiple primary conversations
+  pause mirroring. Preserve the files and establish which session owns them
   before moving any aside. Avoid sharing workdirs between agents.
