@@ -568,7 +568,7 @@ class TestWork(unittest.TestCase):
 	managed := modes != nil && modes.verify != nil
 	if managed {
 		ready = func(core.Profile) bool {
-			return modes.verify(t, p)
+			return modes.verify(t, p, false)
 		}
 	}
 	plane := control.New(driver, control.WithReady(ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
@@ -714,7 +714,7 @@ class TestWork(unittest.TestCase):
 		if modes != nil {
 			modes.check(t, p, results)
 			if managed {
-				require.True(t, modes.verify(t, p), "gate after delivery")
+				require.True(t, modes.verify(t, p, true), "gate and history after delivery")
 			}
 		}
 		if p.Mode != core.ModePlan {

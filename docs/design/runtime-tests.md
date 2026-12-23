@@ -110,6 +110,19 @@ inspection binds subsequent checks to that socket. Each check has an
 eight-second deadline and accepts responses up to 1 MiB. It sends no
 hook approval keys.
 
+On the same connection the adapter asks `thread/list` for interactive
+threads across all providers and working directories. A fresh worker
+must report an empty list. After the turn, PAO locates the primary
+rollout on disk and requires exactly one idle OpenAI thread with that
+absolute path, matching thread and session IDs and the expected working
+directory. A second result or a continuation cursor fails the check.
+The trial rejects the same thread under a different directory and
+rejects the populated worker when asked to verify a fresh start.
+
+This checks the server's visible interactive history at those two
+points. It does not identify a selected pane after a manual thread
+switch or authorize adoption on daemon restart.
+
 The ordinary Go suite tests socket replacement, link removal during a
 check, stalled replies and mismatched hook metadata without an installed
 CLI.
@@ -1161,10 +1174,18 @@ header on each lookup. The provider waits for PAO's mirror to stream the
 prompt before returning the answer. Replay must match. Both agents launch
 again with their previous rollouts still present.
 
-The fixture supplies a fresh event stream for each launch. The production
-launcher still uses private homes. Sharing native history allows trusted
-local processes to inspect peer files even when PAO routes messages to
-the correct agent.
+Each launch gets a fresh event file mounted outside the project. The
+managed policy adds a SessionStart hook for startup and retains the
+blocking PreToolUse hook. The reader waits on the empty file. After it
+verifies the primary transcript, it records a digest of the host home,
+working directory and relative transcript path beside the mount source.
+Replay uses a fresh reader and requires that record. A missing, partial
+or mismatched record stops replay. This checks conversation routing and
+reopening the reader. Daemon adoption needs separate verification.
+
+The production launcher still uses private homes. Sharing native history
+allows trusted local processes to inspect peer files even when PAO routes
+messages to the correct agent.
 
 #### Check history beyond the current transcript (#705)
 
