@@ -19,6 +19,10 @@ type File struct {
 	// Kind is how a platform shows it: one of config.FileKinds.
 	Kind string
 	Data []byte
+	// DocumentLimit is the largest it may be sent at as a document, should a
+	// channel not take it as its kind: the limit in effect for a document
+	// where it goes. Zero never sends it as a document in its kind's place.
+	DocumentLimit int64
 }
 
 // New is a file named name with content data, its type and kind read.

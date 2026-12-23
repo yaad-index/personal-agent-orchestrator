@@ -14,7 +14,7 @@ import (
 )
 
 func fileOf(name, kind, data string) outfile.File {
-	return outfile.File{Name: name, Kind: kind, Data: []byte(data)}
+	return outfile.File{Name: name, Kind: kind, Data: []byte(data), DocumentLimit: maxDocument}
 }
 
 func sendFiles(t *testing.T, s *server, conversation string, m core.Message, files ...outfile.File) error {
@@ -118,7 +118,7 @@ func TestACaptionWhoseFormattingIsRefusedGoesAsPlainText(t *testing.T) {
 
 func TestAPhotoPastAPhotosLimitGoesAsADocument(t *testing.T) {
 	s := newServer(t)
-	require.NoError(t, sendFiles(t, s, "42", core.Message{Sender: "bee"}, outfile.File{Name: "big.png", Kind: config.FileKindPhoto, Data: make([]byte, maxPhoto+1)}))
+	require.NoError(t, sendFiles(t, s, "42", core.Message{Sender: "bee"}, outfile.File{Name: "big.png", Kind: config.FileKindPhoto, Data: make([]byte, maxPhoto+1), DocumentLimit: maxDocument}))
 	got := s.snapshot(&s.documents)
 	require.Len(t, got, 1)
 	assert.Equal(t, "sendDocument", got[0]["method"])
@@ -149,4 +149,22 @@ func TestAConversationThatIsNotAChatIsAnError(t *testing.T) {
 	s := newServer(t)
 	assert.ErrorContains(t, sendFiles(t, s, "nope", core.Message{}, fileOf("r.pdf", config.FileKindDocument, "D")), "not a chat id")
 	assert.Empty(t, s.snapshot(&s.documents))
+}
+
+func TestAFileGoesAsADocumentInItsKindsPlaceOnlyWithinTheDocumentLimit(t *testing.T) {
+	s := newServer(t)
+	s.refuseMethod["sendVoice"] = true
+	voice := outfile.File{Name: "n.ogg", Kind: config.FileKindVoice, Data: make([]byte, 10<<20), DocumentLimit: 5 << 20}
+	err := sendFiles(t, s, "42", core.Message{Sender: "bee"}, voice)
+	require.ErrorContains(t, err, "too large to go as a document")
+	require.Len(t, s.snapshot(&s.refused), 1, "tried as a voice note")
+	assert.Empty(t, s.snapshot(&s.documents), "no document uploaded past the document limit")
+
+	photo := outfile.File{Name: "big.png", Kind: config.FileKindPhoto, Data: make([]byte, maxPhoto+1), DocumentLimit: maxPhoto}
+	require.ErrorIs(t, sendFiles(t, s, "42", core.Message{Sender: "bee"}, photo), errFileTooLarge)
+	assert.Empty(t, s.snapshot(&s.documents))
+
+	voice.Data = make([]byte, 5<<20)
+	require.NoError(t, sendFiles(t, s, "42", core.Message{Sender: "bee"}, voice))
+	require.Len(t, s.snapshot(&s.documents), 1, "at the document limit it goes as a document")
 }

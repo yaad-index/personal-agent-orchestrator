@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	api "github.com/go-telegram/bot"
@@ -75,10 +76,15 @@ func (b *Bot) sendFiles(ctx context.Context, channel string, at addr, conversati
 // sendOne sends one file as its kind, or as a document where it is larger
 // than the kind's limit. A caption whose formatting the service refuses goes
 // again as plain text, and a file it will not take as its kind, such as a
-// voice note it cannot play, goes again as a document.
+// voice note it cannot play, goes again as a document. A file goes as a
+// document in its kind's place only within its DocumentLimit.
 func (b *Bot) sendOne(ctx context.Context, at addr, f outfile.File, c piece) error {
 	size := int64(len(f.Data))
+	asDocument := size <= min(f.DocumentLimit, maxDocument)
 	if size > fileLimit(f.Kind) {
+		if !asDocument {
+			return errFileTooLarge
+		}
 		f.Kind = config.FileKindDocument
 	}
 	if size > maxDocument {
@@ -91,6 +97,9 @@ func (b *Bot) sendOne(ctx context.Context, at addr, f outfile.File, c piece) err
 		err = b.sendAs(ctx, at, f, c)
 	}
 	if err != nil && f.Kind != config.FileKindDocument && errors.Is(err, api.ErrorBadRequest) {
+		if !asDocument {
+			return fmt.Errorf("%w; it is too large to go as a document instead", b.describe(err))
+		}
 		slog.Warn("channel would not take a file as its kind, sending it as a document", "provider", b.name, "kind", f.Kind, "error", b.describe(err))
 		f.Kind = config.FileKindDocument
 		err = b.sendAs(ctx, at, f, c)
