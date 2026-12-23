@@ -302,6 +302,12 @@ are live, and can clear or re-level one that it did not itself set.
 the node that renders for that viewer. As ADR-0008 says, these act on the rendered
 view only. Pausing the agent itself has no owning ADR and is not carried.
 
+A resume or backtrack belongs to the view that requested it. Rebinding
+waits for the current send on that view. If the binding changes before
+the next send, the node stops the request. This keeps paused messages
+and replayed history out of a replacement worker's channel, even when
+the operator reuses the same agent name.
+
 **Watching (ADR-0018).** While the only channel is the master's own local channel,
 output a secondary posts to its own channel is never seen by the human. `Node.Watch
 {agent, level, entries}` is the on-demand answer: a server stream of the agent's
