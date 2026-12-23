@@ -101,7 +101,8 @@ type heldMessage struct {
 	m    core.Message
 }
 
-// WithReady requires the backend to confirm readiness in addition to the pane.
+// WithReady checks the backend prerequisite alongside the launch prompt
+// and again before each message paste. A running pane can lose its gate.
 func WithReady(f func(core.Profile) bool) Option { return func(p *Plane) { p.ready = f } }
 
 // WithSettle sets how long a start-up question must have been shown before it
@@ -334,6 +335,11 @@ func (p *Plane) Deliver(ctx context.Context, prof core.Profile, m core.Message) 
 }
 
 func (p *Plane) paste(ctx context.Context, prof core.Profile, m core.Message) error {
+	// Check here so a hold cannot carry stale readiness through compaction.
+	// The backend checks its own state without waiting for an idle prompt.
+	if p.ready != nil && !p.ready(prof) {
+		return fmt.Errorf("agent %q failed its backend readiness check before delivery", prof.Name)
+	}
 	prefix := prof.MessagePrefix
 	if prefix == "" {
 		prefix = p.prefix

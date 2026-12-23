@@ -176,6 +176,14 @@ of user for the same explicit workdir. Never reuse an older explicit
 workdir for a different user. Pao refuses symlinks and hard links in
 place of the claim file. [Issue #723](https://github.com/yaad-index/personal-agent-orchestrator/issues/723) tracks migration of older claims.
 
+Before pasting each message, pao rechecks the Codex session files,
+including the reviewed hook and the expected command. If the check
+fails, pao refuses delivery and leaves the pane running. A message
+queued during compaction is checked when the queue drains. If it
+fails then, pao logs a warning and discards that message. Inspect the
+session and restore readiness before resending. This file check cannot
+confirm which hooks a running server has loaded.
+
 Pao checks the paths before binding the transcript and when adopting
 a session after a daemon restart. A failed readiness check leaves an
 existing tmux session running without adoption. Stop that session
