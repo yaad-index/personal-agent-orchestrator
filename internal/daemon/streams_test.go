@@ -24,15 +24,19 @@ import (
 )
 
 type recChannel struct {
-	name string
-	mu   sync.Mutex
-	got  []core.Message
+	name    string
+	mu      sync.Mutex
+	got     []core.Message
+	sendErr error
 }
 
 func (c *recChannel) Name() string { return c.name }
 func (c *recChannel) Send(_ context.Context, m core.Message) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.sendErr != nil {
+		return c.sendErr
+	}
 	c.got = append(c.got, m)
 	return nil
 }
@@ -201,6 +205,26 @@ func TestAPauseThatFillsDropsTheOldestAndTellsTheViewerOnResume(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("m%d", maxHeld+4), got[len(got)-1])
 }
 
+func TestResumeRetriesDroppedNoticeAndHeldBatch(t *testing.T) {
+	r := newStreamRig(t)
+	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
+	require.NoError(t, r.sc.Pause("bee", "alice"))
+	for i := 0; i < maxHeld+2; i++ {
+		r.say(t, fmt.Sprintf("m%d", i))
+	}
+	r.other.sendErr = fmt.Errorf("notice unavailable")
+	require.Error(t, r.sc.Resume(t.Context(), "bee", "alice"))
+	require.Empty(t, r.other.texts())
+	r.other.sendErr = nil
+	require.NoError(t, r.sc.Resume(t.Context(), "bee", "alice"))
+	got := r.other.texts()
+	require.Len(t, got, maxHeld+1)
+	assert.Contains(t, got[0], "2 earlier message(s) were not kept")
+	for i, text := range got[1:] {
+		assert.Equal(t, fmt.Sprintf("m%d", i+2), text)
+	}
+}
+
 func TestBacktrackShowsTheRecentPastAtTheLevelAskedForTheViewerAlone(t *testing.T) {
 	r := newStreamRig(t)
 	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
@@ -325,6 +349,50 @@ func TestACompactionRecordIsShownInTheAgentsOutputMarkedAsPaos(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(got[0].Shown(), "[pao]"), "shown with the agent's name, still marked once")
 }
 
+func TestBindingChangesWaitForDelivery(t *testing.T) {
+	for _, change := range []string{"Bind", "SetStream"} {
+		t.Run(change, func(t *testing.T) {
+			r := newStreamRig(t)
+			require.NoError(t, r.sc.SetStream("bee", "chat", 1, "alice"))
+			old := r.sc.views.m["bee"]
+			done := make(chan error, 1)
+			err := r.sc.views.deliver("bee", old, func() error {
+				go func() {
+					if change == "Bind" {
+						done <- (bindings{r.layer, r.sc.views, r.sc.saved}).Bind("bee", "local")
+					} else {
+						done <- r.sc.SetStream("bee", "local", 1, "bob")
+					}
+				}()
+				waitForBindingChange(t, old)
+				return r.sc.send(t.Context(), "bee", core.Message{Sender: "bee", Text: "original"})
+			})
+			require.NoError(t, err)
+			require.NoError(t, <-done)
+			assert.Equal(t, []string{"original"}, r.other.texts())
+			assert.Empty(t, r.local.texts())
+			assert.ErrorIs(t, r.sc.views.deliver("bee", old, func() error { return nil }), errViewer)
+		})
+	}
+}
+
+func TestQueuedSetStreamCannotReplaceANewerView(t *testing.T) {
+	r := newStreamRig(t)
+	require.NoError(t, r.sc.SetStream("bee", "chat", 1, "alice"))
+	old := r.sc.views.m["bee"]
+	// Hold delivery open while a request picks up the old view.
+	old.delivery.RLock()
+	done := make(chan error, 1)
+	go func() { done <- r.sc.SetStream("bee", "local", 1, "bob") }()
+	// Simulate a competing binding change winning the race.
+	waitForBindingChange(t, old)
+	r.sc.apply("bee", savedStream{Channel: "chat", Level: 2, Viewer: "carol"})
+	old.delivery.RUnlock()
+	require.ErrorIs(t, <-done, errViewer)
+	_, viewer := r.sc.views.info("bee")
+	assert.Equal(t, "carol", viewer)
+}
+
 func TestResumeKeepsItsBindingUntilDeliveryFinishes(t *testing.T) {
 	r := newStreamRig(t)
 	const name = "worker"
@@ -361,15 +429,7 @@ func TestResumeKeepsItsBindingUntilDeliveryFinishes(t *testing.T) {
 		}
 		rebound <- r.sc.SetStream(name, "local", 1, "bob")
 	}()
-	// Wait for Unbind to queue behind the in-flight delivery. Once a
-	// writer is waiting, another read of this binding cannot start.
-	assert.Eventually(t, func() bool {
-		if !old.delivery.TryRLock() {
-			return true
-		}
-		old.delivery.RUnlock()
-		return false
-	}, time.Second, time.Millisecond)
+	waitForBindingChange(t, old)
 	close(release)
 	require.ErrorIs(t, <-done, errViewer)
 	require.NoError(t, <-rebound)
@@ -411,4 +471,16 @@ func TestBacktrackDoesNotSendOldHistoryToNewBinding(t *testing.T) {
 	require.ErrorIs(t, <-done, errViewer)
 	require.Empty(t, r.local.texts())
 	require.Empty(t, r.other.texts())
+}
+
+// A pending writer prevents another read of this binding.
+func waitForBindingChange(t *testing.T, old *view) {
+	t.Helper()
+	assert.Eventually(t, func() bool {
+		if !old.delivery.TryRLock() {
+			return true
+		}
+		old.delivery.RUnlock()
+		return false
+	}, time.Second, time.Millisecond)
 }
