@@ -110,6 +110,19 @@ inspection binds subsequent checks to that socket. Each check has an
 eight-second deadline and accepts responses up to 1 MiB. It sends no
 hook approval keys.
 
+On the same connection the adapter asks `thread/list` for interactive
+threads across all providers and working directories. A fresh worker
+must report an empty list. After the turn, PAO locates the primary
+rollout on disk and requires exactly one idle OpenAI thread with that
+absolute path, matching thread and session IDs and the expected working
+directory. A second result or a continuation cursor fails the check.
+The trial rejects the same thread under a different directory and
+rejects the populated worker when asked to verify a fresh start.
+
+This checks the server's visible interactive history at those two
+points. It does not identify a selected pane after a manual thread
+switch or authorize adoption on daemon restart.
+
 The ordinary Go suite tests socket replacement, link removal during a
 check, stalled replies and mismatched hook metadata without an installed
 CLI.
@@ -127,7 +140,16 @@ This check requires a trusted host PID file, a private socket directory
 and access to the relevant host `/proc` entries. It verifies the peer
 of PAO's inspection connection. It does not authenticate every client
 connecting to the server or persist the binding across daemon restarts.
-Only the trial uses this managed launch path.
+
+The adapter also calls `account/read` with `refreshToken=false` on
+the same connection after checking the hooks. The trial supplies the
+expected ChatGPT user and workspace independently of that response.
+A missing identity, different user or workspace, API login or unexpected
+backend origin blocks the check. The trial uses synthetic credentials
+and the `https://chatgpt.com` origin. The routing field is experimental
+in the pinned CLI. This check compares the reported session identity.
+It cannot establish consent, continued provider access or exclusive
+renewal ownership. Only the trial uses this managed launch path.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
@@ -578,8 +600,11 @@ server at the same path. For the second, the test also kills the terminal
 and launches a fresh one with `resume` and the exact thread ID. In both
 cases it runs `pao attach`, types a third message, checks that the terminal
 renders the reply and detaches. The same rollout must contain the original
-challenge and the new reply. A local pao daemon resolves the session for the real
-attachment command. The operator gets a 404 before the grant and after
+challenge and the new reply. The test selects a separate window before
+each attachment. The local daemon resolves the original window and
+pane for the real attachment command. The trial checks the tmux
+client’s read-only flag on the initial visit and confirms that later
+attachments allow input. The operator gets a 404 before the grant and after
 revocation. A grant for one agent leaves its peer inaccessible. Detaching
 preserves the pane ID and process. The fixture still starts the servers
 and terminals separately. This checks access at attachment time and

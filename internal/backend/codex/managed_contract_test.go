@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -31,7 +32,7 @@ func TestManagedConfiguredGate(t *testing.T) {
 			require.NoError(t, os.Chmod(home, 0700))
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
-			gate := &managedTrial{native: native, gateInspection: gateInspection{socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
+			gate := &managedTrial{native: native, gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
 			m := &modeTrial{mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
 			runConfiguredCLI(t, "shell", nil, m)
 			_, err := os.Lstat("/etc/codex")
@@ -48,15 +49,33 @@ type managedTrial struct {
 	gateInspection
 }
 
-func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
+func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool {
 	t.Helper()
 	first := m.bound == nil
+	path, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+	if completed {
+		require.NoError(t, err)
+		require.NotEmpty(t, path)
+		stale := m.gateInspection
+		require.False(t, stale.verify(t.Context(), p.Workdir), "fresh worker check must reject existing history")
+		stale.rollout = filepath.Join("/other", filepath.Base(path))
+		require.False(t, stale.verify(t.Context(), p.Workdir), "same thread in a different directory")
+		m.rollout = path
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
 	if !m.gateInspection.verify(t.Context(), p.Workdir) {
 		return false
 	}
 	if first {
 		// Keep the genuine socket and policy. Each bad identity must
 		// independently prevent the same inspection from succeeding.
+		other := m.gateInspection
+		other.account.user = "other-owner"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.account.workspace = "other-workspace"
+		require.False(t, other.verify(t.Context(), p.Workdir))
 		wrong := *m.owner
 		wrong.native = wrong.pao
 		check := m.gateInspection

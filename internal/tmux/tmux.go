@@ -101,6 +101,16 @@ func (d *Driver) SessionLabel(ctx context.Context, agent string) (string, error)
 	return p.label, err
 }
 
+// SessionPane returns the window and pane IDs relative to the session,
+// so an attaching client starts on the same pane that receives input.
+func (d *Driver) SessionPane(ctx context.Context, agent string) (string, error) {
+	p, err := d.agentPane(ctx, agent)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(p.target, exact(agent)+":"), nil
+}
+
 // Sessions lists the agents that have a session on this server. A server
 // that is not running has none.
 func (d *Driver) Sessions(ctx context.Context) ([]string, error) {

@@ -21,7 +21,7 @@ import (
 
 type modeTrial struct {
 	managed            func(*testing.T, core.Profile, backend.Launch, string, *confine.Spec, string) string
-	verify             func(*testing.T, core.Profile) bool
+	verify             func(*testing.T, core.Profile, bool) bool
 	mode               core.Mode
 	assigned           bool
 	home, socket       string
