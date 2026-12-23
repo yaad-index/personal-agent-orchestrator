@@ -1249,6 +1249,14 @@ the service credential from the command sandbox. See the
 required by the outer Codex process. These trials do not measure renewal
 frequency or establish a 30-day login interval.
 
+Run `-run '^TestSubscriptionRotation$/^service-writer$'` to exercise a
+401, native renewal and relaunch through the configured adapter. The test
+checks that the target inode changes, the link survives, readiness still
+passes and the next launch needs no extra renewal. Run
+`-run '^TestContract$/^service-mismatch$'` to verify that the pinned
+CLI refuses a different workspace before launch and leaves the synthetic
+login file and link in place.
+
 #### Reloading a login during a turn (#611)
 
 Run the linked login fixture with `-run '^TestNativeReaderReload$'`.

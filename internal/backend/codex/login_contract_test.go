@@ -114,9 +114,7 @@ func TestConfiguredSharedPair(t *testing.T) {
 			}
 		})
 		if i == 0 {
-			require.NoError(t, os.Mkdir(filepath.Join(home, ".codex"), 0700))
 			writeSubscription(t, p, key, workspace, false)
-			require.NoError(t, os.Rename(filepath.Join(p.Transcript.Path, "live", "auth.json"), filepath.Join(home, ".codex", "auth.json")))
 		}
 		env := subscriptionTunnel(t, p, responses, m)
 		a := Adapter{}
