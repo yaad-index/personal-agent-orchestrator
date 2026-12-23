@@ -417,3 +417,29 @@ workdir:
 `)
 	require.ErrorContains(t, err, "codex requires an operator-owned workdir")
 }
+
+func TestInstantiateDoesNotShareToolLists(t *testing.T) {
+	for _, form := range []string{"keep", "disable"} {
+		t.Run(form, func(t *testing.T) {
+			spec := strings.Replace(validRecipe, "profile:\n", "profile:\n  tools:\n    "+form+": [Read]\n", 1)
+			r, err := parse(t, spec)
+			require.NoError(t, err)
+			a, err := r.Instantiate("a", "/a", locate)
+			require.NoError(t, err)
+			b, err := r.Instantiate("b", "/b", locate)
+			require.NoError(t, err)
+			list := func(p core.Profile) []string {
+				if form == "keep" {
+					tools, ok := p.KeptTools()
+					require.True(t, ok)
+					return tools
+				}
+				return p.DisabledTools()
+			}
+			require.Equal(t, []string{"Read"}, list(a))
+			list(a)[0] = "Bash"
+			assert.Equal(t, []string{"Read"}, list(r.Profile))
+			assert.Equal(t, []string{"Read"}, list(b))
+		})
+	}
+}
