@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,9 +29,10 @@ func TestManagedConfiguredGate(t *testing.T) {
 	for _, mode := range []core.Mode{core.ModeAuto, core.ModeSkip} {
 		t.Run(string(mode), func(t *testing.T) {
 			home := t.TempDir()
+			require.NoError(t, os.Chmod(home, 0700))
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
-			gate := &managedTrial{native: native, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}
+			gate := &managedTrial{native: native, gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
 			m := &modeTrial{mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
 			runConfiguredCLI(t, "shell", nil, m)
 			_, err := os.Lstat("/etc/codex")
@@ -42,24 +44,53 @@ func TestManagedConfiguredGate(t *testing.T) {
 // Inspect the same private server the tmux client connects to. A prompt
 // alone is insufficient and SessionStart can run after initial delivery.
 type managedTrial struct {
-	native, socket string
-	gate           gateHook
-	bound          os.FileInfo
+	native string
+	owner  *workerPeer
+	gateInspection
 }
 
-func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
+func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool {
 	t.Helper()
-	c, target := inspectFixtureServer(t, m.socket)
-	defer func() { _ = c.Close() }()
-	info, err := os.Lstat(target)
-	require.NoError(t, err)
-	require.NotZero(t, info.Mode()&os.ModeSocket)
-	if m.bound != nil && !os.SameFile(info, m.bound) {
+	first := m.bound == nil
+	path, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+	if completed {
+		require.NoError(t, err)
+		require.NotEmpty(t, path)
+		stale := m.gateInspection
+		require.False(t, stale.verify(t.Context(), p.Workdir), "fresh worker check must reject existing history")
+		stale.rollout = filepath.Join("/other", filepath.Base(path))
+		require.False(t, stale.verify(t.Context(), p.Workdir), "same thread in a different directory")
+		m.rollout = path
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	m.bound = info
-	hooks := fixtureRPC(t, c, "hooks/list", map[string]any{"cwds": []string{p.Workdir}})
-	return m.gate.matches(hooks, p.Workdir)
+	if !m.gateInspection.verify(t.Context(), p.Workdir) {
+		return false
+	}
+	if first {
+		// Keep the genuine socket and policy. Each bad identity must
+		// independently prevent the same inspection from succeeding.
+		other := m.gateInspection
+		other.account.user = "other-owner"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.account.workspace = "other-workspace"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		wrong := *m.owner
+		wrong.native = wrong.pao
+		check := m.gateInspection
+		check.checkPeer = wrong.accepts
+		require.False(t, check.verify(t.Context(), p.Workdir))
+		wrong = *m.owner
+		wrong.bound[0].start++
+		require.False(t, check.verify(t.Context(), p.Workdir))
+		wrong = *m.owner
+		wrong.pidFile = filepath.Join(t.TempDir(), "other.pid")
+		require.NoError(t, os.WriteFile(wrong.pidFile, []byte(fmt.Sprint(os.Getpid())), 0600))
+		require.False(t, check.verify(t.Context(), p.Workdir))
+		require.True(t, m.gateInspection.verify(t.Context(), p.Workdir))
+	}
+	return true
 }
 
 func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pao string, spec *confine.Spec, cmd string) string {
@@ -76,6 +107,14 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	require.NoError(t, err)
 	require.True(t, fi.IsDir())
 	spec.Places = append(spec.Places, confine.Place{From: filepath.Dir(m.socket), At: shared, Write: true})
+	spec.PidFile = filepath.Join(t.TempDir(), "ns.pid")
+	owner := &workerPeer{pidFile: spec.PidFile}
+	owner.native, err = os.Stat(m.native)
+	require.NoError(t, err)
+	owner.pao, err = os.Stat(pao)
+	require.NoError(t, err)
+	m.owner = owner
+	m.checkPeer = owner.accepts
 	spec.Policy = &confine.Place{From: dir, At: system}
 
 	// Keep the adapter's native login preflight and all -c options on

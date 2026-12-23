@@ -67,6 +67,18 @@ import (
 // adapter's own (ADR-0011, ADR-0077).
 var readers = backends.Table().TranscriptReaders()
 
+// A running node uses the same adapter table for adoption, live output
+// and replay. Standalone components default to the compiled readers.
+type transcriptReaders map[string]core.TranscriptReader
+
+func (r transcriptReaders) lookup(format string) (core.TranscriptReader, bool) {
+	if r == nil {
+		r = readers
+	}
+	rd, ok := r[format]
+	return rd, ok
+}
+
 // keptDirs are the directories a backend keeps for itself inside a working
 // directory, never read out to a person (ADR-0052).
 var keptDirs = backends.Table().KeptDirs()
@@ -137,6 +149,10 @@ type Options struct {
 // Run serves the node until ctx is done. token is the local channel's bearer
 // token.
 func Run(ctx context.Context, cfg *config.Config, token string, opts Options) error {
+	return run(ctx, cfg, token, opts, backends.Table())
+}
+
+func run(ctx context.Context, cfg *config.Config, token string, opts Options, drivers backend.Table) error {
 	// A restart asked from the management UI stops the node as a signal does:
 	// everything the node runs is under this context.
 	ctx, stopRun := context.WithCancel(ctx)
@@ -189,9 +205,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return err
 	}
 	proxy.Handles = handles.Handle
+	formats := drivers.TranscriptReaders()
 	retirer := &agenthandle.Retirer{Ledger: handles, Upstreams: proxy}
 	for _, p := range cfg.Profiles {
-		if _, ok := readers[p.Transcript.Format]; !ok {
+		if _, ok := formats[p.Transcript.Format]; !ok {
 			return fmt.Errorf("agent %q: unknown transcript format %q", p.Name, p.Transcript.Format)
 		}
 	}
@@ -323,7 +340,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// it (ADR-0049); pao's MCP is also served on a socket, so a confined agent
 	// reaches it through its own network's forward.
 	mcpSock := filepath.Join(sockDir, "mcp.sock")
-	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, backends.Table().Pass)
+	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, drivers.Pass)
 	logins := accountLogins{o: cfg.Orchestrator, home: opts.Home}
 	if logins.home == "" {
 		logins.home, _ = os.UserHomeDir()
@@ -344,13 +361,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	egressPl.drv.Carries = carried
 	egressPl.drv.SSHHosts = func(agent string) []string { return cfg.Orchestrator.SSHHosts(carried(agent)) }
 	egressPl.home, _ = os.UserHomeDir()
-	egressPl.binds = func(p core.Profile) (rw, ro []string) { return backends.Table().HomeBinds(p, egressPl.home) }
+	egressPl.binds = func(p core.Profile) (rw, ro []string) { return drivers.HomeBinds(p, egressPl.home) }
 	egressPl.kept = keptDirs
 	egressPl.mode = modeOf(reg, cfg.Orchestrator.Tags)
 	egressPl.ssh = sshOf(cfg.Orchestrator, opts.Self)
 	egressPl.mounts = newTagMounts(cfg.Orchestrator)
-	egressPl.hides = func(p core.Profile) []string { return backends.Table().HomeHides(p, egressPl.home) }
-	egressPl.unconfined = backends.Table().CheckUnconfined
+	egressPl.hides = func(p core.Profile) []string { return drivers.HomeHides(p, egressPl.home) }
+	egressPl.unconfined = drivers.CheckUnconfined
 	if err := egressPl.sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
@@ -359,7 +376,10 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
-		return backends.Table().Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), launch.For(p))
+		if checkAssignedHome(p, false) != nil {
+			return false
+		}
+		return drivers.Ready(p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools), launch.For(p))
 	}
 	ctlOpts = append(ctlOpts,
 		control.WithEnv(func(agent string) []string {
@@ -400,7 +420,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 				return "", nil, err
 			}
 			l.Login = login
-			s, err := backends.Table().Command(p, l)
+			s, err := drivers.Command(p, l)
 			if err != nil {
 				return "", nil, err
 			}
@@ -442,7 +462,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 				return nil
 			}
 			var out []control.Prompt
-			for _, q := range backends.Table().Prompts(p) {
+			for _, q := range drivers.Prompts(p) {
 				out = append(out, control.Prompt{About: q.About, Pattern: q.Pattern, Keys: q.Keys, Tries: q.Tries})
 			}
 			// then what the template knows of its backend's menus (ADR-0065
@@ -491,6 +511,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		exists, err := term.HasSession(ctx, p.Name)
 		if err != nil || !exists {
 			return err
+		}
+		if err := checkAssignedHome(p, false); err != nil {
+			return fmt.Errorf("check session home for %q: %w", p.Name, err)
 		}
 		return reuse(ctx, p)
 	}}
@@ -541,18 +564,20 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		})
 	node.skills = skillsRef.atStart
 	output := &followers{
-		ctx:   ctx,
-		layer: layer,
-		reg:   reg,
-		level: cfg.Orchestrator.Level,
-		poll:  opts.MirrorPoll,
-		seen:  make(map[string]context.CancelFunc),
-		views: newViews(),
-		gauge: &compact.Gauge{},
+		formats: formats,
+		ctx:     ctx,
+		layer:   layer,
+		reg:     reg,
+		level:   cfg.Orchestrator.Level,
+		poll:    opts.MirrorPoll,
+		seen:    make(map[string]context.CancelFunc),
+		views:   newViews(),
+		gauge:   &compact.Gauge{},
 		// A stopped or killed agent's skills state goes, so one-offs do not
 		// pile up; its next start delivers afresh.
 		forget: skillsRef.forget,
 	}
+	defer output.shutdown()
 	node.output = output
 	// The node's profiles, read and written from the management UI (ADR-0047
 	// point 2); a profile saved while its agent runs is applied when it stops.
@@ -585,7 +610,8 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 		return err
 	}
 	streams := &streamControl{
-		layer: layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
+		formats: formats,
+		layer:   layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
 		send: func(ctx context.Context, agent string, m core.Message) error {
 			_, err := layer.Send(ctx, agent, m)
 			return err
@@ -708,6 +734,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	tempOps := &tempAPI{auth: auth, reg: reg, mgr: mgr, store: harvests}
 	watch := newWatcher(reg, opts.MirrorPoll)
 	watch.auth = auth
+	watch.formats = formats
 	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch}
 	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured)
 	if err != nil {
@@ -731,6 +758,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
 		HasSecret: taskHasSecret(cfg.Orchestrator), SecretTags: taskSecretTags(cfg.Orchestrator), TaskAdmin: cfg.Orchestrator.TaskAdmin,
 		Priorities: taskPriorities(cfg.Orchestrator)}
+	output.tasks = tasks
 	for _, n := range cfg.Orchestrator.Priorities.Notes() {
 		slog.Warn(n)
 	}
@@ -752,7 +780,13 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	// Its Warn and Tell are set below, before any surface serves.
 	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
 	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy), mcpsrv.WithGovernor(cfg.Orchestrator.Governor.Agent),
-		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs),
+		mcpsrv.WithChannels(governorChannels(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels, governorServing)), mcpsrv.WithTasks(tasks), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
+			p, _, ok := reg.Lookup(agent)
+			if !ok {
+				return ""
+			}
+			return backends.Table().ReportTurn(p, meta)
+		}), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs),
 		mcpsrv.WithFiles(ownFiles{owned}), mcpsrv.WithAnswered(func(agent string) {
 			if reg.ClearStale(agent) {
 				slog.Info("an agent taken back after the restart reached pao on a new link, so it is no longer marked stale", "agent", agent)
@@ -1140,7 +1174,6 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 	<-meshDone
 	stopAdapters()
 	adaptersWG.Wait()
-	output.wait()
 	if restarting && err == nil {
 		return ErrRestart
 	}
@@ -1171,6 +1204,8 @@ func surface(layer *comm.Layer, router *route.Router) temp.Surface {
 // followers runs one mirror per agent, started the first time the agent is
 // up, and sends what the agent says to the human.
 type followers struct {
+	formats      transcriptReaders
+	tasks        *task.Service
 	budgetReader func(core.Profile) core.TranscriptReader
 	ctx          context.Context
 	layer        *comm.Layer
@@ -1220,7 +1255,7 @@ func (f *followers) Stop(name string) {
 func (f *followers) Follow(p core.Profile) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.seen[p.Name]; ok {
+	if _, ok := f.seen[p.Name]; f.seen == nil || ok {
 		return
 	}
 	ctx, cancel := context.WithCancel(f.ctx)
@@ -1241,6 +1276,12 @@ func (f *followers) Follow(p core.Profile) {
 			// Any line the agent writes is activity, shown to the human or not.
 			f.reg.Touch(p.Name, time.Now(), false)
 			if e.Kind == core.KindOther && e.IsError && !e.Sidechain {
+				if f.tasks != nil {
+					key := backends.Table().FailedTurn(p, e)
+					if err := f.tasks.NoteInterruption(p.Name, key); err != nil {
+						slog.Warn("could not record interrupted task", "agent", p.Name, "error", err)
+					}
+				}
 				// A failed turn is a notice for this agent's stderr, never
 				// a reply from the agent or a reason to resend the task.
 				text := fmt.Sprintf("Agent %q: %s", p.Name, e.Text)
@@ -1268,14 +1309,25 @@ func (f *followers) Follow(p core.Profile) {
 	}
 }
 
-func (f *followers) wait() { f.wg.Wait() }
+// Close registration under the same lock that protects both Add calls.
+// A launch still unwinding during shutdown must not start a new follower
+// after we begin waiting for the last one.
+func (f *followers) shutdown() {
+	f.mu.Lock()
+	for _, cancel := range f.seen {
+		cancel()
+	}
+	f.seen = nil
+	f.mu.Unlock()
+	f.wg.Wait()
+}
 
 // reader is how p's transcript at path is read: by its format's reader, and,
 // when p's template says how its context is read and the node keeps a gauge,
 // through a tap that takes each reading. The gauge starts from the last
 // reading already in the transcript, since following starts at its end.
 func (f *followers) reader(p core.Profile, path string) core.TranscriptReader {
-	rd := readers[p.Transcript.Format]
+	rd, _ := f.formats.lookup(p.Transcript.Format)
 	if f.budgetReader != nil {
 		if live := f.budgetReader(p); live != nil {
 			rd = live

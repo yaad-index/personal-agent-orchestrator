@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 )
@@ -260,4 +261,66 @@ func TestSessionLabelFollowsAccountAndWorkspace(t *testing.T) {
 	assert.NotEqual(t, label, sessionLabel(p))
 	p.Account, p.WorkspaceID = "owner", "two"
 	assert.NotEqual(t, label, sessionLabel(p))
+}
+
+func TestLiveAssignedHome(t *testing.T) {
+	for _, backend := range []string{"claude-code", "codex"} {
+		t.Run(backend, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+			t.Setenv("OPENAI_API_KEY", "synthetic")
+			require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+			n := startNodeWith(t, map[string]string{"research": ""}, func(_, script string, cfg *config.Config) {
+				template := core.Profile{Backend: backend, Inherit: []string{"instructions", "mcp", "skills", "settings"},
+					Startup:    core.Startup{Command: backend, ReadyPattern: "READY>", ReadyTimeout: 3 * time.Second},
+					Transcript: core.Transcript{Format: backend}}
+				if backend == "claude-code" {
+					template.Inherit = append(template.Inherit, "memory")
+				}
+				p, err := config.ParseAgent([]byte("name: research\nuser: alice\nprofile: test\ntags: [team, alice]\n"), config.Templates{"test": template}, cfg.Orchestrator)
+				require.NoError(t, err)
+				require.True(t, p.AssignedHome)
+				if backend == "claude-code" {
+					require.NoError(t, os.MkdirAll(p.Transcript.Path, 0700))
+					p.Startup.Command = fmt.Sprintf("env TRANSCRIPT=%s sh %s", filepath.Join(p.Transcript.Path, "session.jsonl"), script)
+				}
+				cfg.Profiles[0] = p
+			})
+			ctx := t.Context()
+			dir := n.cfg.Profiles[0].Workdir
+			require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+			pid := panePID(t, n, "research")
+			token := agentToken(t, n, "research")
+			n.restartInPlace(t)
+			require.Equal(t, http.StatusOK, mcpStatus(t, n.url, token))
+			blocked := func() {
+				t.Helper()
+				rep, err := n.client.Post(ctx, "human", "blocked", "name", "research")
+				require.NoError(t, err)
+				require.Len(t, rep.Results, 1)
+				require.Contains(t, rep.Results[0].Error, "readiness")
+			}
+			require.NoError(t, os.Chmod(dir, 0755))
+			blocked()
+			require.NoError(t, os.Chmod(dir, 0700))
+			require.NoError(t, os.Rename(dir, dir+".old"))
+			require.NoError(t, os.Symlink(t.TempDir(), dir))
+			blocked()
+			require.NoError(t, os.Remove(dir))
+			blocked()
+			n.restartInPlace(t)
+			require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
+			require.ErrorContains(t, n.client.AgentAction(ctx, "research", "start"), "session home")
+			require.NoDirExists(t, dir)
+			require.Equal(t, pid, panePID(t, n, "research"))
+			require.NoError(t, os.Rename(dir+".old", dir))
+			require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
+			require.NotEqual(t, pid, panePID(t, n, "research"))
+			rep, err := n.client.Post(ctx, "human", "fresh", "name", "research")
+			require.NoError(t, err)
+			require.Empty(t, rep.Results[0].Error)
+			require.Equal(t, "echo: [human]: fresh", n.next(t).Text)
+		})
+	}
 }

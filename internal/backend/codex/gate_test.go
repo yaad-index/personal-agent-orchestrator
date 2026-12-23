@@ -35,9 +35,11 @@ func TestLaunchGate(t *testing.T) {
 	require.ErrorIs(t, err, backend.ErrNoHook)
 }
 
+const managedHookJSON = `{"eventName":"preToolUse","handlerType":"command","command":"` + fixtureGateCommand + `","matcher":".*","timeoutSec":5,"async":false,"enabled":true,"isManaged":true,"source":"system","sourcePath":"/etc/codex/requirements.toml","trustStatus":"managed"}`
+const managedGateJSON = `{"data":[{"cwd":"/work","errors":[],"warnings":[],"hooks":[` + managedHookJSON + `]}]}`
+
 func TestManagedGatePreflight(t *testing.T) {
-	const hook = `{"eventName":"preToolUse","handlerType":"command","command":"` + fixtureGateCommand + `","matcher":".*","timeoutSec":5,"async":false,"enabled":true,"isManaged":true,"source":"system","sourcePath":"/etc/codex/requirements.toml","trustStatus":"managed"}`
-	const good = `{"data":[{"cwd":"/work","errors":[],"warnings":[],"hooks":[` + hook + `]}]}`
+	const hook, good = managedHookJSON, managedGateJSON
 	require.True(t, fixtureGate().matches([]byte(good), "/work"))
 	require.False(t, fixtureGate().matches(nil, "/work"))
 	for _, tc := range []struct{ name, from, to string }{
@@ -62,4 +64,17 @@ func TestManagedGatePreflight(t *testing.T) {
 			require.False(t, fixtureGate().matches(raw, "/work"))
 		})
 	}
+}
+
+func TestSessionPolicyKeepsToolGate(t *testing.T) {
+	g := fixtureGate()
+	start, ok := strings.CutPrefix(string(g.sessionPolicy()), string(g.policy()))
+	require.True(t, ok)
+	require.Equal(t, `[[hooks.SessionStart]]
+matcher = "startup"
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "cat >> /opt/pao-session-events"
+timeout = 5
+`, start)
 }

@@ -68,6 +68,7 @@ func wireChannels(cfg *config.Config, creds map[string]string, table adapter.Tab
 	layer.SetChannelIDs(chanIDs)
 	layer.SetGroups(admittedGroups(cfg.Orchestrator.Channels))
 	layer.SetScopes(channelScopes(cfg.Orchestrator.Channels))
+	layer.SetOutboundFiles(cfg.Orchestrator.OutboundFiles)
 	layer.SetProviders(providerOf)
 	out := make(map[string]adapter.Adapter, len(adapters))
 	for i, a := range adapters {
