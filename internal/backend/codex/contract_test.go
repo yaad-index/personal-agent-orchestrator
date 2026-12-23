@@ -424,7 +424,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			p.Account, p.WorkspaceID = "team", workspace
 		}
 		env = subscriptionEnv(t, p, providerKey, workspace, responses, modes)
-		if rotation {
+		if rotation || scheduled {
 			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if attempts.Add(1) == 1 && mode == "single-writer" {
@@ -559,7 +559,7 @@ class TestWork(unittest.TestCase):
 			}
 		}
 		if err == nil && modes != nil {
-			s.Command = modes.wrap(t, p, pao, s)
+			s.Command = modes.wrap(t, p, l, pao, s)
 		}
 		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
@@ -608,6 +608,9 @@ class TestWork(unittest.TestCase):
 	}, 8*time.Second, 100*time.Millisecond)
 	if scheduled {
 		trial.Schedule.run(t, ctx, p, plane)
+		if native {
+			require.Positive(t, attempts.Load(), "the native client must attempt renewal")
+		}
 		require.True(t, connected.Load())
 		require.NoError(t, plane.Kill(ctx, p))
 		return

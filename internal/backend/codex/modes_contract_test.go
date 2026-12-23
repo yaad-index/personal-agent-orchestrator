@@ -20,7 +20,7 @@ import (
 )
 
 type modeTrial struct {
-	managed            func(*testing.T, core.Profile, string, *confine.Spec, string) string
+	managed            func(*testing.T, core.Profile, backend.Launch, string, *confine.Spec, string) string
 	verify             func(*testing.T, core.Profile) bool
 	mode               core.Mode
 	assigned           bool
@@ -56,7 +56,7 @@ func (m *modeTrial) forward(t *testing.T, server *httptest.Server, p core.Profil
 	m.mcp = confine.Forward{Addr: server.Listener.Addr().String(), Socket: sock}
 }
 
-func (m *modeTrial) wrap(t *testing.T, p core.Profile, pao string, start backend.Start) string {
+func (m *modeTrial) wrap(t *testing.T, p core.Profile, l backend.Launch, pao string, start backend.Start) string {
 	t.Helper()
 	cmd := start.Command
 	if !m.mode.Confined() {
@@ -78,7 +78,7 @@ func (m *modeTrial) wrap(t *testing.T, p core.Profile, pao string, start backend
 		require.NotContains(t, cmd, "mcp_servers.pao")
 	}
 	if m.managed != nil {
-		return m.managed(t, p, pao, &spec, cmd)
+		return m.managed(t, p, l, pao, &spec, cmd)
 	}
 	return confine.PaneCommand(pao, spec, cmd)
 }

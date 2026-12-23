@@ -222,6 +222,19 @@ func setup(s Spec) (err error) {
 	if err := syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
 		return fmt.Errorf("mount /proc: %w", err)
 	}
+	// Check for administrator settings before applying any masks and hold
+	// the source open across the masks, just as for other placed directories.
+	var policyFD int
+	if p := s.Policy; p != nil {
+		if err := checkPolicy(*p); err != nil {
+			return err
+		}
+		policyFD, err = unix.Open(p.From, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return fmt.Errorf("policy source: %w", err)
+		}
+		defer func() { _ = unix.Close(policyFD) }()
+	}
 	// A kept path is held open before the masks hide it, and mounted back
 	// over its own place afterwards.
 	type held struct {
@@ -310,7 +323,62 @@ func setup(s Spec) (err error) {
 			return fmt.Errorf("hide %s: %w", p, err)
 		}
 	}
+	if p := s.Policy; p != nil {
+		if err := placePolicy(*p, policyFD); err != nil {
+			return fmt.Errorf("policy %s: %w", p.At, err)
+		}
+	}
 	return loopbackUp()
+}
+
+func checkPolicy(p Place) error {
+	if p.Write || p.From == "/" || p.From == "/etc" || !filepath.IsAbs(p.From) || filepath.Clean(p.From) != p.From || filepath.Clean(p.At) != p.At || filepath.Dir(p.At) != "/etc" {
+		return errors.New("expected a read-only policy at a new directory under /etc")
+	}
+	parent, err := os.Lstat("/etc")
+	if err != nil {
+		return err
+	}
+	if !parent.IsDir() {
+		return errors.New("policy requires a real /etc directory")
+	}
+	if _, err := os.Lstat(p.At); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("refusing to cover existing policy at %s", p.At)
+	}
+	return nil
+}
+
+// The mount point must never be made on the host. Shadow the parent,
+// retaining all siblings, and use an exclusive mkdir so even a target
+// that appeared while preparing the namespace cannot be covered.
+func placePolicy(p Place, fd int) error {
+	if err := checkPolicy(p); err != nil {
+		return err
+	}
+	// Hide the staging copy after any kept directories have been restored.
+	if err := mask(p.From); err != nil {
+		return fmt.Errorf("hide policy source: %w", err)
+	}
+	parent := filepath.Dir(p.At)
+	if err := shadow(parent, nil); err != nil {
+		return err
+	}
+	if err := os.Mkdir(p.At, 0755); err != nil {
+		return err
+	}
+	if err := putBack(p.At, fd, true, unix.MS_BIND); err != nil {
+		return err
+	}
+	// Seal only these mounts. Preserve the existing access to all siblings.
+	for _, path := range []string{p.At, parent} {
+		if err := unix.MountSetattr(-1, path, unix.AT_SYMLINK_NOFOLLOW, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // shadowMissing covers, for every masked path that does not exist, the

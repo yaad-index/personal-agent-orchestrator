@@ -4,6 +4,8 @@ package confine
 
 import (
 	"bufio"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 // actEnv names what the test binary, run as the confined command, checks from
@@ -226,6 +229,23 @@ func inside(act string) int {
 		_, _ = fmt.Fprintln(c, "ping")
 		line, err := bufio.NewReader(c).ReadString('\n')
 		return check(err == nil && line == "pong\n", "the socket answered %q, %v", line, err)
+	case "policy":
+		path := os.Getenv("POLICY")
+		data, err := os.ReadFile(filepath.Join(path, "settings"))
+		if err != nil || string(data) != "managed" {
+			return check(false, "policy: %q, %v", data, err)
+		}
+		if _, err := os.Stat(os.Getenv("SOURCE_FILE")); !errors.Is(err, os.ErrNotExist) {
+			return check(false, "policy staging file visible: %v", err)
+		}
+		for _, dir := range []string{path, filepath.Dir(path)} {
+			var st unix.Statfs_t
+			if err := unix.Statfs(dir, &st); err != nil || st.Flags&unix.ST_RDONLY == 0 {
+				return check(false, "expected a read-only mount at %s: %v", dir, err)
+			}
+		}
+		data, err = os.ReadFile("/etc/hosts")
+		return check(err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == os.Getenv("HOSTS"), "lost existing hosts file: %v", err)
 	case "placed":
 		// a tag's folder inside the home, read-write and read-only; its own
 		// path hidden (ADR-0121 point 5)
@@ -525,6 +545,37 @@ func TestConfined(t *testing.T) {
 	t.Run("the command's exit status comes back", func(t *testing.T) {
 		assert.Equal(t, 7, run(t, self, spec, "exit7"))
 	})
+}
+
+func TestPolicyMount(t *testing.T) {
+	self := available(t)
+	dir := t.TempDir()
+	source := filepath.Join(dir, "settings")
+	require.NoError(t, os.WriteFile(source, []byte("managed"), 0600))
+	hosts, err := os.ReadFile("/etc/hosts")
+	require.NoError(t, err)
+	dest := "/etc/pao-test-" + rand.Text()
+	spec := Spec{Socket: proxy(t), Keep: []string{dir}, Policy: &Place{From: dir, At: dest}}
+	require.Equal(t, 0, run(t, self, spec, "policy", "POLICY="+dest, "SOURCE_FILE="+source, fmt.Sprintf("HOSTS=%x", sha256.Sum256(hosts))))
+	_, err = os.Lstat(dest)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	// Even a mask must not make an existing host policy eligible.
+	spec.Policy.At = "/etc/hosts"
+	spec.Mask = append(spec.Mask, "/etc/hosts")
+	require.Equal(t, 125, run(t, self, spec, "exit7"))
+	data, err := os.ReadFile("/etc/hosts")
+	require.NoError(t, err)
+	require.Equal(t, hosts, data)
+}
+
+func TestRefuseInvalidPolicy(t *testing.T) {
+	for _, at := range []string{"", "relative", "/etc", "/etc/", "/etc/../other", "/etc/policy/nested", "/etc/passwd", "/other/policy"} {
+		require.Error(t, checkPolicy(Place{From: "/staged", At: at}), at)
+	}
+	for _, from := range []string{"", "relative", "/", "/etc", "/tmp/../other"} {
+		require.Error(t, checkPolicy(Place{From: from, At: "/etc/pao-test"}), from)
+	}
+	require.Error(t, checkPolicy(Place{From: "/staged", At: "/etc/pao-test", Write: true}))
 }
 
 func TestRunNeedsACommandAndASocket(t *testing.T) {

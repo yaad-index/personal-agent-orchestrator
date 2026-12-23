@@ -92,15 +92,23 @@ go test -race -tags contract,spike -count=3 -v -run '^TestManagedConfiguredGate$
 ```
 
 This Linux trial runs the assigned-home auto and skip workflow with a
-private app-server and a native `codex --remote` client in tmux. A disposable
-host fixture supplies a read-only `/etc` with an empty Codex directory.
-PAO mounts the test policy there and replaces the daemon directory with a
-private socket directory. The trial skips hosts with an existing Codex
-system policy. It never writes a policy or trust decision on the host.
+private app-server and a native `codex --remote` client in tmux.
+PAO creates the missing `/etc/codex` mount point inside the agent namespace,
+preserves neighboring entries, hides the staging directory and makes both
+the policy and its parent read-only. The daemon socket directory is private.
+The trial skips hosts where `/etc/codex` already exists. The launcher
+refuses to cover any existing entry there, including a dangling symlink.
+No policy or trust decision is written on the host.
 
-Before delivery and after the turn, the fixture checks the socket identity
-and the exact managed PreToolUse command through `hooks/list`. It sends
-no hook approval keys. The build checks that shell commands receive
+The adapter derives the managed policy and the configured agent's
+`hooks.json` from the same launch settings. Before delivery and after
+the turn, the fixture checks the socket identity and compares the
+PreToolUse command and timeout in `hooks/list` with those settings.
+It sends no hook approval keys. The ordinary Go suite checks both
+formats and rejects incomplete or mismatched hook metadata without
+requiring an installed CLI.
+
+The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
 and gate failures apply as in the configured test above.
 
@@ -190,10 +198,20 @@ outage or recovery of an interrupted tool call.
 
 Run `-run '^TestConfiguredSchedule$'` with zstd installed to check
 recurring work in both billing modes. After the initial hook review,
-the test advances the trigger clock twice by one hour. It checks a
+the test advances the trigger clock in one-hour steps. It checks a
 single assignment per firing, authenticated `running` and `done`
 reports from the assignee, an edit denied by the hook and a permitted
-file in the same workspace. Both turns must share one rollout.
+file in the same workspace for the first two tasks.
+
+On the third task the model endpoint returns HTTP 401 after the allowed
+edit and before the completion report. The subscription case also checks
+that Codex attempted renewal against a local issuer that refused it.
+All three turns must share one rollout. The third must record a terminal
+error, preserve the edit and leave the task assigned and `running`.
+Two passes of a fresh dispatcher must leave the saved report unchanged
+without another delivery. This replaces the dispatcher only. The test
+keeps the same task service and live pane.
+
 The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
 run locally. A test fleet connects the dispatcher to the control plane
 with one unmetered candidate. The model responses and credentials are
@@ -1098,6 +1116,31 @@ block the atomic replacement used by [Codex index cleanup](https://github.com/op
 The test covers normal append and relaunch. It leaves archive and
 deletion, credential visibility and renewal, model tool access, the
 production gate and provider authorization for unattended work unverified.
+
+#### Private native homes with one synthetic login (#701)
+
+Run the same fixture with `-run '^TestNativeLinkedLogin$'`. It gives each
+tmux pane a complete private Codex home. Each home has its own trust
+settings, session directory, history, index, database and logs. A link
+inside each test namespace points at the same synthetic `auth.json` in
+a separate directory. No individual history files are mount points.
+The operator's real home and login are never mounted.
+
+The history trial checks both launches, hook visibility, project-local
+MCP routing, the unfiltered resume picker and prompt markers on disk.
+The shared directory contains only the synthetic login. On renewal,
+Codex also creates `auth.json.lock`. The two links survive and the
+target inode changes, consistent with the pinned CLI's
+[credential replacement](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/storage.rs#L367-L385)
+and [commit lock](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/storage_commit.rs#L64-L99).
+
+Staggered expiry produced one exchange. Simultaneous expiry still
+produced two exchanges and one interrupted turn. The lock protects
+credential commits. It did not prevent duplicate redemption at the
+synthetic issuer. Both agents can reach the same writable credential
+directory. This experiment provides no credential isolation or provider
+authorization. Production continues to refuse linked login files.
+ADR 0123 still applies.
 
 #### Two configured panes renewing a shared login (#707)
 
