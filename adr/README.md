@@ -80,7 +80,7 @@ A superseded ADR is never edited or deleted: it keeps a **Superseded-by** header
 - [0122 — An agent's runtime uses the backend adapter and the shared control plane](0122-agent-runtime-through-the-backend-adapter.md) (#575)
 - [0123 — Keep concurrent temporary agents off a shared Codex login](0123-subscription-authorization-for-temporary-agents.md) (#598) (superseded by 0127)
 - [0125 — Egress passes by default; the proxy injects credentials and blocks only by rule](0125-egress-passes-by-default-the-proxy-injects-and-blocks-by-rule.md) (#665)
-- [0127 — A trusted operator's configured agents may reuse one native login](0127-configured-agents-may-reuse-one-native-login.md) (#773)
+- [0127 — A trusted operator's agents may reuse one native login](0127-trusted-operator-agents-reuse-one-native-login.md) (#773)
 
 ## Planned (one ADR each, broad spine first then detail)
 - **0017** — Mesh transport + the cross-node gaps (gRPC over mutual TLS, pinned node keys; extends 0013)
