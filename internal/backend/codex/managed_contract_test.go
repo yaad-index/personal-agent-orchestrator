@@ -3,7 +3,6 @@
 package codex
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -43,8 +42,9 @@ func TestManagedConfiguredGate(t *testing.T) {
 // Inspect the same private server the tmux client connects to. A prompt
 // alone is insufficient and SessionStart can run after initial delivery.
 type managedTrial struct {
-	native, socket, command string
-	bound                   os.FileInfo
+	native, socket string
+	gate           gateHook
+	bound          os.FileInfo
 }
 
 func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
@@ -59,41 +59,18 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile) bool {
 	}
 	m.bound = info
 	hooks := fixtureRPC(t, c, "hooks/list", map[string]any{"cwds": []string{p.Workdir}})
-	return matchesManagedGate(hooks, p.Workdir, m.command)
+	return m.gate.matches(hooks, p.Workdir)
 }
 
-func (m *managedTrial) launch(t *testing.T, p core.Profile, pao string, spec *confine.Spec, cmd string) string {
+func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pao string, spec *confine.Spec, cmd string) string {
 	t.Helper()
 	const system = "/etc/codex"
 	_, err := os.Lstat(system)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	dir := t.TempDir()
-	// Use the exact gate command produced for this workspace. The
-	// managed layer replaces the unreviewed user hook in this trial.
-	raw, err := readSetting(filepath.Join(p.Transcript.Path, "live", "hooks.json"))
+	m.gate, err = launchGate(p, l)
 	require.NoError(t, err)
-	var generated struct {
-		Hooks struct {
-			PreToolUse []struct{ Hooks []struct{ Command string } }
-		}
-	}
-	require.NoError(t, json.Unmarshal(raw, &generated))
-	require.Len(t, generated.Hooks.PreToolUse, 1)
-	hooks := generated.Hooks.PreToolUse[0].Hooks
-	require.Len(t, hooks, 1)
-	m.command = hooks[0].Command
-	require.NotEmpty(t, m.command)
-	policy := fmt.Sprintf(`allow_managed_hooks_only = true
-[features]
-hooks = true
-[[hooks.PreToolUse]]
-matcher = ".*"
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = %q
-timeout = 5
-`, m.command)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.toml"), []byte(policy), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.toml"), m.gate.policy(), 0600))
 	shared := fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid())
 	fi, err := os.Lstat(shared)
 	require.NoError(t, err)
