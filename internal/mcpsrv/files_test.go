@@ -2,6 +2,9 @@ package mcpsrv
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,4 +96,117 @@ func TestTheGateRulesLetTheFileToolsThroughTheHook(t *testing.T) {
 			assert.NotEqual(t, ProxiedAction(name), r.Tool, "pao's own action has no rule: only an agent's own files let it through")
 		}
 	}
+}
+
+// fakeSender records each send it is asked for.
+type fakeSender struct {
+	got     []string
+	err     error
+	missing string
+}
+
+func (f *fakeSender) Present(_ access.Subject, paths []string) error {
+	for _, p := range paths {
+		if p == f.missing {
+			return fmt.Errorf("%s: %w", p, ErrNotOwned)
+		}
+	}
+	return nil
+}
+
+func (f *fakeSender) SendFiles(_ context.Context, who access.Subject, paths []string, text string) (FilesSent, error) {
+	f.got = append(f.got, who.Name+" "+strings.Join(paths, ",")+" "+text)
+	if f.err != nil {
+		return FilesSent{}, f.err
+	}
+	return FilesSent{To: "private:alice@chat", Files: []SentFile{{Name: "a.png", Type: "image/png", Size: 3}}}, nil
+}
+
+func TestSendFileSendsTheAgentsOwnFilesAfterTheGate(t *testing.T) {
+	sender := &fakeSender{}
+	var asked []gate.Request
+	url := serve(t, sampleOps, Chain{NewOperatorResolver("op"), staticResolver{"agent-tok": access.Agent("boss")}},
+		WithGate(recordingGate{allow: true, asked: &asked}), WithFiles(&fakeFiles{}), WithFileSender(sender))
+	cs := connect(t, url, "agent-tok")
+	assert.Contains(t, listed(t, cs), ToolSendFile)
+	assert.NotContains(t, listed(t, connect(t, url, "op")), ToolSendFile, "the operator has no files of its own here")
+
+	out := structured[FilesSent](t, cs, ToolSendFile, map[string]any{"paths": []string{"/own/a.png", "/own/b.md"}, "text": "the chart"})
+	assert.Equal(t, FilesSent{To: "private:alice@chat", Files: []SentFile{{Name: "a.png", Type: "image/png", Size: 3}}}, out, "where they went and what each was")
+	assert.Equal(t, []string{"boss /own/a.png,/own/b.md the chart"}, sender.got)
+	require.Len(t, asked, 1)
+	assert.Equal(t, "pao.send_file", asked[0].Tool)
+	assert.JSONEq(t, `{"paths":["/own/a.png","/own/b.md"],"text":"the chart"}`, string(asked[0].Input))
+}
+
+func TestSendFileIsNotOfferedWithoutASenderOrTheFileTools(t *testing.T) {
+	url := serve(t, sampleOps, staticResolver{"agent-tok": access.Agent("boss")}, WithFiles(&fakeFiles{}))
+	assert.NotContains(t, listed(t, connect(t, url, "agent-tok")), ToolSendFile)
+	url = serve(t, sampleOps, staticResolver{"agent-tok": access.Agent("boss")}, WithFileSender(&fakeSender{}))
+	assert.NotContains(t, listed(t, connect(t, url, "agent-tok")), ToolSendFile)
+}
+
+func TestSendFileRefusesWhatItCannotSendWithoutAsking(t *testing.T) {
+	sender := &fakeSender{}
+	var asked []gate.Request
+	url := serve(t, sampleOps, staticResolver{"agent-tok": access.Agent("boss")},
+		WithGate(recordingGate{allow: true, asked: &asked}), WithFiles(&fakeFiles{}), WithFileSender(sender))
+	cs := connect(t, url, "agent-tok")
+	for _, args := range []map[string]any{
+		{"paths": []string{}},
+		{"text": "nothing"},
+		{"paths": []string{"/own/a.png", "/elsewhere/b"}},
+		{"paths": []string{""}},
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: ToolSendFile, Arguments: args})
+		require.NoError(t, err)
+		assert.True(t, res.IsError, "%v", args)
+	}
+	assert.Empty(t, asked, "refused before the gate")
+	assert.Empty(t, sender.got)
+}
+
+func TestSendFileRefusesAMissingFileBeforeTheGate(t *testing.T) {
+	sender := &fakeSender{missing: "/own/gone.png"}
+	var asked []gate.Request
+	url := serve(t, sampleOps, staticResolver{"agent-tok": access.Agent("boss")},
+		WithGate(recordingGate{allow: true, asked: &asked}), WithFiles(&fakeFiles{}), WithFileSender(sender))
+	res, err := connect(t, url, "agent-tok").CallTool(context.Background(), &mcp.CallToolParams{Name: ToolSendFile, Arguments: map[string]any{"paths": []string{"/own/a.png", "/own/gone.png"}}})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text, "/own/gone.png")
+	assert.Empty(t, asked, "the operator is not asked about a file that is not there")
+	assert.Empty(t, sender.got)
+}
+
+func TestSendFileTheGateRefusesSendsNothing(t *testing.T) {
+	sender := &fakeSender{}
+	var asked []gate.Request
+	url := serve(t, sampleOps, staticResolver{"agent-tok": access.Agent("boss")},
+		WithGate(recordingGate{allow: false, asked: &asked}), WithFiles(&fakeFiles{}), WithFileSender(sender))
+	res, err := connect(t, url, "agent-tok").CallTool(context.Background(), &mcp.CallToolParams{Name: ToolSendFile, Arguments: map[string]any{"paths": []string{"/own/a.png"}}})
+	require.NoError(t, err)
+	assert.True(t, res.IsError)
+	assert.Len(t, asked, 1)
+	assert.Empty(t, sender.got)
+}
+
+func TestSendFileSaysWhyASendFailed(t *testing.T) {
+	sender := &fakeSender{err: errors.New("a.zip: it is application/zip, which this node does not send")}
+	var asked []gate.Request
+	url := serve(t, sampleOps, staticResolver{"agent-tok": access.Agent("boss")},
+		WithGate(recordingGate{allow: true, asked: &asked}), WithFiles(&fakeFiles{}), WithFileSender(sender))
+	res, err := connect(t, url, "agent-tok").CallTool(context.Background(), &mcp.CallToolParams{Name: ToolSendFile, Arguments: map[string]any{"paths": []string{"/own/a.zip"}}})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text, "which this node does not send")
+}
+
+func TestTheGateRulesLetSendFileThroughTheHook(t *testing.T) {
+	rules := GateRules(DefaultServerName)
+	assert.True(t, slices.ContainsFunc(rules, func(r gate.Rule) bool {
+		return r.Tool == "mcp__"+DefaultServerName+"__"+ToolSendFile && r.Effect == gate.EffectAllow
+	}))
+	assert.False(t, slices.ContainsFunc(rules, func(r gate.Rule) bool { return r.Tool == "pao."+ToolSendFile }),
+		"pao judges its own send by the agent's mode: no rule of its own")
 }

@@ -68,3 +68,47 @@ func TestTheNodesDefaultToolsReachEveryAgentThatDoesNotGiveItsOwn(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, interactive, deniedIn(t, filepath.Join(n.stateDir, "temp", "tmp-a", "t.jsonl.args")), "a temporary agent takes the default too")
 }
+
+func TestTheNodeShowsWhatEachAgentAndRecipeHasOfItsBuiltinTools(t *testing.T) {
+	interactive := []string{"AskUserQuestion", "Bash(rm *)"}
+	keep := []string{"Read"}
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
+		cfg.Orchestrator.ProfileDefaults.Tools = core.Tools{Disable: &interactive}
+		for i := range cfg.Profiles {
+			if cfg.Profiles[i].Name == "b" {
+				cfg.Profiles[i].Tools = core.Tools{Keep: &keep}
+			}
+		}
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+	})
+
+	a, ok := nodeAgent(t, n, "a")
+	require.True(t, ok)
+	require.NotNil(t, a.BuiltinTools)
+	assert.Equal(t, "disable", a.BuiltinTools.Form)
+	assert.Equal(t, "default", a.BuiltinTools.From, "the node's default, which a gives none of its own to replace")
+	assert.Equal(t, []string{"AskUserQuestion"}, a.BuiltinTools.Off)
+	assert.Equal(t, []string{"Bash(rm *)"}, a.BuiltinTools.Limited)
+	assert.Contains(t, a.BuiltinTools.On, "Bash", "a tool a rule limits is still on")
+	assert.NotContains(t, a.BuiltinTools.On, "AskUserQuestion")
+	assert.Equal(t, "Claude Code 2.1.354", a.BuiltinTools.Version)
+
+	b, ok := nodeAgent(t, n, "b")
+	require.True(t, ok)
+	require.NotNil(t, b.BuiltinTools)
+	assert.Equal(t, "keep", b.BuiltinTools.Form)
+	assert.Equal(t, "own", b.BuiltinTools.From)
+	assert.Equal(t, []string{"Read", "ToolSearch"}, b.BuiltinTools.On)
+	assert.Equal(t, []string{"ToolSearch"}, b.BuiltinTools.Kept, "kept on for pao's own tools")
+	assert.Empty(t, b.BuiltinTools.Limited)
+
+	recipes, err := n.client.Recipes(context.Background())
+	require.NoError(t, err)
+	require.Len(t, recipes, 1)
+	require.NotNil(t, recipes[0].BuiltinTools, "the launch form shows what an agent spawned from it would have")
+	assert.Equal(t, "default", recipes[0].BuiltinTools.From)
+	assert.Equal(t, []string{"AskUserQuestion"}, recipes[0].BuiltinTools.Off)
+}

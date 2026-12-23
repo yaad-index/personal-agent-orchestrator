@@ -522,6 +522,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	layer := comm.New(store, router)
 	// made before any agent is launched, so the plane's ask always finds it
 	prompts = prompt.NewPending(gateNotifier{layer: layer})
+	prompts.OnSettled(answeredAt(reg, time.Now))
 	// The agents' log channels, as their profiles name them now.
 	logChannels := logChannelsOf(reg, cfg.Orchestrator.Channels)
 	layer.SetLogChannels(logChannels)
@@ -643,6 +644,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return fmt.Errorf("sweep exec runs: %w", err)
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
+	pending.OnSettled(answeredAt(reg, time.Now))
 	decider := &gateDecider{pending: pending}
 	// An agent with a compact policy is watched beside its menus, and
 	// prepared and compacted at its policy's moments (ADR-0069).
@@ -787,7 +789,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			return backends.Table().ReportTurn(p, meta)
 		}), mcpsrv.WithTriggers(triggers), mcpsrv.WithExec(execs),
-		mcpsrv.WithFiles(ownFiles{owned}), mcpsrv.WithAnswered(func(agent string) {
+		mcpsrv.WithFiles(ownFiles{owned}), mcpsrv.WithFileSender(fileSender{owned: owned, layer: layer}), mcpsrv.WithAnswered(func(agent string) {
 			if reg.ClearStale(agent) {
 				slog.Info("an agent taken back after the restart reached pao on a new link, so it is no longer marked stale", "agent", agent)
 			}
@@ -902,6 +904,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
+	dispatcher.Responsive = taskResponsiveness{asking: askingAgents(pending, prompts), reg: reg, after: cmp.Or(cfg.Orchestrator.Tasks.UnresponsiveAfter, config.DefaultUnresponsiveAfter), now: time.Now}
+	dispatcher.FolderClash = cfg.Orchestrator.FolderClash
 	dispatcher.Gone = rt.Gone
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
@@ -927,7 +931,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	uiSessions := webui.NewSessions()
-	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr, cfg.Orchestrator.ProfileDefaults.Tools)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(tagsOf(reg, mgr, grantStore, cfg.Orchestrator.Governor.Agent)), local.WithBundles(bundlesOf(cfg.Orchestrator, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	localOpts = append(localOpts, local.WithRestart(func() {
 		select {
@@ -972,7 +976,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
 		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
-		local.WithNode(nodeInfo(cfg.Orchestrator.Node, reg, modes))}, localOpts...)...)
+		local.WithNode(nodeInfo(cfg.Orchestrator.Node, reg, modes, cfg.Orchestrator.ProfileDefaults.Tools))}, localOpts...)...)
 	if err != nil {
 		return err
 	}
@@ -1268,6 +1272,17 @@ func (f *followers) Follow(p core.Profile) {
 		Poll:    f.poll,
 		OnError: func(err error) { slog.Warn("transcript read error", "agent", p.Name, "error", err) },
 	}
+	if _, temp := f.tempOf(p.Name); temp {
+		// A temporary agent taken back after a restart may be mid-call: what
+		// its transcript already holds says which calls still run and when it
+		// last wrote, before it can be judged silent (ADR-0126 point 5).
+		var open []string
+		m.Backlog = func(e core.Entry) { open = openCalls(open, e) }
+		// Read with the format's own reader: the live one may also report
+		// budget and context figures, which only a live line may change.
+		m.BacklogReader, _ = f.formats.lookup(p.Transcript.Format)
+		m.CaughtUp = func(written time.Time) { f.reg.Recovered(p.Name, open, written) }
+	}
 
 	f.wg.Add(1)
 	go func() {
@@ -1275,6 +1290,7 @@ func (f *followers) Follow(p core.Profile) {
 		err := m.Follow(ctx, path, mirror.FromEnd, func(e core.Entry) {
 			// Any line the agent writes is activity, shown to the human or not.
 			f.reg.Touch(p.Name, time.Now(), false)
+			noteCall(f.reg, p.Name, e)
 			if e.Kind == core.KindOther && e.IsError && !e.Sidechain {
 				if f.tasks != nil {
 					key := backends.Table().FailedTurn(p, e)
@@ -1307,6 +1323,48 @@ func (f *followers) Follow(p core.Profile) {
 			f.watch(ctx, p)
 		}()
 	}
+}
+
+// noteCall records the tool call e starts or ends for agent, so a call
+// still running is known.
+func noteCall(reg *registry.Registry, agent string, e core.Entry) {
+	switch e.Kind {
+	case core.KindToolCall:
+		reg.CallStarted(agent, e.ToolID)
+	case core.KindToolResult:
+		reg.CallEnded(agent, e.ToolID)
+	}
+}
+
+// tempOf is the registry's TempOf, with no registry holding no temporary
+// agent.
+func (f *followers) tempOf(name string) (registry.TempView, bool) {
+	if f.reg == nil {
+		return registry.TempView{}, false
+	}
+	return f.reg.TempOf(name)
+}
+
+// answeredAt records activity on an agent whose question has settled, so
+// the time it waited on the operator is not counted as its silence
+// (ADR-0126 point 5).
+func answeredAt(reg *registry.Registry, now func() time.Time) func(agent string) {
+	return func(agent string) { reg.Touch(agent, now(), false) }
+}
+
+// openCalls is open, the ids of the tool calls whose results have not come
+// back, after entry e.
+func openCalls(open []string, e core.Entry) []string {
+	switch {
+	case e.ToolID == "":
+	case e.Kind == core.KindToolCall:
+		if !slices.Contains(open, e.ToolID) {
+			open = append(open, e.ToolID)
+		}
+	case e.Kind == core.KindToolResult:
+		open = slices.DeleteFunc(open, func(id string) bool { return id == e.ToolID })
+	}
+	return open
 }
 
 // Close registration under the same lock that protects both Add calls.

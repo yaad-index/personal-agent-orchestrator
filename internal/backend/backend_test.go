@@ -213,3 +213,47 @@ func TestProjectUsesOnlyItsAdaptersDirectory(t *testing.T) {
 	_, err = table.Command(p, Launch{MCPServer: ".own"})
 	require.NoError(t, err)
 }
+
+func TestBuiltinsSaysWhatIsOnWhatIsOffAndWhoseSettingItIs(t *testing.T) {
+	tb := Table{"d": disabler{}, "p": partial{}}
+	def := core.Tools{Disable: &[]string{"Find"}}
+	p := profile("d")
+
+	b, ok := tb.Builtins(p, core.Tools{})
+	require.True(t, ok)
+	assert.Equal(t, Builtins{On: []string{"Bash", "Find", "Read", "Search"}, Off: []string{}, Limited: []string{}, Version: "Fake 1.2"}, b, "nothing set: every tool on")
+
+	b, _ = tb.Builtins(p, def)
+	assert.Equal(t, "disable", b.Form)
+	assert.True(t, b.FromDefault)
+	assert.Equal(t, []string{"Find"}, b.Off)
+	assert.Equal(t, []string{"Bash", "Read", "Search"}, b.On)
+
+	p.Tools = core.Tools{Disable: &[]string{"Bash(rm *)", "Search"}}
+	b, _ = tb.Builtins(p, def)
+	assert.False(t, b.FromDefault, "its own form replaces the default")
+	assert.Equal(t, []string{"Bash(rm *)"}, b.Limited)
+	assert.Empty(t, b.Off)
+	assert.Equal(t, []string{"Search"}, b.Kept)
+	assert.Equal(t, []string{"Bash", "Find", "Read", "Search"}, b.On, "a limited tool is on, and so is one pao needs")
+
+	p.Tools = core.Tools{All: true}
+	b, _ = tb.Builtins(p, def)
+	assert.Equal(t, "all", b.Form)
+	assert.Equal(t, []string{"Search"}, b.On)
+	assert.Equal(t, []string{"Bash", "Find", "Read"}, b.Off)
+
+	p.Tools = core.Tools{Keep: &[]string{"Read"}}
+	b, _ = tb.Builtins(p, def)
+	assert.Equal(t, "keep", b.Form)
+	assert.Equal(t, []string{"Read", "Search"}, b.On)
+	assert.Equal(t, []string{"Bash", "Find"}, b.Off)
+
+	p.Tools = core.Tools{Disable: &[]string{}}
+	b, _ = tb.Builtins(p, def)
+	assert.Empty(t, b.Form, "an empty list turns nothing off")
+	assert.False(t, b.FromDefault)
+
+	_, ok = tb.Builtins(profile("p"), def)
+	assert.False(t, ok, "a backend that cannot turn its tools off has no list to show")
+}

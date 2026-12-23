@@ -19,6 +19,7 @@ import (
 // gateInspection belongs to one launch. The lifecycle owner serializes
 // checks and supplies the private socket directory mounted into that worker.
 type gateInspection struct {
+	config    workerConfig
 	rollout   string
 	account   workerAccount
 	gate      gateHook
@@ -88,6 +89,10 @@ func (g *gateInspection) verify(ctx context.Context, work string) bool {
 	}
 	account := inspectRPC(c, "account/read", map[string]bool{"refreshToken": false})
 	if !g.account.matches(account) {
+		return false
+	}
+	cfg := inspectRPC(c, "config/read", map[string]any{"cwd": work, "includeLayers": false})
+	if !g.config.matches(cfg, work) {
 		return false
 	}
 	history := inspectRPC(c, "thread/list", historyQuery())

@@ -140,3 +140,33 @@ func TestAnAgentWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
 	_, err = Load(path)
 	require.NoError(t, err, "one memory folder is fine")
 }
+
+// A folder clashes when both would hold it read-write and either holds it
+// alone (ADR-0112 point 3).
+func TestAFolderClashesWhenEitherWouldHoldItReadWriteAlone(t *testing.T) {
+	o := Orchestrator{Tags: map[string]Bundle{
+		"data-ro":  {Mounts: []TagMount{{Folder: "/srv/data", Mode: MountReadOnly}}},
+		"data-rw":  {Mounts: []TagMount{{Folder: "/srv/data", Mode: MountReadWrite}}},
+		"data-any": {Mounts: []TagMount{{Folder: "/srv/data", Mode: MountReadWrite, Concurrent: true}}},
+		"docs-rw":  {Mounts: []TagMount{{Folder: "/srv/docs", Mode: MountReadWrite}}},
+	}}
+	for _, c := range []struct {
+		held, wants []string
+		clash       bool
+	}{
+		{[]string{"data-rw"}, []string{"data-rw"}, true},
+		{[]string{"data-rw"}, []string{"data-any"}, true},
+		{[]string{"data-any"}, []string{"data-rw"}, true},
+		{[]string{"data-any"}, []string{"data-any"}, false},
+		{[]string{"data-rw"}, []string{"data-ro"}, false},
+		{[]string{"data-ro"}, []string{"data-rw"}, false},
+		{[]string{"data-rw"}, []string{"docs-rw"}, false},
+		{nil, []string{"data-rw"}, false},
+	} {
+		folder, clash := o.FolderClash(c.held, c.wants)
+		assert.Equal(t, c.clash, clash, "%v against %v", c.held, c.wants)
+		if c.clash {
+			assert.Equal(t, "/srv/data", folder)
+		}
+	}
+}

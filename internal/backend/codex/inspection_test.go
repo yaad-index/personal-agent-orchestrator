@@ -28,7 +28,7 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
 	name := strings.Repeat("a", 64)
 	path := filepath.Join(dir, name)
-	g := &gateInspection{account: fixtureWorkerAccount, checkPeer: func(net.Conn) bool { return true }, gate: fixtureGate(), socket: filepath.Join(dir, "rpc.sock")}
+	g := &gateInspection{config: fixtureWorkerConfig, account: fixtureWorkerAccount, checkPeer: func(net.Conn) bool { return true }, gate: fixtureGate(), socket: filepath.Join(dir, "rpc.sock")}
 	require.NoError(t, os.Symlink(fmt.Sprintf("/tmp/codex-daemon-%d/%s", os.Getuid(), name), g.socket))
 	listener, err := net.Listen("unix", path)
 	require.NoError(t, err)
@@ -38,10 +38,12 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 			return
 		}
 		defer func() { _ = c.Close() }()
-		for _, method := range []string{"initialize", "initialized", "hooks/list", "account/read", "thread/list"} {
+		for _, method := range []string{"initialize", "initialized", "hooks/list", "account/read", "config/read", "thread/list"} {
 			var msg struct {
 				ID, Method string
 				Params     struct {
+					Cwd            string
+					IncludeLayers  *bool
 					Cwds           []string
 					RefreshToken   *bool
 					ModelProviders []string
@@ -61,6 +63,12 @@ func inspectionFixture(t *testing.T, reply func()) (*gateInspection, string) {
 				}
 				reply()
 				result = json.RawMessage(managedGateJSON)
+			}
+			if method == "config/read" {
+				if msg.Params.Cwd != "/work" || msg.Params.IncludeLayers == nil || *msg.Params.IncludeLayers {
+					return
+				}
+				result = json.RawMessage(fixtureConfigResponse)
 			}
 			if method == "thread/list" {
 				if msg.Params.ModelProviders == nil || len(msg.Params.ModelProviders) != 0 || msg.Params.Limit != 2 {
@@ -198,6 +206,14 @@ func TestWorkerHistory(t *testing.T) {
 	const thread = `{"id":"` + id + `","sessionId":"` + id + `","cwd":"/work","path":"` + path + `","modelProvider":"openai","status":{"type":"idle"}}`
 	const history = `{"data":[` + thread + `],"nextCursor":null}`
 	require.True(t, matchesHistory([]byte(history), "/work", path))
+	t.Run("malformed ID even when session and path agree", func(t *testing.T) {
+		raw := strings.ReplaceAll(history, id, "malformed")
+		require.False(t, matchesHistory([]byte(raw), "/work", strings.Replace(path, id, "malformed", 1)))
+	})
+	t.Run("thread and session agree but rollout belongs to another thread", func(t *testing.T) {
+		raw := strings.Replace(history, id, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", 2)
+		require.False(t, matchesHistory([]byte(raw), "/work", path))
+	})
 	require.False(t, matchesHistory([]byte(history), "/work", ""))
 	require.False(t, matchesHistory([]byte(history), "/other", path))
 	require.False(t, matchesHistory([]byte(history), "/work", filepath.Join("/other", filepath.Base(path))))
