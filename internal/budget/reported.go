@@ -86,7 +86,7 @@ func (b *Book) ReportWorkspace(account, workspace string, f Figure, at time.Time
 }
 
 // ReportWorkspaceLimit bounds retries after the provider ends a turn for
-// lack of allowance. Retain the last measured windows and their reset times.
+// a usage or rate limit. Retain the last measured windows and their reset times.
 func (b *Book) ReportWorkspaceLimit(account, workspace string, at time.Time) {
 	if workspace == "" || b.reported[account].workspace != workspace || at.IsZero() {
 		return
@@ -107,7 +107,7 @@ func (b *Book) ReportWorkspaceLimit(account, workspace string, at time.Time) {
 func limitedStatus(s Status, at time.Time) Status {
 	s.unsupportedAt = time.Time{}
 	s.State, s.Since, s.limitedAt = Unknown, at, at
-	s.Unknown = "the provider ended a turn at a usage limit"
+	s.Unknown = "the provider ended a turn at a usage limit or rate limit"
 	return s
 }
 
