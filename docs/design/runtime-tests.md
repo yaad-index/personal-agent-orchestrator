@@ -587,8 +587,11 @@ server at the same path. For the second, the test also kills the terminal
 and launches a fresh one with `resume` and the exact thread ID. In both
 cases it runs `pao attach`, types a third message, checks that the terminal
 renders the reply and detaches. The same rollout must contain the original
-challenge and the new reply. A local pao daemon resolves the session for the real
-attachment command. The operator gets a 404 before the grant and after
+challenge and the new reply. The test selects a separate window before
+each attachment. The local daemon resolves the original window and
+pane for the real attachment command. The trial checks the tmux
+client’s read-only flag on the initial visit and confirms that later
+attachments allow input. The operator gets a 404 before the grant and after
 revocation. A grant for one agent leaves its peer inaccessible. Detaching
 preserves the pane ID and process. The fixture still starts the servers
 and terminals separately. This checks access at attachment time and
@@ -717,6 +720,35 @@ after resume and never automatically replayed the old one. Production
 reconciliation, reader restart orchestration, writer handover, live
 subscription eligibility and the 30-day target remain unverified.
 The trusted-owner credential warning in #608 still applies.
+
+### Confined renewal during a writable task (#611)
+
+Use the #609 command with `-run '^TestNativeConfinedReload$'`.
+The two native app-servers and their tmux clients have separate homes,
+workspaces, sockets and threads. Each server sees a private home with
+a link to a shared synthetic login directory. The reader sees that
+directory read-only. The writer holds the fixture's exclusive lease.
+
+Before starting the reader server, a probe in its namespace checks
+that the login is readable and cannot be written. A direct TCP
+connection to the host fixture's loopback address must be refused.
+The probe then runs the server in place. The #609 synthetic routes
+control the proxy connections separately.
+
+After an initial turn in each pane, the reader uses an exact PAO gate
+approval to copy source into `result.py` and run `make test`. The
+model rejects the build result and a writer request with 401. The
+issuer withholds the replacement until the reader has tried to reach
+the renewal host twice. The test checks that both original threads
+finish, the reader returns the original build result with the new
+login, the writer keeps its lease and the login inode changes.
+One gate decision, one successful build marker and one exchange
+are required. The source change must stay in the reader's workspace.
+
+This trial relies on synthetic routing and a responsive writer.
+It does not enforce per-role destinations in production, establish
+how long the reader will retry or test writer loss. The shared login
+remains readable by trusted worker processes. ADR 0123 still applies.
 
 ### Writable tools with a native login deny rule (#620)
 
