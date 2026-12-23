@@ -204,6 +204,63 @@ func ToolsOn(p core.Profile, a ToolDisabler) (on []string, ok bool) {
 	return on, true
 }
 
+// Builtins is what an agent's tools form leaves it of its backend's built-in
+// tools, as pao lists them, for the operator to see (ADR-0119 point 5).
+type Builtins struct {
+	// On are the built-in tools the agent has, in part where Limited names
+	// a rule for one.
+	On []string
+	// Off are the tools turned off whole.
+	Off []string
+	// Limited are the disable entries that are rules: the tool stays on,
+	// less what the rule denies.
+	Limited []string
+	// Kept are the tools the form would have turned off, left on because
+	// pao's own tools are reached through them (point 4).
+	Kept []string
+	// Form is "disable", "all" or "keep"; "" when nothing is turned off.
+	Form string
+	// FromDefault says the form is the node's default, not the profile's own.
+	FromDefault bool
+	// Version names the backend version the list was taken from.
+	Version string
+}
+
+// Builtins describes p's built-in tools on its backend, with d, the node's
+// default form, applied where p gives none; false for a backend whose
+// adapter cannot turn its tools off, which has no list.
+func (t Table) Builtins(p core.Profile, d core.Tools) (Builtins, bool) {
+	a, ok := t[p.Backend].(ToolDisabler)
+	if !ok {
+		return Builtins{}, false
+	}
+	eff := p.WithToolDefaults(d)
+	off, kept := ToolsOff(eff, a)
+	b := Builtins{Kept: kept, Version: a.ToolsVersion(), On: []string{}, Off: []string{}, Limited: []string{}}
+	for _, name := range off {
+		if ToolBase(name) != name {
+			b.Limited = append(b.Limited, name)
+			continue
+		}
+		b.Off = append(b.Off, name)
+	}
+	for _, name := range a.BuiltinTools() {
+		if !slices.Contains(b.Off, name) {
+			b.On = append(b.On, name)
+		}
+	}
+	switch {
+	case eff.Tools.All:
+		b.Form = "all"
+	case eff.Tools.Keep != nil:
+		b.Form = "keep"
+	case len(eff.DisabledTools()) > 0:
+		b.Form = "disable"
+	}
+	b.FromDefault = b.Form != "" && !p.Tools.Set()
+	return b, true
+}
+
 // checkTools refuses a tools form a's backend cannot keep: any at all where it
 // cannot turn its tools off (ADR-0025 point 4), and a name it does not have.
 func checkTools(p core.Profile, a Adapter) error {

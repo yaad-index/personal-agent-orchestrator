@@ -27,6 +27,9 @@ type RecipeJSON struct {
 	Description string   `json:"description"`
 	Backend     string   `json:"backend"`
 	Tags        []string `json:"tags"`
+	// BuiltinTools is what an agent spawned from it has of its backend's own
+	// tools; absent for a backend pao has no list of.
+	BuiltinTools *BuiltinToolsJSON `json:"builtin_tools,omitempty"`
 }
 
 // RecipeFailureJSON is a recipe file the node left out of its recipes, and why.
