@@ -99,6 +99,12 @@ and waits up to 160 short polls for its socket before starting the TUI.
 The ordinary command without mounted project settings exits immediately
 for this managed launch. Only the trial selects a worker socket.
 
+Use a model the installed CLI can start without a migration prompt.
+With CLI 0.179.0 and synthetic provider responses, the managed pair of
+auto and skip trials passed with `--model gpt-6.1-sol` and with
+`-m gpt-6.2-sol`. Selecting `gpt-5.4` showed a replacement prompt
+before the turn could proceed. Pao did not approve that change.
+
 PAO creates the missing `/etc/codex` mount point inside the agent namespace,
 preserves neighboring entries, hides the staging directory and makes both
 the policy and its parent read-only. The daemon socket directory is private.
