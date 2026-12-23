@@ -62,6 +62,7 @@ type Server struct {
 	standing   StandingAPI
 	watch      WatchAPI
 	lifecycle  LifecycleAPI
+	reload     ReloadAPI
 	rejected   RejectedAPI
 	identity   IdentityAPI
 	meshStatus func() MeshJSON
@@ -188,6 +189,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerStream(mux)
 	s.registerWatch(mux)
 	s.registerLifecycle(mux)
+	s.registerReload(mux)
 	s.registerRejected(mux)
 	s.registerIdentity(mux)
 	s.registerDefaults(mux)

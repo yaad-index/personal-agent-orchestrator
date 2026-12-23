@@ -24,8 +24,8 @@ func skillsPage(t *testing.T, o config.Orchestrator, ids subjectLister, ps ...co
 	}
 	var said told
 	var n noticed
-	ref := newSkillRefresher(skillDeliverer{o: o, ids: ids}, reg, time.Hour, said.tell, n.notice)
-	v, err := skillsView(o, reg, ids, ref)(context.Background())
+	ref := newSkillRefresher(skillDeliverer{o: fixed(o), ids: ids}, reg, time.Hour, said.tell, n.notice)
+	v, err := skillsView(fixed(o), reg, ids, ref)(context.Background())
 	require.NoError(t, err)
 	return v, ref, reg
 }
@@ -94,7 +94,7 @@ func TestTheSkillsPageShowsWhatWasLastDeliveredAndToldWhileAnAgentRuns(t *testin
 	require.NoError(t, reg.SetState("a", core.Running))
 	ref.refresh(context.Background(), "a")
 
-	v, err := skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err := skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	a := v.Agents[0]
 	assert.True(t, a.Running)
@@ -106,7 +106,7 @@ func TestTheSkillsPageShowsWhatWasLastDeliveredAndToldWhileAnAgentRuns(t *testin
 	require.NoError(t, os.WriteFile(filepath.Join(o.Skills, "lights.md"), []byte("# lights\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(o.Skills, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: about shelve}\n  - {name: lights, file: lights.md, description: about lights}\n"), 0o600))
 	ref.refresh(context.Background(), "a")
-	v, err = skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err = skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"lights", "shelve"}, v.Agents[0].Delivered)
 	assert.Equal(t, []string{}, v.Agents[0].Problems, "a problem gone is no longer shown")
@@ -114,27 +114,27 @@ func TestTheSkillsPageShowsWhatWasLastDeliveredAndToldWhileAnAgentRuns(t *testin
 
 	// the most usual edit: a skill's text changes and its name stays
 	require.NoError(t, os.WriteFile(filepath.Join(o.Skills, "shelve.md"), []byte("# shelve, rewritten\n"), 0o600))
-	v, err = skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err = skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	assert.True(t, v.Agents[0].Pending, "a skill's file changed since it was delivered")
 	ref.refresh(context.Background(), "a")
-	v, err = skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err = skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	assert.False(t, v.Agents[0].Pending, "delivered again")
 
 	require.NoError(t, os.WriteFile(filepath.Join(o.Skills, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: about shelving}\n  - {name: lights, file: lights.md, description: about lights}\n"), 0o600))
-	v, err = skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err = skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	assert.True(t, v.Agents[0].Pending, "a skill's description changed")
 
 	require.NoError(t, os.WriteFile(filepath.Join(o.Skills, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: about shelving}\n"), 0o600))
-	v, err = skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err = skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	assert.True(t, v.Agents[0].Pending, "a skill gone from the source")
 	ref.refresh(context.Background(), "a")
 
 	require.NoError(t, os.WriteFile(filepath.Join(o.Skills, "index.yaml"), []byte("skills: [{name: Bad}]\n"), 0o600))
-	v, err = skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err = skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	assert.NotEmpty(t, v.Agents[0].Error)
 	assert.False(t, v.Agents[0].Pending, "a source that does not read leaves what was delivered as it is: nothing is pending")
@@ -142,11 +142,11 @@ func TestTheSkillsPageShowsWhatWasLastDeliveredAndToldWhileAnAgentRuns(t *testin
 
 	require.NoError(t, reg.SetState("a", core.Stopped))
 	require.NoError(t, os.WriteFile(filepath.Join(o.Skills, "shelve.md"), []byte("# shelve, again\n"), 0o600))
-	v, err = skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err = skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	assert.False(t, v.Agents[0].Pending, "a stopped agent has nothing pending: its next start delivers afresh")
 	ref.forget("a")
-	v, err = skillsView(o, reg, sourced{}, ref)(context.Background())
+	v, err = skillsView(fixed(o), reg, sourced{}, ref)(context.Background())
 	require.NoError(t, err)
 	assert.False(t, v.Agents[0].Running)
 	assert.Nil(t, v.Agents[0].Delivered, "forgotten when it stops")

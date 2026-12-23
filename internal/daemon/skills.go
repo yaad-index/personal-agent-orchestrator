@@ -25,7 +25,8 @@ const DefaultSkillsEvery = time.Minute
 // (ADR-0070 point 4): the skills its tags carry, each from its user's own
 // source or else the node's (point 2).
 type skillDeliverer struct {
-	o   config.Orchestrator
+	// o gives the configuration in effect, read at each delivery.
+	o   orchestrator
 	ids subjectLister
 	// held are the folders mounted in a running agent, its session's memory
 	// folder, and whether it is confined here with any (ADR-0121 point 5).
@@ -45,7 +46,8 @@ type resolution struct {
 // resolve looks p's skills up: the skills its tags carry, each in its user's
 // own source and else the node's (point 2).
 func (d skillDeliverer) resolve(p core.Profile) resolution {
-	names := d.o.SkillsOf(p.Tags)
+	o := d.o()
+	names := o.SkillsOf(p.Tags)
 	src, err := userSkills(d.ids, p.User)
 	if err != nil {
 		return resolution{problem: fmt.Sprintf("agent %q: its skills were left as they were: %v", p.Name, err)}
@@ -53,7 +55,7 @@ func (d skillDeliverer) resolve(p core.Profile) resolution {
 	var layers []skills.Index
 	var own skills.Index
 	if len(names) > 0 {
-		for i, dir := range []string{src, d.o.Skills} {
+		for i, dir := range []string{src, o.Skills} {
 			if dir == "" {
 				continue
 			}
@@ -120,9 +122,10 @@ func (d skillDeliverer) deliver(p core.Profile, running bool) (sums map[string]s
 // them; while it runs, what is mounted in it, so a folder a tag it gained
 // names waits for its next start here too.
 func (d skillDeliverer) listMounts(p core.Profile, running bool) error {
-	ms := d.o.Mounts(p.Tags)
+	o := d.o()
+	ms := o.Mounts(p.Tags)
 	// Tags naming more than one memory folder do not start.
-	memory, _ := d.o.MemoryFolder(p.Tags)
+	memory, _ := o.MemoryFolder(p.Tags)
 	if running && d.held != nil {
 		ms, memory, _ = d.held(p.Name)
 	}

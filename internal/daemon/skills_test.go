@@ -138,7 +138,7 @@ func (n *noticed) notice(_ context.Context, agent, text string) error {
 func deliverer(o config.Orchestrator, ids subjectLister) (*skillRefresher, *told) {
 	var t told
 	var n noticed
-	return newSkillRefresher(skillDeliverer{o: o, ids: ids}, registry.New(), time.Hour, t.tell, n.notice), &t
+	return newSkillRefresher(skillDeliverer{o: fixed(o), ids: ids}, registry.New(), time.Hour, t.tell, n.notice), &t
 }
 
 func readFile(t *testing.T, p string) string {
@@ -292,7 +292,7 @@ func running(t *testing.T, p core.Profile) *registry.Registry {
 func refresher(o config.Orchestrator, ids subjectLister, reg *registry.Registry) (*skillRefresher, *told, *noticed) {
 	var t told
 	var n noticed
-	return newSkillRefresher(skillDeliverer{o: o, ids: ids}, reg, time.Hour, t.tell, n.notice), &t, &n
+	return newSkillRefresher(skillDeliverer{o: fixed(o), ids: ids}, reg, time.Hour, t.tell, n.notice), &t, &n
 }
 
 func TestARunningAgentIsToldOnceWhatChangedInItsSkills(t *testing.T) {
@@ -405,7 +405,7 @@ func TestTheRunningAgentsAreRefreshedAtEachInterval(t *testing.T) {
 	p.Workdir = t.TempDir()
 	var n noticed
 	var mu sync.Mutex
-	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}}, running(t, p), 5*time.Millisecond, func(context.Context, string) {}, func(ctx context.Context, agent, text string) error {
+	r := newSkillRefresher(skillDeliverer{o: fixed(o), ids: sourced{}}, running(t, p), 5*time.Millisecond, func(context.Context, string) {}, func(ctx context.Context, agent, text string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		return n.notice(ctx, agent, text)
@@ -586,7 +586,7 @@ func TestAnAgentsInstructionsListItsMountedFoldersAndMemory(t *testing.T) {
 	memory, heldOK := "", false
 	var said told
 	var n noticed
-	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}, held: func(string) ([]config.Mount, string, bool) { return held, memory, heldOK }}, reg, time.Hour, said.tell, n.notice)
+	r := newSkillRefresher(skillDeliverer{o: fixed(o), ids: sourced{}, held: func(string) ([]config.Mount, string, bool) { return held, memory, heldOK }}, reg, time.Hour, said.tell, n.notice)
 	ctx := context.Background()
 
 	r.atStart(ctx, p)
@@ -636,7 +636,7 @@ func TestATagTakenAwayIsNoLongerListedWhenTheChangeReturns(t *testing.T) {
 	held := o.Mounts(p.Tags)
 	var said told
 	var n noticed
-	r := newSkillRefresher(skillDeliverer{o: o, ids: sourced{}, held: func(string) ([]config.Mount, string, bool) { return held, "vault/.memory", true }}, reg, time.Hour, said.tell, n.notice)
+	r := newSkillRefresher(skillDeliverer{o: fixed(o), ids: sourced{}, held: func(string) ([]config.Mount, string, bool) { return held, "vault/.memory", true }}, reg, time.Hour, said.tell, n.notice)
 	ctx := context.Background()
 	r.atStart(ctx, p)
 	require.Contains(t, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), "`docs/ref/`")
@@ -653,10 +653,10 @@ func TestATagTakenAwayIsNoLongerListedWhenTheChangeReturns(t *testing.T) {
 }
 
 func TestSkillsRejectReplacedAssignedHome(t *testing.T) {
-	d := skillDeliverer{ids: sourced{}, o: config.Orchestrator{
+	d := skillDeliverer{ids: sourced{}, o: fixed(config.Orchestrator{
 		Skills: skillDir(t, "shelve"),
 		Tags:   map[string]config.Bundle{"books": {Skills: []string{"shelve"}, Mounts: []config.TagMount{{Folder: t.TempDir(), At: "library"}}}},
-	}}
+	})}
 	for _, parent := range []bool{false, true} {
 		p := skilled("reader", "alice", "books")
 		p.AssignedHome = true

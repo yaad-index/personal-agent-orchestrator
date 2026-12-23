@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
@@ -106,6 +108,14 @@ type Reloader struct {
 	// Check is what the running node checks beyond the file, such as the
 	// owner tags against the people it knows; nil checks nothing more.
 	Check func(*config.Config) error
+	// Applied is told of each configuration a reload put in effect, after it
+	// is in effect, for what is made from the configuration once rather than
+	// read at each use; nil tells nothing.
+	Applied func(next *config.Config)
+	// Unapplied are settings a reload may change that this node does not yet
+	// put in effect while it runs: a reload that changes one is refused, as
+	// one changing a restart-only setting is.
+	Unapplied []string
 
 	mu sync.Mutex
 }
@@ -130,11 +140,39 @@ func (r *Reloader) Reload() (Reloaded, error) {
 	if len(d.RestartOnly) > 0 {
 		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: it changes %s, which %w of pao", strings.Join(d.RestartOnly, ", "), ErrRestartOnly)
 	}
+	var unapplied []string
+	for _, s := range d.Reloadable {
+		if slices.Contains(r.Unapplied, s) {
+			unapplied = append(unapplied, s)
+		}
+	}
+	if len(unapplied) > 0 {
+		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: it changes %s, which on this node %w for now", strings.Join(unapplied, ", "), ErrRestartOnly)
+	}
 	if d.Empty() {
 		return Reloaded{Notes: notes}, nil
 	}
 	if !r.Live.Replace(cur, next) {
 		return Reloaded{}, errors.New("the configuration was not reloaded: it changed while it was read; reload again")
 	}
+	if r.Applied != nil {
+		r.Applied(next)
+	}
 	return Reloaded{Applied: d.Reloadable, Notes: notes}, nil
+}
+
+// reloadReport is what the operator is told of a reload that changed
+// something (ADR-0120 point 6): what applies now, and that what an agent is
+// started with waits for its next start.
+func reloadReport(r Reloaded) string {
+	return "the configuration was reloaded: " + strings.Join(r.Applied, ", ") + " changed. " +
+		"What is read at each call applies now; what an agent is started with applies at its next start."
+}
+
+// reloadAPI serves a reload to the management surface.
+type reloadAPI func() (Reloaded, error)
+
+func (f reloadAPI) Reload(context.Context) (local.ReloadJSON, error) {
+	r, err := f()
+	return local.ReloadJSON{Applied: r.Applied, Notes: r.Notes}, err
 }

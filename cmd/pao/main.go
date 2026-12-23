@@ -36,6 +36,7 @@ type CLI struct {
 	View     ViewCmd     `cmd:"" help:"Pause, resume or backtrack the view of an agent's output."`
 	Log      LogCmd      `cmd:"" help:"Pause or resume an agent's log channel."`
 	Agent    AgentCmd    `cmd:"" help:"Start, stop or restart a configured agent."`
+	Reload   ReloadCmd   `cmd:"" help:"Read the configuration again and put it in effect without a restart; refused whole when it changes a setting only a restart takes."`
 	Access   AccessCmd   `cmd:"" help:"The access matrix: which agents each subject may reach."`
 	Identity IdentityCmd `cmd:"" help:"Human subjects and the sender ids bound to them."`
 	Channel  ChannelCmd  `cmd:"" help:"The node's chat channels and their default agents."`

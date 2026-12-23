@@ -249,8 +249,9 @@ func channelsOf(providers []config.Provider, chans []config.Channel) []local.Cha
 // rules as configured, where each tool comes from, the skills it carries, who
 // holds it, and the local agents, recipes and open tasks carrying it, read
 // afresh.
-func bundlesOf(o config.Orchestrator, reg *registry.Registry, m *temp.Manager, gs *grants.Store, ids subjectLister, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
+func bundlesOf(orch orchestrator, reg *registry.Registry, m *temp.Manager, gs *grants.Store, ids subjectLister, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
 	return func(ctx context.Context) ([]local.BundleJSON, error) {
+		o := orch()
 		by := map[string]*local.BundleJSON{}
 		get := func(name string) *local.BundleJSON {
 			b, ok := by[name]

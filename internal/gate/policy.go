@@ -183,22 +183,14 @@ func LoadPolicy(path string, extra ...Rule) (*Policy, error) {
 	if err := p.dropLegacyExec(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	tail := append(Builtin(), extra...)
-	for i := range tail {
-		tail[i].Source = "builtin"
-	}
-	for _, r := range tail {
-		if action.LegacyExec(r.Tool) {
-			return nil, fmt.Errorf("a rule for %s, an exec tool removed for the one %s tool (ADR-0074 point 5): write it for %s, matching the host", r.Tool, action.ExecAction, action.ExecAction)
-		}
-	}
 	stored := len(p.rules)
-	p.rules = append(p.rules, tail...)
-	p.builtin = len(tail)
 	for i := range p.rules {
 		if err := p.rules[i].compile(); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+	}
+	if err := p.SetBuiltin(extra...); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if len(p.Dropped) > 0 {
 		if err := p.persist(p.rules[:stored]); err != nil {
@@ -206,6 +198,28 @@ func LoadPolicy(path string, extra ...Rule) (*Policy, error) {
 		}
 	}
 	return p, nil
+}
+
+// SetBuiltin puts the builtin rules, the read-only tools and extra, in place
+// of those the policy has, after its stored rules. A reload gives it the rules
+// of the configuration it put in effect (ADR-0120 point 4). Nothing changes
+// when a rule does not compile.
+func (p *Policy) SetBuiltin(extra ...Rule) error {
+	tail := append(Builtin(), extra...)
+	for i := range tail {
+		tail[i].Source = "builtin"
+		if action.LegacyExec(tail[i].Tool) {
+			return fmt.Errorf("a rule for %s, an exec tool removed for the one %s tool (ADR-0074 point 5): write it for %s, matching the host", tail[i].Tool, action.ExecAction, action.ExecAction)
+		}
+		if err := tail[i].compile(); err != nil {
+			return err
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rules = append(p.rules[:len(p.rules)-p.builtin:len(p.rules)-p.builtin], tail...)
+	p.builtin = len(tail)
+	return nil
 }
 
 // dropLegacyExec takes out of the stored rules those for the per-grant exec

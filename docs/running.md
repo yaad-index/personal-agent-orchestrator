@@ -32,6 +32,17 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 - An agent's link to pao's tools is not kept. Its MCP session lived only in the old pao process, so the new one answers a call on it with "session not found" (404), though the agent's token still works. A harness that does not open a new session, as Claude Code doesn't mid-conversation, has none of pao's tools (`report_task` among them) until it is restarted. pao says which agents it took back, and marks each one stale on the Agents page, in the node's agent JSON and in `pao agents --all`, until pao starts it again (`pao agent restart <name>`) or it reaches pao on a new session. The mark is apart from a temporary agent's idle or unused flag. Restarting the agent is the first thing to try when one errors after a pao restart, at the cost of its conversation. Restoring the link without that restart is not built yet ([#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554)).
 - A restart of the tmux server, or of the host, still ends every agent.
 
+## Reloading the configuration
+
+`pao reload`, or `SIGHUP` to pao (`systemctl reload` with `ExecReload=/bin/kill -HUP $MAINPID` in the unit), reads the configuration again and puts it in effect without restarting pao ([ADR-0120](../adr/0120-pao-reloads-its-configuration-in-place.md)). The listening socket, the MCP sessions and the running agents are untouched.
+
+- A reload is all or nothing. The file is checked whole, as `pao config check` does; if it does not load, nothing changes and the reason is given.
+- Some settings are taken only by a restart: what pao is built around, such as `listen`, `state_dir`, the mesh, `tmux_socket` and the providers. A reload that changes one is refused whole, and the refusal names each of them.
+- What pao reads at each call, such as an agent's tags, a tag's tools and the gate's settings, applies from the next call. What an agent is started with, such as its tools, its mounts and its memory folder, applies at its next start.
+- pao tells the operator what a reload changed. A reload that changes nothing says so, and tells no one.
+- Changes to an agent's file are taken into the configuration but not into the running agent's definition until pao restarts.
+- A reload that changes the channels is refused for now: the channel layer is set up when pao starts, so a channel change needs a restart.
+
 ## Attaching to an agent's terminal
 
 `pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for configured and temporary agents alike, and must run as the node's own user, since that user's tmux server holds the sessions. An agent on another node is attached to on that node itself; `pao watch` follows it read-only from the master.

@@ -76,7 +76,7 @@ func TestARecipeShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "s-1", Backend: "claude-code"}, registry.TempInfo{Recipe: "scribe"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "far-1", Backend: "claude-code", Node: "n2"}, registry.TempInfo{Recipe: "researcher"}))
 	require.NoError(t, reg.Add(core.Profile{Name: "notes", Backend: "claude-code"}))
-	get := recipeOf(o, reg, m)
+	get := recipeOf(fixed(o), reg, m)
 
 	got, err := get("researcher")
 	require.NoError(t, err)
@@ -105,9 +105,9 @@ func TestARecipeShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
 
 	_, err = get("nope")
 	assert.ErrorIs(t, err, local.ErrNotFound)
-	_, err = recipeOf(o, reg, nil)("researcher")
+	_, err = recipeOf(fixed(o), reg, nil)("researcher")
 	assert.ErrorIs(t, err, local.ErrNotFound, "a node without recipes has none")
-	_, err = recipeOf(o, reg, &temp.Manager{Recipes: func() (*recipe.Set, error) { return nil, errors.New("bad recipe") }})("researcher")
+	_, err = recipeOf(fixed(o), reg, &temp.Manager{Recipes: func() (*recipe.Set, error) { return nil, errors.New("bad recipe") }})("researcher")
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, local.ErrNotFound, "recipes that do not load are not a missing recipe")
 }
