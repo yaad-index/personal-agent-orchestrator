@@ -198,11 +198,16 @@ func (e *egressPlane) register(agent string) error {
 // carries one of the secret's tags (ADR-0109). A registered task-agent, and an
 // agent in auto or skip mode, is confined behind its own proxy, the latter
 // with a default-deny view of pao's home besides (ADR-0097, ADR-0104); any
-// other agent, and every agent on a node that cannot confine, runs unconfined
-// behind an open egress, which only its https reaches. An agent in auto or
+// recipe with a system policy also needs confinement and that home view.
+// A recipe requiring settings refuses an unconfined start. Other agents run
+// unconfined behind an open egress, which only its https reaches. An agent in auto or
 // skip mode on a node that cannot confine is asked as in ask mode.
 func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []string, error) {
 	command, env := start.Command, start.Env
+	policy := start.Project != nil && start.Project.Policy != nil
+	if policy && !p.Provisioned {
+		return "", nil, errors.New("agent settings: system policy requires a provisioned project")
+	}
 	auto := e.mode != nil && e.mode(p.Name).Confined()
 	e.mu.Lock()
 	delete(e.confined, p.Name)
@@ -216,7 +221,7 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 	if e.mounts != nil {
 		ms = e.mounts.of(p.Tags)
 	}
-	if (!task && !auto) || e.why != nil {
+	if (!task && !auto && !policy) || e.why != nil {
 		if p.Provisioned && start.Project != nil {
 			return "", nil, errors.New("agent settings: a provisioned project requires a confined settings mount")
 		}
@@ -263,7 +268,7 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 		Mask:     slices.Clone(e.mask),
 		Forwards: []confine.Forward{{Addr: listen, Socket: e.mcpSock}},
 	}
-	if auto {
+	if auto || policy {
 		if err := e.homeView(&spec, p); err != nil {
 			return "", nil, err
 		}
@@ -291,6 +296,9 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 		}
 	}
 	spec.Keep = append([]string{p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox}, spec.Keep...)
+	if e.mounts != nil || policy {
+		spec.PidFile = filepath.Join(filepath.Dir(eg.Socket), nsPidFile)
+	}
 	if e.mounts != nil {
 		e.mu.Lock()
 		err := e.mounts.claim(p.Name, p.Workdir, ms)
@@ -307,7 +315,6 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 			_ = e.drv.Close(p.Name)
 			return "", nil, err
 		}
-		spec.PidFile = filepath.Join(filepath.Dir(eg.Socket), nsPidFile)
 	}
 	// pao's sockets and the agent's proxy are reached, never changed: a
 	// socket is connected to on a read-only mount all the same.
@@ -316,10 +323,14 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 		// Where its ssh looks, in the home it otherwise does not see.
 		spec.Places = append(spec.Places, confine.Place{From: eg.SSHDir, At: filepath.Join(filepath.Clean(e.home), ".ssh")})
 	}
-	if auto {
+	if auto || policy {
 		// The agent's proxy is served again for it if pao restarts while it
 		// runs; nothing else of its network would reach it then.
-		if err := os.WriteFile(filepath.Join(filepath.Dir(eg.Socket), againMarker), nil, 0o600); err != nil {
+		var marker []byte
+		if !auto {
+			marker = []byte(policyMarker)
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(eg.Socket), againMarker), marker, 0o600); err != nil {
 			_ = e.drv.Close(p.Name)
 			return "", nil, fmt.Errorf("egress: %w", err)
 		}
@@ -358,11 +369,11 @@ func hidden(dirs []string) ([]string, error) {
 }
 
 // againMarker marks an agent's egress directory as one to serve again if pao
-// restarts while the agent runs: an agent in auto mode's, and an agent's that
-// runs unconfined, whose marker holds openMarker.
+// restarts while the agent runs. An empty marker denotes auto or skip.
 const (
-	againMarker = "serve-again"
-	openMarker  = "open"
+	againMarker  = "serve-again"
+	openMarker   = "open"
+	policyMarker = "policy" // confined for settings only, without auto/skip SSH
 )
 
 // rulesFor are p's inject rules: the node's, and its account's login when the
@@ -424,7 +435,7 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 	}
 	pol := core.EgressPolicy{Inject: e.rulesFor(p)}
 	pol.Pass = passLess(e.pass(p), pol.Inject)
-	if e.ssh != nil {
+	if len(marker) == 0 && e.ssh != nil {
 		pol.SSH = e.ssh(p)
 	}
 	if _, err := e.drv.Reopen(context.Background(), p.Name, pol); err != nil {
@@ -525,6 +536,20 @@ func (e *egressPlane) homeView(s *confine.Spec, p core.Profile) error {
 	return nil
 }
 
+// Reopen the live mount for every check, including adoption after a
+// daemon restart. A policy left in the staging area alone proves nothing.
+func (e *egressPlane) policyCheck(agent string) func(backend.SystemPolicy) bool {
+	dir := filepath.Join(e.drv.Dir, agent)
+	return func(want backend.SystemPolicy) bool {
+		pid, err := namespacePID(dir)
+		if err != nil {
+			return false
+		}
+		source := filepath.Join(dir, "policy", filepath.Base(want.Path))
+		return confine.PolicyMounted(pid, source, want.Path, want.Data)
+	}
+}
+
 // Stage only in the new run directory. Keep an operator's project settings
 // in use, but cover settings from a recipe source for the entire session
 // (ADR-0033). Registered tasks can be confined without homeView.
@@ -560,6 +585,20 @@ func (e *egressPlane) placeSettings(spec *confine.Spec, p core.Profile, settings
 		if err := os.WriteFile(filepath.Join(from, name), data, 0600); err != nil {
 			return false, err
 		}
+	}
+	if policy := settings.Policy; policy != nil {
+		parent := filepath.Dir(policy.Path)
+		if !p.Provisioned || filepath.Dir(parent) != "/etc" || filepath.Clean(policy.Path) != policy.Path || len(policy.Data) == 0 {
+			return false, errors.New("invalid backend system policy")
+		}
+		source := filepath.Join(filepath.Dir(spec.Socket), "policy")
+		if err := os.Mkdir(source, 0700); err != nil {
+			return false, err
+		}
+		if err := os.WriteFile(filepath.Join(source, filepath.Base(policy.Path)), policy.Data, 0600); err != nil {
+			return false, err
+		}
+		spec.Policy = &confine.Place{From: source, At: parent}
 	}
 	spec.Places = append(spec.Places, confine.Place{From: from, At: at})
 	if p.Provisioned && len(settings.RecipeMasks) > 0 {

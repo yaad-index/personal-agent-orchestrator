@@ -53,6 +53,9 @@ const (
 
 // Launch is what the node gives an adapter to start an agent.
 type Launch struct {
+	// PolicyMounted verifies the requested system policy in this running
+	// agent's namespace. Only the daemon supplies it during readiness checks.
+	PolicyMounted func(SystemPolicy) bool
 	// MCPServer is the name the backend gives pao's MCP server, which the
 	// gate's rules for pao's tools are written against.
 	MCPServer string
@@ -107,12 +110,21 @@ type Start struct {
 	Project *ProjectSettings
 }
 
+// SystemPolicy is a single adapter-rendered file mounted beneath /etc
+// only in the worker's namespace. The administrator's policy takes precedence.
+type SystemPolicy struct {
+	Path string
+	Data []byte
+}
+
 // ProjectSettings is the selected adapter's contribution to an
 // agent home. Files are relative to one directory the adapter keeps.
 // Command is used only with those files mounted for this run.
 type ProjectSettings struct {
-	Dir   string
-	Files map[string][]byte
+	// Policy requires a provisioned workdir and a confined project mount.
+	Policy *SystemPolicy
+	Dir    string
+	Files  map[string][]byte
 	// RecipeMasks names other top-level dot directories this adapter
 	// loads from a checkout. Only provisioned agents see them empty
 	// and read-only. Configured projects retain their own files.

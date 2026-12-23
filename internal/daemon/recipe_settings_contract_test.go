@@ -18,6 +18,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -43,6 +44,8 @@ func TestNativeRecipeSettings(t *testing.T) {
 	e.kept = table.KeptDirs()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	e.home = home
+	e.binds = func(p core.Profile) ([]string, []string) { return table.HomeBinds(p, home) }
 	work := filepath.Join(o.StateDir, "work")
 	require.NoError(t, os.Mkdir(work, 0700))
 	p := core.Profile{Name: "worker", Backend: "codex", Workdir: work, AssignedHome: true, Inherit: []string{"mcp", "skills", "settings", "instructions"},
@@ -62,12 +65,17 @@ func TestNativeRecipeSettings(t *testing.T) {
 	// Replace the interactive command with a local inspection process.
 	inspect := "exec " + backend.ShellQuote(bin) + " app-server"
 	start.Project.Command = inspect
+	policy, verify, err := codex.ContractPolicy(p, l.For(p))
+	require.NoError(t, err)
+	start.Project.Policy = policy
 	for _, tc := range []struct {
 		name   string
 		masked bool
-	}{{"control", false}, {"mounted", true}} {
+	}{{"control", false}, {"mounted", true}, {"manual", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.NoError(t, e.register(p.Name))
+			if tc.name != "manual" {
+				require.NoError(t, e.register(p.Name))
+			}
 			s := start
 			if !tc.masked {
 				s.Project = nil
@@ -76,7 +84,30 @@ func TestNativeRecipeSettings(t *testing.T) {
 			command, env, err := e.wrapStart(p, s)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, e.stop(p.Name)) })
-			skills, config := inspectRecipeSettings(t, command, env, work, home)
+			check := e.policyCheck(p.Name)
+			require.False(t, check(*policy), "staging alone is insufficient")
+			skills, config, hooks := inspectRecipeSettings(t, command, env, work, home, func() {
+				require.Equal(t, tc.masked, check(*policy))
+				changed := *policy
+				changed.Data = append([]byte(nil), policy.Data...)
+				changed.Data[0] ^= 1
+				require.False(t, check(changed))
+				changed = *policy
+				changed.Path += ".other"
+				require.False(t, check(changed))
+			})
+			require.False(t, check(*policy), "the namespace exited")
+			require.Equal(t, tc.masked, verify(hooks, work), "only the policy mount supplies the managed gate")
+			if tc.masked {
+				require.False(t, verify(hooks, work+"-other"))
+				changed := l
+				changed.Hook = "other"
+				_, other, err := codex.ContractPolicy(p, changed.For(p))
+				require.NoError(t, err)
+				require.False(t, other(hooks, work))
+			}
+			_, err = os.Lstat("/etc/codex")
+			require.ErrorIs(t, err, os.ErrNotExist)
 			var scan struct {
 				Data []struct {
 					Cwd    string
@@ -116,7 +147,7 @@ func TestNativeRecipeSettings(t *testing.T) {
 	}
 }
 
-func inspectRecipeSettings(t *testing.T, command string, env []string, work, home string) (skills, config json.RawMessage) {
+func inspectRecipeSettings(t *testing.T, command string, env []string, work, home string, live func()) (skills, config, hooks json.RawMessage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -153,8 +184,10 @@ func inspectRecipeSettings(t *testing.T, command string, env []string, work, hom
 	rpc("initialize", map[string]any{"clientInfo": map[string]string{"name": "pao_inspection", "version": "0.1.0"}})
 	require.NoError(t, send.Encode(map[string]string{"method": "initialized"}))
 	skills = rpc("skills/list", map[string]any{"cwds": []string{work}, "forceReload": true})
+	hooks = rpc("hooks/list", map[string]any{"cwds": []string{work}})
 	config = rpc("config/read", map[string]any{"cwd": work})
+	live()
 	require.NoError(t, in.Close())
 	require.NoError(t, cmd.Wait())
-	return skills, config
+	return skills, config, hooks
 }

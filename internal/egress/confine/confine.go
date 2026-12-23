@@ -24,6 +24,7 @@
 package confine
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -329,6 +330,34 @@ func setup(s Spec) (err error) {
 		}
 	}
 	return loopbackUp()
+}
+
+// PolicyMounted checks the actual view of the namespace's first process.
+// Reuse of a pid cannot substitute another agent's staged file.
+func PolicyMounted(pid int, source, target string, want []byte) bool {
+	if pid <= 1 || filepath.Dir(filepath.Dir(target)) != "/etc" || filepath.Clean(target) != target || len(want) == 0 {
+		return false
+	}
+	staged, err := os.Lstat(source)
+	if err != nil || !staged.Mode().IsRegular() || staged.Size() != int64(len(want)) {
+		return false
+	}
+	path := filepath.Join("/proc", strconv.Itoa(pid), "root", target)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	got, err := f.Stat()
+	if err != nil || !os.SameFile(staged, got) {
+		return false
+	}
+	var fs unix.Statfs_t
+	if unix.Fstatfs(int(f.Fd()), &fs) != nil || fs.Flags&unix.ST_RDONLY == 0 {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(len(want))+1))
+	return err == nil && bytes.Equal(data, want)
 }
 
 func checkPolicy(p Place) error {

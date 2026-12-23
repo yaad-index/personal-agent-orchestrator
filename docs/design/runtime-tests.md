@@ -897,11 +897,21 @@ and passes them through the daemon's provisioned mount path. It substitutes
 a local app-server inspection command for the interactive client. It makes
 no model request and uses no login. The unmasked control discovers a
 repository MCP endpoint and skills in both `.codex` and `.agents`.
-With the mounts, `config/read` must show PAO's endpoint and exclude the
+For both registered tasks and manually spawned temporary agents,
+`config/read` with the mounts must show PAO's endpoint and exclude the
 repository endpoint. A forced `skills/list` scan must omit both repository
 skills. The driver names the extra directory to cover only for recipes.
-This check covers discovery at the workspace root. The adapter still
-rejects provisioned launches.
+The adapter also renders a managed hook into a namespace-only policy.
+The probe checks `hooks/list` for exactly that blocking hook and rejects
+the same response under another working directory or a changed gate
+command. The host policy directory must remain absent. The unmasked
+control must fail this gate check.
+
+While the process runs, the daemon checks that its policy is the staged
+file on a read-only mount with the expected contents. The same check
+must fail before launch, after exit, for a different path and for a
+one-byte change. The probe covers discovery at the workspace root.
+The adapter still rejects provisioned launches.
 
 #### Managed tools after replacement (#601, #610)
 
