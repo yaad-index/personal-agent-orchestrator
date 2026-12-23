@@ -63,3 +63,24 @@ func TestAgentModeShowsOrSetsAnAgentsMode(t *testing.T) {
 	assert.Equal(t, "GET /v1/agents/b/mode", s.path)
 	assert.Equal(t, "b is set to auto mode; in effect it is ask, from tag careful\n", out.String())
 }
+
+func TestAgentWorkdir(t *testing.T) {
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, local.NodeJSON{Agents: []local.NodeAgentJSON{
+			{Name: "other", Workdir: "/tmp/other"},
+			{Name: "notes", Workdir: "/tmp/name with spaces"},
+			{Name: "legacy"},
+		}})
+	})
+	var out bytes.Buffer
+	cmd := AgentWorkdirCmd{NodeFlags: s.flags(t), Name: "notes"}
+	require.NoError(t, cmd.run(&out))
+	assert.Equal(t, "GET /v1/node", s.path)
+	assert.Equal(t, "Bearer tok", s.auth)
+	assert.Equal(t, "/tmp/name with spaces\n", out.String())
+	out.Reset()
+	for _, cmd.Name = range []string{"legacy", "unknown"} {
+		require.Error(t, cmd.run(&out))
+		assert.Empty(t, out.String())
+	}
+}

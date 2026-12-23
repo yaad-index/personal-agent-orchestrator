@@ -113,3 +113,46 @@ func TestATemplateNoAgentRunsIsStillRefusedAtLoad(t *testing.T) {
 	require.ErrorContains(t, load(defaults, codex), "Bash")
 	require.NoError(t, load(defaults, codex+"tools:\n  disable: []\n"))
 }
+
+func TestAllOffAndAKeptListAreReadAndReplaceTheDefault(t *testing.T) {
+	path := withDefaults(t, "profile_defaults:\n  tools:\n    disable: all\n", map[string]string{
+		"a.yaml": "name: a\nbackend: claude-code\n" + startup,
+		"b.yaml": "name: b\nbackend: claude-code\n" + startup + "tools:\n  keep: [Read, Grep]\n",
+		"c.yaml": "name: c\nbackend: claude-code\n" + startup + "tools:\n  disable: [Bash]\n",
+	})
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	d := cfg.Orchestrator.ProfileDefaults.Tools
+	assert.True(t, d.All)
+	a, b, c := cfg.Profiles[0].WithToolDefaults(d), cfg.Profiles[1].WithToolDefaults(d), cfg.Profiles[2].WithToolDefaults(d)
+	on, keeps := a.KeptTools()
+	assert.True(t, keeps)
+	assert.Empty(t, on, "all off by default")
+	on, keeps = b.KeptTools()
+	assert.True(t, keeps)
+	assert.Equal(t, []string{"Read", "Grep"}, on, "its own kept list replaces the default")
+	_, keeps = c.KeptTools()
+	assert.False(t, keeps, "so does its own disable list")
+	assert.Equal(t, []string{"Bash"}, c.DisabledTools())
+}
+
+func TestAToolsFormIsOneFormOfKnownNames(t *testing.T) {
+	for name, c := range map[string]struct{ tools, want string }{
+		"both":         {"keep: [Read]\n  disable: [Bash]", "give keep or disable, not both"},
+		"all and keep": {"keep: [Read]\n  disable: all", "give keep or disable, not both"},
+		"another word": {"disable: none", `"none" is neither a list of tool names nor all`},
+		"keep twice":   {"keep: [Read, Read]", `keep: "Read" is listed twice`},
+		"keep empty":   {`keep: [""]`, `keep: "" is not a tool name`},
+		"keep a rule":  {`keep: ["Bash(git *)"]`, `keep: "Bash(git *)" is a rule, not a tool name`},
+		"unknown":      {"keep: [Read, Grepp]", `tools.keep names "Grepp", which is not a built-in tool of the "claude-code" backend as pao lists them for Claude Code 2.1.354: a tool newer than that needs pao to list it`},
+		"unknown off":  {"disable: [Readd]", `tools.disable names "Readd"`},
+	} {
+		_, err := Load(setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup + "tools:\n  " + c.tools + "\n"}))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), c.want, name)
+	}
+	_, err := Load(setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup + "tools:\n  disable: [\"Bash(rm *)\", AskUserQuestion]\n"}))
+	require.NoError(t, err, "a deny rule for a listed tool loads as it did")
+	_, err = Load(setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup + "tools:\n  keep: []\n"}))
+	require.NoError(t, err, "an empty kept list is every tool off")
+}

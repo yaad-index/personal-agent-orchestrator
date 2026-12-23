@@ -106,6 +106,20 @@ func TestGateInspection(t *testing.T) {
 	require.False(t, g.verify(t.Context(), "/work"))
 }
 
+// The socket, hooks and account response stay the same. A mismatch must
+// reject the first inspection and every later check of a bound socket.
+func TestGateInspectionRequiresAccount(t *testing.T) {
+	g, _ := inspectionFixture(t, func() {})
+	g.account.user = "another-user"
+	require.False(t, g.verify(t.Context(), "/work"))
+	require.Nil(t, g.bound)
+
+	g.account = fixtureWorkerAccount
+	require.True(t, g.verify(t.Context(), "/work"))
+	g.account.workspace = "another-workspace"
+	require.False(t, g.verify(t.Context(), "/work"))
+}
+
 func TestGateInspectionRetargeted(t *testing.T) {
 	ready, done := make(chan struct{}), make(chan struct{})
 	g, _ := inspectionFixture(t, func() { close(ready); <-done })

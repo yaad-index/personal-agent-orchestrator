@@ -10,9 +10,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// workerPeer is scoped to one confined launch. The host writes pidFile
-// outside the worker's writable mounts. Capture both executables before
-// launching, never from paths reported by the socket.
+// workerPeer pins the first verified process chain even if a later hook
+// check fails. Create a fresh workerPeer for each new launch. The host
+// writes pidFile outside the worker's writable mounts. Capture both executables
+// before launching, never from paths reported by the socket.
 type workerPeer struct {
 	pidFile     string
 	native, pao os.FileInfo
@@ -24,14 +25,14 @@ type processID struct {
 	start uint64
 }
 
-func (w *workerPeer) accepts(conn net.Conn) bool {
+func localPeerPID(conn net.Conn) int {
 	socket, ok := conn.(*net.UnixConn)
 	if !ok {
-		return false
+		return 0
 	}
 	raw, err := socket.SyscallConn()
 	if err != nil {
-		return false
+		return 0
 	}
 	var peer *unix.Ucred
 	err = raw.Control(func(fd uintptr) {
@@ -41,6 +42,14 @@ func (w *workerPeer) accepts(conn net.Conn) bool {
 		}
 	})
 	if err != nil || peer == nil || int(peer.Uid) != os.Getuid() || peer.Pid <= 0 {
+		return 0
+	}
+	return int(peer.Pid)
+}
+
+func (w *workerPeer) accepts(conn net.Conn) bool {
+	pid := localPeerPID(conn)
+	if pid == 0 {
 		return false
 	}
 	data, err := os.ReadFile(w.pidFile)
@@ -55,7 +64,6 @@ func (w *workerPeer) accepts(conn net.Conn) bool {
 	// The launch shell backgrounds the server then execs the native TUI.
 	// The TUI remains the direct child of the namespace's PAO reaper.
 	var chain [3]processID
-	pid := int(peer.Pid)
 	for i, exe := range [...]os.FileInfo{w.native, w.native, w.pao} {
 		if i == 2 && pid != initPID {
 			return false

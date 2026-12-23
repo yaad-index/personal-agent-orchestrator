@@ -224,3 +224,96 @@ func TestSessionLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPaneSurvivesFocusAndDriverChanges(t *testing.T) {
+	d, ctx := newDriver(t), t.Context()
+	require.NoError(t, d.NewSession(ctx, "a", "", "cat", []string{"PAO_SESSION_LABEL=original"}))
+	original, err := d.agentPane(ctx, "a")
+	require.NoError(t, err)
+	split, err := d.run(ctx, nil, "split-window", "-t", original.target, "-P", "-F", "#{pane_id}", "cat")
+	require.NoError(t, err)
+	// A restarted driver must recover the same pane without process memory.
+	restarted := New(WithSocket(d.socket))
+	require.NoError(t, restarted.SendKeys(ctx, "a", "KEYS", "Enter"))
+	waitFor(t, restarted, "a", "KEYS")
+	window, err := d.run(ctx, nil, "new-window", "-t", exact("a")+":", "-P", "-F", "#{pane_id}", "cat")
+	require.NoError(t, err)
+	label, err := restarted.SessionLabel(ctx, "a")
+	require.NoError(t, err)
+	require.Equal(t, "original", label)
+	require.NoError(t, restarted.Paste(ctx, "a", "MESSAGE"))
+	waitFor(t, restarted, "a", "MESSAGE")
+	for _, other := range [][]byte{split, window} {
+		out, err := d.run(ctx, nil, "capture-pane", "-p", "-t", strings.TrimSpace(string(other)))
+		require.NoError(t, err)
+		require.Empty(t, strings.TrimSpace(string(out)))
+	}
+	_, err = d.run(ctx, nil, "kill-pane", "-t", original.target)
+	require.NoError(t, err)
+	require.Error(t, restarted.Paste(ctx, "a", "wrong"))
+	require.Error(t, restarted.SendKeys(ctx, "a", "Enter"))
+	_, err = restarted.Capture(ctx, "a")
+	require.Error(t, err)
+	_, err = restarted.SessionLabel(ctx, "a")
+	require.Error(t, err)
+}
+
+func TestEnterFollowsPasteAcrossFocusChange(t *testing.T) {
+	d, ctx := newDriver(t), t.Context()
+	d.settle = time.Second
+	require.NoError(t, d.NewSession(ctx, "a", "", "cat", nil))
+	done := make(chan error, 1)
+	go func() { done <- d.Paste(ctx, "a", "one-line") }()
+	waitFor(t, d, "a", "one-line")
+	_, err := d.run(ctx, nil, "split-window", "-t", exact("a")+":", "cat")
+	require.NoError(t, err)
+	select {
+	case <-done:
+		t.Fatal("focus must change during the settle pause")
+	default:
+	}
+	require.NoError(t, <-done)
+	require.Eventually(t, func() bool {
+		text, err := d.Capture(ctx, "a")
+		return err == nil && strings.Count(text, "one-line") == 2
+	}, time.Second, 20*time.Millisecond)
+}
+
+func TestRespawnCannotReplaceAgent(t *testing.T) {
+	d, ctx := newDriver(t), t.Context()
+	require.NoError(t, d.NewSession(ctx, "a", "", "cat", nil))
+	p, err := d.agentPane(ctx, "a")
+	require.NoError(t, err)
+	_, err = d.run(ctx, nil, "respawn-pane", "-k", "-t", p.target, "cat")
+	require.NoError(t, err)
+	require.Error(t, d.Paste(ctx, "a", "wrong"))
+	_, err = d.SessionLabel(ctx, "a")
+	require.Error(t, err)
+}
+
+func TestLegacySessionRequiresSinglePane(t *testing.T) {
+	d, ctx := newDriver(t), t.Context()
+	_, err := d.run(ctx, nil, "new-session", "-d", "-s", SessionName("old"), "cat")
+	require.NoError(t, err)
+	require.NoError(t, d.Paste(ctx, "old", "legacy"))
+	waitFor(t, d, "old", "legacy")
+	_, err = d.run(ctx, nil, "new-window", "-t", exact("old")+":", "cat")
+	require.NoError(t, err)
+	require.Error(t, d.Paste(ctx, "old", "ambiguous"))
+	_, err = d.SessionLabel(ctx, "old")
+	require.Error(t, err)
+}
+
+func TestRespawnDuringPasteStopsSubmission(t *testing.T) {
+	d, ctx := newDriver(t), t.Context()
+	d.settle = time.Second
+	require.NoError(t, d.NewSession(ctx, "a", "", "cat", nil))
+	p, err := d.agentPane(ctx, "a")
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- d.Paste(ctx, "a", "unsubmitted") }()
+	waitFor(t, d, "a", "unsubmitted")
+	_, err = d.run(ctx, nil, "respawn-pane", "-k", "-t", p.target, "cat")
+	require.NoError(t, err)
+	require.Error(t, <-done)
+}

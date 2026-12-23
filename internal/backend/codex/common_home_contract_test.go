@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -84,12 +83,32 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 					t.Error("mixed panes")
 				}
 			}
-			if expiry != nil && old && (strings.Contains(body, "call_test") || strings.Contains(body, "again-"+prompt)) {
+			result := strings.Contains(body, "call_test")
+			reader := expiry.reader(name) && !strings.Contains(body, "again-"+prompt)
+			if reader && result {
+				if !strings.Contains(body, "denied-right") {
+					t.Error("missing original gate denial")
+				}
+				if old {
+					n := expiry.rejected.Add(1)
+					if n != 1 && expiry.blocked == nil {
+						t.Error("repeated stale tool result")
+						w.WriteHeader(403)
+						return
+					}
+					if n == 1 {
+						close(expiry.result)
+					}
+					expiry.expire(t, w, name, true)
+					return
+				}
+				expiry.retried.Add(1)
+			} else if expiry != nil && old && (result || strings.Contains(body, "again-"+prompt)) {
 				t.Error("old credential after renewal")
 				w.WriteHeader(403)
 				return
 			}
-			if strings.Contains(body, "call_test") {
+			if result {
 				if strings.Contains(body, "again-"+prompt) {
 					prompt = "again-" + prompt
 				} else if strings.Contains(body, "new-"+prompt) {
@@ -116,7 +135,18 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 			mu.Unlock()
 			select {
 			case <-both:
-				if expiry != nil && expiry.expire(t, w, name, old) {
+				if reader {
+					if !old {
+						t.Error("reader restarted the tool call after renewal")
+					}
+				} else if expiry != nil && expiry.result != nil && old && name == "left" {
+					select {
+					case <-expiry.result:
+					case <-time.After(8 * time.Second):
+						t.Error("no reader tool result")
+					}
+				}
+				if !reader && expiry != nil && expiry.expire(t, w, name, old) {
 					return
 				}
 				writeImageProbe(w)
@@ -142,12 +172,32 @@ func TestNativeCommonHome(t *testing.T) {
 	}
 }
 
+// Keep native conversation files in separate complete homes. Only a
+// synthetic login directory is shared. Production rejects linked logins.
+func TestNativeLinkedLogin(t *testing.T) {
+	planPrerequisites(t)
+	bin := os.Getenv("PAO_TEST_CODEX_BIN")
+	if bin == "" {
+		t.Skip("requires native executable")
+	}
+	t.Run("history", func(t *testing.T) { runCommonHome(t, bin, linkedLogin, nil) })
+	for _, simultaneous := range []bool{false, true} {
+		t.Run(fmt.Sprintf("simultaneous=%t", simultaneous), func(t *testing.T) {
+			e := &pairedExpiry{simultaneous: simultaneous, fresh: rand.Text(), updated: make(chan struct{})}
+			runCommonHome(t, bin, linkedLogin, e)
+		})
+	}
+}
+
 type historyLayout string
+
+func (l historyLayout) isolated() bool { return l == privateHistory || l == linkedLogin }
 
 const (
 	sharedHistory   historyLayout = "shared"
 	privateSessions historyLayout = "sessions-only"
 	privateHistory  historyLayout = "private-history"
+	linkedLogin     historyLayout = "linked-login"
 )
 
 func runCommonHome(t *testing.T, bin string, layout historyLayout, expiry *pairedExpiry) {
@@ -165,9 +215,21 @@ func runCommonHome(t *testing.T, bin string, layout historyLayout, expiry *paire
 		read["new-"+prompt] = make(chan struct{})
 	}
 	key := rand.Text()
-	env := subscriptionEnv(t, left, key, "fixture", commonProvider(t, key, prompts, read, expiry), nil)
-	if expiry != nil {
-		env = append(env, expiry.issuer(t))
+	if expiry != nil && expiry.proactive {
+		key = nearExpiryBearer()
+	}
+	model := commonProvider(t, key, prompts, read, expiry)
+	var env []string
+	var issuer string
+	var routes map[string][]string
+	if expiry != nil && expiry.blocked != nil {
+		writeSubscription(t, left, key, "fixture", false)
+		routes = expiry.denialRoutes(t, model)
+	} else {
+		env = subscriptionEnv(t, left, key, "fixture", model, nil)
+		if expiry != nil {
+			issuer = expiry.issuer(t)
+		}
 	}
 	home := filepath.Join(left.Transcript.Path, "live")
 	cfg := `check_for_update_on_startup=false
@@ -181,17 +243,57 @@ approval_policy="never"
 	commands := map[string]string{}
 	calls := map[string]*atomic.Int32{}
 	for _, p := range profiles {
-		cfg += fmt.Sprintf("[projects.%q]\ntrust_level=\"trusted\"\n", p.Workdir)
+		trust := fmt.Sprintf("[projects.%q]\ntrust_level=\"trusted\"\n", p.Workdir)
+		if layout != linkedLogin {
+			cfg += trust
+		}
 		calls[p.Name] = new(atomic.Int32)
 		roots[p.Name] = home
 		if private {
 			roots[p.Name] = t.TempDir()
 			require.NoError(t, os.Mkdir(filepath.Join(roots[p.Name], "sessions"), 0700))
 		}
-		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], env, calls[p.Name], layout)
+		if layout == linkedLogin {
+			require.NoError(t, os.WriteFile(filepath.Join(roots[p.Name], "config.toml"), []byte(cfg+trust), 0600))
+			require.NoError(t, os.Symlink("/opt/login/auth.json", filepath.Join(roots[p.Name], "auth.json")))
+		}
+		paneEnv := env[:len(env):len(env)]
+		if routes != nil {
+			paneEnv = routes[p.Name]
+		} else if expiry != nil {
+			paneEnv = append(paneEnv, issuer+"?pane="+p.Name)
+		}
+		commands[p.Name] = commonCommand(t, p, bin, home, project, roots[p.Name], paneEnv, calls[p.Name], layout, expiry.reader(p.Name))
 	}
 	config := filepath.Join(home, "config.toml")
-	require.NoError(t, os.WriteFile(config, []byte(cfg), 0600))
+	if layout == linkedLogin {
+		before, err := os.Lstat(filepath.Join(home, "auth.json"))
+		require.NoError(t, err)
+		defer func() {
+			after, err := os.Lstat(filepath.Join(home, "auth.json"))
+			require.NoError(t, err)
+			require.Equal(t, expiry == nil, os.SameFile(before, after), "only native renewal should replace the synthetic login")
+			files, err := os.ReadDir(home)
+			require.NoError(t, err)
+			expected := []string{"auth.json"}
+			if expiry != nil {
+				expected = append(expected, "auth.json.lock")
+			}
+			var names []string
+			for _, f := range files {
+				require.True(t, f.Type().IsRegular())
+				names = append(names, f.Name())
+			}
+			require.Equal(t, expected, names, "only native login state belongs in the shared directory")
+			for _, root := range roots {
+				target, err := os.Readlink(filepath.Join(root, "auth.json"))
+				require.NoError(t, err)
+				require.Equal(t, "/opt/login/auth.json", target)
+			}
+		}()
+	} else {
+		require.NoError(t, os.WriteFile(config, []byte(cfg), 0600))
+	}
 	socket := "pao-common-" + rand.Text()[:10]
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
@@ -212,13 +314,21 @@ approval_policy="never"
 	for _, prefix := range []string{"", "again-"} {
 		for _, p := range profiles {
 			calls[p.Name].Store(0)
-			require.NoError(t, plane.Launch(ctx, p))
 		}
+		if expiry != nil && expiry.proactive && prefix == "" {
+			expiry.launchPair(t, ctx, plane, profiles, home)
+		} else {
+			for _, p := range profiles {
+				require.NoError(t, plane.Launch(ctx, p))
+			}
+		}
+		// Codex can defer SessionStart until the first prompt. Bind after
+		// delivery and before the provider returns the first response.
 		for _, p := range profiles {
 			require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prefix + prompts[p.Name]}))
 		}
 		failed := ""
-		if expiry != nil && prefix == "" && expiry.simultaneous {
+		if expiry != nil && !expiry.proactive && prefix == "" && expiry.simultaneous {
 			failed = expiry.failedPane(t, ctx, driver, profiles)
 		}
 		for _, p := range profiles {
@@ -235,7 +345,7 @@ approval_policy="never"
 				prompt = "new-" + prompt
 				require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prompt}))
 			}
-			id := checkCommonStream(t, ctx, roots[p.Name], p, prompt, read[prompt])
+			id := checkCommonStream(t, ctx, roots[p.Name], commonBinding(t, p), prompt, read[prompt])
 			require.FileExists(t, filepath.Join(project, p.Name))
 			gate, err := os.ReadFile(filepath.Join(p.Workdir, "gated"))
 			require.NoError(t, err)
@@ -244,6 +354,16 @@ approval_policy="never"
 			}
 			require.NoError(t, json.Unmarshal(gate, &pre))
 			require.Equal(t, id, pre.ID)
+			if expiry.reader(p.Name) {
+				require.FileExists(t, filepath.Join(p.Workdir, "readonly"))
+				attempts, err := os.ReadFile(filepath.Join(p.Workdir, "attempts"))
+				require.NoError(t, err)
+				want := "called\n"
+				if prefix != "" {
+					want += want
+				}
+				require.Equal(t, want, string(attempts))
+			}
 			require.False(t, ids[id])
 			ids[id] = true
 			require.Positive(t, calls[p.Name].Load())
@@ -289,7 +409,7 @@ approval_policy="never"
 				if layout == sharedHistory && strings.Count(pane, query) != 2 {
 					return false
 				}
-				if layout == privateHistory && strings.Contains(pane, query) {
+				if layout.isolated() && strings.Contains(pane, query) {
 					return false
 				}
 			}
@@ -303,6 +423,20 @@ approval_policy="never"
 			checkHistoryFiles(t, dir, prompts, layout, name)
 		}
 	}
+	if layout == linkedLogin {
+		for _, p := range profiles {
+			b, err := os.ReadFile(filepath.Join(roots[p.Name], "config.toml"))
+			require.NoError(t, err)
+			require.Contains(t, string(b), p.Workdir)
+			require.NotContains(t, string(b), "mcp_servers")
+			for _, peer := range profiles {
+				if peer.Name != p.Name {
+					require.NotContains(t, string(b), peer.Workdir)
+				}
+			}
+		}
+		return
+	}
 	b, err := os.ReadFile(config)
 	require.NoError(t, err)
 	// The TUI may append its own screen reader and model notices.
@@ -310,76 +444,22 @@ approval_policy="never"
 	require.NotContains(t, string(b), "mcp_servers")
 }
 
-// Background sessions can emit additional SessionStart events without
-// a transcript. Only bind a persisted session, then verify its ID and cwd.
-type commonReader struct {
-	Reader
-	id, cwd string
-}
-
-func (r commonReader) LocateTranscript(home string) (string, error) {
-	files, err := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+r.id+".jsonl"))
-	if err != nil {
-		return "", err
-	}
-	if len(files) == 0 {
-		return "", os.ErrNotExist
-	}
-	if len(files) != 1 {
-		return "", errors.New("duplicate session")
-	}
-	f, err := os.Open(files[0])
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	var meta struct {
-		Type    string
-		Payload struct{ ID, Cwd string }
-	}
-	if err := json.NewDecoder(f).Decode(&meta); err != nil {
-		return "", err
-	}
-	if meta.Type != "session_meta" || meta.Payload.ID != r.id || meta.Payload.Cwd != r.cwd {
-		return "", errors.New("session mismatch")
-	}
-	return files[0], nil
-}
-
-func checkCommonStream(t *testing.T, ctx context.Context, home string, p core.Profile, prompt string, read chan struct{}) string {
+func commonBinding(t *testing.T, p core.Profile) sessionReader {
 	t.Helper()
-	type start struct {
-		ID   string `json:"session_id"`
-		Path string `json:"transcript_path"`
-		Cwd  string
-	}
-	var hook start
+	var r sessionReader
 	require.Eventually(t, func() bool {
 		b, err := os.ReadFile(filepath.Join(p.Workdir, "started"))
 		if err != nil {
 			return false
 		}
-		dec := json.NewDecoder(bytes.NewReader(b))
-		var selected []start
-		for dec.More() {
-			var event start
-			if dec.Decode(&event) != nil {
-				return false
-			}
-			if event.Path != "" {
-				selected = append(selected, event)
-			}
-		}
-		if len(selected) != 1 {
-			return false
-		}
-		hook = selected[0]
-		return true
+		r, err = bindSession(b, "/home/test/.codex", p.Workdir)
+		return err == nil
 	}, 15*time.Second, 100*time.Millisecond)
-	require.True(t, strings.HasSuffix(hook.Path, "-"+hook.ID+".jsonl"))
-	require.Equal(t, p.Workdir, hook.Cwd)
-	require.Regexp(t, "^[0-9a-f-]{36}$", hook.ID)
-	r := commonReader{id: hook.ID, cwd: p.Workdir}
+	return r
+}
+
+func checkCommonStream(t *testing.T, ctx context.Context, home string, r sessionReader, prompt string, read chan struct{}) string {
+	t.Helper()
 	m := mirror.Mirror{Reader: r, Poll: 50 * time.Millisecond}
 	follow, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
@@ -409,10 +489,10 @@ func checkCommonStream(t *testing.T, ctx context.Context, home string, p core.Pr
 		}
 	}
 	require.Equal(t, want, messages)
-	return hook.ID
+	return r.id
 }
 
-func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string, env []string, calls *atomic.Int32, layout historyLayout) string {
+func commonCommand(t *testing.T, p core.Profile, bin, home, project, root string, env []string, calls *atomic.Int32, layout historyLayout, reader bool) string {
 	t.Helper()
 	m := mcp.NewServer(&mcp.Implementation{Name: p.Name, Version: "1"}, nil)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -436,6 +516,10 @@ log_dir="/opt/private/log"
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(local), 0600))
 	policy := filepath.Join(t.TempDir(), "requirements.toml")
+	probe := ""
+	if reader {
+		probe = "echo called >> attempts; test -r /opt/login/auth.json && test ! -w /opt/login/auth.json && touch readonly; "
+	}
 	rules := fmt.Sprintf(`allow_managed_hooks_only=true
 [features]
 hooks=true
@@ -447,8 +531,9 @@ command="cat >> started; touch project/%s"
 matcher=".*"
 [[hooks.PreToolUse.hooks]]
 type="command"
-command="cat > gated; grep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > visible; echo denied-%s >&2; exit 2"
-`, p.Name, p.Name)
+command="cat > gated; %sgrep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > visible; echo denied-%s >&2; exit 2"
+`, p.Name, probe, p.Name)
+
 	require.NoError(t, os.WriteFile(policy, []byte(rules), 0600))
 	args := nativeFixtureArgs(bin, fixtureSocketDir(t), fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid()))
 	for _, v := range env {
@@ -456,11 +541,20 @@ command="cat > gated; grep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > 
 		if k == "OPENAI_API_KEY" {
 			continue
 		}
+
 		if k == "SSL_CERT_FILE" {
 			args = append(args, "--ro-bind", value, "/opt/roots")
 			value = "/opt/roots"
 		}
 		args = append(args, "--setenv", k, value)
+	}
+	if layout == linkedLogin {
+		bind := "--bind"
+		if reader {
+			bind = "--ro-bind"
+		}
+		args = append(args, bind, home, "/opt/login")
+		home = root
 	}
 	args = append(args, "--unsetenv", "CODEX_HOME", "--setenv", "PAO_AGENT_TOKEN", p.Name,
 		"--ro-bind", policy, "/etc/codex/requirements.toml", "--bind", home, "/home/test/.codex",
@@ -506,7 +600,7 @@ func checkHistoryFiles(t *testing.T, dir string, prompts map[string]string, layo
 			if !bytes.Contains(b, []byte(query)) {
 				continue
 			}
-			if (owner != "" && name != owner) || (owner == "" && layout == privateHistory) {
+			if (owner != "" && name != owner) || (owner == "" && layout.isolated()) {
 				t.Errorf("%s marker outside its private history in %s", name, path)
 			}
 			file := d.Name()
@@ -519,7 +613,7 @@ func checkHistoryFiles(t *testing.T, dir string, prompts map[string]string, layo
 	})
 	require.NoError(t, err)
 	for name := range prompts {
-		if (layout == privateHistory && name == owner) || (layout != privateHistory && owner == "") {
+		if (layout.isolated() && name == owner) || (!layout.isolated() && owner == "") {
 			for _, file := range []string{"history.jsonl", "session_index.jsonl", "database"} {
 				require.True(t, hits[name][file], "missing %s prompt in %s", name, file)
 			}
