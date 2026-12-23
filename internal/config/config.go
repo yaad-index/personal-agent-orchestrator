@@ -170,6 +170,10 @@ type Orchestrator struct {
 	// hands a bot less refuses past its own limit. Default 20, at most
 	// MaxInboxMaxMB.
 	InboxMaxMB int `yaml:"inbox_max_mb"`
+	// OutboundFiles is what an agent may send its user and how large, per
+	// platform and per kind (ADR-0118 point 7); the sizes are also the
+	// command path's.
+	OutboundFiles OutboundFiles `yaml:"outbound_files"`
 }
 
 // Secret is one secret a task may name. Its value is in the daemon's
@@ -1487,6 +1491,9 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	case o.InboxMaxMB == 0:
 		o.InboxMaxMB = DefaultInboxMaxMB
 	}
+	if err := checkOutboundFiles(&o); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if err := checkUpstreamSecrets(path, o.MCPUpstreams, o.Secrets); err != nil {
 		return nil, err
 	}
@@ -1886,24 +1893,45 @@ func decodeFile(path string, into any) error {
 // ProfileDefaults are the settings every agent profile takes unless it gives
 // its own.
 type ProfileDefaults struct {
-	// Tools names the backend's own tools no agent is given unless its profile
-	// gives a tools.disable list of its own, which then replaces this one.
+	// Tools says which of the backend's own tools an agent is given unless its
+	// profile gives a tools form of its own, which then replaces this one.
 	Tools core.Tools `yaml:"tools"`
 }
 
-// checkTools refuses a tool name that is empty, has space at either end or
-// holds a control character: none of those names a tool.
+// checkTools refuses a form that is two at once, and a tool name that is
+// empty, has space at either end or holds a control character: none of those
+// names a tool. A kept tool is named bare: a rule such as Bash(git *) turns a
+// tool off only in part, so it cannot say what is left on.
 func checkTools(t core.Tools) error {
-	if t.Disable == nil {
-		return nil
+	if t.Keep != nil && (t.Disable != nil || t.All) {
+		return errors.New("tools: give keep or disable, not both")
 	}
+	if t.Disable != nil {
+		if err := toolNames("disable", *t.Disable); err != nil {
+			return err
+		}
+	}
+	if t.Keep != nil {
+		if err := toolNames("keep", *t.Keep); err != nil {
+			return err
+		}
+		for _, name := range *t.Keep {
+			if strings.ContainsAny(name, "()") {
+				return fmt.Errorf("keep: %q is a rule, not a tool name: keep names whole tools", name)
+			}
+		}
+	}
+	return nil
+}
+
+func toolNames(field string, names []string) error {
 	seen := map[string]bool{}
-	for _, name := range *t.Disable {
+	for _, name := range names {
 		if name == "" || strings.TrimSpace(name) != name || strings.ContainsFunc(name, unicode.IsControl) {
-			return fmt.Errorf("disable: %q is not a tool name", name)
+			return fmt.Errorf("%s: %q is not a tool name", field, name)
 		}
 		if seen[name] {
-			return fmt.Errorf("disable: %q is listed twice", name)
+			return fmt.Errorf("%s: %q is listed twice", field, name)
 		}
 		seen[name] = true
 	}
@@ -2111,6 +2139,22 @@ func checkProfile(p core.Profile, o Orchestrator) error {
 		return err
 	}
 	return o.CheckAccount(p.Account)
+}
+
+// ToolsNote says which built-in tools p's tools form would turn off but its
+// backend keeps on, as the node launches p, because pao's own tools are
+// reached through them (ADR-0119 point 4); "" when there are none. what names
+// p, as `agent "a"`.
+func ToolsNote(what string, p core.Profile, o Orchestrator) string {
+	a, ok := builtin.Table()[p.Backend].(backend.ToolDisabler)
+	if !ok {
+		return ""
+	}
+	_, kept := backend.ToolsOff(p.WithToolDefaults(o.ProfileDefaults.Tools), a)
+	if len(kept) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s: its tools setting would turn off %s, which pao's own tools are reached through; pao keeps %s on", what, strings.Join(kept, ", "), strings.Join(kept, ", "))
 }
 
 // CheckBackend checks p against its backend as the node launches it, with the

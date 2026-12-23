@@ -51,6 +51,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export interface Agent {
   name: string;
   // The backend's sign-in guidance for this agent on the local node.
+  workdir?: string;
   login_issue?: string;
   tags: string[];
   backend: string;

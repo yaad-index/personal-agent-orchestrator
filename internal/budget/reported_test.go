@@ -289,15 +289,20 @@ func TestWorkspaceObservationLifetime(t *testing.T) {
 	}
 	b := open("one")
 	require.Error(t, b.Report("work", reported(1, 1)))
+	b.ReportUnsupportedWindows("work", "two", t0)
 	b.ReportWorkspace("work", "two", fig(1, 1), t0)
 	for _, at := range []time.Time{t0.Add(time.Hour), t0.Add(-2 * time.Hour), {}} {
 		b.ReportWorkspace("work", "one", fig(1, 1), at)
+		b.ReportUnsupportedWindows("work", "one", at)
 	}
 	require.Equal(t, Unknown, b.Status("work").State)
+	require.Contains(t, b.Status("work").Unknown, "no figure")
 	at := t0.Add(-time.Minute)
 	b.ReportWorkspace("work", "one", fig(42, 56), at)
 	b.ReportWorkspace("work", "one", fig(1, 1), at.Add(-time.Minute))
+	b.ReportUnsupportedWindows("work", "one", at.Add(-time.Second))
 	saved := open("one").Status("work")
+	require.Equal(t, Readable, saved.State)
 	require.Equal(t, fig(42, 56), saved.Figure)
 	require.True(t, at.Equal(saved.ReadAt))
 	require.Equal(t, Unknown, open("two").Status("work").State)
