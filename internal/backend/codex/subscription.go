@@ -12,14 +12,14 @@ func (Adapter) Meters() map[string]backend.Meter {
 	return map[string]backend.Meter{
 		"codex-subscription-weekly": {
 			Reported: true, WeeklyOnly: true,
-			Transcript: func(report func(core.BudgetFigure, time.Time), unsupported func(time.Time)) core.TranscriptReader {
-				return Reader{weeklyOnly: true, report: report, unsupported: unsupported}
+			Transcript: func(r backend.WorkspaceReports) core.TranscriptReader {
+				return Reader{weeklyOnly: true, report: r.Figure, unsupported: r.Unsupported, limited: r.Limited}
 			},
 		},
 		"codex-subscription": {
 			Reported: true,
-			Transcript: func(report func(core.BudgetFigure, time.Time), unsupported func(time.Time)) core.TranscriptReader {
-				return Reader{report: report, unsupported: unsupported}
+			Transcript: func(r backend.WorkspaceReports) core.TranscriptReader {
+				return Reader{report: r.Figure, unsupported: r.Unsupported, limited: r.Limited}
 			},
 		},
 	}
