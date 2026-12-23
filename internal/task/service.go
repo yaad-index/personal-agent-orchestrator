@@ -751,6 +751,23 @@ func quoted(text string) string {
 	return strings.Join(lines, "\n")
 }
 
+// ReportedTurns limits restart reconciliation to outstanding reports.
+// NoteInterruption rechecks the current assignment before any write.
+func (s *Service) ReportedTurns(agent string) (map[string]bool, error) {
+	entries, err := s.Store.In(FolderOpen)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for _, entry := range entries {
+		t := entry.Task
+		if t.Assignee == agent && !t.stopped() && t.Status == Running && t.ReportTurn != "" {
+			keys[t.ReportTurn] = true
+		}
+	}
+	return keys, nil
+}
+
 // NoteInterruption adds context to exactly one current assignment. It
 // never completes, releases or resends work. A later log entry invalidates
 // the match, including the warning itself.

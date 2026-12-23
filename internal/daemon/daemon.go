@@ -1265,8 +1265,18 @@ func (f *followers) Follow(p core.Profile) {
 
 	levels := p.EffectiveLevels()
 	path := expandPath(p.Transcript.Path)
+	var backlog func(core.Entry)
+	live := f.reader(p, path)
+	plain, _ := f.formats.lookup(p.Transcript.Format)
 	m := &mirror.Mirror{
-		Reader:  f.reader(p, path),
+		Reader:        live,
+		BacklogReader: plain,
+		History: func(file string) func(core.Entry) {
+			if plain == nil {
+				return nil
+			}
+			return f.reportHistory(p, live, file, backlog)
+		},
 		Poll:    f.poll,
 		OnError: func(err error) { slog.Warn("transcript read error", "agent", p.Name, "error", err) },
 	}
@@ -1275,23 +1285,20 @@ func (f *followers) Follow(p core.Profile) {
 		// its transcript already holds says which calls still run and when it
 		// last wrote, before it can be judged silent (ADR-0126 point 5).
 		var open []string
-		m.Backlog = func(e core.Entry) { open = openCalls(open, e) }
-		// Read with the format's own reader: the live one may also report
-		// budget and context figures, which only a live line may change.
-		m.BacklogReader, _ = f.formats.lookup(p.Transcript.Format)
+		backlog = func(e core.Entry) { open = openCalls(open, e) }
 		m.CaughtUp = func(written time.Time) { f.reg.Recovered(p.Name, open, written) }
 	}
 
 	f.wg.Add(1)
 	go func() {
 		defer f.wg.Done()
-		err := m.Follow(ctx, path, mirror.FromEnd, func(e core.Entry) {
+		err := m.FollowFile(ctx, path, mirror.FromEnd, func(file string, e core.Entry) {
 			// Any line the agent writes is activity, shown to the human or not.
 			f.reg.Touch(p.Name, time.Now(), false)
 			noteCall(f.reg, p.Name, e)
 			if e.Kind == core.KindOther && e.IsError && !e.Sidechain {
 				if f.tasks != nil {
-					key := backends.Table().FailedTurn(p, e)
+					key := backends.Table().FailedTurn(p, m.Reader, file, e)
 					if err := f.tasks.NoteInterruption(p.Name, key); err != nil {
 						slog.Warn("could not record interrupted task", "agent", p.Name, "error", err)
 					}
@@ -1320,6 +1327,41 @@ func (f *followers) Follow(p core.Profile) {
 			defer f.wg.Done()
 			f.watch(ctx, p)
 		}()
+	}
+}
+
+// Recover calls and reconcile the task log. Replaying a historical entry through the
+// live reader would also update budgets, activity and channel output.
+func (f *followers) reportHistory(p core.Profile, live core.TranscriptReader, file string, backlog func(core.Entry)) func(core.Entry) {
+	turns, ok := backends.Table()[p.Backend].(backend.TaskTurns)
+
+	locator, bound := live.(core.TranscriptLocator)
+	var keys map[string]bool
+	if ok && bound && f.tasks != nil {
+		var err error
+		keys, err = f.tasks.ReportedTurns(p.Name)
+		if err != nil {
+			slog.Warn("could not load reported turns", "agent", p.Name, "error", err)
+		}
+	}
+	if len(keys) == 0 && backlog == nil {
+		return nil
+	}
+	return func(e core.Entry) {
+		if backlog != nil {
+			backlog(e)
+		}
+		if !e.IsError || len(keys) == 0 {
+			return
+		}
+		key := turns.FailedTurn(p, locator, file, e)
+		if !keys[key] {
+			return
+		}
+		if err := f.tasks.NoteInterruption(p.Name, key); err != nil {
+			slog.Warn("could not record interrupted task", "agent", p.Name, "error", err)
+		}
+		delete(keys, key)
 	}
 }
 
