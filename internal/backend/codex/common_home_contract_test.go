@@ -30,7 +30,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
-func commonProvider(t *testing.T, key string, prompts map[string]string, read map[string]chan struct{}) http.Handler {
+func commonProvider(t *testing.T, key string, prompts map[string]string, read map[string]chan struct{}, expiry *pairedExpiry) http.Handler {
 	var mu sync.Mutex
 	seen := map[string]bool{}
 	both := make(chan struct{})
@@ -49,7 +49,8 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 			w.WriteHeader(404)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer "+key || r.Header.Get("ChatGPT-Account-ID") != "fixture" {
+		old := r.Header.Get("Authorization") == "Bearer "+key
+		if (!old && (expiry == nil || r.Header.Get("Authorization") != "Bearer "+expiry.fresh)) || r.Header.Get("ChatGPT-Account-ID") != "fixture" {
 			t.Error("wrong login")
 			w.WriteHeader(403)
 			return
@@ -59,6 +60,19 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 			t.Error(err)
 			w.WriteHeader(400)
 			return
+		}
+		if expiry != nil {
+			// Background title requests can carry a copy of the prompt.
+			var req struct{ Model string }
+			if json.Unmarshal(b, &req) != nil {
+				t.Error("invalid model request")
+				w.WriteHeader(400)
+				return
+			}
+			if req.Model != "gpt-6.1-sol" {
+				writeFixtureReply(w, "background")
+				return
+			}
 		}
 		body := string(b)
 		for name, prompt := range prompts {
@@ -70,9 +84,16 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 					t.Error("mixed panes")
 				}
 			}
+			if expiry != nil && old && (strings.Contains(body, "call_test") || strings.Contains(body, "again-"+prompt)) {
+				t.Error("old credential after renewal")
+				w.WriteHeader(403)
+				return
+			}
 			if strings.Contains(body, "call_test") {
 				if strings.Contains(body, "again-"+prompt) {
 					prompt = "again-" + prompt
+				} else if strings.Contains(body, "new-"+prompt) {
+					prompt = "new-" + prompt
 				}
 				// Require the follower to see this prompt before sending its answer.
 				select {
@@ -95,6 +116,9 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 			mu.Unlock()
 			select {
 			case <-both:
+				if expiry != nil && expiry.expire(t, w, name, old) {
+					return
+				}
 				writeImageProbe(w)
 			case <-time.After(10 * time.Second):
 				t.Error("no overlap")
@@ -114,7 +138,7 @@ func TestNativeCommonHome(t *testing.T) {
 		t.Skip("requires native executable")
 	}
 	for _, layout := range []historyLayout{sharedHistory, privateSessions, privateHistory} {
-		t.Run(string(layout), func(t *testing.T) { runCommonHome(t, bin, layout) })
+		t.Run(string(layout), func(t *testing.T) { runCommonHome(t, bin, layout, nil) })
 	}
 }
 
@@ -126,7 +150,7 @@ const (
 	privateHistory  historyLayout = "private-history"
 )
 
-func runCommonHome(t *testing.T, bin string, layout historyLayout) {
+func runCommonHome(t *testing.T, bin string, layout historyLayout, expiry *pairedExpiry) {
 	private := layout != sharedHistory
 	base := t.TempDir()
 	left, _ := fixture(t, base)
@@ -138,9 +162,13 @@ func runCommonHome(t *testing.T, bin string, layout historyLayout) {
 	for _, prompt := range prompts {
 		read[prompt] = make(chan struct{})
 		read["again-"+prompt] = make(chan struct{})
+		read["new-"+prompt] = make(chan struct{})
 	}
 	key := rand.Text()
-	env := subscriptionEnv(t, left, key, "fixture", commonProvider(t, key, prompts, read), nil)
+	env := subscriptionEnv(t, left, key, "fixture", commonProvider(t, key, prompts, read, expiry), nil)
+	if expiry != nil {
+		env = append(env, expiry.issuer(t))
+	}
 	home := filepath.Join(left.Transcript.Path, "live")
 	cfg := `check_for_update_on_startup=false
 model="gpt-6.1-sol"
@@ -189,8 +217,24 @@ approval_policy="never"
 		for _, p := range profiles {
 			require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prefix + prompts[p.Name]}))
 		}
+		failed := ""
+		if expiry != nil && prefix == "" && expiry.simultaneous {
+			failed = expiry.failedPane(t, ctx, driver, profiles)
+		}
 		for _, p := range profiles {
 			prompt := prefix + prompts[p.Name]
+			if p.Name == failed {
+				require.NoFileExists(t, filepath.Join(p.Workdir, "gated"))
+				// Wait until the other pane has used the replacement. Deliver a
+				// different task in the same pane, never replay the interrupted one.
+				select {
+				case <-expiry.updated:
+				case <-time.After(8 * time.Second):
+					t.Fatal("missing replacement")
+				}
+				prompt = "new-" + prompt
+				require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prompt}))
+			}
 			id := checkCommonStream(t, ctx, roots[p.Name], p, prompt, read[prompt])
 			require.FileExists(t, filepath.Join(project, p.Name))
 			gate, err := os.ReadFile(filepath.Join(p.Workdir, "gated"))
@@ -204,7 +248,7 @@ approval_policy="never"
 			ids[id] = true
 			require.Positive(t, calls[p.Name].Load())
 			require.Eventually(t, func() bool { pane, _ := driver.Capture(ctx, p.Name); return strings.Contains(pane, "denied-"+p.Name) }, 5*time.Second, 100*time.Millisecond)
-			if prefix != "" {
+			if prefix != "" && expiry == nil {
 				visible, err := os.ReadFile(filepath.Join(p.Workdir, "visible"))
 				require.NoError(t, err)
 				for name, prior := range prompts {
@@ -220,6 +264,14 @@ approval_policy="never"
 			require.NoError(t, plane.Kill(ctx, p))
 			require.NoError(t, os.Remove(filepath.Join(p.Workdir, "started")))
 		}
+	}
+	if expiry != nil {
+		expected := int32(1)
+		if expiry.simultaneous {
+			expected = 2
+		}
+		require.Equal(t, expected, expiry.attempts.Load())
+		return
 	}
 	// Inspect the native picker without its normal working-directory filter.
 	// A filtered picker alone cannot establish file isolation.
@@ -331,19 +383,22 @@ func checkCommonStream(t *testing.T, ctx context.Context, home string, p core.Pr
 	m := mirror.Mirror{Reader: r, Poll: 50 * time.Millisecond}
 	follow, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
+	want := []string{prompt, "answer-" + prompt}
+	if prior, ok := strings.CutPrefix(prompt, "new-"); ok {
+		want = append([]string{prior}, want...)
+	}
 	var messages []string
 	require.NoError(t, m.Follow(follow, home, mirror.FromStart, func(e core.Entry) {
 		if e.Kind == core.KindMessage {
 			messages = append(messages, e.Text)
-			if len(messages) == 1 && e.Text == prompt {
+			if len(messages) == len(want)-1 && e.Text == prompt {
 				close(read)
 			}
-			if len(messages) >= 2 {
+			if len(messages) >= len(want) {
 				stop()
 			}
 		}
 	}))
-	want := []string{prompt, "answer-" + prompt}
 	require.Equal(t, want, messages)
 	entries, err := mirror.Replay(home, r)
 	require.NoError(t, err)

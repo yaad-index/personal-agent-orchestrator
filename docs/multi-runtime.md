@@ -157,6 +157,33 @@ sit inside `$HOME/.pao.codex`. That private tree holds credentials,
 hook configuration and session history. A sibling project such as
 `$HOME/projects/research` is fine.
 
+When pao starts a session it records a label in tmux for the agent
+name, owner, backend, working directory, account and workspace. If any
+of these change, pao leaves the old session running for inspection,
+refuses its token and blocks new messages to it. Inspect the old pane
+before explicitly restarting the agent. Sessions launched before this
+check have no label and retain the previous adoption behavior. Restart
+them before reassigning an agent.
+
+New Codex workspace claims also record the PAO user. Stopping a session
+leaves this claim in place. If you change the user, omit the workdir and
+transcript path so pao assigns a separate home, or choose a fresh explicit
+workdir. The original login and history stay with the original workspace.
+
+Older claims only record the agent name and any subscription workspace
+binding. Pao leaves those claims unchanged. They cannot detect a change
+of user for the same explicit workdir. Never reuse an older explicit
+workdir for a different user. Pao refuses symlinks and hard links in
+place of the claim file. [Issue #723](https://github.com/yaad-index/personal-agent-orchestrator/issues/723) tracks migration of older claims.
+
+Before pasting each message, pao rechecks the Codex session files,
+including the reviewed hook and the expected command. If the check
+fails, pao refuses delivery and leaves the pane running. A message
+queued during compaction is checked when the queue drains. If it
+fails then, pao logs a warning and discards that message. Inspect the
+session and restore readiness before resending. This file check cannot
+confirm which hooks a running server has loaded.
+
 Pao checks the paths before binding the transcript and when adopting
 a session after a daemon restart. A failed readiness check leaves an
 existing tmux session running without adoption. Stop that session
@@ -266,8 +293,8 @@ user in the sign-in flow.
 
 Each agent needs a separate trusted workdir and a separate sign-in,
 including when two agents use the same workspace. Each CLI refreshes
-only its own login. The workdir claim includes the agent, account name
-and workspace ID. To change one, stop the agent first, preserve its
+only its own login. New workdir claims include the agent, PAO user,
+account name and workspace ID. To change one, stop the agent first, preserve its
 history, and use a fresh workdir with the matching transcript path.
 This also applies when pinning a previously unnamed login. Run
 `pao config check pao.yaml` before restarting. Sign in again in the
@@ -426,6 +453,13 @@ Each run uses the configured agent's existing workspace. Omit checkout
 attachments, which require a one-off. A schedule grants no extra
 permissions to a configured agent. Actions that still need approval
 can interrupt unattended work.
+
+If a Codex turn fails after reporting `running`, the task can still show
+`running` even though the agent has stopped working on it. Check the
+task log, attach to the agent and inspect the files it touched. A change
+may already be on disk. After restoring access, ask the assignee to
+verify the existing work and report on that task ID before starting
+another run.
 
 ## Compatibility and troubleshooting
 

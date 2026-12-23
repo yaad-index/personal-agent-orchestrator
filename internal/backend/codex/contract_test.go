@@ -424,7 +424,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			p.Account, p.WorkspaceID = "team", workspace
 		}
 		env = subscriptionEnv(t, p, providerKey, workspace, responses, modes)
-		if rotation {
+		if rotation || scheduled {
 			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if attempts.Add(1) == 1 && mode == "single-writer" {
@@ -608,6 +608,9 @@ class TestWork(unittest.TestCase):
 	}, 8*time.Second, 100*time.Millisecond)
 	if scheduled {
 		trial.Schedule.run(t, ctx, p, plane)
+		if native {
+			require.Positive(t, attempts.Load(), "the native client must attempt renewal")
+		}
 		require.True(t, connected.Load())
 		require.NoError(t, plane.Kill(ctx, p))
 		return
@@ -791,6 +794,15 @@ class TestWork(unittest.TestCase):
 		entries, err := mirror.Replay(p.Transcript.Path, Reader{})
 		return err == nil && len(entries) == 2 && entries[0].Text == "second" && entries[1].Text == "pong"
 	}, 10*time.Second, 100*time.Millisecond)
+	if mode == "chatgpt" {
+		// The pane still exists after the reviewed gate disappears.
+		require.NoError(t, os.Remove(filepath.Join(p.Transcript.Path, "live", "hooks.json")))
+		err := plane.Deliver(ctx, p, core.Message{Text: "must not reach the pane"})
+		require.ErrorContains(t, err, "backend readiness")
+		pane, err := driver.Capture(ctx, p.Name)
+		require.NoError(t, err)
+		require.NotContains(t, pane, "must not reach the pane")
+	}
 	require.NoError(t, plane.Kill(ctx, p))
 	if injected {
 		require.Positive(t, fills.Load())

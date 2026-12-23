@@ -7,13 +7,22 @@ is needed for this group.
 
 ```sh
 go test -race -count=1 -v \
-  -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
+  -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestProvisionedDriverSettings|TestRecipeMasks|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
   ./internal/daemon ./cmd/pao
 ```
 
 Check the verbose output for skips. Without tmux the node tests skip.
 A successful gate test alone leaves the session lifecycle untested.
 
+- The [driver settings tests](../../internal/daemon/egress_test.go) launch
+  a shell probe through PAO's confinement command in a provisioned workdir.
+  A driver that supplies project settings for a recipe requires a read-only
+  mount over its settings directory, even when the source provides files
+  there. Instructions and ordinary workspace writes remain available.
+  The node refuses to use the fallback command without confinement.
+  Linux user namespaces are required for the mount check. The probe covers
+  the daemon contract only. Codex recipes still require separate approval
+  and verification of authentication, isolation and managed hooks.
 - The [mixed node](../../internal/daemon/conformance_test.go) uses real
   tmux and the node's adapters with simulated CLIs. Each fixture goes
   through first delivery, adoption at the same address, another delivery,
@@ -189,10 +198,20 @@ outage or recovery of an interrupted tool call.
 
 Run `-run '^TestConfiguredSchedule$'` with zstd installed to check
 recurring work in both billing modes. After the initial hook review,
-the test advances the trigger clock twice by one hour. It checks a
+the test advances the trigger clock in one-hour steps. It checks a
 single assignment per firing, authenticated `running` and `done`
 reports from the assignee, an edit denied by the hook and a permitted
-file in the same workspace. Both turns must share one rollout.
+file in the same workspace for the first two tasks.
+
+On the third task the model endpoint returns HTTP 401 after the allowed
+edit and before the completion report. The subscription case also checks
+that Codex attempted renewal against a local issuer that refused it.
+All three turns must share one rollout. The third must record a terminal
+error, preserve the edit and leave the task assigned and `running`.
+Two passes of a fresh dispatcher must leave the saved report unchanged
+without another delivery. This replaces the dispatcher only. The test
+keeps the same task service and live pane.
+
 The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
 run locally. A test fleet connects the dispatcher to the control plane
 with one unmetered candidate. The model responses and credentials are
@@ -784,6 +803,28 @@ paused on uncertain ownership. Ordinary worker teardown preserves the
 login. This test uses no live account and does not exercise withdrawal
 during a running command.
 
+#### Project settings and skills in the PAO namespace (#601)
+
+Run the offline discovery check on Linux with user namespaces and the
+native CLI. The probe refuses to overlay an existing administrator policy.
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=3 -tags contract,spike -v \
+  -run '^TestNativeRecipeSettings$' ./internal/daemon
+```
+
+The test takes the Codex adapter's project settings for an assigned home
+and passes them through the daemon's provisioned mount path. It substitutes
+a local app-server inspection command for the interactive client. It makes
+no model request and uses no login. The unmasked control discovers a
+repository MCP endpoint and skills in both `.codex` and `.agents`.
+With the mounts, `config/read` must show PAO's endpoint and exclude the
+repository endpoint. A forced `skills/list` scan must omit both repository
+skills. The driver names the extra directory to cover only for recipes.
+This check covers discovery at the workspace root. The adapter still
+rejects provisioned launches.
+
 #### Managed tools after replacement (#601, #610)
 
 Run these Linux tests with the prerequisites above. They use the
@@ -1075,3 +1116,36 @@ block the atomic replacement used by [Codex index cleanup](https://github.com/op
 The test covers normal append and relaunch. It leaves archive and
 deletion, credential visibility and renewal, model tool access, the
 production gate and provider authorization for unattended work unverified.
+
+#### Two configured panes renewing a shared login (#707)
+
+Using the private history layout above, run
+
+```sh
+PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
+  go test -race -count=1 -tags contract,spike -v \
+  -run '^TestNativePairedExpiry$' ./internal/backend/codex
+```
+
+The test waits for both foreground requests to present the original
+bearer. A loopback issuer accepts one synthetic refresh grant. No PAO
+component reads or distributes the replacement. Background requests
+from other models get a fixture reply so they cannot trigger this race.
+
+- **Staggered expiry.** The second pane receives its 401 after the first
+  pane has used the replacement. One exchange suffices. Both turns
+  finish and both panes pass the gate and transcript checks.
+- **Simultaneous expiry.** The issuer holds its first response until it
+  receives the same grant twice. It rejects the duplicate. One pane
+  completes its turn. The other displays a sign-in error before reaching
+  the tool hook. Once the peer has used the replacement, a distinct
+  prompt succeeds in the affected pane without a restart or login.
+  Streaming and replay show the interrupted prompt, the new prompt
+  and only the new answer.
+
+Both cases also start fresh panes and check that they use the renewed
+login. A passing simultaneous test reproduces an interrupted turn.
+The fixture deliberately keeps the replacement valid after duplicate
+redemption. Real provider behavior, a minimum login lifetime and
+permission to share a subscription across workers remain unverified.
+This test does not authorize automatic replay of interrupted tasks.

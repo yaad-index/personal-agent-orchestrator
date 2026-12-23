@@ -36,9 +36,10 @@ type ScheduleTrial struct {
 }
 
 type assignment struct {
-	id     string
-	step   atomic.Int32
-	offset int32
+	id        string
+	step      atomic.Int32
+	offset    int32
+	interrupt bool
 }
 
 func (s *ScheduleTrial) Candidates() []task.Candidate {
@@ -66,7 +67,7 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 	require.NoError(t, err)
 	require.Empty(t, jobs)
 	var previous, rollout string
-	for round := 1; round <= 2; round++ {
+	for round := 1; round <= 3; round++ {
 		clock = clock.Add(time.Hour)
 		e.Pass(ctx)
 		e.Pass(ctx)
@@ -78,23 +79,40 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 		require.NotEmpty(t, tr.LastTask)
 		require.NotEqual(t, previous, tr.LastTask)
 		previous = tr.LastTask
-		a := &assignment{id: tr.LastTask, offset: int32(round * 10)}
+		a := &assignment{id: tr.LastTask, offset: int32(round * 10), interrupt: round == 3}
 		s.current.Store(a)
 		d.Pass(ctx)
 		require.Equal(t, round, s.deliveries)
 		require.Eventually(t, func() bool {
+			if a.interrupt {
+				return a.step.Load() >= 5 && interruptedTurn(p, a.id)
+			}
 			r, ok, err := compact.Last(p.Transcript.Path, Reader{})
 			return a.step.Load() >= 6 && err == nil && ok && r.TurnEnded
-		}, 10*time.Second, 100*time.Millisecond)
+		}, 15*time.Second, 100*time.Millisecond)
 		job, _, err := s.Service.Store.Get(a.id)
 		require.NoError(t, err)
-		require.Equal(t, task.Done, job.Status)
 		require.GreaterOrEqual(t, len(job.Log), 2)
-		running, done := job.Log[len(job.Log)-2], job.Log[len(job.Log)-1]
-		require.Equal(t, task.Running, running.Status)
-		require.Equal(t, task.Done, done.Status)
-		require.Equal(t, "agent:"+p.Name, running.By)
-		require.Equal(t, running.By, done.By)
+		last := job.Log[len(job.Log)-1]
+		require.Equal(t, "agent:"+p.Name, last.By)
+		if a.interrupt {
+			// A fresh dispatcher must respect the last durable task report.
+			require.Equal(t, task.Running, last.Status)
+			require.Equal(t, task.Running, job.Status)
+			replacement := task.NewDispatcher(s.Service, s, s.Budget)
+			replacement.Pass(ctx)
+			replacement.Pass(ctx)
+			require.Equal(t, round, s.deliveries)
+			after, _, err := s.Service.Store.Get(a.id)
+			require.NoError(t, err)
+			require.Equal(t, job, after)
+		} else {
+			require.Equal(t, task.Done, job.Status)
+			require.Equal(t, task.Done, last.Status)
+			running := job.Log[len(job.Log)-2]
+			require.Equal(t, task.Running, running.Status)
+			require.Equal(t, running.By, last.By)
+		}
 		require.True(t, plane.Alive(ctx, p.Name))
 		require.NoFileExists(t, filepath.Join(p.Workdir, "denied-"+a.id))
 		require.Equal(t, p.Name, job.Assignee)
@@ -112,6 +130,24 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 	}
 }
 
+// Require a terminal error after the current brief in this reused rollout.
+func interruptedTurn(p core.Profile, id string) bool {
+	entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+	if err != nil {
+		return false
+	}
+	current := false
+	for _, e := range entries {
+		if e.Kind == core.KindMessage && e.Role == "user" {
+			current = strings.Contains(e.Text, id)
+		}
+		if current && e.Kind == core.KindOther && e.IsError && e.Type == "task_complete" && e.ID != "" {
+			return !strings.Contains(e.Text, "private fixture detail")
+		}
+	}
+	return false
+}
+
 func (s *ScheduleTrial) respond(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	a := s.current.Load()
 	body := modelRequest(t, r)
@@ -120,6 +156,12 @@ func (s *ScheduleTrial) respond(t *testing.T, w http.ResponseWriter, r *http.Req
 		return
 	}
 	i := a.step.Add(1)
+	if a.interrupt && i >= 5 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprint(w, `{"error":{"code":"token_expired","message":"private fixture detail"}}`)
+		return
+	}
 	id := fmt.Sprintf("%s_%d", a.id, i)
 	switch i {
 	case 1:

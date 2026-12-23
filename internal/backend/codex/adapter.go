@@ -273,7 +273,11 @@ required = true
 		if mcpApproval != "" {
 			local += "default_tools_approval_mode = \"approve\"\n"
 		}
-		start.Project = &backend.ProjectSettings{Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)}, Command: base}
+		// Codex also discovers project skills outside its config directory.
+		start.Project = &backend.ProjectSettings{
+			Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)},
+			RecipeMasks: []string{".agents"}, Command: base,
+		}
 	}
 	return start, nil
 }
@@ -298,13 +302,7 @@ func (a Adapter) BindTranscript(p core.Profile) error {
 			return err
 		}
 	case errors.Is(err, os.ErrExist):
-		data, err := os.ReadFile(owner)
-		if err != nil {
-			return err
-		}
-		if string(data) != agent {
-			return errors.New("codex workspace belongs to a different agent or account; use a fresh workdir")
-		}
+		return checkOwner(p)
 	default:
 		return err
 	}

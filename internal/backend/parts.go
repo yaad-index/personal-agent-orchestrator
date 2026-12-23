@@ -297,7 +297,7 @@ type Readiness interface {
 	Ready(core.Profile, Launch) bool
 }
 
-// Ready checks the same prerequisite on launch and daemon adoption.
+// Ready checks the same prerequisite on launch, adoption and message delivery.
 func (t Table) Ready(p core.Profile, l Launch) bool {
 	r, ok := t[p.Backend].(Readiness)
 	return !ok || r.Ready(p, l)
