@@ -415,19 +415,24 @@ func (t *Tools) UnmarshalYAML(unmarshal func(any) error) error {
 // node's default.
 func (t Tools) Set() bool { return t.Disable != nil || t.All || t.Keep != nil }
 
+// Clone gives an agent its own tool lists, preserving explicit empty lists.
+func (t Tools) Clone() Tools {
+	if t.Disable != nil {
+		list := slices.Clone(*t.Disable)
+		t.Disable = &list
+	}
+	if t.Keep != nil {
+		list := slices.Clone(*t.Keep)
+		t.Keep = &list
+	}
+	return t
+}
+
 // WithToolDefaults is p with the node's default tools applied: the profile's
 // own form where it gives one, the default otherwise.
 func (p Profile) WithToolDefaults(d Tools) Profile {
 	if !p.Tools.Set() && d.Set() {
-		p.Tools = d
-		if d.Disable != nil {
-			list := slices.Clone(*d.Disable)
-			p.Tools.Disable = &list
-		}
-		if d.Keep != nil {
-			list := slices.Clone(*d.Keep)
-			p.Tools.Keep = &list
-		}
+		p.Tools = d.Clone()
 	}
 	return p
 }

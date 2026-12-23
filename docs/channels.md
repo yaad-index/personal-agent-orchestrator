@@ -171,12 +171,36 @@ Text sent with media that is refused still reaches the agent, after a note of wh
 what does rule 4 say?
 ```
 
+### Files an agent sends its user
+
+An agent sends its user files with `send_file`: a chart it drew, a report, a voice note. It names only the files and, optionally, words to go with them. The recipient is always the agent's user, and the agent never chooses where they go. They go to one place, the first of these that applies:
+
+1. The conversation the agent's current turn came from, when it's on a channel the user owns.
+2. The channel the agent is bound to as a whole.
+3. The first standing binding of the agent's output to a channel the user owns. A log channel never counts.
+4. The user's own channel, the one pao reaches them on. The file goes privately there, unless the user set a group channel as theirs.
+
+A place on someone else's channel, a group where a reader may not see the agent's output, or a channel that can't carry a file is passed over. The local channel carries text alone. If no place is left, the send is refused and the agent is told why. Nothing is queued or retried.
+
+pao reads each file's type from its content; a name only narrows what the content leaves general, such as `.md` for plain text. An image, a voice note (Ogg) or a video (MP4) is sent as the platform's own kind where it has one, and anything else as a document. The words go as the first file's caption, rendered as the agent's output is on that channel, or as a message before the files when they're too long for a caption. Each file is a message of its own.
+
+Only a file the agent owns is sent: one in its working directory or its inbox, never in `.git` or its backend's own directory. The send is recorded in the agent's scope, with each file's name, type and size. pao keeps no copy of the file.
+
 ### Files pao sends
 
-`outbound_files` sets how large a file pao sends may be, per kind and per platform. A file asked for with `/pao file` is held to the `document` size:
+`outbound_files` sets what an agent may send and how large, per kind and per platform:
 
 ```yaml
 outbound_files:
+  max_per_call: 5      # optional: how many files one send takes; 5 by default
+  types:               # optional: the types an agent may send; these are the defaults
+    - image/*
+    - audio/*
+    - video/*
+    - text/plain
+    - text/markdown
+    - text/csv
+    - application/pdf
   max_mb:              # optional: the largest file of each kind, in megabytes
     photo: 10          # the defaults
     voice: 20
@@ -187,7 +211,9 @@ outbound_files:
       document: 15
 ```
 
-Each size is 1 to 2000. A provider's own size replaces the node's for that kind on its channels. Neither ever passes what the channel itself carries. Telegram's Bot API takes a photo of up to 10 MB, and pao sends any other file there up to 20 MB. Discord takes up to 10 MB from a bot.
+A type is written as `application/pdf`, or as a family such as `image/*`. Setting `types` replaces the defaults. Each size is 1 to 2000. A provider's own size replaces the node's for that kind on its channels. Neither ever passes what the channel itself carries. Telegram's Bot API takes a photo of up to 10 MB, and pao sends any other file there up to 20 MB. Discord takes up to 10 MB from a bot. An image larger than a photo's size but within a document's goes as a document.
+
+A file asked for with `/pao file` is held to the `document` size but not to `types`: the operator may still fetch any file of an agent's.
 
 A file larger than its limit is refused before anything is uploaded. The answer gives the file's size, the limit, and whose limit it is:
 

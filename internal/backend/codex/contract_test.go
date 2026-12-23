@@ -47,7 +47,7 @@ func TestContract(t *testing.T) {
 	}
 	t.Run("workspace-mismatch", func(t *testing.T) { rejectWrongWorkspace(t, false) })
 	t.Run("service-mismatch", func(t *testing.T) { rejectWrongWorkspace(t, true) })
-	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "usage-limit", "usage-limit-no-windows", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api", "exclude", "exclude-api", "exclude-control", "compact", "compact-api"} {
+	for _, mode := range []string{"direct", "injected", "chatgpt", "workspace", "usage-limit", "usage-limit-no-windows", "usage-limit-throttle", "edit", "edit-api", "shell", "shell-api", "skills", "skills-api", "report", "report-api", "exclude", "exclude-api", "exclude-control", "compact", "compact-api"} {
 		t.Run(mode, func(t *testing.T) { runCLI(t, mode) })
 	}
 }
@@ -324,13 +324,17 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			w.Header().Set("x-codex-secondary-reset-at", "1893556000")
 		}
 		if limited && rejected.Load() {
-			if mode == "usage-limit-no-windows" {
+			if mode != "usage-limit" {
 				clear(w.Header())
 			} else {
 				w.Header().Set("x-codex-primary-used-percent", "100")
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusTooManyRequests)
+			if mode == "usage-limit-throttle" {
+				_, _ = fmt.Fprint(w, `{"error":{"code":"rate_limit_exceeded","type":"rate_limit_exceeded","message":"private diagnostic"}}`)
+				return
+			}
 			_, _ = fmt.Fprint(w, `{"error":{"type":"usage_limit_reached","message":"private diagnostic","resets_at":1893456000,"limit_window_minutes":300}}`)
 			return
 		}
@@ -770,11 +774,15 @@ class TestWork(unittest.TestCase):
 		require.Equal(t, "over limit", events[2].Text)
 		require.True(t, events[3].IsError)
 		require.NotEmpty(t, events[3].ID)
-		require.Contains(t, events[3].Text, "usage limit")
+		if mode == "usage-limit-throttle" {
+			require.Contains(t, events[3].Text, "rate limit")
+		} else {
+			require.Contains(t, events[3].Text, "usage limit")
+		}
 		require.NotContains(t, events[3].Text, "private")
 		require.Len(t, notices, 1)
 		require.False(t, notices[0].IsZero())
-		if mode == "usage-limit-no-windows" {
+		if mode != "usage-limit" {
 			require.Equal(t, 77.0, last.FiveHour.Left)
 		} else {
 			require.Zero(t, last.FiveHour.Left)

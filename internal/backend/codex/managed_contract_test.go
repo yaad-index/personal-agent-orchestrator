@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
@@ -32,9 +35,10 @@ func TestManagedConfiguredGate(t *testing.T) {
 			require.NoError(t, os.Chmod(home, 0700))
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
-			gate := &managedTrial{native: native, gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
+			gate := &managedTrial{native: native, lease: t.TempDir(), gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
 			m := &modeTrial{mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
 			runConfiguredCLI(t, "shell", nil, m)
+			require.Eventually(t, func() bool { return gate.tryLease(t) == nil }, 5*time.Second, 50*time.Millisecond)
 			_, err := os.Lstat("/etc/codex")
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
@@ -45,7 +49,8 @@ func TestManagedConfiguredGate(t *testing.T) {
 // alone is insufficient and SessionStart can run after initial delivery.
 type managedTrial struct {
 	native string
-	owner  *workerPeer
+	lease  string
+	owner  *writerPeer
 	gateInspection
 }
 
@@ -67,6 +72,17 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool
 	if !m.gateInspection.verify(t.Context(), p.Workdir) {
 		return false
 	}
+	require.ErrorIs(t, m.tryLease(t), unix.EWOULDBLOCK)
+	require.False(t, m.owner.lease.heldBy(m.owner.bound[1].pid))
+	if completed {
+		// Reconnect with the original launch evidence but no cached process IDs.
+		fresh := *m.owner
+		fresh.bound = [3]processID{}
+		check := m.gateInspection
+		check.checkPeer = fresh.accepts
+		require.True(t, check.verify(t.Context(), p.Workdir))
+		require.Equal(t, m.owner.bound, fresh.bound)
+	}
 	if first {
 		// Keep the genuine socket and policy. Each bad identity must
 		// independently prevent the same inspection from succeeding.
@@ -76,10 +92,26 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool
 		other = m.gateInspection
 		other.account.workspace = "other-workspace"
 		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.url += "/other"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.server = "other"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.binary = "/different/codex"
+		require.False(t, other.verify(t.Context(), p.Workdir))
 		wrong := *m.owner
-		wrong.native = wrong.pao
+		wrong.lease.path = t.TempDir()
+		wrong.lease.dir, err = os.Stat(wrong.lease.path)
+		require.NoError(t, err)
+		otherLock := acquireFixtureLease(t, wrong.lease.path)
 		check := m.gateInspection
 		check.checkPeer = wrong.accepts
+		require.False(t, check.verify(t.Context(), p.Workdir))
+		require.NoError(t, otherLock.Close())
+		wrong = *m.owner
+		wrong.native = wrong.pao
 		require.False(t, check.verify(t.Context(), p.Workdir))
 		wrong = *m.owner
 		wrong.bound[0].start++
@@ -99,6 +131,7 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	_, err := os.Lstat(system)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	dir := t.TempDir()
+	m.config = workerConfig{server: l.MCPServer, url: l.MCPURL, binary: m.native}
 	m.gate, err = launchGate(p, l)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.toml"), m.gate.policy(), 0600))
@@ -108,7 +141,10 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	require.True(t, fi.IsDir())
 	spec.Places = append(spec.Places, confine.Place{From: filepath.Dir(m.socket), At: shared, Write: true})
 	spec.PidFile = filepath.Join(t.TempDir(), "ns.pid")
-	owner := &workerPeer{pidFile: spec.PidFile}
+	owner := &writerPeer{workerPeer: workerPeer{pidFile: spec.PidFile}}
+	owner.lease.path = m.lease
+	owner.lease.dir, err = os.Lstat(m.lease)
+	require.NoError(t, err)
 	owner.native, err = os.Stat(m.native)
 	require.NoError(t, err)
 	owner.pao, err = os.Stat(pao)
@@ -125,13 +161,25 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	require.True(t, ok)
 	launch = strings.Replace(launch, " --model gpt-6.1-sol", " -c model=gpt-6.1-sol", 1)
 	launch = strings.Replace(launch, " --ask-for-approval never", " -c approval_policy=never", 1)
-	inner := prepare + fmt.Sprintf(`&&
+	spec.ReadOnly = append(spec.ReadOnly, m.lease)
+	server := prepare + fmt.Sprintf(`&&
 test -r /etc/codex/requirements.toml && test ! -w /etc/codex/requirements.toml || exit 1
 test ! -w /etc || exit 1
-%[3]s app-server --strict-config --listen unix://%[2]s >/dev/null &
+exec %s app-server --strict-config --listen unix://%s`, launch, backend.ShellQuote(m.socket))
+	// Keep the TUI out of the lease. Only the server runs login status.
+	inner := fmt.Sprintf(`unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN
+flock -n -F %[3]s sh -c %[4]s >/dev/null &
 server=$!
 while ! test -S %[2]s; do kill -0 "$server" || exit 1; sleep 0.05; done
-exec %[1]s --no-alt-screen --remote unix://%[2]s`, backend.ShellQuote(m.native), backend.ShellQuote(m.socket), launch)
+exec %[1]s --no-alt-screen --remote unix://%[2]s`, backend.ShellQuote(m.native), backend.ShellQuote(m.socket), backend.ShellQuote(m.lease), backend.ShellQuote(server))
 
 	return confine.PaneCommand(pao, *spec, inner)
+}
+
+func (m *managedTrial) tryLease(t *testing.T) error {
+	t.Helper()
+	dir, err := os.Open(m.lease)
+	require.NoError(t, err)
+	defer func() { _ = dir.Close() }()
+	return unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 }

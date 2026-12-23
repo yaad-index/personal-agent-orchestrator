@@ -1,0 +1,140 @@
+package daemon
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
+)
+
+// CheckConfig loads the configuration at path and checks it whole, as `pao
+// config check` does: its channels, the skills its agents' tags carry, its
+// recipes and the secrets its agents would be given. It returns the notes the
+// check makes beside it.
+func CheckConfig(path string) (*config.Config, []string, error) {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := builtin.CheckChannels(path, cfg.Orchestrator); err != nil {
+		return nil, nil, err
+	}
+	if err := checkSkills(cfg); err != nil {
+		return nil, nil, err
+	}
+	if err := checkTranscripts(cfg, nil); err != nil {
+		return nil, nil, err
+	}
+	notes, err := CheckRecipes(cfg.Orchestrator)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := CheckInjected(cfg); err != nil {
+		return nil, nil, err
+	}
+	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
+	templates, err := config.LoadTemplates(cfg.Orchestrator.ProfilesDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(templates)) {
+		if n := config.ToolsNote(fmt.Sprintf("template %q", name), templates[name], cfg.Orchestrator); n != "" {
+			notes = append(notes, n)
+		}
+	}
+	return cfg, notes, nil
+}
+
+// checkSkills checks the skills the agents' tags carry against the node's
+// source (ADR-0070 point 3). A user's own source is on the subject record,
+// which the node holds while it runs, so an agent with a user is checked as
+// far as the node's source goes: that it reads as valid.
+func checkSkills(cfg *config.Config) error {
+	o := cfg.Orchestrator
+	for _, p := range cfg.Profiles {
+		if p.User == "" {
+			if err := o.CheckSkillNames(p, ""); err != nil {
+				return err
+			}
+			continue
+		}
+		if o.Skills != "" && len(o.SkillsOf(p.Tags)) > 0 {
+			if _, err := skills.Load(o.Skills); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkTranscripts refuses an agent whose transcript no reader in formats
+// reads. Nil formats are the built-in readers.
+func checkTranscripts(cfg *config.Config, formats transcriptReaders) error {
+	for _, p := range cfg.Profiles {
+		if _, ok := formats.lookup(p.Transcript.Format); !ok {
+			return fmt.Errorf("agent %q: unknown transcript format %q", p.Name, p.Transcript.Format)
+		}
+	}
+	return nil
+}
+
+// ErrRestartOnly is why a reload is refused when what it changes includes a
+// setting only a restart takes.
+var ErrRestartOnly = errors.New("only a restart takes")
+
+// Reloaded is what a reload did.
+type Reloaded struct {
+	// Applied are the settings it changed; none when the file changed nothing.
+	Applied []string
+	// Notes are what the configuration's check says beside it.
+	Notes []string
+}
+
+// Reloader reads the configuration again and puts it in place of the one in
+// effect, whole or not at all (ADR-0120 points 2 to 4).
+type Reloader struct {
+	// Path is the configuration file.
+	Path string
+	// Live holds the configuration in effect.
+	Live *config.Live
+	// Check is what the running node checks beyond the file, such as the
+	// owner tags against the people it knows; nil checks nothing more.
+	Check func(*config.Config) error
+
+	mu sync.Mutex
+}
+
+// Reload reads and checks the configuration, and puts it in effect. When it
+// does not load, or changes a restart-only setting, nothing changes and the
+// error says why.
+func (r *Reloader) Reload() (Reloaded, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cur := r.Live.Current()
+	next, notes, err := CheckConfig(r.Path)
+	if err != nil {
+		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: %w", err)
+	}
+	if r.Check != nil {
+		if err := r.Check(next); err != nil {
+			return Reloaded{}, fmt.Errorf("the configuration was not reloaded: %w", err)
+		}
+	}
+	d := config.Diff(cur, next)
+	if len(d.RestartOnly) > 0 {
+		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: it changes %s, which %w of pao", strings.Join(d.RestartOnly, ", "), ErrRestartOnly)
+	}
+	if d.Empty() {
+		return Reloaded{Notes: notes}, nil
+	}
+	if !r.Live.Replace(cur, next) {
+		return Reloaded{}, errors.New("the configuration was not reloaded: it changed while it was read; reload again")
+	}
+	return Reloaded{Applied: d.Reloadable, Notes: notes}, nil
+}

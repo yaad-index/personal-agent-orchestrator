@@ -35,7 +35,9 @@ func TestWorkerPeerRejectsUnrelatedListener(t *testing.T) {
 	require.NoError(t, err)
 	pao, err := os.Stat("/proc/self/exe")
 	require.NoError(t, err)
-	owner := &workerPeer{pidFile: pidFile, native: native, pao: pao}
+	owner := &writerPeer{workerPeer: workerPeer{pidFile: pidFile, native: native, pao: pao}}
+	g.checkPeer = owner.workerPeer.accepts
+	require.False(t, g.verify(t.Context(), "/work"))
 	g.checkPeer = owner.accepts
 	require.False(t, g.verify(t.Context(), "/work"))
 	require.Zero(t, owner.bound)

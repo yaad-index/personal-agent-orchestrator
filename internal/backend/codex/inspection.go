@@ -19,6 +19,7 @@ import (
 // gateInspection belongs to one launch. The lifecycle owner serializes
 // checks and supplies the private socket directory mounted into that worker.
 type gateInspection struct {
+	config    workerConfig
 	rollout   string
 	account   workerAccount
 	gate      gateHook
@@ -90,6 +91,10 @@ func (g *gateInspection) verify(ctx context.Context, work string) bool {
 	if !g.account.matches(account) {
 		return false
 	}
+	cfg := inspectRPC(c, "config/read", map[string]any{"cwd": work, "includeLayers": false})
+	if !g.config.matches(cfg, work) {
+		return false
+	}
 	history := inspectRPC(c, "thread/list", historyQuery())
 	if !matchesHistory(history, work, g.rollout) {
 		return false
@@ -158,6 +163,10 @@ func historyQuery() map[string]any {
 // An empty path requires a fresh worker. For a completed turn the caller
 // supplies the sole primary rollout validated by Reader.LocateTranscript.
 func matchesHistory(raw json.RawMessage, work, path string) bool {
+	return matchesHistoryStatus(raw, work, path, "idle")
+}
+
+func matchesHistoryStatus(raw json.RawMessage, work, path, status string) bool {
 	var list struct {
 		Data []struct {
 			ID, SessionID, Cwd, ModelProvider, Path string
@@ -175,6 +184,6 @@ func matchesHistory(raw json.RawMessage, work, path string) bool {
 		return false
 	}
 	h := list.Data[0]
-	return threadID.MatchString(h.ID) && h.SessionID == h.ID && h.Cwd == work && h.ModelProvider == "openai" && h.Status.Type == "idle" &&
+	return threadID.MatchString(h.ID) && h.SessionID == h.ID && h.Cwd == work && h.ModelProvider == "openai" && h.Status.Type == status &&
 		h.Path == path && strings.HasSuffix(h.Path, "-"+h.ID+".jsonl")
 }

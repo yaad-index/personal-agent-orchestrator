@@ -247,3 +247,96 @@ func TestFilter(t *testing.T) {
 	assert.Equal(t, []string{"m", "c", "m2"}, texts(2))
 	assert.Equal(t, []string{"m", "c", "r", "m2"}, texts(3), "a higher level re-renders the same entries with more shown")
 }
+
+func TestFollowFromEndHandsWhatWasThereToTheBacklog(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, p, "old\nolder\nhalf")
+	written := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	require.NoError(t, os.Chtimes(p, written, written))
+
+	s, backlog := &sink{}, &sink{}
+	caught := make(chan time.Time, 2)
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery, Backlog: backlog.emit, CaughtUp: func(at time.Time) {
+		assert.Equal(t, []string{"old", "older"}, backlog.texts(), "the backlog comes first")
+		caught <- at
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = m.Follow(ctx, p, FromEnd, s.emit) }()
+
+	select {
+	case at := <-caught:
+		assert.True(t, written.Equal(at), "when the transcript was last written")
+	case <-time.After(3 * time.Second):
+		t.Fatal("never caught up")
+	}
+	appendTo(t, p, " done\nnew\n")
+	eventually(t, s, "half done", "new")
+	assert.Equal(t, []string{"old", "older"}, backlog.texts())
+	time.Sleep(30 * time.Millisecond)
+	assert.Empty(t, caught, "caught up once")
+}
+
+func TestFollowCatchesUpAtOnceOnATranscriptNotWrittenYet(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "later.jsonl")
+	caught := make(chan time.Time, 2)
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery, CaughtUp: func(at time.Time) { caught <- at }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &sink{}
+	go func() { _ = m.Follow(ctx, p, FromEnd, s.emit) }()
+	select {
+	case at := <-caught:
+		assert.True(t, at.IsZero())
+	case <-time.After(3 * time.Second):
+		t.Fatal("never caught up")
+	}
+	appendTo(t, p, "hello\n")
+	eventually(t, s, "hello")
+	assert.Empty(t, caught, "caught up once")
+}
+
+func TestFollowCatchesUpBeforeAnythingWrittenDuringTheBacklog(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, p, "old\n")
+	var mu sync.Mutex
+	var order []string
+	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery,
+		Backlog: func(e core.Entry) {
+			note("backlog " + e.Text)
+			appendTo(t, p, "during\n")
+		},
+		CaughtUp: func(time.Time) { note("caught up") },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = m.Follow(ctx, p, FromEnd, func(e core.Entry) { note("live " + e.Text) }) }()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(c, []string{"backlog old", "caught up", "live during"}, order)
+	}, 3*time.Second, 5*time.Millisecond)
+}
+
+// prefixReader is lineReader with each text prefixed.
+type prefixReader string
+
+func (r prefixReader) Parse(line []byte) ([]core.Entry, error) {
+	return []core.Entry{{Kind: core.KindMessage, Text: string(r) + string(line)}}, nil
+}
+
+func TestFollowReadsTheBacklogWithItsOwnReader(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, p, "old\n")
+	s, backlog := &sink{}, &sink{}
+	caught := make(chan struct{})
+	m := &Mirror{Reader: prefixReader("live:"), BacklogReader: prefixReader("plain:"), Poll: pollEvery, Backlog: backlog.emit, CaughtUp: func(time.Time) { close(caught) }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = m.Follow(ctx, p, FromEnd, s.emit) }()
+	<-caught
+	appendTo(t, p, "new\n")
+	eventually(t, s, "live:new")
+	assert.Equal(t, []string{"plain:old"}, backlog.texts())
+}

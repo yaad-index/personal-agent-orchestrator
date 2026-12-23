@@ -74,6 +74,14 @@ type Dispatcher struct {
 	UserOf func(agent string) string
 	// Liveness, when set, says whether an assignee has gone quiet.
 	Liveness Liveness
+	// Responsive, when set, says whether a one-off assignee waits on the
+	// operator or has stopped answering: a task whose one-off waits gives up
+	// its trigger's turn, and one whose one-off has stopped is given back
+	// (ADR-0126 point 5).
+	Responsive Responsiveness
+	// FolderClash, when set, names a read-write folder an agent carrying held
+	// holds that one carrying wants could not also hold (ADR-0112).
+	FolderClash func(held, wants []string) (folder string, clash bool)
 	// Gone, when set, says a one-off assignee's session is known to be gone:
 	// its task is released, or failed once it has used up its attempts.
 	Gone func(ctx context.Context, agent string) bool
@@ -104,6 +112,9 @@ type Dispatcher struct {
 	spawnAt map[string]time.Time
 	// told are the tasks the operator was told no one-off can start for.
 	told map[string]bool
+	// toldHeld are the tasks the operator was told wait on a parked task's
+	// folder.
+	toldHeld map[string]bool
 }
 
 // Pao is the name pao's own log entries are made under.
@@ -141,7 +152,7 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 // NewDispatcher returns a dispatcher whose Kick wakes its Run.
 func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
 	return &Dispatcher{Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
-		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}}
+		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}, toldHeld: map[string]bool{}}
 }
 
 // Pass dispatches the open tasks once, the oldest first.
@@ -155,9 +166,12 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	}
 	busy := map[string]bool{}
 	// running holds, for each trigger, the one of its tasks that has an agent,
-	// or one starting for it: a trigger's tasks run one at a time (ADR-0060
-	// point 5, as amended).
+	// or one starting for it: one task holds a trigger's turn at a time
+	// (ADR-0126 point 5).
 	running := map[string]string{}
+	// parked holds, for each trigger, the one-offs of its tasks that wait on
+	// the operator and so hold no turn.
+	parked := map[string][]string{}
 	var open []Task
 	for _, e := range all {
 		t := e.Task
@@ -170,8 +184,17 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				d.startRemoval(ctx, t.ID)
 				continue
 			}
+			if d.assigneeUnresponsive(ctx, t) {
+				holdTrigger(running, t)
+				d.startRemoval(ctx, t.ID)
+				continue
+			}
 			busy[t.Assignee] = true
-			holdTrigger(running, t)
+			if d.parkedTask(t) {
+				parked[t.Trigger] = append(parked[t.Trigger], t.Assignee)
+			} else {
+				holdTrigger(running, t)
+			}
 			d.watch(t)
 			if t.OneOff && d.Svc.Carries != nil {
 				if tag, missing := d.unheldOneOff(t, d.Svc.Carries(t.Assignee)); missing {
@@ -239,6 +262,9 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				continue
 			}
 			if recipe != "" {
+				if d.heldByParked(t, recipe, parked[t.Trigger]) {
+					continue
+				}
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
 					account, rule := d.recipeBudget(recipe)
 					note, ok := d.admit(t, account, rule)

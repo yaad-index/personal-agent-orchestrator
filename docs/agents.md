@@ -205,6 +205,8 @@ Each backend lists the built-in tools it has, as of a version of that backend. A
 
 Some built-in tools are how an agent reaches pao's own tools: with Claude Code, `ToolSearch`, which loads them on demand. No form turns those off. `pao config check` notes each template and recipe whose form would have, and says which tools it kept on.
 
+The Agents page shows each agent's built-in tools under **Built-in tools**: how many are on, which form turned the rest off, and whether that form is the template's, the recipe's or the node's default. Opened, it lists the tools on, those turned off, any deny rules, and the tools kept on for pao. The launch form shows the same for the recipe chosen, before anything starts. Both are read-only: change the form in the template, the recipe or `profile_defaults`.
+
 A backend that can't turn its tools off refuses a profile that asks it to, whether the form comes from the profile or from `profile_defaults`. So does a backend that can't turn off a tool the form would: Codex can't turn off `apply_patch`, so a Codex profile must keep it. pao says so when it loads the configuration.
 
 ## Recipes

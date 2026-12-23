@@ -130,6 +130,7 @@ func (r Recipe) Instantiate(name, workdir string, locate Locator) (core.Profile,
 	p.Tags = slices.Clone(r.Tags)
 	p.Levels = maps.Clone(r.Levels)
 	p.Inherit = slices.Clone(r.Profile.Inherit)
+	p.Tools = r.Profile.Tools.Clone()
 	p.Transcript.Path = r.Transcript.Path
 	p.Budget, p.MessagePrefix, p.CompactPolicy = r.Budget, r.MessagePrefix, r.CompactPolicy
 	p.Account = r.AccountName()

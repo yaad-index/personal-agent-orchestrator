@@ -51,8 +51,6 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 | A judge that answers gate questions before the operator; ask mode goes straight to the operator | [permissions](permissions.md) | [#521](https://github.com/yaad-index/personal-agent-orchestrator/issues/521) |
 | Reloading the configuration without restarting pao | [tags](tags.md) | [#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507) |
 | An agent taken back after a restart reaching pao's tools again without its own restart | [running](running.md) | [#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554) |
-| The Agents page and launch form showing an agent's built-in tools and what turned the rest off | [agents](agents.md) | [#370](https://github.com/yaad-index/personal-agent-orchestrator/issues/370) |
-| An agent sending a file to its user on its own | [channels](channels.md) | [#475](https://github.com/yaad-index/personal-agent-orchestrator/issues/475) |
 | Memory kept by pao itself (namespaces, memory tools), and memory carried by a template | [tags](tags.md) | [#519](https://github.com/yaad-index/personal-agent-orchestrator/issues/519), [#528](https://github.com/yaad-index/personal-agent-orchestrator/issues/528), [#529](https://github.com/yaad-index/personal-agent-orchestrator/issues/529) |
 | Each agent confined under a uid of its own | [permissions](permissions.md) | [#514](https://github.com/yaad-index/personal-agent-orchestrator/issues/514) |
 | A person other than the operator steering pao from a channel they own | [channels](channels.md) | [#530](https://github.com/yaad-index/personal-agent-orchestrator/issues/530), [#524](https://github.com/yaad-index/personal-agent-orchestrator/issues/524) |
