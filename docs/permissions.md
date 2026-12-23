@@ -228,3 +228,7 @@ pao offers every agent but the governor three tools for its own files, which run
 Each takes absolute paths. A copy or a move never replaces a file already there, and directories missing on the way are made. A path that isn't one of the agent's own files is refused, not asked. The agent's shell, which is asked as before, is the way to anything else.
 
 Media in the inbox is still removed after `inbox_days`, wherever in the inbox the agent has put it.
+
+### Sending its files to its user
+
+Every agent but the governor also has `send_file`, which sends one or more of its own files to its user, with optional words (ADR-0118). Unlike the three above it doesn't run unasked: it's green, so it runs in `auto` mode and is asked in `ask` mode, like any green tool. A group in `gate.groups` naming `pao.send_file` changes its level. A path that isn't one of the agent's own files is refused, not asked, whether the file is missing or someone else's. [Channels](channels.md#files-an-agent-sends-its-user) has where the files go and what may be sent.

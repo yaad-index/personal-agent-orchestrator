@@ -3,12 +3,14 @@ package codex
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 func TestNativeExclusions(t *testing.T) {
@@ -58,5 +60,84 @@ func TestUnsupportedExclusions(t *testing.T) {
 		require.ErrorContains(t, table.Check(q), "conflicts")
 		_, err := a.Command(q, l)
 		require.ErrorContains(t, err, "conflicts")
+	}
+}
+
+func TestAllOffOrAKeptListSwitchesOffEveryOtherToolCodexCan(t *testing.T) {
+	table := backend.Table{Name: Adapter{}}
+	p, l := fixture(t, t.TempDir())
+	p.Tools = core.Tools{Keep: &[]string{"apply_patch", "update_plan"}}
+	require.NoError(t, table.Check(p))
+	start, err := table.Command(p, l)
+	require.NoError(t, err)
+	for _, key := range []string{"features.shell_tool=false", "features.view_image=false", "tools.experimental_request_user_input.enabled=false", "web_search=disabled"} {
+		require.Equal(t, 1, strings.Count(start.Command, " -c "+key), key)
+	}
+	require.NotContains(t, start.Command, "tools.update_plan.enabled=false", "a kept tool stays on")
+
+	for name, tools := range map[string]core.Tools{"all": {All: true}, "keep": {Keep: &[]string{"update_plan"}}} {
+		p.Tools = tools
+		require.ErrorContains(t, table.Check(p), `codex cannot turn "apply_patch" off, which this tools form would`, name)
+		_, err := table.Command(p, l)
+		require.ErrorContains(t, err, "apply_patch", name)
+	}
+}
+
+func TestAKeptListMayNotSplitASwitchCodexTurnsOffForTwoTools(t *testing.T) {
+	table := backend.Table{Name: Adapter{}}
+	p, l := fixture(t, t.TempDir())
+	for _, keep := range [][]string{
+		{"apply_patch", "exec_command"}, {"apply_patch", "write_stdin"},
+		{"apply_patch", "request_user_input"}, {"apply_patch", "request_user_input_async"},
+	} {
+		p.Tools = core.Tools{Keep: &keep}
+		require.ErrorContains(t, table.Check(p), "off only together", keep)
+		_, err := table.Command(p, l)
+		require.ErrorContains(t, err, "off only together", keep)
+	}
+	for _, keep := range [][]string{
+		{"apply_patch", "exec_command", "write_stdin"},
+		{"apply_patch", "request_user_input", "request_user_input_async"},
+	} {
+		p.Tools = core.Tools{Keep: &keep}
+		require.NoError(t, table.Check(p), keep)
+		start, err := table.Command(p, l)
+		require.NoError(t, err, keep)
+		if slices.Contains(keep, "exec_command") {
+			require.NotContains(t, start.Command, "features.shell_tool=false", "both kept: the shell stays on")
+		} else {
+			require.NotContains(t, start.Command, "experimental_request_user_input.enabled=false", "both kept: asking stays on")
+		}
+	}
+}
+
+// toolSwitch is the launch setting that turns each built-in tool off.
+var toolSwitch = map[string]string{
+	"exec_command": "features.shell_tool=false", "write_stdin": "features.shell_tool=false",
+	"request_user_input": "tools.experimental_request_user_input.enabled=false", "request_user_input_async": "tools.experimental_request_user_input.enabled=false",
+	"update_plan": "tools.update_plan.enabled=false", "view_image": "features.view_image=false", "web_search": "web_search=disabled",
+}
+
+func TestTheToolsShownAreTheToolsTheLaunchLeavesOn(t *testing.T) {
+	table := backend.Table{Name: Adapter{}}
+	p, l := fixture(t, t.TempDir())
+	for name, tools := range map[string]core.Tools{
+		"one of the shell's": {Disable: &[]string{"write_stdin"}},
+		"the other":          {Disable: &[]string{"exec_command"}},
+		"one way to ask":     {Disable: &[]string{"request_user_input_async"}},
+		"a single":           {Disable: &[]string{"web_search"}},
+		"kept, pairs whole":  {Keep: &[]string{"apply_patch", "exec_command", "write_stdin"}},
+		"nothing":            {},
+	} {
+		p.Tools = tools
+		start, err := table.Command(p, l)
+		require.NoError(t, err, name)
+		b, ok := table.Builtins(p, core.Tools{})
+		require.True(t, ok)
+		for tool, setting := range toolSwitch {
+			launchedOff := strings.Contains(start.Command, " -c "+setting)
+			require.Equal(t, launchedOff, slices.Contains(b.Off, tool), "%s: %s", name, tool)
+			require.Equal(t, !launchedOff, slices.Contains(b.On, tool), "%s: %s", name, tool)
+		}
 	}
 }

@@ -133,10 +133,179 @@ type Adapter interface {
 	Command(p core.Profile, l Launch) (Start, error)
 }
 
-// ToolDisabler is an adapter whose backend can be started without some of its
-// own tools: Command leaves out every tool in the profile's tools.disable.
+// ToolDisabler is an adapter whose backend can be started with only some of
+// its own built-in tools (ADR-0119): Command turns off what the profile's tools
+// form turns off, but never a tool in PaoNeeds.
 type ToolDisabler interface {
-	DisablesTools()
+	// BuiltinTools are the backend's built-in tools, as of ToolsVersion. A
+	// name outside them is refused at load (ADR-0119 point 3).
+	BuiltinTools() []string
+	// ToolsVersion names the backend version BuiltinTools was taken from.
+	ToolsVersion() string
+	// PaoNeeds are the built-in tools without which pao's own tools cannot be
+	// reached. No form turns them off (ADR-0119 point 4).
+	PaoNeeds() []string
+}
+
+// SwitchSharer is a ToolDisabler whose backend turns some of its tools off
+// only together, by one switch: each group is such a set of tools.
+type SwitchSharer interface {
+	SharedSwitches() [][]string
+}
+
+// ToolBase is the tool a tools.disable entry names: Bash for Bash(git *).
+func ToolBase(name string) string {
+	base, _, _ := strings.Cut(name, "(")
+	return base
+}
+
+// ToolsOff is what p's tools form turns off on a's backend, with the tools pao
+// needs left on, and those of them the form would have turned off. A disable
+// entry is kept as given, a rule included.
+func ToolsOff(p core.Profile, a ToolDisabler) (off, kept []string) {
+	needs := a.PaoNeeds()
+	if on, ok := p.KeptTools(); ok {
+		for _, t := range a.BuiltinTools() {
+			switch {
+			case slices.Contains(on, t):
+			case slices.Contains(needs, t):
+				kept = append(kept, t)
+			default:
+				off = append(off, t)
+			}
+		}
+		return off, kept
+	}
+	for _, t := range p.DisabledTools() {
+		if slices.Contains(needs, ToolBase(t)) {
+			if !slices.Contains(kept, ToolBase(t)) {
+				kept = append(kept, ToolBase(t))
+			}
+			continue
+		}
+		off = append(off, t)
+	}
+	return off, kept
+}
+
+// ToolsOn is the only built-in tools p leaves on with a, the tools pao needs
+// among them, when p's form is keep or disable: all; ok is false for any other
+// form, which leaves on every tool it does not name.
+func ToolsOn(p core.Profile, a ToolDisabler) (on []string, ok bool) {
+	keep, ok := p.KeptTools()
+	if !ok {
+		return nil, false
+	}
+	for _, t := range a.BuiltinTools() {
+		if slices.Contains(keep, t) || slices.Contains(a.PaoNeeds(), t) {
+			on = append(on, t)
+		}
+	}
+	return on, true
+}
+
+// Builtins is what an agent's tools form leaves it of its backend's built-in
+// tools, as pao lists them, for the operator to see (ADR-0119 point 5).
+type Builtins struct {
+	// On are the built-in tools the agent has, in part where Limited names
+	// a rule for one.
+	On []string
+	// Off are the tools turned off whole.
+	Off []string
+	// Limited are the disable entries that are rules: the tool stays on,
+	// less what the rule denies.
+	Limited []string
+	// Kept are the tools the form would have turned off, left on because
+	// pao's own tools are reached through them (point 4).
+	Kept []string
+	// Form is "disable", "all" or "keep"; "" when nothing is turned off.
+	Form string
+	// FromDefault says the form is the node's default, not the profile's own.
+	FromDefault bool
+	// Version names the backend version the list was taken from.
+	Version string
+}
+
+// Builtins describes p's built-in tools on its backend, with d, the node's
+// default form, applied where p gives none; false for a backend whose
+// adapter cannot turn its tools off, which has no list.
+func (t Table) Builtins(p core.Profile, d core.Tools) (Builtins, bool) {
+	a, ok := t[p.Backend].(ToolDisabler)
+	if !ok {
+		return Builtins{}, false
+	}
+	eff := p.WithToolDefaults(d)
+	off, kept := ToolsOff(eff, a)
+	b := Builtins{Kept: kept, Version: a.ToolsVersion(), On: []string{}, Off: []string{}, Limited: []string{}}
+	for _, name := range off {
+		if ToolBase(name) != name {
+			b.Limited = append(b.Limited, name)
+			continue
+		}
+		b.Off = append(b.Off, name)
+	}
+	// A tool its backend turns off by a switch it shares goes off with the
+	// rest of that switch's tools, named or not.
+	if ss, ok := a.(SwitchSharer); ok {
+		for _, group := range ss.SharedSwitches() {
+			if !slices.ContainsFunc(group, func(t string) bool { return slices.Contains(b.Off, t) }) {
+				continue
+			}
+			for _, t := range group {
+				if !slices.Contains(b.Off, t) {
+					b.Off = append(b.Off, t)
+				}
+			}
+		}
+	}
+	for _, name := range a.BuiltinTools() {
+		if !slices.Contains(b.Off, name) {
+			b.On = append(b.On, name)
+		}
+	}
+	switch {
+	case eff.Tools.All:
+		b.Form = "all"
+	case eff.Tools.Keep != nil:
+		b.Form = "keep"
+	case len(eff.DisabledTools()) > 0:
+		b.Form = "disable"
+	}
+	b.FromDefault = b.Form != "" && !p.Tools.Set()
+	return b, true
+}
+
+// checkTools refuses a tools form a's backend cannot keep: any at all where it
+// cannot turn its tools off (ADR-0025 point 4), and a name it does not have.
+func checkTools(p core.Profile, a Adapter) error {
+	keep, keeps := p.KeptTools()
+	off := p.DisabledTools()
+	if !keeps && len(off) == 0 {
+		return nil
+	}
+	td, can := a.(ToolDisabler)
+	if !can {
+		// A tool the profile turns off that the backend would still give the
+		// agent is a promise pao could not keep (ADR-0025 point 4).
+		what := "tools.disable names " + strings.Join(off, ", ")
+		switch {
+		case p.Tools.All:
+			what = "tools.disable is all"
+		case keeps:
+			what = "tools.keep is set"
+		}
+		return fmt.Errorf("%s, but the %q backend cannot turn its tools off: use a backend that can, or give an empty tools.disable", what, p.Backend)
+	}
+	field, names := "disable", off
+	if keeps {
+		field, names = "keep", keep
+	}
+	for _, name := range names {
+		if !slices.Contains(td.BuiltinTools(), ToolBase(name)) {
+			return fmt.Errorf("tools.%s names %q, which is not a built-in tool of the %q backend as pao lists them for %s: a tool newer than that needs pao to list it", field, name, p.Backend, td.ToolsVersion())
+		}
+	}
+	return nil
 }
 
 // WorkspaceBinder enforces the workspace selected by a node account.
@@ -244,12 +413,8 @@ func (t Table) Check(p core.Profile) error {
 			return fmt.Errorf("the %q backend cannot enforce account workspace_id", p.Backend)
 		}
 	}
-	if off := p.DisabledTools(); len(off) > 0 {
-		// A tool the profile turns off that the backend would still give the
-		// agent is a promise pao could not keep (ADR-0025 point 4).
-		if _, can := a.(ToolDisabler); !ok || !can {
-			return fmt.Errorf("tools.disable names %s, but the %q backend cannot turn its tools off: use a backend that can, or give an empty tools.disable", strings.Join(off, ", "), p.Backend)
-		}
+	if err := checkTools(p, a); err != nil {
+		return err
 	}
 	var can []Category
 	if ok {

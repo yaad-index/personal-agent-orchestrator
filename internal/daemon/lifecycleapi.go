@@ -37,7 +37,11 @@ func (a lifecycleAPI) Session(ctx context.Context, name string) (local.AgentSess
 	if !a.life.plane.Alive(ctx, name) {
 		return local.AgentSessionJSON{}, fmt.Errorf("%w: agent %q has no session running: start it first", local.ErrConflict, name)
 	}
-	return local.AgentSessionJSON{Socket: a.socket, Session: tmux.SessionName(name)}, nil
+	pane, err := tmux.New(tmux.WithSocket(a.socket)).SessionPane(ctx, name)
+	if err != nil {
+		return local.AgentSessionJSON{}, fmt.Errorf("%w: cannot identify the original terminal for agent %q", local.ErrConflict, name)
+	}
+	return local.AgentSessionJSON{Socket: a.socket, Session: tmux.SessionName(name), Pane: pane}, nil
 }
 
 // run does the action and logs it if it fails, so a failed start, stop or

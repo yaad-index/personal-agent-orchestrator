@@ -114,6 +114,20 @@ func TestGateInspection(t *testing.T) {
 	require.False(t, g.verify(t.Context(), "/work"))
 }
 
+// The socket, hooks and account response stay the same. A mismatch must
+// reject the first inspection and every later check of a bound socket.
+func TestGateInspectionRequiresAccount(t *testing.T) {
+	g, _ := inspectionFixture(t, func() {})
+	g.account.user = "another-user"
+	require.False(t, g.verify(t.Context(), "/work"))
+	require.Nil(t, g.bound)
+
+	g.account = fixtureWorkerAccount
+	require.True(t, g.verify(t.Context(), "/work"))
+	g.account.workspace = "another-workspace"
+	require.False(t, g.verify(t.Context(), "/work"))
+}
+
 func TestGateInspectionRetargeted(t *testing.T) {
 	ready, done := make(chan struct{}), make(chan struct{})
 	g, _ := inspectionFixture(t, func() { close(ready); <-done })
@@ -192,6 +206,14 @@ func TestWorkerHistory(t *testing.T) {
 	const thread = `{"id":"` + id + `","sessionId":"` + id + `","cwd":"/work","path":"` + path + `","modelProvider":"openai","status":{"type":"idle"}}`
 	const history = `{"data":[` + thread + `],"nextCursor":null}`
 	require.True(t, matchesHistory([]byte(history), "/work", path))
+	t.Run("malformed ID even when session and path agree", func(t *testing.T) {
+		raw := strings.ReplaceAll(history, id, "malformed")
+		require.False(t, matchesHistory([]byte(raw), "/work", strings.Replace(path, id, "malformed", 1)))
+	})
+	t.Run("thread and session agree but rollout belongs to another thread", func(t *testing.T) {
+		raw := strings.Replace(history, id, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", 2)
+		require.False(t, matchesHistory([]byte(raw), "/work", path))
+	})
 	require.False(t, matchesHistory([]byte(history), "/work", ""))
 	require.False(t, matchesHistory([]byte(history), "/other", path))
 	require.False(t, matchesHistory([]byte(history), "/work", filepath.Join("/other", filepath.Base(path))))

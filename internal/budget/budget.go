@@ -63,6 +63,9 @@ type Status struct {
 	// Unknown says why the figure is unknown, when State is Unknown. Figure
 	// and ReadAt then hold the last figure reported, if any.
 	Unknown string
+	// An incompatible observation invalidates headroom without erasing the last figure.
+	unsupportedAt time.Time
+	limitedAt     time.Time
 	// Bootstrap is when the last dispatch went ahead on the account with its
 	// figure unknown (ADR-0110 point 6).
 	Bootstrap time.Time
@@ -521,6 +524,11 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 		return judgedHeadroom
 	case Readable, Unknown:
 		at := b.now()
+		// A terminal usage limit carries no reliable retry interval. Wait
+		// one probe interval for a newer figure before trying again.
+		if !s.limitedAt.IsZero() && at.Sub(s.limitedAt) < b.maxStale {
+			return judgedNone
+		}
 		needsProbe := s.State == Unknown
 		if s.WeeklyOnly && len(rule.Windows) > 0 && rule.Weighs(core.WindowFiveHour) {
 			return judgedNone
@@ -532,7 +540,7 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 			// A stale balance cannot promise headroom, but a reported
 			// reset in the future still holds a spent window. Without a
 			// reset, stale reports use the bounded probe (ADR-0110).
-			if s.State == Unknown && win.Resets.IsZero() {
+			if s.State == Unknown && win.Resets.IsZero() && (s.ReadAt.IsZero() || at.Sub(s.ReadAt) > b.maxStale) {
 				continue
 			}
 			if b.Reports(s.Account) && !win.Resets.IsZero() && !at.Before(win.Resets) {

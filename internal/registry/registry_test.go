@@ -292,3 +292,44 @@ func TestSetTagsChangesARunningOrTemporaryAgentAtOnce(t *testing.T) {
 	p, _, _ = r.Lookup("a")
 	assert.Equal(t, []string{"q"}, p.Tags, "the registry keeps its own copy")
 }
+
+func TestAnAgentIsCallingUntilEachCallsResultComesBack(t *testing.T) {
+	r := New()
+	require.NoError(t, r.AddTemp(core.Profile{Name: "t"}, TempInfo{}))
+	assert.False(t, r.Calling("t"))
+	r.CallStarted("t", "c1")
+	r.CallStarted("t", "c2")
+	r.CallStarted("t", "")
+	assert.True(t, r.Calling("t"))
+	r.CallEnded("t", "c1")
+	assert.True(t, r.Calling("t"), "one call still runs")
+	r.CallEnded("t", "c2")
+	assert.False(t, r.Calling("t"), "an empty id is no call")
+	r.CallEnded("t", "unknown")
+	assert.False(t, r.Calling("t"))
+	assert.NotPanics(t, func() { r.CallStarted("nope", "c"); r.CallEnded("nope", "c") })
+	assert.False(t, r.Calling("nope"))
+}
+
+func TestRecoveredSetsTheCallsStillRunningAndTheLastWrite(t *testing.T) {
+	r := New()
+	created := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	require.NoError(t, r.AddTemp(core.Profile{Name: "a"}, TempInfo{Created: created}))
+	assert.False(t, r.ActivityKnown("a"), "not read up yet")
+	r.CallStarted("a", "stale")
+
+	r.Recovered("a", []string{"c1", ""}, created.Add(time.Hour))
+	assert.True(t, r.ActivityKnown("a"))
+	assert.True(t, r.Calling("a"))
+	r.CallEnded("a", "c1")
+	assert.False(t, r.Calling("a"), "what the transcript holds replaces what was noted before")
+	at, _ := r.LastActive("a")
+	assert.Equal(t, created.Add(time.Hour), at)
+
+	r.Recovered("a", nil, created)
+	at, _ = r.LastActive("a")
+	assert.Equal(t, created.Add(time.Hour), at, "an older write moves nothing back")
+
+	r.Recovered("gone", nil, created)
+	assert.False(t, r.ActivityKnown("gone"))
+}
