@@ -454,6 +454,13 @@ attachments, which require a one-off. A schedule grants no extra
 permissions to a configured agent. Actions that still need approval
 can interrupt unattended work.
 
+If a Codex turn fails after reporting `running`, the task can still show
+`running` even though the agent has stopped working on it. Check the
+task log, attach to the agent and inspect the files it touched. A change
+may already be on disk. After restoring access, ask the assignee to
+verify the existing work and report on that task ID before starting
+another run.
+
 ## Compatibility and troubleshooting
 
 | Area | Claude Code | Codex |
