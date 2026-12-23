@@ -142,11 +142,14 @@ func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string,
 	return nil
 }
 
-func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace string) {
+func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace string, managed bool) {
 	t.Helper()
 	dir := filepath.Join(p.Transcript.Path, "live")
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
+	if managed {
+		claims = fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q,"chatgpt_user_id":"fixture-owner"}}`, workspace)
+	}
 	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":"synthetic","account_id":%q},"last_refresh":%q}`, base64.RawURLEncoding.EncodeToString([]byte(claims)), providerKey, workspace, time.Now().UTC().Format(time.RFC3339))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
 }
@@ -157,7 +160,7 @@ func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace stri
 func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string, responses http.Handler, modes *modeTrial) []string {
 	t.Helper()
 
-	writeSubscription(t, p, providerKey, workspace)
+	writeSubscription(t, p, providerKey, workspace, modes != nil && modes.managed != nil)
 
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
 	proxy := &egress.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),
@@ -553,7 +556,7 @@ class TestWork(unittest.TestCase):
 	managed := modes != nil && modes.verify != nil
 	if managed {
 		ready = func(core.Profile) bool {
-			return modes.verify(t, p)
+			return modes.verify(t, p, false)
 		}
 	}
 	plane := control.New(driver, control.WithReady(ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
@@ -699,7 +702,7 @@ class TestWork(unittest.TestCase):
 		if modes != nil {
 			modes.check(t, p, results)
 			if managed {
-				require.True(t, modes.verify(t, p), "gate after delivery")
+				require.True(t, modes.verify(t, p, true), "gate and history after delivery")
 			}
 		}
 		if p.Mode != core.ModePlan {
