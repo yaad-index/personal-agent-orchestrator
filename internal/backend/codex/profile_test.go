@@ -245,6 +245,7 @@ func TestWorkspaceBinding(t *testing.T) {
 	require.NoError(t, f.Close())
 	require.True(t, a.Ready(p, l))
 	for _, change := range []func(*core.Profile){
+		func(q *core.Profile) { q.User = "other" },
 		func(q *core.Profile) { q.Account = "other" },
 		func(q *core.Profile) { q.WorkspaceID = "22222222-2222-4222-8222-222222222222" },
 		func(q *core.Profile) { q.Account, q.WorkspaceID = "", "" },
@@ -359,4 +360,73 @@ func TestReadinessRequiresCurrentHook(t *testing.T) {
 			require.False(t, table.Ready(p, l), "do not carry forward stale review state")
 		})
 	}
+}
+
+func TestWorkspaceClaimBindsUser(t *testing.T) {
+	for _, mode := range []string{"api", "subscription", "workspace"} {
+		t.Run(mode, func(t *testing.T) {
+			p, l := fixture(t, t.TempDir())
+			p.User = "alice"
+			if mode != "api" {
+				p.Startup.Command = "codex" + chatLogin
+			}
+			if mode == "workspace" {
+				p.Account = "team"
+				p.WorkspaceID = "11111111-1111-4111-8111-111111111111"
+			}
+			a := Adapter{}
+			require.NoError(t, a.BindTranscript(p))
+			home := filepath.Join(p.Transcript.Path, "live")
+			require.NoError(t, os.Mkdir(home, 0700))
+			auth := filepath.Join(home, "auth.json")
+			if mode != "api" {
+				require.NoError(t, os.WriteFile(auth, []byte("fixture login"), 0600))
+			}
+			_, err := a.Command(p, l)
+			require.NoError(t, err)
+			sessions := filepath.Join(home, "sessions")
+			require.NoError(t, os.MkdirAll(sessions, 0700))
+			history := filepath.Join(sessions, "rollout-private.jsonl")
+			require.NoError(t, os.WriteFile(history, []byte("fixture history"), 0600))
+
+			other := p
+			other.User = "bob"
+			require.ErrorContains(t, a.CheckProfile(other), "fresh workdir")
+			require.ErrorContains(t, a.BindTranscript(other), "fresh workdir")
+			_, err = a.Command(other, l)
+			require.ErrorContains(t, err, "fresh workdir")
+			data, err := os.ReadFile(history)
+			require.NoError(t, err)
+			require.Equal(t, "fixture history", string(data))
+			if mode != "api" {
+				data, err = os.ReadFile(auth)
+				require.NoError(t, err)
+				require.Equal(t, "fixture login", string(data))
+			}
+			require.NoError(t, a.BindTranscript(p))
+		})
+	}
+}
+
+func TestWorkspaceClaimLegacyAndLinks(t *testing.T) {
+	p, _ := fixture(t, t.TempDir())
+	p.User = "alice"
+	a := Adapter{}
+	require.NoError(t, os.MkdirAll(p.Transcript.Path, 0700))
+	path := filepath.Join(p.Transcript.Path, "owner")
+	require.NoError(t, os.WriteFile(path, []byte(p.Name), 0600))
+	require.NoError(t, a.BindTranscript(p))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, p.Name, string(data), "a legacy claim must not be silently reassigned")
+	other := p
+	other.Name = "other"
+	require.ErrorContains(t, a.BindTranscript(other), "fresh workdir")
+	require.NoError(t, os.Link(path, path+".alias"))
+	require.Error(t, a.CheckProfile(p))
+	require.Error(t, a.BindTranscript(p))
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Symlink(path+".alias", path))
+	require.Error(t, a.CheckProfile(p))
+	require.Error(t, a.BindTranscript(p))
 }

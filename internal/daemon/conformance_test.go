@@ -43,12 +43,13 @@ if ! grep -q trusted_hash config.toml; then
 fi
 mkdir -p sessions
 id=$(printf "00000000-0000-7000-8000-%012d" "$$")
-printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s","source":"cli"}}\n' "$id" "$OLDPWD" > sessions/rollout-$id.jsonl
+rollout=sessions/rollout-$id.jsonl
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s","source":"cli"}}\n' "$id" "$OLDPWD" > "$rollout"
 echo 'READY>'
 n=0
 while IFS= read -r line; do
   n=$((n+1))
-  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> sessions/rollout-$id.jsonl
+  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> "$rollout"
 done
 `
 
@@ -227,6 +228,36 @@ func TestRuntimeConformanceRejectsUnsupportedTools(t *testing.T) {
 	err := n.client.AgentAction(t.Context(), "blocked", "start")
 	require.ErrorContains(t, err, "tools.disable")
 	require.False(t, tmuxHasSession(t, n, "blocked"))
+}
+
+func TestFailedTurnReachesAgentStderr(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	cli := strings.Replace(rolloutCLI, "  n=$((n+1))", `  n=$((n+1))
+  if [ "$n" = 1 ]; then
+    echo '{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"private diagnostic","codex_error_info":"unauthorized"}}}' >> "$rollout"
+    continue
+  fi`, 1)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(cli), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+	})
+	post := func(text string) {
+		rep, err := n.client.Post(t.Context(), "human", text, "name", "research")
+		require.NoError(t, err)
+		require.Empty(t, rep.Results[0].Error)
+	}
+	post("first")
+	m := n.next(t)
+	require.Equal(t, "pao", m.Sender)
+	require.Equal(t, string(core.MessageSystemEvent), m.Kind)
+	require.Contains(t, m.Text, "research")
+	require.Contains(t, m.Text, "authorization failed")
+	require.NotContains(t, m.Text, "private")
+	post("second")
+	require.Equal(t, "echo: [human]: second", n.next(t).Text)
 }
 
 func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {

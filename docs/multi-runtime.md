@@ -165,6 +165,17 @@ before explicitly restarting the agent. Sessions launched before this
 check have no label and retain the previous adoption behavior. Restart
 them before reassigning an agent.
 
+New Codex workspace claims also record the PAO user. Stopping a session
+leaves this claim in place. If you change the user, omit the workdir and
+transcript path so pao assigns a separate home, or choose a fresh explicit
+workdir. The original login and history stay with the original workspace.
+
+Older claims only record the agent name and any subscription workspace
+binding. Pao leaves those claims unchanged. They cannot detect a change
+of user for the same explicit workdir. Never reuse an older explicit
+workdir for a different user. Pao refuses symlinks and hard links in
+place of the claim file. [Issue #723](https://github.com/yaad-index/personal-agent-orchestrator/issues/723) tracks migration of older claims.
+
 Before pasting each message, pao rechecks the Codex session files,
 including the reviewed hook and the expected command. If the check
 fails, pao refuses delivery and leaves the pane running. A message
@@ -282,8 +293,8 @@ user in the sign-in flow.
 
 Each agent needs a separate trusted workdir and a separate sign-in,
 including when two agents use the same workspace. Each CLI refreshes
-only its own login. The workdir claim includes the agent, account name
-and workspace ID. To change one, stop the agent first, preserve its
+only its own login. New workdir claims include the agent, PAO user,
+account name and workspace ID. To change one, stop the agent first, preserve its
 history, and use a fresh workdir with the matching transcript path.
 This also applies when pinning a previously unnamed login. Run
 `pao config check pao.yaml` before restarting. Sign in again in the

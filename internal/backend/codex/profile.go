@@ -15,13 +15,30 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
-// Include the account in the existing exclusive workdir claim. Leave the
-// original owner format intact for profiles without a workspace binding.
+// Keep the PAO user in the durable claim. A tmux label only protects a
+// surviving pane. An explicit workdir can be reused after the pane exits.
 func ownerID(p core.Profile) string {
+	return fmt.Sprintf("%s\nuser=%q", legacyOwnerID(p), p.User)
+}
+
+func legacyOwnerID(p core.Profile) string {
 	if p.WorkspaceID == "" {
 		return p.Name
 	}
 	return p.Name + "\n" + p.Account + "\n" + p.WorkspaceID
+}
+
+func checkOwner(p core.Profile) error {
+	owner, err := readSetting(filepath.Join(p.Transcript.Path, "owner"))
+	if err != nil {
+		return err
+	}
+	// Older claims have no PAO user. Never silently assign them to the
+	// first profile to open them after an upgrade.
+	if string(owner) != ownerID(p) && string(owner) != legacyOwnerID(p) {
+		return errors.New("codex workspace belongs to a different agent, user or account; use a fresh workdir")
+	}
+	return nil
 }
 
 // CheckProfile runs on both templates and resolved instances. Resolve the
@@ -59,17 +76,11 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	if err := privateDirs(dir); err != nil {
 		return err
 	}
-	owner, err := os.ReadFile(filepath.Join(dir, "owner"))
+	err = checkOwner(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if string(owner) != ownerID(p) {
-		return errors.New("codex workspace belongs to a different agent or account; use a fresh workdir")
-	}
-	return nil
+	return err
 }
 
 // checkSession runs before binding a transcript and again at adoption.
@@ -219,8 +230,7 @@ func (a Adapter) Reviewed(p core.Profile) bool {
 	if native != subscription(p) || (native && checkLoginFile(home) != nil) {
 		return false
 	}
-	owner, err := os.ReadFile(filepath.Join(p.Transcript.Path, "owner"))
-	return err == nil && string(owner) == ownerID(p)
+	return checkOwner(p) == nil
 }
 
 // refreshHome keeps the hook at a stable path between launches. Archive
