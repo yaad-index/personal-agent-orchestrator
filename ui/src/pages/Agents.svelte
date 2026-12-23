@@ -3,6 +3,7 @@
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
+  import BuiltinToolsLine from "../components/BuiltinToolsLine.svelte";
   import { harvest, node, recipes, channels, channelDefaults, channelConfig, bindings, people, bundles, fences, agentAction, spawn, kill, collect, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
@@ -20,6 +21,7 @@
   let rules: Fence[] = $state.raw([]);
   let recipeList: Recipe[] = $state([]);
   let recipe = $state("");
+  const chosen = $derived(recipeList.find((r) => r.name === recipe));
   // the channel a started agent's output goes to; asked only when the node
   // has more than one, as pao then needs it named
   let channelNames: string[] = $state([]);
@@ -257,6 +259,12 @@
                 {#if a.stale}<span class="d-badge d-badge-sm d-badge-warning">stale link</span>{/if}
               </div>
             </div>
+            {#if a.workdir}
+              <details class="d-collapse d-collapse-arrow bg-base-200">
+                <summary class="d-collapse-title min-h-0 py-2 text-sm font-medium">Working directory</summary>
+                <div class="d-collapse-content"><code class="wrap-any block select-all text-xs">{a.workdir}</code></div>
+              </details>
+            {/if}
             {#if a.login_issue}
               <details class="d-collapse d-collapse-arrow bg-warning/10">
                 <summary class="d-collapse-title min-h-0 py-2 text-sm font-medium">Sign-in help</summary>
@@ -303,6 +311,7 @@
               {#if a.mode_from?.length}<span class="text-xs opacity-70">{modeNote(a.mode, a.mode_from)}</span>{/if}
               {#if a.mode_unconfined}<span class="text-xs text-warning">{unconfinedNote}</span>{/if}
             </div>
+            {#if a.builtin_tools}<BuiltinToolsLine tools={a.builtin_tools} own={a.temporary ? "its recipe" : "its template"} />{/if}
             <div class="flex flex-wrap items-center gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>
               {#if !a.one_off}
@@ -400,6 +409,7 @@
               </select>
             </label>
           {/if}
+          {#if chosen?.builtin_tools}<div class="sm:col-span-2"><BuiltinToolsLine tools={chosen.builtin_tools} own="the recipe" /></div>{/if}
           {#key seedKey}<SeedPicker {recipe} {preset} bind:seed id="ag-seed" />{/key}
           <label class="d-fieldset p-0">
             <span class="d-fieldset-legend">Mode</span>

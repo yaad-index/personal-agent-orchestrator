@@ -84,4 +84,7 @@ func TestAOneOffsRunKeepsItsAssigneeUntilItIsRemoved(t *testing.T) {
 	assert.Equal(t, one, got.Assignee, "kept until the one-off is removed")
 	assert.Contains(t, got.Log[len(got.Log)-1].Text, "its one-off is stopped")
 	passUntil(t, d, func() bool { _, killed := o.snapshot(); return len(killed) == 1 })
+	// Kill returns before the dispatcher persists the removal.
+	d.Wait()
+	assert.True(t, get(t, s, tk.ID).Removed)
 }

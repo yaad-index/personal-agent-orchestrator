@@ -163,6 +163,10 @@ func historyQuery() map[string]any {
 // An empty path requires a fresh worker. For a completed turn the caller
 // supplies the sole primary rollout validated by Reader.LocateTranscript.
 func matchesHistory(raw json.RawMessage, work, path string) bool {
+	return matchesHistoryStatus(raw, work, path, "idle")
+}
+
+func matchesHistoryStatus(raw json.RawMessage, work, path, status string) bool {
 	var list struct {
 		Data []struct {
 			ID, SessionID, Cwd, ModelProvider, Path string
@@ -180,6 +184,6 @@ func matchesHistory(raw json.RawMessage, work, path string) bool {
 		return false
 	}
 	h := list.Data[0]
-	return threadID.MatchString(h.ID) && h.SessionID == h.ID && h.Cwd == work && h.ModelProvider == "openai" && h.Status.Type == "idle" &&
+	return threadID.MatchString(h.ID) && h.SessionID == h.ID && h.Cwd == work && h.ModelProvider == "openai" && h.Status.Type == status &&
 		h.Path == path && strings.HasSuffix(h.Path, "-"+h.ID+".jsonl")
 }

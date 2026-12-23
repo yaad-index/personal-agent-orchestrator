@@ -1,6 +1,6 @@
 # ADR 0119: An agent's backend tools may be all off, or kept to a list
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** 0025 and 0033 (the adapter owns what a backend loads, and refuses a profile it cannot honour), 0077 (the rest of pao never names a backend's own tools), 0065 (a template, an agent and a recipe), 0068 (a temporary agent's settings come from its recipe). **Relates to:** #370, #179 (which added `tools.disable`).
 

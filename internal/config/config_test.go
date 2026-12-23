@@ -1091,3 +1091,23 @@ func TestTheOlderSettingsStillClassify(t *testing.T) {
 	}, got[len(gate.ShippedGroups()):])
 	assert.Equal(t, gate.ShippedGroups(), Gate{}.DangerGroups(), "a node that sets nothing has the shipped groups")
 }
+
+func TestUnresponsiveAfterDefaultsAndHasAFloor(t *testing.T) {
+	path := setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup})
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, 10*time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
+
+	base := "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
+	write(t, path, base+"tasks:\n  unresponsive_after: 1m\n")
+	cfg, err = Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
+
+	for _, bad := range []string{"59s", "-5m"} {
+		write(t, path, base+"tasks:\n  unresponsive_after: "+bad+"\n")
+		_, err = Load(path)
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), "tasks.unresponsive_after must be at least 1m")
+	}
+}

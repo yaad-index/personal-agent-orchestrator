@@ -52,6 +52,14 @@ type Hooker interface {
 	HookReply(allow bool, reason string) []byte
 }
 
+// WorkspaceReports delivers only native, timestamped observations.
+// A terminal limit does not necessarily include a new figure.
+type WorkspaceReports struct {
+	Figure      func(core.BudgetFigure, time.Time)
+	Unsupported func(time.Time)
+	Limited     func(time.Time)
+}
+
 // Meter gives a metered account's figure (ADR-0035) for an account whose
 // reader names it: read by a reader, or reported by the account's agents.
 type Meter struct {
@@ -64,7 +72,7 @@ type Meter struct {
 	// WeeklyOnly indicates a plan with no five-hour limit.
 	WeeklyOnly bool
 	// Transcript builds a live reader for a workspace that reports native limits.
-	Transcript func(func(core.BudgetFigure, time.Time)) core.TranscriptReader
+	Transcript func(WorkspaceReports) core.TranscriptReader
 	// New returns the reader for an account, given its credentials path.
 	New func(credentials string) core.AccountReader
 	// Login, when set, is how the account's agents can be given a long-lived
@@ -332,6 +340,27 @@ type LoginReporter interface{ LoginIssue(core.Profile) string }
 func (t Table) LoginIssue(p core.Profile) string {
 	if r, ok := t[p.Backend].(LoginReporter); ok {
 		return r.LoginIssue(p)
+	}
+	return ""
+}
+
+// TaskTurns correlates an authenticated task report with a terminal
+// transcript failure. Empty keys mean attribution is unavailable.
+type TaskTurns interface {
+	ReportTurn(meta map[string]any) string
+	FailedTurn(core.Profile, core.Entry) string
+}
+
+func (t Table) ReportTurn(p core.Profile, meta map[string]any) string {
+	if a, ok := t[p.Backend].(TaskTurns); ok {
+		return a.ReportTurn(meta)
+	}
+	return ""
+}
+
+func (t Table) FailedTurn(p core.Profile, e core.Entry) string {
+	if a, ok := t[p.Backend].(TaskTurns); ok {
+		return a.FailedTurn(p, e)
 	}
 	return ""
 }

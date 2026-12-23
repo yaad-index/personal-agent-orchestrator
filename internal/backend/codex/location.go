@@ -14,14 +14,32 @@ import (
 // LocateTranscript follows only the launch selected by prepare. Native
 // subagents can write their own rollouts alongside the interactive thread.
 func (Reader) LocateTranscript(dir string) (string, error) {
+	path, err := scanRollout(dir)
+	if err == nil && path == "" {
+		return "", os.ErrNotExist
+	}
+	return path, err
+}
+
+// A fresh CLI can accept the first message before creating a rollout.
+// Once any candidate exists, readiness requires a complete primary header.
+// The follower can keep waiting on os.ErrNotExist in either case.
+func scanRollout(dir string) (string, error) {
 	if err := privateDirs(dir); err != nil {
 		return "", err
 	}
 	base := filepath.Join(dir, "live", "sessions")
 	var found string
+	var candidate bool
 	err := filepath.WalkDir(base, func(path string, d os.DirEntry, err error) error {
+		if path == base && d == nil && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
+		}
+		if path == base && !d.IsDir() {
+			return errors.New("invalid codex sessions directory")
 		}
 		if d.IsDir() {
 			return nil
@@ -36,6 +54,7 @@ func (Reader) LocateTranscript(dir string) (string, error) {
 		if !d.Type().IsRegular() {
 			return errors.New("unexpected codex transcript file type")
 		}
+		candidate = true
 		primary, err := primaryRollout(dir, path)
 		if err != nil || !primary {
 			return err
@@ -49,7 +68,7 @@ func (Reader) LocateTranscript(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if found == "" {
+	if candidate && found == "" {
 		return "", os.ErrNotExist
 	}
 	return found, nil
@@ -57,24 +76,36 @@ func (Reader) LocateTranscript(dir string) (string, error) {
 
 var threadID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
+func primaryRollout(dir, path string) (bool, error) {
+	cwd, err := primaryWorkdir(path)
+	if err != nil || cwd == "" {
+		return false, err
+	}
+	home := filepath.Dir(filepath.Dir(dir))
+	if (Adapter{}).TranscriptDir(home, cwd) != filepath.Clean(dir) {
+		return false, errors.New("codex session workdir mismatch")
+	}
+	return true, nil
+}
+
 // Inspect only a complete first record. A rollout can appear before its
 // metadata is flushed. Never forward a candidate on a partial header.
-func primaryRollout(dir, path string) (bool, error) {
+func primaryWorkdir(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	const limit = 4 << 20
 	line, err := bufio.NewReader(io.LimitReader(f, limit)).ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
 		if len(line) == limit {
-			return false, errors.New("codex session metadata too large")
+			return "", errors.New("codex session metadata too large")
 		}
-		return false, os.ErrNotExist
+		return "", os.ErrNotExist
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	var meta struct {
 		Type    string
@@ -85,15 +116,14 @@ func primaryRollout(dir, path string) (bool, error) {
 	}
 	if json.Unmarshal(line, &meta) != nil || meta.Type != "session_meta" ||
 		!threadID.MatchString(meta.Payload.ID) || !strings.HasSuffix(filepath.Base(path), "-"+meta.Payload.ID+".jsonl") {
-		return false, errors.New("invalid codex session metadata")
+		return "", errors.New("invalid codex session metadata")
 	}
 	var origin struct{ Subagent json.RawMessage }
 	if json.Unmarshal(meta.Payload.Source, &origin) == nil && len(origin.Subagent) > 0 && string(origin.Subagent) != "null" {
-		return false, nil
+		return "", nil
 	}
-	home := filepath.Dir(filepath.Dir(dir))
-	if !filepath.IsAbs(meta.Payload.Cwd) || (Adapter{}).TranscriptDir(home, meta.Payload.Cwd) != filepath.Clean(dir) {
-		return false, errors.New("codex session workdir mismatch")
+	if !filepath.IsAbs(meta.Payload.Cwd) {
+		return "", errors.New("codex session workdir mismatch")
 	}
-	return true, nil
+	return meta.Payload.Cwd, nil
 }

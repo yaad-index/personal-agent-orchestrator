@@ -114,9 +114,10 @@ func (b bindings) Unbind(agent string) {
 // rendered, and carries a viewer's pause, resume and backtrack. The operator's
 // local routes and the master's commands to a node both come here.
 type streamControl struct {
-	layer *comm.Layer
-	reg   *registry.Registry
-	views *views
+	formats transcriptReaders
+	layer   *comm.Layer
+	reg     *registry.Registry
+	views   *views
 	// send is how a held message finally goes out: as the agent's own output.
 	send func(ctx context.Context, agent string, m core.Message) error
 	// level is the node's default level.
@@ -310,7 +311,7 @@ func (c *streamControl) Backtrack(ctx context.Context, agent, viewer string, lev
 	if entries == 0 {
 		entries = defaultBacktrack
 	}
-	rd, ok := readers[p.Transcript.Format]
+	rd, ok := c.formats.lookup(p.Transcript.Format)
 	if !ok {
 		return fmt.Errorf("%w: agent %q has no transcript format this node reads", temp.ErrBadRequest, agent)
 	}
