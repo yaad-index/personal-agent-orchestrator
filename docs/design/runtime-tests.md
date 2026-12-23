@@ -218,7 +218,10 @@ All three turns must share one rollout. The third must record a terminal
 error, preserve the edit and leave the task assigned and `running`.
 Two passes of a fresh dispatcher must leave the saved report unchanged
 without another delivery. This replaces the dispatcher only. The test
-keeps the same task service and live pane.
+keeps the same task service and live pane. It then matches the authenticated
+MCP report to the failed turn on the primary rollout and checks that the
+task log gains a warning. A separate daemon test uses a simulated CLI and
+a real MCP client to check that the match survives adoption of a tmux pane.
 
 The trigger engine, dispatcher, tmux, Codex CLI, gate and task service
 run locally. A test fleet connects the dispatcher to the control plane
@@ -1170,6 +1173,31 @@ per task, one exchange overall and successful work after relaunch.
 This ordering requires the new login to be saved before the reader
 handles the 401. It leaves simultaneous expiry unresolved. The probe
 covers a denied tool call and uses no live subscription.
+
+#### Simultaneous expiry with a read-only login (#611)
+
+Run `-run '^TestNativeReaderDenial$'` with the same prerequisites.
+Both native tmux panes use the standard provider and renewal hostnames
+without a refresh URL override. Each has a separate PAO egress route.
+The fixture maps both destinations to local TLS servers for the writer.
+The reader can reach the model. Its attempts to reach the renewal host
+resolve to an address that PAO blocks before TLS. The fixture dialer
+also refuses to connect the reader to the issuer.
+
+The reader submits a denied tool result before the model returns 401
+to both panes. The issuer withholds the writer's replacement until the
+reader has tried to reach the renewal host twice. The pinned CLI retries
+the stale result, reloads the file and finishes the original turn.
+The test requires one exchange, one accepted submission of the reader's
+result with the new login, one hook invocation per task, separate
+transcripts and successful relaunch.
+
+Only this synthetic setup supplies the per-role routing. The worker
+can read the login and has a loopback proxy without network namespace
+enforcement. This test does not establish a production network boundary,
+a retry duration guarantee or recovery if the writer exits. It covers
+a denied tool call. It does not authorize sharing a live subscription.
+ADR 0123 still applies.
 
 #### Two configured panes renewing a shared login (#707)
 

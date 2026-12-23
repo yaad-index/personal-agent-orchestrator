@@ -35,6 +35,11 @@ type Tasks interface {
 // translates commands and runs no work.
 func WithTasks(t Tasks) Option { return func(s *Server) { s.tasks = t } }
 
+// WithReportTurn identifies the turn of an agent report, if supported.
+func WithReportTurn(f func(string, map[string]any) string) Option {
+	return func(s *Server) { s.reportTurn = f }
+}
+
 // The task tools.
 const (
 	ToolCreateTask  = "create_task"
@@ -238,7 +243,12 @@ func (s *Server) reportTask(ctx context.Context, req *mcp.CallToolRequest, in re
 	if in.ID == "" {
 		return nil, taskOutput{}, errors.New("an id is required")
 	}
-	t, err := s.tasks.Report(ctx, subject(req), in.ID, task.Report{Status: task.Status(in.Status), Comment: in.Comment, Log: in.Log})
+	who := subject(req)
+	report := task.Report{Status: task.Status(in.Status), Comment: in.Comment, Log: in.Log}
+	if s.reportTurn != nil && who.Kind == access.KindAgent && req.Params != nil {
+		report.Turn = s.reportTurn(who.Name, req.Params.Meta)
+	}
+	t, err := s.tasks.Report(ctx, who, in.ID, report)
 	if err != nil {
 		return nil, taskOutput{}, taskError(err)
 	}

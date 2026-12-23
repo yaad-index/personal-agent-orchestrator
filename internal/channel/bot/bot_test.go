@@ -123,10 +123,12 @@ type server struct {
 	// refuseEntities answers a send that carries formatting with a bad request,
 	// as the service does when it cannot use the formatting.
 	refuseEntities bool
+	// refuseMethod answers a send by the methods named with a bad request.
+	refuseMethod map[string]bool
 }
 
 func newServer(t *testing.T) *server {
-	s := &server{t: t, nextID: 100, failSend: map[float64]bool{}}
+	s := &server{t: t, nextID: 100, failSend: map[float64]bool{}, refuseMethod: map[string]bool{}}
 	s.ts = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.ts.Close)
 	return s
@@ -207,15 +209,24 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		s.sent = append(s.sent, body)
 		s.nextID++
 		_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d}}`, s.nextID)
-	case "sendDocument":
+	case "sendDocument", "sendPhoto", "sendVoice", "sendVideo":
+		method := strings.TrimPrefix(r.URL.Path, "/bot"+tok+"/")
+		field := strings.ToLower(strings.TrimPrefix(method, "send"))
+		body["method"] = method
 		chat, _ := strconv.ParseFloat(body["chat_id"], 64)
 		if s.failSend[chat] {
 			w.WriteHeader(403)
 			_, _ = io.WriteString(w, `{"ok":false,"error_code":403,"description":"Forbidden: bot can't initiate conversation with a user"}`)
 			return
 		}
+		if s.refuseMethod[method] || (s.refuseEntities && body["caption_entities"] != "") {
+			s.refused = append(s.refused, body)
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request: refused"}`)
+			return
+		}
 		if r.MultipartForm != nil {
-			for _, fh := range r.MultipartForm.File["document"] {
+			for _, fh := range r.MultipartForm.File[field] {
 				f, err := fh.Open()
 				if err == nil {
 					data, _ := io.ReadAll(f)

@@ -251,3 +251,57 @@ func TestTheAssigneeListsAndReadsItsTaskWithoutAGrantOnItsTags(t *testing.T) {
 	_, err = s.Cancel(ctx, access.Agent("bee"), tk.ID, "")
 	assert.ErrorIs(t, err, ErrDenied, "the assignee reads its task but does not cancel it")
 }
+
+func TestReportTurnInterruption(t *testing.T) {
+	s, _ := service(t, reportGrants())
+	job := assignedTask(t, s, "bee")
+	report := func(status Status, key string) Task {
+		got, err := s.Report(t.Context(), access.Agent("bee"), job.ID, Report{Status: status, Turn: key})
+		require.NoError(t, err)
+		return got
+	}
+	read := func() Task {
+		got, _, err := s.Store.Get(job.ID)
+		require.NoError(t, err)
+		return got
+	}
+	report(Running, "prior")
+	current := report(Running, "current")
+	require.Equal(t, "current", current.ReportTurn)
+	// Reopen the store as on adoption. No in-memory association is needed.
+	s.Store = &Store{Root: s.Store.Root}
+	require.NoError(t, s.NoteInterruption("wasp", "current"))
+	require.NoError(t, s.NoteInterruption("bee", "prior"))
+	require.NoError(t, s.NoteInterruption("bee", ""))
+	require.Equal(t, current, read())
+	require.NoError(t, s.NoteInterruption("bee", "current"))
+	noted := read()
+	require.Len(t, noted.Log, len(current.Log)+1)
+	require.Equal(t, Running, noted.Status)
+	require.Equal(t, "bee", noted.Assignee)
+	require.Equal(t, Pao, noted.Log[len(current.Log)].By)
+	require.Empty(t, noted.ReportTurn)
+	require.NoError(t, s.NoteInterruption("bee", "current"))
+	require.Equal(t, noted, read())
+	report(Running, "retry")
+	done := report(Done, "retry")
+	require.NoError(t, s.NoteInterruption("bee", "retry"))
+	require.Equal(t, done, read())
+}
+
+func TestAmbiguousReportTurn(t *testing.T) {
+	s, _ := service(t, reportGrants())
+	var jobs []Task
+	for range 2 {
+		job := assignedTask(t, s, "bee")
+		got, err := s.Report(t.Context(), access.Agent("bee"), job.ID, Report{Status: Running, Turn: "same"})
+		require.NoError(t, err)
+		jobs = append(jobs, got)
+	}
+	require.NoError(t, s.NoteInterruption("bee", "same"))
+	for _, job := range jobs {
+		got, _, err := s.Store.Get(job.ID)
+		require.NoError(t, err)
+		require.Equal(t, job, got)
+	}
+}
