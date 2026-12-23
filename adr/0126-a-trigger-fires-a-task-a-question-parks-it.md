@@ -1,6 +1,6 @@
 # ADR 0126: A trigger fires a task; a question parks it, and an unresponsive one-off gives it back
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Builds on:** 0037 (the task and its dispatch-and-report model), 0041 (task-agents), 0044 (the tag as the capability primitive), 0012 (grants and the access matrix), 0006 (temporary agents; point 3, the quiet and unused flags only flag), 0058 point 6 (where pao tells a user about their agents), 0073 (a task-admin agent may ask to set and fire the operator's triggers), 0105 (gate questions and their timeout), 0067 (a menu put to the operator), 0112 (read-write folders, and `concurrent`). **Supersedes:** 0060, keeping its points 1-4, 6 and 7 and its deferred list as they stand, with ADR-0073's amendments to them, and replacing point 5, as #547 changed it in place, with point 5 below. **Relates to:** #547, #760.
 
