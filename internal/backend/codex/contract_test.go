@@ -559,7 +559,7 @@ class TestWork(unittest.TestCase):
 			}
 		}
 		if err == nil && modes != nil {
-			s.Command = modes.wrap(t, p, pao, s)
+			s.Command = modes.wrap(t, p, l, pao, s)
 		}
 		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
