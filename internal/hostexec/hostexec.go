@@ -186,7 +186,7 @@ func (r *Runner) Run(ctx context.Context, run Run) (Result, error) {
 	}
 	caps := r.caps()
 	if !r.take(caps.Concurrent) {
-		return Result{Exit: -1, Failure: &Failure{Class: ClassBusy, Detail: fmt.Sprintf("%d runs are already under way", caps.Concurrent)}}, nil
+		return Result{Exit: -1, Failure: &Failure{Class: ClassBusy, Detail: fmt.Sprintf("the limit of %d runs at once is reached", caps.Concurrent)}}, nil
 	}
 	defer r.release()
 
