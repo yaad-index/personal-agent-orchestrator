@@ -57,24 +57,36 @@ func (Reader) LocateTranscript(dir string) (string, error) {
 
 var threadID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
+func primaryRollout(dir, path string) (bool, error) {
+	cwd, err := primaryWorkdir(path)
+	if err != nil || cwd == "" {
+		return false, err
+	}
+	home := filepath.Dir(filepath.Dir(dir))
+	if (Adapter{}).TranscriptDir(home, cwd) != filepath.Clean(dir) {
+		return false, errors.New("codex session workdir mismatch")
+	}
+	return true, nil
+}
+
 // Inspect only a complete first record. A rollout can appear before its
 // metadata is flushed. Never forward a candidate on a partial header.
-func primaryRollout(dir, path string) (bool, error) {
+func primaryWorkdir(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	const limit = 4 << 20
 	line, err := bufio.NewReader(io.LimitReader(f, limit)).ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
 		if len(line) == limit {
-			return false, errors.New("codex session metadata too large")
+			return "", errors.New("codex session metadata too large")
 		}
-		return false, os.ErrNotExist
+		return "", os.ErrNotExist
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	var meta struct {
 		Type    string
@@ -85,15 +97,14 @@ func primaryRollout(dir, path string) (bool, error) {
 	}
 	if json.Unmarshal(line, &meta) != nil || meta.Type != "session_meta" ||
 		!threadID.MatchString(meta.Payload.ID) || !strings.HasSuffix(filepath.Base(path), "-"+meta.Payload.ID+".jsonl") {
-		return false, errors.New("invalid codex session metadata")
+		return "", errors.New("invalid codex session metadata")
 	}
 	var origin struct{ Subagent json.RawMessage }
 	if json.Unmarshal(meta.Payload.Source, &origin) == nil && len(origin.Subagent) > 0 && string(origin.Subagent) != "null" {
-		return false, nil
+		return "", nil
 	}
-	home := filepath.Dir(filepath.Dir(dir))
-	if !filepath.IsAbs(meta.Payload.Cwd) || (Adapter{}).TranscriptDir(home, meta.Payload.Cwd) != filepath.Clean(dir) {
-		return false, errors.New("codex session workdir mismatch")
+	if !filepath.IsAbs(meta.Payload.Cwd) {
+		return "", errors.New("codex session workdir mismatch")
 	}
-	return true, nil
+	return meta.Payload.Cwd, nil
 }
