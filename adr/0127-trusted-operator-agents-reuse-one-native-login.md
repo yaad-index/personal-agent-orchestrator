@@ -14,7 +14,7 @@ Temporary agents and tags are backbone and must work. Isolation is very importan
 
 ## Decision
 
-Supersede ADR-0123. A single local operator's own trusted agents, of any kind (configured, scheduled, temporary and unattended), may reuse one file-backed native login on their subscription, selected by `login_owner` on a named account. The operator has approved this scope, all four agent kinds plus the shared login, with the reduced isolation accepted.
+Supersede ADR-0123. A single local operator's own trusted agents, of any kind (configured, scheduled, temporary and unattended), may reuse one file-backed native login on their subscription, selected by `login_owner` on a named account. This scope, all four agent kinds plus the shared login with the reduced isolation accepted, is the operator's stated decision; this ADR is Proposed, and the operator's acceptance of it here is the formal approval.
 
 **Lifted from 0123:**
 
