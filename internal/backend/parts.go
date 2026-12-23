@@ -336,3 +336,24 @@ func (t Table) LoginIssue(p core.Profile) string {
 	}
 	return ""
 }
+
+// TaskTurns correlates an authenticated task report with a terminal
+// transcript failure. Empty keys mean attribution is unavailable.
+type TaskTurns interface {
+	ReportTurn(meta map[string]any) string
+	FailedTurn(core.Profile, core.Entry) string
+}
+
+func (t Table) ReportTurn(p core.Profile, meta map[string]any) string {
+	if a, ok := t[p.Backend].(TaskTurns); ok {
+		return a.ReportTurn(meta)
+	}
+	return ""
+}
+
+func (t Table) FailedTurn(p core.Profile, e core.Entry) string {
+	if a, ok := t[p.Backend].(TaskTurns); ok {
+		return a.FailedTurn(p, e)
+	}
+	return ""
+}

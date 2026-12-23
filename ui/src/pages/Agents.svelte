@@ -257,6 +257,12 @@
                 {#if a.stale}<span class="d-badge d-badge-sm d-badge-warning">stale link</span>{/if}
               </div>
             </div>
+            {#if a.workdir}
+              <details class="d-collapse d-collapse-arrow bg-base-200">
+                <summary class="d-collapse-title min-h-0 py-2 text-sm font-medium">Working directory</summary>
+                <div class="d-collapse-content"><code class="wrap-any block select-all text-xs">{a.workdir}</code></div>
+              </details>
+            {/if}
             {#if a.login_issue}
               <details class="d-collapse d-collapse-arrow bg-warning/10">
                 <summary class="d-collapse-title min-h-0 py-2 text-sm font-medium">Sign-in help</summary>

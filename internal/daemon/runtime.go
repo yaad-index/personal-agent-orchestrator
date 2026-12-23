@@ -30,12 +30,18 @@ func (h *nodeRuntime) Sessions(ctx context.Context) ([]string, error) {
 	return h.sessions(ctx)
 }
 
-// The node has already created its state directory. Create only the two
-// assigned components and never follow a replacement link on restart.
-func prepareAssignedHome(dir string) error {
-	for _, path := range []string{filepath.Dir(dir), dir} {
-		if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
-			return err
+// A fresh launch may create the two assigned components under the node's
+// state directory. A surviving pane must still have its private home.
+// Check the parent first so a replaced homes link cannot redirect mkdir.
+func checkAssignedHome(p core.Profile, create bool) error {
+	if !p.AssignedHome {
+		return nil
+	}
+	for _, path := range []string{filepath.Dir(p.Workdir), p.Workdir} {
+		if create {
+			if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+				return err
+			}
 		}
 		fi, err := os.Lstat(path)
 		if err != nil {
@@ -59,10 +65,8 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	if err := checkProfile(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
-	if p.AssignedHome {
-		if err := prepareAssignedHome(p.Workdir); err != nil {
-			return fmt.Errorf("agent %q: %w", p.Name, err)
-		}
+	if err := checkAssignedHome(p, true); err != nil {
+		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
 	if err := builtin.Table().BindTranscript(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
