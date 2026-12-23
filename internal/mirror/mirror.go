@@ -42,7 +42,8 @@ type Mirror struct {
 	// never passed to emit. May be nil.
 	Backlog func(core.Entry)
 	// CaughtUp, when set, is called once following has first looked at the
-	// transcript: after the backlog, with the transcript's modification time,
+	// transcript: after the backlog and before any entry is passed to emit,
+	// with the transcript's modification time,
 	// or with the zero time when there is no transcript yet. It is not called
 	// while the transcript cannot be located for another reason. May be nil.
 	CaughtUp func(modified time.Time)
@@ -167,15 +168,17 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 					}
 				}
 			}
+			// Caught up before any live entry, so what is recovered from the
+			// backlog never replaces a change emitted after it.
+			if !told && m.CaughtUp != nil {
+				m.CaughtUp(caught)
+			}
+			told = true
 			var rerr error
 			off, pending, rerr = m.readNew(file, off, pending, emit)
 			if rerr != nil {
 				return rerr
 			}
-			if !told && m.CaughtUp != nil {
-				m.CaughtUp(caught)
-			}
-			told = true
 		case errors.Is(err, fs.ErrNotExist):
 			// Not written yet; keep waiting.
 			if !told && m.CaughtUp != nil {

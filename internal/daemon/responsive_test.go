@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
@@ -86,10 +87,24 @@ func TestAGateQuestionAndAMenuQuestionBothWaitOnTheOperator(t *testing.T) {
 	require.Eventually(t, func() bool { return len(asking()) == 0 }, 5*time.Second, 10*time.Millisecond, "an ended question waits no more")
 }
 
-// callReader reads "call ID" and "result ID" lines.
-type callReader struct{}
+// callReader reads "call ID" and "result ID" lines. Reading the line its
+// during names first has then appended to its transcript.
+type callReader struct {
+	during map[string]string
+	path   string
+	once   *sync.Once
+}
 
-func (callReader) Parse(line []byte) ([]core.Entry, error) {
+func (r callReader) Parse(line []byte) ([]core.Entry, error) {
+	if then, ok := r.during[string(line)]; ok {
+		r.once.Do(func() {
+			f, err := os.OpenFile(r.path, os.O_APPEND|os.O_WRONLY, 0o600)
+			if err == nil {
+				_, _ = f.WriteString(then)
+				_ = f.Close()
+			}
+		})
+	}
 	kind, id, _ := strings.Cut(string(line), " ")
 	switch kind {
 	case "call":
@@ -243,4 +258,26 @@ func TestADeniedGateQuestionStartsSilenceAfresh(t *testing.T) {
 	assert.False(t, w.unresponsive())
 	w.wait(time.Minute)
 	assert.True(t, w.unresponsive())
+}
+
+func TestCallsWrittenWhileATranscriptIsReadUpAreNotLost(t *testing.T) {
+	reg := registry.New()
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	p := core.Profile{Name: "a", Transcript: core.Transcript{Path: path, Format: "calls"}}
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{OneOff: true}))
+	require.NoError(t, os.WriteFile(path, []byte("call long\n"), 0o600))
+	written := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(path, written, written))
+
+	// The long call ends and another starts while the backlog is read.
+	rd := callReader{during: map[string]string{"call long": "result long\ncall later\n"}, path: path, once: &sync.Once{}}
+	f := &followers{ctx: t.Context(), seen: map[string]context.CancelFunc{}, reg: reg, formats: transcriptReaders{"calls": rd}, poll: time.Millisecond, views: &views{}, layer: comm.New(nil, nil)}
+	f.Follow(p)
+	defer f.shutdown()
+	require.Eventually(t, func() bool {
+		at, _ := reg.LastActive("a")
+		return reg.ActivityKnown("a") && at.After(written.Add(time.Minute)) && reg.Calling("a")
+	}, 5*time.Second, time.Millisecond, "the lines written during the read are read live, and the call started then still runs")
+	reg.CallEnded("a", "later")
+	assert.False(t, reg.Calling("a"), "the call that ended during the read does not hold it")
 }

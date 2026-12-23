@@ -295,3 +295,26 @@ func TestFollowCatchesUpAtOnceOnATranscriptNotWrittenYet(t *testing.T) {
 	eventually(t, s, "hello")
 	assert.Empty(t, caught, "caught up once")
 }
+
+func TestFollowCatchesUpBeforeAnythingWrittenDuringTheBacklog(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, p, "old\n")
+	var mu sync.Mutex
+	var order []string
+	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery,
+		Backlog: func(e core.Entry) {
+			note("backlog " + e.Text)
+			appendTo(t, p, "during\n")
+		},
+		CaughtUp: func(time.Time) { note("caught up") },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = m.Follow(ctx, p, FromEnd, func(e core.Entry) { note("live " + e.Text) }) }()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(c, []string{"backlog old", "caught up", "live during"}, order)
+	}, 3*time.Second, 5*time.Millisecond)
+}
