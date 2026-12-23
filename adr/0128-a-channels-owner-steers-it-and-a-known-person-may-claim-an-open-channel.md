@@ -17,7 +17,7 @@ This ADR settles what 0046 left open on that ground, on one model: a channel's o
 1. **A channel's owner is its owner under ADR-0046, and a channel always has exactly one.** The owner ADR-0058 point 2 records on each channel is the per-channel ownership ADR-0046 point 3 grants. It is not a second grant kept on the access matrix. Ownership is held, read and changed as the channel's `owner` is. A stored channel is never ownerless: an open channel (point 3) is not a channel until its claim completes. This ends ADR-0058 point 9's interim rule that an owner whose inbound is acted on must be operator-flagged.
 
 2. **An owner steers their own channel, and nothing more.**
-   - In a channel, only its owner's inbound is acted on, as ADR-0058 point 5 says. Anyone else's, a former owner's included, is rejected and recorded, never answered. This ADR changes nothing there.
+   - In a channel, only its owner's inbound is acted on, as ADR-0058 point 5 says. Anyone else's, a former owner's included, is rejected and recorded, never answered. This ADR changes nothing there, except one case: a post carrying a claim token is taken as a claim (point 6) before the owner check, as ADR-0083 takes a claim, and is answered only as a claim is.
    - The owner may run ADR-0046 point 3's channel-scoped commands on that channel: binding an agent's output to it, setting its default agent or a conversation's default within it, and the view controls on it.
    - A channel-scoped command that names a channel its sender does not own is refused as unknown (ADR-0012 point 4). So is any other command the sender may not run. This applies to an owner acting from their own channel too.
    - `/pao help` lists the steering commands to a non-operator only while they own a channel (ADR-0046 point 7).
@@ -35,8 +35,8 @@ This ADR settles what 0046 left open on that ground, on one model: a channel's o
 5. **Only a known person may claim.** A known person is a person subject the node already has whose sender is bound to them on the claim's provider. Being known needs an invitation the operator issued (ADR-0019 point 5) and a registration made with it. A sender bound to no one, or to an agent, is refused with the fixed answer. Neither knowing a token nor being in the conversation is enough.
 
 6. **A claim never takes an owned channel, and an owner changes only at the operator surface.**
-   - A token for an open channel is gone once one claim completes. A second claim, from anyone, is refused. A token is issued only for a conversation that is no channel.
-   - An owned channel changes owner only by the operator naming the new owner at the operator surface. The new owner then claims it as ADR-0083 point 5 requires, and until that claim completes the channel stays as it was. When it completes, point 3's clearing applies.
+   - A token for an open channel is gone once one claim completes. A second claim, from anyone, is refused. An open token is issued only for a conversation that is no channel.
+   - An owned channel changes owner only by the operator naming the new owner at the operator surface. That issues a named token for the existing channel, which only the named new owner can complete, by posting it in that channel's conversation as ADR-0083 point 5 requires. Until that claim completes, the channel stays as it was. When it completes, point 3's clearing applies.
    - The operator may also remove a channel. Nothing makes a channel ownerless, and nothing reopens one but the operator issuing a new open token for its conversation.
 
 7. **This amends ADR-0046 point 5 in one place: completing an open claim is a chat step.**
@@ -59,7 +59,8 @@ A build of this ADR is accepted when its tests show each of these:
 - **A channel is claimed:**
   - an open token posted by a known person in its conversation: the channel is written with them as owner;
   - by an unknown or unbound sender, in another conversation or on another provider, or a second time: the fixed answer, nothing written;
-  - a token for a conversation that is already a channel is never issued.
+  - an open token for a conversation that is already a channel is never issued.
+- **An owner is named for an existing channel:** a named token is issued for it. Only the named new owner completes it; anyone else posting it, the current owner included, gets the fixed answer and the channel is unchanged.
 - **An owner changes:** after the operator names a new owner and they claim, every binding and default from the former owner's time is gone, routes nothing, and the former owner's inbound there is rejected and recorded, not answered.
 - **A non-owner posts in a channel:** rejected and recorded, not answered, for a command as for a message.
 
