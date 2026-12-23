@@ -85,16 +85,49 @@ func (b *Book) ReportWorkspace(account, workspace string, f Figure, at time.Time
 	b.reportFigure(account, f, at)
 }
 
+// ReportUnsupportedWindows records an incompatible account-wide observation.
+// It cannot grant headroom or erase an earlier hold on a spent window.
+func (b *Book) ReportUnsupportedWindows(account, workspace string, at time.Time) {
+	if workspace == "" || b.reported[account].workspace != workspace || at.IsZero() {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	s := b.statuses[account]
+	if at.After(now) || now.Sub(at) > b.maxStale || !at.After(s.ReadAt) || !at.After(s.unsupportedAt) {
+		return
+	}
+	first := s.unsupportedAt.IsZero()
+	b.statuses[account] = unsupportedStatus(s, at)
+	if first || at.Sub(b.savedAt) >= saveEvery {
+		if err := b.saveFigures(); err != nil {
+			slog.Warn("budget: could not keep unsupported window status", "account", account, "error", err)
+		}
+	}
+}
+
+func unsupportedStatus(s Status, at time.Time) Status {
+	if s.unsupportedAt.IsZero() {
+		s.Since = at
+	}
+	s.State = Unknown
+	s.Unknown = "unsupported allowance windows for the configured reader"
+	s.unsupportedAt = at
+	return s
+}
+
 func (b *Book) reportFigure(account string, f Figure, at time.Time) {
 	b.mu.Lock()
 	now := b.now()
+	current := b.statuses[account]
 	if at.IsZero() {
 		at = now
-	} else if at.After(now) || now.Sub(at) > b.maxStale || !at.After(b.statuses[account].ReadAt) {
+	} else if at.After(now) || now.Sub(at) > b.maxStale || !at.After(current.ReadAt) || at.Before(current.unsupportedAt) {
 		b.mu.Unlock()
 		return
 	}
-	prev := b.aged(b.statuses[account])
+	prev := b.aged(current)
 	next := Status{Account: account, WeeklyOnly: b.reported[account].weeklyOnly, State: Readable, Figure: f, ReadAt: at, Since: prev.Since}
 	if prev.State != Readable {
 		next.Since = at
@@ -180,12 +213,13 @@ func (b *Book) reserveBootstrap(account string) bool {
 
 // keptFigure is a reported figure as it is kept across a restart.
 type keptFigure struct {
-	WeeklyOnly  bool       `json:"weekly_only,omitempty"`
-	Bootstrap   time.Time  `json:"bootstrap,omitzero"`
-	WorkspaceID string     `json:"workspace_id,omitempty"`
-	Week        keptWindow `json:"week"`
-	FiveHour    keptWindow `json:"five_hour"`
-	ReadAt      time.Time  `json:"read_at"`
+	UnsupportedAt time.Time  `json:"unsupported_at,omitzero"`
+	WeeklyOnly    bool       `json:"weekly_only,omitempty"`
+	Bootstrap     time.Time  `json:"bootstrap,omitzero"`
+	WorkspaceID   string     `json:"workspace_id,omitempty"`
+	Week          keptWindow `json:"week"`
+	FiveHour      keptWindow `json:"five_hour"`
+	ReadAt        time.Time  `json:"read_at"`
 }
 
 type keptWindow struct {
@@ -228,12 +262,22 @@ func (b *Book) loadFigures() {
 			b.bootstrapAt[n] = k.Bootstrap
 		}
 		// A reservation can precede the very first reading.
-		if k.ReadAt.IsZero() || k.WeeklyOnly != b.reported[n].weeklyOnly {
+		if k.WeeklyOnly != b.reported[n].weeklyOnly {
 			continue
 		}
-		f := Figure{Week: Window{Left: k.Week.Left, Resets: k.Week.Resets}, FiveHour: Window{Left: k.FiveHour.Left, Resets: k.FiveHour.Resets}}
-		b.statuses[n] = Status{Account: n, WeeklyOnly: b.reported[n].weeklyOnly, State: Readable, Figure: f, ReadAt: k.ReadAt, Since: k.ReadAt}
-		slog.Info("budget: account figure kept from before the restart", "account", n, "read_at", k.ReadAt)
+		s := b.statuses[n]
+		if !k.ReadAt.IsZero() {
+			s.State, s.ReadAt, s.Since, s.Unknown = Readable, k.ReadAt, k.ReadAt, ""
+			s.Figure = Figure{
+				Week:     Window{Left: k.Week.Left, Resets: k.Week.Resets},
+				FiveHour: Window{Left: k.FiveHour.Left, Resets: k.FiveHour.Resets},
+			}
+			b.statuses[n] = s
+			slog.Info("budget: account figure kept from before the restart", "account", n, "read_at", k.ReadAt)
+		}
+		if k.UnsupportedAt.After(k.ReadAt) {
+			b.statuses[n] = unsupportedStatus(s, k.UnsupportedAt)
+		}
 	}
 	if dropped {
 		if err := b.saveFigures(); err != nil {
@@ -251,11 +295,15 @@ func (b *Book) saveFigures() error {
 	kept := map[string]keptFigure{}
 	for n, source := range b.reported {
 		s := b.statuses[n]
-		if s.ReadAt.IsZero() && b.bootstrapAt[n].IsZero() {
+		if s.ReadAt.IsZero() && s.unsupportedAt.IsZero() && b.bootstrapAt[n].IsZero() {
 			continue
 		}
-		kept[n] = keptFigure{WeeklyOnly: source.weeklyOnly, Bootstrap: b.bootstrapAt[n], WorkspaceID: source.workspace, Week: keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
-			FiveHour: keptWindow{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}, ReadAt: s.ReadAt}
+		kept[n] = keptFigure{
+			UnsupportedAt: s.unsupportedAt, WeeklyOnly: source.weeklyOnly,
+			Bootstrap: b.bootstrapAt[n], WorkspaceID: source.workspace, ReadAt: s.ReadAt,
+			Week:     keptWindow{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets},
+			FiveHour: keptWindow{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets},
+		}
 	}
 	raw, err := json.Marshal(kept)
 	if err != nil {

@@ -64,7 +64,8 @@ type Meter struct {
 	// WeeklyOnly indicates a plan with no five-hour limit.
 	WeeklyOnly bool
 	// Transcript builds a live reader for a workspace that reports native limits.
-	Transcript func(func(core.BudgetFigure, time.Time)) core.TranscriptReader
+	// Unsupported reports a complete observation with incompatible windows.
+	Transcript func(report func(core.BudgetFigure, time.Time), unsupported func(time.Time)) core.TranscriptReader
 	// New returns the reader for an account, given its credentials path.
 	New func(credentials string) core.AccountReader
 	// Login, when set, is how the account's agents can be given a long-lived
