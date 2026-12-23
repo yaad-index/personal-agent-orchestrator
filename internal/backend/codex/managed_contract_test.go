@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
@@ -33,8 +33,17 @@ func TestManagedConfiguredGate(t *testing.T) {
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
 			gate := &managedTrial{native: native, gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
-			m := &modeTrial{mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
+			m := &modeTrial{mode: mode, assigned: true, home: home, managedSocket: gate.socket, managed: gate.launch, verify: gate.verify}
 			runConfiguredCLI(t, "shell", nil, m)
+			// The driver killed the pane. No process in its pinned chain
+			// should still be running when the workspace is collected.
+			for _, proc := range gate.owner.bound {
+				require.Positive(t, proc.pid)
+				require.Eventually(t, func() bool {
+					_, err := os.Stat(fmt.Sprintf("/proc/%d/exe", proc.pid))
+					return errors.Is(err, os.ErrNotExist)
+				}, 5*time.Second, 50*time.Millisecond, "worker process %d", proc.pid)
+			}
 			_, err := os.Lstat("/etc/codex")
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
@@ -117,21 +126,5 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	m.checkPeer = owner.accepts
 	spec.Policy = &confine.Place{From: dir, At: system}
 
-	// Keep the adapter's native login preflight and all -c options on
-	// the server, including shell_environment_policy.inherit=core.
-	prepare, launch, ok := strings.Cut(cmd, "&&\nexec ")
-	require.True(t, ok)
-	launch, ok = strings.CutSuffix(launch, " --strict-config --no-alt-screen")
-	require.True(t, ok)
-	launch = strings.Replace(launch, " --model gpt-6.1-sol", " -c model=gpt-6.1-sol", 1)
-	launch = strings.Replace(launch, " --ask-for-approval never", " -c approval_policy=never", 1)
-	inner := prepare + fmt.Sprintf(`&&
-test -r /etc/codex/requirements.toml && test ! -w /etc/codex/requirements.toml || exit 1
-test ! -w /etc || exit 1
-%[3]s app-server --strict-config --listen unix://%[2]s >/dev/null &
-server=$!
-while ! test -S %[2]s; do kill -0 "$server" || exit 1; sleep 0.05; done
-exec %[1]s --no-alt-screen --remote unix://%[2]s`, backend.ShellQuote(m.native), backend.ShellQuote(m.socket), launch)
-
-	return confine.PaneCommand(pao, *spec, inner)
+	return confine.PaneCommand(pao, *spec, cmd)
 }

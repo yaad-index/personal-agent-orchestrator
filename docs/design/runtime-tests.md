@@ -93,6 +93,12 @@ go test -race -tags contract,spike -count=3 -v -run '^TestManagedConfiguredGate$
 
 This Linux trial runs the assigned-home auto and skip workflow with a
 private app-server and a native `codex --remote` client in tmux.
+The adapter builds both commands from the profile. It runs the native
+login check first, sends the model and permission settings to the server,
+and waits up to 160 short polls for its socket before starting the TUI.
+The ordinary command without mounted project settings exits immediately
+for this managed launch. Only the trial selects a worker socket.
+
 PAO creates the missing `/etc/codex` mount point inside the agent namespace,
 preserves neighboring entries, hides the staging directory and makes both
 the policy and its parent read-only. The daemon socket directory is private.
@@ -134,7 +140,9 @@ It verifies the server and its parent run that native binary, and that
 the client's parent is the PAO process named in the host's confinement
 PID file. It pins the three PIDs and their start times across checks.
 The native trial rejects a different binary, a different confinement
-PID and a stale server start time on the same socket.
+PID and a stale server start time on the same socket. After the control
+plane closes the tmux session, the trial checks that the app-server,
+TUI and namespace reaper no longer have live executables in `/proc`.
 
 This check requires a trusted host PID file, a private socket directory
 and access to the relevant host `/proc` entries. It verifies the peer
