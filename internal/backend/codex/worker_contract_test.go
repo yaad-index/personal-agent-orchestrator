@@ -38,6 +38,11 @@ func bindWorker(t *testing.T, socket, home string, withMCP, withMemory bool) wor
 
 func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 	t.Helper()
+	return b.matchesStatus(t, socket, id, "idle")
+}
+
+func (b workerBinding) matchesStatus(t *testing.T, socket, id, status string) bool {
+	t.Helper()
 	if fixtureSocketTarget(t, socket) != b.target {
 		return false
 	}
@@ -73,7 +78,7 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 		return false
 	}
 	rel, err := filepath.Rel(b.home, path)
-	return err == nil && fixtureHistory(history, id, filepath.Join("/home/test/.codex", rel))
+	return err == nil && fixtureHistoryStatus(history, id, filepath.Join("/home/test/.codex", rel), status)
 }
 
 func fixtureAccount(raw json.RawMessage) bool {
@@ -88,6 +93,10 @@ func fixtureAccount(raw json.RawMessage) bool {
 }
 
 func fixtureHistory(raw json.RawMessage, id, path string) bool {
+	return fixtureHistoryStatus(raw, id, path, "idle")
+}
+
+func fixtureHistoryStatus(raw json.RawMessage, id, path, status string) bool {
 	var list struct {
 		Data []struct {
 			ID, SessionID, Cwd, ModelProvider, Path string
@@ -105,7 +114,7 @@ func fixtureHistory(raw json.RawMessage, id, path string) bool {
 		return false
 	}
 	h := list.Data[0]
-	return h.ID == id && h.SessionID == id && h.Cwd == "/work" && h.ModelProvider == "openai" && h.Status.Type == "idle" &&
+	return h.ID == id && h.SessionID == id && h.Cwd == "/work" && h.ModelProvider == "openai" && h.Status.Type == status &&
 		h.Path == path && strings.HasSuffix(h.Path, "-"+id+".jsonl")
 }
 

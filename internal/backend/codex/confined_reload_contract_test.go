@@ -5,9 +5,15 @@ package codex
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 )
 
 // Before exec, check the reader's actual mount and network namespace.
@@ -64,4 +70,30 @@ func (b *renewalBuild) handle(t *testing.T, w http.ResponseWriter, r *http.Reque
 		}
 	}
 	return false
+}
+
+func TestNativeWriterExit(t *testing.T) {
+	t.Run("before-save", func(t *testing.T) { runRenewal(t, exitBeforeSave) })
+	t.Run("after-save", func(t *testing.T) { runRenewal(t, exitAfterSave) })
+}
+
+func requireBuildInterruption(t *testing.T, home string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		entries, err := mirror.Replay(filepath.Dir(home), Reader{})
+		if err != nil {
+			return false
+		}
+		var messages []string
+		var failures int
+		for _, entry := range entries {
+			if entry.Kind == core.KindMessage {
+				messages = append(messages, entry.Text)
+			}
+			if entry.Kind == core.KindOther && entry.IsError && entry.Type == "task_complete" && entry.ID != "" {
+				failures++
+			}
+		}
+		return failures == 1 && len(messages) == 3 && messages[0] == "reader-first" && messages[1] == "reader-initial-answer" && messages[2] == "reader-expired"
+	}, 25*time.Second, 150*time.Millisecond)
 }
