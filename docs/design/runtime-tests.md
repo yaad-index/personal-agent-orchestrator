@@ -92,11 +92,13 @@ go test -race -tags contract,spike -count=3 -v -run '^TestManagedConfiguredGate$
 ```
 
 This Linux trial runs the assigned-home auto and skip workflow with a
-private app-server and a native `codex --remote` client in tmux. A disposable
-host fixture supplies a read-only `/etc` with an empty Codex directory.
-PAO mounts the test policy there and replaces the daemon directory with a
-private socket directory. The trial skips hosts with an existing Codex
-system policy. It never writes a policy or trust decision on the host.
+private app-server and a native `codex --remote` client in tmux.
+PAO creates the missing `/etc/codex` mount point inside the agent namespace,
+preserves neighboring entries, hides the staging directory and makes both
+the policy and its parent read-only. The daemon socket directory is private.
+The trial skips hosts where `/etc/codex` already exists. The launcher
+refuses to cover any existing entry there, including a dangling symlink.
+No policy or trust decision is written on the host.
 
 Before delivery and after the turn, the fixture checks the socket identity
 and the exact managed PreToolUse command through `hooks/list`. It sends

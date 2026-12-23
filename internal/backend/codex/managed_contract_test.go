@@ -94,15 +94,12 @@ command = %q
 timeout = 5
 `, m.command)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.toml"), []byte(policy), 0600))
-	// Cover the staging directory too. The server sees the policy only
-	// through the read-only mount in this disposable namespace.
-	spec.Mask = append(spec.Mask, dir)
 	shared := fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid())
 	fi, err := os.Lstat(shared)
 	require.NoError(t, err)
 	require.True(t, fi.IsDir())
 	spec.Places = append(spec.Places, confine.Place{From: filepath.Dir(m.socket), At: shared, Write: true})
-	spec.Places = append(spec.Places, confine.Place{From: dir, At: system})
+	spec.Policy = &confine.Place{From: dir, At: system}
 
 	// Keep the adapter's native login preflight and all -c options on
 	// the server, including shell_environment_policy.inherit=core.
@@ -120,10 +117,5 @@ server=$!
 while ! test -S %[2]s; do kill -0 "$server" || exit 1; sleep 0.05; done
 exec %[1]s --no-alt-screen --remote unix://%[2]s`, backend.ShellQuote(m.native), backend.ShellQuote(m.socket), launch)
 
-	// Stand in for a host with a read-only /etc and an empty policy mount
-	// point. Never create it on the machine running this test.
-	pane := confine.PaneCommand(pao, *spec, inner)
-	return "exec bwrap --die-with-parent --unshare-user --bind / / --dev-bind /dev /dev --tmpfs /etc" +
-		" --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group --ro-bind /etc/hosts /etc/hosts" +
-		" --dir /etc/codex --remount-ro /etc -- " + strings.TrimPrefix(pane, "exec ")
+	return confine.PaneCommand(pao, *spec, inner)
 }
