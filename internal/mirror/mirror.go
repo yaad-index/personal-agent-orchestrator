@@ -41,6 +41,10 @@ type Mirror struct {
 	// transcript when following began, in place of skipping them; they are
 	// never passed to emit. May be nil.
 	Backlog func(core.Entry)
+	// BacklogReader parses the lines Backlog receives, in place of Reader,
+	// so what Reader does as it reads is done for live lines alone. Nil
+	// means Reader.
+	BacklogReader core.TranscriptReader
 	// CaughtUp, when set, is called once following has first looked at the
 	// transcript: after the backlog and before any entry is passed to emit,
 	// with the transcript's modification time,
@@ -159,8 +163,12 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 					if fi, serr := os.Stat(file); serr == nil {
 						off = fi.Size()
 						if m.Backlog != nil {
+							r := m.BacklogReader
+							if r == nil {
+								r = m.Reader
+							}
 							var rerr error
-							if off, pending, rerr = m.readTo(file, 0, nil, fi.Size(), m.Backlog); rerr != nil {
+							if off, pending, rerr = m.readTo(file, 0, nil, fi.Size(), r, m.Backlog); rerr != nil {
 								return rerr
 							}
 						}
@@ -208,12 +216,12 @@ func (m *Mirror) Follow(ctx context.Context, path string, start Start, emit func
 // readNew reads whatever was appended to file since off, emits each complete
 // line's entries, and returns the new offset and the unfinished tail.
 func (m *Mirror) readNew(file string, off int64, pending []byte, emit func(core.Entry)) (int64, []byte, error) {
-	return m.readTo(file, off, pending, -1, emit)
+	return m.readTo(file, off, pending, -1, m.Reader, emit)
 }
 
 // readTo is readNew stopping at offset end, or at the end of the file when
-// end is negative.
-func (m *Mirror) readTo(file string, off int64, pending []byte, end int64, emit func(core.Entry)) (int64, []byte, error) {
+// end is negative, and parsing with r.
+func (m *Mirror) readTo(file string, off int64, pending []byte, end int64, r core.TranscriptReader, emit func(core.Entry)) (int64, []byte, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -252,17 +260,17 @@ func (m *Mirror) readTo(file string, off int64, pending []byte, end int64, emit 
 		if b != '\n' {
 			continue
 		}
-		m.parseLine(buf[start:i], emit)
+		m.parseLine(r, buf[start:i], emit)
 		start = i + 1
 	}
 	return off, append([]byte(nil), buf[start:]...), nil
 }
 
-func (m *Mirror) parseLine(line []byte, emit func(core.Entry)) {
+func (m *Mirror) parseLine(r core.TranscriptReader, line []byte, emit func(core.Entry)) {
 	if len(line) == 0 {
 		return
 	}
-	entries, err := m.Reader.Parse(line)
+	entries, err := r.Parse(line)
 	if err != nil {
 		if m.OnError != nil {
 			m.OnError(err)

@@ -1278,6 +1278,9 @@ func (f *followers) Follow(p core.Profile) {
 		// last wrote, before it can be judged silent (ADR-0126 point 5).
 		var open []string
 		m.Backlog = func(e core.Entry) { open = openCalls(open, e) }
+		// Read with the format's own reader: the live one may also report
+		// budget and context figures, which only a live line may change.
+		m.BacklogReader, _ = f.formats.lookup(p.Transcript.Format)
 		m.CaughtUp = func(written time.Time) { f.reg.Recovered(p.Name, open, written) }
 	}
 
