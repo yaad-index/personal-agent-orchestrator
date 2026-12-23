@@ -13,8 +13,12 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// cmdOps records the operations chat commands run.
-type cmdOps struct{ calls []string }
+// cmdOps records the operations chat commands run. file, when set, is the
+// content of every file a command reads.
+type cmdOps struct {
+	calls []string
+	file  []byte
+}
 
 func (c *cmdOps) SetStream(_ context.Context, agent, channel string, _ int) error {
 	c.calls = append(c.calls, "stream "+agent+" "+channel)
@@ -63,6 +67,9 @@ func (c *cmdOps) Kill(_ context.Context, name string, _ bool) (command.Killed, e
 	return command.Killed{Harvest: "h1"}, nil
 }
 func (c *cmdOps) File(_ context.Context, agent, path string) (command.File, error) {
+	if c.file != nil {
+		return command.File{Name: path, Data: c.file}, nil
+	}
 	return command.File{Name: path, Data: []byte(agent)}, nil
 }
 

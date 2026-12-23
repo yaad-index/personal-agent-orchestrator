@@ -21,7 +21,7 @@ tags: [research]
 profile:
   backend: claude-code
   startup:
-    command: "run-agent --name {name} --tools {tools} --dir {workdir}"
+    command: "run-agent --name {name} --allow {tools} --dir {workdir}"
     ready_pattern: "READY>"
     ready_timeout: 30s
   transcript:
@@ -75,7 +75,7 @@ func TestInstantiateFillsNameWorkdirAndTranscript(t *testing.T) {
 	assert.False(t, r.Profile.Provisioned)
 	assert.Equal(t, "/srv/pao/temp/tmp-a", p.Workdir)
 	assert.Equal(t, "/srv/pao/temp/tmp-a/.transcripts", p.Transcript.Path, "an empty transcript path is derived from the workdir by the backend")
-	assert.Equal(t, "run-agent --name 'tmp-a' --tools 'Read,Grep' --dir '/srv/pao/temp/tmp-a'", p.Startup.Command)
+	assert.Equal(t, "run-agent --name 'tmp-a' --allow 'Read,Grep' --dir '/srv/pao/temp/tmp-a'", p.Startup.Command)
 	assert.Equal(t, r.Tags, p.Tags)
 	assert.Empty(t, r.Profile.Name, "the recipe itself is not changed by instantiating it")
 }
@@ -109,7 +109,7 @@ func sh(t *testing.T, command string) string {
 func TestSubstitutedValuesReachTheShellAsOneLiteralWord(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "pwned")
 	nasty := "it's a dir; touch " + marker + " #"
-	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --tools {tools} --dir {workdir}`, `printf '%s|%s|%s' {name} {tools} {workdir}`, 1))
+	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `printf '%s|%s|%s' {name} {tools} {workdir}`, 1))
 	require.NoError(t, err)
 	r.Tools = []string{"Bash(git diff:*)", "x'; touch " + marker + "; '"}
 
@@ -122,7 +122,7 @@ func TestSubstitutedValuesReachTheShellAsOneLiteralWord(t *testing.T) {
 }
 
 func TestShellVariablesAreLeftAlone(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --tools {tools} --dir {workdir}`, `echo ${HOME} ${name} {name}`, 1))
+	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `echo ${HOME} ${name} {name}`, 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestShellVariablesAreLeftAlone(t *testing.T) {
 }
 
 func TestAdjacentPlaceholdersAreAllSubstituted(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --tools {tools} --dir {workdir}`, `x{name}{workdir}{tools}y`, 1))
+	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `x{name}{workdir}{tools}y`, 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -138,7 +138,7 @@ func TestAdjacentPlaceholdersAreAllSubstituted(t *testing.T) {
 }
 
 func TestSubstitutionIsSinglePass(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --tools {tools} --dir {workdir}`, `echo {tools} {name}`, 1))
+	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `echo {tools} {name}`, 1))
 	require.NoError(t, err)
 	r.Tools = []string{"{name}"}
 	p, err := r.Instantiate("a", "/w", locate)

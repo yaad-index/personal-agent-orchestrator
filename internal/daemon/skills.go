@@ -88,6 +88,9 @@ func (d skillDeliverer) deliver(p core.Profile, running bool) (sums map[string]s
 		// when it was loaded
 		return nil, nil
 	}
+	if err := checkAssignedHome(p, false); err != nil {
+		return nil, []string{fmt.Sprintf("agent %q: cannot update instructions or skills: %v", p.Name, err)}
+	}
 	if err := d.listMounts(p, running); err != nil {
 		problems = append(problems, fmt.Sprintf("agent %q: its mounted folders are not listed in %s: %v", p.Name, p.Instructions, err))
 	}

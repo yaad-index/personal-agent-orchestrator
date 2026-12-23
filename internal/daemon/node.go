@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
@@ -42,6 +43,9 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.Agen
 				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User, Stale: a.Stale,
 			}
 			if a.Profile.Node == "" {
+				if dir := a.Profile.Workdir; a.Temp == nil && filepath.IsAbs(dir) && strings.IndexFunc(dir, unicode.IsControl) == -1 {
+					na.Workdir = dir
+				}
 				na.LoginIssue = builtin.Table().LoginIssue(a.Profile)
 			}
 			if m, ok := mode(a.Profile.Name); ok {
