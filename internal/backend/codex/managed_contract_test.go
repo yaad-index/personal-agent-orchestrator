@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -32,12 +34,13 @@ func TestManagedConfiguredGate(t *testing.T) {
 			require.NoError(t, os.Chmod(home, 0700))
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
-			gate := &managedTrial{native: native, gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
-			m := &modeTrial{mode: mode, assigned: true, home: home, managedSocket: gate.socket, managed: gate.launch, verify: gate.verify}
+			gate := &managedTrial{native: native, lease: t.TempDir(), gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
+			m := &modeTrial{mode: mode, assigned: true, home: home, managedSocket: gate.socket, managedLease: gate.lease, managed: gate.launch, verify: gate.verify}
 			if mode == core.ModeAuto {
 				m.stopServer = gate.stopServer
 			}
 			runConfiguredCLI(t, "shell", nil, m)
+			require.Eventually(t, func() bool { return gate.tryLease(t) == nil }, 5*time.Second, 50*time.Millisecond)
 			// The driver killed the pane. No process in its pinned chain
 			// should still be running when the workspace is collected.
 			for _, proc := range gate.owner.bound {
@@ -57,7 +60,8 @@ func TestManagedConfiguredGate(t *testing.T) {
 // alone is insufficient and SessionStart can run after initial delivery.
 type managedTrial struct {
 	native string
-	owner  *workerPeer
+	lease  string
+	owner  *writerPeer
 	gateInspection
 }
 
@@ -83,6 +87,17 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool
 	if !m.gateInspection.verify(t.Context(), p.Workdir) {
 		return false
 	}
+	require.ErrorIs(t, m.tryLease(t), unix.EWOULDBLOCK)
+	require.False(t, m.owner.lease.heldBy(m.owner.bound[1].pid))
+	if completed {
+		// Reconnect with the original launch evidence but no cached process IDs.
+		fresh := *m.owner
+		fresh.bound = [3]processID{}
+		check := m.gateInspection
+		check.checkPeer = fresh.accepts
+		require.True(t, check.verify(t.Context(), p.Workdir))
+		require.Equal(t, m.owner.bound, fresh.bound)
+	}
 	if first {
 		// Keep the genuine socket and policy. Each bad identity must
 		// independently prevent the same inspection from succeeding.
@@ -92,10 +107,26 @@ func (m *managedTrial) verify(t *testing.T, p core.Profile, completed bool) bool
 		other = m.gateInspection
 		other.account.workspace = "other-workspace"
 		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.url += "/other"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.server = "other"
+		require.False(t, other.verify(t.Context(), p.Workdir))
+		other = m.gateInspection
+		other.config.binary = "/different/codex"
+		require.False(t, other.verify(t.Context(), p.Workdir))
 		wrong := *m.owner
-		wrong.native = wrong.pao
+		wrong.lease.path = t.TempDir()
+		wrong.lease.dir, err = os.Stat(wrong.lease.path)
+		require.NoError(t, err)
+		otherLock := acquireFixtureLease(t, wrong.lease.path)
 		check := m.gateInspection
 		check.checkPeer = wrong.accepts
+		require.False(t, check.verify(t.Context(), p.Workdir))
+		require.NoError(t, otherLock.Close())
+		wrong = *m.owner
+		wrong.native = wrong.pao
 		require.False(t, check.verify(t.Context(), p.Workdir))
 		wrong = *m.owner
 		wrong.bound[0].start++
@@ -115,6 +146,7 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	_, err := os.Lstat(system)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	dir := t.TempDir()
+	m.config = workerConfig{server: l.MCPServer, url: l.MCPURL, binary: m.native}
 	m.gate, err = launchGate(p, l)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.toml"), m.gate.policy(), 0600))
@@ -124,7 +156,10 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	require.True(t, fi.IsDir())
 	spec.Places = append(spec.Places, confine.Place{From: filepath.Dir(m.socket), At: shared, Write: true})
 	spec.PidFile = filepath.Join(t.TempDir(), "ns.pid")
-	owner := &workerPeer{pidFile: spec.PidFile}
+	owner := &writerPeer{workerPeer: workerPeer{pidFile: spec.PidFile}}
+	owner.lease.path = m.lease
+	owner.lease.dir, err = os.Lstat(m.lease)
+	require.NoError(t, err)
 	owner.native, err = os.Stat(m.native)
 	require.NoError(t, err)
 	owner.pao, err = os.Stat(pao)
@@ -133,6 +168,7 @@ func (m *managedTrial) launch(t *testing.T, p core.Profile, l backend.Launch, pa
 	m.checkPeer = owner.accepts
 	spec.Policy = &confine.Place{From: dir, At: system}
 
+	spec.ReadOnly = append(spec.ReadOnly, m.lease)
 	return confine.PaneCommand(pao, *spec, cmd)
 }
 
@@ -151,4 +187,12 @@ func (m *managedTrial) stopServer(t *testing.T, p core.Profile) {
 		_, err := os.Stat(fmt.Sprintf("/proc/%d/exe", pid))
 		return errors.Is(err, os.ErrNotExist)
 	}, 5*time.Second, 50*time.Millisecond)
+}
+
+func (m *managedTrial) tryLease(t *testing.T) error {
+	t.Helper()
+	dir, err := os.Open(m.lease)
+	require.NoError(t, err)
+	defer func() { _ = dir.Close() }()
+	return unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 }

@@ -93,11 +93,12 @@ go test -race -tags contract,spike -count=3 -v -run '^TestManagedConfiguredGate$
 
 This Linux trial runs the assigned-home auto and skip workflow with a
 private app-server and a native `codex --remote` client in tmux.
-The adapter builds both commands from the profile. It runs the native
-login check first, sends the model and permission settings to the server,
+The adapter builds both commands from the profile. The server takes
+the lease before its native login check. The adapter sends the model
+and permission settings to the server
 and waits up to 160 short polls for its socket before starting the TUI.
 The ordinary command without mounted project settings exits immediately
-for this managed launch. Only the trial selects a worker socket.
+for this managed launch. Only the trial supplies a worker socket and lease directory.
 
 Use a model the installed CLI can start without a migration prompt.
 With CLI 0.179.0 and synthetic provider responses, the managed pair of
@@ -160,6 +161,25 @@ and access to the relevant host `/proc` entries. It verifies the peer
 of PAO's inspection connection. It does not authenticate every client
 connecting to the server or persist the binding across daemon restarts.
 
+For the writer trial, install util-linux `flock` with `-F` support.
+The fixture mounts a private empty lease directory read-only and runs
+`flock -n -F` before the native login check. The shell then replaces
+itself with the server. The tmux client starts separately. The adapter
+checks the verified server's Linux `fdinfo` for an exclusive whole-file
+lock acquired by that PID on the directory recorded before launch.
+A busy directory alone cannot identify its owner.
+
+The trial checks contention before and after the edit, rejects a lock
+held by another process and reconnects after the turn with no cached
+process IDs. The client does not own the writer lock. After teardown
+the host can lock the directory again. The ordinary suite checks a
+shared lock, a missing path, a symlink and a replacement directory.
+
+This advisory lock coordinates cooperating launchers only. An independent
+CLI can ignore it. The fixture keeps the original launch evidence in
+memory and uses a synthetic login. Durable account binding, restart
+adoption and renewal restrictions remain open under #599 and #600.
+
 The adapter also calls `account/read` with `refreshToken=false` on
 the same connection after checking the hooks. The trial supplies the
 expected ChatGPT user and workspace independently of that response.
@@ -169,6 +189,22 @@ and the `https://chatgpt.com` origin. The routing field is experimental
 in the pinned CLI. This check compares the reported session identity.
 It cannot establish consent, continued provider access or exclusive
 renewal ownership. Only the trial uses this managed launch path.
+
+For this writable worker, the adapter requests `config/read` for the
+launch directory over the same connection. It checks the native ChatGPT
+provider and file store, the required local PAO MCP server and its
+bearer environment variable name, and the absence of additional servers,
+custom providers and plugins. The check compares the reported permission
+profile with the expected binary and workspace paths, requires disabled
+shell networking and verifies the shell environment, snapshots, hooks,
+memory and web search settings used by the trial.
+
+The native trial also repeats the inspection with a different expected
+server name, endpoint and binary path. Each must fail. This check covers
+the effective settings reported by Codex 0.179.0. It neither verifies the
+bearer value nor restricts operator-selected MCP servers in ordinary
+configured sessions. The existing managed hook and runtime probes still
+check actual tool execution.
 
 The build checks that shell commands receive
 neither the agent token nor the API key. The same denials, approval rules
@@ -781,6 +817,35 @@ This trial relies on synthetic routing and a responsive writer.
 It does not enforce per-role destinations in production, establish
 how long the reader will retry or test writer loss. The shared login
 remains readable by trusted worker processes. ADR 0123 still applies.
+
+Run `-run '^TestNativeTwoReaders$'` to add a second active reader.
+The model waits for all three workers to submit requests with the
+original login, including a completed build result from each reader.
+The issuer waits for two denied renewal attempts from **each** reader
+before releasing the writer's only replacement. Each reader has its
+own gate, egress route, tmux pane and workspace. The test checks one
+approval and one build per reader. Replay must yield exactly that
+worker's two prompts and two answers in the original thread.
+The same synthetic routing and trusted-worker limitations apply.
+
+### Writer exit with a completed build awaiting acknowledgment (#611)
+
+Use the #609 command with `-run '^TestNativeWriterExit$'`. The fixture
+holds the reader's second renewal connection attempt while the writer
+is stopped. It checks that the writer's lease was busy before shutdown,
+then acquires and holds the lease before allowing the reader to continue.
+No replacement writer starts. Both cases require one issuer request,
+one gate decision, one successful build marker and separate workspaces.
+
+| Writer exit point | Expected reader outcome |
+|---|---|
+| After the issuer receives the grant, before a response | The original login inode remains. The reader's transcript reports one failed turn and the same thread reports `systemError`. The normal idle check rejects it even though the reported account still matches. |
+| After replacement and a successful writer turn | The login inode changes. The same reader thread finishes with one accepted build result and returns to idle. |
+
+An unchanged file cannot establish whether the provider consumed the
+grant. The test stops there without resubmitting it or replaying the
+build. This synthetic trial does not implement production takeover,
+sign-in recovery or a guarantee about retry timing.
 
 ### Writable tools with a native login deny rule (#620)
 

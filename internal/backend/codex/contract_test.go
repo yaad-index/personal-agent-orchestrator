@@ -572,11 +572,11 @@ class TestWork(unittest.TestCase):
 		}
 	}
 	plane := control.New(driver, control.WithReady(ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
-		var socket string
+		var socket, lease string
 		if managed {
-			socket = modes.managedSocket
+			socket, lease = modes.managedSocket, modes.managedLease
 		}
-		s, err := a.command(p, l, socket)
+		s, err := a.command(p, l, socket, lease)
 		if reporting {
 			// This native server receives neither the node token nor its approval.
 			extra := ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
