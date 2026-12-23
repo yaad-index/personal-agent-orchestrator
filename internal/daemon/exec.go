@@ -21,6 +21,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
@@ -117,6 +118,18 @@ func (s *scopes) on(who access.Subject, t action.Target, unattended bool) []acti
 	return out
 }
 
+// liveScopes are the scopes of the configuration in effect, made again when a
+// reload puts a new one in effect; one call is decided on one version.
+type liveScopes func() *scopes
+
+// Reaches implements gate.Grants.
+func (l liveScopes) Reaches(who access.Subject, t action.Target) bool { return l().Reaches(who, t) }
+
+// Scope implements gate.Grants.
+func (l liveScopes) Scope(who access.Subject, cmds []action.Command, unattended bool) action.Outcome {
+	return l().Scope(who, cmds, unattended)
+}
+
 // Reaches implements gate.Grants.
 func (s *scopes) Reaches(who access.Subject, t action.Target) bool {
 	return len(s.on(who, t, false)) > 0
@@ -164,9 +177,10 @@ type runner interface {
 
 // execer runs an exec call's command once the gate has allowed it.
 type execer struct {
-	o config.Orchestrator
+	// o is the configuration in effect: its hosts and its tags' exec blocks.
+	o orchestrator
 	// scopes are who reaches which host, checked again at the run.
-	scopes *scopes
+	scopes gate.Grants
 	runner runner
 	// node is who and where pao runs, read at each run so an address the
 	// node gains since start counts: a run never reaches it as pao's own
@@ -273,7 +287,7 @@ func readScript(dir, name string) ([]byte, error) {
 var _ mcpsrv.Exec = (*execer)(nil)
 
 // Tools lists the exec tool.
-func (e *execer) Tools() []upstream.Tool { return execTools(e.o) }
+func (e *execer) Tools() []upstream.Tool { return execTools(e.o()) }
 
 // Run runs a prepared call's command on the host it names, as that host's
 // user, with the script's held bytes on its stdin when it runs one. The gate
@@ -291,7 +305,7 @@ func (e *execer) Run(ctx context.Context, who access.Subject, tool string, p mcp
 	if !e.scopes.Reaches(who, t) {
 		return execError(notReached(t)), nil
 	}
-	conn, ok := e.o.Hosts[t.String()]
+	conn, ok := e.o().Hosts[t.String()]
 	if !ok {
 		return execError(fmt.Sprintf("the node does not say how to connect to %s", t)), nil
 	}

@@ -423,7 +423,7 @@ func TestAnAutoAgentsSSHDirectoryIsPutAtItsHomesSSH(t *testing.T) {
 	// The key is read as the daemon's own plane reads it.
 	built := newEgressPlane(node, e.self, nil, t.TempDir(), "", nil).drv
 	e.drv.Secrets, e.drv.SSHKey = built.Secrets, built.SSHKey
-	e.ssh = sshOf(node, e.self)
+	e.ssh = sshOf(fixed(node), e.self)
 
 	cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
 	require.NoError(t, err)
@@ -596,7 +596,7 @@ func TestDriverSettingsRejectUnsafePaths(t *testing.T) {
 			case "undeclared":
 				project.Dir = "project"
 			case "mount":
-				e.mounts = newTagMounts(config.Orchestrator{Tags: map[string]config.Bundle{"data": {Mounts: []config.TagMount{{Folder: target, Mode: config.MountReadWrite, At: ".driver/data"}}}}})
+				e.mounts = newTagMounts(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"data": {Mounts: []config.TagMount{{Folder: target, Mode: config.MountReadWrite, At: ".driver/data"}}}}}))
 				p.Tags = []string{"data"}
 			}
 			_, _, err := e.wrapStart(p, backend.Start{Command: "inline", Project: project})
@@ -704,7 +704,7 @@ func TestRecipeMasks(t *testing.T) {
 				require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(p.Workdir, ".extra")))
 			case "mount":
 				masks = []string{".extra"}
-				e.mounts = newTagMounts(config.Orchestrator{Tags: map[string]config.Bundle{"team": {Mounts: []config.TagMount{{Folder: t.TempDir(), Mode: config.MountReadWrite, At: ".extra/skills"}}}}})
+				e.mounts = newTagMounts(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"team": {Mounts: []config.TagMount{{Folder: t.TempDir(), Mode: config.MountReadWrite, At: ".extra/skills"}}}}}))
 				p.Tags = []string{"team"}
 			case "duplicate":
 				masks = []string{".extra", ".extra"}

@@ -46,3 +46,6 @@ func TestTheGateReadsTheSettingsOfTheConfigurationInEffect(t *testing.T) {
 	assert.Equal(t, hostexec.Caps{Timeout: time.Second, MaxOutput: 7, Concurrent: 3}, execCaps(live)())
 	assert.Contains(t, launchFor(live, "/bin/pao", "/home/a")().Hook, "--within=2m30s", "an agent starting now waits by the ask timeout in effect")
 }
+
+// fixed is an orchestrator that is always o.
+func fixed(o config.Orchestrator) orchestrator { return func() config.Orchestrator { return o } }

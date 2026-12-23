@@ -167,7 +167,7 @@ func testExecer(r runner, ips ...string) (*execer, *bytes.Buffer) {
 	var log bytes.Buffer
 	o := web1Conf()
 	return &execer{
-		o:      o,
+		o:      fixed(o),
 		scopes: newScopes(o, carrying(map[string][]string{"bee": {"web1"}}), nil),
 		runner: r,
 		node:   func() config.Node { return config.Node{} },
@@ -266,11 +266,11 @@ func TestAnExecRunNeverReachesThisNodeAsPaosOwnUser(t *testing.T) {
 // as makes web1 reachable as user too, under the same scope.
 func as(e *execer, user string) {
 	t := user + "@web1"
-	e.o.Hosts[t] = e.o.Hosts["deploy@web1"]
-	sc := *e.o.Tags["web1"].Exec
+	e.o().Hosts[t] = e.o().Hosts["deploy@web1"]
+	sc := *e.o().Tags["web1"].Exec
 	sc.Hosts = append(slices.Clone(sc.Hosts), t)
-	e.o.Tags["web1"] = config.Bundle{Exec: &sc}
-	e.scopes = newScopes(e.o, carrying(map[string][]string{"bee": {"web1"}}), nil)
+	e.o().Tags["web1"] = config.Bundle{Exec: &sc}
+	e.scopes = newScopes(e.o(), carrying(map[string][]string{"bee": {"web1"}}), nil)
 }
 
 func TestAnExecRunThatCannotStartIsAnErrorWithNoRun(t *testing.T) {
@@ -312,9 +312,9 @@ func TestAHostThatIsAnAddressIsNotLookedUp(t *testing.T) {
 	r := &fakeRunner{}
 	e, _ := testExecer(r)
 	e.lookup = func(context.Context, string) ([]net.IP, error) { t.Fatal("looked up"); return nil, nil }
-	e.o.Hosts["deploy@10.1.2.3"] = e.o.Hosts["deploy@web1"]
-	e.o.Tags["web1"].Exec.Hosts = append(e.o.Tags["web1"].Exec.Hosts, "deploy@10.1.2.3")
-	e.scopes = newScopes(e.o, carrying(map[string][]string{"bee": {"web1"}}), nil)
+	e.o().Hosts["deploy@10.1.2.3"] = e.o().Hosts["deploy@web1"]
+	e.o().Tags["web1"].Exec.Hosts = append(e.o().Tags["web1"].Exec.Hosts, "deploy@10.1.2.3")
+	e.scopes = newScopes(e.o(), carrying(map[string][]string{"bee": {"web1"}}), nil)
 	_, err := e.Run(context.Background(), access.Agent("bee"), "exec", mcpsrv.Prepared{Args: json.RawMessage(`{"command":"uptime","host":"deploy@10.1.2.3"}`)})
 	require.NoError(t, err)
 	assert.Equal(t, "10.1.2.3", r.runs[0].Address)

@@ -35,6 +35,20 @@ type standing struct {
 	toolTags map[string][]string
 }
 
+// liveStanding is the standing authorization of the configuration in
+// effect: the tags it clears and the tags of each tool it offers.
+type liveStanding func() *standing
+
+// Covers implements gate.Standing.
+func (l liveStanding) Covers(ctx context.Context, agent, tool string) (gate.Coverage, string) {
+	return l().Covers(ctx, agent, tool)
+}
+
+// standingIn is the standing authorization of the configuration in effect.
+func standingIn(live *config.Live, runs standingRuns, pause func(ctx context.Context, id, tag string)) liveStanding {
+	return liveStanding(perConfig(live, func(o config.Orchestrator) *standing { return standingFor(o, runs, pause) }))
+}
+
 // standingFor is the node's standing authorization: over every tool pao
 // offers by tag, an upstream server's and the exec tool alike.
 func standingFor(o config.Orchestrator, runs standingRuns, pause func(ctx context.Context, id, tag string)) *standing {

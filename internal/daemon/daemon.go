@@ -159,6 +159,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	defer stopRun()
 	// The configuration in effect, which a reload replaces (ADR-0120).
 	live := config.NewLive(cfg)
+	orch := orchestrator(live.Orchestrator)
 	// Agents run under a tmux server this process starts, and a session inherits
 	// the server's environment. The operator's token must not be in it: an agent
 	// could otherwise read it from its own environment and speak as the operator.
@@ -360,13 +361,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// A secret with tags is put into an agent's calls only while the agent
 	// carries one of them, read at each request (ADR-0109).
 	egressPl.drv.Carries = carried
-	egressPl.drv.SSHHosts = func(agent string) []string { return cfg.Orchestrator.SSHHosts(carried(agent)) }
+	egressPl.drv.SSHHosts = sshHostsIn(orch, carried)
 	egressPl.home, _ = os.UserHomeDir()
 	egressPl.binds = func(p core.Profile) (rw, ro []string) { return drivers.HomeBinds(p, egressPl.home) }
 	egressPl.kept = keptDirs
-	egressPl.mode = modeOf(reg, cfg.Orchestrator.Tags)
-	egressPl.ssh = sshOf(cfg.Orchestrator, opts.Self)
-	egressPl.mounts = newTagMounts(cfg.Orchestrator)
+	egressPl.mode = modeOf(reg, orch)
+	egressPl.ssh = sshOf(orch, opts.Self)
+	egressPl.mounts = newTagMounts(orch)
 	egressPl.hides = func(p core.Profile) []string { return drivers.HomeHides(p, egressPl.home) }
 	egressPl.unconfined = drivers.CheckUnconfined
 	if err := egressPl.sweep(); err != nil {
@@ -409,7 +410,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			// Its tags give it one memory folder at most, or it does not start
 			// (ADR-0116 points 2 and 4).
-			memory, err := cfg.Orchestrator.MemoryFolder(p.Tags)
+			memory, err := memoryIn(orch)(p.Tags)
 			if err != nil {
 				return "", nil, err
 			}
@@ -671,19 +672,21 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The task an agent runs is known once the task service is; the scopes
 	// read it only when a call is made.
 	var taskTags func(agent string) ([]string, bool)
-	execScopes := newScopes(cfg.Orchestrator, auth, func(agent string) ([]string, bool) {
-		if taskTags == nil {
-			return nil, false
-		}
-		return taskTags(agent)
-	})
+	execScopes := liveScopes(perConfig(live, func(o config.Orchestrator) *scopes {
+		return newScopes(o, auth, func(agent string) ([]string, bool) {
+			if taskTags == nil {
+				return nil, false
+			}
+			return taskTags(agent)
+		})
+	}))
 	// An agent's own files, in its working directory and its inbox, are its
 	// own (ADR-0085, ADR-0086).
 	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids),
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
 	gt := &gate.Gate{Policy: policy, Asker: pending, Live: gateSettings(live),
 		Grants: execScopes, Owned: owned,
-		Mode: egressPl.modeInEffect(modeOf(reg, cfg.Orchestrator.Tags)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
+		Mode: egressPl.modeInEffect(modeOf(reg, orch)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
 	// An upstream's confirmation forms are put to the operator as the gate's
 	// questions, for this once alone (ADR-0103).
 	for _, u := range upstreams {
@@ -705,7 +708,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
 	check := tempProfileCheck(cfg.Orchestrator)
 	mgr := &temp.Manager{
-		Loosens:  loosens(cfg.Orchestrator.Tags),
+		Loosens:  loosens(orch),
 		Registry: reg, Plane: rt, Starter: router, Channels: bindings{layer, output.views, saved},
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
 		Sessions: rt.Sessions,
@@ -758,7 +761,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}},
 	}
 	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
-		HasSecret: taskHasSecret(cfg.Orchestrator), SecretTags: taskSecretTags(cfg.Orchestrator), TaskAdmin: cfg.Orchestrator.TaskAdmin,
+		HasSecret: taskHasSecret(cfg.Orchestrator), SecretTags: taskSecretTags(cfg.Orchestrator), TaskAdmin: taskAdminIn(orch),
 		Priorities: taskPriorities(cfg.Orchestrator)}
 	output.tasks = tasks
 	for _, n := range cfg.Orchestrator.Priorities.Notes() {
@@ -768,7 +771,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		t, ok := tasks.RunOf(agent)
 		return t.Tags, ok
 	}
-	execs := &execer{o: cfg.Orchestrator, scopes: execScopes, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
+	execs := &execer{o: orch, scopes: execScopes, runner: runner, node: config.ThisNode, lookup: lookupIP, log: slog.Default(),
 		workdir: func(agent string) (string, bool) {
 			p, _, ok := reg.Lookup(agent)
 			return p.Workdir, ok
@@ -856,7 +859,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// request's delivery starts it again.
 		layer.SetGovernorReset(func(ctx context.Context) error { return life.Stop(ctx, g) })
 	}
-	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, cfg.Orchestrator.Tags, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}})
+	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -876,7 +879,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}()
 	// A task's standing authorization (ADR-0062), set before any surface
 	// serves, so no call is decided without it.
-	gt.Standing = standingFor(cfg.Orchestrator, tasks, dispatcher.PauseRun)
+	gt.Standing = standingIn(live, tasks, dispatcher.PauseRun)
 	runOfTasks := tasks.RunOf
 	runOf.Store(&runOfTasks)
 	notifyLabel := cmp.Or(cfg.Orchestrator.NotifyLabel, config.DefaultNotifyLabel)
@@ -948,7 +951,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		files = profiles
 	}
 	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithRecipe(recipeOf(cfg.Orchestrator, reg, mgr)))
-	modes := modeView(reg, cfg.Orchestrator.Tags, egressPl.confinedNow)
+	modes := modeView(reg, orch, egressPl.confinedNow)
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modes}))
 	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
 		unmount: func(ctx context.Context, agent string, tags []string) {
@@ -968,7 +971,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			tellOperators(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
 		},
-		memory:   cfg.Orchestrator.MemoryFolder,
+		memory:   memoryIn(orch),
 		remember: memoryLoss{reg: reg, pause: dispatcher.PauseRunOf, restart: life.restartSession, tell: tellOperators}.lost}))
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{tasks}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
 		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),

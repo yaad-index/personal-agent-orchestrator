@@ -114,7 +114,7 @@ func TestModeOfIsTheNarrowestOfTheAgentsFileAndItsTagsNow(t *testing.T) {
 	require.NoError(t, reg.Add(core.Profile{Name: "a", Tags: []string{"x"}, Mode: core.ModeAuto}))
 	require.NoError(t, reg.Add(core.Profile{Name: "b", Tags: []string{"fast"}}))
 	require.NoError(t, reg.Add(core.Profile{Name: "c"}))
-	mode := modeOf(reg, map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModeAsk}, "x": {}})
+	mode := modeOf(reg, fixed(config.Orchestrator{Tags: map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModeAsk}, "x": {}}}))
 
 	assert.Equal(t, core.ModeAuto, mode("a"))
 	assert.Equal(t, core.ModeAuto, mode("b"), "a tag carries it")
@@ -131,7 +131,7 @@ func TestModeViewNamesTheTagsTheModeInEffectIsTakenFrom(t *testing.T) {
 	require.NoError(t, reg.Add(core.Profile{Name: "narrowed", Tags: []string{"fast", "slow", "look", "look2"}, Mode: core.ModeAuto}))
 	require.NoError(t, reg.Add(core.Profile{Name: "bytag", Tags: []string{"fast"}}))
 	require.NoError(t, reg.Add(core.Profile{Name: "asks", Tags: []string{"slow"}}))
-	view := modeView(reg, map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModeAsk}, "look": {Mode: core.ModePlan}, "look2": {Mode: core.ModePlan}, "x": {}}, func(string) bool { return true })
+	view := modeView(reg, fixed(config.Orchestrator{Tags: map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModeAsk}, "look": {Mode: core.ModePlan}, "look2": {Mode: core.ModePlan}, "x": {}}}), func(string) bool { return true })
 
 	for agent, want := range map[string]local.AgentModeJSON{
 		"own":      {Set: "auto", Mode: "auto"},
@@ -157,14 +157,14 @@ func TestOnlyACallOfPaosOwnToolAtTheHookIsRejudged(t *testing.T) {
 }
 
 func TestATagCarryingAutoIsNamed(t *testing.T) {
-	l := loosens(map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModePlan}})
+	l := loosens(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModePlan}}}))
 	tag, ok := l([]string{"slow", "fast"})
 	assert.True(t, ok)
 	assert.Equal(t, "fast", tag)
-	l = loosens(map[string]config.Bundle{"fast": {Mode: core.ModeSkip}})
+	l = loosens(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"fast": {Mode: core.ModeSkip}}}))
 	_, ok = l([]string{"fast"})
 	assert.True(t, ok, "skip too")
-	l = loosens(map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModePlan}})
+	l = loosens(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModePlan}}}))
 	_, ok = l([]string{"slow", "other"})
 	assert.False(t, ok, "a tag that narrows is not")
 }
