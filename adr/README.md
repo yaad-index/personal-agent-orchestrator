@@ -80,6 +80,7 @@ A superseded ADR is never edited or deleted: it keeps a **Superseded-by** header
 - [0122 — An agent's runtime uses the backend adapter and the shared control plane](0122-agent-runtime-through-the-backend-adapter.md) (#575)
 - [0123 — Keep concurrent temporary agents off a shared Codex login](0123-subscription-authorization-for-temporary-agents.md) (#598)
 - [0125 — Egress passes by default; the proxy injects credentials and blocks only by rule](0125-egress-passes-by-default-the-proxy-injects-and-blocks-by-rule.md) (#665)
+- [0126 — A trigger fires a task; a question parks it, and an unresponsive one-off gives it back](0126-a-trigger-fires-a-task-a-question-parks-it.md) (supersedes 0060; #760)
 
 ## Planned (one ADR each, broad spine first then detail)
 - **0017** — Mesh transport + the cross-node gaps (gRPC over mutual TLS, pinned node keys; extends 0013)
@@ -112,4 +113,3 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 
 - [0121 — Running and temporary agents are one launchable instance](0121-running-and-temporary-agents-are-one-launchable-instance.md)
 - [0124 — Serialize temporary Codex workers per subscription](0124-serialized-codex-workers.md) (#624)
-- [0126 — A trigger fires a task; a question parks it, and an unresponsive one-off gives it back](0126-a-trigger-fires-a-task-a-question-parks-it.md) (supersedes 0060; #760)
