@@ -1244,6 +1244,7 @@ func (f *followers) Follow(p core.Profile) {
 	path := expandPath(p.Transcript.Path)
 	m := &mirror.Mirror{
 		Reader:  f.reader(p, path),
+		History: func(file string) func([]byte) { return f.reportHistory(p, file) },
 		Poll:    f.poll,
 		OnError: func(err error) { slog.Warn("transcript read error", "agent", p.Name, "error", err) },
 	}
@@ -1251,12 +1252,12 @@ func (f *followers) Follow(p core.Profile) {
 	f.wg.Add(1)
 	go func() {
 		defer f.wg.Done()
-		err := m.Follow(ctx, path, mirror.FromEnd, func(e core.Entry) {
+		err := m.FollowFile(ctx, path, mirror.FromEnd, func(file string, e core.Entry) {
 			// Any line the agent writes is activity, shown to the human or not.
 			f.reg.Touch(p.Name, time.Now(), false)
 			if e.Kind == core.KindOther && e.IsError && !e.Sidechain {
 				if f.tasks != nil {
-					key := backends.Table().FailedTurn(p, e)
+					key := backends.Table().FailedTurn(p, m.Reader, file, e)
 					if err := f.tasks.NoteInterruption(p.Name, key); err != nil {
 						slog.Warn("could not record interrupted task", "agent", p.Name, "error", err)
 					}
@@ -1285,6 +1286,46 @@ func (f *followers) Follow(p core.Profile) {
 			defer f.wg.Done()
 			f.watch(ctx, p)
 		}()
+	}
+}
+
+// Reconcile only the task log. Replaying a historical entry through the
+// live reader would also update budgets, activity and channel output.
+func (f *followers) reportHistory(p core.Profile, file string) func([]byte) {
+	turns, ok := backends.Table()[p.Backend].(backend.TaskTurns)
+	rd := readers[p.Transcript.Format]
+	locator, bound := rd.(core.TranscriptLocator)
+	if !ok || f.tasks == nil || !bound {
+		return nil
+	}
+	keys, err := f.tasks.ReportedTurns(p.Name)
+	if err != nil {
+		slog.Warn("could not load reported turns", "agent", p.Name, "error", err)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return func(line []byte) {
+		if len(keys) == 0 {
+			return
+		}
+		entries, err := rd.Parse(line)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if !e.IsError {
+				continue
+			}
+			key := turns.FailedTurn(p, locator, file, e)
+			if !keys[key] {
+				continue
+			}
+			if err := f.tasks.NoteInterruption(p.Name, key); err != nil {
+				slog.Warn("could not record interrupted task", "agent", p.Name, "error", err)
+			}
+			delete(keys, key)
+		}
 	}
 }
 

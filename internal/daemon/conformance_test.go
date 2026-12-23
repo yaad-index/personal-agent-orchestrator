@@ -385,6 +385,15 @@ echo "$PWD" > "mounted/$PAO_AGENT"
 }
 
 func TestReportedTurnFailureAfterAdoption(t *testing.T) {
+	checkReportedFailure(t, false)
+}
+
+func TestReportedTurnFailureDuringDowntime(t *testing.T) {
+	checkReportedFailure(t, true)
+}
+
+func checkReportedFailure(t *testing.T, offline bool) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
@@ -413,13 +422,21 @@ func TestReportedTurnFailureAfterAdoption(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, before.ReportTurn)
 	pid := panePID(t, n, p.Name)
-	n.restartInPlace(t)
-	require.Equal(t, pid, panePID(t, n, p.Name))
+	if offline {
+		n.stop(t)
+	} else {
+		n.restartInPlace(t)
+		require.Equal(t, pid, panePID(t, n, p.Name))
+	}
 	f, err := os.OpenFile(files[0], os.O_APPEND|os.O_WRONLY, 0600)
 	require.NoError(t, err)
 	_, err = f.WriteString(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"` + turn + `","error":{"message":"private diagnostic"}}}` + "\n")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
+	if offline {
+		n.runAt(t, strings.TrimPrefix(n.url, "http://"))
+		require.Equal(t, pid, panePID(t, n, p.Name))
+	}
 	require.Eventually(t, func() bool {
 		got, _, err := store.Get(id)
 		return err == nil && got.Status == task.Running && len(got.Log) == len(before.Log)+1 && strings.Contains(got.Log[len(before.Log)].Text, "ended in error")
