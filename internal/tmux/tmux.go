@@ -92,6 +92,13 @@ func (d *Driver) HasSession(ctx context.Context, agent string) (bool, error) {
 	return false, err
 }
 
+// SessionLabel reads the launch label passed to NewSession. Older
+// sessions have no label. Read only this value from the environment.
+func (d *Driver) SessionLabel(ctx context.Context, agent string) (string, error) {
+	out, err := d.run(ctx, nil, "display-message", "-p", "-t", pane(agent), "#{PAO_SESSION_LABEL}")
+	return strings.TrimSuffix(string(out), "\n"), err
+}
+
 // Sessions lists the agents that have a session on this server. A server
 // that is not running has none.
 func (d *Driver) Sessions(ctx context.Context) ([]string, error) {
