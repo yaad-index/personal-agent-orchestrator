@@ -379,6 +379,9 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			// included, where its profile does not give its own (#179).
 			p = p.WithToolDefaults(cfg.Orchestrator.ProfileDefaults.Tools)
 			l := launch.For(p)
+			if u := mcpURL.Load(); u != nil {
+				l.MCPURL = *u
+			}
 			// Its tags give it one memory folder at most, or it does not start
 			// (ADR-0116 points 2 and 4).
 			memory, err := cfg.Orchestrator.MemoryFolder(p.Tags)
@@ -409,7 +412,7 @@ func Run(ctx context.Context, cfg *config.Config, token string, opts Options) er
 			if err := secrets.Sync(p.Name, fileSecrets.granted(carried(p.Name))); err != nil {
 				slog.Warn("an agent's file-held secrets could not all be put in place", "agent", p.Name, "error", err)
 			}
-			command, env, err := egressPl.wrap(p, s.Command, s.Env)
+			command, env, err := egressPl.wrapStart(p, s)
 			if err != nil {
 				return "", nil, err
 			}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
@@ -28,6 +30,24 @@ func (h *nodeRuntime) Sessions(ctx context.Context) ([]string, error) {
 	return h.sessions(ctx)
 }
 
+// The node has already created its state directory. Create only the two
+// assigned components and never follow a replacement link on restart.
+func prepareAssignedHome(dir string) error {
+	for _, path := range []string{filepath.Dir(dir), dir} {
+		if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+			return err
+		}
+		fi, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
+			return fmt.Errorf("expected a private agent directory at %q", path)
+		}
+	}
+	return nil
+}
+
 // Launch attaches output before starting the process. Adoption calls Follow
 // directly, so it neither writes skills nor runs the startup command again.
 func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
@@ -38,6 +58,11 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	}
 	if err := checkProfile(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
+	}
+	if p.AssignedHome {
+		if err := prepareAssignedHome(p.Workdir); err != nil {
+			return fmt.Errorf("agent %q: %w", p.Name, err)
+		}
 	}
 	if err := builtin.Table().BindTranscript(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)

@@ -231,7 +231,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	renewed := rand.Text()
 	var expired, rejected, recovered atomic.Bool
 	var attempts, calls atomic.Int32
-	if modes != nil {
+	if modes != nil && shell {
 		// Precede the existing patch/build sequence with a red action.
 		calls.Store(-2)
 	} else if shell {
@@ -305,6 +305,19 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			respondToProxy(t, w, r, calls.Add(1), trial)
 			return
 		}
+		if modes != nil {
+			var req struct{ Model string }
+			// Keep native title requests out of the foreground tool sequence.
+			if err := json.Unmarshal([]byte(modelRequest(t, r)), &req); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.Model != "gpt-6.1-sol" {
+				writeFixtureReply(w, "background")
+				return
+			}
+		}
 		if reporting {
 			respondToReport(w, calls.Add(1))
 			return
@@ -371,6 +384,8 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	p, l := fixture(t, home)
 	if modes != nil {
 		p.Mode = modes.mode
+		p.AssignedHome = modes.assigned
+		l.MCPURL = server.URL + "/mcp"
 		p.Workdir = filepath.Join(home, "work")
 		require.NoError(t, os.MkdirAll(p.Workdir, 0700))
 		p.Transcript.Path = Adapter{}.TranscriptDir(home, p.Workdir)
@@ -391,6 +406,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		env = injectedEnv(t, p.Name, providerKey, responses, &fills)
 	} else if native {
 		p.Startup.Command = "codex -c forced_login_method=chatgpt"
+		if modes != nil {
+			p.Startup.Command += " --model gpt-6.1-sol"
+		}
 		if mode == "workspace" || mode == "schedule" {
 			p.Account, p.WorkspaceID = "team", workspace
 		}
@@ -474,7 +492,7 @@ class TestWork(unittest.TestCase):
 		ln, err := gate.Listen(sock)
 		require.NoError(t, err)
 		g := &gate.Gate{Policy: policy}
-		if modes != nil {
+		if modes != nil && shell {
 			modes.configure(t, g, p)
 		}
 		handler := (&gate.Server{Gate: g}).Handler()
@@ -507,12 +525,16 @@ class TestWork(unittest.TestCase):
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	plane := control.New(driver, control.WithReady(a.Ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
-		if err == nil && modes != nil {
-			s.Command = modes.wrap(p, pao, s.Command)
-		}
 		if reporting {
 			// This native server receives neither the node token nor its approval.
-			s.Command += ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
+			extra := ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
+			s.Command += extra
+			if s.Project != nil {
+				s.Project.Command += extra
+			}
+		}
+		if err == nil && modes != nil {
+			s.Command = modes.wrap(t, p, pao, s)
 		}
 		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
