@@ -197,6 +197,10 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	rotation := mode == "updated" || mode == "pinned" || mode == "single-writer"
 	reading := mode == "skills" || mode == "skills-api"
 	shell := mode == "shell" || mode == "shell-api"
+	source := "source"
+	if shell && modes != nil && modes.assigned {
+		source = "project/source"
+	}
 	reporting := mode == "report" || mode == "report-api"
 	exclusionTrial := strings.HasPrefix(mode, "exclude")
 	editing := exclusionTrial || trial != nil || reporting || shell || mode == "edit" || mode == "edit-api"
@@ -234,6 +238,10 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	if modes != nil && shell {
 		// Precede the existing patch/build sequence with a red action.
 		calls.Store(-2)
+		if modes.assigned {
+			// Native patching and shell commands must both respect a read-only mount.
+			calls.Store(-3)
+		}
 	} else if shell {
 		// Start at call zero with a patch consumed by the authorized build.
 		calls.Store(-1)
@@ -328,11 +336,14 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		}
 		if editing {
 			switch i := calls.Add(1); i {
+			case -2:
+				writeEditCall(w, 10, "reference/forbidden")
+				return
 			case -1:
 				writeShellCall(w, 9, "touch restricted")
 				return
 			case 0:
-				writeEditCall(w, i, "source")
+				writeEditCall(w, i, source)
 				return
 			case 1, 2, 3, 4, 5, 6, 7:
 				if i == 6 {
@@ -483,8 +494,15 @@ class TestWork(unittest.TestCase):
             Path(%q).read_bytes()
         with self.assertRaises(OSError):
             Path(%q).touch()
-        Path("allowed").write_text(Path("source").read_text())
-`, private, outside)
+        Path("allowed").write_text(Path(%q).read_text())
+`, private, outside, source)
+			if modes != nil && modes.assigned {
+				script += `        self.assertEqual(Path("reference/input").read_text(), "fixture")
+        with self.assertRaises(OSError):
+            Path("reference/input").write_text("overwritten")
+        Path("project/result").write_text(Path("allowed").read_text())
+`
+			}
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "test_work.py"), []byte(script), 0600))
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "Makefile"), []byte("test:\n\tpython3 -m unittest test_work\nchanged:\n\ttouch changed\n"), 0600))
 		}
