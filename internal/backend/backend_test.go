@@ -131,3 +131,19 @@ func TestATurnedOffToolIsRefusedOnABackendThatCannotTurnItOff(t *testing.T) {
 	require.NoError(t, tb.Check(with("p", &none)), "an empty list asks nothing of the backend")
 	require.NoError(t, tb.Check(with("p", nil)))
 }
+
+type withProject struct{ partial }
+
+func (withProject) KeptDirs() []string { return []string{".own"} }
+func (withProject) Command(_ core.Profile, l Launch) (Start, error) {
+	return Start{Command: "normal", Project: &ProjectSettings{Dir: l.MCPServer, Command: "mounted"}}, nil
+}
+
+func TestProjectUsesOnlyItsAdaptersDirectory(t *testing.T) {
+	table := Table{"first": withProject{}}
+	p := profile("first", all...)
+	_, err := table.Command(p, Launch{MCPServer: ".other"})
+	require.ErrorContains(t, err, "selected adapter")
+	_, err = table.Command(p, Launch{MCPServer: ".own"})
+	require.NoError(t, err)
+}
