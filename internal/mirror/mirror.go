@@ -38,9 +38,12 @@ type Mirror struct {
 	// OnError receives a line the reader could not parse. The line is skipped
 	// and following continues. May be nil.
 	OnError func(error)
-	// History optionally selects a callback for complete lines skipped by
-	// FromEnd. Returning nil skips the scan. Live readers see only new lines.
-	History func(file string) func([]byte)
+	// History optionally selects a callback for entries skipped by
+	// FromEnd. Returning nil skips the scan.
+	History func(file string) func(core.Entry)
+	// BacklogReader parses history without the live reader's side effects.
+	// Nil uses Reader.
+	BacklogReader core.TranscriptReader
 	// CaughtUp runs once after history and before the first live entry.
 	// An absent transcript has zero modification time. An unresolved
 	// selection delays the callback until the locator can decide.
@@ -217,6 +220,10 @@ func (m *Mirror) history(ctx context.Context, file string) (int64, []byte, time.
 	if visit == nil {
 		return end, nil, fi.ModTime(), nil
 	}
+	reader := m.BacklogReader
+	if reader == nil {
+		reader = m.Reader
+	}
 	r := bufio.NewReader(io.LimitReader(f, end))
 	for ctx.Err() == nil {
 		line, err := r.ReadBytes('\n')
@@ -226,7 +233,7 @@ func (m *Mirror) history(ctx context.Context, file string) (int64, []byte, time.
 		if err != nil {
 			return 0, nil, time.Time{}, err
 		}
-		visit(line[:len(line)-1])
+		m.parseLine(reader, line[:len(line)-1], visit)
 	}
 	return end, nil, fi.ModTime(), nil
 }
@@ -268,17 +275,17 @@ func (m *Mirror) readNew(file string, off int64, pending []byte, emit func(core.
 		if b != '\n' {
 			continue
 		}
-		m.parseLine(buf[start:i], emit)
+		m.parseLine(m.Reader, buf[start:i], emit)
 		start = i + 1
 	}
 	return off, append([]byte(nil), buf[start:]...), nil
 }
 
-func (m *Mirror) parseLine(line []byte, emit func(core.Entry)) {
+func (m *Mirror) parseLine(reader core.TranscriptReader, line []byte, emit func(core.Entry)) {
 	if len(line) == 0 {
 		return
 	}
-	entries, err := m.Reader.Parse(line)
+	entries, err := reader.Parse(line)
 	if err != nil {
 		if m.OnError != nil {
 			m.OnError(err)

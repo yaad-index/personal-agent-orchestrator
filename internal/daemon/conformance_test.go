@@ -528,20 +528,20 @@ func TestReportedTurnUsesSelectedSession(t *testing.T) {
 	require.Equal(t, key(active), builtin.Table().FailedTurn(p, live, file, entries[0]))
 	// Simulate a launch change between parsing the old batch and handling it.
 	require.Empty(t, builtin.Table().FailedTurn(p, live, oldFile, entries[0]))
-	f.reportHistory(p, live, oldFile, nil)(line)
+	f.reportHistory(p, live, oldFile, nil)(entries[0])
 	history := f.reportHistory(p, live, file, nil)
 	require.NotNil(t, history)
 	rd.file = ""
 	require.Empty(t, builtin.Table().FailedTurn(p, live, file, entries[0]))
-	history(line)
+	history(entries[0])
 	for _, id := range ids {
 		got, _, err := store.Get(id)
 		require.NoError(t, err)
 		require.Empty(t, got.Log)
 	}
 	rd.file = file
-	history(line)
-	history(line)
+	history(entries[0])
+	history(entries[0])
 	for i, id := range ids {
 		got, _, err := store.Get(id)
 		require.NoError(t, err)

@@ -124,11 +124,11 @@ func TestHistoryEndsAtLiveOffset(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	var history, live []string
-	m := Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(file string) func([]byte) {
+	m := Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(file string) func(core.Entry) {
 		require.Equal(t, path, file)
 		// The boundary must already be fixed when reconciliation starts.
 		appendTo(t, path, "tial\nnew\n")
-		return func(line []byte) { history = append(history, string(line)) }
+		return func(e core.Entry) { history = append(history, e.Text) }
 	}}
 	require.NoError(t, m.Follow(ctx, path, FromEnd, func(e core.Entry) {
 		live = append(live, e.Text)
@@ -301,9 +301,9 @@ func TestFromEndDistinguishesUnresolvedFromAbsent(t *testing.T) {
 			var history, live []string
 			m := Mirror{Reader: &retryLocator{first: tc.first}, Poll: pollEvery,
 				OnError: func(err error) { require.ErrorIs(t, err, tc.first) },
-				History: func(file string) func([]byte) {
+				History: func(file string) func(core.Entry) {
 					appendTo(t, file, "new\n")
-					return func(line []byte) { history = append(history, string(line)) }
+					return func(e core.Entry) { history = append(history, e.Text) }
 				}}
 			require.NoError(t, m.Follow(ctx, path, FromEnd, func(e core.Entry) {
 				live = append(live, e.Text)
@@ -344,11 +344,11 @@ func TestHistoryRotationKeepsFollowing(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	var live []string
-	m := Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(file string) func([]byte) {
+	m := Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(file string) func(core.Entry) {
 		require.Equal(t, first, file)
 		require.NoError(t, os.Remove(first))
 		appendTo(t, second, "next\n")
-		return func(line []byte) { require.Equal(t, "old", string(line)) }
+		return func(e core.Entry) { require.Equal(t, "old", e.Text) }
 	}}
 	require.NoError(t, m.Follow(ctx, dir, FromEnd, func(e core.Entry) {
 		live = append(live, e.Text)
@@ -365,7 +365,7 @@ func TestFollowFromEndHandsWhatWasThereToTheBacklog(t *testing.T) {
 
 	s, backlog := &sink{}, &sink{}
 	caught := make(chan time.Time, 2)
-	m := &Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(string) func([]byte) { return func(line []byte) { backlog.emit(core.Entry{Text: string(line)}) } }, CaughtUp: func(at time.Time) {
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(string) func(core.Entry) { return backlog.emit }, CaughtUp: func(at time.Time) {
 		assert.Equal(t, []string{"old", "older"}, backlog.texts(), "the backlog comes first")
 		caught <- at
 	}}
@@ -412,9 +412,9 @@ func TestFollowCatchesUpBeforeAnythingWrittenDuringTheBacklog(t *testing.T) {
 	var order []string
 	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
 	m := &Mirror{Reader: lineReader{}, Poll: pollEvery,
-		History: func(string) func([]byte) {
-			return func(line []byte) {
-				note("backlog " + string(line))
+		History: func(string) func(core.Entry) {
+			return func(e core.Entry) {
+				note("backlog " + e.Text)
 				appendTo(t, p, "during\n")
 			}
 		},
@@ -428,4 +428,26 @@ func TestFollowCatchesUpBeforeAnythingWrittenDuringTheBacklog(t *testing.T) {
 		defer mu.Unlock()
 		assert.Equal(c, []string{"backlog old", "caught up", "live during"}, order)
 	}, 3*time.Second, 5*time.Millisecond)
+}
+
+// prefixReader is lineReader with each text prefixed.
+type prefixReader string
+
+func (r prefixReader) Parse(line []byte) ([]core.Entry, error) {
+	return []core.Entry{{Kind: core.KindMessage, Text: string(r) + string(line)}}, nil
+}
+
+func TestFollowReadsTheBacklogWithItsOwnReader(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, p, "old\n")
+	s, backlog := &sink{}, &sink{}
+	caught := make(chan struct{})
+	m := &Mirror{Reader: prefixReader("live:"), BacklogReader: prefixReader("plain:"), Poll: pollEvery, History: func(string) func(core.Entry) { return backlog.emit }, CaughtUp: func(time.Time) { close(caught) }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = m.Follow(ctx, p, FromEnd, s.emit) }()
+	<-caught
+	appendTo(t, p, "new\n")
+	eventually(t, s, "live:new")
+	assert.Equal(t, []string{"plain:old"}, backlog.texts())
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -280,4 +281,42 @@ func TestCallsWrittenWhileATranscriptIsReadUpAreNotLost(t *testing.T) {
 	}, 5*time.Second, time.Millisecond, "the lines written during the read are read live, and the call started then still runs")
 	reg.CallEnded("a", "later")
 	assert.False(t, reg.Calling("a"), "the call that ended during the read does not hold it")
+}
+
+// tappedReader is a live reader that counts the "tokens" lines it reads,
+// as a budget reader reports its figures.
+type tappedReader struct {
+	callReader
+	read *atomic.Int32
+}
+
+func (r tappedReader) Parse(line []byte) ([]core.Entry, error) {
+	if string(line) == "tokens" {
+		r.read.Add(1)
+	}
+	return r.callReader.Parse(line)
+}
+
+func TestATranscriptReadUpReportsNoFigures(t *testing.T) {
+	reg := registry.New()
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	p := core.Profile{Name: "a", Transcript: core.Transcript{Path: path, Format: "calls"}}
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{OneOff: true}))
+	require.NoError(t, os.WriteFile(path, []byte("call long\ntokens\n"), 0o600))
+
+	var read atomic.Int32
+	f := &followers{ctx: t.Context(), seen: map[string]context.CancelFunc{}, reg: reg, formats: transcriptReaders{"calls": callReader{}}, poll: time.Millisecond, views: &views{}, layer: comm.New(nil, nil),
+		budgetReader: func(core.Profile) core.TranscriptReader { return tappedReader{read: &read} }}
+	f.Follow(p)
+	defer f.shutdown()
+	require.Eventually(t, func() bool { return reg.ActivityKnown("a") }, 5*time.Second, time.Millisecond)
+	assert.True(t, reg.Calling("a"), "the call is recovered")
+	assert.Zero(t, read.Load(), "a figure already in the transcript is not reported")
+
+	f2, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f2.WriteString("tokens\n")
+	require.NoError(t, err)
+	require.NoError(t, f2.Close())
+	require.Eventually(t, func() bool { return read.Load() == 1 }, 5*time.Second, time.Millisecond, "a live one is")
 }

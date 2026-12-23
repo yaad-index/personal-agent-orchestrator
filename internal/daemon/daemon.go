@@ -1269,9 +1269,16 @@ func (f *followers) Follow(p core.Profile) {
 	path := expandPath(p.Transcript.Path)
 	var backlog func(core.Entry)
 	live := f.reader(p, path)
+	plain, _ := f.formats.lookup(p.Transcript.Format)
 	m := &mirror.Mirror{
-		Reader:  live,
-		History: func(file string) func([]byte) { return f.reportHistory(p, live, file, backlog) },
+		Reader:        live,
+		BacklogReader: plain,
+		History: func(file string) func(core.Entry) {
+			if plain == nil {
+				return nil
+			}
+			return f.reportHistory(p, live, file, backlog)
+		},
 		Poll:    f.poll,
 		OnError: func(err error) { slog.Warn("transcript read error", "agent", p.Name, "error", err) },
 	}
@@ -1327,9 +1334,9 @@ func (f *followers) Follow(p core.Profile) {
 
 // Recover calls and reconcile the task log. Replaying a historical entry through the
 // live reader would also update budgets, activity and channel output.
-func (f *followers) reportHistory(p core.Profile, live core.TranscriptReader, file string, backlog func(core.Entry)) func([]byte) {
+func (f *followers) reportHistory(p core.Profile, live core.TranscriptReader, file string, backlog func(core.Entry)) func(core.Entry) {
 	turns, ok := backends.Table()[p.Backend].(backend.TaskTurns)
-	rd, _ := f.formats.lookup(p.Transcript.Format)
+
 	locator, bound := live.(core.TranscriptLocator)
 	var keys map[string]bool
 	if ok && bound && f.tasks != nil {
@@ -1339,33 +1346,24 @@ func (f *followers) reportHistory(p core.Profile, live core.TranscriptReader, fi
 			slog.Warn("could not load reported turns", "agent", p.Name, "error", err)
 		}
 	}
-	if rd == nil || (len(keys) == 0 && backlog == nil) {
+	if len(keys) == 0 && backlog == nil {
 		return nil
 	}
-	return func(line []byte) {
-		if len(keys) == 0 && backlog == nil {
+	return func(e core.Entry) {
+		if backlog != nil {
+			backlog(e)
+		}
+		if !e.IsError || len(keys) == 0 {
 			return
 		}
-		entries, err := rd.Parse(line)
-		if err != nil {
+		key := turns.FailedTurn(p, locator, file, e)
+		if !keys[key] {
 			return
 		}
-		for _, e := range entries {
-			if backlog != nil {
-				backlog(e)
-			}
-			if !e.IsError || len(keys) == 0 {
-				continue
-			}
-			key := turns.FailedTurn(p, locator, file, e)
-			if !keys[key] {
-				continue
-			}
-			if err := f.tasks.NoteInterruption(p.Name, key); err != nil {
-				slog.Warn("could not record interrupted task", "agent", p.Name, "error", err)
-			}
-			delete(keys, key)
+		if err := f.tasks.NoteInterruption(p.Name, key); err != nil {
+			slog.Warn("could not record interrupted task", "agent", p.Name, "error", err)
 		}
+		delete(keys, key)
 	}
 }
 
