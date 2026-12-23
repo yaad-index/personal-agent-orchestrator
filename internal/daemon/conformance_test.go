@@ -279,10 +279,13 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 		p := &cfg.Profiles[0]
 		configureRollout(t, home, p)
 		p.Startup.Command = "codex -c forced_login_method=chatgpt"
+		p.Account, p.WorkspaceID = "personal", "11111111-1111-4111-8111-111111111111"
+		metered := false
+		cfg.Orchestrator.Accounts = []config.Account{{Name: p.Account, WorkspaceID: p.WorkspaceID, Metered: &metered}}
 		dir = filepath.Join(p.Transcript.Path, "live")
 		require.NoError(t, os.MkdirAll(dir, 0700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0600))
-	})
+	}, func(o *Options) { o.DispatchEvery = 100 * time.Millisecond })
 	err := n.client.AgentAction(t.Context(), "research", "start")
 	require.ErrorContains(t, err, "ChatGPT login")
 	require.ErrorContains(t, err, dir)
@@ -293,6 +296,42 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	require.Len(t, node.Agents, 1)
 	require.Contains(t, node.Agents[0].LoginIssue, "login --device-auth")
 	require.NotContains(t, node.Agents[0].LoginIssue, "private-diagnostic")
+	require.False(t, tmuxHasSession(t, n, "research"))
+	checkNotice := func() {
+		t.Helper()
+		m := n.next(t)
+		require.Equal(t, "pao", m.Sender)
+		require.Equal(t, string(core.MessageSystemEvent), m.Kind)
+		require.Contains(t, m.Text, "research")
+		require.Contains(t, m.Text, "stopped")
+		require.Contains(t, m.Text, "Sign-in help")
+		require.NotContains(t, m.Text, "private-diagnostic")
+		require.NotContains(t, m.Text, dir)
+		require.NotContains(t, m.Text, "CODEX_HOME")
+	}
+	checkNotice()
+
+	// Repeated attempts must not flood the operator. A successful
+	// launch makes the next failure worth reporting again.
+	require.ErrorContains(t, n.client.AgentAction(t.Context(), "research", "start"), "ChatGPT login")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("research "+n.cfg.Profiles[0].WorkspaceID+"\n"), 0600))
+	require.NoError(t, n.client.AgentAction(t.Context(), "research", "start"))
+	require.NoError(t, n.client.AgentAction(t.Context(), "research", "stop"))
+	select {
+	case m := <-n.events:
+		t.Fatalf("unexpected repeated notice: %s", m.Text)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// No pane is created when the login is missing. A delivery that
+	// triggers startup still needs to reach the operator separately.
+	require.NoError(t, os.Remove(filepath.Join(dir, "auth.json")))
+	_, err = n.client.SetTrigger(t.Context(), manualTrigger("check", "team"))
+	require.NoError(t, err)
+	_, err = n.client.FireTrigger(t.Context(), "check", "")
+	require.NoError(t, err)
+	checkNotice()
 	require.False(t, tmuxHasSession(t, n, "research"))
 }
 
