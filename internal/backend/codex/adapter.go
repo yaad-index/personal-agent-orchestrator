@@ -275,7 +275,11 @@ required = true
 		if mcpApproval != "" {
 			local += "default_tools_approval_mode = \"approve\"\n"
 		}
-		start.Project = &backend.ProjectSettings{Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)}, Command: base}
+		// Codex also discovers project skills outside its config directory.
+		start.Project = &backend.ProjectSettings{
+			Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)},
+			RecipeMasks: []string{".agents"}, Command: base,
+		}
 	}
 	return start, nil
 }
