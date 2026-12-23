@@ -193,6 +193,8 @@ func RunConfiguredCLI(t *testing.T, mode string, trial *ToolTrial) {
 	runConfiguredCLI(t, mode, trial, nil)
 }
 
+func contractSocket() string { return fmt.Sprintf("pao-codex-%d", os.Getpid()) }
+
 func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTrial) {
 	t.Helper()
 	scheduled := trial != nil && trial.Schedule != nil
@@ -339,6 +341,11 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		}
 		if editing {
 			switch i := calls.Add(1); i {
+			case 9:
+				if modes != nil && modes.managed != nil {
+					writeFixtureReply(w, "resumed reply")
+					return
+				}
 			case -2:
 				writeEditCall(w, 10, "reference/forbidden")
 				return
@@ -544,7 +551,7 @@ class TestWork(unittest.TestCase):
 	}
 	// Keep background plugin clones off the network and out of TempDir cleanup.
 	env = append(env, "GIT_ALLOW_PROTOCOL=file")
-	socket := fmt.Sprintf("pao-codex-%d", os.Getpid())
+	socket := contractSocket()
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	ready := func(p core.Profile) bool { return a.Ready(p, l) }
