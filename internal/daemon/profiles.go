@@ -459,8 +459,14 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 			"transcript:\n" +
 			"  path: " + q(transcript) + "\n"
 	}
-	if _, err := f.parse([]byte(text)); err != nil {
+	p, err := f.parse([]byte(text))
+	if err != nil {
 		return "", err
+	}
+	if account, ok := f.orch.Account(p.Account); ok && account.LoginOwner == user {
+		text += "# This agent uses a private login by default. Uncomment only if you trust\n" +
+			"# it to read and change the service user's login, settings and history.\n" +
+			"# share_login: true\n"
 	}
 	return text, nil
 }

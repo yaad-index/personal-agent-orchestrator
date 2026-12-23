@@ -343,6 +343,44 @@ transcript:
 	require.ErrorContains(t, config.ValidateProfile(p), "transcript.path")
 }
 
+func TestDraftOffersServiceLoginOnlyToItsOwner(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	templates := t.TempDir()
+	const template = `backend: codex
+account: work
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: ready
+  ready_timeout: 60s
+transcript:
+  format: codex
+`
+	require.NoError(t, os.WriteFile(filepath.Join(templates, "chat.yaml"), []byte(template), 0600))
+	for _, owner := range []string{"", "bob", "alice"} {
+		o := config.Orchestrator{Owner: "alice", StateDir: t.TempDir(), Accounts: []config.Account{{Name: "work", WorkspaceID: "11111111-1111-4111-8111-111111111111", LoginOwner: owner}}}
+		reg := registry.New()
+		f := newProfileFiles(t.TempDir(), templates, o, reg, checkProfile)
+		text, err := f.Draft(local.ProfileDraftJSON{Name: "notes", Profile: "chat"})
+		require.NoError(t, err)
+		p, err := f.parse([]byte(text))
+		require.NoError(t, err)
+		require.Empty(t, p.LoginOwner)
+		if owner != "alice" {
+			require.NotContains(t, text, "share_login")
+			continue
+		}
+		require.Contains(t, text, "history")
+		require.Contains(t, text, "# share_login: true")
+		_, err = f.Create(strings.Replace(text, "# share_login: true", "share_login: true", 1))
+		require.NoError(t, err)
+		saved, _, ok := reg.Lookup("notes")
+		require.True(t, ok)
+		require.Equal(t, owner, saved.LoginOwner)
+		require.True(t, saved.AssignedHome)
+	}
+}
+
 func TestCodexDraftDeliversTagSkills(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	o := config.Orchestrator{Owner: "alice", Skills: skillDir(t, "review", "other"), Tags: map[string]config.Bundle{"books": {Skills: []string{"review"}}}}

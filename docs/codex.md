@@ -79,16 +79,23 @@ profile fails if its native login is unavailable.
 
 ## 3. Create the agent
 
-For one agent, leave `account` unset. If you need a pinned workspace or
+For a private login without a pinned workspace or scheduling, leave
+`account` unset. If you need a pinned workspace or
 budget-gated scheduling, [configure a named account](multi-runtime.md#assign-named-chatgpt-accounts)
 before first launch.
+
+For a shared login, [configure the account](#share-your-native-login)
+and set `account: personal` in the template before creating the agent.
 
 Choose **one** of these paths.
 
 - **UI.** Check the configuration and restart the [pao service](running.md)
   to load the template. Open **New agent**, select `codex`, enter
   `research` and leave **Working directory** blank. Review the owner
-  and tags, then save the agent.
+  and tags. If the account names you as its login owner, the draft
+  offers `# share_login: true`. Leave it commented for a private login.
+  Remove the leading `#` and space only if you trust this agent with
+  write access to the service login, settings and history. Save the agent.
 - **Files.** Save the following YAML as `agents/research.yaml`. Pao
   derives the transcript path from the assigned agent home.
 
