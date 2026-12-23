@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
@@ -167,9 +168,10 @@ func workspaceReader(o config.Orchestrator, book *budget.Book) func(core.Profile
 		if m.Transcript == nil {
 			return nil
 		}
-		return m.Transcript(
-			func(f core.BudgetFigure, at time.Time) { book.ReportWorkspace(a.Name, a.WorkspaceID, f, at) },
-			func(at time.Time) { book.ReportUnsupportedWindows(a.Name, a.WorkspaceID, at) },
-		)
+		return m.Transcript(backend.WorkspaceReports{
+			Figure:      func(f core.BudgetFigure, at time.Time) { book.ReportWorkspace(a.Name, a.WorkspaceID, f, at) },
+			Unsupported: func(at time.Time) { book.ReportUnsupportedWindows(a.Name, a.WorkspaceID, at) },
+			Limited:     func(at time.Time) { book.ReportWorkspaceLimit(a.Name, a.WorkspaceID, at) },
+		})
 	}
 }
