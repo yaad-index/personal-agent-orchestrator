@@ -41,6 +41,10 @@ type Mirror struct {
 	// History optionally selects a callback for complete lines skipped by
 	// FromEnd. Returning nil skips the scan. Live readers see only new lines.
 	History func(file string) func([]byte)
+	// CaughtUp runs once after history and before the first live entry.
+	// An absent transcript has zero modification time. An unresolved
+	// selection delays the callback until the locator can decide.
+	CaughtUp func(modified time.Time)
 }
 
 // Locate returns the live transcript file for path. A file is itself. A
@@ -130,7 +134,8 @@ func (m *Mirror) FollowFile(ctx context.Context, path string, start Start, emit 
 		pending []byte
 		// Only a confirmed absence makes the first file new. A locator
 		// error can instead hide a surviving session during adoption.
-		absent bool
+		absent, told bool
+		caught       time.Time
 		// left are the transcripts following moved on from.
 		left = map[string]bool{}
 	)
@@ -147,12 +152,16 @@ func (m *Mirror) FollowFile(ctx context.Context, path string, start Start, emit 
 				cur, pending = file, nil
 				off = 0
 				if first && !absent && start == FromEnd {
-					off, pending, err = m.history(ctx, file)
+					off, pending, caught, err = m.history(ctx, file)
 					if err != nil {
 						return err
 					}
 				}
 			}
+			if !told && m.CaughtUp != nil {
+				m.CaughtUp(caught)
+			}
+			told = true
 			var rerr error
 			off, pending, rerr = m.readNew(file, off, pending, func(e core.Entry) { emit(file, e) })
 			if rerr != nil {
@@ -160,6 +169,10 @@ func (m *Mirror) FollowFile(ctx context.Context, path string, start Start, emit 
 			}
 		case errors.Is(err, fs.ErrNotExist):
 			absent = true
+			if !told && m.CaughtUp != nil {
+				m.CaughtUp(time.Time{})
+			}
+			told = true
 		case usesLocator(m.Reader) && m.OnError != nil:
 			// A locator can temporarily lose the binding. Never fall back
 			// to an arbitrary transcript or reset the last verified offset.
@@ -181,41 +194,41 @@ func (m *Mirror) FollowFile(ctx context.Context, path string, start Start, emit 
 
 // Stop at the same offset that live following starts from. Keep a split
 // record for the live reader when its newline arrives after adoption.
-func (m *Mirror) history(ctx context.Context, file string) (int64, []byte, error) {
+func (m *Mirror) history(ctx context.Context, file string) (int64, []byte, time.Time, error) {
 	// Pin the file before selecting a visitor. Task lookup can take long
 	// enough for the session to rotate while the follower starts.
 	f, err := os.Open(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil, nil
+		return 0, nil, time.Time{}, nil
 	}
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, time.Time{}, err
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, time.Time{}, err
 	}
 	end := fi.Size()
 	if m.History == nil {
-		return end, nil, nil
+		return end, nil, fi.ModTime(), nil
 	}
 	visit := m.History(file)
 	if visit == nil {
-		return end, nil, nil
+		return end, nil, fi.ModTime(), nil
 	}
 	r := bufio.NewReader(io.LimitReader(f, end))
 	for ctx.Err() == nil {
 		line, err := r.ReadBytes('\n')
 		if err == io.EOF {
-			return end, line, nil
+			return end, line, fi.ModTime(), nil
 		}
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, time.Time{}, err
 		}
 		visit(line[:len(line)-1])
 	}
-	return end, nil, nil
+	return end, nil, fi.ModTime(), nil
 }
 
 // readNew reads whatever was appended to file since off, emits each complete

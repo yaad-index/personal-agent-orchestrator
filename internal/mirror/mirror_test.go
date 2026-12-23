@@ -356,3 +356,76 @@ func TestHistoryRotationKeepsFollowing(t *testing.T) {
 	}))
 	require.Equal(t, []string{"next"}, live)
 }
+
+func TestFollowFromEndHandsWhatWasThereToTheBacklog(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, p, "old\nolder\nhalf")
+	written := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	require.NoError(t, os.Chtimes(p, written, written))
+
+	s, backlog := &sink{}, &sink{}
+	caught := make(chan time.Time, 2)
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery, History: func(string) func([]byte) { return func(line []byte) { backlog.emit(core.Entry{Text: string(line)}) } }, CaughtUp: func(at time.Time) {
+		assert.Equal(t, []string{"old", "older"}, backlog.texts(), "the backlog comes first")
+		caught <- at
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = m.Follow(ctx, p, FromEnd, s.emit) }()
+
+	select {
+	case at := <-caught:
+		assert.True(t, written.Equal(at), "when the transcript was last written")
+	case <-time.After(3 * time.Second):
+		t.Fatal("never caught up")
+	}
+	appendTo(t, p, " done\nnew\n")
+	eventually(t, s, "half done", "new")
+	assert.Equal(t, []string{"old", "older"}, backlog.texts())
+	time.Sleep(30 * time.Millisecond)
+	assert.Empty(t, caught, "caught up once")
+}
+
+func TestFollowCatchesUpAtOnceOnATranscriptNotWrittenYet(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "later.jsonl")
+	caught := make(chan time.Time, 2)
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery, CaughtUp: func(at time.Time) { caught <- at }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &sink{}
+	go func() { _ = m.Follow(ctx, p, FromEnd, s.emit) }()
+	select {
+	case at := <-caught:
+		assert.True(t, at.IsZero())
+	case <-time.After(3 * time.Second):
+		t.Fatal("never caught up")
+	}
+	appendTo(t, p, "hello\n")
+	eventually(t, s, "hello")
+	assert.Empty(t, caught, "caught up once")
+}
+
+func TestFollowCatchesUpBeforeAnythingWrittenDuringTheBacklog(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, p, "old\n")
+	var mu sync.Mutex
+	var order []string
+	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+	m := &Mirror{Reader: lineReader{}, Poll: pollEvery,
+		History: func(string) func([]byte) {
+			return func(line []byte) {
+				note("backlog " + string(line))
+				appendTo(t, p, "during\n")
+			}
+		},
+		CaughtUp: func(time.Time) { note("caught up") },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = m.Follow(ctx, p, FromEnd, func(e core.Entry) { note("live " + e.Text) }) }()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(c, []string{"backlog old", "caught up", "live during"}, order)
+	}, 3*time.Second, 5*time.Millisecond)
+}

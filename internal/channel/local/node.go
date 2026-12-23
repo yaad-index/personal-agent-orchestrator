@@ -50,6 +50,32 @@ type NodeAgentJSON struct {
 	// reached pao on a new link since: until it is restarted, pao's tools may
 	// be out of its reach (ADR-0051 point 4).
 	Stale bool `json:"stale,omitempty"`
+	// BuiltinTools is what the agent has of its backend's own tools; absent
+	// for a backend pao has no list of, and for another node's agent.
+	BuiltinTools *BuiltinToolsJSON `json:"builtin_tools,omitempty"`
+}
+
+// BuiltinToolsJSON is what an agent, or one spawned from a recipe, has of its
+// backend's built-in tools, and which setting turned the rest off (ADR-0119
+// point 5). It is read-only: the setting is in the template and the node's
+// profile defaults.
+type BuiltinToolsJSON struct {
+	// On are the built-in tools it has.
+	On []string `json:"on"`
+	// Off are the tools turned off whole.
+	Off []string `json:"off"`
+	// Limited are deny rules for tools it has, such as Bash(rm *).
+	Limited []string `json:"limited"`
+	// Kept are tools the setting would have turned off, left on because
+	// pao's own tools are reached through them.
+	Kept []string `json:"kept"`
+	// Form is "disable", "all" or "keep"; "" when nothing is turned off.
+	Form string `json:"form"`
+	// From is "own" for the template's or recipe's own setting, "default"
+	// for the node's profile_defaults; "" when nothing is turned off.
+	From string `json:"from"`
+	// Version names the backend version pao's list of its tools is from.
+	Version string `json:"version"`
 }
 
 // Node reads what the node is and the agents it holds.

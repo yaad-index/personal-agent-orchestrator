@@ -110,3 +110,34 @@ func TestAKeptListMayNotSplitASwitchCodexTurnsOffForTwoTools(t *testing.T) {
 		}
 	}
 }
+
+// toolSwitch is the launch setting that turns each built-in tool off.
+var toolSwitch = map[string]string{
+	"exec_command": "features.shell_tool=false", "write_stdin": "features.shell_tool=false",
+	"request_user_input": "tools.experimental_request_user_input.enabled=false", "request_user_input_async": "tools.experimental_request_user_input.enabled=false",
+	"update_plan": "tools.update_plan.enabled=false", "view_image": "features.view_image=false", "web_search": "web_search=disabled",
+}
+
+func TestTheToolsShownAreTheToolsTheLaunchLeavesOn(t *testing.T) {
+	table := backend.Table{Name: Adapter{}}
+	p, l := fixture(t, t.TempDir())
+	for name, tools := range map[string]core.Tools{
+		"one of the shell's": {Disable: &[]string{"write_stdin"}},
+		"the other":          {Disable: &[]string{"exec_command"}},
+		"one way to ask":     {Disable: &[]string{"request_user_input_async"}},
+		"a single":           {Disable: &[]string{"web_search"}},
+		"kept, pairs whole":  {Keep: &[]string{"apply_patch", "exec_command", "write_stdin"}},
+		"nothing":            {},
+	} {
+		p.Tools = tools
+		start, err := table.Command(p, l)
+		require.NoError(t, err, name)
+		b, ok := table.Builtins(p, core.Tools{})
+		require.True(t, ok)
+		for tool, setting := range toolSwitch {
+			launchedOff := strings.Contains(start.Command, " -c "+setting)
+			require.Equal(t, launchedOff, slices.Contains(b.Off, tool), "%s: %s", name, tool)
+			require.Equal(t, !launchedOff, slices.Contains(b.On, tool), "%s: %s", name, tool)
+		}
+	}
+}

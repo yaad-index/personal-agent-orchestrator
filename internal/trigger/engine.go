@@ -42,7 +42,7 @@ type Tasks interface {
 // one trigger, from the schedule and by hand or any two at once, are taken one
 // after the other. Every firing makes its task, even while an earlier one is not
 // over; dispatch runs a trigger's tasks one at a time, in the order made
-// (ADR-0060 point 5, as amended).
+// (ADR-0126 point 5).
 type Engine struct {
 	Store *Store
 	Tasks Tasks
