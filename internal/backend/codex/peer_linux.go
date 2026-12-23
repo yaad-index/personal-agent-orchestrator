@@ -10,9 +10,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// workerPeer is scoped to one confined launch. The host writes pidFile
-// outside the worker's writable mounts. Capture both executables before
-// launching, never from paths reported by the socket.
+// workerPeer pins the first verified process chain even if a later hook
+// check fails. Create a fresh workerPeer for each new launch. The host
+// writes pidFile outside the worker's writable mounts. Capture both executables
+// before launching, never from paths reported by the socket.
 type workerPeer struct {
 	pidFile     string
 	native, pao os.FileInfo

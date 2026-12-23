@@ -102,7 +102,7 @@ No policy or trust decision is written on the host.
 
 The adapter derives the managed policy and the configured agent's
 `hooks.json` from the same launch settings. Before delivery and after
-the trial uses the adapter to compare the PreToolUse command and
+the turn, the trial uses the adapter to compare the PreToolUse command and
 timeout in `hooks/list` with those settings. The adapter checks the
 worker's socket link, dials only the private mount source, and verifies
 the same socket before and after each inspection. The first successful
@@ -1138,6 +1138,49 @@ The test covers normal append and relaunch. It leaves archive and
 deletion, credential visibility and renewal, model tool access, the
 production gate and provider authorization for unattended work unverified.
 
+#### Private native homes with one synthetic login (#701)
+
+Run the same fixture with `-run '^TestNativeLinkedLogin$'`. It gives each
+tmux pane a complete private Codex home. Each home has its own trust
+settings, session directory, history, index, database and logs. A link
+inside each test namespace points at the same synthetic `auth.json` in
+a separate directory. No individual history files are mount points.
+The operator's real home and login are never mounted.
+
+The history trial checks both launches, hook visibility, project-local
+MCP routing, the unfiltered resume picker and prompt markers on disk.
+The shared directory contains only the synthetic login. On renewal,
+Codex also creates `auth.json.lock`. The two links survive and the
+target inode changes, consistent with the pinned CLI's
+[credential replacement](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/storage.rs#L367-L385)
+and [commit lock](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/storage_commit.rs#L64-L99).
+
+Staggered expiry produced one exchange. Simultaneous expiry still
+produced two exchanges and one interrupted turn. The lock protects
+credential commits. It did not prevent duplicate redemption at the
+synthetic issuer. Both agents can reach the same writable credential
+directory. This experiment provides no credential isolation or provider
+authorization. Production continues to refuse linked login files.
+ADR 0123 still applies.
+
+#### Reloading a login during a turn (#611)
+
+Run the linked login fixture with `-run '^TestNativeReaderReload$'`.
+Only the left pane can write the synthetic login directory. The right
+pane can read the credentials. The synthetic issuer identifies each
+pane and fails the test if the reader requests a refresh.
+
+The model fixture holds the right pane's tool result after its hook
+denies an image read. It rejects the left pane's request and waits
+for that pane to use the replacement token before returning a 401
+to the right pane. The reader must resubmit the same denial once
+with the replacement token. The fixture checks one hook invocation
+per task, one exchange overall and successful work after relaunch.
+
+This ordering requires the new login to be saved before the reader
+handles the 401. It leaves simultaneous expiry unresolved. The probe
+covers a denied tool call and uses no live subscription.
+
 #### Two configured panes renewing a shared login (#707)
 
 Using the private history layout above, run
@@ -1170,3 +1213,23 @@ The fixture deliberately keeps the replacement valid after duplicate
 redemption. Real provider behavior, a minimum login lifetime and
 permission to share a subscription across workers remain unverified.
 This test does not authorize automatic replay of interrupted tasks.
+
+#### Renewal before the first task (#707)
+
+Run the same fixture with `-run '^TestNativeProactiveExpiry$'`. It
+seeds a synthetic access token with three minutes left, inside the
+[five-minute window in Codex 0.179.0](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/login/src/auth/manager.rs#L3911-L3926).
+The model endpoint never challenges the initial bearer. Each tmux
+pane has a distinct query parameter at the same loopback issuer so
+the test can tell two callers apart from a retry by one caller.
+
+When the second pane started after the first had saved a replacement,
+the issuer saw one exchange. When both launched together and the
+issuer held the first response, it saw the same grant from both
+panes before either received a task. The issuer rejected the duplicate
+and kept the replacement valid. Both panes completed their first tasks
+and passed the gate, streaming and relaunch checks in both cases.
+
+Ordering launches covered this startup case only. The foreground
+expiry test above exercises a separate race after startup. Neither
+result establishes how a live issuer would handle duplicate redemption.
