@@ -33,7 +33,7 @@ func (m *managedTrial) checkRestart(t *testing.T, p core.Profile) {
 	t.Helper()
 	// The preceding gate test removes executable access for its last call.
 	require.NoError(t, os.Chmod(m.pao, 0700))
-	record := filepath.Join(t.TempDir(), "writer")
+	record := filepath.Join(m.nodeDir, "writer")
 	require.True(t, m.rememberWriter(t.Context(), p, m.owner, record))
 	f := WriterFixture{
 		Profile: p, PAO: m.pao, Native: m.native, Socket: m.socket, PIDFile: m.owner.pidFile,

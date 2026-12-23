@@ -35,7 +35,8 @@ func TestManagedConfiguredGate(t *testing.T) {
 			_, _, native := npmFixture(t, home)
 			require.NoError(t, exec.Command("cp", bin, native).Run())
 			gate := &managedTrial{native: native, lease: t.TempDir(), gateInspection: gateInspection{account: fixtureWorkerAccount, socket: filepath.Join(fixtureSocketDir(t), "rpc.sock")}}
-			m := &modeTrial{mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
+			gate.nodeDir = t.TempDir()
+			m := &modeTrial{nodeDir: gate.nodeDir, mode: mode, assigned: true, home: home, managed: gate.launch, verify: gate.verify}
 			runConfiguredCLI(t, "shell", nil, m)
 			require.Eventually(t, func() bool { return gate.tryLease(t) == nil }, 5*time.Second, 50*time.Millisecond)
 			_, err := os.Lstat("/etc/codex")
@@ -47,10 +48,11 @@ func TestManagedConfiguredGate(t *testing.T) {
 // Inspect the same private server the tmux client connects to. A prompt
 // alone is insufficient and SessionStart can run after initial delivery.
 type managedTrial struct {
-	native string
-	pao    string
-	lease  string
-	owner  *writerPeer
+	nodeDir string
+	native  string
+	pao     string
+	lease   string
+	owner   *writerPeer
 	gateInspection
 }
 
