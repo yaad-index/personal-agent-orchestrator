@@ -415,7 +415,7 @@ func (g *Gate) redUnresolved(act action.Action) string {
 	if l, why := g.linesLevel(act.Commands, where); l == Red {
 		return why
 	}
-	here, there := atSSH(act.Input)
+	here, there := atSSH(act.Line)
 	for _, w := range here {
 		if b := filepath.Base(w); g.redProgram(b) {
 			return "it may run " + b + " on this node"
@@ -451,7 +451,7 @@ func (g *Gate) described(req Request, act action.Action) []string {
 	case action.ShellTool:
 		cmds = act.Commands
 		if act.Refused != nil {
-			here, there := atSSH(act.Input)
+			here, there := atSSH(act.Line)
 			words = append(here, there...)
 		}
 	case action.ExecAction:

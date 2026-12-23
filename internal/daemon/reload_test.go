@@ -1,0 +1,103 @@
+package daemon
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+)
+
+const reloadBase = "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
+
+// reloadNode writes a node's configuration with body after its base, and a
+// reloader holding what it loads.
+func reloadNode(t *testing.T, body string) (string, *Reloader) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\nuser: op\ntranscript:\n  path: /tmp/t\n"), 0o600))
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(reloadBase+body), 0o600))
+	cfg, _, err := CheckConfig(path)
+	require.NoError(t, err)
+	return path, &Reloader{Path: path, Live: config.NewLive(cfg)}
+}
+
+func TestAReloadPutsTheNewConfigurationInEffect(t *testing.T) {
+	path, r := reloadNode(t, "tags:\n  team: {}\n")
+	before := r.Live.Current()
+
+	got, err := r.Reload()
+	require.NoError(t, err)
+	assert.Empty(t, got.Applied, "an unchanged file changes nothing")
+	assert.Same(t, before, r.Live.Current())
+
+	require.NoError(t, os.WriteFile(path, []byte(reloadBase+"tags:\n  team: {}\n  ops: {}\nlevel: 3\n"), 0o600))
+	got, err = r.Reload()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"level", "tags"}, got.Applied)
+	assert.Contains(t, r.Live.Orchestrator().Tags, "ops")
+	assert.Equal(t, 3, r.Live.Orchestrator().Level)
+	assert.NotContains(t, before.Orchestrator.Tags, "ops", "what was read before keeps the version it read")
+}
+
+func TestAReloadThatTouchesARestartOnlySettingChangesNothing(t *testing.T) {
+	path, r := reloadNode(t, "tags:\n  team: {}\n")
+	before := r.Live.Current()
+
+	require.NoError(t, os.WriteFile(path, []byte(reloadBase+"tags:\n  team: {}\n  ops: {}\nlisten: 127.0.0.1:7999\nmessage_window: 9\n"), 0o600))
+	_, err := r.Reload()
+	require.ErrorIs(t, err, ErrRestartOnly)
+	assert.ErrorContains(t, err, "listen, message_window", "the refusal names each restart-only setting")
+	assert.Same(t, before, r.Live.Current(), "the reloadable tag is not taken either")
+}
+
+func TestAConfigurationThatDoesNotCheckIsNotReloaded(t *testing.T) {
+	path, r := reloadNode(t, "")
+	before := r.Live.Current()
+	for name, body := range map[string]string{
+		"does not parse":  "tags: [",
+		"unknown setting": "no_such_setting: 1\n",
+		"bad level":       "level: -1\n",
+	} {
+		require.NoError(t, os.WriteFile(path, []byte(reloadBase+body), 0o600))
+		_, err := r.Reload()
+		assert.ErrorContains(t, err, "not reloaded", name)
+		assert.Same(t, before, r.Live.Current(), name)
+	}
+
+	require.NoError(t, os.WriteFile(path, []byte(reloadBase+"level: 2\n"), 0o600))
+	r.Check = func(*config.Config) error { return errors.New("owner tag names nobody") }
+	_, err := r.Reload()
+	assert.ErrorContains(t, err, "owner tag names nobody", "the running node's own checks too")
+	assert.Same(t, before, r.Live.Current())
+}
+
+func TestTheCheckRefusesATranscriptNoReaderReads(t *testing.T) {
+	path, _ := reloadNode(t, "")
+	dir := filepath.Dir(path)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "odd.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: nope\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "b.yaml"), []byte("name: b\nprofile: odd\nuser: op\ntranscript:\n  path: /tmp/t\n"), 0o600))
+	_, _, err := CheckConfig(path)
+	assert.ErrorContains(t, err, "unknown transcript format")
+}
+
+func TestAReloadRacedByAnotherKeepsNeither(t *testing.T) {
+	path, r := reloadNode(t, "")
+	other := &config.Config{}
+	require.NoError(t, os.WriteFile(path, []byte(reloadBase+"level: 2\n"), 0o600))
+	r.Check = func(*config.Config) error {
+		r.Live.Replace(r.Live.Current(), other) // another put its version in meanwhile
+		return nil
+	}
+	_, err := r.Reload()
+	assert.ErrorContains(t, err, "changed while it was read")
+	assert.Same(t, other, r.Live.Current())
+}

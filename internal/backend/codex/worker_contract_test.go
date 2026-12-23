@@ -38,6 +38,11 @@ func bindWorker(t *testing.T, socket, home string, withMCP, withMemory bool) wor
 
 func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 	t.Helper()
+	return b.matchesStatus(t, socket, id, "idle")
+}
+
+func (b workerBinding) matchesStatus(t *testing.T, socket, id, status string) bool {
+	t.Helper()
 	if fixtureSocketTarget(t, socket) != b.target {
 		return false
 	}
@@ -73,14 +78,18 @@ func (b workerBinding) matches(t *testing.T, socket, id string) bool {
 		return false
 	}
 	rel, err := filepath.Rel(b.home, path)
-	return err == nil && fixtureHistory(history, id, filepath.Join("/home/test/.codex", rel))
+	return err == nil && fixtureHistoryStatus(history, id, filepath.Join("/home/test/.codex", rel), status)
 }
 
 func fixtureHistory(raw json.RawMessage, id, path string) bool {
+	return fixtureHistoryStatus(raw, id, path, "idle")
+}
+
+func fixtureHistoryStatus(raw json.RawMessage, id, path, status string) bool {
 	if (id == "") != (path == "") || (id != "" && !strings.HasSuffix(path, "-"+id+".jsonl")) {
 		return false
 	}
-	return matchesHistory(raw, "/work", path)
+	return matchesHistoryStatus(raw, "/work", path, status)
 }
 
 // Verify the resolved provider and permission profile as well as the

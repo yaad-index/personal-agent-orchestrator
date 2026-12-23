@@ -14,10 +14,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 )
 
 type switchReader struct {
@@ -471,6 +474,7 @@ func TestWeeklyWorkspaceBudget(t *testing.T) {
 		parse(bad)
 	}
 	require.Equal(t, budget.Unknown, book.Status("work").State)
+	require.Contains(t, book.Status("work").Unknown, "unsupported")
 	five := core.BudgetRule{Windows: []string{core.WindowFiveHour}}
 	require.False(t, book.Admit("work", five).Allowed)
 	parse(weekly)
@@ -503,4 +507,185 @@ func TestWeeklyWorkspaceBudget(t *testing.T) {
 	parse(weekly)
 	require.Zero(t, book.Status("work").ReadAt)
 	require.False(t, book.Admit("work", core.BudgetRule{}).Allowed)
+}
+
+func TestWorkspaceWindowMismatch(t *testing.T) {
+	enabled := true
+	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	file := filepath.Join(t.TempDir(), "figures")
+	open := func() *budget.Book {
+		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }), budget.WithMaxStale(time.Hour), budget.WithFigures(file))
+	}
+	book := open()
+	report := func(agent string, at time.Time, limits string) {
+		t.Helper()
+		f := followers{budgetReader: workspaceReader(o, book)}
+		p := core.Profile{Name: agent, Account: "work", WorkspaceID: "one", Backend: "codex"}
+		p.Transcript.Format = "codex"
+		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":%s}}`, at.Format(time.RFC3339), limits)
+		_, err := f.reader(p, "").Parse([]byte(line))
+		require.NoError(t, err)
+	}
+	const weekly = `{"limit_id":"codex","primary":{"window_minutes":10080,"used_percent":10}}`
+	const full = `{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":15},"secondary":{"window_minutes":10080,"used_percent":10}}`
+	rule := core.BudgetRule{}
+	require.Contains(t, book.Status("work").Unknown, "no figure")
+	report("first", now, weekly)
+	book = open()
+	require.Contains(t, book.Status("work").Unknown, "unsupported")
+	require.Zero(t, book.Status("work").ReadAt)
+	now = now.Add(time.Minute)
+	report("first", now, full)
+	good := now
+	now = now.Add(time.Minute)
+	for _, bad := range []string{"null", "{}", strings.Replace(weekly, "codex", "other", 1), strings.Replace(weekly, "10}", "null}", 1)} {
+		report("second", now, bad)
+		require.Equal(t, budget.Readable, book.Status("work").State)
+	}
+	report("second", now, weekly)
+	book = open()
+	report("first", good.Add(time.Second), full)
+	row := budgetJSON(book)()[0]
+	require.Equal(t, "unknown", row.State)
+	require.Contains(t, row.Unknown, "unsupported")
+	require.True(t, row.ReadAt.Equal(good))
+	require.Equal(t, 85.0, row.FiveHour.Left)
+	require.True(t, book.Admit("work", rule).Bootstrap)
+	book = open()
+	require.False(t, book.Admit("work", rule).Allowed)
+	now = now.Add(time.Second)
+	report("second", now, full)
+	require.Equal(t, budget.Readable, open().Status("work").State)
+	require.True(t, book.Headroom("work", rule))
+	// Let the previous probe reservation lapse before testing the hold.
+	now = now.Add(2 * time.Hour)
+	report("first", now, strings.Replace(full, "15", "100", 1))
+	now = now.Add(time.Second)
+	report("second", now, weekly)
+	book = open()
+	require.False(t, book.Headroom("work", rule))
+	now = now.Add(time.Hour)
+	require.True(t, book.Admit("work", rule).Bootstrap)
+}
+
+func TestWorkspaceTerminalUsageLimit(t *testing.T) {
+	for name, code := range map[string]string{
+		"usage": `"usage_limit_exceeded"`,
+		"rate":  `"rate_limit_exceeded"`,
+		"retry": `{"response_too_many_failed_attempts":{"http_status_code":429}}`,
+	} {
+		t.Run(name, func(t *testing.T) { checkWorkspaceLimit(t, code) })
+	}
+}
+
+func checkWorkspaceLimit(t *testing.T, code string) {
+	enabled := true
+	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	file := filepath.Join(t.TempDir(), "figures")
+	open := func() *budget.Book {
+		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }), budget.WithMaxStale(time.Hour), budget.WithFigures(file))
+	}
+	book := open()
+	rule := core.BudgetRule{}
+	good := core.BudgetFigure{Week: core.BudgetWindow{Left: 58}, FiveHour: core.BudgetWindow{Left: 77}}
+	book.ReportWorkspace("work", "one", good, now)
+	now = now.Add(time.Minute)
+	hit := now
+	f := followers{budgetReader: workspaceReader(o, book)}
+	p := core.Profile{Name: "worker", Account: "work", WorkspaceID: "one", Backend: "codex"}
+	p.Transcript.Format = "codex"
+	rd := f.reader(p, "")
+	line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn","error":{"message":"private","codex_error_info":%s}}}`, now.Format(time.RFC3339), code)
+	_, err := readers["codex"].Parse([]byte(line))
+	require.NoError(t, err)
+	for _, other := range []string{strings.Replace(line, "task_complete", "error", 1), strings.Replace(line, `"turn"`, `""`, 1), strings.Replace(line, code, `"unauthorized"`, 1), strings.Replace(line, code, `{"response_too_many_failed_attempts":{"http_status_code":503}}`, 1)} {
+		_, err = rd.Parse([]byte(other))
+		require.NoError(t, err)
+	}
+	book.ReportWorkspaceLimit("work", "another", now)
+	book.ReportWorkspaceLimit("work", "one", now.Add(time.Minute))
+	book.ReportWorkspaceLimit("work", "one", now.Add(-2*time.Minute))
+	require.True(t, book.Headroom("work", rule))
+	_, err = rd.Parse([]byte(line))
+	require.NoError(t, err)
+	book = open()
+	book.ReportWorkspace("work", "one", good, hit)
+	row := budgetJSON(book)()[0]
+	require.Equal(t, "unknown", row.State)
+	require.Contains(t, row.Unknown, "usage limit")
+	require.NotContains(t, row.Unknown, "private")
+	require.Equal(t, 77.0, row.FiveHour.Left)
+	require.False(t, book.Admit("work", rule).Allowed)
+	now = now.Add(time.Hour)
+	require.True(t, book.Admit("work", rule).Bootstrap)
+	book = open()
+	require.False(t, book.Admit("work", rule).Allowed)
+	book.ReportWorkspace("work", "one", good, now)
+	require.True(t, open().Headroom("work", rule))
+
+	spent := good
+	spent.FiveHour.Left = 0
+	spent.FiveHour.Resets = now.Add(3 * time.Hour)
+	now = now.Add(time.Minute)
+	book.ReportWorkspace("work", "one", spent, now)
+	book.ReportWorkspaceLimit("work", "one", now)
+	now = now.Add(2 * time.Hour)
+	require.False(t, open().Admit("work", rule).Allowed)
+	now = spent.FiveHour.Resets
+	require.True(t, open().Admit("work", rule).Bootstrap)
+}
+
+type selectedTranscript struct {
+	core.TranscriptReader
+	file string
+}
+
+func (r *selectedTranscript) LocateTranscript(string) (string, error) {
+	if r.file == "" {
+		return "", errors.New("launch record missing")
+	}
+	return r.file, nil
+}
+
+func TestMeteringKeepsTheSelectedTranscript(t *testing.T) {
+	enabled := true
+	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
+	book := budget.New(o.Accounts, accountReader)
+	p := core.Profile{Name: "worker", Account: "work", WorkspaceID: "one", Backend: "codex"}
+	p.Transcript.Format = "codex"
+	p.Compact.Reader = "codex"
+	p.Compact.Window = 1000
+	p.Workdir = t.TempDir()
+	path := builtin.Table().TranscriptDirs()[p.Backend](t.TempDir(), p.Workdir)
+	sessions := filepath.Join(path, "live", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0700))
+	selected := &selectedTranscript{TranscriptReader: readers["codex"], file: filepath.Join(path, "selected.jsonl")}
+	f := followers{formats: transcriptReaders{"codex": selected}, budgetReader: workspaceReader(o, book), gauge: &compact.Gauge{}}
+	line := fmt.Sprintf(`{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":125}},"rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":23},"secondary":{"window_minutes":10080,"used_percent":42}}}}`, time.Now().UTC().Format(time.RFC3339Nano))
+	require.NoError(t, os.WriteFile(selected.file, []byte(line+"\n"), 0600))
+	// A valid older conversation in the private home must not supply
+	// context or usage for the currently selected launch.
+	const id = "0194f308-24e8-78a1-9522-05d06fbb76d1"
+	old := filepath.Join(sessions, "rollout-"+id+".jsonl")
+	meta := fmt.Sprintf(`{"type":"session_meta","payload":{"cwd":%q,"id":%q,"source":"cli"}}`, p.Workdir, id)
+	require.NoError(t, os.WriteFile(old, []byte(meta+"\n"+strings.Replace(line, "125}", "999}", 1)+"\n"), 0600))
+	fallback, err := mirror.LocateFor(path, readers[p.Transcript.Format])
+	require.NoError(t, err)
+	require.Equal(t, old, fallback)
+	rd := f.reader(p, path)
+	got, err := mirror.LocateFor(path, rd)
+	require.NoError(t, err)
+	require.Equal(t, selected.file, got)
+	usage, ok := f.gauge.Latest(p.Name)
+	require.True(t, ok)
+	require.Equal(t, 125, usage.Tokens)
+	require.Equal(t, budget.Unknown, book.Status("work").State, "context recovery cannot spend or refresh allowance")
+	_, err = rd.Parse([]byte(line))
+	require.NoError(t, err)
+	require.Equal(t, 77.0, book.Status("work").Figure.FiveHour.Left)
+	selected.file = ""
+	_, err = mirror.LocateFor(path, rd)
+	require.ErrorContains(t, err, "launch record missing")
 }

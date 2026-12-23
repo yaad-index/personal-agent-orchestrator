@@ -180,12 +180,27 @@ func (a Adapter) Ready(p core.Profile, l backend.Launch) bool {
 		return false
 	}
 	got, err := readSetting(filepath.Join(p.Transcript.Path, "live", "hooks.json"))
-	return err == nil && bytes.Equal(got, want)
+	if err != nil || !bytes.Equal(got, want) {
+		return false
+	}
+	// Do not adopt a pane or paste into it when the transcript follower
+	// cannot identify a primary conversation.
+	_, err = scanRollout(p.Transcript.Path)
+	return err == nil
 }
 
 // readSetting refuses substituted links both when checking a running
 // session and when considering its review for the next launch.
 func readSetting(path string) ([]byte, error) {
+	file, err := openSetting(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(file)
+}
+
+func openSetting(path string) (*os.File, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -197,15 +212,12 @@ func readSetting(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = file.Close() }()
 	opened, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !os.SameFile(info, opened) || workfile.Links(opened) != 1 {
+	if err != nil || !os.SameFile(info, opened) || workfile.Links(opened) != 1 {
+		_ = file.Close()
 		return nil, errors.New("codex settings file changed while opening")
 	}
-	return io.ReadAll(file)
+	return file, nil
 }
 
 // Reviewed checks profile state for the external live-test client. The

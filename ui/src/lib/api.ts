@@ -51,6 +51,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export interface Agent {
   name: string;
   // The backend's sign-in guidance for this agent on the local node.
+  workdir?: string;
   login_issue?: string;
   tags: string[];
   backend: string;
@@ -80,6 +81,27 @@ export interface Agent {
   // stale is set on an agent taken back after a restart of pao that has not
   // reached pao on a new link since (ADR-0051 point 4)
   stale?: boolean;
+  // builtin_tools is what it has of its backend's own tools; absent for a
+  // backend pao has no list of (ADR-0119 point 5)
+  builtin_tools?: BuiltinTools;
+}
+
+// BuiltinTools is what an agent has of its backend's built-in tools, and which
+// setting turned the rest off (ADR-0119 point 5). It is read-only here.
+export interface BuiltinTools {
+  on: string[];
+  off: string[];
+  // limited are deny rules for tools it has, such as Bash(rm *)
+  limited: string[];
+  // kept are tools the setting would have turned off, left on because pao's
+  // own tools are reached through them
+  kept: string[];
+  // form is "disable", "all" or "keep"; "" when nothing is turned off
+  form: "" | "disable" | "all" | "keep";
+  // from is "own" for the template's or recipe's setting, "default" for the
+  // node's profile_defaults
+  from: "" | "own" | "default";
+  version: string;
 }
 
 // AgentMode is an agent's own mode, the mode in effect, and the tags the mode
@@ -238,6 +260,9 @@ export interface Recipe {
   description: string;
   backend: string;
   tags: string[];
+  // builtin_tools is what an agent spawned from it would have of its
+  // backend's own tools
+  builtin_tools?: BuiltinTools;
 }
 
 // RecipeDetail is one recipe: what a spawn from it runs on, carries and starts in.

@@ -158,6 +158,23 @@ func (o Orchestrator) Mounts(tags []string) []Mount {
 	return out
 }
 
+// FolderClash names a folder an agent carrying held holds read-write that an
+// agent carrying wants could not also hold read-write: one of them holds it
+// alone (ADR-0112 point 3).
+func (o Orchestrator) FolderClash(held, wants []string) (string, bool) {
+	mine := map[string]Mount{}
+	for _, m := range o.Mounts(held) {
+		mine[m.Folder] = m
+	}
+	for _, w := range o.Mounts(wants) {
+		h, ok := mine[w.Folder]
+		if ok && h.Write && w.Write && (!h.Concurrent || !w.Concurrent) {
+			return w.Folder, true
+		}
+	}
+	return "", false
+}
+
 // MemoryFolder is the memory folder an agent carrying tags is given,
 // relative to its home (ADR-0116 points 1 and 2, ADR-0121 point 5), or empty when none of them names one. An
 // agent takes one memory folder at most, so tags of which more than one names

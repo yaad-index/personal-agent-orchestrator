@@ -4,6 +4,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -236,7 +237,7 @@ func (w *scheduledWorker) handoff(t *testing.T, tm fixtureTmux, s *remoteSession
 	return task.Brief(w.job)
 }
 
-func (w *scheduledWorker) finish(t *testing.T, cancel bool) {
+func (w *scheduledWorker) finish(t *testing.T, cancel bool, markers ...string) {
 	t.Helper()
 	ctx := t.Context()
 	d := w.dispatcher
@@ -265,6 +266,20 @@ func (w *scheduledWorker) finish(t *testing.T, cancel bool) {
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.Equal(t, w.profile.Name, list[0].Agent)
+
+	// Check retained output even when cancellation prevented a turn.
+	markers = append(markers, w.token)
+	for _, record := range []any{got, list[0]} {
+		raw, err := json.Marshal(record)
+		require.NoError(t, err)
+		requireNoFixtureToken(t, string(raw), markers...)
+	}
+	for _, file := range list[0].Files {
+		data, err := w.harvests.Read(access.Operator, list[0].ID, file.Path)
+		require.NoError(t, err)
+		requireNoFixtureToken(t, string(data), markers...)
+	}
+
 	if cancel {
 		require.Equal(t, task.Canceled, got.Status)
 		require.Empty(t, got.Assignee)

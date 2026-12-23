@@ -370,31 +370,90 @@ var (
 	ErrNoMatch = errors.New("target matches no agent you may reach")
 )
 
-// Tools names the backend's own tools an agent is not given (#179). The tools
-// pao offers through its MCP surface are granted separately (ADR-0016).
+// Tools says which of the backend's own built-in tools an agent is given
+// (#179, ADR-0119). The tools pao offers through its MCP surface are granted
+// separately (ADR-0016). It takes one form: Disable, All or Keep.
 type Tools struct {
 	// Disable names the tools turned off, as the backend names them. Left out,
 	// the node's profile defaults apply; given, even as an empty list, it
 	// replaces them.
 	Disable *[]string `yaml:"disable"`
+	// All turns every built-in tool off: `disable: all`.
+	All bool `yaml:"-"`
+	// Keep names the only built-in tools left on.
+	Keep *[]string `yaml:"keep"`
+}
+
+// UnmarshalYAML reads disable as a list of names or as the word all.
+func (t *Tools) UnmarshalYAML(unmarshal func(any) error) error {
+	var list struct {
+		Disable *[]string `yaml:"disable"`
+		Keep    *[]string `yaml:"keep"`
+	}
+	err := unmarshal(&list)
+	if err == nil {
+		*t = Tools{Disable: list.Disable, Keep: list.Keep}
+		return nil
+	}
+	var all struct {
+		Disable string    `yaml:"disable"`
+		Keep    *[]string `yaml:"keep"`
+	}
+	if unmarshal(&all) != nil {
+		return err
+	}
+	if all.Disable != "all" {
+		return fmt.Errorf("tools.disable: %q is neither a list of tool names nor all", all.Disable)
+	}
+	*t = Tools{All: true, Keep: all.Keep}
+	return nil
+}
+
+// Set reports whether t gives a form of its own, which then replaces the
+// node's default.
+func (t Tools) Set() bool { return t.Disable != nil || t.All || t.Keep != nil }
+
+// Clone gives an agent its own tool lists, preserving explicit empty lists.
+func (t Tools) Clone() Tools {
+	if t.Disable != nil {
+		list := slices.Clone(*t.Disable)
+		t.Disable = &list
+	}
+	if t.Keep != nil {
+		list := slices.Clone(*t.Keep)
+		t.Keep = &list
+	}
+	return t
 }
 
 // WithToolDefaults is p with the node's default tools applied: the profile's
-// own list where it gives one, the default otherwise.
+// own form where it gives one, the default otherwise.
 func (p Profile) WithToolDefaults(d Tools) Profile {
-	if p.Tools.Disable == nil && d.Disable != nil {
-		list := slices.Clone(*d.Disable)
-		p.Tools.Disable = &list
+	if !p.Tools.Set() && d.Set() {
+		p.Tools = d.Clone()
 	}
 	return p
 }
 
-// DisabledTools is the list of tools p turns off, empty when it turns off none.
+// DisabledTools is the list of tools p turns off by name, empty when it turns
+// off none that way.
 func (p Profile) DisabledTools() []string {
 	if p.Tools.Disable == nil {
 		return nil
 	}
 	return *p.Tools.Disable
+}
+
+// KeptTools is the list of the only tools p leaves on, and whether p gives
+// one. `disable: all` is an empty list.
+func (p Profile) KeptTools() ([]string, bool) {
+	switch {
+	case p.Tools.All:
+		return []string{}, true
+	case p.Tools.Keep != nil:
+		return *p.Tools.Keep, true
+	}
+	return nil, false
 }
 
 // StartPrompt is a question a backend stops at while it starts, and the keys

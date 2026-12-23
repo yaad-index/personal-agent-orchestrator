@@ -350,6 +350,7 @@ var AgentStatuses = []Status{Running, Blocked, Done, Failed}
 // Report is what the agent working a task reports: a status, a comment, a log
 // line, or any of them together.
 type Report struct {
+	Turn    string `json:"-"`
 	Status  Status
 	Comment string
 	Log     string
@@ -413,6 +414,11 @@ func (s *Service) report(ctx context.Context, who access.Subject, id string, r R
 	if r.Status != "" && r.Status != t.Status {
 		t.Status = r.Status
 		t.add(LogEntry{At: at, By: by, Kind: EntryStatus, Status: r.Status})
+	}
+	// Only a successful report can bind a turn. A later report, even
+	// a repeated running status, supersedes the earlier one.
+	if t.Status == Running {
+		t.ReportTurn = r.Turn
 	}
 	folder := FolderOpen
 	if t.Status.Terminal() {
@@ -743,4 +749,56 @@ func quoted(text string) string {
 		lines[i] = "> " + l
 	}
 	return strings.Join(lines, "\n")
+}
+
+// ReportedTurns limits restart reconciliation to outstanding reports.
+// NoteInterruption rechecks the current assignment before any write.
+func (s *Service) ReportedTurns(agent string) (map[string]bool, error) {
+	entries, err := s.Store.In(FolderOpen)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for _, entry := range entries {
+		t := entry.Task
+		if t.Assignee == agent && !t.stopped() && t.Status == Running && t.ReportTurn != "" {
+			keys[t.ReportTurn] = true
+		}
+	}
+	return keys, nil
+}
+
+// NoteInterruption adds context to exactly one current assignment. It
+// never completes, releases or resends work. A later log entry invalidates
+// the match, including the warning itself.
+func (s *Service) NoteInterruption(agent, key string) error {
+	if agent == "" || key == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := s.Store.In(FolderOpen)
+	if err != nil {
+		return err
+	}
+	var match *Task
+	for i := range entries {
+		t := &entries[i].Task
+		if t.Assignee != agent || t.stopped() || t.Status != Running || t.ReportTurn != key {
+			continue
+		}
+		if match != nil {
+			return nil
+		}
+		match = t
+	}
+	if match == nil {
+		return nil
+	}
+	match.add(LogEntry{At: s.now(), By: Pao, Kind: EntryLog, Text: "The turn that reported on this task ended in error. Check completed work before retrying."})
+	if err := s.Store.Put(FolderOpen, *match); err != nil {
+		return err
+	}
+	s.changed()
+	return nil
 }

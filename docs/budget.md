@@ -77,8 +77,31 @@ during a run. Disabling automatic reload alone still leaves existing
 credits available. Check [workspace spending controls](https://help.openai.com/en/articles/20001155-managing-credits-and-spend-controls-in-chatgpt-business)
 where applicable.
 
-For either reader, unmatched reports leave the last observation
-unchanged. Without a fresh figure the account is unknown. A budget-gated task
+Run `pao budget` to check the reader. If an account-wide report has
+valid percentages but a different set of windows, the account shows
+**UNKNOWN** with “unsupported allowance windows for the configured
+reader”. Check which windows the account reports and select the matching
+reader. A compatible figure clears the warning. Missing or malformed
+data and reports for other buckets leave the account unchanged.
+
+The last complete figure remains visible across restart. A mismatch
+cannot turn its positive balance into permission for repeated dispatches.
+An exhausted window still holds work until its reset or a new compatible
+figure. With no reset time, it holds work until that figure grows stale.
+
+Codex can end a turn at a usage limit or a rate limit without reporting
+either allowance window. Pao recognizes `usage_limit_exceeded`,
+`rate_limit_exceeded` and a final HTTP 429 after Codex exhausts retries.
+Intermediate retries alone do not trigger a pause.
+
+On a terminal limit, pao marks the account **UNKNOWN** and
+keeps the previous figure for reference. It pauses budget-gated work
+on that account for one `budget.max_stale` interval unless a newer
+compatible reading arrives. An exhausted window with a later reset
+still holds work. The pause survives restart. Check the interrupted
+task before retrying it.
+
+Without a fresh compatible figure the account is unknown. A budget-gated task
 can use at most one dispatch per account per `budget.max_stale` to obtain
 a new figure, subject to the reset times below. History reads cannot renew
 a figure. Changing the workspace ID discards the saved figure and the

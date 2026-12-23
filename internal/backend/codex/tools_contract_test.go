@@ -161,7 +161,12 @@ func TestConfiguredSchedule(t *testing.T) {
 			tokens := agenttoken.New()
 			tokens.Restore("probe", "fixture-agent")
 			resolver := mcpsrv.AgentResolver{Tokens: tokens, Alive: func(name string) bool { return name == "probe" }}
-			node := mcpsrv.New(nil, resolver, mcpsrv.WithTasks(svc))
+			node := mcpsrv.New(nil, resolver, mcpsrv.WithTasks(svc), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
+				if agent != "probe" {
+					return ""
+				}
+				return codex.Adapter{}.ReportTurn(meta)
+			}))
 			metered := false
 			book := budget.New([]config.Account{{Name: "team", Metered: &metered}}, nil)
 			codex.RunConfiguredCLI(t, mode, &codex.ToolTrial{Handler: node.Handler(), Policy: policy, Schedule: &codex.ScheduleTrial{Service: svc, Budget: book}})

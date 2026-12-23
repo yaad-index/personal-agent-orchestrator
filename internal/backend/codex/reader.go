@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
@@ -11,8 +12,10 @@ import (
 // Reader reads the interactive CLI's JSONL rollout, shared by replay,
 // live output and the context gauge. It holds no per-agent mutable state.
 type Reader struct {
-	weeklyOnly bool
-	report     func(core.BudgetFigure, time.Time)
+	weeklyOnly  bool
+	report      func(core.BudgetFigure, time.Time)
+	unsupported func(time.Time)
+	limited     func(time.Time)
 }
 
 func (Reader) Format() string { return Name }
@@ -53,8 +56,13 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 	switch r.Type {
 	case "event_msg":
 		if p.Type == "token_count" && rd.report != nil && !r.Timestamp.IsZero() {
-			if f, ok := limits(p.RateLimits, rd.weeklyOnly); ok {
+			switch f, status := limits(p.RateLimits, rd.weeklyOnly); status {
+			case knownLimits:
 				rd.report(f, r.Timestamp)
+			case unsupportedWindows:
+				if rd.unsupported != nil {
+					rd.unsupported(r.Timestamp)
+				}
 			}
 		}
 		if p.Type == "task_complete" && len(p.Error) != 0 {
@@ -68,8 +76,19 @@ func (rd Reader) Parse(line []byte) ([]core.Entry, error) {
 			}
 			e.Kind, e.Type, e.ID, e.IsError = core.KindOther, p.Type, p.TurnID, true
 			e.Text = "Codex could not finish the turn. Inspect the pane and check completed work before retrying."
-			if string(failure.Code) == `"unauthorized"` {
+			limited := false
+			switch {
+			case string(failure.Code) == `"usage_limit_exceeded"`:
+				limited = true
+				e.Text = "Codex reached a usage limit. Check the allowance and completed work before retrying."
+			case terminalThrottle(failure.Code):
+				limited = true
+				e.Text = "Codex reached a rate limit. Check completed work before retrying."
+			case string(failure.Code) == `"unauthorized"`:
 				e.Text = "Codex could not finish the turn because authorization failed. Check sign-in and completed work before retrying."
+			}
+			if limited && rd.limited != nil && !r.Timestamp.IsZero() && p.TurnID != "" {
+				rd.limited(r.Timestamp)
 			}
 			return []core.Entry{e}, nil
 		}
@@ -170,4 +189,18 @@ func (Reader) Read(line []byte) (core.ContextReading, bool) {
 		}
 	}
 	return core.ContextReading{}, false
+}
+
+// Codex can report a throttle directly or as the final HTTP status
+// after retrying. Other retry failures say nothing about rate limits.
+func terminalThrottle(code json.RawMessage) bool {
+	if string(code) == `"rate_limit_exceeded"` {
+		return true
+	}
+	var failure struct {
+		Attempts struct {
+			Status int `json:"http_status_code"`
+		} `json:"response_too_many_failed_attempts"`
+	}
+	return json.Unmarshal(code, &failure) == nil && failure.Attempts.Status == http.StatusTooManyRequests
 }

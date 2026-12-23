@@ -5,17 +5,20 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
 // Only the CLI is simulated. The fixture writes the reviewed-hook marker
@@ -145,6 +148,12 @@ func TestRuntimeConformance(t *testing.T) {
 		}
 	}
 	exchange("first")
+	// An operator leaves a different pane active in both a subscription
+	// session and a legacy session. After adoption only the original agent
+	// can produce the expected transcript reply.
+	for _, name := range []string{"alpha", "legacy"} {
+		require.NoError(t, exec.CommandContext(ctx, "tmux", "-L", n.sock, "split-window", "-t", "=pao-"+name+":", "cat").Run())
+	}
 	pids, tokens := map[string]string{}, map[string]string{}
 	for name := range fixtures {
 		pids[name] = panePID(t, n, name)
@@ -270,10 +279,13 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 		p := &cfg.Profiles[0]
 		configureRollout(t, home, p)
 		p.Startup.Command = "codex -c forced_login_method=chatgpt"
+		p.Account, p.WorkspaceID = "personal", "11111111-1111-4111-8111-111111111111"
+		metered := false
+		cfg.Orchestrator.Accounts = []config.Account{{Name: p.Account, WorkspaceID: p.WorkspaceID, Metered: &metered}}
 		dir = filepath.Join(p.Transcript.Path, "live")
 		require.NoError(t, os.MkdirAll(dir, 0700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0600))
-	})
+	}, func(o *Options) { o.DispatchEvery = 100 * time.Millisecond })
 	err := n.client.AgentAction(t.Context(), "research", "start")
 	require.ErrorContains(t, err, "ChatGPT login")
 	require.ErrorContains(t, err, dir)
@@ -284,6 +296,42 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	require.Len(t, node.Agents, 1)
 	require.Contains(t, node.Agents[0].LoginIssue, "login --device-auth")
 	require.NotContains(t, node.Agents[0].LoginIssue, "private-diagnostic")
+	require.False(t, tmuxHasSession(t, n, "research"))
+	checkNotice := func() {
+		t.Helper()
+		m := n.next(t)
+		require.Equal(t, "pao", m.Sender)
+		require.Equal(t, string(core.MessageSystemEvent), m.Kind)
+		require.Contains(t, m.Text, "research")
+		require.Contains(t, m.Text, "stopped")
+		require.Contains(t, m.Text, "Sign-in help")
+		require.NotContains(t, m.Text, "private-diagnostic")
+		require.NotContains(t, m.Text, dir)
+		require.NotContains(t, m.Text, "CODEX_HOME")
+	}
+	checkNotice()
+
+	// Repeated attempts must not flood the operator. A successful
+	// launch makes the next failure worth reporting again.
+	require.ErrorContains(t, n.client.AgentAction(t.Context(), "research", "start"), "ChatGPT login")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("research "+n.cfg.Profiles[0].WorkspaceID+"\n"), 0600))
+	require.NoError(t, n.client.AgentAction(t.Context(), "research", "start"))
+	require.NoError(t, n.client.AgentAction(t.Context(), "research", "stop"))
+	select {
+	case m := <-n.events:
+		t.Fatalf("unexpected repeated notice: %s", m.Text)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// No pane is created when the login is missing. A delivery that
+	// triggers startup still needs to reach the operator separately.
+	require.NoError(t, os.Remove(filepath.Join(dir, "auth.json")))
+	_, err = n.client.SetTrigger(t.Context(), manualTrigger("check", "team"))
+	require.NoError(t, err)
+	_, err = n.client.FireTrigger(t.Context(), "check", "")
+	require.NoError(t, err)
+	checkNotice()
 	require.False(t, tmuxHasSession(t, n, "research"))
 }
 
@@ -305,12 +353,18 @@ func TestAssignedHomeLaunch(t *testing.T) {
 		cfg.Profiles[0] = p
 	})
 	ctx := t.Context()
+	a, ok := nodeAgent(t, n, "research")
+	require.True(t, ok)
+	require.Equal(t, dir, a.Workdir)
 	require.NoDirExists(t, dir)
 	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
 	require.DirExists(t, dir)
 	marker := filepath.Join(dir, "project.txt")
 	require.NoError(t, os.WriteFile(marker, []byte("kept"), 0600))
 	n.restartInPlace(t)
+	a, ok = nodeAgent(t, n, "research")
+	require.True(t, ok)
+	require.Equal(t, dir, a.Workdir)
 	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
 	data, err := os.ReadFile(marker)
 	require.NoError(t, err)
@@ -366,5 +420,174 @@ echo "$PWD" > "mounted/$PAO_AGENT"
 	}
 	for name := range dirs {
 		require.NoError(t, n.client.AgentAction(t.Context(), name, "stop"))
+	}
+}
+
+func TestReportedTurnFailureAfterAdoption(t *testing.T) {
+	checkReportedFailure(t, false)
+}
+
+func TestReportedTurnFailureDuringDowntime(t *testing.T) {
+	checkReportedFailure(t, true)
+}
+
+func checkReportedFailure(t *testing.T, offline bool) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+	})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	p := n.cfg.Profiles[0]
+	files, err := filepath.Glob(filepath.Join(p.Transcript.Path, "live", "sessions", "rollout-*.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	thread := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(files[0]), "rollout-"), ".jsonl")
+	const turn = "00000000-0000-7000-8000-000000000123"
+	const id = "t-20261220-123456-a45678"
+	store := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
+	now := time.Now().UTC()
+	require.NoError(t, store.Put(task.FolderOpen, task.Task{ID: id, Title: "test", Description: "check", Done: "checked", Owner: "operator", Tags: []string{"team"}, Assignee: p.Name, Status: task.Assigned, Created: now, Updated: now}))
+	cs := mcpSession(t, n, agentToken(t, n, p.Name))
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "report_task", Arguments: map[string]string{"id": id, "status": "running"}, Meta: mcp.Meta{"x-codex-turn-metadata": map[string]string{"thread_id": thread, "turn_id": turn}}})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	before, _, err := store.Get(id)
+	require.NoError(t, err)
+	require.NotEmpty(t, before.ReportTurn)
+	pid := panePID(t, n, p.Name)
+	if offline {
+		n.stop(t)
+	} else {
+		n.restartInPlace(t)
+		require.Equal(t, pid, panePID(t, n, p.Name))
+	}
+	f, err := os.OpenFile(files[0], os.O_APPEND|os.O_WRONLY, 0600)
+	require.NoError(t, err)
+	_, err = f.WriteString(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"` + turn + `","error":{"message":"private diagnostic"}}}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	if offline {
+		n.runAt(t, strings.TrimPrefix(n.url, "http://"))
+		require.Equal(t, pid, panePID(t, n, p.Name))
+	}
+	require.Eventually(t, func() bool {
+		got, _, err := store.Get(id)
+		return err == nil && got.Status == task.Running && len(got.Log) == len(before.Log)+1 && strings.Contains(got.Log[len(before.Log)].Text, "ended in error")
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
+func TestAmbiguousRolloutBlocksDeliveryAndAdoption(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
+		configureRollout(t, home, &cfg.Profiles[0])
+	})
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
+	pid := panePID(t, n, "research")
+	token := agentToken(t, n, "research")
+	p := n.cfg.Profiles[0]
+	const id = "00000000-0000-7000-8000-000000000000"
+	extra := filepath.Join(p.Transcript.Path, "live", "sessions", "rollout-"+id+".jsonl")
+	meta := `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"` + p.Workdir + `","source":"cli"}}` + "\n"
+	require.NoError(t, os.WriteFile(extra, []byte(meta), 0600))
+	rep, err := n.client.Post(ctx, "human", "blocked", "name", "research")
+	require.NoError(t, err)
+	require.Len(t, rep.Results, 1)
+	require.Contains(t, rep.Results[0].Error, "readiness")
+	n.restartInPlace(t)
+	require.Equal(t, pid, panePID(t, n, "research"))
+	require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
+	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
+	require.NotEqual(t, pid, panePID(t, n, "research"))
+	require.NoFileExists(t, extra)
+	rep, err = n.client.Post(ctx, "human", "fresh", "name", "research")
+	require.NoError(t, err)
+	require.Len(t, rep.Results, 1)
+	require.Empty(t, rep.Results[0].Error)
+	require.Equal(t, "echo: [human]: fresh", n.next(t).Text)
+}
+
+type taskSelection struct {
+	core.TranscriptReader
+	file string
+}
+
+func (r *taskSelection) LocateTranscript(string) (string, error) {
+	if r.file == "" {
+		return "", os.ErrNotExist
+	}
+	return r.file, nil
+}
+
+// A valid private rollout can coexist with the selected launch. The
+// terminal event belongs only to the selection, even with the same turn ID.
+func TestReportedTurnUsesSelectedSession(t *testing.T) {
+	p := core.Profile{Name: "worker"}
+	configureRollout(t, t.TempDir(), &p)
+	const old = "00000000-0000-7000-8000-000000000001"
+	const active = "00000000-0000-7000-8000-000000000002"
+	const turn = "00000000-0000-7000-8000-000000000003"
+	sessions := filepath.Join(p.Transcript.Path, "live", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0700))
+	write := func(dir, thread string) string {
+		file := filepath.Join(dir, "rollout-"+thread+".jsonl")
+		meta := `{"type":"session_meta","payload":{"id":"` + thread + `","cwd":"` + p.Workdir + `","source":"cli"}}` + "\n"
+		require.NoError(t, os.WriteFile(file, []byte(meta), 0600))
+		return file
+	}
+	oldFile := write(sessions, old)
+	file := write(t.TempDir(), active)
+	rd := &taskSelection{TranscriptReader: readers[p.Transcript.Format], file: file}
+	store := &task.Store{Root: t.TempDir()}
+	f := followers{tasks: &task.Service{Store: store}}
+	key := func(thread string) string {
+		return builtin.Table().ReportTurn(p, map[string]any{"x-codex-turn-metadata": map[string]any{"thread_id": thread, "turn_id": turn}})
+	}
+	ids := []string{"t-20261220-123456-a45678", "t-20261220-123456-a45679"}
+	for i, thread := range []string{old, active} {
+		require.NoError(t, store.Put(task.FolderOpen, task.Task{ID: ids[i], Title: "verify", Description: "check", Done: "checked", Owner: "operator", Tags: []string{"team"}, Created: time.Now().UTC(), Updated: time.Now().UTC(), Status: task.Running, Assignee: p.Name, ReportTurn: key(thread)}))
+	}
+	line := []byte(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"` + turn + `","error":{"message":"private"}}}`)
+	live := rd
+	entries, err := live.Parse(line)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.NotEqual(t, key(old), key(active))
+	require.Equal(t, key(old), builtin.Table().FailedTurn(p, readers[p.Transcript.Format], oldFile, entries[0]))
+	require.Equal(t, key(active), builtin.Table().FailedTurn(p, live, file, entries[0]))
+	// Simulate a launch change between parsing the old batch and handling it.
+	require.Empty(t, builtin.Table().FailedTurn(p, live, oldFile, entries[0]))
+	f.reportHistory(p, live, oldFile, nil)(entries[0])
+	history := f.reportHistory(p, live, file, nil)
+	require.NotNil(t, history)
+	rd.file = ""
+	require.Empty(t, builtin.Table().FailedTurn(p, live, file, entries[0]))
+	history(entries[0])
+	for _, id := range ids {
+		got, _, err := store.Get(id)
+		require.NoError(t, err)
+		require.Empty(t, got.Log)
+	}
+	rd.file = file
+	history(entries[0])
+	history(entries[0])
+	for i, id := range ids {
+		got, _, err := store.Get(id)
+		require.NoError(t, err)
+		require.Len(t, got.Log, i)
+		if i == 1 {
+			require.Contains(t, got.Log[0].Text, "ended in error")
+			require.NotContains(t, got.Log[0].Text, "private")
+		}
 	}
 }

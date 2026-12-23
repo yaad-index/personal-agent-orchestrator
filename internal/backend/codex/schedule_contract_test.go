@@ -33,6 +33,7 @@ type ScheduleTrial struct {
 	plane      *control.Plane
 	current    atomic.Pointer[assignment]
 	deliveries int
+	rejected   atomic.Bool
 }
 
 type assignment struct {
@@ -83,9 +84,11 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 		s.current.Store(a)
 		d.Pass(ctx)
 		require.Equal(t, round, s.deliveries)
+		var failed string
 		require.Eventually(t, func() bool {
 			if a.interrupt {
-				return a.step.Load() >= 5 && interruptedTurn(p, a.id)
+				failed = interruptedTurn(t, p, a.id)
+				return a.step.Load() >= 5 && failed != ""
 			}
 			r, ok, err := compact.Last(p.Transcript.Path, Reader{})
 			return a.step.Load() >= 6 && err == nil && ok && r.TurnEnded
@@ -106,6 +109,14 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 			after, _, err := s.Service.Store.Get(a.id)
 			require.NoError(t, err)
 			require.Equal(t, job, after)
+			require.NotEmpty(t, job.ReportTurn)
+			require.Equal(t, job.ReportTurn, failed)
+			require.NoError(t, s.Service.NoteInterruption(p.Name, failed))
+			noted, _, err := s.Service.Store.Get(a.id)
+			require.NoError(t, err)
+			require.Equal(t, task.Running, noted.Status)
+			require.Len(t, noted.Log, len(job.Log)+1)
+			require.Contains(t, noted.Log[len(job.Log)].Text, "ended in error")
 		} else {
 			require.Equal(t, task.Done, job.Status)
 			require.Equal(t, task.Done, last.Status)
@@ -131,10 +142,15 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 }
 
 // Require a terminal error after the current brief in this reused rollout.
-func interruptedTurn(p core.Profile, id string) bool {
-	entries, err := mirror.Replay(p.Transcript.Path, Reader{})
+func interruptedTurn(t *testing.T, p core.Profile, id string) string {
+	file, err := Reader{}.LocateTranscript(p.Transcript.Path)
 	if err != nil {
-		return false
+		return ""
+	}
+	// Replay the selected file without a second directory lookup.
+	entries, err := mirror.Replay(file, struct{ core.TranscriptReader }{Reader{}})
+	if err != nil {
+		return ""
 	}
 	current := false
 	for _, e := range entries {
@@ -142,10 +158,13 @@ func interruptedTurn(p core.Profile, id string) bool {
 			current = strings.Contains(e.Text, id)
 		}
 		if current && e.Kind == core.KindOther && e.IsError && e.Type == "task_complete" && e.ID != "" {
-			return !strings.Contains(e.Text, "private fixture detail")
+			if strings.Contains(e.Text, "private fixture detail") {
+				t.Error("turn notice exposed a provider diagnostic")
+			}
+			return Adapter{}.FailedTurn(p, Reader{}, file, e)
 		}
 	}
-	return false
+	return ""
 }
 
 func (s *ScheduleTrial) respond(t *testing.T, w http.ResponseWriter, r *http.Request) {
@@ -157,6 +176,7 @@ func (s *ScheduleTrial) respond(t *testing.T, w http.ResponseWriter, r *http.Req
 	}
 	i := a.step.Add(1)
 	if a.interrupt && i >= 5 {
+		s.rejected.Store(true)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = fmt.Fprint(w, `{"error":{"code":"token_expired","message":"private fixture detail"}}`)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -454,6 +455,11 @@ func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subjec
 	if command.Is(in.Text) {
 		res := command.Run(ctx, l.commandOps(), command.Caller{Channel: in.Channel, Operator: true, Later: l.later(in.Channel, subject)}, in.Text)
 		if res.Address == nil {
+			if res.File != nil {
+				if err := l.fileFits(in.Channel, config.FileKindDocument, len(res.File.Data)); err != nil {
+					return ChannelResult{Reply: fmt.Sprintf("%s: %v", res.File.Name, err)}, nil
+				}
+			}
 			return ChannelResult{Reply: res.Reply, File: res.File, Private: res.Private}, nil
 		}
 		addressed = res.Address

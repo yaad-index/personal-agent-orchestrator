@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
@@ -17,11 +18,12 @@ import (
 // transcript followers. Both use the same profile selected by the router.
 type nodeRuntime struct {
 	*control.Plane
-	output   core.SessionOutput
-	reuse    func(context.Context, core.Profile) error
-	sessions func(context.Context) ([]string, error)
-	layer    *comm.Layer
-	skills   func(context.Context, core.Profile)
+	output       core.SessionOutput
+	reuse        func(context.Context, core.Profile) error
+	sessions     func(context.Context) ([]string, error)
+	layer        *comm.Layer
+	skills       func(context.Context, core.Profile)
+	loginNotices sync.Map // agent names already reported since their last successful launch
 }
 
 func (h *nodeRuntime) Output() core.SessionOutput { return h.output }
@@ -30,12 +32,18 @@ func (h *nodeRuntime) Sessions(ctx context.Context) ([]string, error) {
 	return h.sessions(ctx)
 }
 
-// The node has already created its state directory. Create only the two
-// assigned components and never follow a replacement link on restart.
-func prepareAssignedHome(dir string) error {
-	for _, path := range []string{filepath.Dir(dir), dir} {
-		if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
-			return err
+// A fresh launch may create the two assigned components under the node's
+// state directory. A surviving pane must still have its private home.
+// Check the parent first so a replaced homes link cannot redirect mkdir.
+func checkAssignedHome(p core.Profile, create bool) error {
+	if !p.AssignedHome {
+		return nil
+	}
+	for _, path := range []string{filepath.Dir(p.Workdir), p.Workdir} {
+		if create {
+			if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+				return err
+			}
 		}
 		fi, err := os.Lstat(path)
 		if err != nil {
@@ -59,10 +67,8 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	if err := checkProfile(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
-	if p.AssignedHome {
-		if err := prepareAssignedHome(p.Workdir); err != nil {
-			return fmt.Errorf("agent %q: %w", p.Name, err)
-		}
+	if err := checkAssignedHome(p, true); err != nil {
+		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
 	if err := builtin.Table().BindTranscript(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
@@ -76,9 +82,22 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	}
 	err := h.Plane.Launch(ctx, p)
 	if err == nil {
+		h.loginNotices.Delete(p.Name)
 		return nil
 	}
-	if re, ok := control.AsReadinessError(err); ok {
+	// A scheduled launch may have no operator waiting for its return.
+	// Keep local paths, login commands and terminal diagnostics off chat.
+	if builtin.Table().LoginIssue(p) != "" && h.ReleaseIfGone(ctx, p.Name) {
+		h.output.Stop(p.Name)
+		if _, sent := h.loginNotices.LoadOrStore(p.Name, true); sent {
+			return builtin.Table().LaunchError(p, err)
+		}
+		text := fmt.Sprintf("Agent %q is stopped. Its configured login needs attention. Check Sign-in help on the Agents page before retrying.", p.Name)
+		if _, nerr := h.layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); nerr != nil {
+			h.loginNotices.Delete(p.Name)
+			slog.Warn("could not tell the operator about a login problem", "agent", p.Name, "error", nerr)
+		}
+	} else if re, ok := control.AsReadinessError(err); ok {
 		text := fmt.Sprintf("agent %q is not ready after %s. Its terminal pane:\n%s", p.Name, re.Timeout, re.Pane())
 		if _, nerr := h.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: "pao", Text: text}); nerr != nil {
 			slog.Error("could not show the operator the pane", "agent", p.Name, "error", nerr)

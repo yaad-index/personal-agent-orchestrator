@@ -1,5 +1,37 @@
 # Claude Code and Codex on one node
 
+## Compare workflows
+
+Both backends support configured agents with a persistent workspace,
+chat, scheduled tasks and an attachable tmux pane. If each task needs
+a fresh checkout, use a Claude Code recipe. Adding the Codex template
+below leaves existing Claude Code logins, recipes and gate rules in place.
+
+| Workflow | [Claude Code](claude-code.md) | [Codex with ChatGPT](codex.md) |
+|---|---|---|
+| Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Sign in separately for each private agent home. Restarts reuse that login until Codex requires another sign-in. |
+| Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders) in auto or skip mode. | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. |
+| Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | Review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
+| Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Commands run offline. |
+| Schedule an existing agent | Use an account with enough budget headroom. | [Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows. |
+| Start a temporary agent | [Recipes](agents.md#recipes) support manual launches and scheduled one-offs, including checkout attachments and harvests. | Pao rejects Codex recipes. A scheduled configured agent keeps its workspace between tasks. |
+| Grant tools and skills | Tags grant tools and list skills in the agent's instructions. | Tags also apply. Allow [skill file reads](#read-tag-skills-in-a-configured-workspace) for the skills listed in `AGENTS.md`. |
+| Carry memory between tasks | A [memory folder](permissions.md#a-memory-folder) can persist native auto-memory across disposable agents. | Native memories are off. Pao rejects memory mounts. |
+| Isolate settings | The starter template requests isolation across all five inheritance categories. | The template inherits instructions, MCP, skills and settings. Review those sources before launch. |
+| Restrict built-in tools | Pao retains `ToolSearch` even with `tools.disable: all`. Move any custom `--tools` startup option into [template settings](agents.md#turning-an-agents-own-tools-off). | [Keep only the patch tool](#exclude-codex-tools) with `tools.keep: [apply_patch]`. Pao rejects `disable: all` because it cannot remove that tool. The default profile is read-only. Web search stays disabled. |
+| Compact context | Use the [compaction policy](agents.md#compacting-an-agent) with `reader: claude-code` and `/compact`. | Use `reader: codex` and `/compact`. Set the window for the selected model and account. |
+| Follow a conversation | Pao reads project JSONL transcripts. | Pao needs one identifiable primary conversation once transcripts appear. An ambiguous selection blocks delivery and adoption. Relaunch archives prior sessions without pruning. |
+
+Codex keeps the active rollout in its private home. Live output and
+replay show only the text blocks of structured tool results.
+
+**Check billing before starting.** Use `codex -c forced_login_method=chatgpt`
+at the start of the subscription command. A bare `codex` command selects
+[API billing](#use-an-api-key) in pao. A failed subscription login stops
+startup without switching to an API key.
+
+## Prepare the node
+
 Start with the three files in [Getting started](getting-started.md)
 for the node, the Claude Code template and the `notes` agent. The examples
 assume Linux, tmux, a node user with home `/home/pao` and an operator named
@@ -8,7 +40,7 @@ assume Linux, tmux, a node user with home `/home/pao` and an operator named
 ```sh
 claude --version
 codex --version
-mkdir -p /srv/agents/notes /srv/agents/research
+mkdir -p /srv/agents/notes
 pao config check pao.yaml
 ```
 
@@ -74,9 +106,15 @@ project settings cannot turn the tools back on.
 | `update_plan` | Removes plan updates |
 | `web_search` | Pins web search off even if the project enables it |
 
-Pao rejects other names, including Claude-specific defaults and
-`apply_patch`. Use a read-only profile to prevent writes. Excluding
-questions does not grant tool permissions or bypass hook review.
+`keep: [names]` turns off every tool in this table that it doesn't name.
+Include both names in each pair or omit both. Always include
+`apply_patch`. Pao cannot turn that tool off, so it rejects
+`disable: all` for Codex. To keep shell tools off, remove
+`--enable shell_tool` from startup first, as above.
+
+In `tools.disable`, pao rejects other names, including Claude-specific
+defaults and `apply_patch`. Use a read-only profile to prevent writes.
+Excluding questions does not grant tool permissions or bypass hook review.
 Restart the agent after changing exclusions. The daemon checks the
 effective list before adopting a running session.
 
@@ -226,9 +264,10 @@ startup:
   ready_timeout: 120s
 ```
 
-Use a dedicated directory with its real absolute path, separate from
-the node user's private Codex state. Stop the old agent, restart and
-review the changed hook. Keep the existing provider and model selection.
+Let pao assign the home. If you specify a directory yourself, use its
+real absolute path and keep it separate from private Codex state.
+Restart the agent and review the changed hook. Keep the existing
+provider and model selection.
 The adapter translates these two options into a custom Codex permissions
 profile. It allows workspace writes and minimal system reads, including
 the native Codex executable, with networking disabled for commands.
@@ -333,9 +372,12 @@ restart, so plan for that when rotating a directly inherited key.
 
 ### Create the agent
 
-Create `agents/research.yaml` beside `agents/notes.yaml`. The path below
-assumes the exact home and workdir shown. Omit `transcript` to derive it automatically.
-Omit both `workdir` and `transcript` for a [pao-assigned agent home](agents.md#running-a-configured-codex-agent).
+Create `agents/research.yaml` beside `agents/notes.yaml`. Leave
+`workdir` and `transcript` unset for a [pao-assigned agent home](agents.md#running-a-configured-codex-agent).
+Pao creates the directory on first launch. Find it on the **Agents**
+card or run `pao agent workdir research` on the node. To work on an
+existing project, [mount it by tag](permissions.md#a-tags-folders)
+inside the home in auto or skip mode.
 
 ```yaml
 # agents/research.yaml
@@ -343,6 +385,17 @@ name: research
 profile: codex
 user: alice
 tags: [alice, research]
+```
+
+### Explicit paths for older builds
+
+If your build requires both paths, create `/srv/agents/research` first
+and append these fields to the agent file above. This example assumes
+the service user's home is `/home/pao` and the workdir is exactly as
+shown. On builds with automatic path assignment you can set just
+`workdir` and let pao derive the transcript path.
+
+```yaml
 workdir: /srv/agents/research
 transcript:
   path: /home/pao/.pao.codex/eb88d920400dc361a29f871720f4e5c207c678152eed0612d2fb0f16c298c2b1
@@ -366,25 +419,20 @@ its private directory. You can also choose **Start** on the **Agents**
 page. On first use the start stops with a login command. Expand
 **Sign-in help** on the agent’s card to see the current guidance again
 after leaving or refreshing the page.
-Run that command as the node user in a private terminal. The following
-example for an unnamed subscription uses the exact transcript path above, with `/live` appended.
-Use a subshell so your normal CLI keeps its own home.
 
-```sh
-(
-  export CODEX_HOME=/home/pao/.pao.codex/eb88d920400dc361a29f871720f4e5c207c678152eed0612d2fb0f16c298c2b1/live
-  codex -c cli_auth_credentials_store=file login --device-auth
-  codex -c cli_auth_credentials_store=file login status
-)
-```
+Run the command pao prints as the node user in a private terminal.
+Keep the supplied `CODEX_HOME` and any workspace option. The private
+login directory differs from the working directory printed by
+`pao agent workdir`.
 
 Follow the CLI link and enter the one-time code yourself. Keep the code
 private. For browser sign-in on the node omit `--device-auth`. See
 [Codex authentication](https://developers.openai.com/codex/auth/) for
 device-login availability. Check that status reports ChatGPT. If the
 native login check fails during startup, pao returns a sign-in command
-for that agent even if its tmux pane has closed. Run the status command
-above in the same private home to diagnose the failure.
+for that agent even if its tmux pane has closed. To check the login,
+repeat the supplied command with `login status` in place of
+`login --device-auth`.
 
 Codex stores and refreshes the session in this home across agent and node
 restarts. Treat `auth.json` as a secret. Keep it private (0600) and the
@@ -456,20 +504,27 @@ can interrupt unattended work.
 
 If a Codex turn fails after reporting `running`, the task can still show
 `running` even though the agent has stopped working on it. Check the
-task log, attach to the agent and inspect the files it touched. A change
+task log with `pao tasks show TASK_ID`. Pao adds an interruption warning
+when exactly one running task matches the assignee, thread and failed
+turn from its latest report. Missing metadata, a later log entry or an
+ambiguous match can prevent that warning. The warning leaves the task
+status and assignment unchanged. Pao does not resend the brief.
+
+When pao takes back a surviving session after a restart, it checks
+the active transcript for failed turns tied to outstanding running
+reports. This can recover a warning written while pao was down. It
+does not resend old messages or replay work. If the first lookup is
+ambiguous, pao treats messages already present when it identifies the
+transcript as history. Check those messages in the session. If the pane
+was lost or the transcript cannot be verified, check the task and files
+manually.
+
+Attach to the agent and inspect the files it touched. A change
 may already be on disk. After restoring access, ask the assignee to
 verify the existing work and report on that task ID before starting
 another run.
 
 ## Compatibility and troubleshooting
-
-| Area | Claude Code | Codex |
-|---|---|---|
-| Credentials | CLI sign-in or supported account login | Native ChatGPT login in the private home or a Responses API key |
-| Workspaces | Configured agents and provisioned recipes | Configured agents only, one trusted workdir per name |
-| Inheritance | The starter template requests isolation across all five categories | Inherits instructions, MCP, skills and settings. Native memories are off and memory mounts are unsupported. |
-| Tools | Supports named exclusions, including the starter defaults | Supports [named Codex exclusions](#exclude-codex-tools). Read-only by default. Optional workspace patches. Shell commands can run with read-only or writable workspace access. Web search stays disabled. |
-| Output | Project JSONL transcripts | Live output and replay show only the text blocks of structured tool results. The active rollout stays in the private home. Relaunch archives prior sessions without pruning. |
 
 Both use tmux and pao's gate. [Permission modes](permissions.md) govern
 pao decisions. The default Codex profile uses native on-request approval.

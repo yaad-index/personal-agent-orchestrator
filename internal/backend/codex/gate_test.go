@@ -65,3 +65,16 @@ func TestManagedGatePreflight(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionPolicyKeepsToolGate(t *testing.T) {
+	g := fixtureGate()
+	start, ok := strings.CutPrefix(string(g.sessionPolicy()), string(g.policy()))
+	require.True(t, ok)
+	require.Equal(t, `[[hooks.SessionStart]]
+matcher = "startup"
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "cat >> /opt/pao-session-events"
+timeout = 5
+`, start)
+}

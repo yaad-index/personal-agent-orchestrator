@@ -399,3 +399,51 @@ func TestRolloutIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, path, got)
 }
+
+func TestReportTurnNeedsMatchingPrimaryRollout(t *testing.T) {
+	p, _ := fixture(t, t.TempDir())
+	dir := filepath.Join(p.Transcript.Path, "live", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	a := Adapter{}
+	source := filepath.Join(dir, "rollout-"+firstThread+".jsonl")
+	const turn = "00000000-0000-7000-8000-000000000123"
+	e := core.Entry{Kind: core.KindOther, IsError: true, Type: "task_complete", ID: turn}
+	report := func(thread, id string) string {
+		return a.ReportTurn(map[string]any{"x-codex-turn-metadata": map[string]any{"thread_id": thread, "turn_id": id}})
+	}
+	require.Empty(t, a.ReportTurn(nil))
+	require.Empty(t, report("bad", turn))
+	require.Empty(t, report(firstThread, ""))
+	require.Empty(t, a.FailedTurn(p, Reader{}, source, e))
+	write := func(id string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "rollout-"+id+".jsonl"), []byte(rolloutMeta(id, p.Workdir, `"cli"`)), 0600))
+	}
+	write(firstThread)
+	require.Empty(t, a.FailedTurn(p, Reader{}, filepath.Join(dir, "rollout-"+secondThread+".jsonl"), e))
+	key := a.FailedTurn(p, Reader{}, source, e)
+	require.NotEmpty(t, key)
+	require.Equal(t, report(firstThread, turn), key)
+	require.NotEqual(t, report(secondThread, turn), key)
+	require.NotEqual(t, report(firstThread, secondThread), key)
+	e.Sidechain = true
+	require.Empty(t, a.FailedTurn(p, Reader{}, source, e))
+	e.Sidechain = false
+	write(secondThread)
+	require.Empty(t, a.FailedTurn(p, Reader{}, source, e))
+}
+
+func TestTerminalLimitRequiresTurnIdentity(t *testing.T) {
+	var reports []time.Time
+	rd := Reader{limited: func(at time.Time) { reports = append(reports, at) }}
+	const line = `{"timestamp":"2026-01-01T00:00:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn","error":{"codex_error_info":"usage_limit_exceeded"}}}`
+	for _, raw := range []string{strings.Replace(line, `"turn_id":"turn",`, "", 1), strings.Replace(line, `"turn"`, `""`, 1)} {
+		entries, err := rd.Parse([]byte(raw))
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		require.True(t, entries[0].IsError)
+		require.Empty(t, reports)
+	}
+	_, err := rd.Parse([]byte(line))
+	require.NoError(t, err)
+	require.Equal(t, []time.Time{time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, reports)
+}
