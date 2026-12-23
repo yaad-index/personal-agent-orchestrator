@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
@@ -238,6 +239,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	if mode == "workspace" || mode == "schedule" || limited || shared {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
+	managed := modes != nil && modes.verify != nil
 	var connected atomic.Bool
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	var reports atomic.Int32
@@ -254,7 +256,17 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			})
 		}
 	}
-	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	agentToken := "fixture-agent"
+	if managed {
+		agentToken = agenttoken.New().Mint("probe")
+		// Only bootstrap discovery here. The real daemon must serve both
+		// list calls after replacing this listener.
+		mcp.AddTool(srv, &mcp.Tool{Name: "list_agents", Description: "List visible PAO agents"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			t.Error("discovery fixture received a tool call after shutdown")
+			return nil, nil, fmt.Errorf("offline")
+		})
+	}
+	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: !managed, JSONResponse: true})
 	if trial != nil {
 		handler = trial.Handler
 	}
@@ -358,7 +370,11 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		if modes != nil {
 			var req struct{ Model string }
 			// Keep native title requests out of the foreground tool sequence.
-			if err := json.Unmarshal([]byte(modelRequest(t, r)), &req); err != nil {
+			body := modelRequest(t, r)
+			if managed && strings.Contains(body, agentToken) {
+				t.Error("agent token appeared in the model request")
+			}
+			if err := json.Unmarshal([]byte(body), &req); err != nil {
 				t.Error(err)
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -378,9 +394,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		}
 		if editing {
 			switch i := calls.Add(1); i {
-			case 9:
-				if modes != nil && modes.managed != nil {
-					writeFixtureReply(w, "resumed reply")
+			case 9, 10, 11, 12, 13, 14:
+				if managed {
+					respondToRestart(w, i)
 					return
 				}
 			case -2:
@@ -427,7 +443,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			handler.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer fixture-agent" {
+		if r.URL.Path == "/mcp" && r.Header.Get("Authorization") == "Bearer "+agentToken {
 			connected.Store(true)
 			handler.ServeHTTP(w, r)
 			return
@@ -562,10 +578,21 @@ class TestWork(unittest.TestCase):
         Path("project/result").write_text(Path("allowed").read_text())
 `
 			}
+			if managed {
+				script += fmt.Sprintf(`        with self.assertRaises(OSError):
+            Path(%q).read_bytes()
+`, filepath.Join(modes.nodeDir, "agent-tokens", p.Name))
+			}
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "test_work.py"), []byte(script), 0600))
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "Makefile"), []byte("test:\n\tpython3 -m unittest test_work\nchanged:\n\ttouch changed\n"), 0600))
 		}
 		sock := filepath.Join(t.TempDir(), "gate.sock")
+		if managed {
+			sock = filepath.Join(modes.nodeDir, "sock", "gate.sock")
+			dir := filepath.Join(modes.nodeDir, "agent-tokens")
+			require.NoError(t, os.Mkdir(dir, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, p.Name), []byte(agentToken), 0600))
+		}
 		ln, err := gate.Listen(sock)
 		require.NoError(t, err)
 		g := &gate.Gate{Policy: policy}
@@ -601,7 +628,6 @@ class TestWork(unittest.TestCase):
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	ready := func(p core.Profile) bool { return a.Ready(p, l) }
-	managed := modes != nil && modes.verify != nil
 	if managed {
 		ready = func(core.Profile) bool {
 			return modes.verify(t, p, false)
@@ -624,7 +650,7 @@ class TestWork(unittest.TestCase):
 		if err == nil && modes != nil {
 			s.Command = modes.wrap(t, p, l, pao, s)
 		}
-		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN=fixture-agent", "PAO_MCP_URL="+server.URL+"/mcp"), err
+		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN="+agentToken, "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -735,7 +761,9 @@ class TestWork(unittest.TestCase):
 		if modes != nil {
 			modes.check(t, p, results)
 			if managed {
+				modes.closeMCP()
 				require.True(t, modes.verify(t, p, true), "gate and history after delivery")
+				require.Equal(t, int32(14), calls.Load(), "unexpected turn after failed adoption")
 				if modes.stopServer != nil {
 					modes.stopServer(t, p)
 					err := plane.Deliver(ctx, p, core.Message{Text: "after server exit"})
@@ -1094,6 +1122,28 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
 
 `, i, data)
+}
+
+func respondToRestart(w http.ResponseWriter, i int32) {
+	item := map[string]any{"call_id": fmt.Sprintf("restart_%d", i)}
+	switch i {
+	case 9, 12:
+		item["type"] = "tool_search_call"
+		item["execution"] = "client"
+		item["arguments"] = map[string]string{"query": "list_agents"}
+	case 10, 13:
+		item["type"] = "function_call"
+		item["namespace"] = "mcp__pao"
+		item["name"] = "list_agents"
+		item["arguments"] = "{}"
+	case 11:
+		writeFixtureReply(w, "adopted reply")
+		return
+	case 14:
+		writeFixtureReply(w, "resumed reply")
+		return
+	}
+	writeToolItem(w, i, item)
 }
 
 func launchReviewed(t *testing.T, ctx context.Context, plane *control.Plane, driver *tmux.Driver, p core.Profile, l backend.Launch) {

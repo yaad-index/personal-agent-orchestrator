@@ -185,21 +185,32 @@ with the saved digest before the WebSocket handshake and after the
 inspection. The trial rejects another PAO user, a missing or linked
 record and a record with a different server start time.
 
-Three separate PAO daemon processes then use the same state directory
-and tmux server. The first adopts the configured worker and shuts down.
-The second adopts it again. Removing the saved record blocks a paste.
-After restoring the record, the test sends a message through the local
-API and checks both the streamed reply and the original rollout. The
-third daemon receives a record with a stale server start time. It leaves
-the session running without adoption and rejects delivery. The original
-inspector checks that the same writer and conversation still exist.
+Three PAO daemon processes use the same state directory and tmux
+server in succession. The parent closes the initial MCP discovery
+listener before daemon adoption. Each daemon opens its own MCP and
+gate sockets. The confined worker reaches the new listeners through
+the same read-only socket directory. The build in the workspace
+checks that it cannot read the stored PAO agent token.
 
-The contract build supplies a trial adapter for readiness. Production
-keeps the built-in adapters. The parent fixture launches the worker and
-keeps its synthetic provider, MCP endpoint and network bridge running.
-These runs exercise daemon adoption and message routing. They leave
-production launch, tool reconnection, consent and renewal enforcement
-open under #599, #600 and #610.
+1. The first daemon adopts the configured worker and restores its PAO
+   token. Codex calls `list_agents` and sees its own running agent.
+2. Before starting the second daemon, the fixture withdraws the agent’s
+   list grant. The operator retains permission to send work. Removing
+   the saved writer record blocks delivery. After restoring the record,
+   the operator sends a new message and Codex calls `list_agents` again.
+   This time the result is an empty list.
+3. The third daemon receives a record with a stale server start time.
+   It leaves the worker running without adoption, drops its saved PAO
+   token and rejects delivery. The original inspector checks that the
+   same writer and conversation still exist.
+
+Both successful runs check the streamed reply, the matching tool
+result in the primary rollout and the transition from a stale MCP link
+to a working one. The contract build supplies a trial adapter for
+readiness. Production keeps the built-in adapters. The parent fixture
+launches the worker and keeps its synthetic provider and network
+bridge running. Production launch, consent and renewal enforcement
+remain open under #599, #600 and #610.
 
 The state directory must remain trusted. The digest checks continuity
 and grants no authority to use an account. This advisory lock coordinates

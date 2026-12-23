@@ -20,6 +20,8 @@ import (
 )
 
 type modeTrial struct {
+	nodeDir                     string
+	closeMCP                    func()
 	shared                      bool
 	stopServer                  func(*testing.T, core.Profile)
 	managed                     func(*testing.T, core.Profile, backend.Launch, string, *confine.Spec, string) string
@@ -51,11 +53,15 @@ func (m *modeTrial) forward(t *testing.T, server *httptest.Server, p core.Profil
 		}
 	}
 	sock := filepath.Join(t.TempDir(), "mcp.sock")
+	if m.nodeDir != "" {
+		sock = filepath.Join(m.nodeDir, "sock", "mcp.sock")
+	}
 	ln, err := gate.Listen(sock)
 	require.NoError(t, err)
 	srv := &http.Server{Handler: server.Config.Handler, ReadHeaderTimeout: time.Second}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
+	m.closeMCP = func() { _ = srv.Close() }
+	t.Cleanup(m.closeMCP)
 	m.mcp = confine.Forward{Addr: server.Listener.Addr().String(), Socket: sock}
 }
 
@@ -81,6 +87,8 @@ func (m *modeTrial) wrap(t *testing.T, p core.Profile, l backend.Launch, pao str
 		require.NotContains(t, cmd, "mcp_servers.pao")
 	}
 	if m.managed != nil {
+		spec.Mask = append(spec.Mask, m.nodeDir)
+		spec.ReadOnly = append(spec.ReadOnly, filepath.Dir(m.mcp.Socket))
 		return m.managed(t, p, l, pao, &spec, cmd)
 	}
 	return confine.PaneCommand(pao, spec, cmd)
