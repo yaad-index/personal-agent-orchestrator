@@ -165,6 +165,14 @@ before explicitly restarting the agent. Sessions launched before this
 check have no label and retain the previous adoption behavior. Restart
 them before reassigning an agent.
 
+Before pasting each message, pao rechecks the Codex session files,
+including the reviewed hook and the expected command. If the check
+fails, pao refuses delivery and leaves the pane running. A message
+queued during compaction is checked when the queue drains. If it
+fails then, pao logs a warning and discards that message. Inspect the
+session and restore readiness before resending. This file check cannot
+confirm which hooks a running server has loaded.
+
 Pao checks the paths before binding the transcript and when adopting
 a session after a daemon restart. A failed readiness check leaves an
 existing tmux session running without adoption. Stop that session
