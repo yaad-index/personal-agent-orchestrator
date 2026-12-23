@@ -304,13 +304,7 @@ func (a Adapter) BindTranscript(p core.Profile) error {
 			return err
 		}
 	case errors.Is(err, os.ErrExist):
-		data, err := os.ReadFile(owner)
-		if err != nil {
-			return err
-		}
-		if string(data) != agent {
-			return errors.New("codex workspace belongs to a different agent or account; use a fresh workdir")
-		}
+		return checkOwner(p)
 	default:
 		return err
 	}
