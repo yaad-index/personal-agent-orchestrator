@@ -132,11 +132,14 @@ func Diff(cur, next *Config) Difference {
 		// a setting nobody classed is taken as the process's own
 		add(settingName(f), orchestratorReach[f.Name])
 	}
-	if d.Empty() && !reflect.DeepEqual(cur.Orchestrator, next.Orchestrator) {
-		// only a derived field differs: its setting is what changed
+	if derivedDiffer(cur.Orchestrator, next.Orchestrator) {
+		// a derived field differs: what it is made from changed, whatever
+		// else did
 		for _, from := range slices.Sorted(maps.Values(derived)) {
 			f, _ := t.FieldByName(from)
-			add(settingName(f), orchestratorReach[from])
+			if name := settingName(f); !slices.Contains(d.Reloadable, name) && !slices.Contains(d.RestartOnly, name) {
+				add(name, orchestratorReach[from])
+			}
 		}
 	}
 	if !reflect.DeepEqual(cur.Profiles, next.Profiles) {
@@ -148,6 +151,18 @@ func Diff(cur, next *Config) Difference {
 	slices.Sort(d.Reloadable)
 	slices.Sort(d.RestartOnly)
 	return d
+}
+
+// derivedDiffer reports whether a and b differ in a field made from another:
+// it compares them with every setting of b's made a's.
+func derivedDiffer(a, b Orchestrator) bool {
+	av, bv := reflect.ValueOf(a), reflect.ValueOf(&b).Elem()
+	for i := range bv.NumField() {
+		if bv.Type().Field(i).IsExported() {
+			bv.Field(i).Set(av.Field(i))
+		}
+	}
+	return !reflect.DeepEqual(a, b)
 }
 
 // settingName is the name the configuration file gives a field.

@@ -53,6 +53,14 @@ func TestADiffSortsWhatChangedByWhenItTakesEffect(t *testing.T) {
 
 	managed := &Config{Orchestrator: Orchestrator{Listen: "127.0.0.1:1", Tags: map[string]Bundle{"a": {}}, managedChannels: map[string]bool{"c": true}}, Profiles: []core.Profile{{Name: "x"}}}
 	assert.Equal(t, []string{"channels"}, Diff(cur, managed).Reloadable, "a channel moved into the managed file changes the channels")
+	managed.Orchestrator.Level = 3
+	assert.Equal(t, []string{"channels", "level"}, Diff(cur, managed).Reloadable, "and still does beside another change")
+	managed.Orchestrator.Channels = []Channel{{Name: "c"}}
+	assert.Equal(t, []string{"channels", "level"}, Diff(cur, managed).Reloadable, "named once when the channels changed too")
+	managed.Orchestrator.Listen = "127.0.0.1:9"
+	d = Diff(cur, managed)
+	assert.Equal(t, []string{"channels", "level"}, d.Reloadable)
+	assert.Equal(t, []string{"listen"}, d.RestartOnly, "beside a restart-only change too")
 }
 
 func TestLiveReplacesOnlyTheVersionInEffect(t *testing.T) {
