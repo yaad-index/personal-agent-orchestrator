@@ -20,14 +20,16 @@ import (
 )
 
 type modeTrial struct {
-	managed            func(*testing.T, core.Profile, backend.Launch, string, *confine.Spec, string) string
-	verify             func(*testing.T, core.Profile, bool) bool
-	mode               core.Mode
-	assigned           bool
-	home, socket       string
-	project, reference string
-	mcp                confine.Forward
-	settings           []string
+	stopServer                  func(*testing.T, core.Profile)
+	managed                     func(*testing.T, core.Profile, backend.Launch, string, *confine.Spec, string) string
+	verify                      func(*testing.T, core.Profile, bool) bool
+	mode                        core.Mode
+	assigned                    bool
+	home, socket                string
+	managedSocket, managedLease string
+	project, reference          string
+	mcp                         confine.Forward
+	settings                    []string
 }
 
 func (m *modeTrial) forward(t *testing.T, server *httptest.Server, p core.Profile) {

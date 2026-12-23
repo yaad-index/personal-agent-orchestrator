@@ -576,7 +576,11 @@ class TestWork(unittest.TestCase):
 		}
 	}
 	plane := control.New(driver, control.WithReady(ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
-		s, err := a.Command(p, l)
+		var socket, lease string
+		if managed {
+			socket, lease = modes.managedSocket, modes.managedLease
+		}
+		s, err := a.command(p, l, socket, lease)
 		if reporting {
 			// This native server receives neither the node token nor its approval.
 			extra := ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
@@ -719,6 +723,11 @@ class TestWork(unittest.TestCase):
 			modes.check(t, p, results)
 			if managed {
 				require.True(t, modes.verify(t, p, true), "gate and history after delivery")
+				if modes.stopServer != nil {
+					modes.stopServer(t, p)
+					err := plane.Deliver(ctx, p, core.Message{Text: "after server exit"})
+					require.ErrorContains(t, err, "backend readiness check")
+				}
 			}
 		}
 		if p.Mode != core.ModePlan {
