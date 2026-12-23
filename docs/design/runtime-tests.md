@@ -240,15 +240,19 @@ This checks lost session state between calls. It does not cover a network
 outage or recovery of an interrupted tool call.
 
 Run `-run '^TestConfiguredSchedule$'` with zstd installed to check
-recurring work in both billing modes. After the initial hook review,
+recurring work with private and shared ChatGPT logins and an explicit
+API profile. The shared case checks the service login link before the
+first task. After the initial hook review,
 the test advances the trigger clock in one-hour steps. It checks a
 single assignment per firing, authenticated `running` and `done`
 reports from the assignee, an edit denied by the hook and a permitted
 file in the same workspace for the first two tasks.
 
 On the third task the model endpoint returns HTTP 401 after the allowed
-edit and before the completion report. The subscription case also checks
-that Codex attempted renewal against a local issuer that refused it.
+edit and before the completion report. Both subscription cases check that
+Codex attempted renewal against a local issuer that refused it. The
+shared case also checks that the turn notice identifies an authorization
+failure without disclosing the provider diagnostic.
 All three turns must share one rollout. The third must record a terminal
 error, preserve the edit and leave the task assigned and `running`.
 Two passes of a fresh dispatcher must leave the saved report unchanged

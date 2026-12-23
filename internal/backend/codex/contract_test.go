@@ -230,8 +230,8 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	var checkpoint compactTrial
 	compacting := strings.HasPrefix(mode, "compact")
 	limited := strings.HasPrefix(mode, "usage-limit")
-	native := limited || mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
-	shared := mode == "service-writer" || (modes != nil && modes.shared)
+	native := limited || mode == "schedule-service" || mode == "schedule" || mode == "compact" || mode == "exclude" || mode == "tools" || mode == "report" || mode == "skills" || mode == "shell" || mode == "edit" || mode == "chatgpt" || mode == "workspace" || rotation
+	shared := mode == "schedule-service" || mode == "service-writer" || (modes != nil && modes.shared)
 	workspace := "fixture"
 	if mode == "workspace" || mode == "schedule" || limited || shared {
 		workspace = "11111111-1111-4111-8111-111111111111"
@@ -628,6 +628,11 @@ class TestWork(unittest.TestCase):
 		return strings.Contains(pane, "for shortcuts") && (native || connected.Load())
 	}, 8*time.Second, 100*time.Millisecond)
 	if scheduled {
+		if mode == "schedule-service" {
+			target, err := os.Readlink(filepath.Join(p.Transcript.Path, "live", "auth.json"))
+			require.NoError(t, err)
+			require.Equal(t, filepath.Join(home, ".codex", "auth.json"), target)
+		}
 		trial.Schedule.run(t, ctx, p, plane)
 		if native {
 			require.Positive(t, attempts.Load(), "the native client must attempt renewal")
