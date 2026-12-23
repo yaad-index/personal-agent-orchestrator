@@ -293,12 +293,14 @@ func (t Table) KeptDirs() []string {
 }
 
 // Readiness is an adapter with a prerequisite beyond its ready prompt.
-type Readiness interface{ Ready(core.Profile) bool }
+type Readiness interface {
+	Ready(core.Profile, Launch) bool
+}
 
 // Ready checks the same prerequisite on launch and daemon adoption.
-func (t Table) Ready(p core.Profile) bool {
+func (t Table) Ready(p core.Profile, l Launch) bool {
 	r, ok := t[p.Backend].(Readiness)
-	return !ok || r.Ready(p)
+	return !ok || r.Ready(p, l)
 }
 
 // TranscriptBinder claims a session's output before a follower starts. Two

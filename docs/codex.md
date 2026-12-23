@@ -146,7 +146,11 @@ pao attach research
 ```
 
 Inspect the generated pao `PreToolUse` hook before accepting it in
-Codex. Skipping review leaves the agent unready. Detach with **Ctrl-b**
+Codex. Skipping review leaves the agent unready. At startup and after
+a daemon restart, pao checks that the hook file still matches the gate
+command, workspace permissions and timeout for this agent. If the file
+is missing or changed, inspect the surviving pane before restarting the
+agent and reviewing the regenerated hook. Detach with **Ctrl-b**
 then **d**. The agent keeps running.
 
 ```sh
