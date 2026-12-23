@@ -51,7 +51,8 @@ type Entry struct {
 	Tool string
 	// ToolID links a tool call to its result.
 	ToolID string
-	// IsError marks a tool result that reports failure.
+	// IsError marks a failed tool result or, on KindOther, a terminal
+	// turn failure. The latter must contain only safe notice text.
 	IsError bool
 	// Sidechain marks work done by a sub-agent inside the main agent.
 	Sidechain bool
