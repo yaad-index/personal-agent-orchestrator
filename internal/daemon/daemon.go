@@ -1242,9 +1242,10 @@ func (f *followers) Follow(p core.Profile) {
 
 	levels := p.EffectiveLevels()
 	path := expandPath(p.Transcript.Path)
+	live := f.reader(p, path)
 	m := &mirror.Mirror{
-		Reader:  f.reader(p, path),
-		History: func(file string) func([]byte) { return f.reportHistory(p, file) },
+		Reader:  live,
+		History: func(file string) func([]byte) { return f.reportHistory(p, live, file) },
 		Poll:    f.poll,
 		OnError: func(err error) { slog.Warn("transcript read error", "agent", p.Name, "error", err) },
 	}
@@ -1291,11 +1292,12 @@ func (f *followers) Follow(p core.Profile) {
 
 // Reconcile only the task log. Replaying a historical entry through the
 // live reader would also update budgets, activity and channel output.
-func (f *followers) reportHistory(p core.Profile, file string) func([]byte) {
+func (f *followers) reportHistory(p core.Profile, live core.TranscriptReader, file string) func([]byte) {
 	turns, ok := backends.Table()[p.Backend].(backend.TaskTurns)
 	rd := readers[p.Transcript.Format]
-	locator, bound := rd.(core.TranscriptLocator)
-	if !ok || f.tasks == nil || !bound {
+	// Use the follower's exact selection, but parse without its live taps.
+	locator, bound := live.(core.TranscriptLocator)
+	if !ok || f.tasks == nil || rd == nil || !bound {
 		return nil
 	}
 	keys, err := f.tasks.ReportedTurns(p.Name)

@@ -477,3 +477,78 @@ func TestAmbiguousRolloutBlocksDeliveryAndAdoption(t *testing.T) {
 	require.Empty(t, rep.Results[0].Error)
 	require.Equal(t, "echo: [human]: fresh", n.next(t).Text)
 }
+
+type taskSelection struct {
+	core.TranscriptReader
+	file string
+}
+
+func (r *taskSelection) LocateTranscript(string) (string, error) {
+	if r.file == "" {
+		return "", os.ErrNotExist
+	}
+	return r.file, nil
+}
+
+// A valid private rollout can coexist with the selected launch. The
+// terminal event belongs only to the selection, even with the same turn ID.
+func TestReportedTurnUsesSelectedSession(t *testing.T) {
+	p := core.Profile{Name: "worker"}
+	configureRollout(t, t.TempDir(), &p)
+	const old = "00000000-0000-7000-8000-000000000001"
+	const active = "00000000-0000-7000-8000-000000000002"
+	const turn = "00000000-0000-7000-8000-000000000003"
+	sessions := filepath.Join(p.Transcript.Path, "live", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0700))
+	write := func(dir, thread string) string {
+		file := filepath.Join(dir, "rollout-"+thread+".jsonl")
+		meta := `{"type":"session_meta","payload":{"id":"` + thread + `","cwd":"` + p.Workdir + `","source":"cli"}}` + "\n"
+		require.NoError(t, os.WriteFile(file, []byte(meta), 0600))
+		return file
+	}
+	oldFile := write(sessions, old)
+	file := write(t.TempDir(), active)
+	rd := &taskSelection{TranscriptReader: readers[p.Transcript.Format], file: file}
+	store := &task.Store{Root: t.TempDir()}
+	f := followers{tasks: &task.Service{Store: store}}
+	key := func(thread string) string {
+		return builtin.Table().ReportTurn(p, map[string]any{"x-codex-turn-metadata": map[string]any{"thread_id": thread, "turn_id": turn}})
+	}
+	ids := []string{"t-20261220-123456-a45678", "t-20261220-123456-a45679"}
+	for i, thread := range []string{old, active} {
+		require.NoError(t, store.Put(task.FolderOpen, task.Task{ID: ids[i], Title: "verify", Description: "check", Done: "checked", Owner: "operator", Tags: []string{"team"}, Created: time.Now().UTC(), Updated: time.Now().UTC(), Status: task.Running, Assignee: p.Name, ReportTurn: key(thread)}))
+	}
+	line := []byte(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"` + turn + `","error":{"message":"private"}}}`)
+	live := rd
+	entries, err := live.Parse(line)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.NotEqual(t, key(old), key(active))
+	require.Equal(t, key(old), builtin.Table().FailedTurn(p, readers[p.Transcript.Format], oldFile, entries[0]))
+	require.Equal(t, key(active), builtin.Table().FailedTurn(p, live, file, entries[0]))
+	// Simulate a launch change between parsing the old batch and handling it.
+	require.Empty(t, builtin.Table().FailedTurn(p, live, oldFile, entries[0]))
+	f.reportHistory(p, live, oldFile)(line)
+	history := f.reportHistory(p, live, file)
+	require.NotNil(t, history)
+	rd.file = ""
+	require.Empty(t, builtin.Table().FailedTurn(p, live, file, entries[0]))
+	history(line)
+	for _, id := range ids {
+		got, _, err := store.Get(id)
+		require.NoError(t, err)
+		require.Empty(t, got.Log)
+	}
+	rd.file = file
+	history(line)
+	history(line)
+	for i, id := range ids {
+		got, _, err := store.Get(id)
+		require.NoError(t, err)
+		require.Len(t, got.Log, i)
+		if i == 1 {
+			require.Contains(t, got.Log[0].Text, "ended in error")
+			require.NotContains(t, got.Log[0].Text, "private")
+		}
+	}
+}
