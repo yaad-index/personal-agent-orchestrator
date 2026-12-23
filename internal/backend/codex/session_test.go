@@ -103,6 +103,11 @@ func TestLaunchReader(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, first, got)
 	}
+	require.NoError(t, os.Rename(events+".claim", events+".away"))
+	_, err = r.LocateTranscript(home)
+	require.Error(t, err)
+	require.NoFileExists(t, events+".claim")
+	require.NoError(t, os.Rename(events+".away", events+".claim"))
 	otherHome := t.TempDir()
 	otherPath := filepath.Join(otherHome, "sessions", filepath.Base(first))
 	require.NoError(t, os.Mkdir(filepath.Dir(otherPath), 0700))

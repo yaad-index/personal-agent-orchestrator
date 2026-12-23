@@ -36,7 +36,8 @@ type watchLine struct {
 // It is a read of the transcript on disk and shares nothing with the agent's own
 // channel binding, so a pause of that view does not hold it back (ADR-0018 point 7).
 type watcher struct {
-	reg *registry.Registry
+	formats transcriptReaders
+	reg     *registry.Registry
 	// auth decides who may watch what; nil is OperatorOnly, so an unset one is closed.
 	auth  access.Authorizer
 	poll  time.Duration
@@ -76,7 +77,7 @@ func (w *watcher) watch(ctx context.Context, who access.Subject, agent string, l
 	if entries == 0 {
 		entries = defaultBacktrack
 	}
-	rd, ok := readers[p.Transcript.Format]
+	rd, ok := w.formats.lookup(p.Transcript.Format)
 	if !ok {
 		return fmt.Errorf("%w: agent %q has no transcript format this node reads", temp.ErrBadRequest, agent)
 	}
