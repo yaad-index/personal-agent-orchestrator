@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -440,4 +442,87 @@ func folders(ms []config.Mount) []string {
 		out = append(out, m.Folder)
 	}
 	return out
+}
+
+// A backend may find its memory under a fixed path inside its private
+// state. Test a link to the tag's mount instead of an independent bind
+// that could survive revocation. Probe the same process on both sides.
+func TestMemoryLinkFollowsLiveRevocation(t *testing.T) {
+	t.Run("live", func(t *testing.T) { checkMemoryLink(t, false) })
+	t.Run("adopted", func(t *testing.T) { checkMemoryLink(t, true) })
+}
+
+func checkMemoryLink(t *testing.T, restart bool) {
+	t.Helper()
+	if _, ok := confining(t); !ok {
+		t.Skip("requires user namespaces")
+	}
+	e, o := autoPlane(t)
+	e.self = paoBin
+	root := t.TempDir()
+	o.Tags = map[string]config.Bundle{"memory": {Mounts: []config.TagMount{{Folder: root, Mode: config.MountReadWrite, At: "notes", Memory: "project"}}}}
+	e.mounts = newTagMounts(o)
+	p := core.Profile{Name: "auto-worker", Workdir: t.TempDir(), Tags: []string{"memory"}}
+	private := filepath.Join(e.home, "private")
+	require.NoError(t, os.Mkdir(private, 0700))
+	e.binds = func(core.Profile) ([]string, []string) { return []string{private}, nil }
+	require.NoError(t, os.Mkdir(filepath.Join(root, "project"), 0700))
+	require.NoError(t, os.Symlink(filepath.Join(p.Workdir, "notes", "project"), filepath.Join(private, "memories")))
+	const probe = `set -eu
+echo kept > "$PRIVATE/memories/summary"
+test "$(cat notes/project/summary)" = kept
+test ! -e "$ORIGINAL/project/summary"
+touch ready
+while [ ! -f revoked ]; do sleep 0.02; done
+test ! -e notes/project/summary
+test ! -e "$PRIVATE/memories/summary"
+test ! -e "$ORIGINAL/project/summary"
+test -L "$PRIVATE/memories"
+mkdir -p notes/project
+echo local > "$PRIVATE/memories/summary"
+test "$(cat notes/project/summary)" = local
+`
+	cmd, env, err := e.wrap(p, probe, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.stop(p.Name) })
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	process := exec.CommandContext(ctx, "sh", "-c", cmd)
+	process.Dir = p.Workdir
+	process.Env = append(env, "PATH="+os.Getenv("PATH"), "HOME="+e.home, "PRIVATE="+private, "ORIGINAL="+root)
+	process.Stderr = os.Stderr
+	require.NoError(t, process.Start())
+	done := make(chan error, 1)
+	go func() { done <- process.Wait() }()
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(p.Workdir, "ready")); return err == nil }, 8*time.Second, 20*time.Millisecond)
+	if restart {
+		// restartPlane recreates the egress directory. Keep the actual pid
+		// of the surviving namespace too, so retag really unmounts inside it.
+		path := filepath.Join(e.drv.Dir, p.Name, nsPidFile)
+		pid, err := os.ReadFile(path)
+		require.NoError(t, err)
+		e = restartPlane(t, e, o, p.Name)
+		require.NoError(t, os.WriteFile(path, pid, 0600))
+		adopted, err := e.adopt(p)
+		require.NoError(t, err)
+		require.True(t, adopted)
+	}
+	_, memory, known := e.heldMounts(p.Name)
+	require.True(t, known)
+	require.Equal(t, "notes/project", memory)
+	require.ErrorContains(t, e.mounts.claim("second", t.TempDir(), o.Mounts(p.Tags)), p.Name)
+	require.NoError(t, e.retag(p.Name, nil))
+	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "revoked"), nil, 0600))
+	require.NoError(t, <-done)
+	saved, ok := readHeld(filepath.Join(e.drv.Dir, p.Name))
+	require.True(t, ok)
+	require.Empty(t, saved.Mounts)
+	require.Empty(t, saved.Memory)
+	local, err := os.ReadFile(filepath.Join(p.Workdir, "notes", "project", "summary"))
+	require.NoError(t, err)
+	require.Equal(t, "local\n", string(local))
+	got, err := os.ReadFile(filepath.Join(root, "project", "summary"))
+	require.NoError(t, err)
+	require.Equal(t, "kept\n", string(got))
+	require.NoError(t, e.mounts.claim("second", t.TempDir(), o.Mounts(p.Tags)))
 }

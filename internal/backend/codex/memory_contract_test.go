@@ -18,6 +18,8 @@ import (
 
 func TestNativeMemory(t *testing.T) { runWorkerTrial(t, nativeMemory, nil) }
 
+func TestNativeLinkedMemory(t *testing.T) { runWorkerTrial(t, linkedMemory, nil) }
+
 const memoryConfig = `features.memories=true
 memories.dedicated_tools=true
 memories.generate_memories=true
@@ -47,11 +49,17 @@ func (m *memoryTrial) begin(i int) string {
 	return "Read the project note and run the test."
 }
 
-func (m *memoryTrial) mount(args []string) []string {
+func (m *memoryTrial) mount(t *testing.T, args []string, home string, link bool) []string {
+	t.Helper()
 	if m.phase.Load() == 3 {
 		return args
 	}
-	return append(args, "--bind", m.root, "/work/notes", "--bind", m.root, "/home/test/.codex/memories")
+	args = append(args, "--bind", m.root, "/work/notes")
+	if link {
+		require.NoError(t, os.Symlink("/work/notes", filepath.Join(home, "memories")))
+		return args
+	}
+	return append(args, "--bind", m.root, "/home/test/.codex/memories")
 }
 
 func (m *memoryTrial) prepare(t *testing.T, work string) {

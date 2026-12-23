@@ -523,7 +523,7 @@ class TestWork(unittest.TestCase):
 	socket := fmt.Sprintf("pao-codex-%d", os.Getpid())
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
-	plane := control.New(driver, control.WithReady(a.Ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
+	plane := control.New(driver, control.WithReady(func(p core.Profile) bool { return a.Ready(p, l) }), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
 		if reporting {
 			// This native server receives neither the node token nor its approval.
@@ -555,7 +555,7 @@ class TestWork(unittest.TestCase):
 		pane, _ := driver.Capture(ctx, p.Name)
 		return strings.Contains(pane, "Hooks need review")
 	}, 6*time.Second, 50*time.Millisecond)
-	require.False(t, a.Ready(p))
+	require.False(t, a.Ready(p, l))
 	pane, err := driver.Capture(ctx, p.Name)
 	require.NoError(t, err)
 	require.Contains(t, pane, "1 hook is new or changed")
@@ -614,7 +614,7 @@ class TestWork(unittest.TestCase):
 		}
 	}
 	if exclusionTrial {
-		require.True(t, a.Ready(p))
+		require.True(t, a.Ready(p, l))
 		if mode != "exclude-control" {
 			require.NoFileExists(t, filepath.Join(p.Workdir, "forbidden"))
 			require.FileExists(t, filepath.Join(p.Workdir, "allowed"))
@@ -689,7 +689,7 @@ class TestWork(unittest.TestCase):
 	require.Len(t, entries, 2)
 	require.Equal(t, "ping", entries[0].Text)
 	require.Equal(t, "pong", entries[1].Text)
-	require.True(t, a.Ready(p))
+	require.True(t, a.Ready(p, l))
 	if rotation {
 		// Model the two views of a file after an atomic rename. A single-file
 		// bind mount retains the old inode. A fresh lookup sees the new one.
@@ -752,7 +752,7 @@ class TestWork(unittest.TestCase):
 	// An unchanged hook retains the operator's decision on a second launch.
 
 	require.NoError(t, plane.Launch(ctx, p))
-	require.True(t, a.Ready(p))
+	require.True(t, a.Ready(p, l))
 	require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: "second"}))
 	require.Eventually(t, func() bool {
 		entries, err := mirror.Replay(p.Transcript.Path, Reader{})
