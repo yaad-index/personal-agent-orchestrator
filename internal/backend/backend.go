@@ -147,6 +147,12 @@ type ToolDisabler interface {
 	PaoNeeds() []string
 }
 
+// SwitchSharer is a ToolDisabler whose backend turns some of its tools off
+// only together, by one switch: each group is such a set of tools.
+type SwitchSharer interface {
+	SharedSwitches() [][]string
+}
+
 // ToolBase is the tool a tools.disable entry names: Bash for Bash(git *).
 func ToolBase(name string) string {
 	base, _, _ := strings.Cut(name, "(")

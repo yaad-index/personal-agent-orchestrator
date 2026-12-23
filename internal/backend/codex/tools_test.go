@@ -3,6 +3,7 @@ package codex
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,5 +80,33 @@ func TestAllOffOrAKeptListSwitchesOffEveryOtherToolCodexCan(t *testing.T) {
 		require.ErrorContains(t, table.Check(p), `codex cannot turn "apply_patch" off, which this tools form would`, name)
 		_, err := table.Command(p, l)
 		require.ErrorContains(t, err, "apply_patch", name)
+	}
+}
+
+func TestAKeptListMayNotSplitASwitchCodexTurnsOffForTwoTools(t *testing.T) {
+	table := backend.Table{Name: Adapter{}}
+	p, l := fixture(t, t.TempDir())
+	for _, keep := range [][]string{
+		{"apply_patch", "exec_command"}, {"apply_patch", "write_stdin"},
+		{"apply_patch", "request_user_input"}, {"apply_patch", "request_user_input_async"},
+	} {
+		p.Tools = core.Tools{Keep: &keep}
+		require.ErrorContains(t, table.Check(p), "off only together", keep)
+		_, err := table.Command(p, l)
+		require.ErrorContains(t, err, "off only together", keep)
+	}
+	for _, keep := range [][]string{
+		{"apply_patch", "exec_command", "write_stdin"},
+		{"apply_patch", "request_user_input", "request_user_input_async"},
+	} {
+		p.Tools = core.Tools{Keep: &keep}
+		require.NoError(t, table.Check(p), keep)
+		start, err := table.Command(p, l)
+		require.NoError(t, err, keep)
+		if slices.Contains(keep, "exec_command") {
+			require.NotContains(t, start.Command, "features.shell_tool=false", "both kept: the shell stays on")
+		} else {
+			require.NotContains(t, start.Command, "experimental_request_user_input.enabled=false", "both kept: asking stays on")
+		}
 	}
 }

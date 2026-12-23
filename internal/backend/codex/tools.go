@@ -28,11 +28,44 @@ func (Adapter) ToolsVersion() string { return toolsVersion }
 // PaoNeeds implements backend.ToolDisabler: Codex lists pao's tools itself.
 func (Adapter) PaoNeeds() []string { return nil }
 
+// sharedSwitches are the tools Codex turns off by one switch, so only
+// together: the shell tool's two, and the two ways to ask the user.
+var sharedSwitches = [][]string{
+	{"exec_command", "write_stdin"},
+	{"request_user_input", "request_user_input_async"},
+}
+
+// SharedSwitches implements backend.SwitchSharer.
+func (Adapter) SharedSwitches() [][]string { return sharedSwitches }
+
+// splitSwitch is the first shared switch a keep list splits: it keeps one of
+// the switch's tools and not another, so turning the other off would turn
+// the kept one off too.
+func splitSwitch(off []string) ([]string, bool) {
+	for _, group := range sharedSwitches {
+		n := 0
+		for _, t := range group {
+			if slices.Contains(off, t) {
+				n++
+			}
+		}
+		if n > 0 && n < len(group) {
+			return group, true
+		}
+	}
+	return nil, false
+}
+
 // toolOverrides translates only switches that remove native tools from
 // discovery. A hook denial alone would leave the tool visible (#657).
 func toolOverrides(p core.Profile) (string, error) {
 	var settings []string
 	off, _ := backend.ToolsOff(p, Adapter{})
+	if _, keeps := p.KeptTools(); keeps {
+		if group, split := splitSwitch(off); split {
+			return "", fmt.Errorf("codex turns %s off only together: keep all of them or none", strings.Join(group, " and "))
+		}
+	}
 	for _, name := range off {
 		switch name {
 		case "exec_command", "write_stdin":
