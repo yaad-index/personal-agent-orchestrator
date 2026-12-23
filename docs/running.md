@@ -41,6 +41,7 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 - What pao reads at each call, such as an agent's tags, a tag's tools and the gate's settings, applies from the next call. What an agent is started with, such as its tools, its mounts and its memory folder, applies at its next start.
 - pao tells the operator what a reload changed. A reload that changes nothing says so, and tells no one.
 - Changes to an agent's file are taken into the configuration but not into the running agent's definition until pao restarts.
+- A reload that changes the channels is refused for now: the channel layer is set up when pao starts, so a channel change needs a restart.
 
 ## Attaching to an agent's terminal
 

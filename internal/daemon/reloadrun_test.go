@@ -17,13 +17,13 @@ import (
 
 // reloadingNode runs a node from a configuration file it loaded itself, so a
 // reload of the same file reads what the node runs.
-func reloadingNode(t *testing.T) (*node, func(extra string)) {
+func reloadingNode(t *testing.T, fixed ...string) (*node, func(extra string)) {
 	t.Helper()
 	var path, base string
 	n := startNodeWith(t, map[string]string{}, func(dir, _ string, cfg *config.Config) {
 		path = filepath.Join(dir, "pao.yaml")
 		base = "node: n1\nowner: alice\nstate_dir: " + cfg.Orchestrator.StateDir + "\ntmux_socket: " + cfg.Orchestrator.TmuxSocket +
-			"\ntoken_env: PAO_TEST_RELOAD_TOKEN\nmanaged: none\nprofiles_dir: " + filepath.Join(dir, "profiles") + "\n"
+			"\ntoken_env: PAO_TEST_RELOAD_TOKEN\nmanaged: none\nprofiles_dir: " + filepath.Join(dir, "profiles") + "\n" + strings.Join(fixed, "")
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte(base), 0o600))
 		loaded, err := config.Load(path)
@@ -70,4 +70,41 @@ func TestARunningNodeReloadsWhenAskedAndOnSIGHUP(t *testing.T) {
 	write("level: 2\ntags:\n  ops: {}\n")
 	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGHUP))
 	operatorTold(t, n, "the configuration was reloaded: level changed")
+}
+
+func TestAReloadPutsTheTagsInEffectInTheBundlesPage(t *testing.T) {
+	n, write := reloadingNode(t)
+	ctx := context.Background()
+
+	write("tags:\n  ops: {}\n")
+	got, err := n.client.Reload(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tags"}, got.Applied)
+	bundles, err := n.client.Bundles(ctx)
+	require.NoError(t, err)
+	declared := false
+	for _, b := range bundles {
+		declared = declared || b.Name == "ops" && b.Declared
+	}
+	assert.True(t, declared, "the tag the reload declared is on the bundles page")
+}
+
+func TestAReloadThatChangesChannelsIsRefusedWhole(t *testing.T) {
+	n, write := reloadingNode(t, "providers:\n  - name: chat\n    kind: bot\n    credential_env: PAO_TEST_RELOAD_NO_BOT\n    options:\n      endpoint: \"http://127.0.0.1:1/bot{token}/{method}\"\n      poll_timeout: 0\n")
+	ctx := context.Background()
+	before, err := n.client.Channels(ctx)
+	require.NoError(t, err)
+
+	write("level: 2\nchannels:\n  - id: 1\n    name: mine\n    provider: chat\n    owner: alice\n    target: private\n")
+	_, err = n.client.Reload(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "channels")
+	after, err := n.client.Channels(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "nothing of the refused reload is taken")
+
+	write("level: 2\n")
+	got, err := n.client.Reload(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"level"}, got.Applied, "the level alone, with no channel change, is taken")
 }

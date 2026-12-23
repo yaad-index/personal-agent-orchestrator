@@ -112,6 +112,10 @@ type Reloader struct {
 	// is in effect, for what is made from the configuration once rather than
 	// read at each use; nil tells nothing.
 	Applied func(next *config.Config)
+	// Unapplied are settings a reload may change that this node does not yet
+	// put in effect while it runs: a reload that changes one is refused, as
+	// one changing a restart-only setting is.
+	Unapplied []string
 
 	mu sync.Mutex
 }
@@ -135,6 +139,15 @@ func (r *Reloader) Reload() (Reloaded, error) {
 	d := config.Diff(cur, next)
 	if len(d.RestartOnly) > 0 {
 		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: it changes %s, which %w of pao", strings.Join(d.RestartOnly, ", "), ErrRestartOnly)
+	}
+	var unapplied []string
+	for _, s := range d.Reloadable {
+		if slices.Contains(r.Unapplied, s) {
+			unapplied = append(unapplied, s)
+		}
+	}
+	if len(unapplied) > 0 {
+		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: it changes %s, which on this node %w for now", strings.Join(unapplied, ", "), ErrRestartOnly)
 	}
 	if d.Empty() {
 		return Reloaded{Notes: notes}, nil
