@@ -49,6 +49,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/transport"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -91,6 +92,10 @@ type Options struct {
 	Listener net.Listener
 	// MirrorPoll is how often transcripts are checked for growth.
 	MirrorPoll time.Duration
+	// NoticeProbe is the least time between two looks for the conditions
+	// listing the notices finds by looking; zero is probeEvery, and a
+	// negative one looks at every listing.
+	NoticeProbe time.Duration
 	// PollInterval is how often startup checks for readiness.
 	PollInterval time.Duration
 	// PromptSettle is how long a start-up question must be shown before it is
@@ -290,6 +295,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		auth = access.Matrix{Grants: grantStore, Carries: carried, Launched: launchedBy(reg)}
 	}
 
+	// notices are the conditions the operator must know of, shown in the
+	// management UI until dismissed.
+	notices := notice.New(nil)
+
 	// prompts holds the menu questions put to the operator; it is made with
 	// the gate's notifier once the channel layer exists.
 	var prompts *prompt.Pending
@@ -377,6 +386,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	if egressPl.why != nil {
 		slog.Warn("task-agents will not be confined behind the egress plane", "reason", egressPl.why)
+		notices.Raise(noticeEgress, fmt.Sprintf("Agents cannot be confined behind the egress plane, so task one-offs run with the node's open network and an agent in auto or skip mode is asked as in ask mode: %v", egressPl.why))
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
@@ -393,6 +403,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		control.WithEnv(func(agent string) []string {
 			if err := tokenFiles.write(agent, tokens.Mint(agent)); err != nil {
 				slog.Error("could not hand an agent its token; its calls to pao will be refused", "agent", agent, "error", err)
+				notices.Raise(noticeAgentToken+agent, fmt.Sprintf("Agent %q could not be handed its token as it started, so its calls to pao are refused until it starts again: %v", agent, err))
+			} else {
+				notices.Clear(noticeAgentToken + agent)
 			}
 			env := []string{"PAO_AGENT=" + agent, "PAO_GATE_SOCKET=" + gateSock}
 			if u := mcpURL.Load(); u != nil {
@@ -570,6 +583,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			return nil
 		})
+	skillsRef.notices = notices
 	node.skills = skillsRef.atStart
 	output := &followers{
 		formats: formats,
@@ -714,8 +728,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
 		Sessions: rt.Sessions,
 		Harvests: harvests, Auth: auth, Carries: carried,
-		Recipes: func() (*recipe.Set, error) { return loadRecipes(orch()) },
-		Locate:  locate, Check: check, Gate: gt, Follow: rt.Output(),
+		Recipes: func() (*recipe.Set, error) {
+			o := orch()
+			set, err := loadRecipes(o)
+			noteRecipes(notices, o.RecipesDir, set, err)
+			return set, err
+		},
+		Locate: locate, Check: check, Gate: gt, Follow: rt.Output(),
 		NodeOwner: func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),
 		Answer:  defaultsCtl,
 		Surface: surface(layer, router),
@@ -925,6 +944,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		layer.SetClaimer(channelConfig)
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
 	}
+	var restartCheck func() error
+	if channelConfig != nil {
+		restartCheck = channelConfig.RestartCheck
+	}
+	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, noticeProbe(notices, cfg.Orchestrator, mgr.Recipes, restartCheck))}))
 	uiSessions := webui.NewSessions()
 	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(recipesOf(mgr, defaultTools)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(tagsOf(reg, mgr, grantStore)), local.WithBundles(bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)

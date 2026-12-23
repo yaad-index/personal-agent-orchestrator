@@ -1,0 +1,155 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
+)
+
+func noticeKeys(ns []local.NoticeJSON) []string {
+	out := []string{}
+	for _, n := range ns {
+		out = append(out, n.Key)
+	}
+	return out
+}
+
+func TestARecipeThatFailsToLoadIsANoticeUntilItIsFixed(t *testing.T) {
+	var rdir, script string
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, s string, cfg *config.Config) {
+		rdir, script = filepath.Join(dir, "recipes"), s
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "other.yaml"), []byte("name: mismatch\nprofile: {}\n"), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+	}, func(o *Options) { o.NoticeProbe = -1 })
+	ctx := context.Background()
+
+	got, err := n.client.Notices(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{noticeEgress, "recipe:broken.yaml", "recipe:other.yaml"}, noticeKeys(got), "a test node cannot confine, which is a notice too")
+	assert.Contains(t, got[0].Text, "no pao binary to confine with")
+	require.NoError(t, n.client.DismissNotice(ctx, noticeEgress))
+
+	got, err = n.client.Notices(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"recipe:broken.yaml", "recipe:other.yaml"}, noticeKeys(got), "each failing file is a notice of its own")
+	assert.Contains(t, got[0].Text, "broken.yaml")
+	assert.Contains(t, got[0].Text, "nothing spawns from it")
+	assert.NotContains(t, got[0].Text, rdir, "named under the recipes directory")
+	assert.Contains(t, got[1].Text, `name "mismatch" must match the file name "other"`, "the reason is given")
+
+	require.NoError(t, n.client.DismissNotice(ctx, "recipe:other.yaml"))
+	got, err = n.client.Notices(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"recipe:broken.yaml"}, noticeKeys(got), "dismissing one leaves the other")
+	assert.ErrorContains(t, n.client.DismissNotice(ctx, "recipe:nope.yaml"), "404")
+
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(tempRecipe(script, "broken", "READY>", "claude-code")), 0o600))
+	got, err = n.client.Notices(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, got, "a fixed recipe's notice is gone; the dismissed one stays hidden")
+
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "other.yaml"), []byte("name: other\nprofile: {}\n"), 0o600))
+	got, err = n.client.Notices(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"recipe:other.yaml"}, noticeKeys(got), "a dismissed notice shows again when its reason changes")
+}
+
+func TestARecipesDirectoryThatDoesNotReadIsANoticeAndKeepsWhatWasKnown(t *testing.T) {
+	s := notice.New(nil)
+	s.Raise("recipe:a.yaml", "a")
+	noteRecipes(s, "/r", nil, errors.New("permission denied"))
+	got := s.List()
+	require.Len(t, got, 2)
+	assert.Equal(t, "recipe:a.yaml", got[0].Key)
+	assert.Equal(t, noticeRecipes, got[1].Key)
+	assert.Contains(t, got[1].Text, "permission denied")
+
+	set, err := recipe.LoadDir(t.TempDir())
+	require.NoError(t, err)
+	noteRecipes(s, "/r", set, nil)
+	assert.Empty(t, s.List(), "every recipe loads again")
+}
+
+func TestTheProbeFindsTemplatesSkillsAndConfigurationThatDoNotLoad(t *testing.T) {
+	templates, src := t.TempDir(), t.TempDir()
+	s := notice.New(nil)
+	index := filepath.Join(src, skills.IndexFile)
+	require.NoError(t, os.WriteFile(index, []byte("skills: []\n"), 0o600))
+	var restart error
+	probe := noticeProbe(s, config.Orchestrator{ProfilesDir: templates, Skills: src}, nil, func() error { return restart })
+
+	probe()
+	assert.Empty(t, s.List(), "all well")
+
+	require.NoError(t, os.WriteFile(filepath.Join(templates, "Bad Name.yaml"), []byte("backend: x\n"), 0o600))
+	require.NoError(t, os.WriteFile(index, []byte(": not yaml ["), 0o600))
+	restart = errors.New("pao would not start: pao.yaml: bad listen")
+	probe()
+	got := map[string]string{}
+	for _, n := range s.List() {
+		got[n.Key] = n.Text
+	}
+	require.Len(t, got, 3)
+	assert.Contains(t, got[noticeTemplates], "Bad Name.yaml")
+	assert.Contains(t, got[noticeSkillsSource], "skills source does not read")
+	assert.Contains(t, got[noticeConfig], "would not come back after a restart: pao.yaml: bad listen")
+
+	require.NoError(t, os.Remove(filepath.Join(templates, "Bad Name.yaml")))
+	require.NoError(t, os.WriteFile(index, []byte("skills: []\n"), 0o600))
+	restart = nil
+	probe()
+	assert.Empty(t, s.List(), "each clears once fixed")
+}
+
+func TestAnAgentsSkillProblemIsANoticeWhileItHolds(t *testing.T) {
+	o := config.Orchestrator{Skills: skillDir(t, "shelve"), Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}}}
+	d, _ := deliverer(o, sourced{})
+	d.notices = notice.New(nil)
+	p := skilled("a", "", "books")
+	p.Workdir = t.TempDir()
+
+	d.atStart(context.Background(), p)
+	got := d.notices.List()
+	require.Len(t, got, 1)
+	assert.Equal(t, noticeAgentSkills+"a", got[0].Key)
+	assert.Contains(t, got[0].Text, `agent "a": its tags carry skills in no source it looks in, so they were not delivered: lights`)
+
+	p.Tags = []string{"a"}
+	d.atStart(context.Background(), p)
+	assert.Empty(t, d.notices.List(), "gone once the agent carries no missing skill")
+
+	p.Tags = []string{"books"}
+	d.atStart(context.Background(), p)
+	require.Len(t, d.notices.List(), 1)
+	d.forget("a")
+	assert.Empty(t, d.notices.List(), "an agent forgotten takes its notice with it")
+}
+
+func TestTheNoticeProbeLooksAtMostOnceInItsInterval(t *testing.T) {
+	now := time.Unix(0, 0)
+	n := 0
+	probe := atMostEvery(10*time.Second, func() time.Time { return now }, func() { n++ })
+	probe()
+	probe()
+	assert.Equal(t, 1, n)
+	now = now.Add(9 * time.Second)
+	probe()
+	assert.Equal(t, 1, n)
+	now = now.Add(time.Second)
+	probe()
+	assert.Equal(t, 2, n)
+}

@@ -64,6 +64,7 @@ type Server struct {
 	lifecycle  LifecycleAPI
 	reload     ReloadAPI
 	rejected   RejectedAPI
+	notices    NoticesAPI
 	identity   IdentityAPI
 	meshStatus func() MeshJSON
 	budget     func() []BudgetJSON
@@ -191,6 +192,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerLifecycle(mux)
 	s.registerReload(mux)
 	s.registerRejected(mux)
+	s.registerNotices(mux)
 	s.registerIdentity(mux)
 	s.registerDefaults(mux)
 	s.registerGrants(mux)
