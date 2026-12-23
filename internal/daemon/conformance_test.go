@@ -42,11 +42,13 @@ if ! grep -q trusted_hash config.toml; then
   printf '\n[hooks.state."%s/hooks.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:%064d"\n' "$CODEX_HOME" 0 >> config.toml
 fi
 mkdir -p sessions
+id=$(printf "00000000-0000-7000-8000-%012d" "$$")
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s","source":"cli"}}\n' "$id" "$OLDPWD" > sessions/rollout-$id.jsonl
 echo 'READY>'
 n=0
 while IFS= read -r line; do
   n=$((n+1))
-  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> sessions/rollout-$$.jsonl
+  printf '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"%s","content":[{"text":"echo: %s"}]}}}\n' "$n" "$line" >> sessions/rollout-$id.jsonl
 done
 `
 
