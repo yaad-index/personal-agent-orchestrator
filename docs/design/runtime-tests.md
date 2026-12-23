@@ -185,12 +185,25 @@ with the saved digest before the WebSocket handshake and after the
 inspection. The trial rejects another PAO user, a missing or linked
 record and a record with a different server start time.
 
+Three separate PAO daemon processes then use the same state directory
+and tmux server. The first adopts the configured worker and shuts down.
+The second adopts it again. Removing the saved record blocks a paste.
+After restoring the record, the test sends a message through the local
+API and checks both the streamed reply and the original rollout. The
+third daemon receives a record with a stale server start time. It leaves
+the session running without adoption and rejects delivery. The original
+inspector checks that the same writer and conversation still exist.
+
+The contract build supplies a trial adapter for readiness. Production
+keeps the built-in adapters. The parent fixture launches the worker and
+keeps its synthetic provider, MCP endpoint and network bridge running.
+These runs exercise daemon adoption and message routing. They leave
+production launch, tool reconnection, consent and renewal enforcement
+open under #599, #600 and #610.
+
 The state directory must remain trusted. The digest checks continuity
 and grants no authority to use an account. This advisory lock coordinates
-cooperating launchers only. An independent CLI can ignore it. The trial
-uses a synthetic login and restarts the inspector only. Full daemon
-adoption, consent and renewal restrictions remain open under #599 and
-#600.
+cooperating launchers only. An independent CLI can ignore it.
 
 The adapter also calls `account/read` with `refreshToken=false` on
 the same connection after checking the hooks. The trial supplies the
