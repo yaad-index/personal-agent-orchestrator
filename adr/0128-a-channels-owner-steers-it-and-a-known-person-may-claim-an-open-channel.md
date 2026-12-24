@@ -1,6 +1,6 @@
 # ADR 0128: A channel's owner steers it, and a known person may claim an open channel
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Builds on:** 0046 (channel ownership: point 3's per-channel owner, point 4's gate answer, point 5's administration off chat, point 7's filtered help), 0058 (a channel is one conversation of one owner; points 2, 5 and 9), 0083 (a channel is claimed by its owner in its conversation), 0019 (registration binds a sender to a person; point 5), 0012 (the access matrix and its default deny), 0022 (the operator flag), 0120 (a reload applies a channel change). **Amends:** 0046 point 3, replacing its per-channel matrix grant and its interim operator-only steering with the stored owner, and ending the operator role's reach over bindings and defaults, while keeping its agent-reach check; 0046 point 5, in the one place point 7 below says; 0058 point 9, ending its interim operator-flag requirement and keeping its rule that a channel binds only its owner's user's agents; 0083 point 1, adding a token that names no owner, and point 2, telling open tokens from named ones. None of them is superseded: each stands as it is apart from the amendment named. **Relates to:** #530.
 

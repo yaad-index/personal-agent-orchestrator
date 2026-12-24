@@ -154,9 +154,18 @@ func TestInboundThroughAChannelIsRecordedRoutedAndAttributedBySubject(t *testing
 	assert.Equal(t, comm.ReplyRegistered, res.Reply)
 
 	res, err = bot.h.ReceiveFromChannel(ctx, comm.ChannelInbound{Channel: "chat", Sender: "900", Text: "hello", Target: core.Target{Kind: core.ByName, Value: "bee"}})
-	require.NoError(t, err)
-	assert.Equal(t, comm.ReplyNoAccess, res.Reply, "registered, but not flagged operator")
+	require.ErrorContains(t, err, "no agent you may reach", "registered and owning the channel, but as a person who is not the operator granted no agent")
 	assert.Nil(t, res.Delivery)
+
+	// granted bee as a person, alice reaches it without being the operator
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "person:alice", Kind: "agent", Name: "bee"})
+	require.NoError(t, err)
+	res, err = bot.h.ReceiveFromChannel(ctx, comm.ChannelInbound{Channel: "chat", Sender: "900", Text: "hello", Target: core.Target{Kind: core.ByName, Value: "bee"}, Native: "54"})
+	require.NoError(t, err)
+	require.NotNil(t, res.Delivery, "the owner steers her channel, within her own reach")
+	assert.Equal(t, "alice", res.Delivery.Message.Sender)
+	_, err = n.client.RemoveGrant(ctx, local.GrantJSON{Subject: "person:alice", Kind: "agent", Name: "bee"})
+	require.NoError(t, err)
 
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
 	res, err = bot.h.ReceiveFromChannel(ctx, comm.ChannelInbound{Channel: "chat", Sender: "900", Text: "hello", Target: core.Target{Kind: core.ByName, Value: "bee"}, Native: "55"})

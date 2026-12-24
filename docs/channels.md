@@ -96,7 +96,24 @@ An agent the operator launches onto a chat channel is that channel's agent too, 
 
 A person's name is a tag too: on an agent it marks the agent as theirs (ADR-0065). So a person can't be added under a name that an agent already carries as a tag, unless that agent's `user` is that person, nor under a name a recipe carries, since every agent spawned from it would carry that person's name beside its own user's. Rename the tag or pick another name for the person first. While a recipe can't be read, no one is added, since that recipe might carry the name.
 
-Setting a channel's default agent is refused unless the agent's `user` is the channel's `owner`, a temporary agent's included. An agent is the default of one channel at a time: making it another's moves it there. pao warns at start about a channel whose owner is no subject it knows, since that channel acts on nothing until the subject is added.
+Setting a channel's default agent is refused unless the agent's `user` is the channel's `owner`, a temporary agent's included, and unless you own the channel: the UI and the API set it as the node's `owner` (below). An agent is the default of one channel at a time: making it another's moves it there. pao warns at start about a channel whose owner is no subject it knows, since that channel acts on nothing until the subject is added.
+
+### A channel's owner steers it
+
+A channel's owner steers it, whether or not they are an operator (ADR-0128). What they write there reaches the agents they reach. An operator reaches what the operator is granted. Anyone else reaches what they are granted as a person, `person:<name>` (`pao access grant person:bob --agent wasp`, or the People page's Access tab), and nothing until then. An agent of their own user that they are not granted is unknown to them.
+
+An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings`, `view` and `log`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Starting and stopping agents, answering a gate question and administration stay the operator's.
+
+Binding an agent's output to a channel, by `/pao stream`, `/pao bind`, the UI or the API, and setting a channel's default agent are the owner's alone, the operator's included:
+
+- the agent must be the channel owner's own, by its `user`;
+- the operator binds or sets a default only on a channel they own, and only their own agents. On another person's channel, even to that person's agents, the answer is as for a channel that does not exist;
+- the UI, the API and the local channel act as the node's `owner`. With no `owner` set, they bind nothing and set no default;
+- a binding in `pao.yaml` must name an agent of its destination's owner. A `group:` is its channel's owner's, a `private:<person>` that person's and `channel:local` the node's `owner`'s. Otherwise the configuration doesn't load, naming the binding. A binding kept from before that breaks this is dropped at start, and the log says why.
+
+The operator keeps `/pao view` and `/pao log` on every channel. A stream of an agent on another node of the mesh is bound on that node, for the master's `owner`: that node binds it only to a channel the master's owner owns there, of their own agent. An older master names no owner, and that node then binds nothing for it.
+
+A non-operator owner's channel is their private conversation with the bot: a group's members are still operators only.
 
 An agent reads each message as its text alone. With one owner to a channel, who sent it is not in doubt. Where it would be, as when agents talk to each other, `message_prefix` puts the sender before it: `name` as `[alice]: text`, or `channel` as `[alice@chat]: text`, naming the channel the message came in on. `off` is the default. Set it for the node in `pao.yaml`, or for one agent in its profile, which wins. A message that came in on no channel, such as one from an agent on another node, shows the sender alone under `channel`. Before this setting, every agent read `[sender]: text`; set `message_prefix: name` in `pao.yaml` to keep that.
 

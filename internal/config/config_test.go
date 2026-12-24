@@ -557,19 +557,19 @@ func TestTheSameGroupMayBeListedOnTwoChannels(t *testing.T) {
 	require.NoError(t, err)
 }
 
-const bindingsHead = "level: 2\nproviders:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: alice\n    target: \"-5\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\nbindings:\n"
+const bindingsHead = "level: 2\nowner: op\nproviders:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: op\n    target: \"-5\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\nbindings:\n"
 
 func TestBindingsAreLoadedWithTheirDefaults(t *testing.T) {
 	path, err := channelsConfig(t, bindingsHead+
 		"  - agent: a\n    to: group:team\n"+
-		"  - agent: a\n    stream: stdout\n    to: private:alice@chat\n    level: 3\n    prefix: \"TA:\"\n"+
+		"  - agent: a\n    stream: stdout\n    to: private:op@chat\n    level: 3\n    prefix: \"TA:\"\n"+
 		"  - agent: a\n    to: channel:local\n    level: 1\n")
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, []Binding{
 		{Agent: "a", Stream: "stdout", To: "group:team", Level: 2},
-		{Agent: "a", Stream: "stdout", To: "private:alice@chat", Level: 3, Prefix: "TA:"},
+		{Agent: "a", Stream: "stdout", To: "private:op@chat", Level: 3, Prefix: "TA:"},
 		{Agent: "a", Stream: "stdout", To: "channel:local", Level: 1},
 	}, cfg.Orchestrator.Bindings, "the stream defaults to stdout and the level to the node's")
 }
@@ -585,13 +585,13 @@ func TestBindingsRejects(t *testing.T) {
 		"unknown kind":       {"  - agent: a\n    to: room:team\n", `kind "room"`},
 		"unknown group":      {"  - agent: a\n    to: group:other\n", `no admitted group is named "other"`},
 		"bad subject":        {"  - agent: a\n    to: private:Al ice\n", "is not a subject name"},
-		"unknown channel":    {"  - agent: a\n    to: private:alice@nope\n", `no channel is named "nope"`},
-		"bad channel":        {"  - agent: a\n    to: private:alice@\n", "is not a channel name"},
+		"unknown channel":    {"  - agent: a\n    to: private:op@nope\n", `no channel is named "nope"`},
+		"bad channel":        {"  - agent: a\n    to: private:op@\n", "is not a channel name"},
 		"channel with convs": {"  - agent: a\n    to: channel:chat\n", `channel "chat" has several conversations`},
 		"negative level":     {"  - agent: a\n    to: group:team\n    level: -1\n", "level must be at least 1"},
 		"long prefix":        {"  - agent: a\n    to: group:team\n    prefix: \"12345678901\"\n", "longer than 10"},
 		"two-line prefix":    {"  - agent: a\n    to: group:team\n    prefix: \"a\\nb\"\n", "one line"},
-		"duplicate":          {"  - agent: a\n    to: private:alice\n  - agent: a\n    to: private:alice\n    level: 3\n", `bindings[1]: agent "a" is already bound to private:alice at bindings[0]`},
+		"duplicate":          {"  - agent: a\n    to: private:op\n  - agent: a\n    to: private:op\n    level: 3\n", `bindings[1]: agent "a" is already bound to private:op at bindings[0]`},
 		"unknown field":      {"  - agent: a\n    to: group:team\n    mode: quiet\n", "mode"},
 		"unknown level word": {"  - agent: a\n    to: group:team\n    level: loud\n", `level must be a number or "log"`},
 	} {
@@ -601,16 +601,32 @@ func TestBindingsRejects(t *testing.T) {
 	}
 }
 
+func TestABindingNamingAnAgentOfAnotherThanItsDestinationsOwnerDoesNotLoad(t *testing.T) {
+	// agent a is op's; the channel, and so its group, is alice's
+	head := strings.Replace(bindingsHead, "    owner: op\n", "    owner: alice\n", 1)
+	for name, c := range map[string]struct{ head, body, want string }{
+		"another's group":         {head, "  - agent: a\n    to: group:team\n", `group:team is alice's and agent "a" is op's`},
+		"another's private":       {bindingsHead, "  - agent: a\n    to: private:alice\n", `private:alice is alice's and agent "a" is op's`},
+		"another's private there": {bindingsHead, "  - agent: a\n    to: private:alice@chat\n", `private:alice@chat is alice's and agent "a" is op's`},
+		"the node's, not op's":    {strings.Replace(bindingsHead, "owner: op\nproviders", "owner: alice\nproviders", 1), "  - agent: a\n    to: channel:local\n", `channel:local is alice's and agent "a" is op's`},
+		"a node with no owner":    {strings.Replace(bindingsHead, "owner: op\nproviders", "providers", 1), "  - agent: a\n    to: channel:local\n", "channel:local belongs to the node's owner, and the node has none"},
+	} {
+		_, err := channelsConfig(t, c.head+c.body)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "bindings[0]: "+c.want, name)
+	}
+}
+
 func TestAStderrBindingIsLoadedBesideAStdoutOneToTheSameDestination(t *testing.T) {
 	path, err := channelsConfig(t, bindingsHead+
-		"  - agent: a\n    to: private:alice\n"+
-		"  - agent: a\n    stream: stderr\n    to: private:alice\n")
+		"  - agent: a\n    to: private:op\n"+
+		"  - agent: a\n    stream: stderr\n    to: private:op\n")
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, []Binding{
-		{Agent: "a", Stream: "stdout", To: "private:alice", Level: 2},
-		{Agent: "a", Stream: "stderr", To: "private:alice"},
+		{Agent: "a", Stream: "stdout", To: "private:op", Level: 2},
+		{Agent: "a", Stream: "stderr", To: "private:op"},
 	}, cfg.Orchestrator.Bindings, "a stderr binding gets no level")
 }
 
@@ -620,7 +636,7 @@ func TestAPrefixOfTenCharactersIsAllowedCountedAsCharacters(t *testing.T) {
 }
 
 func TestParseDestinationRoundTrips(t *testing.T) {
-	for _, s := range []string{"group:team", "private:alice", "private:alice@chat", "channel:local"} {
+	for _, s := range []string{"group:team", "private:op", "private:op@chat", "channel:local"} {
 		d, err := ParseDestination(s)
 		require.NoError(t, err, s)
 		assert.Equal(t, s, d.String())
@@ -808,7 +824,7 @@ func TestASecretsInjectRejects(t *testing.T) {
 }
 
 func TestAGroupsNamedTopicsAreLoadedAndNameDestinations(t *testing.T) {
-	path, err := channelsConfig(t, "providers:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: alice\n    target: \"-5/42\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\n        topics:\n          - id: \"42\"\n            name: games\n"+
+	path, err := channelsConfig(t, "providers:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: op\n    target: \"-5/42\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\n        topics:\n          - id: \"42\"\n            name: games\n"+
 		"bindings:\n  - agent: a\n    to: group:games\n")
 	require.NoError(t, err)
 	cfg, err := Load(path)

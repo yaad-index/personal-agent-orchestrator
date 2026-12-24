@@ -327,7 +327,7 @@ An agent whose tags mount folders also has them listed in its instructions file,
 <!-- pao:mounts:begin -->
 <!-- Written by pao from this agent's tags. Edits inside this block are replaced. -->
 
-These folders are mounted in your working directory by your tags. Reach them only at these paths, relative to your working directory: they are not at any other path.
+These folders are mounted in your working directory by your tags. Reach them at these paths, relative to your working directory.
 
 - `docs/ref/`: read-only
 - `vault/`: read-write

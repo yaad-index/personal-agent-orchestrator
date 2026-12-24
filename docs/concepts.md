@@ -47,7 +47,7 @@ A **tag** is how anything is given to an agent ([tags.md](tags.md)). A tag's bun
 
 An agent *carries* tags: a configured agent the ones in its file, a temporary agent its recipe's and its spawn's, a one-off its recipe's and its task's. A tag named after a person is that person's *owner tag* and marks the agent as theirs. `pao agent tags` changes what a running agent carries, from its next call.
 
-A **grant** lets a subject, the operator or an agent, reach agents (by name or by a tag they carry) or tools (by a tag, or one of pao's own tools by its name). `pao access grant` and the People page's Access tab set them. An agent may give another agent only tags it holds: it carries the tag and has a grant reaching agents that carry it.
+A **grant** lets a subject, the operator, a person who is not the operator (`person:<name>`) or an agent, reach agents (by name or by a tag they carry) or tools (by a tag, or one of pao's own tools by its name). `pao access grant` and the People page's Access tab set them. An agent may give another agent only tags it holds: it carries the tag and has a grant reaching agents that carry it.
 
 ## The gate
 

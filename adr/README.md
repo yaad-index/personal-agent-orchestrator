@@ -76,6 +76,7 @@ A superseded ADR is never edited or deleted: it keeps a **Superseded-by** header
 - [0125 — Egress passes by default; the proxy injects credentials and blocks only by rule](0125-egress-passes-by-default-the-proxy-injects-and-blocks-by-rule.md) (#665)
 - [0126 — A trigger fires a task; a question parks it, and an unresponsive one-off gives it back](0126-a-trigger-fires-a-task-a-question-parks-it.md) (supersedes 0060; #760)
 - [0127 — A trusted operator's agents may reuse one native login](0127-trusted-operator-agents-reuse-one-native-login.md) (supersedes 0123; #773)
+- [0128 — A channel's owner steers it, and a known person may claim an open channel](0128-a-channels-owner-steers-it-and-a-known-person-may-claim-an-open-channel.md) (#530)
 - [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md) (#798)
 
 ## Planned (one ADR each, broad spine first then detail)
@@ -108,7 +109,6 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 
 - [0121 — Running and temporary agents are one launchable instance](0121-running-and-temporary-agents-are-one-launchable-instance.md)
 - [0124 — Serialize temporary Codex workers per subscription](0124-serialized-codex-workers.md) (#624)
-- [0128 — A channel's owner steers it, and a known person may claim an open channel](0128-a-channels-owner-steers-it-and-a-known-person-may-claim-an-open-channel.md) (#530)
 
 ## Superseded
 

@@ -170,6 +170,12 @@ type Layer struct {
 
 	// operatorAllow bounds the operator's routing; nil narrows nothing.
 	operatorAllow func(core.Profile) bool
+	// personAllow bounds a person's routing where they do not act as the
+	// operator; nil reaches nothing.
+	personAllow func(person string, p core.Profile) bool
+	// localPerson is the person a command at the node's own channel is made
+	// by: the node's owner, whom the operator acts for (ADR-0078).
+	localPerson string
 
 	// files is what an agent may send its user and how large (ADR-0118
 	// point 7); the sizes are also a command's file's.

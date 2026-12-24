@@ -562,10 +562,18 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The layer routes by the defaults that belong to their channel's owner.
 	defaultsCtl := newDefaultsAPI(defaults, cfg.Orchestrator.Channels, router.Resolve)
 	defaultsCtl.logs = logChannels
+	defaultsCtl.by, defaultsCtl.auth = ownersOf(cfg).operatorSurface(), auth
 	layer.SetDefaults(defaultsCtl)
 	layer.SetOperatorAccess(func(p core.Profile) bool {
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
 	})
+	// A channel's owner who is not the operator reaches what they are granted
+	// (ADR-0128 point 2, ADR-0012 point 1), and the node's own channel is its
+	// owner's (ADR-0078).
+	layer.SetPersonAccess(func(person string, p core.Profile) bool {
+		return access.Allowed(auth, access.Person(person), access.Route, access.AgentResource(p.Name, p.Tags))
+	})
+	layer.SetLocalPerson(cfg.Orchestrator.Owner)
 	node.layer = layer
 	// A host that refuses a secret pao put in is told to the operator, an
 	// account's expired login among them (ADR-0111 point 6).
@@ -772,12 +780,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	watch := newWatcher(reg, opts.MirrorPoll)
 	watch.auth = auth
 	watch.formats = formats
-	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch}
-	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured)
+	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch, owners: ownersOf(cfg)}
+	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured, userIn(reg))
 	if err != nil {
 		return err
 	}
-	standingOps := &standingAPI{auth: auth, reg: reg, set: standing}
+	standingOps := &standingAPI{auth: auth, reg: reg, set: standing, owners: ownersOf(cfg)}
 	socket := cfg.Orchestrator.TmuxSocket
 	if socket == "" {
 		socket = config.DefaultTmuxSocket
@@ -857,7 +865,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		prompts.SetNode(id.NodeID)
 		meshNode.SetNodeServer(meshNodeServer{
 			layer: layer, life: life, mgr: mgr, harvest: harvests, streams: streams,
-			watcher: watch, pending: pending,
+			watcher: watch, pending: pending, owners: ownersOf(cfg),
 		})
 		router.SetRemote(meshRemote{dir: dir, node: meshNode})
 		ops.dir = dir
@@ -883,7 +891,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, local.WithMesh(meshStatusWith(meshNode, dir, cfg.Mesh)))
 	}
 
-	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}})
+	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
