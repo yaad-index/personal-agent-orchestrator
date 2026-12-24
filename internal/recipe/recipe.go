@@ -1,10 +1,9 @@
 // Package recipe loads the recipes temporary agents are spawned from
 // (ADR-0006 point 5). A recipe is data: a profile, a workdir source and a tool
-// set, in a YAML file outside pao's code. Sets of recipes are pulled from a git
-// repository into the recipes directory, so adding one never changes pao.
+// set, in a YAML file under the recipes directory.
 //
 // A recipe's startup command comes from whoever wrote it and is run in a
-// terminal when the agent spawns, exactly like a profile's. Pull recipes only
+// terminal when the agent spawns, exactly like a profile's. Use recipes only
 // from a repository you trust.
 package recipe
 
@@ -304,7 +303,7 @@ func (s *Set) CheckWith(check func(core.Profile) error) error {
 }
 
 // LoadDir loads every recipe in dir: *.yaml files directly in it, and in each
-// directory in it (a set pulled from git). Directories whose name starts with
+// directory in it. Directories whose name starts with
 // '.' are skipped. A directory that does not exist holds no recipes. A file
 // that does not parse is left out and recorded as a failure, and so is every
 // file of a name used twice, so a broken or ambiguous recipe never hides the

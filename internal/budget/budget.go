@@ -71,10 +71,6 @@ type Status struct {
 	Bootstrap time.Time
 	// Since is when the account entered its state.
 	Since time.Time
-	// Override is the operator's override on the account, when one holds
-	// (ADR-0108). It stands in only while State is Fault; the state shown is
-	// the reader's own either way.
-	Override *Override
 }
 
 // TransientError is a read that failed for a reason that passes; the last
@@ -122,10 +118,6 @@ type Book struct {
 	nextRead    map[string]time.Time
 	// told holds the accounts whose fault the operator was told of.
 	told map[string]bool
-	// overrides holds the operator's budget overrides (ADR-0108), kept in
-	// overrideFile when one is set.
-	overrides    map[string]Override
-	overrideFile string
 	// reported holds the accounts whose figure their agents report
 	// (ADR-0110), bootstrapAt when each last let a dispatch go ahead with its
 	// figure unknown, and figureFile where their figures are kept.
@@ -187,7 +179,7 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 	b := &Book{readers: map[string]Reader{}, now: time.Now, statuses: map[string]Status{}, maxStale: DefaultMaxStale, every: time.Minute,
 		recheck: DefaultRecheck, notifyAfter: DefaultNotifyAfter,
 		failures: map[string]int{}, failedReads: map[string]int{}, nextRead: map[string]time.Time{}, told: map[string]bool{},
-		overrides: map[string]Override{}, reported: map[string]reportSource{}, bootstrapAt: map[string]time.Time{}}
+		reported: map[string]reportSource{}, bootstrapAt: map[string]time.Time{}}
 	for _, o := range opts {
 		o(b)
 	}
@@ -212,7 +204,6 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 		b.statuses[a.Name] = Status{Account: a.Name, State: Fault, Fault: "not read yet", Since: at}
 	}
 	b.loadFigures()
-	b.loadOverrides()
 	return b
 }
 
@@ -231,7 +222,6 @@ func (b *Book) Poll(ctx context.Context) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	b.endOverrides()
 	for _, n := range names {
 		b.expire(n)
 		b.mu.Lock()
@@ -399,7 +389,7 @@ func (b *Book) Status(account string) Status {
 // status requires b.mu.
 func (b *Book) status(account string) Status {
 	if s, ok := b.statuses[account]; ok {
-		return b.withOverride(b.aged(s))
+		return b.withBootstrap(b.aged(s))
 	}
 	if account == "" {
 		return Status{State: Fault, Fault: "the agent names no account"}
@@ -446,24 +436,20 @@ func (b *Book) expire(name string) {
 	}
 }
 
-// withOverride is s with the override that holds on its account, if any. The
+// withBootstrap is s with the bootstrap time for its account, if any. The
 // caller holds b.mu.
-func (b *Book) withOverride(s Status) Status {
-	if o, ok := b.overrides[s.Account]; ok && b.now().Before(o.Until) {
-		s.Override = &o
-	}
+func (b *Book) withBootstrap(s Status) Status {
 	s.Bootstrap = b.bootstrapAt[s.Account]
 	return s
 }
 
 // All returns every account's status, by name.
 func (b *Book) All() []Status {
-	b.endOverrides()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := make([]Status, 0, len(b.statuses))
 	for _, s := range b.statuses {
-		out = append(out, b.withOverride(b.aged(s)))
+		out = append(out, b.withBootstrap(b.aged(s)))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Account < out[j].Account })
 	return out
@@ -472,8 +458,8 @@ func (b *Book) All() []Status {
 // Headroom reports whether work may be dispatched to an agent drawing on the
 // account, judged by the agent's own rule: an unmetered account always, a
 // readable one when every window the rule weighs keeps more than its floor, an
-// account at fault only while the operator's override holds on it (ADR-0035,
-// ADR-0036 point 3, ADR-0108). An account whose figure is unknown has headroom
+// account at fault never (ADR-0035, ADR-0036 point 3).
+// An account whose figure is unknown has headroom
 // while its bootstrap is free: one dispatch per stale limit (ADR-0110 point 6),
 // which the dispatch takes with Admit.
 func (b *Book) Headroom(account string, rule core.BudgetRule) bool {
@@ -481,13 +467,12 @@ func (b *Book) Headroom(account string, rule core.BudgetRule) bool {
 }
 
 // Admit rechecks headroom at dispatch and reserves a bootstrap if needed.
-// The status, override and reservation must come from the same decision.
+// The status and reservation must come from the same decision.
 func (b *Book) Admit(account string, rule core.BudgetRule) core.BudgetAdmission {
 	return b.admission(account, rule, true)
 }
 
 func (b *Book) admission(account string, rule core.BudgetRule, reserve bool) core.BudgetAdmission {
-	b.endOverrides()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.status(account)
@@ -495,9 +480,6 @@ func (b *Book) admission(account string, rule core.BudgetRule, reserve bool) cor
 	switch b.judge(s, rule) {
 	case judgedHeadroom:
 		result.Allowed = true
-		if s.State == Fault && s.Override != nil {
-			result.OverrideUntil = s.Override.Until
-		}
 	case judgedUnknown:
 		if b.bootstrapFree(account) && (!reserve || b.reserveBootstrap(account)) {
 			result.Allowed = true
@@ -554,9 +536,6 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 		}
 		return judgedHeadroom
 	default:
-		if s.Override != nil {
-			return judgedHeadroom
-		}
 		return judgedNone
 	}
 }

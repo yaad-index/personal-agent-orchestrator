@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -50,30 +49,6 @@ func TestRecipesListOnNoDirIsEmptyNotAnError(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, listRecipes(&out, filepath.Join(t.TempDir(), "none")))
 	assert.Empty(t, out.String())
-}
-
-func TestRecipesPullInstallsUnderTheConfiguredDir(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
-	cfgPath, dir := recipeConfig(t)
-	repo := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "researcher.yaml"), []byte(testRecipe), 0o600))
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c"}} {
-		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
-		require.NoError(t, err, string(out))
-	}
-
-	var out bytes.Buffer
-	require.NoError(t, RecipesPullCmd{Config: cfgPath, URL: repo, Name: "team", AllowLocal: true}.run(&out))
-	assert.Equal(t, "researcher\n", out.String())
-	assert.FileExists(t, filepath.Join(dir, "team", "researcher.yaml"))
-
-	err := RecipesPullCmd{Config: cfgPath, URL: repo, Name: "team", AllowLocal: true}.run(&out)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "--replace")
-
-	require.Error(t, RecipesPullCmd{Config: cfgPath, URL: repo, Name: "other"}.run(&out), "a local repository needs --allow-local")
 }
 
 func TestRecipesListShowsTheGoodRecipesAndFailsOnABrokenFile(t *testing.T) {

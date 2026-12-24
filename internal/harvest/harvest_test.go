@@ -603,3 +603,15 @@ func ids(ms []Manifest) []string {
 	}
 	return out
 }
+
+func TestAHarvestRecordsTheHarvestItsWorkdirWasMadeFrom(t *testing.T) {
+	s, _ := newStore(t, nil)
+	m, err := s.Harvest(context.Background(), "a", "writer", Origin{Seed: "writer-1", Fresh: true}, nil, workdir(t), access.Operator)
+	require.NoError(t, err)
+	got, err := s.Get(access.Operator, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "writer-1", got.Seed)
+	assert.False(t, got.Fresh, "a seeded workdir is not fresh")
+	assert.Empty(t, got.Changes, "what the run left, unchanged")
+	assert.False(t, got.Curated())
+}

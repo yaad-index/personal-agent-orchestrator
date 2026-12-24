@@ -68,7 +68,6 @@ type Server struct {
 	notices   NoticesAPI
 	identity  IdentityAPI
 	budget    func() []BudgetJSON
-	overrides BudgetOverrides
 	tasks     TasksAPI
 	mounts    []mount
 	sessions  *webui.Sessions

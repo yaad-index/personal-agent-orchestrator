@@ -211,7 +211,7 @@ A backend that can't turn its tools off refuses a profile that asks it to, wheth
 
 ## Recipes
 
-A recipe, which temporary agents and one-offs are spawned from, is a template that also says where a spawned agent's working directory comes from (ADR-0065 point 7). It stays one file, so a set of recipes pulled from git carries everything it needs. Its `profile:` is a template, held to the same rules: nothing of any one agent's own. What each spawned agent carries goes at the recipe's top level:
+A recipe, which temporary agents and one-offs are spawned from, is a template that also says where a spawned agent's working directory comes from (ADR-0065 point 7). It stays one file, so install trusted recipe files directly in the recipes directory or in a subdirectory. Its `profile:` is a template, held to the same rules: nothing of any one agent's own. What each spawned agent carries goes at the recipe's top level:
 
 ```yaml
 # recipes/researcher.yaml

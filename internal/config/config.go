@@ -288,9 +288,6 @@ type Budget struct {
 	// NotifyAfter is how many reads in a row must fail before the operator is
 	// told the account is at fault. Default 5.
 	NotifyAfter int `yaml:"notify_after"`
-	// OverrideFor is how long the operator's budget override on an account
-	// lasts when the operator gives no time (ADR-0108). Default 1h.
-	OverrideFor time.Duration `yaml:"override_for"`
 }
 
 // The budget defaults.
@@ -299,7 +296,6 @@ const (
 	DefaultBudgetMaxStale = 15 * time.Minute
 	DefaultBudgetRecheck  = time.Minute
 	DefaultBudgetNotify   = 5
-	DefaultBudgetOverride = time.Hour
 )
 
 // Account returns the account named name.
@@ -1524,12 +1520,6 @@ func load(path string, override *Managed) (*Config, error) {
 	}
 	if o.Budget.NotifyAfter < 0 {
 		return nil, fmt.Errorf("%s: budget.notify_after must be positive", path)
-	}
-	if o.Budget.OverrideFor == 0 {
-		o.Budget.OverrideFor = DefaultBudgetOverride
-	}
-	if o.Budget.OverrideFor < 0 {
-		return nil, fmt.Errorf("%s: budget.override_for must be positive", path)
 	}
 
 	dir := o.ProfilesDir

@@ -230,10 +230,7 @@ func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 // spawnFor starts a one-off agent from recipe for the task and assigns the task
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
-//
-// override is the note that the recipe's account has headroom only through the
-// operator's budget override, or empty (ADR-0108 point 6).
-func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attachments, tags []string, owner access.Subject, override string) {
+func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attachments, tags []string, owner access.Subject, budgetNote string) {
 	defer func() {
 		d.end(d.spawning, id)
 		d.Kick()
@@ -267,7 +264,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 	if secret != "" {
 		t.Transcript = worker.Transcript.Path
 	}
-	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from recipe %s%s", name, recipe, override)})
+	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from recipe %s%s", name, recipe, budgetNote)})
 	// Startup can outlast the owner's grants. Persist a lost grant and
 	// the assignee together so RunOf never exposes an unauthorized run.
 	tag, missing := d.unheldOneOff(t, worker.Tags)
@@ -291,7 +288,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 		d.kill(ctx, owner, name)
 		return
 	}
-	logOverride(id, name, override)
+	logBudgetNote(id, name, budgetNote)
 	d.pickedUp(ctx, t)
 }
 

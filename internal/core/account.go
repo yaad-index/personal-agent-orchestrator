@@ -27,11 +27,10 @@ type BudgetReport struct {
 }
 
 // BudgetAdmission is a single dispatch decision and the reason to record
-// when it proceeds without a current figure (ADRs 0108 and 0110).
+// when it proceeds without a current figure (ADR-0110).
 type BudgetAdmission struct {
-	Allowed       bool
-	Bootstrap     bool
-	OverrideUntil time.Time
+	Allowed   bool
+	Bootstrap bool
 }
 
 // AccountReader reads one account's figure. Its error never carries a

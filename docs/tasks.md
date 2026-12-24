@@ -112,7 +112,7 @@ pao gives an open task to an agent that:
 - carries every one of its tags;
 - the task's owner may reach;
 - holds no other task;
-- has budget headroom by its own profile's rule, or, while its account cannot be read, under the operator's budget override (see [budget.md](budget.md)), or the task's priority is one the budget does not hold back (see [Priority](#priority)).
+- has budget headroom by its own profile's rule, or the task's priority is one the budget does not hold back (see [Priority](#priority)).
 
 With no such agent, pao starts a one-off for it (ADR-0068, ADR-0107). A recipe is the one-off's whole profile: its instructions and working directory are what the one-off does. So a recipe is a candidate only if:
 - it already carries every one of the task's tags;
@@ -128,7 +128,7 @@ Among the candidates, pao picks:
 
 The recipe chosen is the first in that order whose account has headroom. A recipe that names no account never has headroom, so no one-off starts from it, though an agent may still be spawned from it by hand. `pao config check` notes each such recipe. Once the one-off is ready, pao checks that its owner still holds every tag of the task and the worker, including tags from the recipe. The one-off inherits its launching agent's user tag without a separate spawn grant. A tag explicitly required by the task still needs a route grant. If the owner lost a required tag during startup, pao withholds the brief, pauses the task and schedules the one-off for removal. The same check runs on each dispatch pass while the one-off works. The one-off is killed when the task is over, and what it made is harvested. If neither an agent nor a one-off is possible, the task waits. Its log says why, and the operator is told once. The reason says which fix applies:
 - no recipe carries every one of its tags: add a recipe, or tag one;
-- a recipe that carries its tags has no budget headroom: free or add budget, or, if its meter is down, place a budget override;
+- a recipe that carries its tags has no budget headroom: free or add budget or wait for a fresh reading;
 - every recipe that carries its tags is excluded, each reason named: the owner does not hold a recipe's tag, no recipe reaches an attached tool, none carries a tag of the attached secret, or none can check out the task's ref.
 
 Before it is given to any agent, a task's tags are checked again against what its owner holds now: an agent that owns a task must still carry each tag and be granted it. The operator holds every tag, so the operator's tasks are never paused this way. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.

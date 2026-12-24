@@ -579,12 +579,7 @@ func (d *Dispatcher) wait(id, why string) {
 
 // assign gives the task to agent and tells the agent. If the agent cannot be
 // told, the assignment is taken back and the task is open again.
-//
-// override, when not empty, says the agent's account has headroom only through
-// the operator's budget override: the task's log and the node's say so, so a
-// run without a real budget read is never invisible after it (ADR-0108 point
-// 6).
-func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) bool {
+func (d *Dispatcher) assign(ctx context.Context, id, agent, budgetNote string) bool {
 	d.Svc.mu.Lock()
 	t, _, err := d.Svc.Store.Get(id)
 	if err != nil || t.Status != Open || t.Assignee != "" {
@@ -592,7 +587,7 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) boo
 		return false
 	}
 	t.Assignee, t.Status = agent, Assigned
-	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: "assigned to " + agent + override})
+	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: "assigned to " + agent + budgetNote})
 	err = d.Svc.Store.Put(FolderOpen, t)
 	d.Svc.mu.Unlock()
 	if err != nil {
@@ -604,7 +599,7 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) boo
 		d.unassign(id, agent, err)
 		return false
 	}
-	logOverride(id, agent, override)
+	logBudgetNote(id, agent, budgetNote)
 	d.pickedUp(ctx, t)
 	return true
 }
@@ -624,17 +619,14 @@ func (d *Dispatcher) admit(t Task, account string, rule core.BudgetRule) (string
 		d.wait(t.ID, fmt.Sprintf("account %s could not admit the task under its budget", account))
 		return "", false
 	}
-	if until := decision.OverrideUntil; !until.IsZero() {
-		return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339)), true
-	}
 	if decision.Bootstrap {
 		return fmt.Sprintf(", with account %s's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", account), true
 	}
 	return "", true
 }
 
-// logOverride logs a dispatch that ran without a real budget read.
-func logOverride(id, agent, note string) {
+// logBudgetNote logs a dispatch that ran without a real budget read.
+func logBudgetNote(id, agent, note string) {
 	if note != "" {
 		slog.Warn("dispatch: a task was dispatched without a real budget read", "task", id, "agent", agent, "why", strings.TrimPrefix(note, ", "))
 	}

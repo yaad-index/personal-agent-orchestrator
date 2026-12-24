@@ -46,22 +46,6 @@ func TestBudgetWithNoAccountsSaysSo(t *testing.T) {
 	assert.Equal(t, "no accounts configured\n", out.String())
 }
 
-func TestBudgetShowsAnOverrideBesideTheFault(t *testing.T) {
-	at := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, []local.BudgetJSON{
-			{Account: "sub", State: "fault", Fault: "usage endpoint answered HTTP 429", Since: at, Headroom: true,
-				Override: &local.BudgetOverrideJSON{SetAt: at, Until: at.Add(time.Hour)}},
-		})
-	})
-	var out bytes.Buffer
-	require.NoError(t, BudgetShowCmd{NodeFlags: s.flags(t)}.run(&out))
-	assert.Regexp(t, `sub\s+fault\s+FAULT since 2026-12-18T18:00:00Z\s+usage endpoint answered HTTP 429\s+headroom \(budget override until 2026-12-18T19:00:00Z\)`, out.String())
-}
-
-// An account whose agents report its figure (ADR-0110) shows why the figure
-// is unknown, the last one reported if any, and when a dispatch last went
-// ahead without one.
 func TestBudgetShowsAnUnknownFigure(t *testing.T) {
 	at := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -77,29 +61,4 @@ func TestBudgetShowsAnUnknownFigure(t *testing.T) {
 	assert.Contains(t, out.String(), "no headroom (last dispatch with the figure unknown at 2026-12-19T14:00:01Z)")
 	assert.Regexp(t, `fresh\s+unknown\s+UNKNOWN since 2026-12-19T14:00:00Z\s+no figure reported yet\s+headroom\n`, out.String())
 	assert.Regexp(t, `idle\s+unknown\s+UNKNOWN since 2026-12-19T14:00:00Z\s+the last figure, reported 2026-12-19T13:00:00Z, is older than 15m0s\s+last: week 70% left, five-hour 12% left, read 2026-12-19T13:00:00Z\s+no headroom \(last dispatch with the figure unknown at 2026-12-19T14:01:00Z\)`, out.String())
-}
-
-func TestBudgetOverrideAsksTheNodeAndSaysUntilWhen(t *testing.T) {
-	at := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.BudgetOverrideJSON{SetAt: at, Until: at.Add(2 * time.Hour)})
-	})
-	var out bytes.Buffer
-	require.NoError(t, BudgetOverrideCmd{NodeFlags: s.flags(t), Account: "sub", For: 2 * time.Hour}.run(&out))
-	assert.Equal(t, "PUT /v1/budget/sub/override", s.path)
-	assert.JSONEq(t, `{"for":"2h0m0s"}`, s.body)
-	assert.Equal(t, "Bearer tok", s.auth)
-	assert.Contains(t, out.String(), "account sub: budget override until 2026-12-18T20:00:00Z.")
-
-	require.NoError(t, BudgetOverrideCmd{NodeFlags: s.flags(t), Account: "sub"}.run(&out))
-	assert.JSONEq(t, `{}`, s.body, "no time: the node's default")
-	assert.ErrorContains(t, BudgetOverrideCmd{NodeFlags: s.flags(t), Account: "sub", For: -time.Minute}.run(&out), "--for must be positive")
-}
-
-func TestBudgetClearEndsTheOverride(t *testing.T) {
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	var out bytes.Buffer
-	require.NoError(t, BudgetClearCmd{NodeFlags: s.flags(t), Account: "sub"}.run(&out))
-	assert.Equal(t, "DELETE /v1/budget/sub/override", s.path)
-	assert.Equal(t, "account sub: budget override ended\n", out.String())
 }

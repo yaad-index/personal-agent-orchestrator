@@ -149,7 +149,7 @@ func TestTheFreshestReportIsTheAccountsFigure(t *testing.T) {
 
 // An agent that has made model calls and is given no limits shows the
 // account's figure cannot be had in principle: a fault, told, which a figure
-// clears and the operator's override stands in for (point 7, 0108).
+// clears when reports resume.
 func TestCallsWithNoLimitsAreAFault(t *testing.T) {
 	c := &clock{now: t0}
 	b, n := reportedBook(t, "", c)
@@ -165,14 +165,6 @@ func TestCallsWithNoLimitsAreAFault(t *testing.T) {
 	assert.False(t, b.Admit("sub", core.BudgetRule{}).Bootstrap)
 	require.NoError(t, b.Report("sub", Report{Called: true}))
 	assert.Len(t, n.faults, 1, "told once")
-
-	_, err := b.SetOverride("sub", t0.Add(time.Hour))
-	require.NoError(t, err)
-	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
-	until, ok := b.Overriding("sub")
-	assert.True(t, ok)
-	assert.Equal(t, t0.Add(time.Hour), until)
-	require.NoError(t, b.ClearOverride("sub"))
 
 	require.NoError(t, b.Report("sub", reported(50, 50)))
 	assert.Equal(t, Readable, b.Status("sub").State)
@@ -471,3 +463,5 @@ func TestWorkspaceLimitOrdering(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, raw, 0600))
 	require.Contains(t, open().Status(a.Name).Unknown, "usage limit")
 }
+
+var t0 = time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)

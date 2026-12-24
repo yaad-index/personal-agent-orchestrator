@@ -41,7 +41,7 @@ type CLI struct {
 	Channel  ChannelCmd  `cmd:"" help:"The node's chat channels and their default agents."`
 	Inbound  InboundCmd  `cmd:"" help:"Inbounds the node received but did not act on."`
 	Harvests HarvestsCmd `cmd:"" help:"Outputs harvested from killed temporary agents."`
-	Budget   BudgetCmd   `cmd:"" help:"Each account's budget as the running node last read it, and the operator's budget overrides."`
+	Budget   BudgetCmd   `cmd:"" help:"Each account's budget as the running node last read it."`
 	Tasks    TasksCmd    `cmd:"" help:"Tasks: the units of work pao dispatches to agents."`
 	Triggers TriggersCmd `cmd:"" help:"Triggers: what fires a task, on a schedule or by hand."`
 	Hook     HookCmd     `cmd:"" help:"The backend's pre-tool-call hook: ask the node's gate about an action."`

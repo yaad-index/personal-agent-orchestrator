@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { harvest, harvests, deleteHarvest, harvestFileURL, harvestFileBytes, addHarvestFile, deleteHarvestFile, labelHarvest, type Harvest, type HarvestFile } from "../lib/api";
+  import { harvest, harvests, deleteHarvest, harvestFileURL, harvestFileBytes, type Harvest, type HarvestFile } from "../lib/api";
   import { size } from "../lib/size";
   import { curated, name } from "../lib/harvests";
   import TagChip from "../components/TagChip.svelte";
@@ -11,7 +11,6 @@
   let onTop = $state<Harvest[]>([]);
   let busy = $state("");
   let error = $state("");
-  let notice = $state("");
 
   // A harvest held by another node is read here but changed only on its own
   // node.
@@ -34,37 +33,6 @@
         .catch(onLost);
     }
   });
-
-  // run does one change, shows how it went, and takes the harvest as it is now.
-  async function run(key: string, what: () => Promise<{ h: Harvest; said: string }>) {
-    busy = key;
-    error = "";
-    notice = "";
-    try {
-      const out = await what();
-      h = out.h;
-      notice = out.said;
-    } catch (err) {
-      fail(err, "That did not work.");
-    } finally {
-      busy = "";
-    }
-  }
-
-  // --- the label
-
-  let naming = $state(false);
-  let label = $state("");
-  function startNaming() {
-    label = h?.label ?? "";
-    naming = true;
-  }
-  const saveLabel = () =>
-    run("label", async () => {
-      const out = await labelHarvest(id, label);
-      naming = false;
-      return { h: out, said: out.label ? `Named it “${out.label}”.` : "Its name is taken away." };
-    });
 
   // --- the files, by their top directory
 
@@ -110,33 +78,6 @@
     }
   }
 
-  function removeFile(f: HarvestFile) {
-    if (!confirm(`Delete ${f.path} from this harvest? It is gone for good, and the deletion is recorded on the harvest.`)) return;
-    run("file:" + f.path, async () => {
-      const out = await deleteHarvestFile(id, f.path);
-      delete shown[f.path];
-      return { h: out, said: `Deleted ${f.path}.` };
-    });
-  }
-
-  // --- adding a file
-
-  let picked = $state<File | null>(null);
-  let addPath = $state("");
-  function pick(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    picked = input.files?.[0] ?? null;
-    if (picked) addPath = picked.name;
-  }
-  const add = () =>
-    run("add", async () => {
-      const p = addPath.trim();
-      const out = await addHarvestFile(id, p, picked!);
-      picked = null;
-      addPath = "";
-      return { h: out, said: `Added ${p}.` };
-    });
-
   async function remove() {
     if (!h) return;
     const note = onTop.length ? ` ${onTop.length} harvest${onTop.length === 1 ? " was" : "s were"} made on top of it; ${onTop.length === 1 ? "it stays" : "they stay"}.` : "";
@@ -168,7 +109,6 @@
           <button class="d-btn d-btn-xs d-btn-ghost" aria-expanded={!!s} onclick={() => toggleFile(f)}>{s ? "Close" : "Open"}</button>
         {/if}
         <a class="d-btn d-btn-xs d-btn-ghost" href={harvestFileURL(id, f.path)} download={f.path.split("/").pop() || f.path}>Download</a>
-        {#if !remote}<button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => removeFile(f)}>{busy === "file:" + f.path ? "Deleting…" : "Delete"}</button>{/if}
       </div>
     </div>
     {#if s === "loading"}
@@ -186,7 +126,6 @@
 <section class="flex flex-col gap-6">
   <a class="d-link text-sm opacity-80" href="#/harvests">← Harvests</a>
   {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
-  {#if notice}<div class="d-alert d-alert-success d-alert-soft" role="status">{notice}</div>{/if}
 
   {#if h}
     <div class="flex flex-col gap-2">
@@ -194,7 +133,6 @@
         <h1 class="wrap-any text-2xl font-bold tracking-tight">{name(h)}</h1>
         {#if !h.complete}<span class="d-badge d-badge-warning">incomplete</span>{/if}
         {#if curated(h)}<span class="d-badge d-badge-info">changed since its run</span>{/if}
-        {#if !remote && !naming}<button class="d-btn d-btn-xs d-btn-ghost" onclick={startNaming}>{h.label ? "Rename" : "Name it"}</button>{/if}
         {#if !remote}
           {#if h.complete}
             <a class="d-btn d-btn-xs d-btn-primary" href={"#/agents?" + new URLSearchParams({ seed: h.id })} title="Start a temporary agent whose working directory is this harvest">Launch from this</a>
@@ -203,19 +141,6 @@
           {/if}
         {/if}
       </div>
-      {#if naming}
-        <form
-          class="flex flex-wrap items-center gap-2"
-          onsubmit={(e) => {
-            e.preventDefault();
-            saveLabel();
-          }}
-        >
-          <input class="d-input d-input-sm min-w-48 flex-1" aria-label="Its name" maxlength="100" placeholder="a name for it; empty takes the name away" bind:value={label} />
-          <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={!!busy}>{busy === "label" ? "Saving…" : "Save"}</button>
-          <button class="d-btn d-btn-sm d-btn-ghost" type="button" onclick={() => (naming = false)}>Cancel</button>
-        </form>
-      {/if}
       <p class="wrap-any font-mono text-xs opacity-60">{h.id}</p>
       <p class="text-sm opacity-80">
         From {h.agent}{h.recipe ? `, of ${h.recipe}` : ""} · {when(h.time)} · ended by {h.requester}
@@ -273,19 +198,6 @@
           {/if}
         {/if}
 
-        {#if !remote}
-          <details class="d-collapse d-collapse-arrow d-card-border">
-            <summary class="d-collapse-title text-sm font-semibold">Add a file</summary>
-            <div class="d-collapse-content flex flex-col gap-2">
-              <p class="text-sm opacity-70">It goes in at a path the harvest has no file at: a file here is never replaced. The addition is recorded on the harvest, and a launch seeded from it gets the file.</p>
-              <input type="file" class="d-file-input d-file-input-sm w-full max-w-md" aria-label="The file to add" onchange={pick} />
-              <div class="flex flex-wrap items-center gap-2">
-                <input class="d-input d-input-sm min-w-48 flex-1 font-mono" aria-label="Its path in the harvest" placeholder="its path in the harvest, as notes/plan.md" bind:value={addPath} />
-                <button class="d-btn d-btn-sm d-btn-primary" disabled={!!busy || !picked || !addPath.trim()} onclick={add}>{busy === "add" ? "Adding…" : "Add"}</button>
-              </div>
-            </div>
-          </details>
-        {/if}
       </div>
     </div>
 
