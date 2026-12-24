@@ -1,0 +1,3 @@
+# Only the adr/ folder is gated: changes there require the adr code owner's review.
+# No other path has a code owner.
+/adr/ @yaad-rubigd
