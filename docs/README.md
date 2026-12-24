@@ -31,7 +31,7 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 
 ## For contributors
 
-- [The pao 1.0 simplification plan](https://github.com/yaad-index/personal-agent-orchestrator/blob/72efc715adb3c68019a3f444d837f7f14debf061/docs/design/simplification-plan.md) and [the goals behind it](../adr/0130-pao-is-a-personal-orchestrator.md)
+- [The pao 1.0 simplification plan](design/simplification-plan.md) and [the goals behind it](../adr/0130-pao-is-a-personal-orchestrator.md)
 - [Adding a runtime](design/adding-a-runtime.md)
 - [Runtime conformance and real CLI tests](design/runtime-tests.md)
 

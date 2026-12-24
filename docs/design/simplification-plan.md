@@ -2,16 +2,19 @@
 
 Written 2026-12-24 against commit 6a2f5eb, after a five-part audit of the
 code (feature inventory, the daemon package, the permission chain, tags and
-what an agent instance sees, identity/channels/mesh/inbound surfaces). This
+what an agent instance sees, identity/channels/mesh/inbound surfaces), and
+refreshed the same day against 0003ae7 (see "Progress" in section 4). This
 page is a plan, not a record of what is built; the operator docs stay the
-record. Each phase ends with the ADRs it supersedes and the docs it updates.
+record, and an ADR governs wherever this page and an ADR differ. Each phase
+ends with the ADRs it supersedes and the docs it updates.
 
 The work is tracked on GitHub under the milestone **pao 1.0: a personal
 orchestrator**, one issue per phase in the order they are done: #798 (Phase
 0), #799 (1), #800 (2), #801 (2b), #802 (3), #803 (4), #804 (5), #805 (6),
 #806 (7, alongside), #807 (8). Each milestone issue names the older issues
-its phase absorbs, so none is built separately. The audit numbers are as of
-6a2f5eb; section 2 is refreshed when #796 and #797 land.
+its phase absorbs, so none is built separately. The audit numbers in
+section 2 are as of 6a2f5eb and are kept as the baseline the phases are
+measured from; what has since changed is listed under "Progress".
 
 ## 1. What pao is for
 
@@ -52,7 +55,7 @@ generated, plus grpc/protobuf and a protoc pin in CI) solves multi-machine for
 one operator; its stated purpose, failover, was never built. The Codex
 "managed worker" path (~585 lines across `lease_linux.go`, `peer_linux.go`,
 `checkpoint_linux.go`, `inspection.go`, `worker_config.go`,
-`policy_contract_linux.go`) is reachable only from tests. Budget override duplicates priority exemption. Recipe git pull, harvest
+`policy_contract_linux.go`) was reachable only from tests (removed in #813). Budget override duplicates priority exemption. Recipe git pull, harvest
 curation and `pao config migrate` are one-time or distribution tooling. ADRs
 0039-0043 describe a "v2" that was never built; ADR-0075, also unbuilt, is
 the one part of it this plan keeps (section 7). The Judge of ADR-0004 is an
@@ -62,8 +65,8 @@ interface nobody implements.
 
 | # | Gap | Where |
 |---|-----|-------|
-| S1 | The default `ask` agent runs unconfined: pao's uid, whole home, open network. Confinement is applied only to task one-offs, `auto`, `skip` or system-policy agents. | `internal/daemon/egress.go` `wrapStart` |
-| S2 | An `ask`-mode task one-off gets the network and state masks but not the home view, so it still sees `~/.ssh`, `pao.yaml`, other agents' workdirs. | `wrapStart`, `homeView` guarded by `auto \|\| policy` |
+| S1 | The default `ask` agent runs unconfined: pao's uid, whole home, open network. Confinement is applied only to task one-offs, `auto`, `skip` or system-policy agents. **Closed by #812.** | `internal/daemon/egress.go` `wrapStart` |
+| S2 | An `ask`-mode task one-off gets the network and state masks but not the home view, so it still sees `~/.ssh`, `pao.yaml`, other agents' workdirs. **Closed by #812.** | `wrapStart`, `homeView` guarded by `auto \|\| policy` |
 | S3 | Every agent gets `PAO_SECRET_<NAME>` for every file secret on the node and a placeholder variable for every injected secret, whatever its tags. | `internal/daemon/daemon.go` (secrets env), `internal/daemon/egress.go` `rulesFor` |
 | S4 | The gate hook identifies its caller from the `PAO_AGENT` environment variable; the gate socket does not authenticate per agent. The MCP side already uses a token. | `cmd/pao/hook.go`, `internal/gate/transport.go` |
 | S5 | `~/.claude` and `~/.claude.json` are bound read-write into every `auto`/`skip` agent: the operator's login and every agent's history, shared. A `direct`-mode login token sits in the environment. | `internal/backend/claudecode/parts.go`, `daemon.go` login env |
@@ -81,9 +84,9 @@ bypassed by 39 calls to the global one.
 **Identity.** Nine identity-ish concepts. `access.Subject` knows only
 `KindOperator` and `KindAgent`, so a non-operator person cannot act anywhere;
 ownership is checked by comparing person-name strings in seven places across
-four packages. ADR-0128 is Accepted (#788); its two implementation PRs, #796
-(a person is a matrix subject, the owner steers and binds) and #797 (a known
-person claims an open channel), are in review at the time of writing and
+four packages at the baseline. ADR-0128 is Accepted (#788) and both of its
+implementation PRs have merged: #796 (a person is a matrix subject, the
+owner steers and binds) and #797 (a known person claims an open channel).
 Phase 4 builds on them.
 
 **Two mechanisms for one job**, eleven cases. The costly ones: six layers
@@ -147,11 +150,21 @@ What pao looks like when the plan is done.
 
 ## 4. Phases
 
+**Progress (2026-12-24, main at 0003ae7).** Phase 0 is done: ADR-0130
+merged (#809), superseding 0039-0043, 0004 and 0075 whole and fixing the
+status drift. Phase 1: S1 and S2 are built (#812: every agent sandboxed
+where the node can, the home view for all of them, `unconfined: true` only
+in a configured agent's own file, no node-wide switch); #810 shipped a
+stopgap for the hidden-home mount bug that S5 removes again. Phase 2: PR 1
+is done (#813, the Codex managed-worker path and ADR-0124 withdrawn).
+ADR-0128 parts 1 and 2 merged (#796, #797) ahead of Phase 4. Everything
+else below is as planned.
+
 Each phase is independently shippable and leaves the tree green. Sizes are
 rough: S under 500 lines changed, M under 2k, L more. Dependencies are listed;
 otherwise phases may interleave.
 
-### Phase 0. Decide and record (S, docs only)
+### Phase 0. Decide and record (S, docs only) — done, #809
 
 - One umbrella ADR, "pao is a personal orchestrator", stating section 1's
   goals and superseding 0039, 0040, 0041, 0042, 0043 (unbuilt v2) and
@@ -177,7 +190,7 @@ otherwise phases may interleave.
   models, the Phase 5 permission model and the Phase 6 fold, each get a
   short ADR of their own, so no decision lives only in this page.
 
-### Phase 1. Close the safety gaps (M, no new concepts)
+### Phase 1. Close the safety gaps (M, no new concepts) — S1+S2 done, #812
 
 Small, contained diffs, each with the existing test file beside it. Do these
 before any refactor so the refactors move safe code.
@@ -206,7 +219,7 @@ and node addresses are blocked; the trade is named in the umbrella ADR and
 in `docs/permissions.md`, with an `egress_lan` example). Codex: S1 and S5 apply as far as the
 adapter can honour them; `docs/codex.md` states what it cannot.
 
-### Phase 2. Remove what does not serve the goals (M, deletion)
+### Phase 2. Remove what does not serve the goals (M, deletion) — PR 1 done, #813
 
 In this order, each its own PR:
 
@@ -350,8 +363,9 @@ Depends on Phase 3.3 (one API package) for the UI session work.
    for a channel in the UI, gets a one-time token, posts it in the
    conversation, and pao writes the channel under that person with the
    conversation id it learned. Identity was never in question; the claim
-   tells pao which conversation and that the person is in it. This is what
-   #797 builds; Phase 4 keeps it.
+   tells pao which conversation and that the person is in it. This is the
+   claim as #797 merged it (ADR-0128 point 2); Phase 4 keeps it and only
+   narrows who may be the claimant to a person already in `people/`.
    **Dependency, stated:** "the handle is the identity" holds because the
    provider authenticates its sender ids (Telegram and Discord do). A
    provider that cannot authenticate a sender gets no handle type and so
@@ -541,115 +555,86 @@ dispatcher is touched.
 
 ## 7. Several machines without a mesh
 
-Decided 2026-12-24. The mesh was the wrong tool for a personal setup: it
-moved agents, streams, gate answers and configuration between nodes, with
-master election and epochs, when the only thing that needs to move between
-machines is **work**. One machine has more CPU and memory; coding jobs
-should land there. Everything else (channels, agents, people, permissions)
-is per machine.
+Decided 2026-12-24 and recorded in ADR-0130. The mesh was the wrong tool
+for a personal setup: it moved agents, streams, gate answers and
+configuration between nodes, with master election and epochs, when the only
+thing that needs to move between machines is **work**. One machine has more
+CPU and memory; coding jobs should land there. Everything else (channels,
+agents, people, permissions) is per machine.
 
-So: **tasks live in an external task source, shared by independent pao
-instances.** The first adapter is the one ADR-0129 names. Each pao instance is a whole
-pao with its own config, people, agents and channels; none knows the others
-exist. They meet only in the task source.
+So: **tasks live in a shared task system, and independent pao instances
+meet only there.** Each instance is a whole pao with its own config, people,
+agents and channels; none knows the others exist. Routing is by tags: an
+instance takes a task only if one of its own user's agents or recipes
+carries every `pao:` tag on it, so the machine with more capacity gives its
+recipes a tag such as `heavy` and a task labelled `pao:heavy` can only be
+taken there. No node names anywhere.
 
-The design is ADR-0129 (branch `adr/0129-tasks-external-manager`, Proposed),
-which settles what ADR-0075 left open: one `TaskSource` interface compiled
-into the binary; a configured source is trusted, no acceptance step; one
-connection per user holding that user's token and label scope, the
-connecting user being the task's owner; an agent runs only its own user's
-task; pao polls by updated-since; status maps to the system's buckets or statuses;
-`tasks.source` names exactly one source and is restart-only. This plan
-adopts 0129 and adds what the **multi-instance shared pool** needs, which
-0129 lists as not decided:
+**ADR-0129 (#795) is the authority for the design**, and where this page
+and the ADR differ the ADR governs. It decides the `TaskSource` connector,
+trust, the per-user connection and owner, label scope, polling, status
+mapping, the single active source, and, in its point 13, the shared pool:
+the claim (a bucket move plus a `pao:run:<instance-id>` label and a
+read-back, lowest id wins), its guarantee, paused and question as buckets,
+what a lost run does, and triggers under an external source. This page
+keeps only what the plan requires of that ADR and what the ADR does not
+decide.
 
-1. **Routing by tags, not by node.** An instance takes a task only if one
-   of its own user's agents or recipes carries every `pao:` tag on it. The
-   machine with the big CPU gives its recipes a tag such as `heavy`; a task
-   labelled `pao:heavy` can only be taken there. No node names anywhere.
-   This falls out of 0129 point 6 plus ordinary tag matching.
-2. **Claiming is a bucket move plus a read-back, with a tie-break.** The
-   first adapter's API has no reliable compare-and-swap (its conditional
-   writes are partial, with one-second ETag precision). An instance claims
-   by moving the task to the running bucket and writing a
-   `pao:run:<instance-id>` label, then re-reads. Labels are additive, so
-   the read-back may show several run labels: **the lowest instance id
-   among them wins**, every other instance removes its own label and backs
-   off, and only the winner spawns. The instance id is a random id minted
-   at first start, not a hostname. What remains is one round trip in which
-   two instances can both spawn before either reads back; the cost is a
-   duplicated run and the model budget it spends, never corrupted data,
-   and the owner accepts that for a personal setup. The acceptance test
-   runs **two eligible instances** against one task and asserts one winner
-   after the tie-break; "exactly once" in Phase 8's done-when means after
-   the tie-break, not within the window.
-3. **Shared state lives in the source, not pao-side.** 0129 point 8 keeps
-   a persisted paused state on the pao side so a poll cannot resurrect
-   stopped work. With several instances that state must be visible to all
-   of them, so paused is a **bucket** (`paused`) and the poll reads only the
-   `pending` bucket. The instance keeps a run ledger (task id, agent, since,
-   unposted report) and nothing authoritative. Consequence, stated: anyone
-   who can write the pool project can resume paused work by moving the
-   bucket, which is the same trust question as point 9 and bounded there.
-   Each Nth poll (and every poll after a restart) compares against the
-   **full** in-scope list, not only updated-since, so a task that was
-   deleted, unlabelled or moved out of scope stops being a candidate.
-4. **A lost run releases; an uncertain outcome does not.** An instance
-   that restarts without the run, or whose agent dies **before any external
-   action**, clears its `pao:run:*` label and moves the task back to
-   `pending`. If the agent may already have acted (posted a review, pushed
-   a commit) and died before reporting, the task goes to the `question`
-   bucket with a comment stating the last confirmed step; pao never
-   replays it, and the person retries explicitly (#725). An instance that
-   finds a `running` task labelled with an id it does not know leaves it
-   alone; the operator unsticks it by moving the bucket. What survives a
-   one-off's cleanup is the task itself with its comments and report in
-   the shared system; pao removes a transcript only for a task that
-   carried a secret (ADR-0037), and `docs/tasks.md` says so (#618).
-5. **A parked question is a bucket too.** ADR-0126's park becomes the
-   `question` bucket plus a comment carrying the question; the human
-   answers in chat or in a comment; the claiming instance resumes it.
-6. **Triggers that create tasks run on one instance only.** A time trigger
-   configured on two instances would create a task twice. The shared task
-   system's repeating tasks and due dates cover scheduled work, so pao's
-   time triggers go.
-   Agent signals (`fire_trigger`, call keys) are kept as a small pao-only
-   service if a use remains; otherwise `internal/trigger` goes too.
-7. **Definition-of-done and built-ins.** 0129 point 2 round-trips both and
-   lets an adapter refuse what it cannot represent. A task system has no
-   field for either. This plan's Phase 6 moves harness built-in tools onto
-   tags, so nothing per task needs carrying; definition-of-done becomes a
-   `## Done when` section of the description by convention. This disagrees
-   with ADR-0075 point 1, which forbids a built-in on a tag because it
-   hands a shell to every carrier. **Decision (Phase 0):** the Phase 6
-   reading stands and supersedes 0075 point 1. A tag is a capability, and
-   whether a bundle carries the shell is the owner's choice when writing
-   it; the "every carrier" worry is answered by not giving that tag to
-   agents that should not have a shell.
-8. **The internal store.** 0129 keeps it as one `TaskSource`
-   implementation. Keep it, but let the interface define the task model:
-   anything the interface lacks (drafts, priorities, accept/release,
-   comments, edit history) goes from the internal store as well, so a node
-   without a shared task system has the same small task shape, not a
-   second task manager.
-9. **Trust, bounded.** Per 0129 point 3 the configured system is trusted
-   and its own access control is the boundary. A shared pool is, by
-   definition, a project several instances write to, so the bound from
-   #795's review (read only projects the user owns and has not shared) does
-   not fit; the bound here is: **the pool is one project whose writers are
-   all configured people of some instance.** Where the system's API can
-   list a project's members, pao refuses to read a pool with any other
-   writer and says who; where it cannot, the docs say the operator keeps
-   it so. A collaborator added to the pool is a person added to pao first.
-10. **Outbound only.** The instance talks HTTPS to the shared task system;
-    no new inbound surface. It must be reachable from every instance (one
-    of the machines, or a private network).
+**What the plan requires of ADR-0129 before it is Accepted:**
+
+1. **The claim is best-effort, and the page says so in those words.** A
+   simultaneous race and a staggered read-back can each leave two healthy
+   instances running one task, and the tie-break settles the label, never
+   work already started. Automatic concurrent dispatch is therefore safe
+   only for replay-safe work; non-repeatable work (a posted review, a landed
+   commit) is pinned by its tags to one eligible instance, or guarded by an
+   exclusive step before it acts. The acceptance test covers the staggered
+   case and checks actual effects, not only the final labels. (0129 point
+   13 already says this; it must stay.)
+2. **`pao:run:` is reserved as claim metadata**, not a tag name, in the
+   ADR's own label rule, or the claim label parks the task it claims.
+3. **Two trust bounds, one per topology.** A single installation reads only
+   projects the user owns and has not shared for write (0129 point 5). A
+   pool is one project whose writers are all configured people of some
+   installation; pao refuses to read a pool with any other writer where the
+   API can list members, and the docs carry the rule where it cannot. Point
+   5 as written fits only the first; the ADR must state the second.
+4. **A lost run releases only by an observable criterion.** Returning to
+   `pending` only if the brief was never delivered; once delivered, a lost
+   run parks in `question` with the last confirmed step and needs an
+   explicit retry (#725). What survives a one-off's cleanup is the task
+   with its comments and report; a transcript is removed only for a task
+   that carried a secret (ADR-0037; #618).
+5. **Reconciliation against the full in-scope list**, not only
+   updated-since, every Nth poll and after a restart.
+6. **No per-task built-ins list.** ADR-0130 point 5 decides that a tag may
+   carry a harness built-in and a task requests tags only; definition-of-done
+   is a `## Done when` section of the description by convention.
+
+**What this page decides and the ADR does not:**
+
+- **Order.** The mesh is removed (Phase 2) before the shared source ships
+  (Phase 8); in between, installations run independently. The connector and
+  adapter may start after Phase 4 (per-person token attachment); the
+  dispatcher switch waits for Phase 6 (tasks arrive as tags only).
+- **The internal store shrinks to the interface.** It stays as one
+  `TaskSource` implementation, but anything the interface lacks (drafts,
+  priorities, accept/release, comments, edit history) goes from it too, so
+  a node without a shared system has the same small task shape, not a
+  second task manager.
+- **Triggers.** Under an external source the system's repeating tasks cover
+  scheduled work and pao's time triggers are superseded there (0129 point
+  13). Whether `internal/trigger` stays at all, for agent signals, is
+  decided in Phase 8 once a use is confirmed or not.
+- **Outbound only.** The instance talks HTTPS to the shared system; no new
+  inbound surface. The system must be reachable from every instance.
 
 ### Phase 8. Tasks from the shared task system (L)
 
 Depends on Phase 4 (person attachments) for the connector, on Phase 6
-(tasks carry tags only) for the dispatcher. Builds ADR-0129 with the ten
-amendments above, which should land in 0129 before it is Accepted.
+(tasks carry tags only) for the dispatcher. Builds ADR-0129 as Accepted,
+with section 7's six requirements met in the ADR first; the ADR governs the
+rules, this phase lists the work.
 
 1. `internal/tasksource`: the `TaskSource` interface from 0129 point 1
    plus `claim(id, instance)` / `release(id)` and bucket mapping, the first
@@ -660,15 +645,17 @@ amendments above, which should land in 0129 before it is Accepted.
    `pao identity attach`; `tasks.source` and the instance id in config.
 3. The dispatcher's candidate source becomes the connector: poll per
    person on an interval, map labels to tags, match by the Phase 6 fold,
-   claim per point 2, spawn the one-off as today.
+   claim as 0129 point 13 says, spawn the one-off as today.
 4. `report_task` posts the comment and moves to `done`; a parked question
-   moves to `question`; a lost run releases per point 4, and an uncertain
-   outcome parks instead of releasing. Test: interrupt after an external
-   action and before the report, assert the task is parked with the last
-   confirmed step and not re-dispatched.
-5. Shrink `internal/task` to the interface's model (point 8); delete the
+   moves to `question`; a lost run releases or parks by 0129's delivered
+   criterion. Tests: interrupt after an external action and before the
+   report, assert the task is parked with the last confirmed step and not
+   re-dispatched; two eligible instances with a staggered read-back, assert
+   effects, not labels.
+5. Shrink `internal/task` to the interface's model (section 7); delete the
    task UI pages and `pao tasks` subcommands that edit what the interface
-   lacks; keep a read-only "running here" view. Decide point 6 on triggers.
+   lacks; keep a read-only "running here" view. Decide the triggers
+   question (section 7).
 6. Docs: `docs/tasks.md` rewritten; a new `docs/task-source.md` for setup,
    including the one-round-trip claim window.
 
