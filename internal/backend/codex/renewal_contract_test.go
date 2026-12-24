@@ -95,7 +95,7 @@ func runWorkerTrial(t *testing.T, trial renewalTrial, scheduled *scheduledWorker
 	out, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
 	require.NoError(t, err, string(out))
 	newHome := func() string {
-		home := filepath.Join(Adapter{}.TranscriptDir(t.TempDir(), "/work"), "live")
+		home := filepath.Join(Adapter{}.TranscriptDir(t.TempDir(), core.Profile{Workdir: "/work"}), "live")
 		require.NoError(t, os.MkdirAll(home, 0700))
 		return home
 	}

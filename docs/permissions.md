@@ -111,8 +111,8 @@ An action auto or skip mode lets through is marked `mode`, never `operator`, so 
 
 The sandbox is the fence. Every agent runs sandboxed where the node can sandbox, unless it is set unconfined (below), whatever its mode: ask, plan, auto or skip, configured, temporary or a task's one-off. The mode decides only what the agent is asked, never what it sees. A sandboxed agent reaches the network only through its own proxy, and pao's state is hidden from it. It sees none of pao's home but what it needs to run:
 - its working directory and its inbox;
-- what its backend keeps in that home (for Claude Code, `~/.claude` and `~/.claude.json`);
-- read-only: the `pao` binary its gate hook runs, the program its profile starts, its backend's user settings, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
+- its backend's own home, its alone (for Claude Code, under `~/.pao.claude`), with what its profile inherits of the user's backend files shown there read-only;
+- read-only: the `pao` binary its gate hook runs, the program its profile starts, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
 
 Everything else in pao's home is absent: dotfiles, `~/.ssh` (but see below), `~/.config` and the rest. So a sandboxed agent has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
 

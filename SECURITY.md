@@ -91,14 +91,15 @@ never less.
 Claude Code's `skills` are kept out by what loads, not by turning slash
 commands off (ADR-0117): built-in commands work in every agent, so pao's
 compaction and a person attached to the pane can use them, and a profile's own
-skills in its working directory load. For a sandboxed agent whose profile does
-not inherit `skills`, pao hides the user's `skills` and `commands` folders
-under `~/.claude` in its namespace, creating them empty first where they are
-missing; for any other agent, leaving out the user's settings keeps them out.
-An agent that runs unconfined and inherits `settings` but not `skills` has
-neither, so it is refused at start and by `pao config check` (for an agent
-whose own file sets `unconfined: true`): drop `unconfined`,
-inherit `skills` too, or stop inheriting `settings`.
+skills in its working directory load. Each agent keeps Claude Code's state in
+a home of its own, under `~/.pao.claude`, not the user's `~/.claude`: the
+user's `skills` and `commands` folders are in it only for a profile that
+inherits `skills`, shown read-only, and a template can't inherit the user's
+MCP servers, which Claude Code keeps with the rest of its state. An agent that
+runs unconfined and inherits `settings` but not `skills` is still refused at
+start and by `pao config check` (for an agent whose own file sets
+`unconfined: true`): drop `unconfined`, inherit `skills` too, or stop
+inheriting `settings`.
 
 This is about what the backend is told to load. It does not stop an agent that
 may read files from reading the same files on purpose; that is the limit above.

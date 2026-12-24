@@ -207,7 +207,7 @@ func (o Orchestrator) resolveHome(p *core.Profile) error {
 	if err != nil {
 		return err
 	}
-	p.Transcript.Path = tr.TranscriptDir(home, p.Workdir)
+	p.Transcript.Path = tr.TranscriptDir(home, *p)
 	return nil
 }
 

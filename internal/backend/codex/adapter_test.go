@@ -23,7 +23,7 @@ func fixture(t *testing.T, home string) (core.Profile, backend.Launch) {
 	wd := t.TempDir()
 	p := core.Profile{Name: "probe", Backend: Name, Workdir: wd, Inherit: []string{"mcp", "skills", "instructions", "settings"},
 		Startup:    core.Startup{Command: "codex --model gpt-5.4", ReadyPattern: "for shortcuts", ReadyTimeout: 8 * time.Second},
-		Transcript: core.Transcript{Format: Name, Path: Adapter{}.TranscriptDir(home, wd)}}
+		Transcript: core.Transcript{Format: Name, Path: Adapter{}.TranscriptDir(home, core.Profile{Workdir: wd})}}
 	return p, backend.Launch{Home: home, MCPServer: "pao", Hook: "false", HookTimeout: 10 * time.Second}
 }
 
@@ -265,7 +265,7 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	p.Startup.Command += shellOption
 	unsafe := p
 	unsafe.Workdir = l.Home
-	unsafe.Transcript.Path = a.TranscriptDir(l.Home, l.Home)
+	unsafe.Transcript.Path = a.TranscriptDir(l.Home, unsafe)
 	_, err := a.Command(unsafe, l)
 	require.ErrorContains(t, err, "dedicated")
 	start, err := table.Command(p, l)

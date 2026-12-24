@@ -45,9 +45,9 @@ func parse(t *testing.T, content string) (Recipe, error) {
 	return Parse(writeRecipe(t, t.TempDir(), "researcher", content))
 }
 
-func locate(format, wd string) (string, bool) {
+func locate(format string, p core.Profile) (string, bool) {
 	if format == "harness-jsonl" {
-		return filepath.Join(wd, ".transcripts"), true
+		return filepath.Join(p.Workdir, ".transcripts"), true
 	}
 	return "", false
 }
@@ -90,13 +90,13 @@ func TestInstantiateDoesNotShareTagsWithTheRecipe(t *testing.T) {
 }
 
 func TestInstantiateCarriesTheInheritListWithoutSharingIt(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  inherit: [mcp, memory]\n", 1))
+	r, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  inherit: [settings, memory]\n", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"mcp", "memory"}, p.Inherit)
+	assert.Equal(t, []string{"settings", "memory"}, p.Inherit)
 	p.Inherit[0] = "mutated"
-	assert.Equal(t, []string{"mcp", "memory"}, r.Profile.Inherit)
+	assert.Equal(t, []string{"settings", "memory"}, r.Profile.Inherit)
 }
 
 func sh(t *testing.T, command string) string {
@@ -159,7 +159,7 @@ func TestNoTranscriptPathAndNoLocatorFailsAtSpawn(t *testing.T) {
 	require.NoError(t, err, "the recipe is fine; whether a backend can locate its transcript is known at spawn")
 	_, err = r.Instantiate("a", "/w", nil)
 	require.Error(t, err)
-	_, err = r.Instantiate("a", "/w", func(string, string) (string, bool) { return "", false })
+	_, err = r.Instantiate("a", "/w", func(string, core.Profile) (string, bool) { return "", false })
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "harness-jsonl")
 }

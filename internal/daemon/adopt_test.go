@@ -275,11 +275,15 @@ func TestLiveAssignedHome(t *testing.T) {
 			t.Setenv("OPENAI_API_KEY", "synthetic")
 			require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
 			n := startNodeWith(t, map[string]string{"research": ""}, func(_, script string, cfg *config.Config) {
-				template := core.Profile{Backend: backend, Inherit: []string{"instructions", "mcp", "skills", "settings"},
+				template := core.Profile{Backend: backend, Inherit: []string{"instructions", "skills", "settings"},
 					Startup:    core.Startup{Command: backend, ReadyPattern: "READY>", ReadyTimeout: 3 * time.Second},
 					Transcript: core.Transcript{Format: backend}}
 				if backend == "claude-code" {
 					template.Inherit = append(template.Inherit, "memory")
+				} else {
+					// Claude Code's own home does not share the user's MCP
+					// servers, so only Codex inherits them.
+					template.Inherit = append(template.Inherit, "mcp")
 				}
 				p, err := config.ParseAgent([]byte("name: research\nuser: alice\nprofile: test\ntags: [team, alice]\n"), config.Templates{"test": template}, cfg.Orchestrator)
 				require.NoError(t, err)

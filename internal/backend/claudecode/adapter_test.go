@@ -413,21 +413,13 @@ func TestTheToolListIsListedOnceWithTheToolPaoNeedsInIt(t *testing.T) {
 	}
 }
 
-// An agent confined with none of the home directory is given back what Claude
-// Code writes there, and its user settings only to read: they can turn every
-// hook off, the gate's among them (ADR-0097 point 2).
-func TestClaudeCodeKeepsItsLoginAndStateInHomeAndItsSettingsAreOnlyRead(t *testing.T) {
-	rw, ro := Adapter{}.HomeBinds("/home/u")
-	assert.Equal(t, []string{"/home/u/.claude", "/home/u/.claude.json"}, rw)
-	assert.Equal(t, []string{"/home/u/.claude/settings.json"}, ro)
-
+// Claude Code keeps nothing of an agent's in the user's home: its state is
+// in the agent's own home, so no backend binds the user's.
+func TestClaudeCodeBindsNothingOfTheUsersHome(t *testing.T) {
 	table := backend.Table{"claude-code": Adapter{}}
-	trw, tro := table.HomeBinds(core.Profile{Backend: "claude-code"}, "/home/u")
-	assert.Equal(t, rw, trw)
-	assert.Equal(t, ro, tro)
-	trw, tro = table.HomeBinds(core.Profile{Backend: "other"}, "/home/u")
-	assert.Empty(t, trw, "a backend with nothing in home is given nothing of it")
-	assert.Empty(t, tro)
+	rw, ro := table.HomeBinds(core.Profile{Backend: "claude-code"}, "/home/u")
+	assert.Empty(t, rw)
+	assert.Empty(t, ro)
 }
 
 // An agent whose tags give it a memory folder keeps its auto-memory there,

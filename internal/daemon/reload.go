@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -42,6 +43,11 @@ func CheckConfig(path string) (*config.Config, []string, error) {
 	}
 	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
 	notes = append(notes, cfg.Orchestrator.UntaggedSecretNotes()...)
+	for _, p := range cfg.Profiles {
+		if n := backends.Table().ProfileNote(p); n != "" {
+			notes = append(notes, fmt.Sprintf("agent %q: %s", p.Name, n))
+		}
+	}
 	templates, err := config.LoadTemplates(cfg.Orchestrator.ProfilesDir)
 	if err != nil {
 		return nil, nil, err

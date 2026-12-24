@@ -63,7 +63,7 @@ func configureRollout(t *testing.T, home string, p *core.Profile) {
 	p.Inherit = []string{"instructions", "mcp", "skills", "settings"}
 	p.Startup.Command = "codex"
 	p.Transcript.Format = p.Backend
-	p.Transcript.Path = builtin.Table().TranscriptDirs()[p.Backend](home, p.Workdir)
+	p.Transcript.Path = builtin.Table().TranscriptDirs()[p.Backend](home, *p)
 }
 
 // Add a profile fixture here for each runtime. All sessions share a node,

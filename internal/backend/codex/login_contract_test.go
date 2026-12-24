@@ -68,7 +68,7 @@ func runConfiguredPair(t *testing.T, privateRight bool) {
 		p.AssignedHome, p.Mode = true, core.ModeAuto
 		p.Workdir = filepath.Join(home, name)
 		require.NoError(t, os.Mkdir(p.Workdir, 0700))
-		p.Transcript.Path = Adapter{}.TranscriptDir(home, p.Workdir)
+		p.Transcript.Path = Adapter{}.TranscriptDir(home, p)
 		p.Startup.Command = "codex" + chatLogin + " --model gpt-6.1-sol"
 		m := &modeTrial{mode: p.Mode, home: home, assigned: true}
 		var connected atomic.Bool

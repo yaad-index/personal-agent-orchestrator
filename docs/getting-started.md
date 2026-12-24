@@ -63,11 +63,9 @@ profile: claude-code
 user: alice                # every agent belongs to a person
 tags: [alice]              # its owner tag, the same person as user
 workdir: /srv/agents/notes
-transcript:
-  path: /home/pao/.claude/projects/-srv-agents-notes
 ```
 
-Make the working directory before the agent starts. Claude Code writes an agent's transcripts under the node user's `~/.claude/projects/`, in a directory named after the working directory with every character that is not a letter or a digit replaced by `-`. The management UI's **New agent** fills that in for you.
+Make the working directory before the agent starts. pao derives where Claude Code writes the agent's transcripts, in the agent's own home under the node user's `~/.pao.claude`, so leave `transcript.path` out.
 
 Check the whole configuration before you run it:
 

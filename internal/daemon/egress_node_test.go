@@ -269,7 +269,7 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses an explicitly blocked subnet", when)
 		assert.Equal(t, "refused", got["settings"], "%s a restart, its backend's settings cannot be written", when)
 		for _, seen := range strings.Split(strings.TrimSuffix(got["home"], ","), ",") {
-			assert.Contains(t, []string{"", ".claude", ".claude.json"}, seen, "%s a restart, of %s it sees only what its backend needs", when, home)
+			assert.Contains(t, []string{"", ".pao.claude"}, seen, "%s a restart, of %s it sees only its own backend home", when, home)
 		}
 		a, ok := nodeAgent(t, n, "a")
 		require.True(t, ok)

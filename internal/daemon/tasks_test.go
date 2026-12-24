@@ -507,7 +507,7 @@ func TestForgetRemovesOnlyTheAgentsOwnTranscriptAndConfirmsIt(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "temp")
 	o := taskOneOffs{mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 30 * time.Millisecond, poll: 5 * time.Millisecond}
 	workdirOf := filepath.Join(root, "tmp-a")
-	harness := claudecode.TranscriptDir(home, workdirOf)
+	harness := claudecode.TranscriptDir(home, core.Profile{Name: "tmp-a", Workdir: workdirOf})
 
 	require.NoError(t, os.MkdirAll(harness, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(harness, "s.jsonl"), []byte("the value"), 0o600))
@@ -524,7 +524,7 @@ func TestForgetRemovesOnlyTheAgentsOwnTranscriptAndConfirmsIt(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is not the agent's own transcript")
 	assert.FileExists(t, other, "a path that is not the agent's own is never removed")
-	assert.Error(t, o.Forget("tmp-a", claudecode.TranscriptDir(home, filepath.Join(root, "tmp-b"))), "nor another agent's")
+	assert.Error(t, o.Forget("tmp-a", claudecode.TranscriptDir(home, core.Profile{Name: "tmp-b", Workdir: filepath.Join(root, "tmp-b")})), "nor another agent's")
 	assert.Error(t, o.Forget("tmp-a", ""))
 
 	require.NoError(t, os.MkdirAll(workdirOf, 0o700))
@@ -569,7 +569,7 @@ func TestATranscriptWrittenAgainAfterTheKillIsRemovedAgain(t *testing.T) {
 	t.Setenv("HOME", home)
 	root := filepath.Join(t.TempDir(), "temp")
 	o := taskOneOffs{mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 60 * time.Millisecond, poll: 5 * time.Millisecond}
-	harness := claudecode.TranscriptDir(home, filepath.Join(root, "tmp-a"))
+	harness := claudecode.TranscriptDir(home, core.Profile{Name: "tmp-a", Workdir: filepath.Join(root, "tmp-a")})
 	require.NoError(t, os.MkdirAll(harness, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(harness, "s.jsonl"), []byte("the value"), 0o600))
 	// The harness writes its last record as it exits, just after the removal.
@@ -595,7 +595,7 @@ func TestATranscriptThatKeepsComingBackIsAFailure(t *testing.T) {
 	t.Setenv("HOME", home)
 	root := filepath.Join(t.TempDir(), "temp")
 	o := taskOneOffs{mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 30 * time.Millisecond, poll: 2 * time.Millisecond}
-	harness := claudecode.TranscriptDir(home, filepath.Join(root, "tmp-a"))
+	harness := claudecode.TranscriptDir(home, core.Profile{Name: "tmp-a", Workdir: filepath.Join(root, "tmp-a")})
 	require.NoError(t, os.MkdirAll(harness, 0o700))
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -621,7 +621,7 @@ func TestATranscriptAlwaysThereStillEndsInAFailureOnTime(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	root := filepath.Join(t.TempDir(), "temp")
-	harness := claudecode.TranscriptDir(home, filepath.Join(root, "tmp-a"))
+	harness := claudecode.TranscriptDir(home, core.Profile{Name: "tmp-a", Workdir: filepath.Join(root, "tmp-a")})
 	require.NoError(t, os.MkdirAll(harness, 0o700))
 	info, err := os.Lstat(harness)
 	require.NoError(t, err)

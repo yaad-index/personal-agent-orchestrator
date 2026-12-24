@@ -378,6 +378,16 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	egressPl.drv.SSHHosts = sshHostsIn(orch, carried)
 	egressPl.home, _ = os.UserHomeDir()
 	egressPl.binds = func(p core.Profile) (rw, ro []string) { return drivers.HomeBinds(p, egressPl.home) }
+	egressPl.harness = func(p core.Profile) (backend.HarnessHome, bool, error) { return drivers.HarnessHome(p, egressPl.home) }
+	// label is an agent's session label. One whose backend gives it a home of
+	// its own is told apart from a session left keeping that backend's state
+	// in the user's home, whose transcript is not where pao follows it.
+	label := func(p core.Profile) string {
+		if _, own := drivers[p.Backend].(backend.HarnessHomer); own {
+			return sessionLabel(p, "own-home")
+		}
+		return sessionLabel(p)
+	}
 	egressPl.kept = keptDirs
 	egressPl.mode = modeOf(reg, orch)
 	egressPl.ssh = sshOf(orch, opts.Self)
@@ -496,7 +506,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				}
 				command = loginFiles.loadAs(envName, p.Name, command)
 			}
-			return tokenFiles.load(p.Name, command), append(env, "PAO_SESSION_LABEL="+sessionLabel(p)), nil
+			return tokenFiles.load(p.Name, command), append(env, "PAO_SESSION_LABEL="+label(p)), nil
 		}),
 		// A backend's start-up question, such as whether to trust the working
 		// directory, is answered for an agent the operator configured,
@@ -557,11 +567,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	plane := control.New(term, append(ctlOpts, control.WithMessagePrefix(cfg.Orchestrator.MessagePrefix))...)
 
 	reuse := func(ctx context.Context, p core.Profile) error {
-		label, err := term.SessionLabel(ctx, p.Name)
+		was, err := term.SessionLabel(ctx, p.Name)
 		if err != nil {
 			return fmt.Errorf("check session for %q: %w", p.Name, err)
 		}
-		if label != "" && label != sessionLabel(p) {
+		if was != "" && was != label(p) {
 			return fmt.Errorf("agent %q has a session from a different profile, stop it before starting this one", p.Name)
 		}
 		return nil

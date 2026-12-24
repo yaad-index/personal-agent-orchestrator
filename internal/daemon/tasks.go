@@ -242,7 +242,7 @@ func (o taskOneOffs) Forget(agent, transcript string) error {
 	inWorkdir := strings.HasPrefix(clean, filepath.Clean(workdir)+string(filepath.Separator))
 	var own []string
 	for _, f := range slices.Sorted(maps.Keys(locators)) {
-		own = append(own, locators[f](home, workdir))
+		own = append(own, locators[f](home, core.Profile{Name: agent, Workdir: workdir}))
 	}
 	if !slices.Contains(own, clean) && !inWorkdir {
 		return fmt.Errorf("%s is not the agent's own transcript (neither %s nor under its working directory), so it is not removed", clean, strings.Join(own, " nor "))

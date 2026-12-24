@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,14 +109,14 @@ var credentialVars = []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"}
 // setting (a permission mode) and the backend's own memory. The operator's own
 // environment and login play no part, so the result does not depend on them.
 //
-// A run that inherits everything must reach every category. A run that
-// inherits nothing must reach none, and one that inherits some must reach
-// exactly what want says: Claude Code reads the user's own MCP servers and
-// skills along with the user's settings, so those open only with settings
-// inherited too (see Adapter), and the user's skills open with settings
-// whether skills are inherited or not. Run confined, as the node confines an
-// agent, a profile not inheriting skills reaches none of the user's skills or
-// commands, settings inherited or not (ADR-0117 point 5). Every run has the
+// Each run is in the agent's own home, with what its profile inherits of the
+// user's files shown there, as the node starts an agent. A run that inherits
+// every category it may must reach each; a profile may not inherit the user's
+// MCP servers, which no run reaches. A run that inherits nothing must reach
+// none, and one that inherits some must reach exactly what want says. Run
+// confined, as the node confines an agent, a profile not inheriting skills
+// reaches none of the user's skills or commands, settings inherited or not
+// (ADR-0117 point 5). Every run has the
 // built-in command pao compacts with. Instructions are judged by the model's answer, so
 // only when a credential is given in CLAUDE_CODE_OAUTH_TOKEN or
 // ANTHROPIC_API_KEY. The other categories are read from the CLI's first event,
@@ -191,6 +192,22 @@ func TestContractIsolation(t *testing.T) {
 		require.NoError(t, backend.Table{Name: Adapter{}}.Check(prof))
 		start, err := Adapter{}.Command(prof, backend.Launch{MCPServer: "pao", Hook: "true", HookTimeout: 30 * time.Second, Home: home})
 		require.NoError(t, err)
+		own, err := Adapter{}.HarnessHome(prof, home)
+		require.NoError(t, err)
+		for _, m := range own.Managed {
+			if fi, err := os.Lstat(m); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+				require.NoError(t, os.Remove(m))
+			}
+		}
+		start.Env = append(start.Env, own.Env...)
+		var places []confine.Place
+		for _, s := range own.Shown {
+			if confined {
+				places = append(places, confine.Place{From: s.From, At: s.At})
+			} else {
+				require.NoError(t, os.Symlink(s.From, s.At))
+			}
+		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -200,6 +217,7 @@ func TestContractIsolation(t *testing.T) {
 			spec, err := json.Marshal(confine.Spec{
 				Socket:  filepath.Join(home, "no-proxy.sock"),
 				Hide:    backend.Table{Name: Adapter{}}.HomeHides(prof, home),
+				Places:  places,
 				Command: []string{"sh", "-c", start.Command},
 			})
 			require.NoError(t, err)
@@ -239,8 +257,12 @@ func TestContractIsolation(t *testing.T) {
 		return s
 	}
 
-	all := run(t, false, names(backend.Categories)...)
+	require.Error(t, backend.Table{Name: Adapter{}}.Check(core.Profile{Backend: Name, Inherit: []string{"mcp"}}), "the user's MCP servers are not inherited")
+	judged = slices.DeleteFunc(slices.Clone(judged), func(c backend.Category) bool { return c == backend.MCP })
+	may := slices.DeleteFunc(names(backend.Categories), func(c string) bool { return c == string(backend.MCP) })
+	all := run(t, false, may...)
 	control := all.reached(p)
+	assert.False(t, control[backend.MCP], "the user's MCP servers are reached by no run")
 	for _, c := range judged {
 		require.True(t, control[c], "inheriting everything did not reach the planted %s: the signal no longer works", c)
 	}
@@ -251,7 +273,7 @@ func TestContractIsolation(t *testing.T) {
 	for _, c := range judged {
 		cases = append(cases, []string{string(c)})
 	}
-	cases = append(cases, []string{"mcp", "settings"}, []string{"skills", "settings"})
+	cases = append(cases, []string{"skills", "settings"})
 	for _, inherit := range cases {
 		name := "inherits nothing"
 		if len(inherit) > 0 {
@@ -264,7 +286,7 @@ func TestContractIsolation(t *testing.T) {
 			s := run(t, false, inherit...)
 			got := s.reached(p)
 			w := want(inherit)
-			for _, o := range judged {
+			for _, o := range append(slices.Clone(judged), backend.MCP) {
 				assert.Equal(t, w[o], got[o], "reached %s", o)
 			}
 			assert.Contains(t, s.SlashCommands, builtin, "the built-in pao compacts with is there to type")
@@ -293,18 +315,17 @@ func TestContractIsolation(t *testing.T) {
 }
 
 // want is what an unconfined run that inherits these categories reaches of
-// what was planted: each category it names, except that the user's own MCP
-// servers come with the user's settings, and the user's own skills with them
-// whether skills are inherited or not. Inheriting settings but not skills is
-// thus refused for an agent that runs unconfined (ADR-0117 point 3).
+// what was planted: each category it names, but the user's own skills only
+// with settings too, as Claude Code reads them through the user setting
+// source, and never the user's own MCP servers, which stay in the user's
+// state.
 func want(inherit []string) map[backend.Category]bool {
-	has := func(c backend.Category) bool { return slices.Contains(inherit, string(c)) }
 	out := map[backend.Category]bool{}
 	for _, c := range backend.Categories {
-		out[c] = has(c)
+		out[c] = slices.Contains(inherit, string(c))
 	}
-	out[backend.MCP] = has(backend.MCP) && has(backend.Settings)
-	out[backend.Skills] = has(backend.Settings)
+	out[backend.Skills] = out[backend.Skills] && out[backend.Settings]
+	out[backend.MCP] = false
 	return out
 }
 

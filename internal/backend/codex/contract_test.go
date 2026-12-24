@@ -453,7 +453,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		l.MCPURL = server.URL + "/mcp"
 		p.Workdir = filepath.Join(home, "work")
 		require.NoError(t, os.MkdirAll(p.Workdir, 0700))
-		p.Transcript.Path = Adapter{}.TranscriptDir(home, p.Workdir)
+		p.Transcript.Path = Adapter{}.TranscriptDir(home, p)
 		modes.forward(t, server, p)
 		if modes.memoryFact != "" {
 			dir := filepath.Join(p.Transcript.Path, "live", "memories")
