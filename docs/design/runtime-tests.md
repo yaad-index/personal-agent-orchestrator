@@ -553,7 +553,7 @@ use the owner's account. Use only trusted local work for this experiment.
 A fresh home keeps prior conversations separate but leaves the mounted
 login readable.
 
-The test generates a private synthetic ChatGPT file login and runs a
+The retired fixture generated a private synthetic ChatGPT file login and ran a
 loopback provider requiring its bearer. A stock remote TUI in tmux
 initiates the original turn. A managed PreToolUse hook records execution
 and permits the fixed shell check. The tool reports access flags only.
@@ -597,7 +597,7 @@ This fixture does not enable a production profile.
 
 The trial used Linux network namespaces, private Unix sockets and separate tmux clients.
 
-The test builds pao and runs each server through `egress-exec`.
+The retired fixture built pao and ran each server through `egress-exec`.
 Codex uses its built-in provider and native renewal URL. Test-only
 resolvers map the simulated routes to numeric addresses and test dialers
 connect only to local TLS fixtures. PAO
@@ -969,9 +969,10 @@ read the credential. Production temporary recipes remain disabled.
 
 ### Memory across disposable Codex workers (#659)
 
-The disposable worker experiment used Codex 0.179.0. The native reader
-could reuse a persisted summary, but automatic extraction before exit
-was unreliable.
+The production decision for disposable workers on Codex 0.179.0 was to
+**keep memory-designating mounts disabled**. The native reader can use
+a persisted summary. A disposable worker cannot rely on automatic
+extraction of its own task before exit.
 
 Four successive tmux sessions use separate homes, private thread stores,
 synthetic credentials and an exact command grant for the build. The
