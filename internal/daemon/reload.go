@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -22,7 +21,10 @@ import (
 // recipes and the secrets its agents would be given. It returns the notes the
 // check makes beside it.
 func CheckConfig(path string) (*config.Config, []string, error) {
-	cfg, err := config.Load(path)
+	return compiledBackends().CheckConfig(path)
+}
+func (nb nodeBackends) CheckConfig(path string) (*config.Config, []string, error) {
+	cfg, err := nb.Load(path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -32,29 +34,29 @@ func CheckConfig(path string) (*config.Config, []string, error) {
 	if err := checkSkills(cfg); err != nil {
 		return nil, nil, err
 	}
-	if err := checkTranscripts(cfg, nil); err != nil {
+	if err := checkTranscripts(cfg, nb.formats); err != nil {
 		return nil, nil, err
 	}
-	notes, err := CheckRecipes(cfg.Orchestrator)
+	notes, err := nb.CheckRecipes(cfg.Orchestrator)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := CheckInjected(cfg); err != nil {
+	if err := nb.CheckInjected(cfg); err != nil {
 		return nil, nil, err
 	}
 	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
 	notes = append(notes, cfg.Orchestrator.UntaggedSecretNotes()...)
 	for _, p := range cfg.Profiles {
-		if n := backends.Table().ProfileNote(p); n != "" {
+		if n := nb.Drivers().ProfileNote(p); n != "" {
 			notes = append(notes, fmt.Sprintf("agent %q: %s", p.Name, n))
 		}
 	}
-	templates, err := config.LoadTemplates(cfg.Orchestrator.ProfilesDir)
+	templates, err := nb.LoadTemplates(cfg.Orchestrator.ProfilesDir)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(templates)) {
-		if n := config.ToolsNote(fmt.Sprintf("template %q", name), templates[name], cfg.Orchestrator); n != "" {
+		if n := nb.ToolsNote(fmt.Sprintf("template %q", name), templates[name], cfg.Orchestrator); n != "" {
 			notes = append(notes, n)
 		}
 	}
@@ -109,6 +111,7 @@ type Reloaded struct {
 // Reloader reads the configuration again and puts it in place of the one in
 // effect, whole or not at all (ADR-0120 points 2 to 4).
 type Reloader struct {
+	nb nodeBackends
 	// Path is the configuration file.
 	Path string
 	// Live holds the configuration in effect.
@@ -135,7 +138,7 @@ func (r *Reloader) Reload() (Reloaded, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cur := r.Live.Current()
-	next, notes, err := CheckConfig(r.Path)
+	next, notes, err := r.nb.CheckConfig(r.Path)
 	if err != nil {
 		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: %w", err)
 	}
@@ -188,15 +191,16 @@ func (f reloadAPI) Reload(context.Context) (local.ReloadJSON, error) {
 // CheckInjected reports an agent of cfg, or one a recipe spawns, whose tags
 // give it two secrets for one variable: an agent its launch would refuse.
 // Tags given at a spawn or granted later are checked when they are used.
-func CheckInjected(cfg *config.Config) error {
+func CheckInjected(cfg *config.Config) error { return compiledBackends().CheckInjected(cfg) }
+func (nb nodeBackends) CheckInjected(cfg *config.Config) error {
 	o := cfg.Orchestrator
-	check := egress.InjectionCheck(o)
+	check := egress.InjectionCheck(nb.Loader, o)
 	for _, p := range cfg.Profiles {
 		if err := check(p); err != nil {
 			return fmt.Errorf("agent %q: %w", p.Name, err)
 		}
 	}
-	set, err := loadRecipes(o)
+	set, err := nb.loadRecipes(o)
 	if err != nil {
 		return err
 	}

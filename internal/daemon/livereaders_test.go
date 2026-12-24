@@ -19,7 +19,7 @@ func TestTheSpawnCheckPrioritiesSecretsAndThresholdsSeeAReload(t *testing.T) {
 		Temp:       config.Temp{UnusedAfter: time.Minute, IdleAfter: time.Minute},
 	}})
 	orch := orchestrator(live.Orchestrator)
-	check, prios, tags, th := tempProfileCheck(orch), taskPriorities(orch), taskSecretTags(orch), tempThresholds(orch)
+	check, prios, tags, th := compiledBackends().tempProfileCheck(orch), taskPriorities(orch), taskSecretTags(orch), tempThresholds(orch)
 	p := core.Profile{Name: "t", Backend: "other", Inherit: []string{"instructions", "mcp", "skills", "settings", "memory"},
 		Transcript: core.Transcript{Format: "claude-code"}}
 	require.NoError(t, check(p))

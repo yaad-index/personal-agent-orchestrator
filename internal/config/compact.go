@@ -6,15 +6,14 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // checkCompactHowTo checks a template's compact how-to (ADR-0069 point 1): none,
 // or a reader this build has, a window and a command. A reader reads one
 // transcript format, so the template's transcript must be in it.
-func checkCompactHowTo(p core.Profile) error {
-	readers := builtin.Table().ContextReaders()
+func (ld Loader) checkCompactHowTo(p core.Profile) error {
+	readers := ld.Drivers().ContextReaders()
 	if err := p.Compact.Validate(slices.Sorted(maps.Keys(readers))); err != nil {
 		return fmt.Errorf("compact: %w", err)
 	}
@@ -30,8 +29,8 @@ func checkCompactHowTo(p core.Profile) error {
 // checkCompact checks an agent's compact how-to and policy (ADR-0069 points 1
 // and 2). A policy on an agent whose template cannot be compacted is refused
 // here, when the agent is loaded or saved, not when it would first apply.
-func checkCompact(p core.Profile) error {
-	if err := checkCompactHowTo(p); err != nil {
+func (ld Loader) checkCompact(p core.Profile) error {
+	if err := ld.checkCompactHowTo(p); err != nil {
 		return err
 	}
 	if err := p.CompactPolicy.Validate(); err != nil {

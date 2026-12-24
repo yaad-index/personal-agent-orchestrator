@@ -94,6 +94,7 @@ const (
 
 // Book holds every account's status and keeps the metered ones read.
 type Book struct {
+	loader  config.Loader
 	readers map[string]Reader
 	now     func() time.Time
 	// onFault is called when an account enters a fault, and onClear when it
@@ -129,6 +130,8 @@ type Book struct {
 
 // Option configures a Book.
 type Option func(*Book)
+
+func WithLoader(loader config.Loader) Option { return func(b *Book) { b.loader = loader } }
 
 // WithClock sets the clock. The default is time.Now.
 func WithClock(now func() time.Time) Option { return func(b *Book) { b.now = now } }
@@ -191,7 +194,7 @@ func New(accounts []config.Account, newReader func(config.Account) (Reader, erro
 		}
 		r, err := newReader(a)
 		if errors.Is(err, ErrReported) {
-			source := reportSource{workspace: a.WorkspaceID, weeklyOnly: a.WeeklyOnly()}
+			source := reportSource{workspace: a.WorkspaceID, weeklyOnly: b.loader.WeeklyOnly(a)}
 			b.reported[a.Name] = source
 			b.statuses[a.Name] = Status{Account: a.Name, WeeklyOnly: source.weeklyOnly, State: Unknown, Unknown: "no figure reported yet", Since: at}
 			continue

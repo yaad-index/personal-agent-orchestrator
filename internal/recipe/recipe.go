@@ -42,6 +42,7 @@ func placeholders(s string) [][]int {
 
 // Recipe is one recipe file.
 type Recipe struct {
+	loader config.Loader
 	// Name is the recipe's name; it must equal the file's name without .yaml.
 	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
@@ -160,7 +161,7 @@ func (r Recipe) Instantiate(name, workdir string, locate Locator) (core.Profile,
 	if p.Transcript.Path == "" {
 		return core.Profile{}, fmt.Errorf("recipe %q: no transcript.path, and the backend cannot locate one for format %q", r.Name, p.Transcript.Format)
 	}
-	if err := config.ValidateProfile(p); err != nil {
+	if err := r.loader.ValidateProfile(p); err != nil {
 		return core.Profile{}, fmt.Errorf("recipe %q: profile: %w", r.Name, err)
 	}
 	return p, nil
@@ -225,8 +226,11 @@ func substitute(s string, vars map[string]string) string {
 }
 
 // Parse reads and checks the recipe file at path.
-func Parse(path string) (Recipe, error) {
+func Parse(path string) (Recipe, error) { return parseWithLoader(path, config.Loader{}) }
+
+func parseWithLoader(path string, loader config.Loader) (Recipe, error) {
 	var r Recipe
+	r.loader = loader
 	if err := config.DecodeFile(path, &r); err != nil {
 		return Recipe{}, err
 	}
@@ -319,7 +323,10 @@ func (s *Set) CheckWith(check func(core.Profile) error) error {
 // file of a name used twice, so a broken or ambiguous recipe never hides the
 // others and is never silently dropped. Only a directory that cannot be read
 // fails the load.
-func LoadDir(dir string) (*Set, error) {
+func LoadDir(dir string) (*Set, error) { return LoadDirWithLoader(dir, config.Loader{}) }
+
+// LoadDirWithLoader validates recipes with the adapters used to instantiate them.
+func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
 	s := &Set{byName: make(map[string]Recipe), paths: make(map[string]string)}
 	files, err := config.RecipeFiles(dir)
 	if err != nil {
@@ -327,7 +334,7 @@ func LoadDir(dir string) (*Set, error) {
 	}
 	twice := map[string]string{}
 	for _, f := range files {
-		r, err := Parse(f)
+		r, err := parseWithLoader(f, loader)
 		if err != nil {
 			s.fail(f, err)
 			continue

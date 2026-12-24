@@ -48,7 +48,7 @@ func TestTheFileCommandReadsOnlyWhatTheOperatorMayHave(t *testing.T) {
 		"vault": {Name: "vault", Tags: []string{"home"}, Workdir: vault},
 		"other": {Name: "other", Tags: []string{"elsewhere"}, Workdir: other},
 	}
-	c := chatCommands{auth: onlyTag("home"), profiles: func(n string) (core.Profile, core.State, bool) {
+	c := chatCommands{nb: compiledBackends(), auth: onlyTag("home"), profiles: func(n string) (core.Profile, core.State, bool) {
 		p, ok := profiles[n]
 		return p, core.Running, ok
 	}}
@@ -80,7 +80,7 @@ func TestAnAgentsLinksToItsOwnFilesBecomeButtons(t *testing.T) {
 	p := core.Profile{Name: "vault", Workdir: wd}
 	text := "See [a](notes/a.md), [b](notes/b%20c.md), [again](notes/a.md#x), [gone](notes/missing.md), " +
 		"[git](.git/config), [up](../etc/passwd), [web](https://e.example/notes/a.md)."
-	got := fileActions(p, text)
+	got := compiledBackends().fileActions(p, text)
 	assert.Equal(t, []core.Action{
 		{Label: "📎 a.md", Command: "/pao file vault notes/a.md"},
 		{Label: "📎 b c.md", Command: "/pao file vault notes/b c.md"},
@@ -93,12 +93,12 @@ func TestAnAgentsLinksToItsOwnFilesBecomeButtons(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(wd, name), []byte("x"), 0o644))
 		many.WriteString("[x](" + name + ") ")
 	}
-	assert.Len(t, fileActions(p, many.String()), maxFileButtons)
+	assert.Len(t, compiledBackends().fileActions(p, many.String()), maxFileButtons)
 
-	m, ok := entryMessage(p, core.Entry{Kind: core.KindMessage, Role: "assistant", Text: "[a](notes/a.md)"}, core.DefaultLevels(), 1)
+	m, ok := compiledBackends().entryMessage(p, core.Entry{Kind: core.KindMessage, Role: "assistant", Text: "[a](notes/a.md)"}, core.DefaultLevels(), 1)
 	require.True(t, ok)
 	assert.Len(t, m.Actions, 1, "the agent's own words carry the buttons")
-	m, ok = entryMessage(p, core.Entry{Kind: core.KindToolResult, Text: "[a](notes/a.md)"}, core.DefaultLevels(), 4)
+	m, ok = compiledBackends().entryMessage(p, core.Entry{Kind: core.KindToolResult, Text: "[a](notes/a.md)"}, core.DefaultLevels(), 4)
 	require.True(t, ok)
 	assert.Empty(t, m.Actions, "pao's rendering of a tool result carries none")
 }

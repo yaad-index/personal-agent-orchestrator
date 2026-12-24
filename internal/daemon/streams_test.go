@@ -443,7 +443,7 @@ func TestBacktrackDoesNotSendOldHistoryToNewBinding(t *testing.T) {
 	p := core.Profile{Name: name, Backend: "claude-code", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}
 	require.NoError(t, r.reg.AddTemp(p, registry.TempInfo{}))
 	r.write(t, `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"old task"}]}}`)
-	rd := delayedReplay{readers[p.Transcript.Format], make(chan struct{}), make(chan struct{})}
+	rd := delayedReplay{compiledBackends().formats[p.Transcript.Format], make(chan struct{}), make(chan struct{})}
 	r.sc.formats = transcriptReaders{p.Transcript.Format: rd}
 	b := bindings{r.layer, r.sc.views, r.sc.saved}
 	require.NoError(t, b.Bind(name, "chat"))

@@ -506,7 +506,7 @@ func TestForgetRemovesOnlyTheAgentsOwnTranscriptAndConfirmsIt(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	root := filepath.Join(t.TempDir(), "temp")
-	o := taskOneOffs{mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 30 * time.Millisecond, poll: 5 * time.Millisecond}
+	o := taskOneOffs{nb: compiledBackends(), mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 30 * time.Millisecond, poll: 5 * time.Millisecond}
 	workdirOf := filepath.Join(root, "tmp-a")
 	harness := claudecode.TranscriptDir(home, core.Profile{Name: "tmp-a", Workdir: workdirOf})
 
@@ -569,7 +569,7 @@ func TestATranscriptWrittenAgainAfterTheKillIsRemovedAgain(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	root := filepath.Join(t.TempDir(), "temp")
-	o := taskOneOffs{mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 60 * time.Millisecond, poll: 5 * time.Millisecond}
+	o := taskOneOffs{nb: compiledBackends(), mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 60 * time.Millisecond, poll: 5 * time.Millisecond}
 	harness := claudecode.TranscriptDir(home, core.Profile{Name: "tmp-a", Workdir: filepath.Join(root, "tmp-a")})
 	require.NoError(t, os.MkdirAll(harness, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(harness, "s.jsonl"), []byte("the value"), 0o600))
@@ -595,7 +595,7 @@ func TestATranscriptThatKeepsComingBackIsAFailure(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	root := filepath.Join(t.TempDir(), "temp")
-	o := taskOneOffs{mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 30 * time.Millisecond, poll: 2 * time.Millisecond}
+	o := taskOneOffs{nb: compiledBackends(), mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 30 * time.Millisecond, poll: 2 * time.Millisecond}
 	harness := claudecode.TranscriptDir(home, core.Profile{Name: "tmp-a", Workdir: filepath.Join(root, "tmp-a")})
 	require.NoError(t, os.MkdirAll(harness, 0o700))
 	stop := make(chan struct{})
@@ -629,7 +629,7 @@ func TestATranscriptAlwaysThereStillEndsInAFailureOnTime(t *testing.T) {
 	stats := 0
 	// A backend that has rewritten it before every single look: it is never
 	// seen gone, so only the deadline can end the loop.
-	o := taskOneOffs{mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 20 * time.Millisecond, poll: time.Millisecond,
+	o := taskOneOffs{nb: compiledBackends(), mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: root}}, quiet: 20 * time.Millisecond, poll: time.Millisecond,
 		statFn: func(string) (fs.FileInfo, error) { stats++; return info, nil }}
 	start := time.Now()
 	err = o.Forget("tmp-a", harness)
@@ -804,7 +804,7 @@ func TestDispatchOffersTheRecipesThatLoadWhenAnotherFileIsBroken(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ok.yaml"), []byte(good), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
 	o := config.Orchestrator{RecipesDir: dir}
-	one := taskOneOffs{mgr: &temp.Manager{Recipes: func() (*recipe.Set, error) { return loadRecipes(o) }}}
+	one := taskOneOffs{mgr: &temp.Manager{Recipes: func() (*recipe.Set, error) { return compiledBackends().loadRecipes(o) }}}
 	got := one.Recipes()
 	require.Len(t, got, 1, "a task a healthy recipe can run is not held back by a broken one")
 	assert.Equal(t, "ok", got[0].Name)

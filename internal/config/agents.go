@@ -14,7 +14,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -92,7 +91,9 @@ func instanceFields(p core.Profile) []string {
 
 // ParseTemplate reads a template: a profile with nothing of any one agent's in
 // it. One that still holds an agent is ErrLegacyProfile.
-func ParseTemplate(b []byte) (core.Profile, error) {
+func ParseTemplate(b []byte) (core.Profile, error) { return Loader{}.ParseTemplate(b) }
+
+func (ld Loader) ParseTemplate(b []byte) (core.Profile, error) {
 	var p core.Profile
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
@@ -108,7 +109,7 @@ func ParseTemplate(b []byte) (core.Profile, error) {
 	if err := checkInstructions(p); err != nil {
 		return core.Profile{}, err
 	}
-	if err := checkCompactHowTo(p); err != nil {
+	if err := ld.checkCompactHowTo(p); err != nil {
 		return core.Profile{}, err
 	}
 	return p, nil
@@ -156,7 +157,9 @@ func (in Instance) Resolve(t core.Profile) core.Profile {
 type Templates map[string]core.Profile
 
 // LoadTemplates reads every template in dir, each named by its file.
-func LoadTemplates(dir string) (Templates, error) {
+func LoadTemplates(dir string) (Templates, error) { return Loader{}.LoadTemplates(dir) }
+
+func (ld Loader) LoadTemplates(dir string) (Templates, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
 	if err != nil {
 		return nil, err
@@ -172,7 +175,7 @@ func LoadTemplates(dir string) (Templates, error) {
 		if err != nil {
 			return nil, err
 		}
-		t, err := ParseTemplate(b)
+		t, err := ld.ParseTemplate(b)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
@@ -184,11 +187,11 @@ func LoadTemplates(dir string) (Templates, error) {
 // resolveHome is side-effect free. Keep older profiles with an explicit
 // transcript and no workdir unchanged. Use a single alphanumeric path
 // component so backends that fold punctuation keep distinct transcripts.
-func (o Orchestrator) resolveHome(p *core.Profile) error {
+func (ld Loader) resolveHome(o Orchestrator, p *core.Profile) error {
 	if p.Transcript.Path != "" {
 		return nil
 	}
-	tr, ok := builtin.Table()[p.Backend].(backend.Transcripter)
+	tr, ok := ld.Drivers()[p.Backend].(backend.Transcripter)
 	if !ok || tr.TranscriptFormat() != p.Transcript.Format {
 		return nil
 	}
@@ -214,6 +217,10 @@ func (o Orchestrator) resolveHome(p *core.Profile) error {
 // ParseAgent reads an agent's file and resolves it over its template, checked
 // as the node checks an agent it is about to run.
 func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, error) {
+	return Loader{}.ParseAgent(b, templates, o)
+}
+
+func (ld Loader) ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, error) {
 	in, err := ParseInstance(b)
 	if err != nil {
 		return core.Profile{}, err
@@ -230,13 +237,13 @@ func ParseAgent(b []byte, templates Templates, o Orchestrator) (core.Profile, er
 		}
 		p.LoginOwner = account.LoginOwner
 	}
-	if err := o.resolveHome(&p); err != nil {
+	if err := ld.resolveHome(o, &p); err != nil {
 		return core.Profile{}, err
 	}
-	if err := checkProfile(p, o); err != nil {
+	if err := ld.checkProfile(p, o); err != nil {
 		return core.Profile{}, err
 	}
-	if err := o.CheckUnconfined(p); err != nil {
+	if err := ld.checkUnconfined(p); err != nil {
 		return core.Profile{}, err
 	}
 	if p.User == "" {
@@ -274,11 +281,13 @@ func CheckOwnerTag(p core.Profile, human func(string) bool) error {
 // shuts a category it does not inherit out only in a sandboxed agent's
 // namespace (ADR-0117 point 3). Every other agent is sandboxed, whatever its
 // mode, and is not started where the node cannot sandbox it.
-func (o Orchestrator) CheckUnconfined(p core.Profile) error {
+func (o Orchestrator) CheckUnconfined(p core.Profile) error { return Loader{}.checkUnconfined(p) }
+
+func (ld Loader) checkUnconfined(p core.Profile) error {
 	if !p.Unconfined {
 		return nil
 	}
-	if err := builtin.Table().CheckUnconfined(p); err != nil {
+	if err := ld.Drivers().CheckUnconfined(p); err != nil {
 		return fmt.Errorf("it is set unconfined, and %w", err)
 	}
 	return nil

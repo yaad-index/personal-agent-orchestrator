@@ -350,7 +350,7 @@ Once transcripts appear, pao needs one identifiable primary conversation
 in the agent's working directory. Native child threads can coexist with
 it. An incomplete transcript header can temporarily prevent delivery.
 Let Codex finish writing it before retrying. Avoid switching conversations
-inside a managed pane.
+inside the agent’s pane.
 
 See [compatibility and troubleshooting](multi-runtime.md#compatibility-and-troubleshooting)
 for more details.
@@ -404,9 +404,7 @@ take disk space and may contain sensitive text.
 Memory processing can make additional model requests on the configured
 provider. ChatGPT agents keep using their subscription. An explicitly
 configured API agent can incur additional charges. The native note tool
-stays disabled. Automatic extraction for temporary agents remains
-open in [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661).
-
+stays disabled.
 
 ## Read-only recipes
 
