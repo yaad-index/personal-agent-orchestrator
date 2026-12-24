@@ -323,6 +323,13 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 		// Where its ssh looks, in the home it otherwise does not see.
 		spec.Places = append(spec.Places, confine.Place{From: eg.SSHDir, At: filepath.Join(filepath.Clean(e.home), ".ssh")})
 	}
+	if (auto || policy) && e.mounts != nil {
+		// Its home is hidden: its folders are shown there too, last, so
+		// nothing else it sees is covered by them.
+		e.mu.Lock()
+		e.mounts.showInHidden(&spec, p.Name, e.home, ms)
+		e.mu.Unlock()
+	}
 	if auto || policy {
 		// The agent's proxy is served again for it if pao restarts while it
 		// runs; nothing else of its network would reach it then.
@@ -336,7 +343,7 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 		}
 		if e.mounts != nil {
 			e.mu.Lock()
-			h := held{Mounts: ms, Memory: e.mounts.memory[p.Name]}
+			h := held{Mounts: ms, Memory: e.mounts.memory[p.Name], Shown: e.mounts.shown[p.Name]}
 			e.mu.Unlock()
 			if err := writeHeld(filepath.Dir(eg.Socket), h); err != nil {
 				e.mu.Lock()
@@ -462,6 +469,9 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 		}
 		if h.Memory != "" {
 			e.mounts.memory[p.Name] = h.Memory
+		}
+		if len(h.Shown) > 0 {
+			e.mounts.shown[p.Name] = h.Shown
 		}
 		if !known {
 			e.mounts.unsure[p.Name] = true
