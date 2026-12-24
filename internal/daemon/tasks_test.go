@@ -324,17 +324,20 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 	const value = "sk-TEST-SECRET-VALUE-0451"
 	t.Setenv("PAO_TEST_REPORT_SECRET", value)
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "recipes")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team]\n", 1)
+		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, reports]\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
-		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"team"}}}
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"reports"}}}
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Account = "local"
+			if cfg.Profiles[i].Name == "a" {
+				cfg.Profiles[i].Tags = append(cfg.Profiles[i].Tags, "reports")
+			}
 		}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
@@ -342,16 +345,23 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 	require.NoError(t, err)
 	for m := n.next(t); m.Sender != "a"; m = n.next(t) {
 	}
+	_, err = n.client.Post(ctx, "human", "hello", "name", "b")
+	require.NoError(t, err)
+	for m := n.next(t); m.Sender != "b"; m = n.next(t) {
+	}
+	bEnv := paneEnv(t, n, "b")
+	assert.NotContains(t, bEnv, "PAO_SECRET_REPORT_API", "b carries no tag of the secret, so its environment does not name it")
+	assert.NoFileExists(t, filepath.Join(n.stateDir, "run-secrets", "b", "report-api"))
 
 	path := filepath.Join(n.stateDir, "run-secrets", "a", "report-api")
 	b, err := os.ReadFile(path)
-	require.NoError(t, err, "a carries team, so it has the secret from its launch, task or not")
+	require.NoError(t, err, "a carries reports, so it has the secret from its launch, task or not")
 	assert.Equal(t, value, string(b))
 	env := paneEnv(t, n, "a")
 	assert.Contains(t, env, "PAO_SECRET_REPORT_API="+path+"\n", "the agent is given the path")
 	assert.NotContains(t, env, value, "never the value")
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Post the report", Description: "Post it.", Done: "Posted.", Tags: []string{"team"},
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Post the report", Description: "Post it.", Done: "Posted.", Tags: []string{"team", "reports"},
 		Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
@@ -423,7 +433,7 @@ func TestASecretIsWipedWhenItsOneOffFailsToStart(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
-		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET"}}
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"team"}}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
@@ -539,7 +549,7 @@ func TestATranscriptThatIsNotThereIsToldToTheOperator(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
-		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET"}}
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"temp"}}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Attachments: task.Attachments{Secret: "report-api"}})
@@ -798,4 +808,45 @@ func TestDispatchOffersTheRecipesThatLoadWhenAnotherFileIsBroken(t *testing.T) {
 	require.Len(t, got, 1, "a task a healthy recipe can run is not held back by a broken one")
 	assert.Equal(t, "ok", got[0].Name)
 	assert.Equal(t, []string{"t"}, got[0].Tags)
+}
+
+// TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt pins that a one-off,
+// whose run is recorded only after it is up, starts with the path of each
+// file-held secret its tags give it, and of no other: a variable cannot be
+// added to its process later.
+func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
+	t.Setenv("PAO_TEST_REPORT_SECRET", "sk-TEST-REPORT-0452")
+	t.Setenv("PAO_TEST_OTHER_SECRET", "sk-TEST-OTHER-0453")
+	no := false
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, solo]\n", 1)
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
+		cfg.Orchestrator.Secrets = []config.Secret{
+			{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"solo"}},
+			{Name: "other-api", Env: "PAO_TEST_OTHER_SECRET", Tags: []string{"elsewhere"}},
+		}
+		for i := range cfg.Profiles {
+			cfg.Profiles[i].Account = "local"
+		}
+	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
+	ctx := context.Background()
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
+	require.NoError(t, err)
+	var got local.TaskJSON
+	require.Eventually(t, func() bool {
+		got, err = n.client.Task(ctx, created.ID)
+		return err == nil && got.Assignee != ""
+	}, 15*time.Second, 50*time.Millisecond)
+	require.NotEqual(t, "a", got.Assignee, "a carries no solo, so the task runs on a one-off")
+
+	env := paneEnv(t, n, got.Assignee)
+	path := filepath.Join(n.stateDir, "run-secrets", got.Assignee, "report-api")
+	assert.Contains(t, env, "PAO_SECRET_REPORT_API="+path+"\n", "the one-off's tags give it the secret, so it starts naming its path")
+	assert.NotContains(t, env, "PAO_SECRET_OTHER_API", "nor any secret its tags do not give it")
+	require.Eventually(t, func() bool { _, err := os.Stat(path); return err == nil }, 10*time.Second, 50*time.Millisecond, "the file arrives once its run is recorded")
 }

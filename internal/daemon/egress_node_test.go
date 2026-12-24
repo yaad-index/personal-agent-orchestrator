@@ -39,7 +39,7 @@ func injectNode(t *testing.T, recipe string, optFns ...func(*Options)) *node {
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
-		cfg.Orchestrator.Secrets = []config.Secret{{Name: "acme", Env: "PAO_TEST_INJECT_SECRET",
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "acme", Env: "PAO_TEST_INJECT_SECRET", Tags: []string{"team"},
 			Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}}}
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Account = "local"
@@ -273,4 +273,45 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 		require.True(t, ok)
 		assert.False(t, a.ModeUnconfined, when)
 	}
+}
+
+// TestARunningAgentThatGainsASecretsTagWaitsForItsPlaceholder pins that the
+// node tells dispatch which placeholders an agent's process holds: a task
+// whose secret is put into calls is not given to a running agent that came to
+// carry the secret's tag after it started, as its process has no placeholder.
+func TestARunningAgentThatGainsASecretsTagWaitsForItsPlaceholder(t *testing.T) {
+	t.Setenv("PAO_TEST_INJECT_SECRET", injectedValue)
+	no := false
+	var wd string
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+		wd = filepath.Join(dir, "b-wd")
+		require.NoError(t, os.MkdirAll(wd, 0o755))
+		script := filepath.Join(dir, "listens.sh")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\necho \"READY>\"\nwhile IFS= read -r line; do :; done\n"), 0o700))
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
+		cfg.Orchestrator.ProfilesDir = filepath.Join(dir, "profiles")
+		cfg.Orchestrator.AgentsDir = filepath.Join(dir, "agents")
+		require.NoError(t, os.MkdirAll(cfg.Orchestrator.ProfilesDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "listen.yaml"), []byte("backend: claude-code\naccount: local\n"+
+			"startup:\n  command: \"sh "+script+"\"\n"+
+			"  ready_pattern: READY>\n  ready_timeout: 10s\ntranscript:\n  format: claude-code\n"), 0o600))
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "acme", Env: "PAO_TEST_INJECT_SECRET", Tags: []string{"vault"},
+			Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}}}
+	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
+	ctx := context.Background()
+	_, err := n.client.CreateProfile(ctx, "name: b\nprofile: listen\nuser: alice\ntags: [team, alice]\nworkdir: "+wd+"\ntranscript:\n  path: "+filepath.Join(n.dir, "transcripts", "b.jsonl")+"\n")
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "b", "start"))
+	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"vault"}})
+	require.NoError(t, err)
+
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "vault"}, Attachments: task.Attachments{Secret: "acme"}})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		got, err := n.client.Task(ctx, created.ID)
+		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "none holds its placeholder")
+	}, 15*time.Second, 50*time.Millisecond)
+	got, err := n.client.Task(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.Assignee, "b gained vault after it started, so it has no ACME_TOKEN")
 }

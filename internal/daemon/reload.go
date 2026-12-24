@@ -41,6 +41,7 @@ func CheckConfig(path string) (*config.Config, []string, error) {
 		return nil, nil, err
 	}
 	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
+	notes = append(notes, cfg.Orchestrator.UntaggedSecretNotes()...)
 	templates, err := config.LoadTemplates(cfg.Orchestrator.ProfilesDir)
 	if err != nil {
 		return nil, nil, err

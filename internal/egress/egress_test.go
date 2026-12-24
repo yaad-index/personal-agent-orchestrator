@@ -160,3 +160,35 @@ func TestAnOpenEgressIsServedAgainAtTheSameAddress(t *testing.T) {
 	_, err = d.Reopen(context.Background(), "a", pol)
 	assert.Error(t, err)
 }
+
+// TestAnAgentHoldsOnlyThePlaceholdersItStartedWith pins Holds across a
+// restart: a secret added to the agent's policy since it started has a
+// placeholder its process never had, unless it shares a variable whose
+// placeholder the process does hold, and a later restart does not count it
+// as held either.
+func TestAnAgentHoldsOnlyThePlaceholdersItStartedWith(t *testing.T) {
+	dir := t.TempDir()
+	first := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	_, err := first.Open(context.Background(), "a", core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = first.Close("a") })
+	assert.True(t, first.Holds("a", "s"), "a secret it started with")
+	assert.False(t, first.Holds("a", "s2"))
+	assert.False(t, first.Holds("b", "s"), "an agent with no egress holds none")
+
+	grown := core.EgressPolicy{Inject: []core.InjectRule{
+		{Secret: "s", Hosts: []string{"h.example"}, Env: "T"},
+		{Secret: "s2", Hosts: []string{"h2.example"}, Env: "T2"},
+		{Secret: "s3", Hosts: []string{"h3.example"}, Env: "T", Tags: []string{"other"}},
+	}}
+	for range 2 {
+		d := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+		_, err = d.Reopen(context.Background(), "a", grown)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = d.Close("a") })
+		assert.True(t, d.Holds("a", "s"), "the placeholder kept from its start")
+		assert.True(t, d.Holds("a", "s3"), "a secret sharing a variable whose placeholder it holds")
+		assert.False(t, d.Holds("a", "s2"), "a secret added since it started, whose variable it was never given")
+		// The node restarts again without the process: the directory is left.
+	}
+}

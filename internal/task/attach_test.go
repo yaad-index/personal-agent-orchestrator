@@ -78,6 +78,7 @@ func TestABriefNamesTheFileOfASecretThatNamesNoHosts(t *testing.T) {
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.SecretPath = func(agent, secret string) (string, error) { return "/run-secrets/" + agent + "/" + secret, nil }
+	s.SecretTags = func(string) []string { return []string{"r"} }
 	n := newTask("r")
 	n.Attachments.Secret = "report-api"
 	tk, err := s.Create(context.Background(), access.Operator, n)
@@ -91,6 +92,7 @@ func TestAOneOffsBriefNamesThePlaceholderOfAnInjectedSecret(t *testing.T) {
 	fleet := &fakeFleet{}
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	s.SecretTags = func(string) []string { return []string{"r"} }
 	d.Injected = func(secret string) (string, []string, bool) {
 		return "ACME_TOKEN", []string{"api.acme.example", "acme.example"}, secret == "report-api"
 	}
@@ -122,7 +124,9 @@ func TestASecretTaskNoAgentCarriesTheSecretsTagOfWaits(t *testing.T) {
 
 	s.SecretTags = func(string) []string { return nil }
 	d.Pass(context.Background())
-	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "a secret with no tags excludes no agent")
+	got = get(t, s, tk.ID)
+	assert.Empty(t, got.Assignee, "a secret with no tags reaches no agent")
+	assert.Equal(t, "waiting: its secret report-api lists no tags, so no agent is given it: give the secret a tag its agents carry", got.Log[len(got.Log)-1].Text)
 }
 
 func TestAnAttachedProxiedToolNarrowsTheAgentsAndGrantsNothing(t *testing.T) {
@@ -206,6 +210,7 @@ func secretOneOff(t *testing.T, o *fakeOneOffs) (*Dispatcher, *Service, Task, *[
 	t.Helper()
 	fleet := &fakeFleet{}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	s.SecretTags = func(string) []string { return []string{"r"} }
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }
 	n := newTask("r")
@@ -302,4 +307,48 @@ func TestATaskChecksOutOnlyARef(t *testing.T) {
 		_, err := s.Create(context.Background(), access.Operator, n)
 		assert.Error(t, err, bad)
 	}
+}
+
+// TestARunningAgentThatLacksASecretsPlaceholderIsNotGivenItsTask pins that a
+// task whose secret is put into calls goes to a running agent only if its
+// process holds the placeholder: one that came to carry the secret's tag after
+// it started waits for its next start, and a stopped one starts with it.
+func TestARunningAgentThatLacksASecretsPlaceholderIsNotGivenItsTask(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{
+		{Name: "a-late", Tags: []string{"r", "vault"}, Account: "sub", Running: true},
+	}}
+	d, s := oneOffDispatcher(t, opGrants("r", "vault"), fleet, headroomOf{"sub": true}, &fakeOneOffs{})
+	d.Injected = func(string) (string, []string, bool) { return "ACME_TOKEN", []string{"api.acme.example"}, true }
+	held := map[string]bool{}
+	d.Holds = func(agent, secret string) bool { return held[agent] && secret == "report-api" }
+	s.SecretTags = func(string) []string { return []string{"vault"} }
+	n := newTask("r", "vault")
+	n.Attachments.Secret = "report-api"
+	tk, err := s.Create(context.Background(), access.Operator, n)
+	require.NoError(t, err)
+
+	d.Pass(context.Background())
+	got := get(t, s, tk.ID)
+	assert.Empty(t, got.Assignee, "a-late carries vault but started before it did")
+	assert.Equal(t, "waiting: every agent that could run it came to carry a tag of its secret report-api after it started, so none holds its placeholder: it runs on one once that one starts again; no recipe to start a one-off from", got.Log[len(got.Log)-1].Text)
+
+	fleet.candidates = append(fleet.candidates, Candidate{Name: "b-stopped", Tags: []string{"r", "vault"}, Account: "sub"})
+	d.Pass(context.Background())
+	assert.Equal(t, "b-stopped", get(t, s, tk.ID).Assignee, "a stopped agent is given its placeholder as it starts")
+}
+
+// TestAHeldPlaceholderLetsARunningAgentTakeTheTask pins the other side: the
+// running agent whose process holds the placeholder takes the task.
+func TestAHeldPlaceholderLetsARunningAgentTakeTheTask(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "a", Tags: []string{"r", "vault"}, Account: "sub", Running: true}}}
+	d, s := oneOffDispatcher(t, opGrants("r", "vault"), fleet, headroomOf{"sub": true}, &fakeOneOffs{})
+	d.Injected = func(string) (string, []string, bool) { return "ACME_TOKEN", []string{"api.acme.example"}, true }
+	d.Holds = func(agent, secret string) bool { return agent == "a" && secret == "report-api" }
+	s.SecretTags = func(string) []string { return []string{"vault"} }
+	n := newTask("r", "vault")
+	n.Attachments.Secret = "report-api"
+	tk, err := s.Create(context.Background(), access.Operator, n)
+	require.NoError(t, err)
+	d.Pass(context.Background())
+	assert.Equal(t, "a", get(t, s, tk.ID).Assignee)
 }
