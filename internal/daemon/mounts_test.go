@@ -91,7 +91,7 @@ func TestAnUnconfinedAgentCarryingAMountTagDoesNotStart(t *testing.T) {
 	tm := newTagMounts(fixed(mountConfig()))
 	assert.NoError(t, refuseUnconfined(core.Profile{Name: "a"}, tm.of([]string{"plain"})))
 	err := refuseUnconfined(core.Profile{Name: "a"}, tm.of([]string{"docs", "data-rw", "data-ro"}))
-	assert.EqualError(t, err, `agent "a" carries data-ro, data-rw, docs, which mounts folders only into a confined agent, and it would run unconfined: confine it or drop the tag`)
+	assert.EqualError(t, err, `agent "a" carries data-ro, data-rw, docs, which mounts folders only into a sandboxed agent, and it would run unconfined: drop unconfined or the tag`)
 }
 
 // One agent at a time holds a folder read-write, unless every tag that mounts
@@ -189,7 +189,7 @@ func TestANodeDoesNotStartAnUnconfinedAgentCarryingAMountTag(t *testing.T) {
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "data")
 	})
 	err := n.client.AgentAction(context.Background(), "a", "start")
-	assert.ErrorContains(t, err, "carries data, which mounts folders only into a confined agent")
+	assert.ErrorContains(t, err, "carries data, which mounts folders only into a sandboxed agent")
 }
 
 // A confined agent's command carries its tags' folders: every one hidden,
@@ -235,8 +235,13 @@ func TestAnAgentWithNoHomeDoesNotStartCarryingAMountTag(t *testing.T) {
 	t.Cleanup(func() { _ = e.stop("nohome") })
 	wd, err := os.Getwd()
 	require.NoError(t, err)
-	_, _, err = e.wrap(core.Profile{Name: "nohome", Tags: []string{"docs"}}, "claude", nil)
+	_, _, err = e.wrap(core.Profile{Name: "nohome", Workdir: "relative", Tags: []string{"docs"}}, "claude", nil)
 	assert.ErrorContains(t, err, "it has no home to mount them in")
+	assert.NoDirExists(t, filepath.Join(wd, "docs"))
+	assert.NotContains(t, e.mounts.held, "nohome", "a refused agent holds nothing")
+
+	_, _, err = e.wrap(core.Profile{Name: "loose", Workdir: t.TempDir(), Unconfined: true, Tags: []string{"docs"}}, "claude", nil)
+	assert.ErrorContains(t, err, "drop unconfined or the tag", "an unconfined agent has no sandbox to mount into")
 	assert.NoDirExists(t, filepath.Join(wd, "docs"))
 	assert.NotContains(t, e.mounts.held, "nohome", "a refused agent holds nothing")
 }
@@ -611,12 +616,12 @@ func TestAnAgentWhoseHomeIsHiddenFindsItsFoldersThere(t *testing.T) {
 	t.Cleanup(func() { _ = next.stop("auto-1") })
 	assert.Equal(t, map[string]string{"/srv/data": filepath.Join(e.home, "data")}, next.mounts.shown["auto-1"])
 
-	ask, _ := testPlane(t)
-	ask.mounts = newTagMounts(fixed(mountConfig()))
-	require.NoError(t, ask.register("one-1"))
-	t.Cleanup(func() { _ = ask.stop("one-1") })
-	cmd, _, err = ask.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir(), Tags: []string{"docs"}}, "claude", nil)
+	task, _ := testPlane(t)
+	task.mounts = newTagMounts(fixed(mountConfig()))
+	require.NoError(t, task.register("one-1"))
+	t.Cleanup(func() { _ = task.stop("one-1") })
+	cmd, _, err = task.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir(), Tags: []string{"docs"}}, "claude", nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(cmd, "'/srv/docs="), "an agent that sees pao's home has nothing hidden to show it in")
-	assert.Empty(t, ask.mounts.shown)
+	assert.Equal(t, 2, strings.Count(cmd, "'/srv/docs="), "a task-agent's home is hidden too, and its folders shown there")
+	assert.Contains(t, task.mounts.shown, "one-1")
 }

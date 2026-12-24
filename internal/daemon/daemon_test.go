@@ -188,9 +188,14 @@ func (n *node) runAt(t *testing.T, addr string) {
 	n.events = make(chan local.MessageJSON, 64)
 	done, events, client := n.done, n.events, n.client
 	go func() {
-		o := Options{Listener: ln, MirrorPoll: 10 * time.Millisecond, PollInterval: 20 * time.Millisecond}
+		// A test node has no pao binary to sandbox with, so it runs its agents
+		// outside the sandbox; one given a binary, or told not to, sandboxes.
+		o := Options{Listener: ln, MirrorPoll: 10 * time.Millisecond, PollInterval: 20 * time.Millisecond, Unsandboxed: true}
 		for _, f := range n.optFns {
 			f(&o)
+		}
+		if o.Self != "" {
+			o.Unsandboxed = false
 		}
 		done <- Run(ctx, n.cfg, n.token, o)
 	}()

@@ -109,16 +109,31 @@ The level is a seatbelt against the agent's mistakes, not a fence: it reads the 
 
 An action auto or skip mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
 
-The confinement is the fence. An agent in auto or skip mode runs confined, as a task-agent does: it reaches the network through its own proxy and pao's state is hidden from it. On top of that it sees none of pao's home but what it needs to run:
+The sandbox is the fence. Every agent runs sandboxed where the node can sandbox, unless it is set unconfined (below), whatever its mode: ask, plan, auto or skip, configured, temporary or a task's one-off. The mode decides only what the agent is asked, never what it sees. A sandboxed agent reaches the network only through its own proxy, and pao's state is hidden from it. It sees none of pao's home but what it needs to run:
 - its working directory and its inbox;
 - what its backend keeps in that home (for Claude Code, `~/.claude` and `~/.claude.json`);
 - read-only: the `pao` binary its gate hook runs, the program its profile starts, its backend's user settings, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
 
-Everything else in pao's home is absent: dotfiles, `~/.ssh` (but see below), `~/.config` and the rest. So an agent in auto or skip mode has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
+Everything else in pao's home is absent: dotfiles, `~/.ssh` (but see below), `~/.config` and the rest. So a sandboxed agent has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
 
-Inside the confinement, only pao's own user is mapped, so host root is not: `sudo` and any other setuid-root program run without privilege, whatever the node's sudoers says. The groups pao's user is in are kept, though, so a group that is root by another road (`disk`, `lxd`, `libvirt`, or `docker` where its socket is reachable) would be root for the agent too. Don't give pao's user such a group.
+Inside the sandbox, only pao's own user is mapped, so host root is not: `sudo` and any other setuid-root program run without privilege, whatever the node's sudoers says. The groups pao's user is in are kept, though, so a group that is root by another road (`disk`, `lxd`, `libvirt`, or `docker` where its socket is reachable) would be root for the agent too. Don't give pao's user such a group.
 
-Auto and skip are in effect only for a session that started confined. Where the node can't confine (no unprivileged user namespaces), or an agent is put in auto or skip mode while it runs, it is asked as in ask mode until it is started confined. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a confined agent back with its proxy served again where it was.
+Auto and skip are in effect only for a session that started sandboxed. An agent put in auto or skip mode while it runs is asked as in ask mode until it is restarted, and an agent running outside the sandbox is always asked so. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a sandboxed agent back with its proxy served again where it was.
+
+### Running an agent outside the sandbox
+
+An agent runs outside the sandbox when its own file says so:
+
+```yaml
+# agents/notes.yaml
+unconfined: true
+```
+
+Only the agent's own file can set it, never a template or a recipe. A temporary agent or a task's one-off is never unconfined: one set so is refused. An agent set unconfined sees the node user's whole filesystem, pao's home, `~/.ssh` and pao's state included. Its https goes through an open proxy of its own, which only fills its placeholders ([tasks.md](tasks.md)). In auto or skip mode it is asked as in ask mode. It cannot carry a tag with mounts: drop `unconfined` or the tag. If its backend shuts out a category it does not inherit, such as skills, only inside a sandbox, `pao config check` and its start refuse it. Each such agent has a standing notice: "Agent X runs outside the sandbox, as its file sets unconfined: true".
+
+There is no setting for every agent at once: each exception is one configured agent, named in its own file.
+
+A node that cannot sandbox starts only the configured agents whose own file sets it. Every other agent, every temporary agent and every task's one-off is refused: "this node cannot sandbox it: only a configured agent whose own file sets unconfined: true runs outside the sandbox; run pao where it can sandbox, which needs unprivileged user namespaces". A standing notice and a Caveats entry say the node cannot sandbox.
 
 ### Outbound connections
 
@@ -134,7 +149,7 @@ A compromised agent can send readable files, direct-mode login tokens and secret
 
 ### An agent's own ssh
 
-An agent in auto or skip mode can use the node’s key for SSH to destinations its tags name. Configure the key, trusted host keys and a tag together.
+A sandboxed agent, other than a task's one-off, can use the node’s key for SSH to destinations its tags name. A task's one-off gets no ssh. Configure the key, trusted host keys and a tag together.
 
 ```yaml
 secrets:
@@ -161,7 +176,7 @@ Once the agent is on a host, what it does there is the remote user's to bound: s
 
 ### A tag's folders
 
-A tag can carry folders, which every confined agent carrying it sees (ADR-0112). A durable folder, such as a clone or a shared data directory, belongs to the tag, so the agents that use it can come and go:
+A tag can carry folders, which every sandboxed agent carrying it sees (ADR-0112). A durable folder, such as a clone or a shared data directory, belongs to the tag, so the agents that use it can come and go:
 
 ```yaml
 tags:
@@ -174,14 +189,14 @@ tags:
       - {folder: /srv/reference, mode: ro, at: ref}
 ```
 
-- **Only a confined agent:** a folder is put into the agent's own view, which only a confined agent has: a task's one-off, or an agent in auto or skip mode on a node that can confine. An agent that would run unconfined does not start while it carries a tag with mounts, and the error names the tag. An unconfined agent already sees the node's whole filesystem as the node user, so neither a mode nor a single writer could hold for it.
-- **What a confined agent sees:** every folder any tag mounts is hidden from every confined agent at its own path, and an agent carrying a tag that names one sees it inside its home, its working directory, read-write or read-only as the tag says (ADR-0121). It is at the folder's own name there, `data` for `/srv/data`, or where `at` says, relative to the home: `ref` above. An agent whose tags name a folder more than once gets it read-write if any of them says so. An agent whose sandbox hides pao's home (`auto` or `skip` mode, or a system policy) also finds each of its folders in that home, at the same path below it, so a path written from the home, such as `~/data`, reaches the folder and not the small empty mount that hides the home. A folder whose place there is, holds, or lies inside something else the agent sees in the home, such as its backend's own directory, is left out there.
+- **Only a sandboxed agent:** a folder is put into the agent's own view, which only a sandboxed agent has: every agent not set unconfined, whatever its mode. An agent that would run unconfined does not start while it carries a tag with mounts, and the error names the tag: drop `unconfined` or the tag. An unconfined agent already sees the node's whole filesystem as the node user, so neither a mode nor a single writer could hold for it.
+- **What a sandboxed agent sees:** every folder any tag mounts is hidden from every sandboxed agent at its own path, and an agent carrying a tag that names one sees it inside its home, its working directory, read-write or read-only as the tag says (ADR-0121). It is at the folder's own name there, `data` for `/srv/data`, or where `at` says, relative to the home: `ref` above. An agent whose tags name a folder more than once gets it read-write if any of them says so. As its sandbox hides pao's home, the agent also finds each of its folders in that home, at the same path below it, so a path written from the home, such as `~/data`, reaches the folder and not the small empty mount that hides the home. A folder whose place there is, holds, or lies inside something else the agent sees in the home, such as its backend's own directory, is left out there.
 - **Its place in the home:** pao makes the place empty if it is not there. A place that already holds the agent's own files, or a file, is refused at the agent's start, naming it, and nothing there is removed: a mount would hide it. An agent with no working directory does not start carrying a tag with mounts. `at` is a relative path below the home, with no `..`. One folder goes to one place whichever tag mounts it, and two folders never go to one place or one inside the other: the config is refused at load if they would.
 - **One writer at a time:** a folder is held read-write by one agent at a time. An agent that would hold it read-write while another does, or that would hold it read-write alone while another holds it read-write at all, does not start, and the error names who holds it. Readers are never held back. `concurrent: true` on a read-write mount lets agents share it read-write, for as long as every tag that mounts it read-write allows that. Two agents writing the same folder, a git working tree above all, can corrupt it or lose writes; that is on the operator and the agents that share it.
 - **A tag taken away:** when an agent no longer carries a tag, pao takes its folder back at once, in the agent's own view while it runs: unmounted where no tag it still carries names it, made read-only where one gives it only so. If that cannot be done, the agent is stopped and each operator is told. A folder a tag it gains names is mounted at its next start.
 - **Where a folder may be:** `folder` is an absolute path. It may not hold, or be inside, one of pao's own places: its state directory, its config file's directory, its templates and agents directories, or a secret's file. The config is refused at load if it does.
 - **Harvest:** a tag's folder is mounted only in the agent's own view, and pao harvests a home after the agent has stopped, when the view is gone: the harvest holds the empty place, never the folder. Collecting a stopped agent is the same.
-- **After upgrading:** an agent still running from before this keeps its folders at their own paths until it is restarted. Restart each confined agent carrying a tag with mounts, so it sees them in its home.
+- **After upgrading:** an agent still running from before this keeps its folders at their own paths until it is restarted. Restart each sandboxed agent carrying a tag with mounts, so it sees them in its home.
 
 #### A memory folder
 
@@ -198,7 +213,7 @@ An agent carrying `reviewer` keeps its memory in `reviewer/memory` in its home, 
 
 - **Read-write only:** memory is read and written, so `memory` on an `ro` mount is refused at load. It must stay inside its mount: an absolute path, a `..`, or a link that leads out of the mount is refused at load.
 - **One memory folder per agent:** a tag names one at most, and an agent takes one at most. Two memory-naming tags on one agent are refused wherever its tags are put together: at load for an agent's own and its template's tags, and for a recipe's; at spawn, with a spawn's extra tags, refused with the reason; at a task's dispatch, where the one-off is refused and the task waits, its log saying why; at `pao agent tags --add`, refused with the reason; and at every start. Carry one of them only.
-- **Confined only, as every mount:** an agent that would run unconfined does not start while it carries a memory tag, as for any tag with mounts.
+- **Sandboxed only, as every mount:** an agent that would run unconfined does not start while it carries a memory tag, as for any tag with mounts.
 - **Writers:** a memory folder follows the mount's write rules: one agent at a time unless the mount is `concurrent`, in which case several agents write one memory folder at once, at the risk that brings.
 - **A memory tag taken away:** the folder is unmounted at once, so the running session would write its memory to a path that is no longer the mount. pao restarts that agent's session, a temporary agent's too, in the working directory it has, and the new session's memory follows the tags it carries now. A task's one-off is not restarted, since a new session would not hold its task: its run is paused, the one-off removed, and you and the task's owner are told; resume the task to dispatch it again.
 

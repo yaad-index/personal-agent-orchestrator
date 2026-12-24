@@ -57,6 +57,9 @@ type Instance struct {
 	// Mode is the agent's permission mode (ADR-0094); none leaves it to its
 	// tags, and with none there either it asks.
 	Mode core.Mode `yaml:"mode"`
+	// Unconfined runs the agent outside the sandbox; every other agent is
+	// sandboxed, and not started on a node that cannot sandbox it.
+	Unconfined bool `yaml:"unconfined,omitempty"`
 }
 
 // ErrLegacyProfile is a profile that still holds an agent's identity, from
@@ -84,6 +87,7 @@ func instanceFields(p core.Profile) []string {
 	add(!reflect.DeepEqual(p.Budget, core.BudgetRule{}), "budget")
 	add(p.CompactPolicy.Set(), "compact_policy")
 	add(p.Mode != "", "mode")
+	add(p.Unconfined, "unconfined")
 	return out
 }
 
@@ -142,7 +146,7 @@ func (in Instance) Resolve(t core.Profile) core.Profile {
 	p.Name, p.Tags, p.Workdir, p.User = in.Name, in.Tags, in.Workdir, in.User
 	p.Transcript.Path = in.Transcript.Path
 	p.LogChannel, p.MessagePrefix, p.Levels, p.Budget = in.LogChannel, in.MessagePrefix, in.Levels, in.Budget
-	p.CompactPolicy, p.Mode = in.CompactPolicy, in.Mode
+	p.CompactPolicy, p.Mode, p.Unconfined = in.CompactPolicy, in.Mode, in.Unconfined
 	if in.Account != "" {
 		p.Account = in.Account
 	}
@@ -267,21 +271,16 @@ func CheckOwnerTag(p core.Profile, human func(string) bool) error {
 	return nil
 }
 
-// CheckUnconfined refuses an agent that runs unconfined, its permission mode
-// with its tags' not auto or skip (ADR-0097, ADR-0104), whose backend shuts a
-// category it does not inherit out only in a confined agent's namespace
-// (ADR-0117 point 3). It is checked as configured: an agent confined here is
-// still refused at start where the node cannot confine it.
+// CheckUnconfined refuses an agent whose file sets unconfined, whose backend
+// shuts a category it does not inherit out only in a sandboxed agent's
+// namespace (ADR-0117 point 3). Every other agent is sandboxed, whatever its
+// mode, and is not started where the node cannot sandbox it.
 func (o Orchestrator) CheckUnconfined(p core.Profile) error {
-	ms := []core.Mode{p.Mode}
-	for _, t := range p.Tags {
-		ms = append(ms, o.Tags[t].Mode)
-	}
-	if core.Narrowest(ms...).Confined() {
+	if !p.Unconfined {
 		return nil
 	}
 	if err := builtin.Table().CheckUnconfined(p); err != nil {
-		return fmt.Errorf("in %s mode it runs unconfined, and %w", core.Narrowest(ms...), err)
+		return fmt.Errorf("it is set unconfined, and %w", err)
 	}
 	return nil
 }

@@ -10,7 +10,7 @@ below leaves existing Claude Code logins, recipes and gate rules in place.
 | Workflow | [Claude Code](claude-code.md) | [Codex with ChatGPT](codex.md) |
 |---|---|---|
 | Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Sign in separately per home or [choose the service login](codex.md#share-your-native-login) for individual agents on the same account. |
-| Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders) in auto or skip mode. | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. |
+| Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders). | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. |
 | Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | Review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
 | Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Commands run offline. |
 | Schedule an existing agent | Use an account with enough budget headroom. | [Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows. |
@@ -141,7 +141,8 @@ prevents startup.
 
 If the directory already contains files, pao preserves them and passes
 the MCP configuration on the command line as before. Explicit working
-directories and unconfined sessions also use the command line. This
+directories, sessions in ask or plan mode and unconfined sessions also
+use the command line. This
 setting does not change sign-in or gate review.
 
 ### Read tag skills in a configured workspace
@@ -361,8 +362,8 @@ secrets:
 
 The [proxy](tasks.md) substitutes the key for a placeholder on requests
 to that host from agents carrying the `research` tag. Check who can grant
-that tag. Unconfined agents run as the same OS user and can reach that
-user's files. Use separate OS identities for mutually untrusted workloads.
+that tag. Agents set unconfined run as the same OS user and can reach
+that user's files. Use separate OS identities for mutually untrusted workloads.
 
 On a dedicated node where every agent may hold the key, you can instead
 supply `OPENAI_API_KEY` in the protected service environment and omit the
@@ -379,7 +380,7 @@ Create `agents/research.yaml` beside `agents/notes.yaml`. Leave
 Pao creates the directory on first launch. Find it on the **Agents**
 card or run `pao agent workdir research` on the node. To work on an
 existing project, [mount it by tag](permissions.md#a-tags-folders)
-inside the home in auto or skip mode.
+inside the home.
 
 ```yaml
 # agents/research.yaml
@@ -537,8 +538,8 @@ installed version before granting unattended access.
 
 On Linux, when the npm launcher is under the node user's home, pao
 runs the platform executable directly for login checks and the terminal
-in every mode. Auto and skip restore that executable read-only inside
-the masked home. If the npm package has missing, linked or ambiguous
+in every mode. A sandboxed session restores that executable read-only
+inside the masked home. If the npm package has missing, linked or ambiguous
 platform binaries, install the standalone native CLI on the node PATH.
 
 - **Upgrading Claude**. Keep the existing split template and agent files.

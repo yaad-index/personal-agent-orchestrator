@@ -136,10 +136,13 @@ type Options struct {
 	// Adapters is the table of channel adapters to build configured channels from.
 	// Nil means the adapters compiled into this build.
 	Adapters adapter.Table
-	// Self is the pao binary a task-agent's pane runs to confine it behind the
-	// egress plane (ADR-0049). Empty means the node does not confine: a task
-	// with a secret to inject is refused and other task-agents run unconfined.
+	// Self is the pao binary an agent's pane runs to sandbox it behind the
+	// egress plane (ADR-0049). Empty means the node cannot sandbox: it starts
+	// only a configured agent whose own file sets unconfined.
 	Self string
+	// Unsandboxed runs every agent outside the sandbox. It is for pao's own
+	// tests, which have no pao binary to sandbox with; pao never sets it.
+	Unsandboxed bool
 	// ConfigPath is the orchestrator config the node was loaded from. Set, the
 	// management UI may change the channels of the file pao manages beside it
 	// (ADR-0055); empty, it shows and changes none.
@@ -381,12 +384,24 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	egressPl.mounts = newTagMounts(orch)
 	egressPl.hides = func(p core.Profile) []string { return drivers.HomeHides(p, egressPl.home) }
 	egressPl.unconfined = drivers.CheckUnconfined
+	egressPl.off = opts.Unsandboxed
+	egressPl.noteUnconfined = func(agent string, unconfined bool) {
+		if !unconfined {
+			notices.Clear(noticeUnconfined + agent)
+			return
+		}
+		notices.Raise(noticeUnconfined+agent, fmt.Sprintf("Agent %s runs outside the sandbox, as its file sets unconfined: true: it sees pao's home and the node's whole network.", agent))
+	}
 	if err := egressPl.sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
-	if egressPl.why != nil {
-		slog.Warn("task-agents will not be confined behind the egress plane", "reason", egressPl.why)
-		notices.Raise(noticeEgress, fmt.Sprintf("Agents cannot be confined behind the egress plane, so task one-offs run with the node's open network and an agent in auto or skip mode is asked as in ask mode: %v", egressPl.why))
+	switch {
+	case egressPl.off:
+		slog.Warn("every agent runs outside the sandbox")
+		notices.Raise(noticeEgress, "Every agent of this node runs outside the sandbox: each sees pao's home and the node's whole network, and an agent in auto or skip mode is asked as in ask mode.")
+	case egressPl.why != nil:
+		slog.Warn("this node cannot sandbox, so only a configured agent whose file sets unconfined is started", "reason", egressPl.why)
+		notices.Raise(noticeEgress, fmt.Sprintf("This node cannot sandbox (%v), so it starts only a configured agent whose own file sets unconfined: true, and no other agent, temporary agent or task one-off. Run pao where it can sandbox, which needs unprivileged user namespaces, to start them.", egressPl.why))
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
