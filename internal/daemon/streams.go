@@ -171,6 +171,10 @@ type streamControl struct {
 	level int
 	// saved keeps the bindings across a restart; nil keeps none.
 	saved *savedStreams
+	// owners says whose each channel is: a stream kept from before that binds
+	// an agent not of its channel's owner's user is dropped at start (ADR-0128
+	// point 3). Unset, nothing is dropped for it.
+	owners *owners
 }
 
 func (c *streamControl) profile(name string) (core.Profile, error) {

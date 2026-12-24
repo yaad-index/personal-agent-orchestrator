@@ -654,6 +654,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	streams := &streamControl{
 		formats: formats,
 		layer:   layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
+		owners: func() *owners { o := ownersOf(cfg); return &o }(),
 		send: func(ctx context.Context, agent string, m core.Message) error {
 			_, err := layer.Send(ctx, agent, m)
 			return err
@@ -947,6 +948,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)
 	}
 	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithBudgetOverrides(budgetOverrides{book: book, def: cfg.Orchestrator.Budget.OverrideFor, now: time.Now}))
+	ownerChangesAt := &ownerChanges{path: filepath.Join(cfg.Orchestrator.StateDir, ownerChangesFile)}
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {
 		startEnv := opts.StartEnv
@@ -960,6 +962,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		channelConfig = &channelConfigAPI{
 			path: opts.ConfigPath, running: slices.Clone(cfg.Orchestrator.Channels), startEnv: startEnv, adapters: adapters,
 			claims: newClaimTokens(time.Now), senders: sendersOn(ids),
+			isAgent:      func(name string) bool { _, _, ok := reg.Lookup(name); return ok },
+			ownerChanged: clearFormerOwners(standing, streams, defaults),
+			pending:      ownerChangesAt,
 		}
 		layer.SetClaimer(channelConfig)
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
@@ -1166,8 +1171,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		days = config.DefaultInboxDays
 	}
 	go box.sweepEvery(ctx, time.Duration(days)*24*time.Hour, 24*time.Hour)
-	// Every channel is known now: the bindings kept from before can be applied.
+	// Every channel is known now: the bindings kept from before can be applied,
+	// and a change of a channel's owner a claim did not finish clearing for is
+	// finished (ADR-0128 point 3).
 	streams.restore()
+	ownerChangesAt.finish(cfg.Orchestrator.Channels, clearFormerOwners(standing, streams, defaults))
 	adaptersCtx, stopAdapters := context.WithCancel(ctx)
 	defer stopAdapters()
 	var adaptersWG sync.WaitGroup

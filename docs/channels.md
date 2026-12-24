@@ -115,6 +115,17 @@ The operator keeps `/pao view` and `/pao log` on every channel. A stream of an a
 
 A non-operator owner's channel is their private conversation with the bot: a group's members are still operators only.
 
+### Claiming a channel
+
+A conversation becomes a channel only by a claim (ADR-0083, ADR-0128 point 4). At the Conversations page, the operator gives a one-time token, which lasts ten minutes and works once:
+
+- **For a named owner.** Only that person can post it, in that conversation, on that provider.
+- **Left open, for a group or a topic.** The first person pao knows who posts it there owns the channel. pao knows a person once they have registered with an invitation (`/register`). A sender bound to no one, or to an agent, cannot claim. An open token is given only for a conversation that is no channel yet, under a name no channel has. A private conversation is always one person's, so its owner is named.
+
+A claim never takes a channel that exists. To give a channel another owner, the operator names the new owner on the Conversations page. That gives a token only the new owner completes, by posting it in the channel's conversation; the current owner can't. Until they do, nothing changes. When they do, every binding, stream and default agent on the channel that names an agent of the former owner is cleared. If pao cannot clear them all then, it tries again each time it starts, and only ever clears the former owner's, so what the new owner sets meanwhile is kept. A binding in `pao.yaml` to the channel is the configuration's, so a token for a new owner is refused while one names the former owner's agent. Change `pao.yaml` first. The new owner, and the end of the former owner's, apply when pao next starts.
+
+A refused claim is answered only with "that claim was not accepted.", and every claim is in the record of rejected messages.
+
 An agent reads each message as its text alone. With one owner to a channel, who sent it is not in doubt. Where it would be, as when agents talk to each other, `message_prefix` puts the sender before it: `name` as `[alice]: text`, or `channel` as `[alice@chat]: text`, naming the channel the message came in on. `off` is the default. Set it for the node in `pao.yaml`, or for one agent in its profile, which wins. A message that came in on no channel, such as one from an agent on another node, shows the sender alone under `channel`. Before this setting, every agent read `[sender]: text`; set `message_prefix: name` in `pao.yaml` to keep that.
 
 pao reaches each person on one channel, whatever it has to tell them (ADR-0081): its questions and notices about their agents, a task's result, and the node's own messages to an operator. Each goes there once, not once per service the person is on.

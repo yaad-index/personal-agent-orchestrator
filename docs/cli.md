@@ -105,4 +105,4 @@ In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot s
 | `/pao stream`, `bind`, `unbind`, `bindings` | Send an agent's output somewhere, and list where it goes. |
 | `/pao view <agent> pause\|resume`, `/pao log <agent> pause\|resume` | Hold or release an agent's output, or its log channel. |
 
-Two more are not `/pao` commands: `/register <secret>` answers an invitation, and `/claim <token>` makes a conversation a channel defined in the UI.
+Two more are not `/pao` commands: `/register <secret>` answers an invitation, and `/claim <token>` makes a conversation a channel defined in the UI, or gives a channel the owner the UI named ([channels.md](channels.md), "Claiming a channel").
