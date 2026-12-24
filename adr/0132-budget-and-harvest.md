@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 
-**Supersedes:** 0108 and the editing provisions of 0095. Builds on 0035, 0089 and 0113. Refs #800.
+**On acceptance, supersedes** 0108 and the editing provisions of 0095. Builds on 0035, 0089 and 0113. Refs #800.
 
 ## Context
 
