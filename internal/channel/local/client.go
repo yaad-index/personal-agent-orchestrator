@@ -34,7 +34,7 @@ func (c *Client) Post(ctx context.Context, sender, text string, kind, value stri
 }
 
 // PostReply sends a message that answers another: by the id of that message, as the
-// stream showed it (qualified by its node in a mesh), or by a snippet of its text.
+// stream showed it, or by a snippet of its text.
 // Give one of them, or neither for a message that answers nothing.
 func (c *Client) PostReply(ctx context.Context, sender, text, kind, value, reply, replyQuote string) (DeliveryReport, error) {
 	body, err := json.Marshal(postMessageRequest{Sender: sender, Text: text, Target: targetJSON{Kind: kind, Value: value}, Reply: reply, ReplyQuote: replyQuote})

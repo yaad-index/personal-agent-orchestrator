@@ -24,7 +24,7 @@ type AgentCmd struct {
 // AgentStartCmd starts an agent.
 type AgentStartCmd struct {
 	NodeFlags
-	Name string `arg:"" help:"Agent to start; on this node or, at the master, on another."`
+	Name string `arg:"" help:"Agent to start."`
 }
 
 // Run implements agent start.
@@ -33,7 +33,7 @@ func (c AgentStartCmd) Run() error { return agentAction(c.NodeFlags, os.Stdout, 
 // AgentStopCmd stops an agent.
 type AgentStopCmd struct {
 	NodeFlags
-	Name string `arg:"" help:"Agent to stop; on this node or, at the master, on another."`
+	Name string `arg:"" help:"Agent to stop."`
 }
 
 // Run implements agent stop.
@@ -42,7 +42,7 @@ func (c AgentStopCmd) Run() error { return agentAction(c.NodeFlags, os.Stdout, c
 // AgentRestartCmd restarts an agent.
 type AgentRestartCmd struct {
 	NodeFlags
-	Name string `arg:"" help:"Agent to restart; on this node or, at the master, on another."`
+	Name string `arg:"" help:"Agent to restart."`
 }
 
 // Run implements agent restart.

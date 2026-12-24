@@ -48,14 +48,6 @@ Behaviour lives in `internal/<concern>`; `cmd/pao` only parses and wires.
   which release-please reads and puts in the changelog as written
   (RELEASING.md).
 
-## The mesh wire
-
-The wire between nodes is defined in `proto/pao/mesh/v1/mesh.proto`; the Go code
-generated from it is committed under `internal/mesh/meshpb` and must not be edited
-by hand. After changing the `.proto`, run `go generate ./internal/mesh/meshpb`. That
-needs `protoc` and two plugins at the versions `scripts/genproto.sh` pins (the script
-refuses any other); CI regenerates the code and fails if the committed files differ.
-
 ## The management UI
 
 The UI's source is in `ui/` (Svelte 5, Vite, TypeScript, versions pinned in

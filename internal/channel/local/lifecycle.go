@@ -6,9 +6,7 @@ import (
 	"net/url"
 )
 
-// LifecycleAPI is the operator's start, stop and restart of a configured agent: one
-// of this node's or, at the master, one on another node. The server calls it on
-// behalf of the operator, the only caller the bearer token identifies.
+// LifecycleAPI lets the operator start, stop and restart configured agents.
 type LifecycleAPI interface {
 	// Start brings the agent up if it is not running. On ErrNotReady the agent
 	// exists and was not ready in time.

@@ -51,7 +51,7 @@ type NodeAgentJSON struct {
 	// be out of its reach (ADR-0051 point 4).
 	Stale bool `json:"stale,omitempty"`
 	// BuiltinTools is what the agent has of its backend's own tools; absent
-	// for a backend pao has no list of, and for another node's agent.
+	// for a backend pao has no list of.
 	BuiltinTools *BuiltinToolsJSON `json:"builtin_tools,omitempty"`
 }
 

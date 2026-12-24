@@ -127,7 +127,7 @@ func CheckManaged(path string, m Managed, checks ...func(*Config) error) error {
 }
 
 func checkManaged(path string, m Managed, checks []func(*Config) error) (*Config, error) {
-	cfg, err := load(path, true, &m)
+	cfg, err := load(path, &m)
 	if err != nil {
 		return nil, err
 	}

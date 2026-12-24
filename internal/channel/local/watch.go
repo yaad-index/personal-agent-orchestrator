@@ -25,9 +25,7 @@ type WatchLineJSON struct {
 	History bool `json:"history,omitempty"`
 }
 
-// WatchAPI is the operator's on-demand view of an agent's output (ADR-0018), on
-// this node's agents and, at the master, on agents of other nodes. The server calls
-// it for the operator, the only caller the bearer token identifies.
+// WatchAPI lets the operator follow an agent's local transcript (ADR-0131).
 type WatchAPI interface {
 	// Watch calls opened once the watch is admitted, then emit for each line, until
 	// ctx is done (a nil return) or the watch cannot go on. An error before opened

@@ -196,7 +196,7 @@ func TestANodeThatCannotSandboxSaysSoAndNamesEachAgentSetUnconfined(t *testing.T
 	ctx := context.Background()
 	require.NoError(t, n.client.AgentAction(ctx, "loose", "start"))
 	assert.ErrorContains(t, n.client.AgentAction(ctx, "careful", "start"), "this node cannot sandbox it", "an agent on defaults is not started")
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
 	assert.ErrorContains(t, err, "this node cannot sandbox it", "nor a temporary agent")
 
 	got, err := n.client.Notices(ctx)

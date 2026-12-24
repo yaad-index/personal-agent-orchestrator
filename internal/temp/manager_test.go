@@ -746,29 +746,6 @@ func TestSpawnRefusesTheNamesPaoSpeaksAsAndItsCommandWords(t *testing.T) {
 	assert.Empty(t, e.reg.Temps())
 }
 
-func TestAnAlreadyAuthorizedRequestIsNotDecidedAgainAndKeepsItsRequester(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	// The seam and the gate would both refuse this agent: the master that sent the
-	// request has already decided, so this node does not.
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss"), Authorized: true})
-	require.NoError(t, err)
-	assert.Equal(t, "a", p.Name)
-	assert.Empty(t, e.gate.got, "the gate was not asked again")
-
-	res, err := e.m.Kill(context.Background(), KillRequest{Name: "a", Requester: access.Agent("boss"), Authorized: true})
-	require.NoError(t, err)
-	assert.Empty(t, e.gate.got)
-	assert.Equal(t, "agent:boss", res.Harvest.Requester, "the harvest still records who asked")
-}
-
-func TestAnUnknownRecipeIsStillNamedWhenTheMasterAlreadyAuthorized(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "nope", Name: "a", Requester: access.Agent("boss"), Authorized: true})
-	require.ErrorIs(t, err, ErrNoRecipe, "the master decided who may ask; the node can say which recipe it lacks")
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "nope", Name: "a", Requester: access.Agent("boss")})
-	require.ErrorIs(t, err, ErrNotFound, "without that, an agent still cannot probe for recipes")
-}
-
 func TestAnUnauthorizedAgentRequestIsStillRefused(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
@@ -872,14 +849,6 @@ func TestAMalformedTagIsABadRequest(t *testing.T) {
 		require.ErrorIs(t, err, ErrBadRequest, "%q", tag)
 		assert.Empty(t, e.reg.Temps())
 	}
-}
-
-func TestAMasterAuthorizedSpawnKeepsItsTags(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	e.m.Auth = access.Matrix{Grants: grantsOf{}}
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator, Authorized: true})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
 }
 
 func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
@@ -1060,10 +1029,7 @@ func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {
 	assert.ErrorContains(t, err, `agent "stray" belongs to no user`)
 	e.m.Carries = carrying("elsewhere", "research")
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "d", Requester: access.Agent("elsewhere")})
-	assert.ErrorContains(t, err, `agent "elsewhere" is not on this node`, "an agent of another node passes on no user known here")
-	p, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "d", Requester: access.Agent("elsewhere"), Authorized: true})
-	require.NoError(t, err, "unless the master commands it, which the mesh carries no user for yet")
-	assert.Equal(t, "alice", p.User, "so it is the node owner's, as everything on the node is")
+	assert.ErrorContains(t, err, `agent "elsewhere" is not on this node`, "an agent of unknown name cannot pass on a user")
 }
 
 // Answering (ADR-0079) -------------------------------------------------
@@ -1199,9 +1165,8 @@ func TestALaunchThatFailsGivesItsChannelBack(t *testing.T) {
 
 func TestOnlyTheOperatorsOwnLaunchAnswers(t *testing.T) {
 	cases := map[string]SpawnRequest{
-		"an agent's":                      {Requester: access.Agent("boss")},
-		"a task's one-off":                {Requester: access.Operator, OneOff: true},
-		"the master's for another node's": {Requester: access.Agent("far"), Authorized: true},
+		"an agent's":       {Requester: access.Agent("boss")},
+		"a task's one-off": {Requester: access.Operator, OneOff: true},
 	}
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1251,7 +1216,7 @@ func TestOnlyTheOperatorMayEndWithoutCollecting(t *testing.T) {
 	p := e.spawn(t, "tmp-a")
 
 	for _, who := range []access.Subject{access.Agent("boss"), {}} {
-		_, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: who, Authorized: true, NoCollect: true})
+		_, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: who, NoCollect: true})
 		require.ErrorIs(t, err, ErrDenied, "%v", who)
 	}
 	assert.Empty(t, e.gate.got)
@@ -1299,8 +1264,6 @@ func TestOnlyTheOperatorGivesAnAgentATagCarryingAuto(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"fast"}, Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.Contains(t, err.Error(), `tag "fast" carries auto or skip mode`)
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"fast"}, Requester: access.Agent("boss"), Authorized: true})
-	require.ErrorIs(t, err, ErrBadRequest, "nor under a task's authorization")
 
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"slow"}, Requester: access.Agent("boss")})
 	require.NoError(t, err, "a tag that only narrows is the launcher's to give")
@@ -1324,8 +1287,6 @@ func TestOnlyTheOperatorLaunchesAnAgentInAutoMode(t *testing.T) {
 	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeSkip, Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.Contains(t, err.Error(), "only the operator launches an agent in skip mode")
-	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeAuto, Requester: access.Agent("boss"), Authorized: true})
-	require.ErrorIs(t, err, ErrBadRequest, "nor under a task's authorization")
 	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: "yolo", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrBadRequest)
 

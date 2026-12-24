@@ -141,15 +141,15 @@ func TestAgentsMarksAnAgentStaleAndWithAllListsTheConfiguredAgents(t *testing.T)
 	})
 	var out bytes.Buffer
 	require.NoError(t, AgentsCmd{NodeFlags: s.flags(t)}.run(&out))
-	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+-\s+stale link: restart advised\n$`, out.String(), "the mark is apart from its flag; without --all only temporary agents")
+	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+stale link: restart advised\n$`, out.String(), "the mark is apart from its flag; without --all only temporary agents")
 
 	out.Reset()
 	require.NoError(t, AgentsCmd{NodeFlags: s.flags(t), All: true}.run(&out))
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	require.Len(t, lines, 3, "a temporary agent is listed once: %q", out.String())
-	assert.Regexp(t, `^boss\s+-\s+running\s+-\s+-\s+-\s+stale link: restart advised$`, lines[0])
-	assert.Regexp(t, `^quiet\s+-\s+stopped\s+-\s+-\s+-\s+login --device-auth$`, lines[1])
-	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+-\s+stale link`, lines[2])
+	assert.Regexp(t, `^boss\s+-\s+running\s+-\s+-\s+stale link: restart advised$`, lines[0])
+	assert.Regexp(t, `^quiet\s+-\s+stopped\s+-\s+-\s+login --device-auth$`, lines[1])
+	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+stale link`, lines[2])
 }
 
 func TestHarvestsCommands(t *testing.T) {
@@ -209,37 +209,6 @@ func TestKillEscapesTheNameInThePath(t *testing.T) {
 	assert.Equal(t, "DELETE /v1/temp/..%2Fx%20y", s.path, "a name cannot add path segments")
 }
 
-func TestMeshStatusShowsTheMasterAndEachPeer(t *testing.T) {
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.MeshJSON{
-			Node: "n-b", Role: "secondary", Epoch: 2, Master: "n-a",
-			Peers: []local.MeshPeerJSON{
-				{ID: "n-a", Addr: "10.0.0.1:7745", Up: true, Role: "master", Epoch: 2, Master: "n-a", Agents: 3},
-				{ID: "n-c", Addr: "10.0.0.3:7745", Up: false, Role: "unknown"},
-			},
-			Conflicts: []local.MeshConflictJSON{{Name: "dup", Node: "n-c", HeldBy: "n-a"}, {Name: "boss", Node: "n-a"}},
-		})
-	})
-	var out bytes.Buffer
-	require.NoError(t, MeshStatusCmd{NodeFlags: s.flags(t)}.run(&out))
-	assert.Equal(t, "GET /v1/mesh", s.path)
-	assert.Contains(t, out.String(), "node:   n-b (secondary)")
-	assert.Contains(t, out.String(), "master: n-a at epoch 2")
-	assert.Regexp(t, `n-a\s+up\s+master\s+n-a@2\s+3 agent\(s\)\s+10\.0\.0\.1:7745`, out.String())
-	assert.Regexp(t, `n-c\s+DOWN\s+unknown\s+-\s+0 agent\(s\)\s+10\.0\.0\.3:7745`, out.String(), "a peer never heard from is DOWN with no belief")
-	assert.Contains(t, out.String(), "name conflicts")
-	assert.Contains(t, out.String(), "dup on node n-c: the name is held by node n-a")
-	assert.Contains(t, out.String(), "boss on node n-a: the name is held by the master itself")
-}
-
-func TestMeshStatusOnANodeNotInAMeshIsAnError(t *testing.T) {
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 404, map[string]string{"error": "Not Found"})
-	})
-	var out bytes.Buffer
-	require.Error(t, MeshStatusCmd{NodeFlags: s.flags(t)}.run(&out))
-}
-
 func TestSpawnSendsEachTag(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
 	var out bytes.Buffer
@@ -284,5 +253,4 @@ func TestHarvestsListOfARecipeAsksForItsLineage(t *testing.T) {
 	require.NoError(t, HarvestsListCmd{NodeFlags: f, Recipe: "writer"}.run(&out))
 	assert.Equal(t, "GET /v1/recipes/writer/harvests", s.path)
 	assert.Contains(t, out.String(), "w-1")
-	assert.Error(t, HarvestsListCmd{NodeFlags: f, Recipe: "writer", On: "n2"}.run(&out), "a seed is the node's own harvest")
 }

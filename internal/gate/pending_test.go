@@ -192,27 +192,6 @@ func TestTwoAnswersInARowTheSecondIsRefusedImmediately(t *testing.T) {
 	assert.True(t, (<-res).Allow, "the first answer stands")
 }
 
-func TestAQuestionCarriesTheIdOfTheNodeThatAskedItAndIsAnsweredByThatId(t *testing.T) {
-	asked := make(chan string, 2)
-	p := NewPending(NotifyFunc(func(_ context.Context, text string) error { asked <- text; return nil }))
-	p.SetNode("s2")
-	assert.Equal(t, "s2", p.Node())
-
-	got := make(chan Answer, 1)
-	go func() {
-		a, _ := p.Ask(context.Background(), Request{Agent: "bee", Tool: "Bash"}, "ls")
-		got <- a
-	}()
-	text := <-asked
-	assert.Contains(t, text, "/pao allow s2.q1 ")
-	assert.Contains(t, text, "/pao deny s2.q1 ")
-
-	require.ErrorIs(t, p.Answer("q1", Answer{Allow: true}), ErrNoSuchQuestion, "the id is the one that was given out")
-	require.ErrorIs(t, p.Answer("s3.q1", Answer{Allow: true}), ErrNoSuchQuestion, "another node's question is not found here")
-	require.NoError(t, p.Answer("s2.q1", Answer{Allow: true}))
-	assert.True(t, (<-got).Allow)
-}
-
 // board is a Notifier that keeps what was announced and how each was settled.
 type board struct {
 	mu        sync.Mutex
@@ -247,20 +226,19 @@ func (b *board) outcome(handle string) (string, bool) {
 func TestAQuestionOffersItsAnswersAsActionsThatAreItsTypedCommands(t *testing.T) {
 	b := newBoard()
 	p := NewPending(b)
-	p.SetNode("s2")
 	res := ask(p, context.Background(), "a", "Bash", `{"command":"ls"}`)
 	q := <-b.asked
-	assert.Equal(t, "s2.q1", q.ID)
+	assert.Equal(t, "q1", q.ID)
 	assert.Equal(t, "a", q.Agent, "the question names the agent whose call raised it")
 	assert.Equal(t, []core.Action{
-		{Label: "ALLOW", Command: "/pao allow s2.q1"},
-		{Label: "ALWAYS", Command: "/pao always s2.q1"},
-		{Label: "DENY", Command: "/pao deny s2.q1"},
+		{Label: "ALLOW", Command: "/pao allow q1"},
+		{Label: "ALWAYS", Command: "/pao always q1"},
+		{Label: "DENY", Command: "/pao deny q1"},
 	}, q.Actions)
 	for _, a := range q.Actions {
 		assert.Contains(t, q.Text, a.Command+" ", "every action is a command the text names")
 	}
-	require.NoError(t, p.Answer("s2.q1", Answer{Allow: true}))
+	require.NoError(t, p.Answer("q1", Answer{Allow: true}))
 	<-res
 }
 

@@ -22,7 +22,7 @@ import (
 func TestARestartedPaoTakesBackATemporaryAgentAsItWas(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "test", "", "", "extra")
+	_, err := n.client.Spawn(ctx, "fake", "test", "", "extra")
 	require.NoError(t, err)
 	_, err = n.client.Post(ctx, "human", "hi", "name", "test")
 	require.NoError(t, err)
@@ -48,7 +48,7 @@ func TestARestartedPaoTakesBackATemporaryAgentAsItWas(t *testing.T) {
 	require.Len(t, rep.Results, 1, "it carries the tag it was launched with")
 	assert.Equal(t, "echo: [human]: again", n.next(t).Text, "its transcript is followed from where it stood")
 
-	_, err = n.client.Spawn(ctx, "fake", "test", "", "")
+	_, err = n.client.Spawn(ctx, "fake", "test", "")
 	require.Error(t, err, "its name is its own")
 
 	k, err := n.client.Kill(ctx, "test", false)
@@ -69,7 +69,7 @@ func TestARestartedPaoTakesBackATemporaryAgentAsItWas(t *testing.T) {
 func TestATemporaryAgentTakenBackKeepsItsChangedTags(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "test", "", "", "extra")
+	_, err := n.client.Spawn(ctx, "fake", "test", "", "extra")
 	require.NoError(t, err)
 	_, err = n.client.ChangeAgentTags(ctx, "test", local.TagChangeJSON{Remove: []string{"extra"}, Add: []string{"later"}})
 	require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestATemporaryAgentTakenBackKeepsItsChangedTags(t *testing.T) {
 func TestATemporaryAgentFromBeforeRecordsIsStillLeftByARestart(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "test", "", "")
+	_, err := n.client.Spawn(ctx, "fake", "test", "")
 	require.NoError(t, err)
 	n.stop(t)
 	require.NoError(t, os.Remove(filepath.Join(n.stateDir, "temps.json")))
@@ -137,7 +137,7 @@ func readRecords(t *testing.T, n *node) string {
 func TestAStoppedAgentTheOperatorLaunchedOutlivesARestartStopped(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "test", "", "")
+	_, err := n.client.Spawn(ctx, "fake", "test", "")
 	require.NoError(t, err)
 	require.NoError(t, n.client.AgentAction(ctx, "test", "stop"))
 
@@ -147,7 +147,7 @@ func TestAStoppedAgentTheOperatorLaunchedOutlivesARestartStopped(t *testing.T) {
 	require.True(t, ok, "it is an agent of the node again")
 	assert.Equal(t, "stopped", a.State)
 	assert.Empty(t, tempLeft(t, n), "nothing is left by the restart")
-	hs, err := n.client.Harvests(ctx, "")
+	hs, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, hs, "nothing was collected")
 

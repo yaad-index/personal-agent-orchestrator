@@ -96,8 +96,8 @@ func (b *inbox) Take(ctx context.Context, in comm.MediaInbound) (comm.MediaTaken
 	if !ok || (!storedKinds[in.Kind] && !spoken) {
 		return comm.MediaTaken{}, comm.ErrNoPreprocessor
 	}
-	p, _, ok := b.reg.Lookup(in.Agent)
-	if !ok || p.Node != "" {
+	_, _, ok = b.reg.Lookup(in.Agent)
+	if !ok {
 		return comm.MediaTaken{}, fmt.Errorf("agent %q is not on this node", in.Agent)
 	}
 	most, whose := b.limit(in.Provider)

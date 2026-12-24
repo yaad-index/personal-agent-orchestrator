@@ -186,7 +186,7 @@ func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
 
 func TestTheFleetLeavesOutRemoteAgents(t *testing.T) {
 	reg := registry.New()
-	for _, p := range []core.Profile{{Name: "a", Tags: []string{"team"}, Account: "x"}, {Name: "b", Tags: []string{"team"}}, {Name: "far", Tags: []string{"team"}, Node: "n2"}} {
+	for _, p := range []core.Profile{{Name: "a", Tags: []string{"team"}, Account: "x"}, {Name: "b", Tags: []string{"team"}}} {
 		require.NoError(t, reg.Add(p))
 	}
 	var names []string
@@ -260,7 +260,7 @@ func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.
 	}, 15*time.Second, 50*time.Millisecond)
 	assert.False(t, tmuxHasSession(t, n, one), "and is killed once its task is over")
 	assert.Contains(t, got.Log[len(got.Log)-1].Text, "one-off "+one+" removed; its outputs are in harvest ")
-	hs, err := n.client.Harvests(ctx, "")
+	hs, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	require.Len(t, hs, 1)
 	assert.Equal(t, one, hs[0].Agent)
@@ -477,7 +477,7 @@ func TestAOneOffThatNeverBecomesReadyIsKilledWithNoReport(t *testing.T) {
 		got, err := n.client.Task(ctx, created.ID)
 		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "could not be started")
 	}, 15*time.Second, 50*time.Millisecond)
-	hs, err := n.client.Harvests(ctx, "")
+	hs, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	require.Len(t, hs, 1, "the agent that never became ready was killed, harvesting first")
 	for {

@@ -47,13 +47,13 @@ func watchClient(ts string) *Client { return &Client{URL: ts, Token: token} }
 func TestAWatchEndedByTheNodeAfterItStartedIsReportedToTheClient(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{}, WithWatch(&fakeWatch{
 		lines: []WatchLineJSON{{Text: "a", History: true}, {Text: "b"}},
-		end:   errors.New("the master epoch changed"),
+		end:   errors.New("the transcript closed"),
 	}))
 	var got []WatchLineJSON
 	err := watchClient(ts.URL).Watch(context.Background(), "bee", 2, 3, func(l WatchLineJSON) { got = append(got, l) })
 	assert.Equal(t, []WatchLineJSON{{Text: "a", History: true}, {Text: "b"}}, got)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "the master epoch changed", "a watch that ends is told why, not left to look like a quiet agent")
+	assert.Contains(t, err.Error(), "the transcript closed", "a watch that ends is told why, not left to look like a quiet agent")
 }
 
 func TestAWatchRefusedBeforeItStartedIsAStatusWithItsMeaning(t *testing.T) {

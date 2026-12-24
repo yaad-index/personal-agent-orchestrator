@@ -124,30 +124,6 @@ func TestTheCompositeWindowDropsTheOldestPair(t *testing.T) {
 	assert.True(t, ok, "a window below one changes nothing")
 }
 
-func TestInAMeshTheNodeGoesInFrontAndAnotherNodesCompositeIsNotHeldHere(t *testing.T) {
-	l, _, _ := compSetup(t)
-	l.SetNode("n1", func(s string) bool { return s == "n2" })
-	res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "op", Text: "hi", Target: byName("a"), Native: "7"})
-	require.NoError(t, err)
-
-	comp, ok := l.CompositeOf(res.Delivery.Message.ID)
-	require.True(t, ok)
-	assert.Equal(t, "n1:1-7", comp)
-	got, ok := l.ResolveComposite("n1:1-7")
-	assert.True(t, ok)
-	assert.Equal(t, res.Delivery.Message.ID, got)
-	got, ok = l.ResolveComposite("1-7")
-	assert.True(t, ok, "unqualified is this node's")
-	assert.Equal(t, res.Delivery.Message.ID, got)
-	_, ok = l.ResolveComposite("n2:1-7")
-	assert.False(t, ok, "another node's is not held here")
-	native, ok := l.NativeOf("chat", "n1:1-7")
-	assert.True(t, ok)
-	assert.Equal(t, "7", native)
-	_, ok = l.NativeOf("chat", "n2:1-7")
-	assert.False(t, ok)
-}
-
 type nativeChan struct {
 	fakeChannel
 	native string
@@ -226,10 +202,9 @@ func TestARepliedToNativeIdResolvesToThePaoMessage(t *testing.T) {
 
 func TestAColonInTheNativeIdIsNotANodeQualifier(t *testing.T) {
 	l, _, _ := compSetup(t)
-	l.SetNode("n1", func(s string) bool { return s == "n2" })
 	res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "op", Text: "hi", Target: byName("a"), Native: "m-9:x"})
 	require.NoError(t, err)
-	for _, s := range []string{"1-m-9:x", "n1:1-m-9:x"} {
+	for _, s := range []string{"1-m-9:x"} {
 		got, ok := l.ResolveComposite(s)
 		require.True(t, ok, s)
 		assert.Equal(t, res.Delivery.Message.ID, got, s)

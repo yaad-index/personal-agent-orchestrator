@@ -233,7 +233,7 @@ func (l *Layer) routed(channel string, m core.Message, r outRoute) []string {
 				continue
 			}
 			slog.Warn("reply held back: a reader of the conversation it was addressed from may not see it",
-				"agent", m.Sender, "channel", channel, "conversation", l.conversationName(t.at), "message", l.Qualify(m.ID))
+				"agent", m.Sender, "channel", channel, "conversation", l.conversationName(t.at), "message", m.ID)
 		case toBinding:
 			if l.originMay(t.at, m) {
 				add(t.at.conversation)

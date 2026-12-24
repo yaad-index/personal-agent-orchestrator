@@ -50,7 +50,6 @@ func inboxSetup(t *testing.T) (*inbox, *fetchAdapter, string) {
 	t.Helper()
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "a"}))
-	require.NoError(t, reg.Add(core.Profile{Name: "far", Node: "n2"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-x"}, registry.TempInfo{Created: time.Now()}))
 	f := &fetchAdapter{files: map[string]string{"f1": "PNGDATA"}}
 	state := t.TempDir()
@@ -121,7 +120,6 @@ func TestMediaIsRefusedWhereItCannotBeTakenAndNothingIsFetched(t *testing.T) {
 		"audio waits for transcription": {mediaIn("audio file", "a.mp3"), comm.ErrNoPreprocessor.Error()},
 		"a provider that cannot fetch":  {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Provider = "other"; return m }(), comm.ErrNoPreprocessor.Error()},
 		"an unknown agent":              {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "ghost"; return m }(), `agent "ghost" is not on this node`},
-		"an agent on another node":      {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Agent = "far"; return m }(), `agent "far" is not on this node`},
 		"too large":                     {func() comm.MediaInbound { m := mediaIn("photo", "p.jpg"); m.Size = 20<<20 + 1; return m }(), "it is 20.1 MB, more than the 20 MB this node takes"},
 	} {
 		_, err := b.Take(context.Background(), c.in)

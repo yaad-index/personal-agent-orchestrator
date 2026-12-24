@@ -21,10 +21,11 @@ type temporaryAgentError string
 func (e temporaryAgentError) Error() string      { return string(e) }
 func (temporaryAgentError) Is(target error) bool { return target == errTemporaryAgent }
 
+type follower interface{ Stop(name string) }
+
 // lifecycle starts, stops and restarts an agent of this node: a configured
 // one, or one the operator launched (ADR-0121 point 3). A task's one-off has
-// end only, so it is refused here. The operator's local routes and the
-// master's commands to a node both come here.
+// end only, so it is refused here.
 type lifecycle struct {
 	router *route.Router
 	plane  core.SessionControl

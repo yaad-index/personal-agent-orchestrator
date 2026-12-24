@@ -132,7 +132,7 @@ func TestAnAgentTakenBackIsNoLongerStaleOnceItReachesPaoOnANewSession(t *testing
 func TestATemporaryAgentTakenBackIsStaleApartFromItsFlag(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
 	require.NoError(t, err)
 	a, ok := agentByName(t, n, "tmp-a")
 	require.True(t, ok)

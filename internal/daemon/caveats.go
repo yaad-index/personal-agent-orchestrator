@@ -29,15 +29,10 @@ type caveatSource struct {
 	mode func(agent string) core.Mode
 }
 
-// caveats are the node-wide caveats, then those of each of the node's own
-// agents that has one now, by name. Another node's agents are that node's to
-// list.
+// caveats lists node-wide caveats followed by agent caveats in name order.
 func (c caveatSource) caveats() local.CaveatsJSON {
 	out := local.CaveatsJSON{Node: c.nodeCaveats(), Agents: []local.AgentCaveatsJSON{}}
 	for _, a := range c.reg.All() {
-		if a.Profile.Node != "" {
-			continue
-		}
 		if cs := c.agentCaveats(a); len(cs) > 0 {
 			out.Agents = append(out.Agents, local.AgentCaveatsJSON{Agent: a.Profile.Name, Caveats: cs})
 		}

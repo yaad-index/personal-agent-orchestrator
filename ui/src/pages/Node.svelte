@@ -50,7 +50,6 @@
   // from says where an agent on a backend comes from: its template, its
   // recipe, or the node hosting it.
   function from(a: BackendAgent): string {
-    if (a.node) return `on ${a.node}`;
     if (a.temporary) return a.recipe ? `recipe ${a.recipe}` : "temporary";
     return a.template ? `template ${a.template}` : "";
   }

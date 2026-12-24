@@ -55,7 +55,6 @@ func waitAsked(t *testing.T, p *Pending, n *notes) Waiting {
 func TestAMenuQuestionShowsThePaneAndEachOptionsKeys(t *testing.T) {
 	n := &notes{}
 	p := NewPending(n)
-	p.SetNode("n1")
 	var applied []Choice
 	q := Question{
 		Agent: "bee", Excerpt: "Choose a colour\n\n❯ red\n  blue", Parsed: true,
@@ -65,22 +64,22 @@ func TestAMenuQuestionShowsThePaneAndEachOptionsKeys(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- p.Ask(context.Background(), q) }()
 	w := waitAsked(t, p, n)
-	assert.Equal(t, "n1.p1", w.ID)
+	assert.Equal(t, "p1", w.ID)
 
 	asked := n.last()
 	assert.Contains(t, asked.Text, `agent "bee" is waiting on a menu`)
 	assert.Contains(t, asked.Text, "> Choose a colour\n> \n> ❯ red\n>   blue\n", "the pane, quoted line by line")
-	assert.Contains(t, asked.Text, "/pao choose n1.p1 1   red   (sends: Enter)")
-	assert.Contains(t, asked.Text, "/pao choose n1.p1 2   blue   (sends: Down Enter)")
+	assert.Contains(t, asked.Text, "/pao choose p1 1   red   (sends: Enter)")
+	assert.Contains(t, asked.Text, "/pao choose p1 2   blue   (sends: Down Enter)")
 	var commands []string
 	for _, a := range asked.Actions {
 		commands = append(commands, a.Label+"|"+a.Command)
 	}
 	assert.Equal(t, []string{
-		"1. red (Enter)|/pao choose n1.p1 1",
-		"2. blue (Down Enter)|/pao choose n1.p1 2",
-		"LEAVE IT|/pao choose n1.p1 leave",
-		"STOP|/pao choose n1.p1 stop",
+		"1. red (Enter)|/pao choose p1 1",
+		"2. blue (Down Enter)|/pao choose p1 2",
+		"LEAVE IT|/pao choose p1 leave",
+		"STOP|/pao choose p1 stop",
 	}, commands)
 
 	err := p.Answer(context.Background(), w.ID, Choice{Option: 3})
@@ -92,7 +91,7 @@ func TestAMenuQuestionShowsThePaneAndEachOptionsKeys(t *testing.T) {
 	assert.Equal(t, []Choice{{Option: 1}}, applied)
 	assert.Empty(t, p.List())
 	assert.ErrorIs(t, p.Answer(context.Background(), w.ID, Choice{Option: 0}), ErrNoSuchQuestion, "answered once")
-	assert.Equal(t, []string{"h-n1.p1=answered"}, n.settled)
+	assert.Equal(t, []string{"h-p1=answered"}, n.settled)
 }
 
 func TestAMenuThatCouldNotBeReadOffersOnlyLeaveAndStop(t *testing.T) {

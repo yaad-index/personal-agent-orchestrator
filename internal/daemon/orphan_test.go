@@ -21,7 +21,7 @@ import (
 func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "test", "", "")
+	_, err := n.client.Spawn(ctx, "fake", "test", "")
 	require.NoError(t, err)
 	workdir := filepath.Join(n.stateDir, "temp", "test")
 	require.NoError(t, os.WriteFile(filepath.Join(workdir, "notes.txt"), []byte("before the restart"), 0o600))
@@ -34,7 +34,7 @@ func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testin
 	require.NoError(t, err, "its session outlived the restart and was left running")
 	assert.FileExists(t, filepath.Join(workdir, "notes.txt"), "and its workdir, which that session works in")
 
-	_, err = n.client.Spawn(ctx, "fake", "test", "", "")
+	_, err = n.client.Spawn(ctx, "fake", "test", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pao kill test", "refused, saying how to end it")
 	assert.Contains(t, err.Error(), "409", "as a conflict")
@@ -53,7 +53,7 @@ func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testin
 	}
 	assert.Contains(t, files, "notes.txt", "what it wrote is in the harvest")
 
-	_, err = n.client.Spawn(ctx, "fake", "test", "", "")
+	_, err = n.client.Spawn(ctx, "fake", "test", "")
 	require.NoError(t, err, "the name spawns afresh")
 	assert.NoFileExists(t, filepath.Join(workdir, "notes.txt"))
 }
@@ -68,7 +68,7 @@ func TestAtStartAnAgentWhoseSessionIsGoneIsTakenBackStopped(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 	for _, name := range []string{"gone", "busy"} {
-		_, err := n.client.Spawn(ctx, "fake", name, "", "")
+		_, err := n.client.Spawn(ctx, "fake", name, "")
 		require.NoError(t, err)
 	}
 	n.stop(t)
@@ -84,7 +84,7 @@ func TestAtStartAnAgentWhoseSessionIsGoneIsTakenBackStopped(t *testing.T) {
 	busy, ok := agentByName(t, n, "busy")
 	require.True(t, ok)
 	assert.Equal(t, "running", busy.State)
-	hs, err := n.client.Harvests(ctx, "")
+	hs, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, hs, "nothing was harvested")
 }

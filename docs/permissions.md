@@ -97,7 +97,7 @@ The operator sets an agent's own mode while it runs, temporary agents included, 
 - From the command line: `pao agent mode <agent> [ask|auto|skip|plan]`.
 - Over the API: `GET` and `PUT /v1/agents/{name}/mode`, with `{"mode": "auto"}`.
 
-A configured agent's file is rewritten with its comments kept, so a restart keeps the mode. A temporary agent's record is kept the same way, so a restart takes it back in the mode it was set to. An agent on another node is set on that node.
+A configured agent's file is rewritten with its comments kept, so a restart keeps the mode. A temporary agent's record is kept the same way, so a restart takes it back in the mode it was set to.
 
 A temporary agent can be launched in a mode: **Mode** on the launch form of the **Agents** page or a recipe's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto or skip mode; an agent launching another may give ask or plan.
 
@@ -226,7 +226,7 @@ What counts as inside is where a file really is: the path is resolved through ev
 - the backend's own settings (`.claude`, anywhere in it), which could change the agent's hooks and so its gate;
 - `.git`, whose hooks run on the next git command;
 - a file with a second hard link, which may be a file outside under another name;
-- pao's own places, where a working directory holds them: its state, its configuration's directory, the profiles, agents and recipes directories, skills sources, secret files and the mesh key. An agent editing its own agent file could raise its own tags. A temporary agent's directory, which is inside pao's state, is its own.
+- pao's own places, where a working directory holds them: its state, its configuration's directory, the profiles, agents and recipes directories, skills sources and secret files. An agent editing its own agent file could raise its own tags. A temporary agent's directory, which is inside pao's state, is its own.
 
 A configured agent's working directory is whatever its file names. Give it a directory of its own: the agent owns everything in it.
 

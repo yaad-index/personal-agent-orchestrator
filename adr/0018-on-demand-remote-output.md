@@ -1,6 +1,7 @@
 # ADR 0018: On-demand remote output (Node.Watch)
 
-**Status:** Implemented
+**Status:** Superseded by ADR-0131
+**Superseded-by:** ADR-0131
 
 Extends ADR-0017.
 

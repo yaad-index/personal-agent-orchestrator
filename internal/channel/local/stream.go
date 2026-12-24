@@ -22,9 +22,7 @@ type ViewJSON struct {
 	Entries int `json:"entries,omitempty"`
 }
 
-// StreamAPI is the operator's control of how an agent's output is shown, on this
-// node's agents and, at the master, on agents of other nodes. The server calls it on
-// behalf of the operator, the only caller the bearer token identifies.
+// StreamAPI lets the operator control how agent output is shown.
 type StreamAPI interface {
 	SetStream(ctx context.Context, agent, channel string, level int) error
 	// View's action is "pause", "resume" or "backtrack".

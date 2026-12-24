@@ -56,7 +56,7 @@ const (
 	Kill Action = "kill"
 	// ReadHarvest reads a harvested slice (ADR-0006 point 4).
 	ReadHarvest Action = "read_harvest"
-	// Watch reads an agent's rendered output on demand (ADR-0018 point 6), or
+	// Watch reads an agent's rendered output on demand (ADR-0131 point 3), or
 	// changes how it is shown.
 	Watch Action = "watch"
 	// Lifecycle starts, stops or restarts a configured agent (ADR-0007).

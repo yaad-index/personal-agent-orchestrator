@@ -33,7 +33,7 @@ type claim struct {
 // claimOrigin makes the conversation in came from the origin of each agent it is
 // about to be delivered to (ADR-0029 point 2), before it is delivered: an agent may
 // answer as soon as it reads the message. A message from a source that is not a
-// channel, such as another agent or a peer node, starts a turn with no origin. It
+// channel, such as another agent, starts a turn with no origin. It
 // returns what it replaced, for settleOrigin.
 func (l *Layer) claimOrigin(in Inbound, targets []core.Profile) map[string]claim {
 	o, fromChannel := turn{at: origin{channel: in.Source, conversation: in.Conversation}}, l.HasChannel(in.Source)

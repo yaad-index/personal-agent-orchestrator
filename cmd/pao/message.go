@@ -12,7 +12,7 @@ import (
 // waiting for an answer. The agent's output goes where its stream is bound.
 type MessageCmd struct {
 	NodeFlags
-	Agent string `arg:"" help:"Agent to send to; on this node or, at the master, on another."`
+	Agent string `arg:"" help:"Agent to send to."`
 	Text  string `arg:"" help:"The message. A /pao command is run as one and its answer printed."`
 }
 

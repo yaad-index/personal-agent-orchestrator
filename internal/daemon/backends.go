@@ -48,10 +48,10 @@ func backendsOf(reg *registry.Registry, files templateLister, m *temp.Manager) f
 			}
 		}
 		for _, a := range reg.All() {
-			v := local.BackendAgentJSON{Name: a.Profile.Name, Account: a.Profile.Account, Node: a.Profile.Node, State: a.State.String()}
+			v := local.BackendAgentJSON{Name: a.Profile.Name, Account: a.Profile.Account, State: a.State.String()}
 			if a.Temp != nil {
 				v.Temporary, v.Recipe = true, a.Temp.Info.Recipe
-			} else if a.Profile.Node == "" {
+			} else {
 				v.Template = templateOf[a.Profile.Name]
 			}
 			get(a.Profile.Backend).Agents = append(get(a.Profile.Backend).Agents, v)

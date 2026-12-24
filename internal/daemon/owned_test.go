@@ -71,7 +71,6 @@ func TestAnAgentOwnsItsInboxButNotAnothersNorTheRestOfTheState(t *testing.T) {
 	require.NoError(t, os.Symlink(sibling, filepath.Join(inboxes, "a", "link.jpg")))
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "a", Workdir: filepath.Join(base, "work")}))
-	require.NoError(t, reg.Add(core.Profile{Name: "far", Node: "n2"}))
 	o := ownedFiles{roots: agentRoots(reg, inboxes), kept: []string{".claude"}, fences: func() []string { return []string{state} }}
 
 	for _, c := range []struct {
@@ -89,7 +88,6 @@ func TestAnAgentOwnsItsInboxButNotAnothersNorTheRestOfTheState(t *testing.T) {
 		{"a", filepath.Join(inboxes, "x"), false, "the inboxes' own directory"},
 		{"a", filepath.Join(state, "policy.json"), false, "the rest of pao's state"},
 		{"a", filepath.Join(inboxes, "a", "..", "b", "photo.jpg"), false, "out of its inbox by .."},
-		{"far", filepath.Join(inboxes, "far", "x"), false, "an agent of another node has no inbox here"},
 		{"nobody", filepath.Join(inboxes, "nobody", "x"), false, "an agent the node does not run"},
 	} {
 		assert.Equal(t, c.want, o.Owns(c.agent, c.path), "%s: %s %s", c.why, c.agent, c.path)

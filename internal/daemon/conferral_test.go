@@ -33,7 +33,6 @@ func (g grantsOf) Of(s access.Subject) []access.Grant { return g[s.String()] }
 func TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "boss", Tags: []string{"ha", "alice"}}))
-	require.NoError(t, reg.Add(core.Profile{Name: "far", Tags: []string{"ha"}, Node: "n2"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-a", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "one", Tags: []string{"temp", "ha", "reports"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake", OneOff: true}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "fresh", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake", OneOff: true}))
@@ -44,7 +43,6 @@ func TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs(t *testing.T) {
 	assert.Equal(t, []string{"temp", "ha"}, carries("tmp-a"), "a spawned agent: its recipe's and its spawn's")
 	assert.Equal(t, []string{"temp", "ha", "reports"}, carries("one"), "a one-off at work: its recipe's and its task's, as it was started")
 	assert.Empty(t, carries("fresh"), "a one-off before its task: nothing")
-	assert.Empty(t, carries("far"), "an agent on another node: nothing here")
 	assert.Empty(t, carries("ghost"))
 
 	m := access.Matrix{Grants: grantsOf{"operator": {{Subject: access.Operator, Kind: access.ResourceTool, Tag: "ha"}}}, Carries: carries}

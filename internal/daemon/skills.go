@@ -182,7 +182,7 @@ func (r *skillRefresher) refresh(ctx context.Context, name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, state, ok := r.reg.Lookup(name)
-	if !ok || state != core.Running || p.Node != "" {
+	if !ok || state != core.Running {
 		return
 	}
 	r.apply(ctx, p, true)

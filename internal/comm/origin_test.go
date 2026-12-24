@@ -211,19 +211,6 @@ func TestPaosOwnMessagesAreNotRoutedByAnOrigin(t *testing.T) {
 	assert.Len(t, local.texts(), 1)
 }
 
-func TestAMessageForwardedToAnotherNodeNotesTheOriginToo(t *testing.T) {
-	l, _, _ := meshLayer(t)
-	local, other := &recChannel{name: "local"}, &recChannel{name: "other"}
-	l.AddChannel(local)
-	l.AddChannel(other)
-	_, err := l.Receive(context.Background(), Inbound{Source: "local", Sender: "human", Text: "yes", ReplyQuote: "the plan", Target: byName("far")})
-	require.NoError(t, err)
-	_, err = l.Send(context.Background(), "far", core.Message{Sender: "far", Kind: core.MessageContent, Text: "ok"})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"ok"}, local.texts())
-	assert.Empty(t, other.texts())
-}
-
 // An agent may answer as soon as it reads a message, before delivery returns: the
 // answer already goes to the conversation the message came from.
 func TestAnAnswerWrittenDuringDeliveryGoesToTheNewOrigin(t *testing.T) {

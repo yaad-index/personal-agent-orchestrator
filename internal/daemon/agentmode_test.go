@@ -15,7 +15,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 // writeElsewhere is what the gate decides on agent's write outside its
@@ -133,16 +132,4 @@ func TestAConfiguredAgentsModeIsSetInItsFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), "mode: auto", "written to its file, so a restart keeps it")
 	assert.Contains(t, string(b), "# b keeps the notes", "and the rest of the file kept")
-}
-
-func TestAnAgentOnAnotherNodeHasItsModeSetThere(t *testing.T) {
-	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "far", Node: "n-b", Mode: core.ModeAuto}))
-	a := agentModer{reg: reg, view: modeView(reg, fixed(config.Orchestrator{}), func(string) bool { return true })}
-	_, err := a.SetAgentMode(context.Background(), "far", "plan")
-	assert.ErrorContains(t, err, "set its mode there")
-	_, err = a.AgentMode(context.Background(), "far")
-	assert.ErrorContains(t, err, "its mode is that node's")
-	p, _, _ := reg.Lookup("far")
-	assert.Equal(t, core.ModeAuto, p.Mode, "unchanged")
 }

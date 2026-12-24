@@ -31,7 +31,7 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 		agents: agentList{
 			{Name: "bee", Tags: []string{"ops"}, State: "running"},
 			{Name: "hidden", Tags: []string{"secret"}, State: "running"},
-			{Name: "wasp", Tags: []string{}, State: "stopped", Node: "n2"},
+			{Name: "wasp", Tags: []string{}, State: "stopped"},
 		},
 		auth: listOnly{"bee": true, "wasp": true},
 	}
@@ -49,7 +49,7 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 
 	// with modes: a mode other than ask is shown, for this node's agents only
 	c.profiles = func(n string) (core.Profile, core.State, bool) {
-		return core.Profile{Name: n, Node: map[string]string{"wasp": "n2"}[n]}, core.Running, n != "hidden"
+		return core.Profile{Name: n}, core.Running, n != "hidden"
 	}
 	c.mode = func(string) core.Mode { return core.ModeAuto }
 	got, err = c.Agents(context.Background())
@@ -58,7 +58,7 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 	for _, a := range got {
 		modes[a.Name] = a.Mode
 	}
-	assert.Equal(t, map[string]string{"bee": "auto", "hidden": "", "wasp": ""}, modes)
+	assert.Equal(t, map[string]string{"bee": "auto", "hidden": "", "wasp": "auto"}, modes)
 	c.mode = func(string) core.Mode { return core.ModeAsk }
 	got, err = c.Agents(context.Background())
 	require.NoError(t, err)
