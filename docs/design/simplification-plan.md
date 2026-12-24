@@ -517,8 +517,10 @@ Supersedes 0044, 0065 (point 3), 0075 (point 1, built-ins may ride a tag),
   the goal.
 - A second shared-task-system adapter. The connector interface from
   Phase 8 is the seam; a second implementation waits for a need.
-- Reactions and quote-by-id (ADR-0010 remainder), liveness for configured
-  agents, quiet hours. Unchanged by this plan.
+- Reactions and quote-by-id (ADR-0010 remainder), a liveness probe for
+  configured agents, quiet hours. Unchanged by this plan. Showing the
+  activity pao already records (active, idle, unused, last activity) for
+  every agent in the UI is in the milestone as a small independent item.
 
 ## 6. Order and dependencies
 
