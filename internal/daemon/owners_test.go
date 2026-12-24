@@ -210,7 +210,7 @@ func TestAChangeOfOwnerClearsWhatTheFormerOwnerBoundToTheChannel(t *testing.T) {
 		_, err := defaults.Set(k, "bee")
 		require.NoError(t, err)
 	}
-	require.NoError(t, clearChannelDefaults(defaults, chat))
+	require.NoError(t, clearChannelDefaults(defaults, chat, "bob", userIn(o.api.reg)))
 	assert.Equal(t, map[string]string{"bchat": "bee"}, defaults.Document().Defaults)
 }
 
@@ -219,10 +219,10 @@ func TestAChangeOfOwnerClearsWhatTheFormerOwnerBoundToTheChannel(t *testing.T) {
 func TestAStreamToAChannelOfAnotherOwnerIsDropped(t *testing.T) {
 	r := newStreamRig(t)
 	require.NoError(t, r.sc.SetStream("bee", "chat", 2, ""))
-	require.NoError(t, r.sc.clearChannel("local"))
+	require.NoError(t, r.sc.clearChannel("local", "bob"))
 	_, bound := r.layer.Bound("bee")
 	assert.True(t, bound, "a stream to another channel is kept")
-	require.NoError(t, r.sc.clearChannel("chat"))
+	require.NoError(t, r.sc.clearChannel("chat", "bob"))
 	_, bound = r.layer.Bound("bee")
 	assert.False(t, bound)
 	assert.Empty(t, r.sc.saved.all())
@@ -350,6 +350,51 @@ func TestAnOwnerChangeIsFinishedOnlyForTheOwnerTheNodeRuns(t *testing.T) {
 	fail = false
 	changes.finish(running, clear)
 	assert.Equal(t, []string{"chat:alice>bob"}, cleared)
+	pending, err = changes.read()
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+}
+
+// A clearing that fails again at start leaves the new owner steering the
+// channel until the next start, where it is tried again. What the new owner
+// set meanwhile is kept then: only the former owner's streams and defaults
+// are cleared (ADR-0128 point 3).
+func TestAClearingTriedAgainKeepsWhatTheNewOwnerSetSince(t *testing.T) {
+	o := newOwnedBindings(t)
+	streamsDir, defaultsDir := t.TempDir(), t.TempDir()
+	saved, err := loadSavedStreams(filepath.Join(streamsDir, "streams.json"))
+	require.NoError(t, err)
+	sc := &streamControl{layer: o.api.set.layer, reg: o.api.reg, views: newViews(), level: 1, saved: saved}
+	require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+	defaults, err := defaultagent.Open(filepath.Join(defaultsDir, "defaults.json"))
+	require.NoError(t, err)
+	_, err = defaults.Set(comm.DefaultKey("team"), "hive")
+	require.NoError(t, err)
+	changes := &ownerChanges{path: filepath.Join(t.TempDir(), ownerChangesFile)}
+	was := o.cfg.Orchestrator.Channels[0]
+	require.NoError(t, changes.begin(was, "bob"))
+	running := slices.Clone(o.cfg.Orchestrator.Channels)
+	running[0].Owner = "bob"
+
+	require.NoError(t, os.Chmod(streamsDir, 0o500))
+	changes.finish(running, clearFormerOwners(o.api.set, sc, defaults))
+	require.NoError(t, os.Chmod(streamsDir, 0o700))
+	pending, err := changes.read()
+	require.NoError(t, err)
+	require.Len(t, pending, 1, "the start's clearing failed, so it is kept")
+
+	// bob steers his channel meanwhile
+	_, err = defaults.Set("chat", "wasp")
+	require.NoError(t, err)
+	require.NoError(t, sc.SetStream("wasp", "chat", 2, ""))
+
+	changes.finish(running, clearFormerOwners(o.api.set, sc, defaults))
+	assert.Equal(t, map[string]string{"chat": "wasp"}, defaults.Document().Defaults, "alice's default on the team is cleared, bob's own kept")
+	ch, bound := sc.layer.Bound("wasp")
+	assert.True(t, bound, "bob's stream is kept")
+	assert.Equal(t, "chat", ch)
+	_, bound = sc.layer.Bound("bee")
+	assert.False(t, bound, "alice's is cleared")
 	pending, err = changes.read()
 	require.NoError(t, err)
 	assert.Empty(t, pending)

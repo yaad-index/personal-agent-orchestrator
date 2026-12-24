@@ -27,8 +27,8 @@ func TestPaoFinishesAnUnfinishedChangeOfOwnerAsItStarts(t *testing.T) {
 		_, err = defaults.Set("chat", "bee")
 		require.NoError(t, err)
 		was := cfg.Orchestrator.Channels[0]
-		was.Owner = "bob"
-		b, err := json.Marshal([]ownerChange{{Was: was, Owner: "alice"}})
+		cfg.Orchestrator.Channels[0].Owner = "bob"
+		b, err := json.Marshal([]ownerChange{{Was: was, Owner: "bob"}})
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(state, ownerChangesFile), b, 0o600))
 	}, func(o *Options) { o.Adapters = fakeTable(built) })
@@ -36,7 +36,7 @@ func TestPaoFinishesAnUnfinishedChangeOfOwnerAsItStarts(t *testing.T) {
 
 	defaults, err := defaultagent.Open(filepath.Join(n.stateDir, defaultsFile))
 	require.NoError(t, err)
-	assert.Empty(t, defaults.Document().Defaults, "what was set on the channel before its owner changed is cleared")
+	assert.Empty(t, defaults.Document().Defaults, "what alice set on the channel before bob took it is cleared")
 	pending, err := (&ownerChanges{path: filepath.Join(n.stateDir, ownerChangesFile)}).read()
 	require.NoError(t, err)
 	assert.Empty(t, pending, "and the change is forgotten")

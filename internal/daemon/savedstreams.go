@@ -106,13 +106,14 @@ func (c *streamControl) notOwners(agent, channel string) error {
 	return ownAgent(agent, p.User, "channel "+channel, owner)
 }
 
-// clearChannel drops every agent's stream to channel, kept or not: once the
-// channel has another owner, each was of its former owner's user (ADR-0128
-// point 3).
-func (c *streamControl) clearChannel(channel string) error {
+// clearChannel drops each stream to channel, kept or not, of an agent not of
+// owner's user, its new owner (ADR-0128 point 3). Only the former owner's are
+// dropped, so one the new owner made since, before a clearing tried again at
+// a later start, is kept.
+func (c *streamControl) clearChannel(channel, owner string) error {
 	for _, a := range c.reg.All() {
 		agent := a.Profile.Name
-		if cur, ok := c.layer.Bound(agent); !ok || cur != channel {
+		if cur, ok := c.layer.Bound(agent); !ok || cur != channel || a.Profile.User == owner {
 			continue
 		}
 		if err := c.saved.forget(agent); err != nil {

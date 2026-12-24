@@ -104,9 +104,9 @@ func clearFormerOwners(standing *bindingSet, streams *streamControl, defaults *d
 		if err := standing.clearChannel(was, owner); err != nil {
 			return err
 		}
-		if err := streams.clearChannel(was.Name); err != nil {
+		if err := streams.clearChannel(was.Name, owner); err != nil {
 			return err
 		}
-		return clearChannelDefaults(defaults, was)
+		return clearChannelDefaults(defaults, was, owner, userIn(streams.reg))
 	}
 }
