@@ -186,6 +186,9 @@ func checkLoginFile(home string) error {
 // Ready requires an operator-reviewed gate even if the pane briefly shows
 // a prompt before review, or the operator skips the hook review menu.
 func (a Adapter) Ready(p core.Profile, l backend.Launch) bool {
+	if p.Provisioned && !recipeGateReady(p, l) {
+		return false
+	}
 	if !a.Reviewed(p) || !memoryMatches(p, l) {
 		return false
 	}

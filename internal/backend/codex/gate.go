@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"time"
 
@@ -50,4 +51,36 @@ func gateDefinition(p core.Profile, l backend.Launch) ([]byte, error) {
 			"PreToolUse": []any{map[string]any{"matcher": ".*", "hooks": []any{hook}}},
 		},
 	})
+}
+
+// RecipePolicy installs the operator's gate as the only hook source in a
+// confined recipe. The policy belongs to this launch, never the host.
+func RecipePolicy(p core.Profile, l backend.Launch) (*backend.SystemPolicy, error) {
+	g, err := launchGate(p, l)
+	if err != nil {
+		return nil, err
+	}
+	// A JSON string uses TOML-compatible escapes for quotes and control bytes.
+	command, err := json.Marshal(g.command)
+	if err != nil {
+		return nil, err
+	}
+	return &backend.SystemPolicy{Path: "/etc/codex/requirements.toml", Data: []byte(fmt.Sprintf(`allow_managed_hooks_only = true
+[features]
+hooks = true
+[[hooks.PreToolUse]]
+matcher = ".*"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = %s
+timeout = %d
+`, command, g.timeout))}, nil
+}
+
+func recipeGateReady(p core.Profile, l backend.Launch) bool {
+	if l.PolicyMounted == nil {
+		return false
+	}
+	policy, err := RecipePolicy(p, l)
+	return err == nil && l.PolicyMounted(*policy)
 }
