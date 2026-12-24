@@ -316,7 +316,10 @@ trust_level = "trusted"
 	base := preflight + " &&\nexec " + launch + " --strict-config --no-alt-screen"
 	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
 	start := backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}
-	if p.AssignedHome && l.MCPURL != "" {
+	if p.Provisioned && l.MCPURL == "" {
+		return zero, errors.New("recipe requires a confined MCP project")
+	}
+	if (p.AssignedHome || p.Provisioned) && l.MCPURL != "" {
 		local := fmt.Sprintf(`[mcp_servers.%s]
 url = %q
 bearer_token_env_var = %q
@@ -329,6 +332,12 @@ required = true
 		start.Project = &backend.ProjectSettings{
 			Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)},
 			RecipeMasks: []string{".agents"}, Command: base,
+		}
+		if p.Provisioned {
+			start.Project.Policy, err = RecipePolicy(p, l)
+			if err != nil {
+				return zero, err
+			}
 		}
 	}
 	return start, nil

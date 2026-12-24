@@ -18,6 +18,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 )
@@ -66,17 +67,8 @@ func TestNativeRecipeSettings(t *testing.T) {
 	// Replace the interactive command with a local inspection process.
 	inspect := "exec " + backend.ShellQuote(bin) + " app-server"
 	start.Project.Command = inspect
-	// The fixture tests policy placement independently of the interactive hook.
-	policy := &backend.SystemPolicy{Path: "/etc/codex/requirements.toml", Data: []byte(`allow_managed_hooks_only = true
-[features]
-hooks = true
-[[hooks.PreToolUse]]
-matcher = ".*"
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = "false"
-timeout = 1
-`)}
+	policy, err := codex.RecipePolicy(p, l)
+	require.NoError(t, err)
 	start.Project.Policy = policy
 	for _, tc := range []struct {
 		name   string
@@ -123,11 +115,18 @@ timeout = 1
 				require.Len(t, listed.Data[0].Hooks, 1)
 				hook := listed.Data[0].Hooks[0]
 				require.Equal(t, "preToolUse", hook.EventName)
-				require.Equal(t, "false", hook.Command)
+				require.Equal(t, "false || exit 2", hook.Command)
 				require.Equal(t, policy.Path, hook.SourcePath)
 				require.True(t, hook.Enabled && hook.IsManaged)
 			} else {
-				require.Empty(t, listed.Data[0].Hooks)
+				// Some CLI versions list the private home hook before review.
+				// The control must never report a managed or project hook.
+				require.LessOrEqual(t, len(listed.Data[0].Hooks), 1)
+				for _, h := range listed.Data[0].Hooks {
+					require.False(t, h.IsManaged)
+					require.Equal(t, filepath.Join(p.Transcript.Path, "live", "hooks.json"), h.SourcePath)
+					require.Equal(t, "false || exit 2", h.Command)
+				}
 			}
 			_, err = os.Lstat("/etc/codex")
 			require.ErrorIs(t, err, os.ErrNotExist)

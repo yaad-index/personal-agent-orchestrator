@@ -447,3 +447,25 @@ func TestTerminalLimitRequiresTurnIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []time.Time{time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, reports)
 }
+
+func TestRecipeGateRequiresExactLivePolicy(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	p.Provisioned = true
+	l.Hook = "pao hook --agent=\"reviewer\""
+	require.False(t, recipeGateReady(p, l))
+	policy, err := RecipePolicy(p, l)
+	require.NoError(t, err)
+	require.Contains(t, string(policy.Data), `command = "pao hook --agent=\"reviewer\" || exit 2"`)
+	require.Contains(t, string(policy.Data), "allow_managed_hooks_only = true")
+	l.PolicyMounted = func(want backend.SystemPolicy) bool {
+		return want.Path == policy.Path && string(want.Data) == string(policy.Data)
+	}
+	require.True(t, recipeGateReady(p, l))
+	l.HookTimeout += time.Second
+	require.False(t, recipeGateReady(p, l))
+	l.HookTimeout -= time.Second
+	l.Hook = ""
+	require.False(t, recipeGateReady(p, l))
+	l.Hook = "other hook"
+	require.False(t, recipeGateReady(p, l))
+}
