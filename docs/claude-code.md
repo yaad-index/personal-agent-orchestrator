@@ -49,20 +49,11 @@ for it at each start.
 
 ## 2. Choose how it signs in
 
-Every Claude Code agent on the node runs as the service user and shares
-that user's home, so they all share one sign-in. Choose **one** of these.
+Every Claude Code agent keeps its history, settings and caches in a home
+of its own, under the service user's `~/.pao.claude`, so no agent sees the
+service user's own `~/.claude` or a sign-in kept there. pao gives each agent
+its sign-in from an account, configured once. Choose **one** of these.
 
-- **The CLI's own login.** As the service user, in a private terminal:
-
-  ```sh
-  claude auth login
-  claude auth status --text
-  ```
-
-  `claude auth login` signs in to a Claude subscription. Add `--console`
-  for Anthropic Console (API billing) instead. Complete the browser step
-  yourself. The login is kept under `~/.claude` in the service user's home
-  and refreshed by Claude Code.
 - **An account login token.** Run `claude setup-token` once and put the
   token it prints in a secret file readable only by the service user (0600).
   Name it on a `claude-subscription` account, with `deliver: direct` or
@@ -71,6 +62,9 @@ that user's home, so they all share one sign-in. Choose **one** of these.
   covers every field, its expiry and renewal. An agent on such an account
   does not start while the service user's home holds a CLI login or a
   saved API key, so remove those once the token is in place.
+- **An API key.** Give it as a secret put into calls to `api.anthropic.com`
+  in `ANTHROPIC_API_KEY`, carried by the agents' tag, as
+  [secrets](tasks.md#secrets) describes.
 
 Never paste a token or the login file into a chat, and never copy it into
 an agent's working directory.
@@ -107,10 +101,14 @@ prompts:
 - With no `inherit`, the agent loads none of the service user's own
   instructions, MCP servers, skills, settings or memory, only the
   template's and pao's. List the ones it should load, for example
-  `inherit: [instructions]`. The user's own MCP servers and skills load
-  only with `settings` inherited too. Only the sandbox keeps the user's
-  skills out of an agent that inherits `settings` without `skills`, so
-  `pao config check` refuses that list for an agent set unconfined.
+  `inherit: [instructions]`. What it inherits is shown, read-only, in the
+  agent's own home: `settings.json` and `plugins` for `settings`, `skills`
+  and `commands` for `skills`, `CLAUDE.md` for `instructions`. The user's
+  own skills load only with `settings` inherited too, and `pao config
+  check` refuses `settings` without `skills` for an agent set unconfined.
+  A template can't inherit `mcp`: Claude Code keeps the user's own MCP
+  servers among the rest of its state, which an agent's own home doesn't
+  share, so name them in pao's config instead.
 - `instructions` names the file in the working directory where pao
   lists the skills and mounted folders the agent's tags give it. Put the
   agent's role there too.
@@ -162,14 +160,11 @@ user: alice
 tags: [alice]
 workdir: /srv/agents/helper
 mode: ask
-transcript:
-  path: /home/pao/.claude/projects/-srv-agents-helper
 ```
 
-Claude Code writes the transcripts under the service user's
-`~/.claude/projects/`, in a directory named after the workdir with every
-character that is not a letter or a digit replaced by `-`. Use the real
-absolute home path, not `~`.
+Leave `transcript.path` out: pao derives it, as Claude Code writes an
+agent's transcripts in the agent's own home. A path under the service
+user's `~/.claude/projects/` is refused, as no agent writes there.
 
 The operator reaches an agent only through a grant. If no grant of yours
 covers `helper`, by its name or one of its tags, grant it on the running node:
@@ -245,8 +240,8 @@ The last command shows the mode in effect. If it says the agent was not
 started confined, it still asks. A tag with a stricter mode wins over the
 agent's own. Stopping the agent ends its conversation.
 
-A sandboxed agent sees its workdir, its inbox, `~/.claude` and
-`~/.claude.json`, and none of the rest of the service user's home. It
+A sandboxed agent sees its workdir, its inbox and its own Claude Code home,
+and none of the rest of the service user's home. It
 reaches the network only through its own proxy.
 
 ## Configured and temporary agents
@@ -279,6 +274,6 @@ ends it and harvests its workdir.
 | The start refuses with a login error | With an account login token, remove the file or setting the error names from the service user's home. |
 | `claude` is not found | Install it on the service's `PATH`, then restart the service. |
 | The agent waits on a question in its terminal | Check that `profile_defaults` or the template turns off `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode`. |
-| No reply reaches the chat | Compare `transcript.path` with the directory under `~/.claude/projects/` that Claude Code made for the workdir. |
+| No reply reaches the chat | Remove `transcript.path` from the agent's file, so pao derives it in the agent's own home. |
 | The agent shows **stale link** after a pao restart | It has lost pao's tools until it restarts. Run `pao agent restart helper`, which starts a new conversation ([running.md](running.md#what-a-restart-keeps-and-what-it-doesnt)). |
 | Auto mode still asks | The agent was not started sandboxed, or it is set unconfined. Stop and start it ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)). |

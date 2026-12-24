@@ -21,9 +21,11 @@ import (
 // TestContract runs the real Claude Code CLI once and checks that the
 // transcript it writes is still what this package reads: the file is where
 // TranscriptDir says, every line parses, and a prompt and its answer come back
-// as message entries. It spends one short model call, so it is opt-in:
+// as message entries. It runs in an agent's own home, with the login an agent
+// is given in CLAUDE_CODE_OAUTH_TOKEN, and spends one short model call, so it
+// is opt-in:
 //
-//	go test -tags contract ./internal/backend/claudecode
+//	CLAUDE_CODE_OAUTH_TOKEN=... go test -tags contract ./internal/backend/claudecode
 //
 // A failure here means a Claude Code upgrade changed the transcript format; fix
 // the reader (and profile defaults) before the upgrade reaches an agent
@@ -33,19 +35,23 @@ func TestContract(t *testing.T) {
 	if err != nil {
 		t.Skip("claude CLI not installed")
 	}
-	home, err := os.UserHomeDir()
-	require.NoError(t, err)
+	if os.Getenv(LoginEnv) == "" {
+		t.Skip(LoginEnv + " not set: an agent's own home holds no login, so it is given this one")
+	}
+	home := t.TempDir()
 
 	// A fresh working directory gives a fresh transcript directory.
 	cwd, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
+	own, err := Adapter{}.HarnessHome(core.Profile{Name: "contract", Workdir: cwd}, home)
+	require.NoError(t, err)
 	dir := TranscriptDir(home, cwd)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "-p", "Reply with exactly the single word: pong")
 	cmd.Dir = cwd
+	cmd.Env = append(os.Environ(), own.Env...)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "claude -p failed: %s", out)
 

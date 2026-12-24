@@ -146,6 +146,46 @@ type SessionHomer interface {
 	SessionBinds(p core.Profile, home string) (rw, ro []string)
 }
 
+// HarnessHomer is an adapter that gives each agent its backend's own home, its
+// history, settings and caches its alone, in place of the node user's
+// (ADR-0130 point 2).
+type HarnessHomer interface {
+	// HarnessHome makes p's own home ready under home, the node user's, and
+	// says where it is.
+	HarnessHome(p core.Profile, home string) (HarnessHome, error)
+}
+
+// HarnessHome is an agent's own home for its backend.
+type HarnessHome struct {
+	// Dir is the home, written by the agent alone.
+	Dir string
+	// Env tells the backend to keep its state in Dir.
+	Env []string
+	// Shown are the node user's own files the agent reads in Dir, read-only,
+	// as its profile inherits them. Each is there on the host.
+	Shown []Shown
+	// Managed are every path in Dir the user's files may be shown at, shown
+	// now or not: what pao left at one is cleared before each start.
+	Managed []string
+}
+
+// Shown puts the node user's file or directory From at At, in an agent's own
+// home.
+type Shown struct {
+	From, At string
+}
+
+// HarnessHome is p's own home for its backend, ok false where its adapter
+// gives none.
+func (t Table) HarnessHome(p core.Profile, home string) (HarnessHome, bool, error) {
+	h, ok := t[p.Backend].(HarnessHomer)
+	if !ok {
+		return HarnessHome{}, false, nil
+	}
+	hh, err := h.HarnessHome(p, home)
+	return hh, true, err
+}
+
 // HomeBinds returns what p's backend needs of home, nothing where its adapter
 // keeps nothing there.
 func (t Table) HomeBinds(p core.Profile, home string) (rw, ro []string) {

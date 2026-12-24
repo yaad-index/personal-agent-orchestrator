@@ -6,8 +6,8 @@ import (
 )
 
 // TranscriptDir is the directory Claude Code writes the transcripts of sessions
-// started in cwd: <home>/.claude/projects/<cwd with every character that is not
-// a letter or digit replaced by '-'>. A profile may give this directory as its
+// started in cwd: projects/<cwd with every character that is not a letter or
+// digit replaced by '-'> in the agent's own home, ConfigDir. A profile may give this directory as its
 // transcript path; the live transcript is the newest .jsonl file in it. The
 // contract test pins this layout.
 func TranscriptDir(home, cwd string) string {
@@ -18,5 +18,5 @@ func TranscriptDir(home, cwd string) string {
 		}
 		return '-'
 	}, cwd)
-	return filepath.Join(home, ".claude", "projects", enc)
+	return filepath.Join(ConfigDir(home, cwd), "projects", enc)
 }

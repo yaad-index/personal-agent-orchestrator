@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -22,7 +23,7 @@ func profileText(name, extra string) string {
 		"transcript:\n  path: /tmp/t\n" + extra
 }
 
-const ccTemplate = "backend: claude-code\ninherit: [instructions, mcp, skills, settings, memory]\n" +
+const ccTemplate = "backend: claude-code\ninherit: [instructions, skills, settings, memory]\n" +
 	"startup:\n  command: run\n  ready_pattern: READY\n  ready_timeout: 5s\n" +
 	"transcript:\n  format: claude-code\n"
 
@@ -229,7 +230,7 @@ func TestADraftIsAProfileTheNodeWouldLoadAndNothingIsWritten(t *testing.T) {
 	assert.Equal(t, "/srv/agents/notes", p.Workdir)
 	assert.Equal(t, "run", p.Startup.Command, "the template's, the node's only Claude Code one")
 	home, _ := os.UserHomeDir()
-	assert.Equal(t, filepath.Join(home, ".claude", "projects", "-srv-agents-notes"), p.Transcript.Path, "where Claude Code keeps that directory's transcripts")
+	assert.Equal(t, filepath.Join(claudecode.ConfigDir(home, "/srv/agents/notes"), "projects", "-srv-agents-notes"), p.Transcript.Path, "where Claude Code keeps that directory's transcripts, in the agent's own home")
 	assert.Contains(t, text, "# notes: an agent run on template cc.")
 	entries, _ := os.ReadDir(dir)
 	assert.Empty(t, entries)

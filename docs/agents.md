@@ -25,8 +25,6 @@ profile: claude-code-sonnet
 user: alice
 tags: [home, alice]
 workdir: /srv/agents/notes
-transcript:
-  path: /home/pao/.claude/projects/-srv-agents-notes
 ```
 
 For Claude Code and Codex, omit both `workdir` and `transcript.path` to let pao assign the agent a private working directory under `state_dir/homes`. Pao creates it on first launch. The same user and agent name reuse that directory across stops, restarts and template changes. Changing the owner or name selects a different directory. Removing an agent file leaves the directory on disk. A later agent with the same user and name will see its contents.

@@ -14,11 +14,12 @@ import (
 // sessionLabel distinguishes successive agents with the same name. Only
 // a digest goes into the tmux environment. Changes to ordinary startup
 // options still take effect at the next explicit restart (ADR-0051).
-func sessionLabel(p core.Profile) string {
+func sessionLabel(p core.Profile, marks ...string) string {
 	fields := []string{p.Name, p.User, p.Backend, p.Workdir, p.Account, p.WorkspaceID}
 	if p.LoginOwner != "" {
 		fields = append(fields, p.LoginOwner)
 	}
+	fields = append(fields, marks...)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(fields, "\x00"))))
 }
 
