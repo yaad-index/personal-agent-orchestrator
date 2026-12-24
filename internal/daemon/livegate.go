@@ -36,7 +36,7 @@ func perConfig[T any](live *config.Live, make func(config.Orchestrator) T) func(
 	}
 }
 
-// tempThresholds gives what flags a temporary agent idle or unused, from the
+// tempThresholds gives what flags an agent idle or unused, from the
 // configuration in effect.
 func tempThresholds(o orchestrator) func() registry.Thresholds {
 	return func() registry.Thresholds {

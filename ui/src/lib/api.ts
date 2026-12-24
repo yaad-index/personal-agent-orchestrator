@@ -56,6 +56,8 @@ export interface Agent {
   tags: string[];
   backend: string;
   state: string;
+  flag: "active" | "idle" | "unused" | "stopped";
+  last_activity?: string;
   temporary: boolean;
   // user is the person the agent belongs to
   user?: string;

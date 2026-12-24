@@ -1060,7 +1060,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
 		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
-		local.WithNode(nodeInfo(cfg.Orchestrator.Node, reg, modes, defaultTools))}, localOpts...)...)
+		local.WithNode(nodeInfo(cfg.Orchestrator.Node, reg, modes, defaultTools, mgr.Thresholds))}, localOpts...)...)
 	if err != nil {
 		return err
 	}
@@ -1087,7 +1087,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		tokens:   tokens,
 		files:    tokenFiles,
 		follow:   rt.Output(),
-		running:  func(agent string) error { return reg.SetState(agent, core.Running) },
+		running:  reg.Adopt,
 		egress:   egressPl,
 	}.adopt(ctx, cfg.Profiles)
 	if err != nil {
