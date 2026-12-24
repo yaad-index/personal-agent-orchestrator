@@ -472,6 +472,15 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if _, err := m.reclaim(ctx, name); err != nil {
 		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
 	}
+	if prior, ok := m.Book.get(name); ok && prior.Cleanup {
+		if !m.spent(ctx, name) {
+			return core.Profile{}, fmt.Errorf("cleanup pending for %q", name)
+		}
+		m.forget(name)
+		if m.Recorded(name) {
+			return core.Profile{}, fmt.Errorf("cleanup pending for %q", name)
+		}
+	}
 	if prof.RecipeLogin {
 		if _, err := os.Lstat(prof.Transcript.Path); !errors.Is(err, os.ErrNotExist) {
 			return core.Profile{}, fmt.Errorf("private state for %q already exists or is inaccessible", name)
@@ -827,11 +836,22 @@ func extraTags(recipe, asked []string) ([]string, error) {
 // dropped is only logged: it names an agent with no session, so the next start
 // harvests what is left of it, or drops it when nothing is (ADR-0093).
 func (m *Manager) forget(name string) {
-	if rec, ok := m.Book.get(name); ok && rec.Profile.RecipeLogin && m.ReleaseLogin != nil {
+	if rec, ok := m.Book.get(name); ok && rec.Profile.RecipeLogin {
+		if !rec.Cleanup {
+			rec.Cleanup = true
+			if err := m.Book.put(rec); err != nil {
+				slog.Warn("could not record pending recipe cleanup", "agent", name, "error", err)
+				return
+			}
+		}
+		if m.ReleaseLogin == nil {
+			return
+		}
 		p := rec.Profile
 		p.WorkspaceID, p.LoginOwner = rec.WorkspaceID, rec.LoginOwner
 		if err := m.ReleaseLogin(p); err != nil {
-			slog.Warn("private recipe state needs operator cleanup", "agent", name, "error", err)
+			slog.Warn("private recipe cleanup will be retried", "agent", name, "error", err)
+			return
 		}
 	}
 	if err := m.Book.drop(name); err != nil {

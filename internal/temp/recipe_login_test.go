@@ -106,4 +106,22 @@ workdir:
 	require.NoDirExists(t, left.Transcript.Path)
 	starter.fail = false
 	e.spawn(t, "left")
+	m.ReleaseLogin = func(core.Profile) error { return errors.New("temporary cleanup failure") }
+	_, err = m.Kill(ctx, KillRequest{Name: "left", Requester: access.Operator})
+	require.NoError(t, err)
+	require.DirExists(t, left.Transcript.Path)
+	m.Book, err = LoadBook(path)
+	require.NoError(t, err)
+	require.True(t, m.Recorded("left"))
+	_, ok, err := m.Restore("left")
+	require.Error(t, err)
+	require.False(t, ok)
+	_, err = m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "left", Requester: access.Operator})
+	require.ErrorContains(t, err, "cleanup pending")
+	m.ReleaseLogin = a.ReleaseRecipe
+	m.ReclaimOrphans(ctx)
+	require.False(t, m.Recorded("left"))
+	require.NoDirExists(t, left.Transcript.Path)
+	require.FileExists(t, login)
+	e.spawn(t, "left")
 }

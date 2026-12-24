@@ -191,6 +191,9 @@ func (m *Manager) Restore(name string) (p core.Profile, ok bool, err error) {
 	lock := m.lockFor(name)
 	lock.Lock()
 	defer lock.Unlock()
+	if rec.Cleanup {
+		return core.Profile{}, false, errors.New("recipe cleanup pending")
+	}
 	if err := m.restoreLogin(&rec); err != nil {
 		return core.Profile{}, false, err
 	}
@@ -211,7 +214,7 @@ func (m *Manager) RestoreStopped(ctx context.Context) []string {
 	var out []string
 	for _, name := range m.Book.names() {
 		rec, ok := m.Book.get(name)
-		if !ok || rec.Info.OneOff {
+		if !ok || rec.Cleanup || rec.Info.OneOff {
 			continue
 		}
 		if _, _, known := m.Registry.Lookup(name); known {

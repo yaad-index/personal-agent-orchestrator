@@ -340,5 +340,21 @@ func (a Adapter) ReleaseRecipe(p core.Profile) error {
 	if err := checkOwner(p); err != nil {
 		return err
 	}
-	return os.RemoveAll(dir)
+	// Keep the ownership proof until every private file has been removed.
+	// A partial failure must still be verifiable on the next attempt.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() != "owner" {
+			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "owner")); err != nil {
+		return err
+	}
+	return os.Remove(dir)
 }
