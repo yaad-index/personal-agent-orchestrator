@@ -42,7 +42,10 @@ func noticesAfterStop(t *testing.T, n *node) []string {
 }
 
 func TestARestartedPaoTakesBackARunningAgentAsItWas(t *testing.T) {
-	n := startNode(t, map[string]string{"a": ""})
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Temp.UnusedAfter = time.Nanosecond
+		cfg.Orchestrator.Temp.IdleAfter = time.Nanosecond
+	})
 	_, err := n.client.Post(context.Background(), "human", "hi", "name", "a")
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human]: hi", n.next(t).Text)
@@ -50,6 +53,10 @@ func TestARestartedPaoTakesBackARunningAgentAsItWas(t *testing.T) {
 	token := agentToken(t, n, "a")
 
 	n.restart(t)
+
+	a, ok := nodeAgent(t, n, "a")
+	require.True(t, ok)
+	assert.Equal(t, "idle", a.Flag, "an adopted session counts as used before its next delivery")
 
 	assert.Equal(t, pid, panePID(t, n, "a"), "the agent was not started again")
 	assert.Equal(t, token, agentToken(t, n, "a"), "it keeps the token it was started with")
