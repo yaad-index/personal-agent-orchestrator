@@ -140,14 +140,6 @@ export interface Budget {
   unknown?: string;
   retrying?: string;
   headroom: boolean;
-  // override is the operator's budget override, while one holds: it stands
-  // in for the figure only while state is "fault".
-  override?: BudgetOverride;
-}
-
-export interface BudgetOverride {
-  set_at: string;
-  until: string;
 }
 
 export interface Profile {
@@ -735,15 +727,6 @@ export async function harvestFileBytes(id: string, path: string): Promise<ArrayB
   await mustBeOK(res);
   return res.arrayBuffer();
 }
-// addHarvestFile adds a file to a harvest, at a path it has no file at.
-export async function addHarvestFile(id: string, path: string, data: Blob): Promise<Harvest> {
-  const res = await fetch(harvestFileURL(id, path), { method: "PUT", credentials: "same-origin", headers: { "X-Pao-UI": "1" }, body: data });
-  await mustBeOK(res);
-  return res.json();
-}
-export const deleteHarvestFile = (id: string, path: string) => call<Harvest>("DELETE", harvestFileURL(id, path));
-// labelHarvest names a harvest; an empty label takes its name away.
-export const labelHarvest = (id: string, label: string) => call<Harvest>("PATCH", `/v1/harvests/${encodeURIComponent(id)}`, { label });
 export const rejected = () => call<Rejected[]>("GET", "/v1/inbound/rejected");
 
 export interface WatchLine {

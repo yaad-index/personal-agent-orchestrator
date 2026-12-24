@@ -27,9 +27,7 @@ refresh and pao does not poll the provider.
 | `pao version` | Print the build version. |
 | `pao run <config>` | Run the node. |
 | `pao config check <config>` | Check the configuration, every template, agent and recipe, and every channel's options, as a start would. |
-| `pao config migrate <config>` | Convert an older configuration, keeping each original beside it. |
 | `pao recipes list <config>` | List the recipes to spawn from. |
-| `pao recipes pull <config> <url>` | Pull a set of recipes from a git repository. |
 | `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
 
 **Agents.**
@@ -80,7 +78,7 @@ refresh and pao does not poll the provider.
 |---|---|
 | `pao tasks list\|show\|create\|cancel\|resume\|comment\|edit\|release\|accept\|priority\|promote` | Make and look after tasks ([tasks.md](tasks.md)). |
 | `pao triggers list\|show\|set\|remove\|fire\|resume\|key\|accept` | Make and look after triggers ([tasks.md](tasks.md#triggers)). |
-| `pao budget show\|override\|clear` | Show each account's budget and available window reset times, and override an unreadable one for a while ([budget.md](budget.md)). |
+| `pao budget show` | Show each account's budget and available window reset times ([budget.md](budget.md)). |
 
 `pao hook` is the backend's gate hook, which pao sets up for each agent. It is not for running by hand. It asks the gate for the agent whose token is in `PAO_AGENT_TOKEN`, so run outside a session pao started it is refused, and setting `PAO_AGENT` does not change who is asking.
 

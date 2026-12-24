@@ -2,6 +2,7 @@ package temp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,21 +106,23 @@ func TestASeedFromAChangedHarvestSaysWhatTheOperatorChanged(t *testing.T) {
 	e := seedEnv(t, func(e *env) {
 		e.store = harvest.New(filepath.Join(filepath.Dir(e.prov.Root), "harvest"), nil, harvest.WithClock(func() time.Time { return *e.now }))
 	})
-	h := harvestOf(t, e, "writer-a1b2c3", "writer", map[string]string{"notes.md": "run", "old.md": "stale"})
-	_, err := e.store.AddFile(access.Operator, h.ID, "brief.md", strings.NewReader("from the operator"))
+	// Simulate a manifest saved by a version that allowed curation.
+	h := harvestOf(t, e, "writer-a1b2c3", "writer", map[string]string{"notes.md": "run", "brief.md": "from the operator"})
+	h.Changes = []harvest.Change{
+		{Op: harvest.ChangeAdd, Path: "brief.md", Time: *e.now},
+		{Op: harvest.ChangeDelete, Path: "old.md", Time: *e.now},
+		{Op: harvest.ChangeLabel, Label: "curated", Time: e.now.Add(time.Hour)},
+	}
+	data, err := json.Marshal(h)
 	require.NoError(t, err)
-	cur, err := e.store.DeleteFile(access.Operator, h.ID, "old.md")
-	require.NoError(t, err)
-	*e.now = e.now.Add(time.Hour)
-	_, err = e.store.SetLabel(access.Operator, h.ID, "curated")
-	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(e.prov.Root), "harvest", h.ID, "manifest.json"), data, 0600))
 
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "writer", Name: "w1", Seed: h.ID, Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Equal(t, "from the operator", readFile(t, filepath.Join(p.Workdir, "brief.md")), "the harvest as it stands")
 	assert.NoFileExists(t, filepath.Join(p.Workdir, "old.md"))
 	instr := readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
-	assert.Contains(t, instr, "with the operator's changes since, the last at "+cur.Changes[1].Time.Format(time.RFC3339)+": added brief.md; deleted old.md.")
+	assert.Contains(t, instr, "with the operator's changes since, the last at "+h.Changes[1].Time.Format(time.RFC3339)+": added brief.md; deleted old.md.")
 	assert.NotContains(t, instr, "as it left it")
 }
 

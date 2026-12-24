@@ -53,8 +53,8 @@ type Orchestrator struct {
 	// resolved against the directory of the orchestrator config.
 	ProfilesDir string `yaml:"profiles_dir"`
 	// RecipesDir holds recipes for temporary agents (ADR-0006 point 5): *.yaml
-	// files directly in it and in each set directory pulled from a git
-	// repository. A relative path is resolved against the directory of the
+	// files directly in it and in each set directory. A relative path
+	// is resolved against the directory of the
 	// orchestrator config. Default: recipes under the state dir.
 	RecipesDir string `yaml:"recipes_dir"`
 	// StateDir holds pao's own state (the message store). A relative path is
@@ -92,10 +92,6 @@ type Orchestrator struct {
 	// Empty, the default, means no task does. Configure the deny rules for a
 	// tag's tools before listing it.
 	UnattendedTags []string `yaml:"unattended_tags"`
-	// RemovedCommandGrants is the command_grants key ADR-0074 point 5
-	// removed: a tag's exec block and the hosts map hold what it did, and a
-	// configuration still naming it is refused, never run without it.
-	RemovedCommandGrants yaml.Node `yaml:"command_grants"`
 	// Hosts are the hosts the exec tool reaches, by user@address (ADR-0074
 	// point 3): how pao connects to each. A tag's exec block names the hosts
 	// it reaches, and the commands it may run there (point 2).
@@ -132,9 +128,6 @@ type Orchestrator struct {
 	// Bindings are the standing bindings: who follows an agent besides the
 	// conversation it is answering (ADR-0029 point 3).
 	Bindings []Binding `yaml:"bindings"`
-	// RemovedGovernor is the governor key ADR-0048 removed with the governor:
-	// a configuration still naming it is refused, never run without it.
-	RemovedGovernor yaml.Node `yaml:"governor"`
 	// Accounts are the accounts the node's agents draw on (ADR-0015 point 3,
 	// ADR-0035). A profile names one by its name.
 	Accounts []Account `yaml:"accounts"`
@@ -289,9 +282,6 @@ type Budget struct {
 	// NotifyAfter is how many reads in a row must fail before the operator is
 	// told the account is at fault. Default 5.
 	NotifyAfter int `yaml:"notify_after"`
-	// OverrideFor is how long the operator's budget override on an account
-	// lasts when the operator gives no time (ADR-0108). Default 1h.
-	OverrideFor time.Duration `yaml:"override_for"`
 }
 
 // The budget defaults.
@@ -300,7 +290,6 @@ const (
 	DefaultBudgetMaxStale = 15 * time.Minute
 	DefaultBudgetRecheck  = time.Minute
 	DefaultBudgetNotify   = 5
-	DefaultBudgetOverride = time.Hour
 )
 
 // Account returns the account named name.
@@ -1068,7 +1057,7 @@ type ToolMatch struct {
 
 // ErrUndescribedRed is a red group that names something and says nothing of
 // what allowing it does (ADR-0114 point 5).
-var ErrUndescribedRed = errors.New("a red group needs a description: what allowing what it names does, in plain words (ADR-0114); `pao config migrate <config>` gives each red group a node already had one")
+var ErrUndescribedRed = errors.New("a red group needs a description: what allowing what it names does, in plain words (ADR-0114)")
 
 // names reports whether the group names anything.
 func (d DangerGroup) names() bool {
@@ -1348,12 +1337,6 @@ func load(path string, override *Managed) (*Config, error) {
 			return nil, fmt.Errorf("%s: unattended_tags: tag %q must be lowercase letters, digits, '-' or '_'", path, t)
 		}
 	}
-	if !o.RemovedCommandGrants.IsZero() {
-		return nil, fmt.Errorf("%s: %w", path, ErrRemovedCommandGrants)
-	}
-	if !o.RemovedGovernor.IsZero() {
-		return nil, fmt.Errorf("%s: %w", path, ErrRemovedGovernor)
-	}
 	if err := validateHosts(o.Hosts, ThisNode(), o); err != nil {
 		return nil, fmt.Errorf("%s: hosts: %w", path, err)
 	}
@@ -1525,12 +1508,6 @@ func load(path string, override *Managed) (*Config, error) {
 	}
 	if o.Budget.NotifyAfter < 0 {
 		return nil, fmt.Errorf("%s: budget.notify_after must be positive", path)
-	}
-	if o.Budget.OverrideFor == 0 {
-		o.Budget.OverrideFor = DefaultBudgetOverride
-	}
-	if o.Budget.OverrideFor < 0 {
-		return nil, fmt.Errorf("%s: budget.override_for must be positive", path)
 	}
 
 	dir := o.ProfilesDir

@@ -540,7 +540,7 @@ platform binaries, install the standalone native CLI on the node PATH.
 
 - **Upgrading Claude**. Keep the existing split template and agent files.
   Run the config check before and after the upgrade. If it reports the
-  old combined format, run `pao config migrate pao.yaml` and check again.
+  old combined format, split the files with pao 0.22.0 before upgrading.
   Legacy hook commands missing a backend name now fail closed. Restart
   those agents to regenerate the hook. Named Claude hooks need no rewrite.
 - **Tool exclusion error**. Check node defaults. The Codex template's

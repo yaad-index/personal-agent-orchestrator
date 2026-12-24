@@ -145,8 +145,7 @@ func (m Manifest) Summary() string {
 
 // Store is the harvest store rooted at one directory.
 type Store struct {
-	// mu keeps a change to a harvest whole: a manifest is read, changed and
-	// written under it, and read while no change is half done.
+	// mu keeps deletion from racing readers of a harvest.
 	mu       sync.RWMutex
 	root     string
 	auth     access.Authorizer

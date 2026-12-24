@@ -31,8 +31,6 @@ var (
 	ErrForbidden = errors.New("forbidden")
 	// ErrBusy is a 429: the node is doing as much of this as it allows.
 	ErrBusy = errors.New("busy")
-	// ErrTooBig is a 413: what was sent would take something over its limits.
-	ErrTooBig = errors.New("too big")
 )
 
 // AgentJSON is one temporary agent as listed.
@@ -117,11 +115,6 @@ type TempAPI interface {
 	Harvest(ctx context.Context, id string) (harvest.Manifest, error)
 	HarvestFile(ctx context.Context, id, path string) ([]byte, error)
 	DeleteHarvest(ctx context.Context, id string) error
-	// AddHarvestFile, DeleteHarvestFile and LabelHarvest change one of this
-	// node's harvests, and return it as it is now.
-	AddHarvestFile(ctx context.Context, id, path string, r io.Reader) (harvest.Manifest, error)
-	DeleteHarvestFile(ctx context.Context, id, path string) (harvest.Manifest, error)
-	LabelHarvest(ctx context.Context, id, label string) (harvest.Manifest, error)
 }
 
 // WithTemp serves the temporary-agent routes.
@@ -141,9 +134,6 @@ func (s *Server) registerTemp(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/harvests/{id}", s.auth(s.getHarvest))
 	mux.HandleFunc("GET /v1/harvests/{id}/file", s.auth(s.getHarvestFile))
 	mux.HandleFunc("DELETE /v1/harvests/{id}", s.auth(s.deleteHarvest))
-	mux.HandleFunc("PUT /v1/harvests/{id}/file", s.auth(s.addHarvestFile))
-	mux.HandleFunc("DELETE /v1/harvests/{id}/file", s.auth(s.deleteHarvestFile))
-	mux.HandleFunc("PATCH /v1/harvests/{id}", s.auth(s.labelHarvest))
 }
 
 func tempStatus(err error) int {
@@ -160,8 +150,6 @@ func tempStatus(err error) int {
 		return http.StatusBadGateway
 	case errors.Is(err, ErrBusy):
 		return http.StatusTooManyRequests
-	case errors.Is(err, ErrTooBig):
-		return http.StatusRequestEntityTooLarge
 	default:
 		return http.StatusInternalServerError
 	}
@@ -300,50 +288,6 @@ func (s *Server) deleteHarvest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// addHarvestFile adds the request's body as a file of the harvest, at the
-// path the query names.
-func (s *Server) addHarvestFile(w http.ResponseWriter, r *http.Request) {
-	body := http.MaxBytesReader(w, r.Body, harvest.MaxBytes)
-	m, err := s.temp.AddHarvestFile(r.Context(), r.PathValue("id"), r.URL.Query().Get("path"), body)
-	if errors.As(err, new(*http.MaxBytesError)) {
-		writeError(w, http.StatusRequestEntityTooLarge, harvest.ErrTooBig.Error())
-		return
-	}
-	if err != nil {
-		writeError(w, tempStatus(err), err.Error())
-		return
-	}
-	writeJSON(w, http.StatusCreated, m)
-}
-
-func (s *Server) deleteHarvestFile(w http.ResponseWriter, r *http.Request) {
-	m, err := s.temp.DeleteHarvestFile(r.Context(), r.PathValue("id"), r.URL.Query().Get("path"))
-	if err != nil {
-		writeError(w, tempStatus(err), err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, m)
-}
-
-// HarvestLabelJSON names a harvest; an empty label takes its name away.
-type HarvestLabelJSON struct {
-	Label *string `json:"label"`
-}
-
-func (s *Server) labelHarvest(w http.ResponseWriter, r *http.Request) {
-	var req HarvestLabelJSON
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&req); err != nil || req.Label == nil {
-		writeError(w, http.StatusBadRequest, "a change to a harvest sets its label")
-		return
-	}
-	m, err := s.temp.LabelHarvest(r.Context(), r.PathValue("id"), *req.Label)
-	if err != nil {
-		writeError(w, tempStatus(err), err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, m)
-}
-
 // --- client ---
 
 func (c *Client) do(ctx context.Context, method, path string, body any, want int, out any) error {
@@ -479,38 +423,4 @@ func (c *Client) DeleteHarvest(ctx context.Context, id string) error {
 
 func harvestFilePath(id, path string) string {
 	return "/v1/harvests/" + url.PathEscape(id) + "/file?path=" + url.QueryEscape(path)
-}
-
-// AddHarvestFile adds data as the file at path of a harvest of this node.
-func (c *Client) AddHarvestFile(ctx context.Context, id, path string, data []byte) (harvest.Manifest, error) {
-	var out harvest.Manifest
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.URL+harvestFilePath(id, path), bytes.NewReader(data))
-	if err != nil {
-		return out, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	resp, err := c.http().Do(req)
-	if err != nil {
-		return out, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusCreated {
-		return out, apiError(resp)
-	}
-	return out, json.NewDecoder(resp.Body).Decode(&out)
-}
-
-// DeleteHarvestFile deletes the file at path from a harvest of this node.
-func (c *Client) DeleteHarvestFile(ctx context.Context, id, path string) (harvest.Manifest, error) {
-	var out harvest.Manifest
-	err := c.do(ctx, http.MethodDelete, harvestFilePath(id, path), nil, http.StatusOK, &out)
-	return out, err
-}
-
-// LabelHarvest names a harvest of this node; an empty label takes its name
-// away.
-func (c *Client) LabelHarvest(ctx context.Context, id, label string) (harvest.Manifest, error) {
-	var out harvest.Manifest
-	err := c.do(ctx, http.MethodPatch, "/v1/harvests/"+url.PathEscape(id), HarvestLabelJSON{Label: &label}, http.StatusOK, &out)
-	return out, err
 }

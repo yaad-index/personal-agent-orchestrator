@@ -925,7 +925,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
 		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)
 	}
-	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithBudgetOverrides(budgetOverrides{book: book, def: cfg.Orchestrator.Budget.OverrideFor, now: time.Now}))
+	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)))
 	ownerChangesAt := &ownerChanges{path: filepath.Join(cfg.Orchestrator.StateDir, ownerChangesFile)}
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {

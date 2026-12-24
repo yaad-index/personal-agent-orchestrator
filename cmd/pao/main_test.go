@@ -60,7 +60,7 @@ func TestConfigCheckRunsAgainstALoadableConfig(t *testing.T) {
 	assert.Error(t, ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}.Run(), "a duplicate agent name fails the check")
 }
 
-func TestAnOldProfileFailsTheCheckAndMigrateConvertsItOnce(t *testing.T) {
+func TestAnOldProfileFailsTheCheck(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	path := filepath.Join(dir, "pao.yaml")
@@ -69,14 +69,7 @@ func TestAnOldProfileFailsTheCheckAndMigrateConvertsItOnce(t *testing.T) {
 
 	err := ConfigCheckCmd{Path: path}.Run()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "pao config migrate")
-
-	require.NoError(t, ConfigMigrateCmd{Path: path}.Run())
-	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "loads once converted")
-	kept, err := os.ReadFile(filepath.Join(dir, "profiles", "a.yaml.pre-0065"))
-	require.NoError(t, err)
-	assert.Equal(t, oldProfile, string(kept), "the original is kept as it was")
-	require.NoError(t, ConfigMigrateCmd{Path: path}.Run(), "a second run finds nothing to do")
+	assert.Contains(t, err.Error(), "ADR-0065")
 }
 
 func TestConfigCheckValidatesEachProvidersAdapterOptions(t *testing.T) {

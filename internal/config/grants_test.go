@@ -73,8 +73,7 @@ func TestTheRemovedCommandGrantsKeyIsRefusedByName(t *testing.T) {
 	} {
 		_, err := loadNode(t, conf)
 		require.Error(t, err, conf)
-		assert.ErrorIs(t, err, ErrRemovedCommandGrants, conf)
-		assert.ErrorContains(t, err, "command_grants: this key was removed", conf)
+		assert.ErrorContains(t, err, "field command_grants not found", conf)
 	}
 }
 
@@ -187,8 +186,7 @@ func TestTheRemovedGovernorKeyIsRefusedByName(t *testing.T) {
 	} {
 		_, err := loadNode(t, conf)
 		require.Error(t, err, conf)
-		assert.ErrorIs(t, err, ErrRemovedGovernor, conf)
-		assert.ErrorContains(t, err, "governor: this key was removed", conf)
+		assert.ErrorContains(t, err, "field governor not found", conf)
 	}
 	_, err := loadNode(t, "")
 	require.NoError(t, err, "a node with no governor key loads")

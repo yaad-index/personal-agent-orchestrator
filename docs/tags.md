@@ -51,17 +51,12 @@ tags:
 - **A task-admin tag** has `task_admin: true` in its bundle (ADR-0071). An agent carrying it sees the tasks you may see and may cancel them; see [tasks.md](tasks.md#an-agent-that-looks-after-tasks).
 - **A tag no bundle defines** is empty: it carries nothing. Owner tags such as `alice`, and `main`, need no entry. An empty one may still be written (`alice: {}`) to document it.
 - **Names:** a tag may not reuse an agent's name.
-- **Upgrading:** an agent used to reach a tool only by a grant, so carrying a tag starts to give its bundle's tools when you upgrade. pao converts once, and won't start until it has. `pao config migrate` turns each `agent:X → tool-tag B` grant into the tag `B` on agent X's file and removes the grant: X keeps exactly the tools it had. It refuses, listing each:
-  - a grant of one tool by name to an agent, which has no tag to become: put the tool in a tag's bundle and the tag on the agent, or revoke it;
-  - a grant to an agent that has no file here, such as a temporary agent long gone: revoke it;
-  - a tag an agent or recipe already carries that would now give tools nothing granted before. Rename the tag or the bundle, or confirm it with `--confer <agent-or-recipe>:<tag>`.
-
-  Once nothing is left, it records the conversion as `tags-0065` in the state directory, and pao starts. A node with nothing to convert records it at its first start. If the state directory is lost, the check runs again at the next start.
-- **Per-tool tags:** a config that still lists `tags:` under an upstream tool stops pao at start. `pao config migrate` moves each such tag into a bundle that lists the tool, keeping the config's other settings and comments, and leaves the original as `pao.yaml.pre-0065`. Every tool keeps exactly the tags it had.
+- **Upgrading older grants:** If startup reports that a tag would confer new tools, review each affected agent and recipe. Complete the conversion with pao 0.22.0 before upgrading. Keep the resulting `tags-0065` marker in the state directory. A node with nothing to convert creates its own marker.
+- **Per-tool tags:** Move each upstream tool’s `tags:` entries into bundles that list the tool.
 
 A tag's groups are danger groups like the node's ([permissions.md](permissions.md#an-agents-permission-mode)), naming the tag's own tools by their pao-side names, and programs. A group binds what it names for every caller, whichever tag gives the tool, and its name is the tag's own: `power` on a tag is a group of its own, and never stands for the node's or pao's `power`. So a tag only ever raises a level.
 
-A tag no longer holds deny and ask rules. A configuration that still gives a tag a `policy:` is refused at start; `pao config migrate <config>` turns each tag's rules into red groups, `denied` and `asked`, so what was refused or asked is asked in every mode, and keeps the original beside it as `.pre-0114`. To refuse a call outright, put a deny rule in the node's policy file ([tasks.md](tasks.md), "Running unattended").
+A tag no longer holds deny and ask rules. A configuration that still gives a tag a `policy:` is refused at start. Replace those rules with red danger groups to ask in every mode. To refuse a call outright, put a deny rule in the node's policy file ([tasks.md](tasks.md), "Running unattended").
 
 Use [`pao reload`](running.md#reloading-the-configuration) after editing the tag registry. Settings read on each call take effect on the next call. Mounts and other launch settings take effect the next time the agent starts.
 
