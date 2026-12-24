@@ -138,6 +138,10 @@ type Options struct {
 	// Unsandboxed runs every agent outside the sandbox. It is for pao's own
 	// tests, which have no pao binary to sandbox with; pao never sets it.
 	Unsandboxed bool
+	// ServerEnvKept, when set, stands for paneEnvKept: what of pao's
+	// environment the agents' tmux server is given. It is for pao's own tests,
+	// whose stand-in harnesses read what the test sets; pao never sets it.
+	ServerEnvKept func(name string) bool
 	// ConfigPath is the orchestrator config the node was loaded from. Set, the
 	// management UI may change the channels of the file pao manages beside it
 	// (ADR-0055); empty, it shows and changes none.
@@ -540,7 +544,16 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				slog.Warn("could not close an agent's egress", "agent", agent, "error", err)
 			}
 		}))
-	term := tmux.New(tmux.WithSocket(cfg.Orchestrator.TmuxSocket))
+	// Agents run under a tmux server with only the environment paneEnvKept
+	// keeps, not pao's: a server left by an earlier run is brought to the same.
+	kept := paneEnvKept
+	if opts.ServerEnvKept != nil {
+		kept = opts.ServerEnvKept
+	}
+	term := tmux.New(tmux.WithSocket(cfg.Orchestrator.TmuxSocket), tmux.WithEnv(serverEnv(os.Environ(), kept)))
+	if err := term.KeepOnlyEnv(ctx, kept); err != nil {
+		return fmt.Errorf("clear the agents' tmux server's environment: %w", err)
+	}
 	plane := control.New(term, append(ctlOpts, control.WithMessagePrefix(cfg.Orchestrator.MessagePrefix))...)
 
 	reuse := func(ctx context.Context, p core.Profile) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -316,4 +317,47 @@ func TestRespawnDuringPasteStopsSubmission(t *testing.T) {
 	_, err = d.run(ctx, nil, "respawn-pane", "-k", "-t", p.target, "cat")
 	require.NoError(t, err)
 	require.Error(t, <-done)
+}
+
+// paneEnviron is the environment of the process in agent's pane.
+func paneEnviron(t *testing.T, d *Driver, agent string) string {
+	t.Helper()
+	out, err := d.run(context.Background(), nil, "display-message", "-p", "-t", exact(agent)+":", "#{pane_pid}")
+	require.NoError(t, err)
+	b, err := os.ReadFile("/proc/" + strings.TrimSpace(string(out)) + "/environ")
+	require.NoError(t, err)
+	return strings.ReplaceAll(string(b), "\x00", "\n")
+}
+
+// TestAServerStartedWithAnEnvironmentHoldsOnlyThat pins WithEnv: a session
+// started on the server it starts inherits the environment it was given and
+// its own variables, and nothing of the process that runs tmux.
+func TestAServerStartedWithAnEnvironmentHoldsOnlyThat(t *testing.T) {
+	t.Setenv("PAO_TEST_LEAK", "from-the-parent")
+	d := newDriver(t)
+	d.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "PAO_TEST_KEPT=kept"}
+	require.NoError(t, d.NewSession(context.Background(), "a", "", "sleep 30", []string{"PAO_TEST_OWN=own"}))
+	env := paneEnviron(t, d, "a")
+	assert.Contains(t, env, "PAO_TEST_KEPT=kept\n")
+	assert.Contains(t, env, "PAO_TEST_OWN=own\n", "the session's own variables still reach it")
+	assert.NotContains(t, env, "PAO_TEST_LEAK", "nothing of the parent's environment")
+}
+
+// TestKeepOnlyEnvScrubsAServerStartedBefore pins KeepOnlyEnv: a server
+// started with the whole environment, as one left by an earlier pao, gives a
+// later session only what keep names.
+func TestKeepOnlyEnvScrubsAServerStartedBefore(t *testing.T) {
+	t.Setenv("PAO_TEST_LEAK", "from-before")
+	d := newDriver(t)
+	require.NoError(t, d.NewSession(context.Background(), "old", "", "sleep 30", nil))
+	require.Contains(t, paneEnviron(t, d, "old"), "PAO_TEST_LEAK=from-before", "the server holds the whole environment")
+
+	require.NoError(t, d.KeepOnlyEnv(context.Background(), func(name string) bool { return name == "PATH" || name == "HOME" }))
+	require.NoError(t, d.NewSession(context.Background(), "new", "", "sleep 30", nil))
+	env := paneEnviron(t, d, "new")
+	assert.NotContains(t, env, "PAO_TEST_LEAK")
+	assert.Contains(t, env, "PATH=")
+
+	other := New(WithSocket(fmt.Sprintf("pao-test-none-%d", time.Now().UnixNano())))
+	assert.NoError(t, other.KeepOnlyEnv(context.Background(), func(string) bool { return false }), "no server is nothing to do")
 }

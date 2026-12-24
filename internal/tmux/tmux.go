@@ -36,6 +36,10 @@ type Driver struct {
 	// it, so the terminal has taken the paste before the key arrives.
 	settle time.Duration
 
+	// env, when set, is the whole environment every tmux command runs with,
+	// so a server this driver starts has that and nothing of pao's own.
+	env []string
+
 	mu         sync.Mutex
 	pasteLocks map[string]*sync.Mutex
 }
@@ -48,6 +52,12 @@ func WithSocket(name string) Option { return func(d *Driver) { d.socket = name }
 
 // WithBinary sets the tmux executable.
 func WithBinary(path string) Option { return func(d *Driver) { d.bin = path } }
+
+// WithEnv sets the whole environment (KEY=value entries) tmux is run with. A
+// server it starts holds only that, and every session inherits it.
+func WithEnv(env []string) Option {
+	return func(d *Driver) { d.env = append([]string{}, env...) }
+}
 
 // WithPasteSettle sets the pause between a paste and its submitting Enter.
 func WithPasteSettle(dur time.Duration) Option { return func(d *Driver) { d.settle = dur } }
@@ -80,6 +90,31 @@ func (d *Driver) NewSession(ctx context.Context, agent, dir, command string, env
 	args = append(args, command, ";", "set-option", "-F", "-t", exact(agent)+":", "@pao-pane", paneIdentity)
 	_, err := d.run(ctx, nil, args...)
 	return err
+}
+
+// KeepOnlyEnv unsets every variable of a running server's global environment
+// that keep does not name, so a session started later does not inherit it. A
+// server started before pao ran with its own environment still holds pao's
+// earlier one until this. No server running is nothing to do.
+func (d *Driver) KeepOnlyEnv(ctx context.Context, keep func(name string) bool) error {
+	out, err := d.run(ctx, nil, "show-environment", "-g")
+	if err != nil {
+		if isNoSession(err) {
+			return nil
+		}
+		return err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		name, _, _ := strings.Cut(line, "=")
+		name = strings.TrimPrefix(name, "-")
+		if name == "" || keep(name) {
+			continue
+		}
+		if _, err := d.run(ctx, nil, "set-environment", "-g", "-u", name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // HasSession reports whether the agent's session exists.
@@ -280,6 +315,9 @@ func isNoSession(err error) bool {
 
 func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, d.bin, append([]string{"-L", d.socket}, args...)...)
+	if d.env != nil {
+		cmd.Env = d.env
+	}
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
