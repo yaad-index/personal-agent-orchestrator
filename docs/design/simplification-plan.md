@@ -156,7 +156,10 @@ status drift. Phase 1: S1 and S2 are built (#812: every agent sandboxed
 where the node can, the home view for all of them, `unconfined: true` only
 in a configured agent's own file, no node-wide switch); #810 shipped a
 stopgap for the hidden-home mount bug that S5 removes again. Phase 2: PR 1
-is done (#813, the Codex managed-worker path and ADR-0124 withdrawn).
+is done (#813, the Codex managed-worker path and ADR-0124 withdrawn) and
+so is PR 2 (#814: the mesh, its protobuf, grpc and the protoc CI step are
+gone; ADR-0131 "each pao instance runs independently" supersedes 0013,
+0017, 0018 and 0054 and is Proposed pending the operator's acceptance).
 ADR-0128 parts 1 and 2 merged (#796, #797) ahead of Phase 4. Everything
 else below is as planned.
 
@@ -219,7 +222,7 @@ and node addresses are blocked; the trade is named in the umbrella ADR and
 in `docs/permissions.md`, with an `egress_lan` example). Codex: S1 and S5 apply as far as the
 adapter can honour them; `docs/codex.md` states what it cannot.
 
-### Phase 2. Remove what does not serve the goals (M, deletion) — PR 1 done, #813
+### Phase 2. Remove what does not serve the goals (M, deletion) — PR 1 done #813, PR 2 done #814
 
 In this order, each its own PR:
 
