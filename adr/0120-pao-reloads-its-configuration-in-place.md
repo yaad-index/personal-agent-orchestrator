@@ -1,6 +1,6 @@
 # ADR 0120: pao reloads its configuration in place
 
-**Status:** Accepted
+**Status:** Implemented for `pao reload` and SIGHUP. Channel changes and changes to registered agent definitions still need a daemon restart. See [running pao](../docs/running.md#reloading-the-configuration).
 
 **Builds on:** 0051 (an agent outlives the daemon; what lived only in the old process is lost, and the loss is stated), 0055 and 0082 (settings managed from the UI, and which need a restart), 0065 and 0068 (tags, templates, recipes, and tags read afresh at an agent's next call), 0106 and 0114 (danger groups). **Relates to:** #507, #508.
 

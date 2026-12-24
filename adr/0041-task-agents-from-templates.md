@@ -1,6 +1,8 @@
 # ADR 0041: Task-agents are ephemeral instances of templates, not standing peers
 
-**Status:** Partially implemented; amended by ADR-0068
+**Status:** Superseded by ADR-0130
+
+**Superseded-by:** [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md).
 
 ## Context
 

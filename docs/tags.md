@@ -64,7 +64,7 @@ A tag's groups are danger groups like the node's ([permissions.md](permissions.m
 
 A tag no longer holds deny and ask rules. A configuration that still gives a tag a `policy:` is refused at start; `pao config migrate <config>` turns each tag's rules into red groups, `denied` and `asked`, so what was refused or asked is asked in every mode, and keeps the original beside it as `.pre-0114`. To refuse a call outright, put a deny rule in the node's policy file ([tasks.md](tasks.md), "Running unattended").
 
-The registry is read at start: a change to it applies when pao restarts. Reloading it in place is not built yet ([#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507)).
+Use [`pao reload`](running.md#reloading-the-configuration) after editing the tag registry. Settings read on each call take effect on the next call. Mounts and other launch settings take effect the next time the agent starts.
 
 ### An MCP server
 

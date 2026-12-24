@@ -1,6 +1,8 @@
 # ADR 0043: The memory driver, storing and retrieving what an agent or template remembers
 
-**Status:** Proposed (not built)
+**Status:** Superseded by ADR-0130
+
+**Superseded-by:** [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md).
 
 ## Context
 

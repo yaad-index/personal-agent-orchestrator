@@ -1,6 +1,6 @@
 # ADR 0127: A trusted operator's agents may reuse one native login
 
-**Status:** Accepted
+**Status:** Implemented
 
 **Supersedes:** [0123](0123-subscription-authorization-for-temporary-agents.md) (its no-go for a shared native login and its release gates are lifted; see below). **Builds on:** 0122, 0033, 0004, 0040, 0041. **Relates to:** 0124 (Proposed), #773, #599, #637, #701, #596, #604.
 

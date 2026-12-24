@@ -12,12 +12,12 @@ Every action carries a danger level, and an agent runs in one of four modes, whi
 | **auto** | run | ask | ask |
 | **skip** | run | run | ask |
 
-- **ask**, the default: the action goes to the judge, if there is one, then to the operator, as it always has. No judge is built yet ([#521](https://github.com/yaad-index/personal-agent-orchestrator/issues/521)), so the operator is asked.
+- **ask**, the default, sends the remaining decisions directly to the operator.
 - **auto**, for an operator who is there: green runs unasked; yellow and red are asked.
 - **skip**, for an operator who is away: green and yellow run unasked; red is asked, and denied once `ask_timeout` passes with no answer.
 - **plan**: only a read runs. This is pao's gate, not a backend's own plan mode. Every other action of the agent's own, and pao's tools on files, are refused with the reason, even one an allow rule, a remembered "always", a task or its own working directory would let run. pao's other tools and its exec tool are gated by their level as in ask mode.
 
-A deny rule and an ask rule come first, in every mode. Then a red action is put to you, in every mode, ahead of an allow rule, a remembered "always" and a task's standing authorization: you answer it for this once, nothing is remembered, and the same action is asked again next time. A green or yellow action goes through what it always has (an allow rule, a remembered "always", a task's standing authorization, the agent's own files, the grants of an exec call, a read), and the mode decides what is left. An "ask" in the table is ask mode's road: the judge, then you.
+A deny rule and an ask rule come first, in every mode. Then a red action is put to you, in every mode, ahead of an allow rule, a remembered "always" and a task's standing authorization: you answer it for this once, nothing is remembered, and the same action is asked again next time. A green or yellow action goes through what it always has (an allow rule, a remembered "always", a task's standing authorization, the agent's own files, the grants of an exec call, a read), and the mode decides what is left. An "ask" in the table means pao asks you directly.
 
 What is red and yellow is the node's to set, in named groups, each with a level (ADR-0106). An action no group names is green. Several groups may share a level.
 
