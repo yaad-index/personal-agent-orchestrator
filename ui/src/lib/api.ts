@@ -945,8 +945,9 @@ export interface Invitation {
   secret?: string;
 }
 
-// Grant is one grant of the access matrix: "operator" or "agent:<name>" given
-// one agent or tool by name, or every one that carries a tag (ADR-0012).
+// Grant is one grant of the access matrix: "operator", "person:<name>" or
+// "agent:<name>" given one agent or tool by name, or every one that carries a
+// tag (ADR-0012).
 export interface Grant {
   subject: string;
   kind: string;

@@ -320,7 +320,7 @@ func (h *handler) ReceiveFromChannel(_ context.Context, in comm.ChannelInbound) 
 	res := h.res
 	// As the layer does: a command that addresses an agent or a tag says so.
 	if res.Delivery != nil && command.Is(in.Text) {
-		res.Addressed = command.Run(context.Background(), nil, command.Caller{Operator: true}, in.Text).Address
+		res.Addressed = command.Run(context.Background(), nil, command.Caller{By: command.By{Operator: true}}, in.Text).Address
 	}
 	return res, h.err
 }

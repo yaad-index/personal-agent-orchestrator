@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	pb "github.com/yaad-index/personal-agent-orchestrator/internal/mesh/meshpb"
 )
 
@@ -139,7 +140,7 @@ func TestANodeKeepsAViewForItsViewerAndTheMasterIsTheOneItNames(t *testing.T) {
 	ctx := context.Background()
 	node := asMaster(t, f, "n-b")
 
-	_, err := node.SetStream(ctx, &pb.StreamRequest{RequestId: "s1", Agent: "bee", Channel: "local", Level: 2, Viewer: "alice"})
+	_, err := node.SetStream(ctx, &pb.StreamRequest{RequestId: "s1", Agent: "bee", Channel: "local", Level: 2, Viewer: "alice", Person: "alice"})
 	require.NoError(t, err)
 	_, err = node.View(ctx, &pb.ViewRequest{RequestId: "v1", Viewer: "bob", Agent: "bee", Action: pb.ViewAction_VIEW_ACTION_PAUSE})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "bob cannot pause alice's view")
@@ -150,9 +151,9 @@ func TestANodeKeepsAViewForItsViewerAndTheMasterIsTheOneItNames(t *testing.T) {
 	_, err = node.View(ctx, &pb.ViewRequest{RequestId: "v4", Viewer: "alice", Agent: "bee"})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err), "an action is required")
 
-	_, err = node.SetStream(ctx, &pb.StreamRequest{RequestId: "s2", Agent: "ghost", Channel: "local"})
+	_, err = node.SetStream(ctx, &pb.StreamRequest{RequestId: "s2", Agent: "ghost", Channel: "local", Person: "alice"})
 	assert.Equal(t, codes.NotFound, status.Code(err))
-	_, err = node.SetStream(ctx, &pb.StreamRequest{RequestId: "s3", Agent: "bee", Channel: "nowhere"})
+	_, err = node.SetStream(ctx, &pb.StreamRequest{RequestId: "s3", Agent: "bee", Channel: "nowhere", Person: "alice"})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
@@ -161,4 +162,40 @@ func TestAViewRequestForAnAgentNoNodeHoldsIsNotFound(t *testing.T) {
 	err := b.client.View(context.Background(), "nobody", "pause", 0, 0)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404")
+}
+
+// The master binds an agent of another node for its own owner, and that node
+// judges it as them (ADR-0128 point 3): alice, who owns the master, cannot bind
+// bob's agent to bob's channel on bob's node, though bob may there.
+func TestTheMasterBindsOnAnotherNodeOnlyWhatItsOwnerCould(t *testing.T) {
+	f := newMeshFixture(t, "n-a", "n-b")
+	a := f.startWith(t, "n-a", nil, nil)
+	b := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Node = "n-b"
+		cfg.Orchestrator.Owner = "bob"
+		cfg.Orchestrator.MeshKey = f.keys["n-b"]
+		cfg.Orchestrator.MeshListen = f.lns["n-b"].Addr().String()
+		cfg.Mesh = f.doc
+		for i := range cfg.Profiles {
+			cfg.Profiles[i].User, cfg.Profiles[i].Tags = "bob", []string{"team", "bob"}
+		}
+	}, func(o *Options) { o.MeshListener = f.lns["n-b"] })
+	directoryHas(t, a, "n-b", 1)
+	ctx := context.Background()
+	_, err := b.client.Post(ctx, "human", "hi", "name", "bee")
+	require.NoError(t, err)
+	assert.Equal(t, "echo: [human]: hi", b.next(t).Text)
+
+	err = a.client.SetStream(ctx, "bee", "local", 2)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "400", "alice binding bob's agent to bob's channel")
+	appendLine(t, b, "bee", `{"type":"assistant","uuid":"tc1","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}`)
+	quiet(t, b, 400*time.Millisecond, "nothing was bound")
+
+	require.NoError(t, b.client.SetStream(ctx, "bee", "local", 2), "bob binds it at his own node")
+	appendLine(t, b, "bee", `{"type":"assistant","uuid":"tc2","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"pwd"}}]}}`)
+	assert.Contains(t, b.next(t).Text, "tool Bash")
+	err = a.client.SetStream(ctx, "bee", "", 0)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "400", "and alice lets nothing go from his channel")
 }

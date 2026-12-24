@@ -36,6 +36,8 @@ type fakeOps struct {
 	mode AgentMode
 	// link is what BrowserLink returns.
 	link BrowserLink
+	// by is who each operation that is told was run by.
+	by []By
 }
 
 func (f *fakeOps) Agents(context.Context) ([]Agent, error) {
@@ -43,17 +45,20 @@ func (f *fakeOps) Agents(context.Context) ([]Agent, error) {
 	return f.agents, f.err
 }
 
-func (f *fakeOps) SetStream(_ context.Context, agent, channel string, level int) error {
+func (f *fakeOps) SetStream(_ context.Context, by By, agent, channel string, level int) error {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, strings.Join([]string{"stream", agent, channel, itoa(level)}, "|"))
 	return f.err
 }
 
-func (f *fakeOps) View(_ context.Context, agent, action string) error {
+func (f *fakeOps) View(_ context.Context, by By, agent, action string) error {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "view|"+agent+"|"+action)
 	return f.err
 }
 
-func (f *fakeOps) Log(_ context.Context, agent, action string) error {
+func (f *fakeOps) Log(_ context.Context, by By, agent, action string) error {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "log|"+agent+"|"+action)
 	return f.err
 }
@@ -68,7 +73,8 @@ func (f *fakeOps) Choose(_ context.Context, id, choice string) error {
 	return f.err
 }
 
-func (f *fakeOps) Bind(_ context.Context, b Binding) (Binding, error) {
+func (f *fakeOps) Bind(_ context.Context, by By, b Binding) (Binding, error) {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, strings.Join([]string{"bind", b.Agent, b.Stream, b.To, b.Level, b.Prefix}, "|"))
 	if b.Stream == "" {
 		b.Stream = "stdout"
@@ -77,12 +83,14 @@ func (f *fakeOps) Bind(_ context.Context, b Binding) (Binding, error) {
 	return b, f.err
 }
 
-func (f *fakeOps) Unbind(_ context.Context, b Binding) (Binding, error) {
+func (f *fakeOps) Unbind(_ context.Context, by By, b Binding) (Binding, error) {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, strings.Join([]string{"unbind", b.Agent, b.Stream, b.To}, "|"))
 	return b, f.err
 }
 
-func (f *fakeOps) Bindings(_ context.Context, agent string) ([]Binding, error) {
+func (f *fakeOps) Bindings(_ context.Context, by By, agent string) ([]Binding, error) {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "bindings|"+agent)
 	return f.bindings, f.err
 }
@@ -111,7 +119,8 @@ func (f *fakeOps) Kill(_ context.Context, name string, noCollect bool) (Killed, 
 	return f.killed, f.err
 }
 
-func (f *fakeOps) File(_ context.Context, agent, path string) (File, error) {
+func (f *fakeOps) File(_ context.Context, by By, agent, path string) (File, error) {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "file|"+agent+"|"+path)
 	return f.file, f.err
 }
@@ -129,8 +138,10 @@ func (f *fakeOps) Mode(_ context.Context, agent, mode string) (AgentMode, error)
 func itoa(n int) string { return string(rune('0' + n)) }
 
 var (
-	operator = Caller{Channel: "tg", Operator: true}
-	other    = Caller{Channel: "tg"}
+	operator = Caller{Channel: "tg", By: By{Person: "alice", Operator: true}}
+	other    = Caller{Channel: "tg", By: By{Person: "carol"}}
+	// owner is a person who is not the operator and owns a channel.
+	owner = Caller{Channel: "tg", By: By{Person: "bob"}, OwnsAChannel: true}
 )
 
 func TestIs(t *testing.T) {
@@ -167,8 +178,8 @@ func TestHelpIsFilteredByWhoAsks(t *testing.T) {
 	}
 	some := Help(other)
 	for _, s := range table {
-		if s.operator {
-			assert.NotContains(t, some, Prefix+" "+s.word+" ", "help for a non-operator lists %q", s.word)
+		if s.who != whoAnyone {
+			assert.NotContains(t, some, Prefix+" "+s.word+" ", "help for a non-operator who owns no channel lists %q", s.word)
 		} else {
 			assert.Contains(t, some, usage(s))
 		}
@@ -302,13 +313,34 @@ func TestOnlyTheOperatorAnswersAMenu(t *testing.T) {
 
 func TestOperatorCommandsRefusedAsUnknown(t *testing.T) {
 	for _, s := range table {
-		if !s.operator {
+		if s.who == whoAnyone {
 			continue
 		}
 		ops := &fakeOps{}
 		got := Run(context.Background(), ops, other, "/pao "+s.word)
 		assert.Empty(t, ops.calls, s.word)
 		assert.Equal(t, strings.ReplaceAll(Run(context.Background(), ops, other, "/pao nosuchword").Reply, "nosuchword", s.word), got.Reply, s.word)
+	}
+}
+
+func TestAnOwnerIsOfferedAChannelsSteeringAndNotTheOperatorsCommands(t *testing.T) {
+	help := Help(owner)
+	for _, s := range table {
+		if s.who == whoOperator {
+			assert.NotContains(t, help, Prefix+" "+s.word+" ", "an owner's help lists %q", s.word)
+			ops := &fakeOps{}
+			got := Run(context.Background(), ops, owner, "/pao "+s.word+" a b")
+			assert.Empty(t, ops.calls, s.word)
+			assert.Contains(t, got.Reply, fmt.Sprintf("unknown command %q", s.word), s.word)
+			continue
+		}
+		assert.Contains(t, help, usage(s), "an owner's help lists %q", s.word)
+	}
+	for _, text := range []string{"/pao stream coder", "/pao bind coder group:team", "/pao unbind coder group:team", "/pao bindings", "/pao view coder pause", "/pao log coder pause", "/pao file coder a.txt"} {
+		ops := &fakeOps{}
+		Run(context.Background(), ops, owner, text)
+		require.Len(t, ops.calls, 1, text)
+		assert.Equal(t, []By{{Person: "bob"}}, ops.by, "%q is run as the person who sent it, not as the operator", text)
 	}
 }
 

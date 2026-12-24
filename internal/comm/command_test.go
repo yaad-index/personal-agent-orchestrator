@@ -18,31 +18,40 @@ import (
 type cmdOps struct {
 	calls []string
 	file  []byte
+	// by is who each operation that is told was run by.
+	by []command.By
 }
 
-func (c *cmdOps) SetStream(_ context.Context, agent, channel string, _ int) error {
+func (c *cmdOps) SetStream(_ context.Context, by command.By, agent, channel string, _ int) error {
+	c.by = append(c.by, by)
 	c.calls = append(c.calls, "stream "+agent+" "+channel)
 	return nil
 }
 
-func (c *cmdOps) Bind(_ context.Context, b command.Binding) (command.Binding, error) {
+func (c *cmdOps) Bind(_ context.Context, by command.By, b command.Binding) (command.Binding, error) {
+	c.by = append(c.by, by)
 	c.calls = append(c.calls, "bind "+b.Agent+" "+b.To)
 	return b, nil
 }
 
-func (c *cmdOps) Unbind(_ context.Context, b command.Binding) (command.Binding, error) {
+func (c *cmdOps) Unbind(_ context.Context, by command.By, b command.Binding) (command.Binding, error) {
+	c.by = append(c.by, by)
 	c.calls = append(c.calls, "unbind "+b.Agent+" "+b.To)
 	return b, nil
 }
 
-func (c *cmdOps) Bindings(context.Context, string) ([]command.Binding, error) { return nil, nil }
+func (c *cmdOps) Bindings(context.Context, command.By, string) ([]command.Binding, error) {
+	return nil, nil
+}
 
-func (c *cmdOps) View(_ context.Context, agent, action string) error {
+func (c *cmdOps) View(_ context.Context, by command.By, agent, action string) error {
+	c.by = append(c.by, by)
 	c.calls = append(c.calls, "view "+agent+" "+action)
 	return nil
 }
 
-func (c *cmdOps) Log(_ context.Context, agent, action string) error {
+func (c *cmdOps) Log(_ context.Context, by command.By, agent, action string) error {
+	c.by = append(c.by, by)
 	c.calls = append(c.calls, "log "+agent+" "+action)
 	return nil
 }
@@ -66,7 +75,8 @@ func (c *cmdOps) Kill(_ context.Context, name string, _ bool) (command.Killed, e
 	c.calls = append(c.calls, "kill "+name)
 	return command.Killed{Harvest: "h1"}, nil
 }
-func (c *cmdOps) File(_ context.Context, agent, path string) (command.File, error) {
+func (c *cmdOps) File(_ context.Context, by command.By, agent, path string) (command.File, error) {
+	c.by = append(c.by, by)
 	if c.file != nil {
 		return command.File{Name: path, Data: c.file}, nil
 	}
@@ -126,21 +136,43 @@ func TestACommandThatAddressesRoutesItsMessageThere(t *testing.T) {
 // A subject that is not the operator is refused before any command is read: in
 // the first build every command is the operator's. One that is not the
 // channel's owner is told nothing at all.
-func TestACommandFromASubjectThatIsNotTheOperatorIsRefused(t *testing.T) {
+func TestAChannelsOwnerWhoIsNotTheOperatorRunsItsSteeringAndNotTheOperators(t *testing.T) {
 	l, r, _, _ := chanSetup(t)
 	ops := &cmdOps{}
 	l.SetCommands(ops)
-	for _, owner := range []string{"alice", "bob"} {
-		l.SetScopes(map[string]Scope{"chat": {Owner: owner}})
-		want := ReplyNoAccess
-		if owner == "alice" {
-			want = ""
-		}
-		for _, text := range []string{"/pao help", "/pao stream a", "/pao agent a hi", "/pao agents"} {
-			res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "plain", Text: text})
-			require.NoError(t, err)
-			assert.Equal(t, want, res.Reply, owner+": "+text)
-		}
+	l.SetScopes(map[string]Scope{"chat": {Owner: "bob"}})
+	l.SetPersonAccess(func(person string, p core.Profile) bool { return person == "bob" && p.Name == "a" })
+	send := func(text string) ChannelResult {
+		res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "plain", Text: text})
+		require.NoError(t, err)
+		return res
+	}
+
+	help := send("/pao help").Reply
+	assert.Contains(t, help, "/pao bind ", "an owner is offered a channel's steering")
+	assert.NotContains(t, help, "/pao agents", "and not the operator's commands")
+	assert.Contains(t, send("/pao agents").Reply, `unknown command "agents"`)
+	assert.Empty(t, ops.calls)
+
+	send("/pao stream a")
+	assert.Equal(t, []string{"stream a chat"}, ops.calls)
+	assert.Equal(t, []command.By{{Person: "bob"}}, ops.by, "run as bob, not as the operator")
+
+	require.NotNil(t, send("/pao agent a hi").Delivery)
+	require.Len(t, r.routed, 1)
+}
+
+func TestACommandFromSomeoneWhoDoesNotOwnTheChannelIsRecordedAndNotAnswered(t *testing.T) {
+	l, r, _, _ := chanSetup(t)
+	ops := &cmdOps{}
+	l.SetCommands(ops)
+	// bob owns the channel; alice, its sender here, is the operator and does
+	// not own it
+	l.SetScopes(map[string]Scope{"chat": {Owner: "bob"}})
+	for _, text := range []string{"/pao help", "/pao stream a", "/pao agent a hi", "/pao agents"} {
+		res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "op", Text: text})
+		require.NoError(t, err)
+		assert.Equal(t, ChannelResult{}, res, text)
 	}
 	assert.Empty(t, ops.calls)
 	assert.Empty(t, r.routed)

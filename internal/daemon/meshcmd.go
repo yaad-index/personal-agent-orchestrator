@@ -261,7 +261,7 @@ func manifestFrom(node string, m *pb.HarvestManifest) harvest.Manifest {
 
 // SetStream tells a node to bind an agent's output to one of its channels. The
 // channel is named as the node knows it.
-func (c meshCommands) SetStream(ctx context.Context, nodeID, agent, channel string, level int) error {
+func (c meshCommands) SetStream(ctx context.Context, nodeID, person, agent, channel string, level int) error {
 	cl, err := c.client(nodeID)
 	if err != nil {
 		return err
@@ -272,7 +272,7 @@ func (c meshCommands) SetStream(ctx context.Context, nodeID, agent, channel stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, readCallTimeout)
 	defer cancel()
-	_, err = cl.SetStream(ctx, &pb.StreamRequest{RequestId: id, Agent: agent, Channel: channel, Level: int32(level), Viewer: operatorViewer})
+	_, err = cl.SetStream(ctx, &pb.StreamRequest{RequestId: id, Agent: agent, Channel: channel, Level: int32(level), Viewer: operatorViewer, Person: person})
 	return fromStatus(err)
 }
 

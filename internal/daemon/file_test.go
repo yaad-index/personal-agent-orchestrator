@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -52,13 +53,13 @@ func TestTheFileCommandReadsOnlyWhatTheOperatorMayHave(t *testing.T) {
 		return p, core.Running, ok
 	}}
 
-	f, err := c.File(context.Background(), "vault", "notes/a.md")
+	f, err := c.File(context.Background(), command.By{Person: "alice", Operator: true}, "vault", "notes/a.md")
 	require.NoError(t, err)
 	assert.Equal(t, "a.md", f.Name)
 	assert.Equal(t, "note", string(f.Data))
 
 	refusal := func(agent, path string) string {
-		_, err := c.File(context.Background(), agent, path)
+		_, err := c.File(context.Background(), command.By{Person: "alice", Operator: true}, agent, path)
 		require.Error(t, err)
 		return strings.ReplaceAll(strings.ReplaceAll(err.Error(), agent, "AGENT"), path, "PATH")
 	}
@@ -69,7 +70,7 @@ func TestTheFileCommandReadsOnlyWhatTheOperatorMayHave(t *testing.T) {
 
 	big := workdirWith(t, map[string]string{"big.bin": strings.Repeat("x", maxFile+1)})
 	profiles["vault"] = core.Profile{Name: "vault", Tags: []string{"home"}, Workdir: big}
-	_, err = c.File(context.Background(), "vault", "big.bin")
+	_, err = c.File(context.Background(), command.By{Person: "alice", Operator: true}, "vault", "big.bin")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "larger than")
 }

@@ -171,7 +171,7 @@ func TestAHumanReachesAnAgentThroughTheBotAndHearsBack(t *testing.T) {
 
 	svc.push(chatUpdate(3, 12, person, "/pao bee hello"))
 	require.Eventually(t, func() bool { return len(svc.texts(person)) == 2 }, 5*time.Second, 20*time.Millisecond)
-	assert.Equal(t, "[pao]: no access.", svc.texts(person)[1], "registered is not the same as allowed")
+	assert.Equal(t, `[pao]: target matches no agent you may reach: agent "bee"`, svc.texts(person)[1], "registered is not the same as allowed: alice owns the channel and steers it, and as a person who is not the operator she is granted no agent")
 
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
 	svc.push(chatUpdate(4, 13, person, "/pao agent bee hello again"))
@@ -665,7 +665,7 @@ func TestABindingSetWhileTheNodeRunsFollowsTheAgent(t *testing.T) {
 	_, err = n.client.UnbindStanding(ctx, local.StandingJSON{Agent: "bee", Stream: "stderr", To: "private:alice"})
 	requireStatus(t, err, "409", "a config binding is the config's")
 	_, err = n.client.BindStanding(ctx, local.StandingJSON{Agent: "bee", To: "private:nobody"})
-	requireStatus(t, err, "400", "no such subject")
+	requireStatus(t, err, "404", "a private conversation not the node owner's, or no one's: refused as one that does not exist")
 	_, err = n.client.BindStanding(ctx, local.StandingJSON{Agent: "bee", To: "group:team", Level: "loud"})
 	requireStatus(t, err, "400", "a level is a number or log")
 
@@ -713,7 +713,7 @@ func TestTheOperatorBindsAnAgentFromChat(t *testing.T) {
 	assert.Nil(t, gsvc.sentWith(group, "again"), "unbound, the group is shown nothing more")
 
 	svc.push(chatUpdate(9, 18, person, "/pao bind bee group:nope"))
-	assert.Equal(t, `[pao]: no admitted group is named "nope"`, lineWith(t, svc, person, "nope"))
+	assert.Equal(t, `[pao]: no destination "group:nope" that you may bind to`, lineWith(t, svc, person, "nope"), "the answer a group of another's gets too")
 	for _, s := range gsvc.texts(group) {
 		assert.NotContains(t, s, "follows", "a command's answer goes to the sender alone")
 		assert.NotContains(t, s, "standing bindings")

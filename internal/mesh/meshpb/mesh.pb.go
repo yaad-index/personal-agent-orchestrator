@@ -1093,9 +1093,13 @@ type StreamRequest struct {
 	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	Agent     string                 `protobuf:"bytes,2,opt,name=agent,proto3" json:"agent,omitempty"`
 	// Empty clears the binding.
-	Channel       string `protobuf:"bytes,3,opt,name=channel,proto3" json:"channel,omitempty"`
-	Level         int32  `protobuf:"varint,4,opt,name=level,proto3" json:"level,omitempty"`
-	Viewer        string `protobuf:"bytes,5,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	Channel string `protobuf:"bytes,3,opt,name=channel,proto3" json:"channel,omitempty"`
+	Level   int32  `protobuf:"varint,4,opt,name=level,proto3" json:"level,omitempty"`
+	Viewer  string `protobuf:"bytes,5,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	// The person the master binds for: its own owner, at its operator surface. The
+	// node binds only to a channel this person owns, of their own agent; with no
+	// person it binds nothing (ADR-0128 point 3).
+	Person        string `protobuf:"bytes,6,opt,name=person,proto3" json:"person,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1161,6 +1165,13 @@ func (x *StreamRequest) GetLevel() int32 {
 func (x *StreamRequest) GetViewer() string {
 	if x != nil {
 		return x.Viewer
+	}
+	return ""
+}
+
+func (x *StreamRequest) GetPerson() string {
+	if x != nil {
+		return x.Person
 	}
 	return ""
 }
@@ -2619,14 +2630,15 @@ const file_pao_mesh_v1_mesh_proto_rawDesc = "" +
 	"\vreply_quote\x18\x06 \x01(\tR\n" +
 	"replyQuote\"+\n" +
 	"\rDeliverResult\x12\x1a\n" +
-	"\blaunched\x18\x01 \x01(\bR\blaunched\"\x8c\x01\n" +
+	"\blaunched\x18\x01 \x01(\bR\blaunched\"\xa4\x01\n" +
 	"\rStreamRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x18\n" +
 	"\achannel\x18\x03 \x01(\tR\achannel\x12\x14\n" +
 	"\x05level\x18\x04 \x01(\x05R\x05level\x12\x16\n" +
-	"\x06viewer\x18\x05 \x01(\tR\x06viewer\"\xbb\x01\n" +
+	"\x06viewer\x18\x05 \x01(\tR\x06viewer\x12\x16\n" +
+	"\x06person\x18\x06 \x01(\tR\x06person\"\xbb\x01\n" +
 	"\vViewRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x16\n" +

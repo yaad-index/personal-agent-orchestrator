@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"sort"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
@@ -32,6 +34,11 @@ type defaultsAPI struct {
 	resolve        func(core.Target) ([]core.Profile, error)
 	// logs returns the agents' log channels, by channel name; nil for none.
 	logs func() map[string]string
+	// by is who sets a default here: the operator surface's caller, the node's
+	// owner. Only a channel's owner sets its default, the operator included
+	// (ADR-0128 point 3), and only to an agent they reach (point 2).
+	by   command.By
+	auth access.Authorizer
 }
 
 func newDefaultsAPI(store *defaultagent.Store, chs []config.Channel, resolve func(core.Target) ([]core.Profile, error)) defaultsAPI {
@@ -116,6 +123,13 @@ func (a defaultsAPI) SetDefault(_ context.Context, channel, agent string) (local
 	if err := a.chatChannel(channel); err != nil {
 		return local.DefaultChangeJSON{}, err
 	}
+	if err := a.steers(channel); err != nil {
+		return local.DefaultChangeJSON{}, err
+	}
+	ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent})
+	if err != nil || len(ps) != 1 || !access.Allowed(a.auth, subjectOf(a.by), access.Route, access.AgentResource(ps[0].Name, ps[0].Tags)) {
+		return local.DefaultChangeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", agent)}
+	}
 	if err := a.notOwners(channel, agent); err != nil {
 		return local.DefaultChangeJSON{}, err
 	}
@@ -130,6 +144,9 @@ func (a defaultsAPI) ClearDefault(_ context.Context, channel string) (local.Defa
 	if err := a.chatChannel(channel); err != nil {
 		return local.DefaultChangeJSON{}, err
 	}
+	if err := a.steers(channel); err != nil {
+		return local.DefaultChangeJSON{}, err
+	}
 	c, err := a.store.Clear(channel)
 	if err != nil {
 		return local.DefaultChangeJSON{}, err
@@ -137,11 +154,21 @@ func (a defaultsAPI) ClearDefault(_ context.Context, channel string) (local.Defa
 	return local.DefaultChangeJSON{Channel: channel, Previous: c.Previous}, nil
 }
 
+// steers checks that the caller owns the channel the default at key is set on;
+// one they do not own is answered as one that does not exist.
+func (a defaultsAPI) steers(key string) error {
+	return steers(a.by, a.owners[key], a.channels[key], noChatChannel(key))
+}
+
 func (a defaultsAPI) chatChannel(channel string) error {
 	if !a.channels[channel] {
-		return translated{local.ErrNotFound, fmt.Errorf("no chat channel or group %q: a default agent is set on a configured channel, or on an admitted group or named topic as group:<name>", channel)}
+		return noChatChannel(channel)
 	}
 	return nil
+}
+
+func noChatChannel(channel string) error {
+	return translated{local.ErrNotFound, fmt.Errorf("no chat channel or group %q: a default agent is set on a configured channel, or on an admitted group or named topic as group:<name>", channel)}
 }
 
 // MayAnswer reports whether an agent of user the operator launches onto channel

@@ -74,7 +74,7 @@ refresh and pao does not poll the provider.
 | `pao identity permission <name> [<channel>]` | Set the one channel pao reaches a person on. |
 | `pao identity tags <name>` | Change the tags a person holds. |
 | `pao identity skills <name> [<dir>]` | Set or remove a person's own skills source. |
-| `pao access grants`, `grant <subject>`, `revoke <subject>` | List, give and take away what the operator or an agent may reach. |
+| `pao access grants`, `grant <subject>`, `revoke <subject>` | List, give and take away what the operator, a person (`person:<name>`) or an agent may reach. |
 
 **Tasks, triggers and budget.**
 
@@ -89,7 +89,7 @@ refresh and pao does not poll the provider.
 
 ## Chat commands
 
-In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run: a person who is not an operator may message an agent they reach and ask for a file, and the rest are the operator's.
+In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run. A person who is not an operator may message an agent they reach and ask for a file. While they own a channel they may also steer it: `stream`, `bind`, `unbind`, `bindings`, `view` and `log`, each on a channel of theirs and for agents they reach. The rest are the operator's ([channels.md](channels.md), "A channel's owner steers it").
 
 | Command | What it does |
 |---|---|

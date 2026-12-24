@@ -286,6 +286,44 @@ func (l *Layer) ReceiveAsOperator(ctx context.Context, in Inbound) (Delivery, er
 	return l.Receive(ctx, in)
 }
 
+// SetPersonAccess bounds what a person's own messages may reach where they do
+// not act as the operator: an agent allow returns false for is left out of their
+// routing as if it did not exist (ADR-0012 points 1 and 4). Unset, such a
+// person reaches nothing. Call it before the layer starts receiving.
+func (l *Layer) SetPersonAccess(allow func(person string, p core.Profile) bool) {
+	l.personAllow = allow
+}
+
+// SetLocalPerson names the person a command at the node's own channel is made
+// by: the node's owner (ADR-0078). Empty, such a command is made by no one known,
+// and what needs a person is refused.
+func (l *Layer) SetLocalPerson(person string) { l.localPerson = person }
+
+// receiveAs is Receive for a message from person, bounded by what they reach:
+// the operator's reach for one flagged operator, their own otherwise.
+func (l *Layer) receiveAs(ctx context.Context, person string, in Inbound) (Delivery, error) {
+	if l.identity.IsOperator(person) {
+		return l.ReceiveAsOperator(ctx, in)
+	}
+	in.Allow = func(p core.Profile) bool { return l.personAllow != nil && l.personAllow(person, p) }
+	return l.Receive(ctx, in)
+}
+
+// ownsAChannel reports whether person owns any of the node's chat channels.
+func (l *Layer) ownsAChannel(person string) bool {
+	for _, s := range l.scopes {
+		if s.Owner == person {
+			return true
+		}
+	}
+	return false
+}
+
+// caller is who a command from person on channel is made by.
+func (l *Layer) caller(channel, person string, operator bool) command.Caller {
+	return command.Caller{Channel: channel, By: command.By{Person: person, Operator: operator}, OwnsAChannel: person != "" && l.ownsAChannel(person), Later: l.later(channel, person)}
+}
+
 // SetIdentity gives the layer the identity store and the record of rejections that
 // channel inbound needs. Call it before the layer starts receiving.
 func (l *Layer) SetIdentity(id Identity, rec Recorder) { l.identity, l.recorder = id, rec }
@@ -369,10 +407,12 @@ func (l *Layer) ReceiveFromChannel(ctx context.Context, in ChannelInbound) (Chan
 	if !ok {
 		return ChannelResult{}, l.reject(in, RecordMessage, "no subject", in.Raw)
 	}
-	if !l.identity.IsOperator(subject) {
+	// A channel's owner steers it whether or not they are flagged operator
+	// (ADR-0128 point 1); anyone else is acted on only as the operator.
+	if s, owned := l.scopes[in.Channel]; !l.identity.IsOperator(subject) && (!owned || s.Owner != subject) {
 		return ChannelResult{Reply: ReplyNoAccess}, l.reject(in, RecordMessage, "outside access", in.Raw)
 	}
-	return l.receiveAsOperator(ctx, in, subject)
+	return l.receiveFromPerson(ctx, in, subject)
 }
 
 // receiveFromGroup is ReceiveFromChannel for a message from a group conversation.
@@ -419,12 +459,14 @@ func (l *Layer) receiveFromGroup(ctx context.Context, in ChannelInbound) (Channe
 	case !admitted:
 		return ChannelResult{}, l.reject(in, RecordMessage, "outside access"+where, in.Raw)
 	}
-	return l.receiveAsOperator(ctx, in, subject)
+	return l.receiveFromPerson(ctx, in, subject)
 }
 
-// receiveAsOperator acts on an inbound from a subject routed as the operator, in a
-// private conversation or an admitted group alike (ADR-0028 point 4).
-func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subject string) (ChannelResult, error) {
+// receiveFromPerson acts on an inbound from a person: one routed as the
+// operator, in a private conversation or an admitted group alike (ADR-0028 point
+// 4), or a channel's owner in their own channel (ADR-0128 point 2). What it
+// reaches is what the person reaches.
+func (l *Layer) receiveFromPerson(ctx context.Context, in ChannelInbound, subject string) (ChannelResult, error) {
 	// Media is taken for its agent, or refused with the reason, never delivered
 	// raw and never dropped unseen (ADR-0045 point 5).
 	if in.Media != "" {
@@ -438,7 +480,7 @@ func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subjec
 	// point 1). One that addresses an agent or a tag routes its message there.
 	var addressed *core.Target
 	if command.Is(in.Text) {
-		res := command.Run(ctx, l.commandOps(), command.Caller{Channel: in.Channel, Operator: true, Later: l.later(in.Channel, subject)}, in.Text)
+		res := command.Run(ctx, l.commandOps(), l.caller(in.Channel, subject, l.identity.IsOperator(subject)), in.Text)
 		if res.Address == nil {
 			if res.File != nil {
 				if err := l.fileFits(in.Channel, config.FileKindDocument, len(res.File.Data)); err != nil {
@@ -470,7 +512,7 @@ func (l *Layer) receiveAsOperator(ctx context.Context, in ChannelInbound, subjec
 	if reply := l.onlyItsAgent(in.Channel, target); reply != "" {
 		return ChannelResult{Reply: reply}, nil
 	}
-	d, err := l.ReceiveAsOperator(ctx, Inbound{
+	d, err := l.receiveAs(ctx, subject, Inbound{
 		Source:       in.Channel,
 		Sender:       subject,
 		Text:         in.Text,
@@ -503,23 +545,25 @@ var errNoCommands = errors.New("this command is not available on this node")
 
 type noCommands struct{}
 
-func (noCommands) SetStream(context.Context, string, string, int) error { return errNoCommands }
-func (noCommands) View(context.Context, string, string) error           { return errNoCommands }
+func (noCommands) SetStream(context.Context, command.By, string, string, int) error {
+	return errNoCommands
+}
+func (noCommands) View(context.Context, command.By, string, string) error { return errNoCommands }
 func (noCommands) BrowserLink(context.Context, string) (command.BrowserLink, error) {
 	return command.BrowserLink{}, errNoCommands
 }
-func (noCommands) Log(context.Context, string, string) error            { return errNoCommands }
-func (noCommands) Decide(context.Context, string, string, string) error { return errNoCommands }
+func (noCommands) Log(context.Context, command.By, string, string) error { return errNoCommands }
+func (noCommands) Decide(context.Context, string, string, string) error  { return errNoCommands }
 
 func (noCommands) Choose(context.Context, string, string) error    { return errNoCommands }
 func (noCommands) Agents(context.Context) ([]command.Agent, error) { return nil, errNoCommands }
-func (noCommands) Bind(context.Context, command.Binding) (command.Binding, error) {
+func (noCommands) Bind(context.Context, command.By, command.Binding) (command.Binding, error) {
 	return command.Binding{}, errNoCommands
 }
-func (noCommands) Unbind(context.Context, command.Binding) (command.Binding, error) {
+func (noCommands) Unbind(context.Context, command.By, command.Binding) (command.Binding, error) {
 	return command.Binding{}, errNoCommands
 }
-func (noCommands) Bindings(context.Context, string) ([]command.Binding, error) {
+func (noCommands) Bindings(context.Context, command.By, string) ([]command.Binding, error) {
 	return nil, errNoCommands
 }
 func (noCommands) Spawn(context.Context, string, string, string, bool, string) (string, error) {
@@ -528,7 +572,7 @@ func (noCommands) Spawn(context.Context, string, string, string, bool, string) (
 func (noCommands) Kill(context.Context, string, bool) (command.Killed, error) {
 	return command.Killed{}, errNoCommands
 }
-func (noCommands) File(context.Context, string, string) (command.File, error) {
+func (noCommands) File(context.Context, command.By, string, string) (command.File, error) {
 	return command.File{}, errNoCommands
 }
 
@@ -555,7 +599,9 @@ func (l *Layer) CommandAsOperator(ctx context.Context, in Inbound) (reply string
 	if !command.Is(in.Text) {
 		return "", nil, false, nil
 	}
-	res := command.Run(ctx, l.commandOps(), command.Caller{Channel: in.Source, Operator: true, Later: l.later(in.Source, "")}, in.Text)
+	c := l.caller(in.Source, l.localPerson, true)
+	c.Later = l.later(in.Source, "")
+	res := command.Run(ctx, l.commandOps(), c, in.Text)
 	if res.File != nil {
 		// The local channel carries text alone (ADR-0052 point 5).
 		return ReplyNoFiles, nil, true, nil

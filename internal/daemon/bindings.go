@@ -40,6 +40,10 @@ type bindingSet struct {
 	config []config.Binding
 	// subject reports whether a subject exists, for a private destination.
 	subject func(name string) bool
+	// userOf is the user an agent belongs to, and owners whose each destination
+	// is: a destination follows only its owner's own agents (ADR-0128 point 3).
+	userOf func(agent string) string
+	owners owners
 
 	mu      sync.Mutex
 	runtime []config.Binding
@@ -49,8 +53,8 @@ type bindingSet struct {
 // none, and gives the layer every binding. A saved binding that no longer checks,
 // such as one whose agent or group the config dropped, is dropped and said so in
 // the log.
-func loadBindingSet(path string, cfg *config.Config, layer *comm.Layer, subject func(string) bool, configured func(string) bool) (*bindingSet, error) {
-	s := &bindingSet{path: path, layer: layer, config: cfg.Orchestrator.Bindings, subject: subject, known: knownFor(cfg, configured)}
+func loadBindingSet(path string, cfg *config.Config, layer *comm.Layer, subject func(string) bool, configured func(string) bool, userOf func(string) string) (*bindingSet, error) {
+	s := &bindingSet{path: path, layer: layer, config: cfg.Orchestrator.Bindings, subject: subject, known: knownFor(cfg, configured), userOf: userOf, owners: ownersOf(cfg)}
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -99,10 +103,13 @@ func knownFor(cfg *config.Config, configured func(string) bool) config.BindingKn
 	return k
 }
 
-// check validates a binding set at runtime: as the config checks one, and its
-// private destination's subject must exist.
+// check validates a binding set at runtime: as the config checks one, its agent
+// its destination owner's, and its private destination's subject must exist.
 func (s *bindingSet) check(b *config.Binding) error {
 	if err := config.CheckBinding(b, s.known); err != nil {
+		return err
+	}
+	if err := config.CheckBindingOwner(*b, s.userOf(b.Agent), s.owners.channels, s.owners.node); err != nil {
 		return err
 	}
 	if d, _ := config.ParseDestination(b.To); d.Kind == config.DestPrivate && !s.subject(d.Name) {
