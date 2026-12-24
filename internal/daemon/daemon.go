@@ -38,6 +38,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
@@ -315,7 +316,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// keeps in sight whole: a socket made again when pao restarts is then
 	// still the one it reaches, where a socket kept alone would stay the old
 	// one. Their former places are links to them, for an agent from before.
-	sockDir := filepath.Join(cfg.Orchestrator.StateDir, socketsDir)
+	sockDir := filepath.Join(cfg.Orchestrator.StateDir, egress.SocketsDir)
 	gateSock := filepath.Join(sockDir, "gate.sock")
 	// An agent calls pao as itself with a token minted when its session starts
 	// and revoked when the session ends; the MCP address is filled in once the
@@ -324,8 +325,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The token reaches the session through a file only the node user can read,
 	// never a command line, which any local user can read. A session that
 	// outlived the last run of pao still holds its token (ADR-0051 point 3).
-	tokenFiles := agentTokenFiles{dir: filepath.Join(cfg.Orchestrator.StateDir, "agent-tokens")}
-	if err := tokenFiles.prepare(); err != nil {
+	tokenFiles := egress.AgentTokenFiles{Dir: filepath.Join(cfg.Orchestrator.StateDir, "agent-tokens")}
+	if err := tokenFiles.Prepare(); err != nil {
 		return fmt.Errorf("agent tokens: %w", err)
 	}
 	var mcpURL atomic.Pointer[string]
@@ -346,39 +347,28 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// A secret that names no hosts is given as a file to each agent that
 	// carries one of its tags, while it does (ADR-0109 point 1); at start no
 	// session is under way, so whatever is left is swept.
-	secrets := &runsecret.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "run-secrets"), Resolve: resolveSecret(cfg.Orchestrator, secretValues)}
+	secrets := &runsecret.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "run-secrets"), Resolve: egress.ResolveSecret(cfg.Orchestrator, secretValues)}
 	if err := secrets.Sweep(); err != nil {
 		return fmt.Errorf("sweep run secrets: %w", err)
 	}
-	fileSecrets := fileSecretsOf(cfg.Orchestrator)
+	fileSecrets := egress.FileSecretsOf(cfg.Orchestrator)
 	// Every agent runs behind the egress plane (ADR-0049); pao's MCP is also
 	// served on a socket, so a sandboxed agent reaches it through its own
 	// network's forward.
 	mcpSock := filepath.Join(sockDir, "mcp.sock")
-	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, drivers.Pass)
-	logins := accountLogins{o: cfg.Orchestrator, home: opts.Home}
-	if logins.home == "" {
-		logins.home, _ = os.UserHomeDir()
+	logins := egress.AccountLogins{Config: cfg.Orchestrator, Home: opts.Home}
+	if logins.Home == "" {
+		logins.Home, _ = os.UserHomeDir()
 	}
-	egressPl.login, egressPl.direct = logins.rule, logins.directHosts
 	// An account login delivered directly reaches its agent as the session's
 	// agent token does: through a file only the node user reads, read into the
 	// agent's environment before it starts (ADR-0111 point 3).
-	loginFiles := agentTokenFiles{dir: filepath.Join(cfg.Orchestrator.StateDir, "agent-logins")}
-	if err := loginFiles.prepare(); err != nil {
+	loginFiles := egress.AgentTokenFiles{Dir: filepath.Join(cfg.Orchestrator.StateDir, "agent-logins")}
+	if err := loginFiles.Prepare(); err != nil {
 		return fmt.Errorf("agent logins: %w", err)
 	}
-	loginValue := egressSecret(cfg.Orchestrator, secretValues)
-	// An agent in auto or skip mode runs confined too, with none of pao's home but
-	// what is bound back (ADR-0097).
-	// A secret with tags is put into an agent's calls only while the agent
-	// carries one of them, read at each request (ADR-0109).
-	egressPl.drv.Carries = carried
+	loginValue := egress.ProxySecret(cfg.Orchestrator, secretValues)
 	startTags := launchTags(reg)
-	egressPl.drv.SSHHosts = sshHostsIn(orch, carried)
-	egressPl.home, _ = os.UserHomeDir()
-	egressPl.binds = func(p core.Profile) (rw, ro []string) { return drivers.HomeBinds(p, egressPl.home) }
-	egressPl.harness = func(p core.Profile) (backend.HarnessHome, bool, error) { return drivers.HarnessHome(p, egressPl.home) }
 	// label is an agent's session label. One whose backend gives it a home of
 	// its own is told apart from a session left keeping that backend's state
 	// in the user's home, whose transcript is not where pao follows it.
@@ -388,30 +378,28 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		return sessionLabel(p)
 	}
-	egressPl.kept = keptDirs
-	egressPl.mode = modeOf(reg, orch)
-	egressPl.ssh = sshOf(orch, opts.Self)
-	egressPl.mounts = newTagMounts(orch)
-	egressPl.hides = func(p core.Profile) []string { return drivers.HomeHides(p, egressPl.home) }
-	egressPl.unconfined = drivers.CheckUnconfined
-	egressPl.off = opts.Unsandboxed
-	egressPl.noteUnconfined = func(agent string, unconfined bool) {
-		if !unconfined {
-			notices.Clear(noticeUnconfined + agent)
-			return
-		}
-		notices.Raise(noticeUnconfined+agent, fmt.Sprintf("Agent %s runs outside the sandbox, as its file sets unconfined: true: it sees pao's home and the node's whole network.", agent))
-	}
-	if err := egressPl.sweep(); err != nil {
+	egressPl := egress.NewPlane(egress.Options{
+		Config: orch, Self: opts.Self, FromEnv: secretValues, SocketDir: sockDir, MCPSocket: mcpSock,
+		Backends: drivers, Logins: logins, KeptDirs: keptDirs, Mode: modeOf(reg, orch),
+		Carries: carried, SSHHosts: sshHostsIn(orch, carried), Unsandboxed: opts.Unsandboxed,
+		NoteUnconfined: func(agent string, unconfined bool) {
+			if !unconfined {
+				notices.Clear(noticeUnconfined + agent)
+				return
+			}
+			notices.Raise(noticeUnconfined+agent, fmt.Sprintf("Agent %s runs outside the sandbox, as its file sets unconfined: true: it sees pao's home and the node's whole network.", agent))
+		},
+	})
+	if err := egressPl.Sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
 	switch {
-	case egressPl.off:
+	case opts.Unsandboxed:
 		slog.Warn("every agent runs outside the sandbox")
 		notices.Raise(noticeEgress, "Every agent of this node runs outside the sandbox: each sees pao's home and the node's whole network, and an agent in auto or skip mode is asked as in ask mode.")
-	case egressPl.why != nil:
-		slog.Warn("this node cannot sandbox, so only a configured agent whose file sets unconfined is started", "reason", egressPl.why)
-		notices.Raise(noticeEgress, fmt.Sprintf("This node cannot sandbox (%v), so it starts only a configured agent whose own file sets unconfined: true, and no other agent, temporary agent or task one-off. Run pao where it can sandbox, which needs unprivileged user namespaces, to start them.", egressPl.why))
+	case egressPl.SandboxError() != nil:
+		slog.Warn("this node cannot sandbox, so only a configured agent whose file sets unconfined is started", "reason", egressPl.SandboxError())
+		notices.Raise(noticeEgress, fmt.Sprintf("This node cannot sandbox (%v), so it starts only a configured agent whose own file sets unconfined: true, and no other agent, temporary agent or task one-off. Run pao where it can sandbox, which needs unprivileged user namespaces, to start them.", egressPl.SandboxError()))
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
@@ -419,7 +407,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return false
 		}
 		l := launch().For(p)
-		ms, memory, known := egressPl.heldMounts(p.Name)
+		ms, memory, known := egressPl.HeldMounts(p.Name)
 		if !known {
 			o := orch()
 			var err error
@@ -429,17 +417,17 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			ms = o.Mounts(p.Tags)
 		}
-		if memoryLaunch(&l, p, ms, memory) != nil {
+		if egress.MemoryLaunch(&l, p, ms, memory) != nil {
 			return false
 		}
 		if p.Provisioned {
-			l.PolicyMounted = egressPl.policyCheck(p.Name)
+			l.PolicyMounted = egressPl.PolicyCheck(p.Name)
 		}
 		return drivers.Ready(p.WithToolDefaults(defaultTools()), l)
 	}
 	ctlOpts = append(ctlOpts,
 		control.WithEnv(func(agent string) []string {
-			if err := tokenFiles.write(agent, tokens.Mint(agent)); err != nil {
+			if err := tokenFiles.Write(agent, tokens.Mint(agent)); err != nil {
 				slog.Error("could not hand an agent its token; its calls to pao will be refused", "agent", agent, "error", err)
 				notices.Raise(noticeAgentToken+agent, fmt.Sprintf("Agent %q could not be handed its token as it started, so its calls to pao are refused until it starts again: %v", agent, err))
 			} else {
@@ -453,7 +441,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			// or not: whether it is follows the tags it carries, with no
 			// relaunch (ADR-0109). One it gains later is named at its next
 			// start.
-			return append(env, secrets.Env(agent, fileSecrets.granted(startTags(agent)))...)
+			return append(env, secrets.Env(agent, fileSecrets.Granted(startTags(agent)))...)
 		}),
 		control.WithCommand(func(p core.Profile) (string, []string, error) {
 			// The node's profile defaults apply to every agent, a temporary one's
@@ -470,12 +458,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if err != nil {
 				return "", nil, err
 			}
-			if err := memoryLaunch(&l, p, o.Mounts(p.Tags), memory); err != nil {
+			if err := egress.MemoryLaunch(&l, p, o.Mounts(p.Tags), memory); err != nil {
 				return "", nil, err
 			}
 			// An agent given its account's login at the proxy holds no other
 			// credential, or it does not start (ADR-0111).
-			login, err := logins.check(p)
+			login, err := logins.Check(p)
 			if err != nil {
 				return "", nil, err
 			}
@@ -489,24 +477,24 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if err := secrets.Open(p.Name); err != nil {
 				return "", nil, fmt.Errorf("run secrets: %w", err)
 			}
-			if err := secrets.Sync(p.Name, fileSecrets.granted(carried(p.Name))); err != nil {
+			if err := secrets.Sync(p.Name, fileSecrets.Granted(carried(p.Name))); err != nil {
 				slog.Warn("an agent's file-held secrets could not all be put in place", "agent", p.Name, "error", err)
 			}
-			command, env, err := egressPl.wrapStart(p, s)
+			command, env, err := egressPl.WrapStart(p, s)
 			if err != nil {
 				return "", nil, err
 			}
-			if secret, envName, _, ok := logins.direct(p); ok {
+			if secret, envName, _, ok := logins.Direct(p); ok {
 				v, err := loginValue(secret)
 				if err != nil {
 					return "", nil, fmt.Errorf("account %q's login: %w", p.Account, err)
 				}
-				if err := loginFiles.write(p.Name, strings.TrimSpace(string(v))); err != nil {
+				if err := loginFiles.Write(p.Name, strings.TrimSpace(string(v))); err != nil {
 					return "", nil, fmt.Errorf("account %q's login could not be handed to agent %q: %w", p.Account, p.Name, err)
 				}
-				command = loginFiles.loadAs(envName, p.Name, command)
+				command = loginFiles.LoadAs(envName, p.Name, command)
 			}
-			return tokenFiles.load(p.Name, command), append(env, "PAO_SESSION_LABEL="+label(p)), nil
+			return tokenFiles.Load(p.Name, command), append(env, "PAO_SESSION_LABEL="+label(p)), nil
 		}),
 		// A backend's start-up question, such as whether to trust the working
 		// directory, is answered for an agent the operator configured,
@@ -539,10 +527,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}),
 		control.WithOnStop(func(agent string) {
 			tokens.Revoke(agent)
-			if err := tokenFiles.remove(agent); err != nil {
+			if err := tokenFiles.Remove(agent); err != nil {
 				slog.Warn("could not remove an agent's token", "agent", agent, "error", err)
 			}
-			if err := loginFiles.remove(agent); err != nil {
+			if err := loginFiles.Remove(agent); err != nil {
 				slog.Warn("could not remove an agent's login", "agent", agent, "error", err)
 			}
 			forgetMCP(agent)
@@ -550,7 +538,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if err := secrets.Wipe(agent); err != nil {
 				slog.Warn("could not wipe an agent's run secrets", "agent", agent, "error", err)
 			}
-			if err := egressPl.stop(agent); err != nil {
+			if err := egressPl.Stop(agent); err != nil {
 				slog.Warn("could not close an agent's egress", "agent", agent, "error", err)
 			}
 		}))
@@ -618,10 +606,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			slog.Warn("could not tell the operator", "error", err)
 		}
 	}
-	egressPl.drv.Answered = (&refusals{o: cfg.Orchestrator, tell: tellOperators}).answered
+	egressPl.WatchRefusals(cfg.Orchestrator, tellOperators)
 	// An agent's skills are delivered as it starts and kept current while it
 	// runs (ADR-0070 points 4 to 7).
-	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, held: egressPl.heldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
+	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, held: egressPl.HeldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
 			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
 				slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)
@@ -745,7 +733,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// read it only when a call is made.
 	var taskTags func(agent string) ([]string, bool)
 	link := &standingLink{}
-	versions := perConfig(live, versionParts{reg: reg, auth: auth, inEffect: egressPl.modeInEffect, standing: link, secrets: secretValues,
+	versions := perConfig(live, versionParts{reg: reg, auth: auth, inEffect: egressPl.ModeInEffect, standing: link, secrets: secretValues,
 		taskTags: func(agent string) ([]string, bool) {
 			if taskTags == nil {
 				return nil, false
@@ -758,7 +746,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
 	gt := &gate.Gate{Policy: policy, Asker: pending, Live: func() gate.Settings { return versions().gate },
 		Owned: owned,
-		Mode:  egressPl.modeInEffect(modeOf(reg, orch)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
+		Mode:  egressPl.ModeInEffect(modeOf(reg, orch)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
 	// An upstream's confirmation forms are put to the operator as the gate's
 	// questions, for this once alone (ADR-0103).
 	for _, u := range upstreams {
@@ -768,7 +756,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err != nil {
 		return err
 	}
-	if err := linkSocket(gateSock, filepath.Join(cfg.Orchestrator.StateDir, "gate.sock")); err != nil {
+	if err := egress.LinkSocket(gateSock, filepath.Join(cfg.Orchestrator.StateDir, "gate.sock")); err != nil {
 		return err
 	}
 	// The gate socket also takes the limits agents' status lines report
@@ -879,11 +867,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 
 	var localOpts []local.Option
 
-	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
+	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
-	go watchLoginExpiries(budgetCtx, cfg.Orchestrator, tellOperators, time.Now)
+	go egress.WatchLoginExpiries(budgetCtx, cfg.Orchestrator, tellOperators, time.Now)
 	book := newBudget(budgetCtx, cfg, layer, opts.BudgetReader)
 	output.budgetReader = workspaceReader(cfg.Orchestrator, book)
 	gateMux.Handle("POST "+budget.ReportPath, budget.ReportHandler(book, agentAccount(reg)))
@@ -916,13 +904,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	triggers.Warn, triggers.Tell = warnOperators, remindOwner(layer, notifyLabel)
 	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
 	dispatcher.Injected = func(secret string) (string, []string, bool) {
-		r := injectRule(cfg.Orchestrator, secret)
+		r := egress.InjectRule(cfg.Orchestrator, secret)
 		if r == nil {
 			return "", nil, false
 		}
 		return r.Env, r.Hosts, true
 	}
-	dispatcher.Holds = egressPl.drv.Holds
+	dispatcher.Holds = egressPl.Holds
 	dispatcher.Warn = warnOperators
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
@@ -980,14 +968,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		files = profiles
 	}
 	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithRecipe(recipeOf(orch, reg, mgr)))
-	modes := modeView(reg, orch, egressPl.confinedNow)
-	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.why, confined: egressPl.confinedNow, mode: gt.Mode}.caveats))
+	modes := modeView(reg, orch, egressPl.ConfinedNow)
+	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modes}))
 	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
 		unmount: func(ctx context.Context, agent string, tags []string) {
 			// A folder it no longer carries a tag for is taken back at once; if
 			// it cannot be, the agent does not keep it running (ADR-0112 point 6).
-			err := egressPl.retag(agent, tags)
+			err := egressPl.Retag(agent, tags)
 			if err == nil {
 				return
 			}
@@ -1002,7 +990,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			tellOperators(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
 		},
 		memory:   memoryIn(orch),
-		remember: memoryLoss{reg: reg, pause: dispatcher.PauseRunOf, restart: life.restartSession, tell: tellOperators}.lost}))
+		remember: egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: tellOperators}.Lost}))
 	// A reload puts a new configuration in effect whole or not at all
 	// (ADR-0120). What reads the configuration at each use sees it at once;
 	// what is made from it once is made again here, and the operator is told
@@ -1070,12 +1058,17 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if table == nil {
 		table = builtin.Table()
 	}
-	shared := sharedLogins{term: term, life: life, tasks: tasks, tell: tellOperators}
-	if err := shared.load(ctx, cfg.Orchestrator.StateDir, cfg.Profiles); err != nil {
+	shared := egress.SharedLogins{
+		Term: term, Tasks: tasks, Tell: tellOperators,
+		WithLaunchLock: life.router.WithLaunchLock,
+		StopSession:    life.stopSharedSession,
+		Label:          func(p core.Profile) string { return sessionLabel(p) },
+	}
+	if err := shared.Load(ctx, cfg.Orchestrator.StateDir, cfg.Profiles); err != nil {
 		return fmt.Errorf("apply shared login choices: %w", err)
 	}
 	if profiles != nil {
-		profiles.loginChange = func(p core.Profile, apply func() error) error { return shared.change(ctx, p, apply) }
+		profiles.loginChange = func(p core.Profile, apply func() error) error { return shared.Change(ctx, p, apply) }
 	}
 	// Agents still running from before this start are taken back before any
 	// channel can route to them (ADR-0051 point 2), and the tokens of agents not
@@ -1096,14 +1089,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	for _, agent := range found.stale {
 		reg.MarkStale(agent)
 	}
-	if err := egressPl.prune(func(agent string) bool { return slices.Contains(found.adopted, agent) }); err != nil {
+	if err := egressPl.Prune(func(agent string) bool { return slices.Contains(found.adopted, agent) }); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
 	found.log()
-	if err := tokenFiles.prune(found.keep()); err != nil {
+	if err := tokenFiles.Prune(found.keep()); err != nil {
 		return fmt.Errorf("agent tokens: %w", err)
 	}
-	if err := loginFiles.prune(found.keep()); err != nil {
+	if err := loginFiles.Prune(found.keep()); err != nil {
 		return fmt.Errorf("agent logins: %w", err)
 	}
 	// An agent the operator launched whose session is gone is taken back
@@ -1122,7 +1115,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return registered || configured(agent) || mgr.Recorded(agent)
 	})
 	go retirer.Run(ctx)
-	go keepSecretsInStep(ctx, secrets, fileSecrets, carried)
+	go egress.KeepSecretsInStep(ctx, secrets, fileSecrets, carried)
 	adapters, err := wireChannels(cfg, creds, table, layer, ids, rejects)
 	if err != nil {
 		return err
@@ -1144,7 +1137,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// (ADR-0066 point 4)
 		c := speech.Client{URL: sp.URL, Language: sp.Language}
 		if sp.Secret != "" {
-			read, name := readSecret(cfg.Orchestrator, secretValues), sp.Secret
+			read, name := egress.ReadSecret(cfg.Orchestrator, secretValues), sp.Secret
 			c.Token = func() (string, error) {
 				b, err := read(name)
 				return strings.TrimSpace(string(b)), err
@@ -1191,12 +1184,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	url := "http://" + ln.Addr().String() + "/mcp"
 	mcpURL.Store(&url)
-	egressPl.setListen(ln.Addr().String())
+	egressPl.SetListen(ln.Addr().String())
 	mcpLn, err := gate.Listen(mcpSock)
 	if err != nil {
 		return fmt.Errorf("mcp socket: %w", err)
 	}
-	if err := linkSocket(mcpSock, filepath.Join(cfg.Orchestrator.StateDir, "mcp.sock")); err != nil {
+	if err := egress.LinkSocket(mcpSock, filepath.Join(cfg.Orchestrator.StateDir, "mcp.sock")); err != nil {
 		return err
 	}
 	mcpMux := http.NewServeMux()

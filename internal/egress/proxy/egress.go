@@ -1,4 +1,4 @@
-// Package egress is pao's credential-injection driver for the Connectivity
+// Package proxy is pao's credential-injection driver for the Connectivity
 // plane (ADR-0039): every outbound call an agent makes leaves through a proxy
 // pao runs, which blocks the node and excluded destinations, injects credentials on
 // configured HTTPS hosts and otherwise passes traffic (ADRs 0125 and 0130).
@@ -12,7 +12,7 @@
 // The proxy is a boundary only if it is the agent's only way out. This
 // package serves each agent on a Unix socket; making that socket the only
 // route out of the agent's network is the launch wrapper's job.
-package egress
+package proxy
 
 import (
 	"bytes"

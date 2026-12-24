@@ -1,4 +1,4 @@
-package daemon
+package egress
 
 import (
 	"context"
@@ -16,7 +16,8 @@ import (
 // sets none.
 type fileSecrets map[string][]string
 
-func fileSecretsOf(o config.Orchestrator) fileSecrets {
+// FileSecretsOf selects the agent secrets delivered as files.
+func FileSecretsOf(o config.Orchestrator) fileSecrets {
 	out := fileSecrets{}
 	for _, s := range o.Secrets {
 		if s.Inject == nil && o.ForAgents(s.Name) {
@@ -35,9 +36,9 @@ func (f fileSecrets) names() []string {
 	return out
 }
 
-// granted are the file-held secrets an agent carrying tags has: those one of
+// Granted are the file-held secrets an agent carrying tags has: those one of
 // whose tags it carries. A secret with no tags reaches no agent.
-func (f fileSecrets) granted(tags []string) []string {
+func (f fileSecrets) Granted(tags []string) []string {
 	var out []string
 	for _, name := range f.names() {
 		if carriesOne(tags, f[name]) {
@@ -56,10 +57,10 @@ func carriesOne(tags, want []string) bool {
 // step with the tags it carries, so a grant or a revocation holds within it.
 const secretsEvery = 5 * time.Second
 
-// keepSecretsInStep puts each running agent's file-held secrets in step with
+// KeepSecretsInStep puts each running agent's file-held secrets in step with
 // the tags it carries now, every secretsEvery, until ctx ends. A failure is
 // logged when it first shows and again when it changes.
-func keepSecretsInStep(ctx context.Context, store *runsecret.Store, f fileSecrets, carried func(agent string) []string) {
+func KeepSecretsInStep(ctx context.Context, store *runsecret.Store, f fileSecrets, carried func(agent string) []string) {
 	if len(f) == 0 {
 		return
 	}
@@ -79,7 +80,7 @@ func keepSecretsInStep(ctx context.Context, store *runsecret.Store, f fileSecret
 func syncSecrets(store *runsecret.Store, f fileSecrets, carried func(agent string) []string, last map[string]string) {
 	for _, agent := range store.Agents() {
 		why := ""
-		if err := store.Sync(agent, f.granted(carried(agent))); err != nil {
+		if err := store.Sync(agent, f.Granted(carried(agent))); err != nil {
 			why = err.Error()
 		}
 		if why != last[agent] && why != "" {

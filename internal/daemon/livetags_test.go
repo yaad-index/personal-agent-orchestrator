@@ -14,6 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -34,16 +35,16 @@ func TestEachReaderOfTheTagsSeesAReload(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "a", Tags: []string{"fast", "lab"}}))
 	mode, view, loose := modeOf(reg, orch), modeView(reg, orch, func(string) bool { return true }), loosens(orch)
-	reach, hosts := sshOf(orch, "/bin/pao"), sshHostsIn(orch, func(string) []string { return []string{"lab"} })
-	mounts, memory, admin := newTagMounts(orch), memoryIn(orch), taskAdminIn(orch)
+	reach, hosts := egress.SSHFor(orch, "/bin/pao"), sshHostsIn(orch, func(string) []string { return []string{"lab"} })
+	mounts, memory, admin := egress.NewTagMounts(orch), memoryIn(orch), taskAdminIn(orch)
 
 	assert.Equal(t, core.ModeAsk, mode("a"))
 	_, loosened := loose([]string{"fast"})
 	assert.False(t, loosened)
 	assert.Empty(t, reach(core.Profile{Tags: []string{"lab"}}).Hosts)
 	assert.Empty(t, hosts("a"))
-	assert.Empty(t, mounts.of([]string{"lab"}))
-	assert.Empty(t, mounts.folders())
+	assert.Empty(t, mounts.Of([]string{"lab"}))
+	assert.Empty(t, mounts.Folders())
 	m, err := memory([]string{"lab"})
 	require.NoError(t, err)
 	assert.Empty(t, m)
@@ -65,8 +66,8 @@ func TestEachReaderOfTheTagsSeesAReload(t *testing.T) {
 	assert.True(t, loosened)
 	assert.Equal(t, []string{"web1.lan:22"}, reach(core.Profile{Tags: []string{"lab"}}).Hosts)
 	assert.Equal(t, []string{"web1.lan:22"}, hosts("a"))
-	assert.Len(t, mounts.of([]string{"lab"}), 1)
-	assert.Equal(t, []string{"/srv/lab"}, mounts.folders())
+	assert.Len(t, mounts.Of([]string{"lab"}), 1)
+	assert.Equal(t, []string{"/srv/lab"}, mounts.Folders())
 	m, err = memory([]string{"lab"})
 	require.NoError(t, err)
 	assert.NotEmpty(t, m)

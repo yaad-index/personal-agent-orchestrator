@@ -8,13 +8,13 @@ is needed for this group.
 ```sh
 go test -race -count=1 -v \
   -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestProvisionedDriverSettings|TestRecipeMasks|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
-  ./internal/daemon ./cmd/pao
+  ./internal/daemon ./internal/egress ./cmd/pao
 ```
 
 Check the verbose output for skips. Without tmux the node tests skip.
 A successful gate test alone leaves the session lifecycle untested.
 
-- The [driver settings tests](../../internal/daemon/egress_test.go) launch
+- The [driver settings tests](../../internal/egress/plane_test.go) launch
   a shell probe through PAO's confinement command in a provisioned workdir.
   A driver that supplies project settings for a recipe requires a read-only
   mount over its settings directory, even when the source provides files
@@ -843,7 +843,7 @@ native CLI. The probe refuses to overlay an existing administrator policy.
 ```sh
 PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
   go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativeRecipeSettings$' ./internal/daemon
+  -run '^TestNativeRecipeSettings$' ./internal/egress
 ```
 
 The test takes the Codex adapter's project settings for an assigned home
@@ -1098,7 +1098,7 @@ shell probe. It checks both the original session and a simulated daemon
 restart that restores the mount record and namespace PID.
 
 ```sh
-go test -race -count=1 -v -run '^TestMemoryLinkFollowsLiveRevocation$' ./internal/daemon
+go test -race -count=1 -v -run '^TestMemoryLinkFollowsLiveRevocation$' ./internal/egress
 ```
 
 The same process writes through the link and reads through the mount.

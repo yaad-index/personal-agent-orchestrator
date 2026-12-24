@@ -11,7 +11,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
@@ -415,7 +415,7 @@ func checkBundles(o Orchestrator) error {
 			listed[t], carried[t] = true, true
 		}
 		for i, h := range b.SSH {
-			if _, err := egress.CheckSSHHost(h); err != nil {
+			if _, err := proxy.CheckSSHHost(h); err != nil {
 				return fmt.Errorf("%s.ssh[%d]: %w", at, i, err)
 			}
 			if o.SSH == nil {
@@ -467,7 +467,7 @@ func (o Orchestrator) SSHHosts(tags []string) []string {
 	var out []string
 	for _, t := range tags {
 		for _, h := range o.Tags[t].SSH {
-			if hp, err := egress.CheckSSHHost(h); err == nil && !slices.Contains(out, hp) {
+			if hp, err := proxy.CheckSSHHost(h); err == nil && !slices.Contains(out, hp) {
 				out = append(out, hp)
 			}
 		}

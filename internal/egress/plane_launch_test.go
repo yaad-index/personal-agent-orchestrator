@@ -1,4 +1,4 @@
-package daemon
+package egress
 
 import (
 	"os"
@@ -31,7 +31,7 @@ func TestPlaneLaunch(t *testing.T) {
 		"/run/fixture", "/run/fixture/ssh", "/run/fixture/docker",
 		e.home, "/srv/data", "/srv/docs",
 	}
-	e.mounts = newTagMounts(fixed(mountConfig()))
+	e.mounts = NewTagMounts(fixed(mountConfig()))
 	e.secrets = append(e.secrets, config.Secret{Name: "docs-key", Env: "Y", Tags: []string{"docs"}, Inject: &config.SecretInject{Hosts: []string{"docs.example"}, Env: "DOCS_KEY"}})
 	homes := t.TempDir()
 	e.harness = func(p core.Profile) (backend.HarnessHome, bool, error) {
@@ -59,20 +59,20 @@ func TestPlaneLaunch(t *testing.T) {
 			p := core.Profile{Name: tc.name, Workdir: t.TempDir(), Tags: tc.tags, Unconfined: tc.open}
 			e.mode = func(string) core.Mode { return tc.mode }
 			if tc.task {
-				require.NoError(t, e.register(p.Name))
+				require.NoError(t, e.Register(p.Name))
 			}
 			t.Cleanup(func() {
-				require.NoError(t, e.stop(p.Name))
-				assert.False(t, e.confinedNow(p.Name))
+				require.NoError(t, e.Stop(p.Name))
+				assert.False(t, e.ConfinedNow(p.Name))
 			})
-			cmd, env, err := e.wrapStart(p, backend.Start{Command: "agent"})
+			cmd, env, err := e.WrapStart(p, backend.Start{Command: "agent"})
 			if tc.task && tc.open {
 				require.ErrorContains(t, err, "never unconfined")
-				assert.False(t, e.confinedNow(p.Name))
+				assert.False(t, e.ConfinedNow(p.Name))
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, !tc.open, e.confinedNow(p.Name))
+			assert.Equal(t, !tc.open, e.ConfinedNow(p.Name))
 			vars := envVars(env)
 			for _, key := range []string{"ACME_TOKEN", "DOCS_KEY"} {
 				assert.Equal(t, key == tc.secret, vars[key] != "", key)
@@ -88,8 +88,8 @@ func TestPlaneLaunch(t *testing.T) {
 			want := confine.Spec{
 				Socket:   filepath.Join(proxy, "proxy.sock"),
 				Mask:     masks,
-				Keep:     []string{p.Workdir, filepath.Join(o.StateDir, "run-secrets", p.Name), filepath.Join(o.StateDir, inboxDir, p.Name), home},
-				ReadOnly: []string{filepath.Join(o.StateDir, socketsDir), proxy, e.self},
+				Keep:     []string{p.Workdir, filepath.Join(o.StateDir, "run-secrets", p.Name), filepath.Join(o.StateDir, InboxDir, p.Name), home},
+				ReadOnly: []string{filepath.Join(o.StateDir, SocketsDir), proxy, e.self},
 				Forwards: []confine.Forward{{Addr: "127.0.0.1:7433", Socket: e.mcpSock}},
 				PidFile:  filepath.Join(proxy, nsPidFile),
 			}

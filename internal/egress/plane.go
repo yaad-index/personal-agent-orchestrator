@@ -1,4 +1,8 @@
-package daemon
+// Package egress prepares and adopts confined agent sessions. Plane builds
+// the filesystem view, grants access to the agent's own proxy and tracks
+// live mounts. The proxy package handles outbound connections and confine
+// applies the launch specification in the child process.
+package egress
 
 import (
 	"context"
@@ -17,17 +21,17 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
-// egressPlane puts every agent behind the credential-injection plane
+// Plane puts every agent behind the credential-injection plane
 // (ADR-0049): where the node can sandbox, its pane runs sandboxed, its only
 // way out is its own proxy, and a secret configured for injection reaches it
 // as a placeholder. Where the node cannot, only a configured agent whose own
 // file sets unconfined is started (ADR-0130 point 2), behind an open egress.
-type egressPlane struct {
-	drv  *egress.Driver
+type Plane struct {
+	drv  *proxy.Driver
 	self string
 	// why is set when the node cannot confine.
 	why error
@@ -94,9 +98,9 @@ type egressPlane struct {
 	confined map[string]bool
 }
 
-// setListen records the address pao's MCP is actually served on, which a
+// SetListen records the address pao's MCP is actually served on, which a
 // confined agent's network forwards to mcpSock.
-func (e *egressPlane) setListen(addr string) {
+func (e *Plane) SetListen(addr string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.listen = addr
@@ -106,17 +110,20 @@ func (e *egressPlane) setListen(addr string) {
 // config does not run agents outside the sandbox.
 var errCannotSandbox = errors.New("this node cannot sandbox it: only a configured agent whose own file sets unconfined: true runs outside the sandbox; run pao where it can sandbox, which needs unprivileged user namespaces")
 
-// errUnconfined is returned by register for a task-agent that runs without the
+// ErrUnconfined is returned by register for a task-agent that runs without the
 // plane because the node cannot confine it.
-var errUnconfined = errors.New("this node cannot confine a task-agent")
+var ErrUnconfined = errors.New("this node cannot confine a task-agent")
 
-// socketsDir is the directory in pao's state its sockets are in.
-const socketsDir = "sock"
+// SocketsDir is the directory in pao's state its sockets are in.
+const SocketsDir = "sock"
 
-// linkSocket makes old, where a socket used to be, a link to sock, so an agent
+// InboxDir names the per-agent inbox root under node state.
+const InboxDir = "inbox"
+
+// LinkSocket makes old, where a socket used to be, a link to sock, so an agent
 // started before the sockets moved still reaches it. A link already there is
 // made again; anything else is left alone.
-func linkSocket(sock, old string) error {
+func LinkSocket(sock, old string) error {
 	if fi, err := os.Lstat(old); err == nil {
 		if fi.Mode()&(os.ModeSocket|os.ModeSymlink) == 0 {
 			return fmt.Errorf("%s exists and is neither a socket nor a link", old)
@@ -132,21 +139,56 @@ func linkSocket(sock, old string) error {
 	return os.Symlink(rel, old)
 }
 
-// newEgressPlane builds the plane. self is the pao binary a confined pane runs;
-// empty means the node does not confine. fromEnv are the secrets' values read
-// from the environment at start. sockDir holds pao's sockets.
-func newEgressPlane(o config.Orchestrator, self string, fromEnv map[string]string, sockDir, mcpSock string, pass func(core.Profile) []string) *egressPlane {
-	e := &egressPlane{
-		pass:    pass,
-		secrets: o.Secrets,
-		drv: &egress.Driver{LAN: o.EgressLAN, Dir: filepath.Join(o.StateDir, "egress"),
-			Secrets: core.SecretResolverFunc(egressSecret(o, fromEnv)), SSHKey: sshKey(o, fromEnv)},
+// Options supplies the node services used at launch and on adoption.
+// Config is read on demand for settings that follow reloads.
+type Options struct {
+	Config                     func() config.Orchestrator
+	Self, SocketDir, MCPSocket string
+	FromEnv                    map[string]string
+	Backends                   backend.Table
+	Logins                     AccountLogins
+	KeptDirs                   []string
+	Mode                       func(string) core.Mode
+	Carries, SSHHosts          func(string) []string
+	Unsandboxed                bool
+	NoteUnconfined             func(string, bool)
+}
+
+// NewPlane builds the node's confinement plane and checks sandbox availability.
+func NewPlane(opts Options) *Plane {
+	o, self := opts.Config(), opts.Self
+	home, _ := os.UserHomeDir()
+	drivers := opts.Backends
+	e := &Plane{
+		home:           home,
+		pass:           drivers.Pass,
+		kept:           opts.KeptDirs,
+		mode:           opts.Mode,
+		off:            opts.Unsandboxed,
+		noteUnconfined: opts.NoteUnconfined,
+		login:          opts.Logins.rule,
+		direct:         opts.Logins.directHosts,
+		binds:          func(p core.Profile) ([]string, []string) { return drivers.HomeBinds(p, home) },
+		harness:        func(p core.Profile) (backend.HarnessHome, bool, error) { return drivers.HarnessHome(p, home) },
+		hides:          func(p core.Profile) []string { return drivers.HomeHides(p, home) },
+		unconfined:     drivers.CheckUnconfined,
+		ssh:            SSHFor(opts.Config, self),
+		mounts:         NewTagMounts(opts.Config),
+		secrets:        o.Secrets,
+		drv: &proxy.Driver{
+			Carries:  opts.Carries,
+			SSHHosts: opts.SSHHosts,
+			LAN:      o.EgressLAN,
+			Dir:      filepath.Join(o.StateDir, "egress"),
+			Secrets:  core.SecretResolverFunc(ProxySecret(o, opts.FromEnv)),
+			SSHKey:   sshKey(o, opts.FromEnv),
+		},
 		self:       self,
 		mask:       nodeMasks(o),
-		keep:       []string{sockDir},
-		mcpSock:    mcpSock,
+		keep:       []string{opts.SocketDir},
+		mcpSock:    opts.MCPSocket,
 		runSecrets: filepath.Join(o.StateDir, "run-secrets"),
-		inbox:      filepath.Join(o.StateDir, inboxDir),
+		inbox:      filepath.Join(o.StateDir, InboxDir),
 		pending:    map[string]bool{},
 		confined:   map[string]bool{},
 	}
@@ -191,13 +233,13 @@ func nodeMasks(o config.Orchestrator) []string {
 	return m
 }
 
-// register records agent as a task-agent before it starts, so it is started
+// Register records agent as a task-agent before it starts, so it is started
 // confined where the node can confine. Where the node cannot, it returns
-// errUnconfined: the agent runs behind an open egress, and the caller says
+// ErrUnconfined: the agent runs behind an open egress, and the caller says
 // so.
-func (e *egressPlane) register(agent string) error {
+func (e *Plane) Register(agent string) error {
 	if e.off {
-		return fmt.Errorf("%w: every agent runs outside the sandbox", errUnconfined)
+		return fmt.Errorf("%w: every agent runs outside the sandbox", ErrUnconfined)
 	}
 	if e.why != nil {
 		return fmt.Errorf("agent %q is not started: %w (%v)", agent, errCannotSandbox, e.why)
@@ -208,7 +250,7 @@ func (e *egressPlane) register(agent string) error {
 	return nil
 }
 
-// wrapStart returns the pane command and environment for p. Every agent is given
+// WrapStart returns the pane command and environment for p. Every agent is given
 // a placeholder for each secret pao injects, put in at its egress while it
 // carries one of the secret's tags (ADR-0109). Every agent, whatever its mode,
 // is sandboxed behind its own proxy with a default-deny view of pao's home
@@ -216,7 +258,7 @@ func (e *egressPlane) register(agent string) error {
 // which runs behind an open egress that only its https reaches, and is asked
 // as in ask mode in auto or skip mode. A recipe requiring settings refuses an
 // unconfined start. Where the node cannot sandbox, no other agent starts.
-func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []string, error) {
+func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string, error) {
 	command, env := start.Command, start.Env
 	policy := start.Project != nil && start.Project.Policy != nil
 	if policy && !p.Provisioned {
@@ -246,7 +288,7 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 	}
 	var ms []config.Mount
 	if e.mounts != nil {
-		ms = e.mounts.of(p.Tags)
+		ms = e.mounts.Of(p.Tags)
 	}
 	var own backend.HarnessHome
 	hasOwn := false
@@ -437,7 +479,7 @@ const (
 
 // rulesFor are p's inject rules: the node's, and its account's login when the
 // account has one (ADR-0111).
-func (e *egressPlane) rulesFor(p core.Profile) []core.InjectRule {
+func (e *Plane) rulesFor(p core.Profile) []core.InjectRule {
 	var out []core.InjectRule
 	for _, r := range e.injectRules() {
 		// A secret reaches an agent only through a tag it carries: one with no
@@ -457,7 +499,7 @@ func (e *egressPlane) rulesFor(p core.Profile) []core.InjectRule {
 
 // injectRules are a rule for each secret pao injects, with the tags one of
 // which an agent must carry for it to be put in (ADR-0109).
-func (e *egressPlane) injectRules() []core.InjectRule {
+func (e *Plane) injectRules() []core.InjectRule {
 	return injectRules(e.secrets)
 }
 
@@ -485,11 +527,11 @@ func passLess(pass []string, rules []core.InjectRule) []string {
 	return out
 }
 
-// adopt serves again the proxy of an agent taken back after a restart, if its
+// Adopt serves again the proxy of an agent taken back after a restart, if its
 // session was started confined by the run before, and holds it confined: the
 // confinement it was started in is still the one it runs in. It reports
 // whether it did.
-func (e *egressPlane) adopt(p core.Profile) (bool, error) {
+func (e *Plane) Adopt(p core.Profile) (bool, error) {
 	marker, err := os.ReadFile(filepath.Join(e.drv.Dir, p.Name, againMarker))
 	if err != nil {
 		return false, nil
@@ -520,7 +562,7 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 		h, known := readHeld(filepath.Join(e.drv.Dir, p.Name))
 		ms := h.Mounts
 		if !known {
-			ms = e.mounts.of(p.Tags)
+			ms = e.mounts.Of(p.Tags)
 		}
 		if err := e.mounts.claim(p.Name, p.Workdir, ms); err != nil {
 			slog.Warn("tag mounts: an agent taken back holds a folder another holds read-write", "agent", p.Name, "error", err)
@@ -542,12 +584,12 @@ func (e *egressPlane) adopt(p core.Profile) (bool, error) {
 	return true, nil
 }
 
-// heldMounts are the folders mounted in the confined agent named, its
+// HeldMounts are the folders mounted in the confined agent named, its
 // session's memory folder, and whether it is confined here with any known
 // held: what is mounted, not what its tags say, as a folder a tag it gained
 // names waits for its next start. An agent taken back with no record of what
 // is mounted in it has none known.
-func (e *egressPlane) heldMounts(agent string) ([]config.Mount, string, bool) {
+func (e *Plane) HeldMounts(agent string) ([]config.Mount, string, bool) {
 	if e.mounts == nil {
 		return nil, "", false
 	}
@@ -560,9 +602,9 @@ func (e *egressPlane) heldMounts(agent string) ([]config.Mount, string, bool) {
 	return slices.Clone(ms), e.mounts.memory[agent], ok
 }
 
-// retag takes back, at once, the folders a confined agent no longer carries a
+// Retag takes back, at once, the folders a confined agent no longer carries a
 // tag for (ADR-0112 point 6).
-func (e *egressPlane) retag(agent string, tags []string) error {
+func (e *Plane) Retag(agent string, tags []string) error {
 	if e.mounts == nil {
 		return nil
 	}
@@ -579,7 +621,7 @@ func (e *egressPlane) retag(agent string, tags []string) error {
 // are none so that none can be made with settings in it. Its working
 // directory, its inbox and pao's sockets are kept as for every confined
 // agent.
-func (e *egressPlane) homeView(s *confine.Spec, p core.Profile) error {
+func (e *Plane) homeView(s *confine.Spec, p core.Profile) error {
 	home := filepath.Clean(e.home)
 	if !filepath.IsAbs(home) || home == "/" {
 		return fmt.Errorf("sandbox: no home directory to hide from %s", p.Name)
@@ -611,7 +653,7 @@ func (e *egressPlane) homeView(s *confine.Spec, p core.Profile) error {
 
 // Reopen the live mount for every check, including adoption after a
 // daemon restart. A policy left in the staging area alone proves nothing.
-func (e *egressPlane) policyCheck(agent string) func(backend.SystemPolicy) bool {
+func (e *Plane) PolicyCheck(agent string) func(backend.SystemPolicy) bool {
 	dir := filepath.Join(e.drv.Dir, agent)
 	return func(want backend.SystemPolicy) bool {
 		pid, err := namespacePID(dir)
@@ -626,7 +668,7 @@ func (e *egressPlane) policyCheck(agent string) func(backend.SystemPolicy) bool 
 // Stage only in the new run directory. Keep an operator's project settings
 // in use, but cover settings from a recipe source for the entire session
 // (ADR-0033). Registered tasks can be confined without homeView.
-func (e *egressPlane) placeSettings(spec *confine.Spec, p core.Profile, settings *backend.ProjectSettings, ms []config.Mount) (bool, error) {
+func (e *Plane) placeSettings(spec *confine.Spec, p core.Profile, settings *backend.ProjectSettings, ms []config.Mount) (bool, error) {
 	dir := settings.Dir
 	if !slices.Contains(e.kept, dir) || settings.Command == "" || len(settings.Files) == 0 {
 		return false, errors.New("invalid backend settings directory or command")
@@ -746,28 +788,33 @@ func program(p core.Profile, home string) []string {
 	return out
 }
 
-// confinedNow reports whether agent's live session was started confined.
-func (e *egressPlane) confinedNow(agent string) bool {
+// ConfinedNow reports whether agent's live session was started confined.
+func (e *Plane) ConfinedNow(agent string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.confined[agent]
 }
 
-// modeInEffect is mode as the gate holds the agent to it: auto or skip only for
+// ModeInEffect is mode as the gate holds the agent to it: auto or skip only for
 // a session started confined, ask otherwise (ADR-0097 point 4, ADR-0104 point
 // 2).
-func (e *egressPlane) modeInEffect(mode func(string) core.Mode) func(string) core.Mode {
+func (e *Plane) ModeInEffect(mode func(string) core.Mode) func(string) core.Mode {
+	return EffectiveMode(e.ConfinedNow, mode)
+}
+
+// EffectiveMode falls back to ask for modes requiring a confined session.
+func EffectiveMode(confined func(string) bool, mode func(string) core.Mode) func(string) core.Mode {
 	return func(agent string) core.Mode {
 		m := mode(agent)
-		if core.Narrowest(m).Confined() && !e.confinedNow(agent) {
+		if core.Narrowest(m).Confined() && !confined(agent) {
 			return core.ModeAsk
 		}
 		return m
 	}
 }
 
-// stop closes the agent's egress when its session ends.
-func (e *egressPlane) stop(agent string) error {
+// Stop closes the agent's egress when its session ends.
+func (e *Plane) Stop(agent string) error {
 	e.mu.Lock()
 	delete(e.pending, agent)
 	delete(e.confined, agent)
@@ -778,20 +825,20 @@ func (e *egressPlane) stop(agent string) error {
 	return e.drv.Close(agent)
 }
 
-// sweep removes what a previous run of the node left in the egress state,
+// Sweep removes what a previous run of the node left in the egress state,
 // but for the directories of agents to serve again (see adopt). Those are for
-// prune, once the agents still running are known.
-func (e *egressPlane) sweep() error {
+// Prune, once the agents still running are known.
+func (e *Plane) Sweep() error {
 	return e.remove(func(_ string, again bool) bool { return !again })
 }
 
-// prune removes the directories left to serve again of the agents that were
+// Prune removes the directories left to serve again of the agents that were
 // not taken back: adopted says which were.
-func (e *egressPlane) prune(adopted func(agent string) bool) error {
+func (e *Plane) Prune(adopted func(agent string) bool) error {
 	return e.remove(func(agent string, again bool) bool { return again && !adopted(agent) })
 }
 
-func (e *egressPlane) remove(drop func(agent string, again bool) bool) error {
+func (e *Plane) remove(drop func(agent string, again bool) bool) error {
 	ents, err := os.ReadDir(e.drv.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -812,44 +859,14 @@ func (e *egressPlane) remove(drop func(agent string, again bool) bool) error {
 	return nil
 }
 
-// injectRule is the rule for a secret the operator configured for injection,
+// InjectRule is the rule for a secret the operator configured for injection,
 // or nil for a secret given as a file.
-func injectRule(o config.Orchestrator, secret string) *core.InjectRule {
+func InjectRule(o config.Orchestrator, secret string) *core.InjectRule {
 	s, ok := o.Secret(secret)
 	if !ok || s.Inject == nil {
 		return nil
 	}
 	return &core.InjectRule{Secret: secret, Hosts: s.Inject.Hosts, Env: s.Inject.Env}
-}
-
-// CheckInjected reports an agent of cfg, or one a recipe spawns, whose tags
-// give it two secrets for one variable: an agent its launch would refuse.
-// Tags given at a spawn or granted later are checked when they are used.
-func CheckInjected(cfg *config.Config) error {
-	o := cfg.Orchestrator
-	check := func(p core.Profile) error {
-		rules := injectRules(o.Secrets)
-		if r, ok := (accountLogins{o: o}).rule(p); ok {
-			rules = append(rules, r)
-		}
-		return egress.CheckCarried(rules, p.Tags)
-	}
-	for _, p := range cfg.Profiles {
-		if err := check(p); err != nil {
-			return fmt.Errorf("agent %q: %w", p.Name, err)
-		}
-	}
-	set, err := loadRecipes(o)
-	if err != nil {
-		return err
-	}
-	for _, n := range set.Names() {
-		r, _ := set.Get(n)
-		if err := r.CheckWith(check); err != nil {
-			return fmt.Errorf("%s: %w", set.Path(n), err)
-		}
-	}
-	return nil
 }
 
 // clearShown takes away what showing the user's files in an agent's own home
@@ -886,4 +903,34 @@ func linkShown(agent string, shown []backend.Shown) {
 			slog.Warn("a file the agent's profile inherits is not shown in its own home", "agent", agent, "path", s.At, "error", err)
 		}
 	}
+}
+
+// InjectionCheck returns the credential conflict check for profiles and recipes.
+func InjectionCheck(o config.Orchestrator) func(core.Profile) error {
+	return func(p core.Profile) error {
+		rules := injectRules(o.Secrets)
+		if r, ok := (AccountLogins{Config: o}).rule(p); ok {
+			rules = append(rules, r)
+		}
+		return proxy.CheckCarried(rules, p.Tags)
+	}
+}
+
+// SandboxError reports why confinement is unavailable on this node.
+func (e *Plane) SandboxError() error { return e.why }
+
+// Holds reports whether the agent started with the secret's placeholder.
+func (e *Plane) Holds(agent, secret string) bool { return e.drv.Holds(agent, secret) }
+
+// WatchRefusals connects login notices before serving any agent.
+func (e *Plane) WatchRefusals(o config.Orchestrator, tell func(string)) {
+	e.drv.Answered = (&refusals{o: o, tell: tell}).answered
+}
+
+// under reports whether p is dir or below it.
+func under(dir, p string) bool { return p == dir || strictlyUnder(dir, p) }
+
+// strictlyUnder reports whether p is below dir.
+func strictlyUnder(dir, p string) bool {
+	return strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }

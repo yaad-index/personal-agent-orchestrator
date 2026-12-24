@@ -18,11 +18,12 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 // inboxDir is the inbox's directory in the state directory.
-const inboxDir = "inbox"
+const inboxDir = egress.InboxDir
 
 // storedKinds are the kinds of media kept as a file and handed to the agent by
 // path; spokenKinds are transcribed as well, where the node has somewhere to

@@ -1,4 +1,4 @@
-package daemon
+package egress
 
 import (
 	"crypto/ed25519"
@@ -20,34 +20,35 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
-func testPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
+func testPlane(t *testing.T) (*Plane, config.Orchestrator) {
 	t.Helper()
 	state := t.TempDir()
 	o := config.Orchestrator{StateDir: state, Secrets: []config.Secret{
 		{Name: "token", Env: "X", Tags: []string{"acme"}, Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}},
 		{Name: "file-key", File: filepath.Join(t.TempDir(), "key")},
 	}}
-	e := &egressPlane{
-		drv: &egress.Driver{Dir: filepath.Join(state, "egress"), Secrets: core.SecretResolverFunc(func(string) ([]byte, error) {
+	e := &Plane{
+		drv: &proxy.Driver{Dir: filepath.Join(state, "egress"), Secrets: core.SecretResolverFunc(func(string) ([]byte, error) {
 			return []byte("the-real-value"), nil
 		}), SystemBundle: writeRoots(t)},
 		self:       "/opt/pao/bin/pao",
 		home:       t.TempDir(),
 		mask:       nodeMasks(o),
-		keep:       []string{filepath.Join(state, socketsDir)},
-		mcpSock:    filepath.Join(state, socketsDir, "mcp.sock"),
+		keep:       []string{filepath.Join(state, SocketsDir)},
+		mcpSock:    filepath.Join(state, SocketsDir, "mcp.sock"),
 		runSecrets: filepath.Join(state, "run-secrets"),
-		inbox:      filepath.Join(state, inboxDir),
+		inbox:      filepath.Join(state, InboxDir),
 		pending:    map[string]bool{},
 		confined:   map[string]bool{},
 		pass:       func(p core.Profile) []string { return p.Egress.Pass },
 		secrets:    o.Secrets,
 	}
-	e.setListen("127.0.0.1:7433")
+	e.SetListen("127.0.0.1:7433")
 	return e, o
 }
 
@@ -66,7 +67,7 @@ func TestAnAgentSetUnconfinedRunsBehindAnOpenEgress(t *testing.T) {
 	e, o := testPlane(t)
 	cmd, env, err := e.wrap(core.Profile{Name: "standing", Unconfined: true, Tags: []string{"acme"}}, "claude --x", []string{"A=1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("standing") })
+	t.Cleanup(func() { _ = e.Stop("standing") })
 	assert.Equal(t, "claude --x", cmd, "not sandboxed")
 	vars := envVars(env)
 	assert.Equal(t, "1", vars["A"])
@@ -88,7 +89,7 @@ func TestASecretReachesOnlyAnAgentCarryingOneOfItsTags(t *testing.T) {
 	for name, tags := range map[string][]string{"carrier": {"acme"}, "other": {"lab"}, "bare": nil} {
 		_, env, err := e.wrap(core.Profile{Name: name, Workdir: t.TempDir(), Tags: tags}, "claude", nil)
 		require.NoError(t, err, name)
-		t.Cleanup(func() { _ = e.stop(name) })
+		t.Cleanup(func() { _ = e.Stop(name) })
 		vars := envVars(env)
 		assert.Equal(t, name == "carrier", vars["ACME_TOKEN"] != "", "%s: the tagged secret only to its carrier", name)
 		assert.Empty(t, vars["OTHER_TOKEN"], "%s: a secret with no tags to no agent", name)
@@ -106,8 +107,8 @@ func envVars(env []string) map[string]string {
 
 func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 	e, o := testPlane(t)
-	require.NoError(t, e.register("one-1"))
-	t.Cleanup(func() { _ = e.stop("one-1") })
+	require.NoError(t, e.Register("one-1"))
+	t.Cleanup(func() { _ = e.Stop("one-1") })
 	workdir := filepath.Join(o.StateDir, "temp", "one-1")
 	cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: workdir, Tags: []string{"acme"}, Egress: core.EgressProfile{Pass: []string{"api.model.example"}}}, "claude --x", []string{"A=1"})
 	require.NoError(t, err)
@@ -116,19 +117,19 @@ func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 	assert.True(t, strings.HasSuffix(cmd, " -- sh -c 'claude --x'"), cmd)
 	for _, want := range []string{
 		"--mask '" + o.StateDir + "'",
-		"--read-only '" + filepath.Join(o.StateDir, socketsDir) + "'",
+		"--read-only '" + filepath.Join(o.StateDir, SocketsDir) + "'",
 		"--keep '" + workdir + "'",
 		"--read-only '" + filepath.Join(o.StateDir, "egress", "one-1") + "'",
 		"--keep '" + filepath.Join(o.StateDir, "inbox", "one-1") + "'",
-		"--forward '127.0.0.1:7433=" + filepath.Join(o.StateDir, socketsDir, "mcp.sock") + "'",
+		"--forward '127.0.0.1:7433=" + filepath.Join(o.StateDir, SocketsDir, "mcp.sock") + "'",
 	} {
 		assert.Contains(t, cmd, want)
 	}
 	assert.NotContains(t, cmd, "--read-only '"+filepath.Join(o.StateDir, "egress")+"' ", "only the agent's own proxy, not every agent's")
-	assert.NotContains(t, cmd, "--keep '"+filepath.Join(o.StateDir, socketsDir), "pao's sockets are reached, never changed")
+	assert.NotContains(t, cmd, "--keep '"+filepath.Join(o.StateDir, SocketsDir), "pao's sockets are reached, never changed")
 	assert.Contains(t, cmd, "--mask '"+e.home+"'", "pao's home is hidden from it, as from every sandboxed agent")
-	assert.True(t, e.confinedNow("one-1"), "held sandboxed")
-	assert.Equal(t, core.ModeAsk, e.modeInEffect(func(string) core.Mode { return core.ModeAsk })("one-1"), "in the mode it has")
+	assert.True(t, e.ConfinedNow("one-1"), "held sandboxed")
+	assert.Equal(t, core.ModeAsk, e.ModeInEffect(func(string) core.Mode { return core.ModeAsk })("one-1"), "in the mode it has")
 	assert.NotContains(t, cmd, "--keep '"+filepath.Join(o.StateDir, "inbox")+"' ", "only the agent's own inbox, not every agent's")
 	assert.DirExists(t, filepath.Join(o.StateDir, "inbox", "one-1"), "made at launch, so there is something to keep")
 
@@ -138,16 +139,16 @@ func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 		vars[k] = v
 	}
 	assert.Equal(t, "1", vars["A"])
-	assert.Equal(t, "http://"+egress.BridgeAddr, vars["HTTPS_PROXY"])
+	assert.Equal(t, "http://"+proxy.BridgeAddr, vars["HTTPS_PROXY"])
 	require.NotEmpty(t, vars["ACME_TOKEN"])
 	assert.NotContains(t, strings.Join(env, "\n"), "the-real-value", "the agent is given a placeholder, never the value")
 
-	require.NoError(t, e.stop("one-1"))
+	require.NoError(t, e.Stop("one-1"))
 	_, err = os.Stat(filepath.Join(o.StateDir, "egress", "one-1"))
 	assert.True(t, errors.Is(err, os.ErrNotExist), "its proxy is gone when its session ends")
 	_, _, err = e.wrap(core.Profile{Name: "one-1", Workdir: workdir, Unconfined: true}, "claude --x", nil)
 	require.NoError(t, err, "a stopped agent is no longer registered: it is not a task-agent, which is never unconfined")
-	require.NoError(t, e.stop("one-1"))
+	require.NoError(t, e.Stop("one-1"))
 }
 
 func TestATaskAgentsPassHostsIncludeItsBackendsOwn(t *testing.T) {
@@ -157,14 +158,14 @@ func TestATaskAgentsPassHostsIncludeItsBackendsOwn(t *testing.T) {
 		asked = append(asked, p.Name)
 		return append([]string{"api.model.example"}, p.Egress.Pass...)
 	}
-	require.NoError(t, e.register("one-1"))
-	t.Cleanup(func() { _ = e.stop("one-1") })
+	require.NoError(t, e.Register("one-1"))
+	t.Cleanup(func() { _ = e.Stop("one-1") })
 	_, _, err := e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir()}, "claude", nil)
 	require.NoError(t, err)
 	// A pass host a secret is put into calls to is intercepted instead: a
 	// call to it with no placeholder goes on untouched.
-	require.NoError(t, e.register("one-2"))
-	t.Cleanup(func() { _ = e.stop("one-2") })
+	require.NoError(t, e.Register("one-2"))
+	t.Cleanup(func() { _ = e.Stop("one-2") })
 	_, _, err = e.wrap(core.Profile{Name: "one-2", Workdir: t.TempDir(), Egress: core.EgressProfile{Pass: []string{"api.acme.example"}}}, "claude", nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"one-1", "one-2"}, asked)
@@ -172,8 +173,8 @@ func TestATaskAgentsPassHostsIncludeItsBackendsOwn(t *testing.T) {
 
 func TestATaskAgentWaitsForTheMCPAddress(t *testing.T) {
 	e, _ := testPlane(t)
-	e.setListen("")
-	require.NoError(t, e.register("one-1"))
+	e.SetListen("")
+	require.NoError(t, e.Register("one-1"))
 	_, _, err := e.wrap(core.Profile{Name: "one-1"}, "claude", nil)
 	assert.Error(t, err)
 }
@@ -184,16 +185,16 @@ func TestWhereTheNodeCannotSandbox(t *testing.T) {
 	e, _ := testPlane(t)
 	e.why = errors.New("no user namespaces")
 
-	err := e.register("one-1")
+	err := e.Register("one-1")
 	require.ErrorIs(t, err, errCannotSandbox, "a task-agent is not started")
 	assert.ErrorContains(t, err, "no user namespaces", "and the reason says why the node cannot")
 	_, _, err = e.wrap(core.Profile{Name: "careful", Workdir: t.TempDir()}, "claude", nil)
 	require.ErrorIs(t, err, errCannotSandbox, "nor an agent whose file does not set unconfined")
-	assert.False(t, e.confinedNow("careful"))
+	assert.False(t, e.ConfinedNow("careful"))
 
 	cmd, env, err := e.wrap(core.Profile{Name: "standing", Workdir: t.TempDir(), Unconfined: true, Tags: []string{"acme"}}, "claude", nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("standing") })
+	t.Cleanup(func() { _ = e.Stop("standing") })
 	assert.Equal(t, "claude", cmd, "one that sets it runs as it is")
 	assert.NotEmpty(t, envVars(env)["ACME_TOKEN"], "behind an open egress, its secrets still put in there (ADR-0109)")
 }
@@ -206,16 +207,16 @@ func TestAnUnsandboxedNodeRunsEveryAgentOutsideTheSandbox(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e, o := testPlane(t)
 			e.why, e.off = why, true
-			err := e.register("one-1")
-			require.ErrorIs(t, err, errUnconfined, "a task-agent runs, declared unconfined")
-			t.Cleanup(func() { _ = e.stop("one-1") })
+			err := e.Register("one-1")
+			require.ErrorIs(t, err, ErrUnconfined, "a task-agent runs, declared unconfined")
+			t.Cleanup(func() { _ = e.Stop("one-1") })
 			cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir(), Tags: []string{"acme"}}, "claude", nil)
 			require.NoError(t, err)
 			assert.Equal(t, "claude", cmd)
 			assert.NotEmpty(t, envVars(env)["ACME_TOKEN"])
 			cmd, _, err = e.wrap(core.Profile{Name: "careful", Workdir: t.TempDir()}, "claude", nil)
 			require.NoError(t, err)
-			t.Cleanup(func() { _ = e.stop("careful") })
+			t.Cleanup(func() { _ = e.Stop("careful") })
 			assert.Equal(t, "claude", cmd, "an agent whose file says nothing too")
 			marker, err := os.ReadFile(filepath.Join(o.StateDir, "egress", "careful", againMarker))
 			require.NoError(t, err)
@@ -230,19 +231,19 @@ func TestATemporaryAgentIsNeverUnconfined(t *testing.T) {
 	e, _ := testPlane(t)
 	_, _, err := e.wrap(core.Profile{Name: "temp-1", Workdir: t.TempDir(), Provisioned: true, Unconfined: true}, "claude", nil)
 	assert.ErrorContains(t, err, "never unconfined")
-	require.NoError(t, e.register("one-1"))
-	t.Cleanup(func() { _ = e.stop("one-1") })
+	require.NoError(t, e.Register("one-1"))
+	t.Cleanup(func() { _ = e.Stop("one-1") })
 	_, _, err = e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir(), Unconfined: true}, "claude", nil)
 	assert.ErrorContains(t, err, "never unconfined")
 }
 
 func TestAnInjectRuleIsTheSecretsOwnConfiguration(t *testing.T) {
 	_, o := testPlane(t)
-	r := injectRule(o, "token")
+	r := InjectRule(o, "token")
 	require.NotNil(t, r)
 	assert.Equal(t, core.InjectRule{Secret: "token", Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}, *r)
-	assert.Nil(t, injectRule(o, "file-key"), "a secret without inject is given as a file")
-	assert.Nil(t, injectRule(o, "nope"))
+	assert.Nil(t, InjectRule(o, "file-key"), "a secret without inject is given as a file")
+	assert.Nil(t, InjectRule(o, "nope"))
 }
 
 func TestTheNodesMasksHideItsStateAndTheHostsSockets(t *testing.T) {
@@ -266,7 +267,7 @@ func TestTheNodesMasksHideItsStateAndTheHostsSockets(t *testing.T) {
 
 // autoPlane is testPlane with an agent in auto mode, a home of its own and a
 // backend that keeps files in it.
-func autoPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
+func autoPlane(t *testing.T) (*Plane, config.Orchestrator) {
 	t.Helper()
 	e, o := testPlane(t)
 	e.home = t.TempDir()
@@ -291,7 +292,7 @@ func TestAnAutoAgentSeesNoneOfPaosHomeButWhatItNeeds(t *testing.T) {
 	workdir := t.TempDir()
 	cmd, env, err := e.wrap(core.Profile{Name: "auto-1", Workdir: workdir, Egress: core.EgressProfile{Pass: []string{"api.model.example"}}}, "claude --x", []string{"A=1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("auto-1") })
+	t.Cleanup(func() { _ = e.Stop("auto-1") })
 
 	assert.True(t, strings.HasPrefix(cmd, "exec '/opt/pao/bin/pao' egress-exec --socket "), cmd)
 	for _, want := range []string{
@@ -303,38 +304,38 @@ func TestAnAutoAgentSeesNoneOfPaosHomeButWhatItNeeds(t *testing.T) {
 		"--read-only '/opt/pao/bin/pao'",
 		"--read-only '" + filepath.Join(e.home, ".claude", "settings.json") + "'",
 		"--read-only '" + filepath.Join(workdir, ".claude") + "'",
-		"--read-only '" + filepath.Join(o.StateDir, socketsDir) + "'",
+		"--read-only '" + filepath.Join(o.StateDir, SocketsDir) + "'",
 	} {
 		assert.Contains(t, cmd, want)
 	}
 	assert.DirExists(t, filepath.Join(workdir, ".claude"), "made, so that none can be made with settings in it")
-	assert.Contains(t, env, "HTTPS_PROXY=http://"+egress.BridgeAddr, "its network is its proxy's")
+	assert.Contains(t, env, "HTTPS_PROXY=http://"+proxy.BridgeAddr, "its network is its proxy's")
 	assert.Contains(t, env, "A=1")
-	assert.True(t, e.confinedNow("auto-1"))
-	assert.Equal(t, core.ModeAuto, e.modeInEffect(e.mode)("auto-1"))
+	assert.True(t, e.ConfinedNow("auto-1"))
+	assert.Equal(t, core.ModeAuto, e.ModeInEffect(e.mode)("auto-1"))
 	assert.FileExists(t, filepath.Join(o.StateDir, "egress", "auto-1", againMarker), "served again if pao restarts")
 
-	require.NoError(t, e.stop("auto-1"))
-	assert.False(t, e.confinedNow("auto-1"))
-	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("auto-1"), "auto only while a confined session runs")
+	require.NoError(t, e.Stop("auto-1"))
+	assert.False(t, e.ConfinedNow("auto-1"))
+	assert.Equal(t, core.ModeAsk, e.ModeInEffect(e.mode)("auto-1"), "auto only while a confined session runs")
 }
 
 func TestASkipAgentIsConfinedAsAnAutoAgentIs(t *testing.T) {
 	e, o := autoPlane(t)
 	cmd, _, err := e.wrap(core.Profile{Name: "skip-1", Workdir: t.TempDir()}, "claude", nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("skip-1") })
+	t.Cleanup(func() { _ = e.Stop("skip-1") })
 	assert.Contains(t, cmd, "--mask '"+e.home+"'")
 	assert.Contains(t, cmd, "--mask '"+o.StateDir+"'")
-	assert.Equal(t, core.ModeSkip, e.modeInEffect(e.mode)("skip-1"))
-	require.NoError(t, e.stop("skip-1"))
-	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("skip-1"), "skip only while a confined session runs")
+	assert.Equal(t, core.ModeSkip, e.ModeInEffect(e.mode)("skip-1"))
+	require.NoError(t, e.Stop("skip-1"))
+	assert.Equal(t, core.ModeAsk, e.ModeInEffect(e.mode)("skip-1"), "skip only while a confined session runs")
 
 	e.why = errors.New("no user namespaces")
 	cmd, _, err = e.wrap(core.Profile{Name: "skip-1", Workdir: t.TempDir(), Unconfined: true}, "claude", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "claude", cmd)
-	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("skip-1"), "unconfined, it is asked")
+	assert.Equal(t, core.ModeAsk, e.ModeInEffect(e.mode)("skip-1"), "unconfined, it is asked")
 }
 
 // TestAnAgentInAskModeIsSandboxedAsAnAutoAgentIs pins that the mode decides
@@ -345,7 +346,7 @@ func TestAnAgentInAskModeIsSandboxedAsAnAutoAgentIs(t *testing.T) {
 	workdir := t.TempDir()
 	cmd, _, err := e.wrap(core.Profile{Name: "careful", Workdir: workdir}, "claude", nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("careful") })
+	t.Cleanup(func() { _ = e.Stop("careful") })
 	assert.True(t, strings.HasPrefix(cmd, "exec '/opt/pao/bin/pao' egress-exec --socket "), cmd)
 	for _, want := range []string{
 		"--mask '" + e.home + "'",
@@ -359,7 +360,7 @@ func TestAnAgentInAskModeIsSandboxedAsAnAutoAgentIs(t *testing.T) {
 	marker, err := os.ReadFile(filepath.Join(o.StateDir, "egress", "careful", againMarker))
 	require.NoError(t, err)
 	assert.Empty(t, marker, "served again if pao restarts, sandboxed")
-	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("careful"), "still asked")
+	assert.Equal(t, core.ModeAsk, e.ModeInEffect(e.mode)("careful"), "still asked")
 }
 
 func TestAnAutoAgentWhoseWorkdirHoldsHomeIsRefused(t *testing.T) {
@@ -368,7 +369,7 @@ func TestAnAutoAgentWhoseWorkdirHoldsHomeIsRefused(t *testing.T) {
 		_, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: wd}, "claude", nil)
 		require.Error(t, err, wd)
 		assert.Contains(t, err.Error(), "sandbox", wd)
-		assert.False(t, e.confinedNow("auto-1"))
+		assert.False(t, e.ConfinedNow("auto-1"))
 	}
 	_, _, err := e.wrap(core.Profile{Name: "careful"}, "claude", nil)
 	assert.ErrorContains(t, err, "set workdir in its file", "an agent with no working directory is told what to set")
@@ -376,7 +377,7 @@ func TestAnAutoAgentWhoseWorkdirHoldsHomeIsRefused(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inside, 0o700))
 	cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: inside}, "claude", nil)
 	require.NoError(t, err, "a workdir inside home is bound back like any other")
-	t.Cleanup(func() { _ = e.stop("auto-1") })
+	t.Cleanup(func() { _ = e.Stop("auto-1") })
 	assert.Contains(t, cmd, "--keep '"+inside+"'")
 }
 
@@ -385,12 +386,12 @@ func TestAnAgentInAutoModeSetUnconfinedRunsAsBeforeAndIsAsked(t *testing.T) {
 	e.why = errors.New("no user namespaces")
 	cmd, env, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir(), Unconfined: true}, "claude", []string{"A=1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("auto-1") })
+	t.Cleanup(func() { _ = e.Stop("auto-1") })
 	assert.Equal(t, "claude", cmd)
 	assert.Equal(t, "1", envVars(env)["A"])
-	assert.False(t, e.confinedNow("auto-1"))
-	assert.Equal(t, core.ModeAsk, e.modeInEffect(e.mode)("auto-1"))
-	assert.Equal(t, core.ModePlan, e.modeInEffect(func(string) core.Mode { return core.ModePlan })("auto-1"), "a narrower mode needs no confinement")
+	assert.False(t, e.ConfinedNow("auto-1"))
+	assert.Equal(t, core.ModeAsk, e.ModeInEffect(e.mode)("auto-1"))
+	assert.Equal(t, core.ModePlan, e.ModeInEffect(func(string) core.Mode { return core.ModePlan })("auto-1"), "a narrower mode needs no confinement")
 }
 
 func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
@@ -398,7 +399,7 @@ func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
 	p := core.Profile{Name: "auto-1", Workdir: t.TempDir()}
 	_, _, err := e.wrap(p, "claude", nil)
 	require.NoError(t, err)
-	require.NoError(t, e.register("one-1"))
+	require.NoError(t, e.Register("one-1"))
 	_, _, err = e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir()}, "claude", nil)
 	require.NoError(t, err)
 	_, _, err = e.wrap(core.Profile{Name: "auto-2", Workdir: t.TempDir()}, "claude", nil)
@@ -422,15 +423,15 @@ func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(o.StateDir, "egress", "auto-2", againMarker), nil, 0o600))
 	next, _ := autoPlane(t)
 	next.drv.Dir = e.drv.Dir
-	require.NoError(t, next.sweep())
+	require.NoError(t, next.Sweep())
 	assert.NoDirExists(t, filepath.Join(o.StateDir, "egress", "one-1"), "a task-agent's is not served again")
 	assert.DirExists(t, filepath.Join(o.StateDir, "egress", "auto-2"), "left until the agents still running are known")
 
-	ok, err := next.adopt(p)
+	ok, err := next.Adopt(p)
 	require.NoError(t, err)
 	assert.True(t, ok)
-	t.Cleanup(func() { _ = next.stop("auto-1") })
-	assert.True(t, next.confinedNow("auto-1"), "it runs in the confinement it was started in")
+	t.Cleanup(func() { _ = next.Stop("auto-1") })
+	assert.True(t, next.ConfinedNow("auto-1"), "it runs in the confinement it was started in")
 	dirAfter, err := os.Stat(filepath.Dir(sock))
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(dirBefore, dirAfter), "the same directory, which the agent's confinement still sees")
@@ -439,28 +440,28 @@ func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotZero(t, fi.Mode()&os.ModeSocket, "its proxy is served there again")
 
-	ok, err = next.adopt(core.Profile{Name: "careful"})
+	ok, err = next.Adopt(core.Profile{Name: "careful"})
 	require.NoError(t, err)
 	assert.False(t, ok, "an agent not started confined is not")
-	require.NoError(t, next.prune(func(a string) bool { return a == "auto-1" }))
+	require.NoError(t, next.Prune(func(a string) bool { return a == "auto-1" }))
 	assert.NoDirExists(t, filepath.Join(o.StateDir, "egress", "auto-2"), "not taken back, so not served again")
 	assert.DirExists(t, filepath.Join(o.StateDir, "egress", "auto-1"))
 }
 
 func TestASocketsFormerPlaceLinksToIt(t *testing.T) {
 	dir := t.TempDir()
-	sock := filepath.Join(dir, socketsDir, "gate.sock")
+	sock := filepath.Join(dir, SocketsDir, "gate.sock")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sock), 0o700))
 	old := filepath.Join(dir, "gate.sock")
-	require.NoError(t, linkSocket(sock, old))
-	require.NoError(t, linkSocket(sock, old), "made again on the next start")
+	require.NoError(t, LinkSocket(sock, old))
+	require.NoError(t, LinkSocket(sock, old), "made again on the next start")
 	got, err := os.Readlink(old)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(socketsDir, "gate.sock"), got, "relative, so it holds wherever the state is")
+	assert.Equal(t, filepath.Join(SocketsDir, "gate.sock"), got, "relative, so it holds wherever the state is")
 
 	notMine := filepath.Join(dir, "mcp.sock")
 	require.NoError(t, os.WriteFile(notMine, []byte("x"), 0o600))
-	assert.Error(t, linkSocket(sock, notMine))
+	assert.Error(t, LinkSocket(sock, notMine))
 	b, err := os.ReadFile(notMine)
 	require.NoError(t, err)
 	assert.Equal(t, "x", string(b), "anything else is left alone")
@@ -501,26 +502,26 @@ func TestAnAutoAgentsSSHDirectoryIsPutAtItsHomesSSH(t *testing.T) {
 	node := config.Orchestrator{StateDir: t.TempDir(), Secrets: []config.Secret{{Name: "agent-ssh", File: keyFile}},
 		SSH: &config.SSHKey{Key: "agent-ssh", KnownHosts: "h " + string(ssh.MarshalAuthorizedKey(hostKey))}, Tags: map[string]config.Bundle{"lab": {SSH: []string{"192.168.1.9"}}}}
 	// The key is read as the daemon's own plane reads it.
-	built := newEgressPlane(node, e.self, nil, t.TempDir(), "", nil).drv
+	built := NewPlane(Options{Config: fixed(node), Self: e.self, SocketDir: t.TempDir()}).drv
 	e.drv.Secrets, e.drv.SSHKey = built.Secrets, built.SSHKey
-	e.ssh = sshOf(fixed(node), e.self)
+	e.ssh = SSHFor(fixed(node), e.self)
 
 	cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("auto-1") })
+	t.Cleanup(func() { _ = e.Stop("auto-1") })
 	sshDir := filepath.Join(e.drv.Dir, "auto-1", "ssh")
 	assert.Contains(t, cmd, "--place '"+sshDir+"="+filepath.Join(e.home, ".ssh")+"'")
 	assert.FileExists(t, filepath.Join(sshDir, "config"))
 
 	cmd, _, err = e.wrap(core.Profile{Name: "careful", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("careful") })
+	t.Cleanup(func() { _ = e.Stop("careful") })
 	assert.Contains(t, cmd, "--place '"+filepath.Join(e.drv.Dir, "careful", "ssh")+"="+filepath.Join(e.home, ".ssh")+"'", "an agent in ask mode is given the same, its own ssh hidden")
 
-	require.NoError(t, e.register("task-1"))
+	require.NoError(t, e.Register("task-1"))
 	cmd, _, err = e.wrap(core.Profile{Name: "task-1", Workdir: t.TempDir(), Tags: []string{"lab"}}, "claude", nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.stop("task-1") })
+	t.Cleanup(func() { _ = e.Stop("task-1") })
 	assert.Contains(t, cmd, "egress-exec", "a task-agent runs confined")
 	assert.NotContains(t, cmd, "--place", "but is given no ssh")
 	assert.NoDirExists(t, filepath.Join(e.drv.Dir, "task-1", "ssh"))
@@ -531,7 +532,7 @@ func TestTheNodesSSHKeyIsResolvedForAnAgentsSSHAndForNoRun(t *testing.T) {
 	require.NoError(t, os.WriteFile(keyFile, []byte("key"), 0o600))
 	o := config.Orchestrator{StateDir: t.TempDir(), Secrets: []config.Secret{{Name: "agent-ssh", File: keyFile}, {Name: "api", Env: "X_API"}},
 		SSH: &config.SSHKey{Key: "agent-ssh"}}
-	drv := newEgressPlane(o, "", map[string]string{"api": "v"}, t.TempDir(), "", nil).drv
+	drv := NewPlane(Options{Config: fixed(o), FromEnv: map[string]string{"api": "v"}, SocketDir: t.TempDir()}).drv
 
 	v, err := drv.SSHKey.Resolve("agent-ssh")
 	require.NoError(t, err)
@@ -547,7 +548,7 @@ func TestTheNodesSSHKeyIsResolvedForAnAgentsSSHAndForNoRun(t *testing.T) {
 
 // skillPlane is autoPlane with the hides and the unconfined refusal of the
 // built-in backends, as the node wires them.
-func skillPlane(t *testing.T) *egressPlane {
+func skillPlane(t *testing.T) *Plane {
 	t.Helper()
 	e, _ := autoPlane(t)
 	e.hides = func(p core.Profile) []string { return builtin.Table().HomeHides(p, e.home) }
@@ -571,19 +572,19 @@ func TestAConfinedAgentNotInheritingSkillsFindsTheUsersSkillsHidden(t *testing.T
 		for _, want := range hide {
 			assert.Contains(t, cmd, want, inherit)
 		}
-		require.NoError(t, e.stop("auto-1"))
+		require.NoError(t, e.Stop("auto-1"))
 	}
 	assert.DirExists(t, commands, "made, so one made while the agent runs is hidden too")
 
-	require.NoError(t, e.register("one-1"))
+	require.NoError(t, e.Register("one-1"))
 	cmd, _, err := e.wrap(core.Profile{Name: "one-1", Backend: "claude-code", Workdir: t.TempDir()}, "claude", nil)
 	require.NoError(t, err)
-	require.NoError(t, e.stop("one-1"))
+	require.NoError(t, e.Stop("one-1"))
 	assert.Contains(t, cmd, hide[0], "a task-agent, confined without auto mode, too")
 
 	cmd, _, err = e.wrap(core.Profile{Name: "auto-2", Backend: "claude-code", Workdir: t.TempDir(), Inherit: []string{"skills"}}, "claude", nil)
 	require.NoError(t, err)
-	require.NoError(t, e.stop("auto-2"))
+	require.NoError(t, e.Stop("auto-2"))
 	assert.NotContains(t, cmd, "--hide", "inheriting skills, it has the user's")
 }
 
@@ -607,18 +608,18 @@ func TestAnUnconfinedAgentInheritingSettingsButNotSkillsIsRefused(t *testing.T) 
 		cmd, _, err := e.wrap(core.Profile{Name: "careful", Backend: "claude-code", Workdir: t.TempDir(), Unconfined: true, Inherit: inherit}, "claude", nil)
 		require.NoError(t, err, inherit)
 		assert.Equal(t, "claude", cmd, inherit)
-		require.NoError(t, e.stop("careful"))
+		require.NoError(t, e.Stop("careful"))
 	}
 	for _, name := range []string{"auto-1", "careful"} {
 		cmd, _, err := e.wrap(core.Profile{Name: name, Backend: "claude-code", Workdir: t.TempDir(), Inherit: []string{"settings"}}, "claude", nil)
 		require.NoError(t, err, "sandboxed, whatever its mode, the hidden folders keep them out")
-		require.NoError(t, e.stop(name))
+		require.NoError(t, e.Stop(name))
 		assert.Contains(t, cmd, "--hide", name)
 	}
 }
 
-func (e *egressPlane) wrap(p core.Profile, command string, env []string) (string, []string, error) {
-	return e.wrapStart(p, backend.Start{Command: command, Env: env})
+func (e *Plane) wrap(p core.Profile, command string, env []string) (string, []string, error) {
+	return e.WrapStart(p, backend.Start{Command: command, Env: env})
 }
 
 func TestDriverSettingsLifecycle(t *testing.T) {
@@ -629,7 +630,7 @@ func TestDriverSettingsLifecycle(t *testing.T) {
 	start := backend.Start{Command: "inline", Project: project}
 	run := filepath.Join(e.drv.Dir, p.Name, "settings")
 	at := filepath.Join(p.Workdir, project.Dir)
-	cmd, _, err := e.wrapStart(p, start)
+	cmd, _, err := e.WrapStart(p, start)
 	require.NoError(t, err)
 	require.Contains(t, cmd, "--place '"+run+"="+at+"'")
 	require.Contains(t, cmd, "with-settings")
@@ -642,22 +643,22 @@ func TestDriverSettingsLifecycle(t *testing.T) {
 		require.Equal(t, data, got)
 		require.NoFileExists(t, filepath.Join(at, name))
 	}
-	require.NoError(t, e.stop(p.Name))
+	require.NoError(t, e.Stop(p.Name))
 	require.NoDirExists(t, run)
 	// A different template must see no generated file from the last run.
-	cmd, _, err = e.wrapStart(p, backend.Start{Command: "other-driver"})
+	cmd, _, err = e.WrapStart(p, backend.Start{Command: "other-driver"})
 	require.NoError(t, err)
 	require.NotContains(t, cmd, "--place ")
 	require.NoDirExists(t, run)
-	require.NoError(t, e.stop(p.Name))
+	require.NoError(t, e.Stop(p.Name))
 	// Leave any existing project configuration in place.
 	require.NoError(t, os.WriteFile(filepath.Join(at, "config"), []byte("mine"), 0600))
-	cmd, _, err = e.wrapStart(p, start)
+	cmd, _, err = e.WrapStart(p, start)
 	require.NoError(t, err)
 	require.Contains(t, cmd, "inline")
 	require.NotContains(t, cmd, "with-settings")
 	require.NoDirExists(t, run)
-	require.NoError(t, e.stop(p.Name))
+	require.NoError(t, e.Stop(p.Name))
 	got, err := os.ReadFile(filepath.Join(at, "config"))
 	require.NoError(t, err)
 	require.Equal(t, "mine", string(got))
@@ -679,10 +680,10 @@ func TestDriverSettingsRejectUnsafePaths(t *testing.T) {
 			case "undeclared":
 				project.Dir = "project"
 			case "mount":
-				e.mounts = newTagMounts(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"data": {Mounts: []config.TagMount{{Folder: target, Mode: config.MountReadWrite, At: ".driver/data"}}}}}))
+				e.mounts = NewTagMounts(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"data": {Mounts: []config.TagMount{{Folder: target, Mode: config.MountReadWrite, At: ".driver/data"}}}}}))
 				p.Tags = []string{"data"}
 			}
-			_, _, err := e.wrapStart(p, backend.Start{Command: "inline", Project: project})
+			_, _, err := e.WrapStart(p, backend.Start{Command: "inline", Project: project})
 			require.ErrorContains(t, err, "agent settings")
 			require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
 			entries, err := os.ReadDir(target)
@@ -693,7 +694,8 @@ func TestDriverSettingsRejectUnsafePaths(t *testing.T) {
 }
 
 func TestProvisionedDriverSettings(t *testing.T) {
-	if _, ok := confining(t); !ok {
+	paoBin, ok := egresstest.SandboxBinary(t)
+	if !ok {
 		t.Skip("requires user namespaces")
 	}
 	for _, name := range []string{"task", "auto-worker", "skip-worker"} {
@@ -712,9 +714,9 @@ func TestProvisionedDriverSettings(t *testing.T) {
 			dir, err := prov.Provision(t.Context(), name, workdir.Source{Files: files})
 			require.NoError(t, err)
 			if name == "task" {
-				require.NoError(t, e.register(name))
+				require.NoError(t, e.Register(name))
 			}
-			t.Cleanup(func() { _ = e.stop(name) })
+			t.Cleanup(func() { _ = e.Stop(name) })
 			p := core.Profile{Name: name, Workdir: dir, Provisioned: true}
 			start := backend.Start{Command: "exit 99", Project: &backend.ProjectSettings{
 				Dir: ".driver", Files: map[string][]byte{"config": []byte("managed")}, RecipeMasks: []string{".extra"},
@@ -729,14 +731,14 @@ test -z "$(ls -A .extra)"
 test ! -w .extra
 echo result > output`,
 			}}
-			command, env, err := e.wrapStart(p, start)
+			command, env, err := e.WrapStart(p, start)
 			require.NoError(t, err)
 			cmd := exec.CommandContext(t.Context(), "sh", "-c", command)
 			cmd.Dir = dir
 			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + e.home}, env...)
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(out))
-			require.NoError(t, e.stop(name))
+			require.NoError(t, e.Stop(name))
 			require.NoDirExists(t, filepath.Join(e.drv.Dir, name, "settings"))
 			require.FileExists(t, filepath.Join(dir, "output"))
 			for file, data := range files {
@@ -757,19 +759,19 @@ func TestProvisionedDriverSettingsRequireConfinement(t *testing.T) {
 	start := backend.Start{Command: "inline", Project: &backend.ProjectSettings{Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")}}}
 	p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: true}
 	e.off = true
-	cmd, _, err := e.wrapStart(p, start)
+	cmd, _, err := e.WrapStart(p, start)
 	require.ErrorContains(t, err, "confined settings mount", "an unsandboxed node cannot run it")
 	require.Empty(t, cmd)
 	require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
 	e.off = false
 	e.why = errors.New("no user namespace")
-	cmd, _, err = e.wrapStart(p, start)
+	cmd, _, err = e.WrapStart(p, start)
 	require.ErrorIs(t, err, errCannotSandbox, "nor a node that cannot sandbox")
 	require.Empty(t, cmd)
 	require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
 	e.why = nil
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(p.Workdir, ".driver")))
-	_, _, err = e.wrapStart(p, start)
+	_, _, err = e.WrapStart(p, start)
 	require.ErrorContains(t, err, "expected a settings directory")
 	require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
 }
@@ -780,7 +782,7 @@ func TestRecipeMasks(t *testing.T) {
 			e, _ := autoPlane(t)
 			e.kept = []string{".driver"}
 			p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: true}
-			require.NoError(t, e.register(p.Name))
+			require.NoError(t, e.Register(p.Name))
 			masks := []string{name}
 			switch name {
 			case "link":
@@ -788,13 +790,13 @@ func TestRecipeMasks(t *testing.T) {
 				require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(p.Workdir, ".extra")))
 			case "mount":
 				masks = []string{".extra"}
-				e.mounts = newTagMounts(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"team": {Mounts: []config.TagMount{{Folder: t.TempDir(), Mode: config.MountReadWrite, At: ".extra/skills"}}}}}))
+				e.mounts = NewTagMounts(fixed(config.Orchestrator{Tags: map[string]config.Bundle{"team": {Mounts: []config.TagMount{{Folder: t.TempDir(), Mode: config.MountReadWrite, At: ".extra/skills"}}}}}))
 				p.Tags = []string{"team"}
 			case "duplicate":
 				masks = []string{".extra", ".extra"}
 			}
 			start := backend.Start{Project: &backend.ProjectSettings{Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")}, RecipeMasks: masks}}
-			_, _, err := e.wrapStart(p, start)
+			_, _, err := e.WrapStart(p, start)
 			require.ErrorContains(t, err, "agent settings")
 			require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
 		})
@@ -818,7 +820,7 @@ func TestRecipePolicyRequiresConfinedSettings(t *testing.T) {
 			e, _ := autoPlane(t)
 			e.kept = []string{".driver"}
 			p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: !tc.configured}
-			require.NoError(t, e.register(p.Name))
+			require.NoError(t, e.Register(p.Name))
 			start := backend.Start{Command: "fallback", Project: &backend.ProjectSettings{
 				Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")},
 				Policy: &backend.SystemPolicy{Path: tc.path, Data: []byte("example")},
@@ -826,7 +828,7 @@ func TestRecipePolicyRequiresConfinedSettings(t *testing.T) {
 			if tc.name == "empty" {
 				start.Project.Policy.Data = nil
 			}
-			cmd, _, err := e.wrapStart(p, start)
+			cmd, _, err := e.WrapStart(p, start)
 			require.ErrorContains(t, err, "system policy")
 			require.Empty(t, cmd)
 			require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
@@ -838,7 +840,7 @@ func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 	for _, mode := range []core.Mode{core.ModeAsk, core.ModePlan} {
 		for _, kind := range []string{"manual", "task", "no-mounts"} {
 			t.Run(string(mode)+"/"+kind, func(t *testing.T) {
-				plane := func() *egressPlane {
+				plane := func() *Plane {
 					e, _ := autoPlane(t)
 					e.mode = func(string) core.Mode { return mode }
 					e.kept = []string{".driver"}
@@ -849,7 +851,7 @@ func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 						}
 						return nil
 					}
-					e.mounts = newTagMounts(fixed(mountConfig()))
+					e.mounts = NewTagMounts(fixed(mountConfig()))
 					return e
 				}
 				e := plane()
@@ -862,29 +864,29 @@ func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 					e.mounts = nil
 				}
 				e.why = errors.New("no user namespace")
-				cmd, _, err := e.wrapStart(p, start)
+				cmd, _, err := e.WrapStart(p, start)
 				require.ErrorIs(t, err, errCannotSandbox)
 				require.Empty(t, cmd)
 				e.why = nil
 				if kind == "task" {
-					require.NoError(t, e.register(p.Name))
+					require.NoError(t, e.Register(p.Name))
 				}
-				cmd, _, err = e.wrapStart(p, start)
+				cmd, _, err = e.WrapStart(p, start)
 				require.NoError(t, err)
 				require.Contains(t, cmd, "--mask '"+e.home+"'")
 				require.Contains(t, cmd, "managed")
-				require.Equal(t, mode, e.modeInEffect(e.mode)(p.Name))
+				require.Equal(t, mode, e.ModeInEffect(e.mode)(p.Name))
 				dir := filepath.Join(e.drv.Dir, p.Name)
 				require.Contains(t, cmd, "--pid-file '"+filepath.Join(dir, nsPidFile)+"'")
 				if kind == "no-mounts" {
-					require.NoError(t, e.stop(p.Name))
+					require.NoError(t, e.Stop(p.Name))
 					return
 				}
 				marker, err := os.ReadFile(filepath.Join(dir, againMarker))
 				require.NoError(t, err)
 				held, err := os.ReadFile(filepath.Join(dir, heldFile))
 				require.NoError(t, err)
-				require.NoError(t, e.stop(p.Name))
+				require.NoError(t, e.Stop(p.Name))
 				// Simulate the recorded proxy state surviving a daemon restart.
 				next := plane()
 				dir = filepath.Join(next.drv.Dir, p.Name)
@@ -892,15 +894,19 @@ func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, againMarker), marker, 0600))
 				require.NoError(t, os.WriteFile(filepath.Join(dir, heldFile), held, 0600))
 				p.Tags = append(p.Tags, "data-ro")
-				ok, err := next.adopt(p)
+				ok, err := next.Adopt(p)
 				require.NoError(t, err)
 				require.True(t, ok)
-				t.Cleanup(func() { require.NoError(t, next.stop(p.Name)) })
-				require.Equal(t, mode, next.modeInEffect(next.mode)(p.Name))
-				ms, _, known := next.heldMounts(p.Name)
+				t.Cleanup(func() { require.NoError(t, next.Stop(p.Name)) })
+				require.Equal(t, mode, next.ModeInEffect(next.mode)(p.Name))
+				ms, _, known := next.HeldMounts(p.Name)
 				require.True(t, known)
-				require.Equal(t, next.mounts.of([]string{"docs"}), ms)
+				require.Equal(t, next.mounts.Of([]string{"docs"}), ms)
 			})
 		}
 	}
+}
+
+func fixed(o config.Orchestrator) func() config.Orchestrator {
+	return func() config.Orchestrator { return o }
 }
