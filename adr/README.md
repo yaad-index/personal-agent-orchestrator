@@ -77,6 +77,7 @@ A superseded ADR is never edited or deleted: it keeps a **Superseded-by** header
 - [0126 — A trigger fires a task; a question parks it, and an unresponsive one-off gives it back](0126-a-trigger-fires-a-task-a-question-parks-it.md) (supersedes 0060; #760)
 - [0127 — A trusted operator's agents may reuse one native login](0127-trusted-operator-agents-reuse-one-native-login.md) (supersedes 0123; #773)
 - [0128 — A channel's owner steers it, and a known person may claim an open channel](0128-a-channels-owner-steers-it-and-a-known-person-may-claim-an-open-channel.md) (#530)
+- [0129 — Tasks run from an external manager through a pluggable TaskSource, internal store switchable off](0129-tasks-run-from-an-external-manager-through-a-tasksource.md)
 - [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md) (#798)
 
 ## Planned (one ADR each, broad spine first then detail)
