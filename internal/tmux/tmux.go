@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,8 +83,16 @@ func (d *Driver) NewSession(ctx context.Context, agent, dir, command string, env
 	if dir != "" {
 		args = append(args, "-c", dir)
 	}
-	for _, e := range env {
+	// What the driver was given goes to the session itself, not only to a
+	// server it starts: a server already running holds what it started with.
+	for _, e := range append(slices.Clone(d.env), env...) {
 		args = append(args, "-e", e)
+	}
+	if d.env != nil {
+		// Whatever the server holds, which tmux versions pass on to a new
+		// pane differently, the command runs with only what the driver was
+		// given, the session's own variables and those tmux sets for it.
+		command = keepOnly(append(names(d.env), append(names(env), tmuxSets...)...), command)
 	}
 	// Record the initial pane in the same tmux command queue. The session
 	// option survives a daemon restart and stays put when focus moves.
@@ -328,3 +337,32 @@ func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string)
 	}
 	return stdout.Bytes(), nil
 }
+
+// tmuxSets are the variables tmux gives every pane itself.
+var tmuxSets = []string{"TMUX", "TMUX_PANE", "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM", "PWD", "OLDPWD", "SHLVL"}
+
+// names are the variable names of env (KEY=value entries).
+func names(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if n, _, ok := strings.Cut(kv, "="); ok && n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// keepOnlyScript drops from its environment every variable not named in $0
+// (space separated), then runs $1. Only names reach a command line, never a
+// value.
+const keepOnlyScript = `c=$1; k=" $0 "; set --; ` +
+	`for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do ` +
+	`case "$k" in *" $v "*) ;; *) set -- "$@" -u "$v" ;; esac; done; ` +
+	`exec env "$@" sh -c "$c"`
+
+// keepOnly is command run with only the variables named in keep.
+func keepOnly(keep []string, command string) string {
+	return "sh -c " + quote(keepOnlyScript) + " " + quote(strings.Join(keep, " ")) + " " + quote(command)
+}
+
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
