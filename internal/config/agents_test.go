@@ -301,7 +301,7 @@ transcript:
 		{"alpha", "", one}, {"beta", "account: personal\n", two},
 	} {
 		wd := filepath.Join(home, tc.name)
-		dir := builtin.Table().TranscriptDirs()[tmpl.Backend](home, wd)
+		dir := builtin.Table().TranscriptDirs()[tmpl.Backend](home, core.Profile{Name: tc.name, Workdir: wd})
 		body := tc.override + "name: " + tc.name + "\nprofile: chat\nuser: alice\ntags: [alice]\nworkdir: " + wd + "\ntranscript:\n  path: " + dir + "\n"
 		p, err := ParseAgent([]byte(body), Templates{"chat": tmpl}, o)
 		require.NoError(t, err)

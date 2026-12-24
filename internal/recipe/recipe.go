@@ -116,9 +116,9 @@ func (r Recipe) Source() workdir.Source {
 	return src
 }
 
-// Locator says where a backend writes the transcripts of sessions started in
-// workdir, for a transcript format; ok is false for a format it does not know.
-type Locator func(format, workdir string) (path string, ok bool)
+// Locator says where a backend writes the transcripts of agent p's sessions,
+// for a transcript format; ok is false for a format it does not know.
+type Locator func(format string, p core.Profile) (path string, ok bool)
 
 // Instantiate returns the profile of an agent named name, running in workdir.
 // The result is a complete profile that passes the same checks as one in the
@@ -144,7 +144,7 @@ func (r Recipe) Instantiate(name, workdir string, locate Locator) (core.Profile,
 	p.Startup.Command = substitute(p.Startup.Command, cmdVars)
 	p.Transcript.Path = substitute(p.Transcript.Path, rawVars)
 	if p.Transcript.Path == "" && locate != nil {
-		if path, ok := locate(p.Transcript.Format, workdir); ok {
+		if path, ok := locate(p.Transcript.Format, p); ok {
 			p.Transcript.Path = path
 		}
 	}
@@ -185,14 +185,14 @@ func (r Recipe) Check() error {
 	}
 	// Instantiate against stand-ins, so the profile is held to the same rules
 	// here as at spawn, and a bad recipe fails when it is loaded.
-	_, err := r.Instantiate("check", "/check", func(string, string) (string, bool) { return "/check/transcript", true })
+	_, err := r.Instantiate("check", "/check", func(string, core.Profile) (string, bool) { return "/check/transcript", true })
 	return err
 }
 
 // CheckWith holds the recipe's profile, instantiated against stand-ins, to
 // check: the node's own checks, which a recipe file alone cannot know.
 func (r Recipe) CheckWith(check func(core.Profile) error) error {
-	p, err := r.Instantiate("check", "/check", func(string, string) (string, bool) { return "/check/transcript", true })
+	p, err := r.Instantiate("check", "/check", func(string, core.Profile) (string, bool) { return "/check/transcript", true })
 	if err != nil {
 		return err
 	}

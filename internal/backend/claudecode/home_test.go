@@ -20,7 +20,7 @@ func TestAnAgentsOwnHomeIsMadeReadyPastTheFirstRun(t *testing.T) {
 	p := core.Profile{Name: "a", Backend: "claude-code", Workdir: "/srv/a"}
 	h, err := Adapter{}.HarnessHome(p, home)
 	require.NoError(t, err)
-	assert.Equal(t, ConfigDir(home, "/srv/a"), h.Dir)
+	assert.Equal(t, ConfigDir(home, p), h.Dir)
 	assert.Equal(t, []string{"CLAUDE_CONFIG_DIR=" + h.Dir}, h.Env)
 	for _, d := range []string{filepath.Dir(h.Dir), h.Dir} {
 		fi, err := os.Stat(d)
@@ -85,9 +85,40 @@ func TestATranscriptPathInTheUsersClaudeHomeIsRefused(t *testing.T) {
 	p := core.Profile{Name: "a", Backend: "claude-code", Workdir: "/srv/a", Transcript: core.Transcript{Path: filepath.Join(home, ".claude", "projects", "-srv-a")}}
 	err := Adapter{}.CheckProfile(p)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), TranscriptDir(home, "/srv/a"), "it names the path to use")
-	p.Transcript.Path = TranscriptDir(home, "/srv/a")
+	assert.Contains(t, err.Error(), "remove transcript.path", "it says what to do")
+	p.Transcript.Path = TranscriptDir(home, p)
 	assert.NoError(t, Adapter{}.CheckProfile(p))
 	p.Transcript.Path = filepath.Join(home, ".claude-other", "t.jsonl")
 	assert.NoError(t, Adapter{}.CheckProfile(p), "only the user's own Claude Code transcripts")
+}
+
+// TestTwoAgentsInOneWorkdirHaveEachAHomeOfItsOwn pins that agents sharing a
+// working directory share neither history, settings nor transcripts.
+func TestTwoAgentsInOneWorkdirHaveEachAHomeOfItsOwn(t *testing.T) {
+	home := t.TempDir()
+	a, err := Adapter{}.HarnessHome(core.Profile{Name: "a", Workdir: "/srv/shared"}, home)
+	require.NoError(t, err)
+	b, err := Adapter{}.HarnessHome(core.Profile{Name: "b", Workdir: "/srv/shared"}, home)
+	require.NoError(t, err)
+	assert.NotEqual(t, a.Dir, b.Dir)
+	assert.NotEqual(t, TranscriptDir(home, core.Profile{Name: "a", Workdir: "/srv/shared"}), TranscriptDir(home, core.Profile{Name: "b", Workdir: "/srv/shared"}))
+}
+
+// TestAClaudeAgentWithNoWorkdirIsNoted pins what the operator is told of an
+// agent whose transcripts could not be found in its own home: why, and what to
+// do. A transcript path in the user's own Claude Code home is refused outright.
+func TestAClaudeAgentWithNoWorkdirIsNoted(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	p := core.Profile{Name: "a", Backend: "claude-code", Transcript: core.Transcript{Path: "/var/transcripts/a"}}
+	assert.NoError(t, Adapter{}.CheckProfile(p), "the node still loads it")
+	assert.Contains(t, Adapter{}.ProfileNote(p), "set workdir")
+	assert.Contains(t, backend.Table{"claude-code": Adapter{}}.ProfileNote(p), "set workdir", "through the table")
+	p.Transcript.Path = filepath.Join(os.Getenv("HOME"), ".claude", "projects", "-x")
+	assert.ErrorContains(t, Adapter{}.CheckProfile(p), "set workdir")
+	p.Workdir = "/srv/a"
+	p.Transcript.Path = "/var/transcripts/a"
+	assert.Empty(t, Adapter{}.ProfileNote(p))
+	assert.Empty(t, Adapter{}.ProfileNote(core.Profile{Backend: "claude-code"}), "a template has no workdir of its own")
+	_, err := Adapter{}.HarnessHome(core.Profile{Name: "a"}, t.TempDir())
+	assert.ErrorContains(t, err, "set workdir", "and its start is refused saying the same")
 }

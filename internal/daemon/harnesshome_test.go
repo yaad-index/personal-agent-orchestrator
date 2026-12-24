@@ -14,6 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // TestShowingTheUsersFilesLeavesNothingAtTheNextStart pins what is cleared
@@ -103,7 +104,7 @@ func TestAnAgentKeepsItsBackendStateInItsOwnHome(t *testing.T) {
 				workdir = p.Workdir
 				// A link an earlier start left, to a file its profile no
 				// longer inherits.
-				own := claudecode.ConfigDir(home, workdir)
+				own := claudecode.ConfigDir(home, core.Profile{Name: "a", Workdir: workdir})
 				require.NoError(t, os.MkdirAll(own, 0o700))
 				require.NoError(t, os.Symlink(filepath.Join(home, ".claude", "CLAUDE.md"), filepath.Join(own, "CLAUDE.md")))
 			}, opt)
@@ -117,7 +118,7 @@ func TestAnAgentKeepsItsBackendStateInItsOwnHome(t *testing.T) {
 				k, v, _ := strings.Cut(f, "=")
 				got[k] = v
 			}
-			own := claudecode.ConfigDir(home, workdir)
+			own := claudecode.ConfigDir(home, core.Profile{Name: "a", Workdir: workdir})
 			assert.Equal(t, own, got["cfg"], "its backend keeps its state in its own home")
 			assert.Equal(t, "operator-settings", got["shown"], "the user's settings it inherits are there")
 			assert.Equal(t, "yes", got["mine"], "the rest of its home is its own to write")

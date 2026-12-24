@@ -17,10 +17,12 @@ import (
 // ~/.claude and ~/.claude.json.
 const envConfigDir = "CLAUDE_CONFIG_DIR"
 
-// ConfigDir is the agent's own Claude Code home for an agent working in
-// workdir: its history, settings, caches and transcripts, under home.
-func ConfigDir(home, workdir string) string {
-	return filepath.Join(home, ".pao.claude", fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.Clean(workdir)))))
+// ConfigDir is agent p's own Claude Code home: its history, settings, caches
+// and transcripts, under home. It is the agent's by its name, which no other
+// agent on the node has, and its workdir, so no two agents share one.
+func ConfigDir(home string, p core.Profile) string {
+	id := sha256.Sum256([]byte(p.Name + "\x00" + filepath.Clean(p.Workdir)))
+	return filepath.Join(home, ".pao.claude", fmt.Sprintf("%x", id))
 }
 
 // firstRun is what a new home starts with: Claude Code asks how it should
@@ -39,13 +41,13 @@ func (Adapter) HarnessHome(p core.Profile, home string) (backend.HarnessHome, er
 		return backend.HarnessHome{}, errors.New("no home directory to give the agent its own Claude Code home under")
 	}
 	if !filepath.IsAbs(p.Workdir) {
-		return backend.HarnessHome{}, fmt.Errorf("agent %q has no absolute workdir to key its Claude Code home on", p.Name)
+		return backend.HarnessHome{}, fmt.Errorf("agent %q has no absolute workdir: %s", p.Name, needsWorkdir)
 	}
 	inherits, err := backend.Inherits(p)
 	if err != nil {
 		return backend.HarnessHome{}, err
 	}
-	dir := ConfigDir(home, p.Workdir)
+	dir := ConfigDir(home, p)
 	for _, d := range []string{filepath.Dir(dir), dir} {
 		if err := os.Mkdir(d, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return backend.HarnessHome{}, err
@@ -105,16 +107,31 @@ func (Adapter) CheckProfile(p core.Profile) error {
 	if inherits[backend.MCP] {
 		return errors.New("inherit: mcp: Claude Code keeps the user's own MCP servers with the rest of its state, which an agent's own home does not share: name the servers in pao's config instead")
 	}
-	if p.Transcript.Path == "" || p.Workdir == "" {
+	if p.Name == "" {
 		return nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
-	}
-	users := filepath.Join(home, ".claude", "projects")
-	if rel, err := filepath.Rel(users, filepath.Clean(p.Transcript.Path)); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("transcript.path %q is in the user's own Claude Code home, where an agent's transcripts no longer go: remove transcript.path, or set it to %q", p.Transcript.Path, TranscriptDir(home, p.Workdir))
+	if p.Transcript.Path != "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			users := filepath.Join(home, ".claude", "projects")
+			if rel, err := filepath.Rel(users, filepath.Clean(p.Transcript.Path)); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("transcript.path %q is in the user's own Claude Code home, where an agent's transcripts no longer go: remove transcript.path, and set workdir if it has none", p.Transcript.Path)
+			}
+		}
 	}
 	return nil
 }
+
+var _ backend.ProfileNoter = Adapter{}
+
+// ProfileNote implements backend.ProfileNoter. An agent with no working
+// directory has its transcripts where pao cannot find them in its own home, so
+// it is not started.
+func (Adapter) ProfileNote(p core.Profile) string {
+	if p.Name == "" || p.Workdir != "" {
+		return ""
+	}
+	return "it has no workdir, so it is not started: its transcripts are found in its own Claude Code home by its working directory: " + needsWorkdir
+}
+
+// needsWorkdir is what to do for a Claude Code agent with no working directory.
+const needsWorkdir = "set workdir, or leave out both workdir and transcript.path for a home pao assigns it"

@@ -658,7 +658,7 @@ func TestMeteringKeepsTheSelectedTranscript(t *testing.T) {
 	p.Compact.Reader = "codex"
 	p.Compact.Window = 1000
 	p.Workdir = t.TempDir()
-	path := builtin.Table().TranscriptDirs()[p.Backend](t.TempDir(), p.Workdir)
+	path := builtin.Table().TranscriptDirs()[p.Backend](t.TempDir(), p)
 	sessions := filepath.Join(path, "live", "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0700))
 	selected := &selectedTranscript{TranscriptReader: readers["codex"], file: filepath.Join(path, "selected.jsonl")}

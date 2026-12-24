@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -133,4 +134,18 @@ func TestConfigCheckNotesASecretWithNoTags(t *testing.T) {
 	for _, n := range notes {
 		assert.NotContains(t, n, `"kept"`)
 	}
+}
+
+// TestConfigCheckNotesAClaudeAgentWithNoWorkdir pins config check's note for
+// an agent its backend cannot find the transcripts of: the fixture's agent a
+// has a transcript path and no workdir.
+func TestConfigCheckNotesAClaudeAgentWithNoWorkdir(t *testing.T) {
+	path, _ := reloadNode(t, "")
+	_, notes, err := CheckConfig(path)
+	require.NoError(t, err)
+	found := false
+	for _, n := range notes {
+		found = found || (strings.HasPrefix(n, `agent "a": it has no workdir`) && strings.Contains(n, "set workdir"))
+	}
+	assert.True(t, found, "%q", notes)
 }

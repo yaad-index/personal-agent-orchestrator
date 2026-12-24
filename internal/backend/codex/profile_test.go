@@ -310,7 +310,7 @@ func TestWorkspaceBoundaryBeforeBinding(t *testing.T) {
 				require.NoError(t, os.Symlink(child, alias))
 				for _, wd := range []string{"/", filepath.Dir(home), home, private, child, alias} {
 					p.Workdir = wd
-					p.Transcript.Path = a.TranscriptDir(home, wd)
+					p.Transcript.Path = a.TranscriptDir(home, core.Profile{Workdir: wd})
 					require.ErrorContains(t, table.BindTranscript(p), "dedicated", wd)
 					_, err := table.Command(p, l)
 					require.ErrorContains(t, err, "dedicated", wd)
@@ -318,7 +318,7 @@ func TestWorkspaceBoundaryBeforeBinding(t *testing.T) {
 				}
 				// A similarly named sibling is separate from the private tree.
 				p.Workdir = private + "-project"
-				p.Transcript.Path = a.TranscriptDir(home, p.Workdir)
+				p.Transcript.Path = a.TranscriptDir(home, p)
 				require.NoError(t, table.Check(p), "draft before creating the workdir")
 				require.ErrorIs(t, table.BindTranscript(p), os.ErrNotExist)
 				require.NoDirExists(t, p.Transcript.Path)

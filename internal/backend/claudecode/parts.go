@@ -23,7 +23,7 @@ func (Adapter) TranscriptFormat() string { return Format }
 func (Adapter) TranscriptReader() core.TranscriptReader { return Reader{} }
 
 // TranscriptDir implements backend.Transcripter.
-func (Adapter) TranscriptDir(home, workdir string) string { return TranscriptDir(home, workdir) }
+func (Adapter) TranscriptDir(home string, p core.Profile) string { return TranscriptDir(home, p) }
 
 // ContextReader implements backend.ContextReporter.
 func (Adapter) ContextReader() core.ContextReader { return ContextReader{} }

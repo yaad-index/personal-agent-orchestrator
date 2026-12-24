@@ -49,7 +49,11 @@ func (Adapter) PassHosts(p core.Profile) []string {
 // of project or ancestor settings, instructions, MCP servers or skills.
 func (Adapter) Isolates() []backend.Category { return []backend.Category{backend.Memory} }
 
-func (Adapter) TranscriptDir(home, wd string) string {
+func (Adapter) TranscriptDir(home string, p core.Profile) string {
+	return transcriptDir(home, p.Workdir)
+}
+
+func transcriptDir(home, wd string) string {
 	return filepath.Join(home, ".pao.codex", fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.Clean(wd)))))
 }
 
@@ -152,7 +156,7 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 		return zero, errors.New("invalid MCP server name")
 	}
 	if p.Name == "" || !filepath.IsAbs(l.Home) || !filepath.IsAbs(p.Workdir) || strings.ContainsAny(p.Workdir, "\n\r\x00") ||
-		p.Transcript.Format != Name || p.Transcript.Path != a.TranscriptDir(l.Home, p.Workdir) {
+		p.Transcript.Format != Name || p.Transcript.Path != a.TranscriptDir(l.Home, p) {
 		return zero, errors.New("codex requires an absolute home and workdir and its own transcript directory")
 	}
 	if err := a.BindTranscript(p); err != nil {

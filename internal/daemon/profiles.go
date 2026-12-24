@@ -41,7 +41,7 @@ type profileFiles struct {
 	// transcripts is where a backend keeps the transcripts of an agent working
 	// in a directory, for a draft; false for a backend whose adapter cannot
 	// tell.
-	transcripts func(backend, workdir string) (string, bool)
+	transcripts func(backend string) bool
 
 	mu sync.Mutex
 	// pending are profiles saved while their agent ran, applied when it stops.
@@ -205,7 +205,7 @@ func templateView(name string, b []byte) local.TemplateJSON {
 	if err != nil {
 		return local.TemplateJSON{Name: name, Error: err.Error()}
 	}
-	_, drafts := transcriptsOf(backends.Table())(t.Backend, "/")
+	drafts := transcriptsOf(backends.Table())(t.Backend)
 	return local.TemplateJSON{Name: name, Backend: t.Backend, Account: t.Account, Drafts: drafts}
 }
 
@@ -459,13 +459,12 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 		"user: " + user + "\n" +
 		"tags: [" + strings.Join(tags, ", ") + "]\n"
 	if d.Workdir != "" {
-		transcript, ok := f.transcripts(backendName, d.Workdir)
-		if !ok {
+		// Its transcript is where its backend keeps it, which loading the file
+		// works out.
+		if !f.transcripts(backendName) {
 			return "", fmt.Errorf("%w: the node cannot tell where %s keeps transcripts", local.ErrInvalid, backendName)
 		}
-		text += "workdir: " + q(d.Workdir) + "\n" +
-			"transcript:\n" +
-			"  path: " + q(transcript) + "\n"
+		text += "workdir: " + q(d.Workdir) + "\n"
 	}
 	p, err := f.parse([]byte(text))
 	if err != nil {
@@ -488,7 +487,7 @@ func (f *profileFiles) draftTemplate(name string) (string, string, error) {
 		return "", "", fmt.Errorf("%w: %v", local.ErrInvalid, err)
 	}
 	drafts := func(t core.Profile) bool {
-		_, ok := f.transcripts(t.Backend, "/")
+		ok := f.transcripts(t.Backend)
 		return ok
 	}
 	if name != "" {
@@ -517,19 +516,12 @@ func (f *profileFiles) draftTemplate(name string) (string, string, error) {
 	return "", "", fmt.Errorf("%w: the node has several templates to make an agent from (%s): name the one to use", local.ErrInvalid, strings.Join(can, ", "))
 }
 
-// transcriptsOf is where each backend in table keeps an agent's transcripts,
-// for the node user.
-func transcriptsOf(table backend.Table) func(name, workdir string) (string, bool) {
-	return func(name, workdir string) (string, bool) {
-		tr, ok := table[name].(backend.Transcripter)
-		if !ok {
-			return "", false
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", false
-		}
-		return tr.TranscriptDir(home, workdir), true
+// transcriptsOf says whether each backend in table knows where an agent's
+// transcripts are, so an agent's file need not say.
+func transcriptsOf(table backend.Table) func(name string) bool {
+	return func(name string) bool {
+		_, ok := table[name].(backend.Transcripter)
+		return ok
 	}
 }
 

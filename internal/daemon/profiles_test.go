@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -230,7 +231,7 @@ func TestADraftIsAProfileTheNodeWouldLoadAndNothingIsWritten(t *testing.T) {
 	assert.Equal(t, "/srv/agents/notes", p.Workdir)
 	assert.Equal(t, "run", p.Startup.Command, "the template's, the node's only Claude Code one")
 	home, _ := os.UserHomeDir()
-	assert.Equal(t, filepath.Join(claudecode.ConfigDir(home, "/srv/agents/notes"), "projects", "-srv-agents-notes"), p.Transcript.Path, "where Claude Code keeps that directory's transcripts, in the agent's own home")
+	assert.Equal(t, filepath.Join(claudecode.ConfigDir(home, core.Profile{Name: "notes", Workdir: "/srv/agents/notes"}), "projects", "-srv-agents-notes"), p.Transcript.Path, "where Claude Code keeps that directory's transcripts, in the agent's own home")
 	assert.Contains(t, text, "# notes: an agent run on template cc.")
 	entries, _ := os.ReadDir(dir)
 	assert.Empty(t, entries)
@@ -469,9 +470,9 @@ transcript:
 			require.NoError(t, err)
 			require.False(t, explicit.AssignedHome)
 			require.Equal(t, wd, explicit.Workdir)
-			expected, ok := f.transcripts(p.Backend, wd)
-			require.True(t, ok)
-			require.Equal(t, expected, explicit.Transcript.Path)
+			home, err := os.UserHomeDir()
+			require.NoError(t, err)
+			require.Equal(t, builtin.Table().TranscriptDirs()[explicit.Transcript.Format](home, explicit), explicit.Transcript.Path)
 		}
 	}
 }

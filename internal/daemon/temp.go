@@ -27,7 +27,7 @@ import (
 var locators = backends.Table().TranscriptDirs()
 
 // locate is the recipe.Locator for this node.
-func locate(format, wd string) (string, bool) {
+func locate(format string, p core.Profile) (string, bool) {
 	f, ok := locators[format]
 	if !ok {
 		return "", false
@@ -36,7 +36,7 @@ func locate(format, wd string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return f(home, wd), true
+	return f(home, p), true
 }
 
 // checkProfile refuses a profile this node has no reader for.

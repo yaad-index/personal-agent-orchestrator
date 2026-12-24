@@ -72,7 +72,7 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	if !filepath.IsAbs(p.Workdir) || filepath.Clean(p.Workdir) != p.Workdir {
 		return errors.New("codex requires a clean absolute workdir")
 	}
-	dir := a.TranscriptDir(home, p.Workdir)
+	dir := a.TranscriptDir(home, p)
 	if p.Transcript.Path != dir {
 		return fmt.Errorf("codex requires transcript.path %q for workdir %q", dir, p.Workdir)
 	}

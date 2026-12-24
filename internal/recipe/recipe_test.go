@@ -45,9 +45,9 @@ func parse(t *testing.T, content string) (Recipe, error) {
 	return Parse(writeRecipe(t, t.TempDir(), "researcher", content))
 }
 
-func locate(format, wd string) (string, bool) {
+func locate(format string, p core.Profile) (string, bool) {
 	if format == "harness-jsonl" {
-		return filepath.Join(wd, ".transcripts"), true
+		return filepath.Join(p.Workdir, ".transcripts"), true
 	}
 	return "", false
 }
@@ -159,7 +159,7 @@ func TestNoTranscriptPathAndNoLocatorFailsAtSpawn(t *testing.T) {
 	require.NoError(t, err, "the recipe is fine; whether a backend can locate its transcript is known at spawn")
 	_, err = r.Instantiate("a", "/w", nil)
 	require.Error(t, err)
-	_, err = r.Instantiate("a", "/w", func(string, string) (string, bool) { return "", false })
+	_, err = r.Instantiate("a", "/w", func(string, core.Profile) (string, bool) { return "", false })
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "harness-jsonl")
 }

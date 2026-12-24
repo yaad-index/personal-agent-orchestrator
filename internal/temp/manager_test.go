@@ -161,9 +161,9 @@ type env struct {
 	now      *time.Time
 }
 
-func locate(format, wd string) (string, bool) {
+func locate(format string, p core.Profile) (string, bool) {
 	if format == "harness-jsonl" {
-		return filepath.Join(wd, ".t"), true
+		return filepath.Join(p.Workdir, ".t"), true
 	}
 	return "", false
 }
@@ -381,7 +381,7 @@ func TestSpawnThatNeverBecomesReadyKeepsTheAgentForTheOperator(t *testing.T) {
 
 func TestSpawnWithNoWayToLocateTheTranscriptUndoesTheWorkdir(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	e.m.Locate = func(string, string) (string, bool) { return "", false }
+	e.m.Locate = func(string, core.Profile) (string, bool) { return "", false }
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 	assert.Empty(t, dirs(t, e.prov.Root))

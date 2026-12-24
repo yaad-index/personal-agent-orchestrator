@@ -51,7 +51,12 @@ for it at each start.
 
 Every Claude Code agent keeps its history, settings and caches in a home
 of its own, under the service user's `~/.pao.claude`, so no agent sees the
-service user's own `~/.claude` or a sign-in kept there. pao gives each agent
+service user's own `~/.claude` or a sign-in kept there. The home is the
+agent's by its name and working directory, so two agents in one working
+directory share nothing. An agent needs a `workdir` for pao to find its
+transcripts there: leave out both `workdir` and `transcript.path` for one pao
+assigns. `pao config check` notes an agent with a `transcript.path` and no
+`workdir`, which does not start. pao gives each agent
 its sign-in from an account, configured once. Choose **one** of these.
 
 - **An account login token.** Run `claude setup-token` once and put the

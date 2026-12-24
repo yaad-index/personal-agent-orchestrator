@@ -48,7 +48,7 @@ func TestNativeRecipeSettings(t *testing.T) {
 	work := filepath.Join(o.StateDir, "work")
 	require.NoError(t, os.Mkdir(work, 0700))
 	p := core.Profile{Name: "worker", Backend: "codex", Workdir: work, AssignedHome: true, Inherit: []string{"mcp", "skills", "settings", "instructions"},
-		Startup: core.Startup{Command: "codex"}, Transcript: core.Transcript{Format: "codex", Path: table.TranscriptDirs()["codex"](home, work)}}
+		Startup: core.Startup{Command: "codex"}, Transcript: core.Transcript{Format: "codex", Path: table.TranscriptDirs()["codex"](home, core.Profile{Workdir: work})}}
 	l := backend.Launch{Home: home, MCPServer: "pao", MCPURL: "http://127.0.0.1:7433/mcp", Hook: "false"}
 	start, err := table.Command(p, l)
 	require.NoError(t, err)

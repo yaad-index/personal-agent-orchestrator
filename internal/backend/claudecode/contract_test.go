@@ -45,7 +45,7 @@ func TestContract(t *testing.T) {
 	require.NoError(t, err)
 	own, err := Adapter{}.HarnessHome(core.Profile{Name: "contract", Workdir: cwd}, home)
 	require.NoError(t, err)
-	dir := TranscriptDir(home, cwd)
+	dir := TranscriptDir(home, core.Profile{Name: "contract", Workdir: cwd})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
