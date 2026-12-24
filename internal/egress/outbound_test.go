@@ -23,7 +23,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-func TestInwardDestinations(t *testing.T) {
+func TestBlockedDestinations(t *testing.T) {
 	d := Driver{LAN: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8:1::/48")}}
 	local := []net.Addr{&net.IPNet{IP: net.ParseIP("203.0.113.7")}}
 	for _, ip := range []string{
@@ -31,8 +31,8 @@ func TestInwardDestinations(t *testing.T) {
 		"64:ff9b::169.254.169.254", "64:ff9b::192.0.2.5", "64:ff9b::203.0.113.7",
 		"2002:7f00:1::1", "2002:c000:205::1", "2002:cb00:7107::1",
 		"127.0.0.1", "127.99.1.1", "::1", "0.0.0.0", "::",
-		"10.0.0.1", "172.31.0.1", "192.168.1.1", "169.254.169.254",
-		"100.64.0.1", "100.127.255.255", "fe80::1", "fc00::1", "fd00::1",
+		"169.254.169.254",
+		"100.64.0.1", "100.127.255.255", "fe80::1",
 		"::ffff:127.0.0.1", "::ffff:192.168.0.1", "192.0.2.5", "2001:db8:1::2", "203.0.113.7",
 	} {
 		assert.True(t, d.blocked(netip.MustParseAddr(ip), local), ip)
@@ -40,6 +40,25 @@ func TestInwardDestinations(t *testing.T) {
 	for _, ip := range []string{"203.0.113.8", "2001:db8:2::1", "100.128.0.1", "198.20.0.1", "64:ff9b::203.0.113.8", "2002:cb00:7108::1"} {
 		assert.False(t, d.blocked(netip.MustParseAddr(ip), local), ip)
 	}
+}
+
+func TestHomeNetworkDestinations(t *testing.T) {
+	local := []net.Addr{
+		&net.IPNet{IP: net.ParseIP("10.0.0.2")},
+		&net.IPNet{IP: net.ParseIP("fd00::2")},
+	}
+	d := Driver{}
+	for _, ip := range []string{"10.0.0.1", "172.31.0.1", "192.168.1.1", "fc00::1", "fd00::1"} {
+		assert.False(t, d.blocked(netip.MustParseAddr(ip), local), ip)
+	}
+	for _, ip := range []string{"10.0.0.2", "fd00::2", "64:ff9b::10.0.0.2", "2002:a00:2::1"} {
+		assert.True(t, d.blocked(netip.MustParseAddr(ip), local), ip)
+	}
+	d.LAN = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24"), netip.MustParsePrefix("fd00::/64")}
+	for _, ip := range []string{"10.0.0.1", "fd00::1", "64:ff9b::10.0.0.1", "2002:a00:1::1"} {
+		assert.True(t, d.blocked(netip.MustParseAddr(ip), local), ip)
+	}
+	assert.False(t, d.blocked(netip.MustParseAddr("10.0.1.1"), local))
 }
 
 func TestProxyChecksEachDestinationBeforeDial(t *testing.T) {
@@ -57,7 +76,7 @@ func TestProxyChecksEachDestinationBeforeDial(t *testing.T) {
 	d := Driver{Dir: t.TempDir(), SystemBundle: os.DevNull, Log: slog.New(slog.NewTextHandler(&log, nil)),
 		Secrets: core.SecretResolverFunc(func(string) ([]byte, error) { t.Error("resolved a blocked secret"); return nil, nil }),
 		LookupNetIP: func(_ context.Context, _, host string) ([]netip.Addr, error) {
-			ip := "203.0.113.5"
+			ip := "192.168.42.5"
 			if host == "internal.test" || (host == "moving.test" && lookups.Add(1) > 1) {
 				ip = "169.254.169.254"
 			}
@@ -65,7 +84,7 @@ func TestProxyChecksEachDestinationBeforeDial(t *testing.T) {
 		},
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			calls.Add(1)
-			assert.Equal(t, "203.0.113.5:80", addr)
+			assert.Equal(t, "192.168.42.5:80", addr)
 			return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 		}}
 	eg, err := d.Open(t.Context(), "worker", core.EgressPolicy{Inject: []core.InjectRule{{Secret: "token", Hosts: []string{"internal.test"}, Env: "TOKEN"}}})
@@ -91,7 +110,7 @@ func TestProxyChecksEachDestinationBeforeDial(t *testing.T) {
 	}
 	assert.Equal(t, "moving.test", get("http://moving.test/package?secret=hidden", 200))
 	get("http://moving.test/package", 403)
-	get("http://public.test/redirect", 403)
+	get("http://lan.test/redirect", 403)
 	get("http://127.0.0.1/", 403)
 	for _, addr := range []string{"internal.test:443", "internal.test:2222", "[::ffff:127.0.0.1]:443"} {
 		conn, err := dial(t.Context(), "", "")
