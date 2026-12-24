@@ -62,6 +62,8 @@ type entry struct {
 	state   core.State
 
 	temp *TempInfo
+	// started anchors the unused threshold for the current configured run.
+	started time.Time
 	// lastActive is the latest time a message reached the agent or the agent
 	// produced output; received is whether a message has ever reached it.
 	lastActive time.Time
@@ -185,6 +187,10 @@ func (r *Registry) SetState(name string, s core.State) error {
 	e, ok := r.agents[name]
 	if !ok {
 		return fmt.Errorf("agent %q not registered", name)
+	}
+	if e.temp == nil && e.state != core.Running && s == core.Running {
+		e.started = time.Now()
+		e.received = false
 	}
 	e.state = s
 	e.stale = false
@@ -366,10 +372,12 @@ type Thresholds struct {
 // DefaultThresholds are the flag thresholds when none are configured.
 var DefaultThresholds = Thresholds{UnusedAfter: 10 * time.Minute, IdleAfter: 30 * time.Minute}
 
-// Flag is the visible status of a temporary agent.
+// Flag is the visible activity status of an agent.
 type Flag string
 
 const (
+	// FlagStopped means there is no running agent.
+	FlagStopped Flag = "stopped"
 	// FlagActive means the agent is within its thresholds.
 	FlagActive Flag = "active"
 	// FlagIdle means a used agent has been quiet for IdleAfter.
@@ -390,13 +398,17 @@ type TempView struct {
 
 // Flag computes the agent's status flag at now.
 func (v TempView) Flag(now time.Time, th Thresholds) Flag {
-	if !v.Received {
-		if th.UnusedAfter > 0 && now.Sub(v.Info.Created) >= th.UnusedAfter {
+	return activityFlag(now, th, v.Info.Created, v.LastActivity, v.Received)
+}
+
+func activityFlag(now time.Time, th Thresholds, started, last time.Time, received bool) Flag {
+	if !received {
+		if th.UnusedAfter > 0 && now.Sub(started) >= th.UnusedAfter {
 			return FlagUnused
 		}
 		return FlagActive
 	}
-	if th.IdleAfter > 0 && now.Sub(v.LastActivity) >= th.IdleAfter {
+	if th.IdleAfter > 0 && now.Sub(last) >= th.IdleAfter {
 		return FlagIdle
 	}
 	return FlagActive
@@ -404,15 +416,30 @@ func (v TempView) Flag(now time.Time, th Thresholds) Flag {
 
 // AgentView is a snapshot of one registered agent.
 type AgentView struct {
-	Profile core.Profile
-	State   core.State
+	Profile      core.Profile
+	State        core.State
+	LastActivity time.Time
+	started      time.Time
+	received     bool
 	// Temp is set for a temporary agent.
 	Temp *TempView
 	// Stale says the agent was taken back after a restart and has not been
 	// seen on a link to this run of pao since: what pao offers it may be out
-	// of its reach until it is restarted. It is apart from a temporary
-	// agent's flag; an agent can be both idle and stale.
+	// of its reach until it is restarted. It is independent of the
+	// activity flag. An agent can be both idle and stale.
 	Stale bool
+}
+
+// Flag reports activity for the current run. Stopped agents retain their
+// last recorded time but cannot be idle or unused.
+func (v AgentView) Flag(now time.Time, th Thresholds) Flag {
+	if v.State != core.Running {
+		return FlagStopped
+	}
+	if v.Temp != nil {
+		return v.Temp.Flag(now, th)
+	}
+	return activityFlag(now, th, v.started, v.LastActivity, v.received)
 }
 
 // All returns a snapshot of every registered agent, configured and temporary,
@@ -424,7 +451,12 @@ func (r *Registry) All() []AgentView {
 	for _, e := range r.agents {
 		p := e.profile
 		p.Tags = slices.Clone(p.Tags)
-		v := AgentView{Profile: p, State: e.state, Stale: e.stale}
+		v := AgentView{Profile: p, State: e.state, Stale: e.stale,
+			LastActivity: e.lastActive, started: e.started, received: e.received}
+		if e.temp == nil && e.state == core.Running && v.LastActivity.IsZero() {
+			// Like temporary agents, use launch as the baseline until the first event.
+			v.LastActivity = e.started
+		}
 		if e.temp != nil {
 			v.Temp = &TempView{Profile: p, State: e.state, Info: *e.temp, LastActivity: e.lastActive, Received: e.received}
 		}

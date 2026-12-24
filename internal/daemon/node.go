@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
@@ -30,9 +31,10 @@ import (
 
 // nodeInfo is what the node is and the agents it holds, for the management
 // UI's node page.
-func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools) func() local.NodeJSON {
+func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds) func() local.NodeJSON {
 	build := buildRevision()
 	return func() local.NodeJSON {
+		now, th := time.Now(), cmp.Or(thresholdsOf(thresholds), registry.DefaultThresholds)
 		out := local.NodeJSON{Node: node, Build: build, Agents: []local.NodeAgentJSON{}}
 		for _, a := range reg.All() {
 			tags := slices.Clone(a.Profile.Tags)
@@ -41,6 +43,7 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.Agen
 			}
 			na := local.NodeAgentJSON{
 				Name: a.Profile.Name, Tags: tags, Backend: a.Profile.Backend,
+				Flag: string(a.Flag(now, th)), LastActivity: a.LastActivity,
 				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User, Stale: a.Stale,
 			}
 			if dir := a.Profile.Workdir; a.Temp == nil && filepath.IsAbs(dir) && strings.IndexFunc(dir, unicode.IsControl) == -1 {

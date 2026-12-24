@@ -333,3 +333,49 @@ func TestRecoveredSetsTheCallsStillRunningAndTheLastWrite(t *testing.T) {
 	r.Recovered("gone", nil, created)
 	assert.False(t, r.ActivityKnown("gone"))
 }
+
+func TestConfiguredActivityFollowsEachRun(t *testing.T) {
+	r := New()
+	require.NoError(t, r.Add(core.Profile{Name: "bee"}))
+	view := func() AgentView { return r.All()[0] }
+	th := DefaultThresholds
+	assert.Equal(t, FlagStopped, view().Flag(time.Now(), th))
+	require.NoError(t, r.SetState("bee", core.Running))
+	start := view().LastActivity
+	require.False(t, start.IsZero())
+	r.Touch("bee", start.Add(9*time.Minute), false)
+	assert.Equal(t, FlagActive, view().Flag(start.Add(10*time.Minute-time.Nanosecond), th))
+	assert.Equal(t, FlagUnused, view().Flag(start.Add(10*time.Minute), th))
+	r.Touch("bee", start.Add(11*time.Minute), true)
+	require.NoError(t, r.SetState("bee", core.Running))
+	last := start.Add(12 * time.Minute)
+	r.Touch("bee", last, false)
+	assert.Equal(t, last, view().LastActivity)
+	assert.Equal(t, FlagActive, view().Flag(last.Add(30*time.Minute-time.Nanosecond), th))
+	assert.Equal(t, FlagIdle, view().Flag(last.Add(30*time.Minute), th))
+	require.NoError(t, r.SetState("bee", core.Stopped))
+	assert.Equal(t, FlagStopped, view().Flag(last.Add(time.Hour), th))
+	require.NoError(t, r.SetState("bee", core.Running))
+	assert.Equal(t, FlagUnused, view().Flag(last.Add(time.Hour), th))
+}
+
+func TestActivitySharesThresholdsAcrossAgentKinds(t *testing.T) {
+	r := New()
+	require.NoError(t, r.Add(core.Profile{Name: "configured"}))
+	require.NoError(t, r.SetState("configured", core.Running))
+	start := r.All()[0].LastActivity
+	require.NoError(t, r.AddTemp(core.Profile{Name: "temporary"}, TempInfo{Created: start}))
+	th := Thresholds{UnusedAfter: time.Minute, IdleAfter: 2 * time.Minute}
+	at := start.Add(time.Minute)
+	assert.Equal(t, FlagStopped, r.All()[1].Flag(at, th))
+	require.NoError(t, r.SetState("temporary", core.Running))
+	for _, a := range r.All() {
+		assert.Equal(t, FlagUnused, a.Flag(at, th))
+		r.Touch(a.Profile.Name, at, true)
+	}
+	for _, a := range r.All() {
+		assert.Equal(t, FlagActive, a.Flag(at, th))
+		assert.Equal(t, FlagIdle, a.Flag(at.Add(th.IdleAfter), th))
+		assert.Equal(t, FlagActive, a.Flag(at.Add(th.IdleAfter), DefaultThresholds))
+	}
+}

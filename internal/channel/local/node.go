@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"net/http"
+	"time"
 )
 
 // NodeJSON is what the node is: its name, its build and the agents it holds.
@@ -21,7 +22,9 @@ type NodeAgentJSON struct {
 	Tags       []string `json:"tags"`
 	Backend    string   `json:"backend"`
 	// State is "running" or "stopped".
-	State string `json:"state"`
+	State        string    `json:"state"`
+	Flag         string    `json:"flag"`
+	LastActivity time.Time `json:"last_activity,omitzero"`
 	// Temporary says the agent was spawned from a recipe (ADR-0006).
 	Temporary bool `json:"temporary"`
 	// User is the person the agent belongs to.
