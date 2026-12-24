@@ -65,7 +65,8 @@ type entry struct {
 	// started anchors the unused threshold for the current configured run.
 	started time.Time
 	// lastActive is the latest time a message reached the agent or the agent
-	// produced output; received is whether a message has ever reached it.
+	// produced output. Adopted configured runs count as having received
+	// a message because their earlier deliveries are unknown.
 	lastActive time.Time
 	received   bool
 	// calls are the agent's tool calls whose results have not come back,
@@ -182,6 +183,17 @@ func (r *Registry) ByTag(tag string) []core.Profile {
 // or stops has no link left from an earlier run of pao, so its stale mark is
 // cleared.
 func (r *Registry) SetState(name string, s core.State) error {
+	return r.setState(name, s, false)
+}
+
+// Adopt takes back an existing session. A configured run's prior deliveries
+// are unknown, so judge it by quiet time alone, using the recovered write
+// when available. Temporary agents retain their own activity records.
+func (r *Registry) Adopt(name string) error {
+	return r.setState(name, core.Running, true)
+}
+
+func (r *Registry) setState(name string, s core.State, adopted bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.agents[name]
@@ -190,7 +202,7 @@ func (r *Registry) SetState(name string, s core.State) error {
 	}
 	if e.temp == nil && e.state != core.Running && s == core.Running {
 		e.started = time.Now()
-		e.received = false
+		e.received = adopted
 	}
 	e.state = s
 	e.stale = false

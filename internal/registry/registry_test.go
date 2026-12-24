@@ -379,3 +379,22 @@ func TestActivitySharesThresholdsAcrossAgentKinds(t *testing.T) {
 		assert.Equal(t, FlagActive, a.Flag(at.Add(th.IdleAfter), DefaultThresholds))
 	}
 }
+
+func TestAdoptedConfiguredAgentUsesQuietTime(t *testing.T) {
+	r := New()
+	require.NoError(t, r.Add(core.Profile{Name: "bee"}))
+	require.NoError(t, r.Adopt("bee"))
+	adopted := r.All()[0].LastActivity
+	th := DefaultThresholds
+	assert.Equal(t, FlagActive, r.All()[0].Flag(adopted.Add(th.UnusedAfter), th))
+	assert.Equal(t, FlagIdle, r.All()[0].Flag(adopted.Add(th.IdleAfter), th))
+	last := adopted.Add(-time.Minute)
+	r.Recovered("bee", nil, last)
+	v := r.All()[0]
+	assert.Equal(t, last, v.LastActivity)
+	assert.Equal(t, FlagActive, v.Flag(adopted.Add(11*time.Minute), th))
+	assert.Equal(t, FlagIdle, v.Flag(last.Add(th.IdleAfter), th))
+	require.NoError(t, r.SetState("bee", core.Stopped))
+	require.NoError(t, r.SetState("bee", core.Running))
+	assert.Equal(t, FlagUnused, r.All()[0].Flag(adopted.Add(time.Hour), th))
+}

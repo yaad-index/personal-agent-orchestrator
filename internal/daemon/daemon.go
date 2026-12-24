@@ -1060,7 +1060,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		tokens:   tokens,
 		files:    tokenFiles,
 		follow:   rt.Output(),
-		running:  func(agent string) error { return reg.SetState(agent, core.Running) },
+		running:  reg.Adopt,
 		egress:   egressPl,
 	}.adopt(ctx, cfg.Profiles)
 	if err != nil {
