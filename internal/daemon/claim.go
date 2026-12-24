@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -95,12 +96,13 @@ func (c *claimTokens) issue(def local.ChannelConfigJSON, at where) (string, time
 
 // take uses the token posted by subject in conversation on provider, if it was
 // issued for that conversation with subject as the owner, or with its owner
-// left open, and has not expired. An open token's channel is returned with
-// subject as its owner.
+// left open and subject no agent, and has not expired. An open token's channel
+// is returned with subject as its owner. A token refused to an agent is kept
+// for the person who may claim it.
 // An empty conversation is a private one with the provider's bot. A token
 // posted where or by whom it was not issued for is kept for its owner; a used
 // or expired one is gone. No error names the token.
-func (c *claimTokens) take(provider, conversation, subject, token string) (pendingClaim, error) {
+func (c *claimTokens) take(provider, conversation, subject string, agent bool, token string) (pendingClaim, error) {
 	h := sha256.Sum256([]byte(normalToken(token)))
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -126,6 +128,8 @@ func (c *claimTokens) take(provider, conversation, subject, token string) (pendi
 		return pendingClaim{}, fmt.Errorf("the token for channel %q was issued for %s to post, not %s", name, p.at.owner, subject)
 	case !targetIs(p.at.target, conversation):
 		return pendingClaim{}, fmt.Errorf("the token for channel %q was issued for another conversation", name)
+	case p.at.open() && agent:
+		return pendingClaim{}, fmt.Errorf("the token for channel %q was posted by agent %q, and only a person claims", name, subject)
 	}
 	delete(c.by, name)
 	if p.at.open() {
@@ -177,15 +181,15 @@ func sendersOn(ids *identity.Store) func(provider, subject string) ([]string, er
 // left open, and the channel it was issued for is then written to the managed
 // file, as Put writes one. It applies when pao next starts. An open claim is
 // made only by a person, never an agent, and never takes a channel that
-// exists (ADR-0128 points 5 and 6). A channel whose owner changes has its
-// bindings and defaults cleared (point 3).
+// exists (ADR-0128 points 5 and 6). A channel whose owner changes has what
+// its former owner bound to it cleared (point 3): the change is recorded
+// before it is written, and a clearing that fails here is finished when pao
+// next starts, which is when the new owner takes the channel.
 func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error) {
-	p, err := a.claims.take(c.Provider, c.Conversation, c.Subject, c.Token)
+	agent := a.isAgent != nil && a.isAgent(c.Subject)
+	p, err := a.claims.take(c.Provider, c.Conversation, c.Subject, agent, c.Token)
 	if err != nil {
 		return "", err
-	}
-	if p.at.open() && a.isAgent != nil && a.isAgent(c.Subject) {
-		return "", fmt.Errorf("the token for channel %q was posted by agent %q, and only a person claims", p.def.Name, c.Subject)
 	}
 	var before *config.Channel
 	if err := a.change(func(o config.Orchestrator, m *config.Managed) error {
@@ -195,6 +199,11 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 			}
 			was := o.Channels[i]
 			before = &was
+			if was.Owner != p.def.Owner && a.pending != nil {
+				if err := a.pending.begin(was, p.def.Owner); err != nil {
+					return err
+				}
+			}
 		}
 		_, _, err := a.put(o, m, p.def)
 		return err
@@ -203,7 +212,13 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 	}
 	if before != nil && before.Owner != p.def.Owner && a.ownerChanged != nil {
 		if err := a.ownerChanged(*before, p.def.Owner); err != nil {
-			return "", fmt.Errorf("channel %q is written with owner %s, but what its former owner bound to it is not all cleared: %w", p.def.Name, p.def.Owner, err)
+			slog.Warn("what a channel's former owner bound to it is not all cleared yet; the rest is cleared when pao next starts", "channel", p.def.Name, "owner", p.def.Owner, "error", err)
+			return p.def.Name, nil
+		}
+		if a.pending != nil {
+			if err := a.pending.done(p.def.Name); err != nil {
+				slog.Warn("a finished change of a channel's owner could not be forgotten; it is checked again when pao next starts", "channel", p.def.Name, "error", err)
+			}
 		}
 	}
 	return p.def.Name, nil

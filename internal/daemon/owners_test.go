@@ -3,9 +3,10 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
@@ -253,4 +255,102 @@ func TestAClaimThatChangesAnOwnerClearsTheBindingsStreamsAndDefaultsTogether(t *
 	_, bound := sc.layer.Bound("bee")
 	assert.False(t, bound)
 	assert.Empty(t, defaults.Document().Defaults)
+}
+
+// A change of owner whose clearing fails at any step is kept until it is
+// finished: what the steps before it cleared stays cleared, and the next start
+// clears the rest (ADR-0128 point 3).
+func TestAChangeOfOwnerWhoseClearingFailsIsFinishedAtTheNextStart(t *testing.T) {
+	for _, failing := range []string{"bindings", "streams", "defaults"} {
+		t.Run(failing, func(t *testing.T) {
+			o := newOwnedBindings(t, config.Binding{Agent: "bee", To: "group:team"})
+			streamsDir, defaultsDir := t.TempDir(), t.TempDir()
+			saved, err := loadSavedStreams(filepath.Join(streamsDir, "streams.json"))
+			require.NoError(t, err)
+			sc := &streamControl{layer: o.api.set.layer, reg: o.api.reg, views: newViews(), level: 1, saved: saved}
+			require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+			defaults, err := defaultagent.Open(filepath.Join(defaultsDir, "defaults.json"))
+			require.NoError(t, err)
+			_, err = defaults.Set("chat", "bee")
+			require.NoError(t, err)
+			_, err = defaults.Set(comm.DefaultKey("team"), "hive")
+			require.NoError(t, err)
+			changes := &ownerChanges{path: filepath.Join(t.TempDir(), ownerChangesFile)}
+			was := o.cfg.Orchestrator.Channels[0]
+			require.NoError(t, changes.begin(was, "bob"))
+
+			blocked := map[string]string{"bindings": o.dir, "streams": streamsDir, "defaults": defaultsDir}[failing]
+			require.NoError(t, os.Chmod(blocked, 0o500))
+			err = clearFormerOwners(o.api.set, sc, defaults)(was, "bob")
+			require.NoError(t, os.Chmod(blocked, 0o700))
+			require.Error(t, err)
+
+			_, bound := sc.layer.Bound("bee")
+			switch failing {
+			case "bindings":
+				assert.Len(t, o.api.set.list(""), 1, "nothing is cleared yet")
+				assert.True(t, bound)
+				assert.Len(t, defaults.Document().Defaults, 2)
+			case "streams":
+				assert.Empty(t, o.api.set.list(""), "the bindings are cleared")
+				assert.True(t, bound, "the stream is not")
+				assert.Len(t, defaults.Document().Defaults, 2)
+			case "defaults":
+				assert.Empty(t, o.api.set.list(""))
+				assert.False(t, bound, "the bindings and the stream are cleared")
+				assert.NotEmpty(t, defaults.Document().Defaults, "the defaults are not all")
+			}
+			pending, err := changes.read()
+			require.NoError(t, err)
+			require.Len(t, pending, 1, "the change is kept")
+
+			running := slices.Clone(o.cfg.Orchestrator.Channels)
+			running[0].Owner = "bob"
+			changes.finish(running, clearFormerOwners(o.api.set, sc, defaults))
+			assert.Empty(t, o.api.set.list(""))
+			_, bound = sc.layer.Bound("bee")
+			assert.False(t, bound)
+			assert.Empty(t, defaults.Document().Defaults)
+			pending, err = changes.read()
+			require.NoError(t, err)
+			assert.Empty(t, pending, "and is forgotten once finished")
+		})
+	}
+}
+
+// A recorded change is finished only for a channel the node runs with its new
+// owner: one whose write failed is forgotten with nothing cleared, and one
+// whose clearing fails again is kept for the next start.
+func TestAnOwnerChangeIsFinishedOnlyForTheOwnerTheNodeRuns(t *testing.T) {
+	changes := &ownerChanges{path: filepath.Join(t.TempDir(), ownerChangesFile)}
+	require.NoError(t, changes.begin(config.Channel{Name: "chat", Owner: "alice"}, "bob"))
+	require.NoError(t, changes.begin(config.Channel{Name: "team", Owner: "alice"}, "bob"))
+	require.NoError(t, changes.begin(config.Channel{Name: "chat", Owner: "bob"}, "carol"))
+	pending, err := changes.read()
+	require.NoError(t, err)
+	require.Len(t, pending, 2, "a second change of one channel before the start is one change")
+	assert.Equal(t, ownerChange{Was: config.Channel{Name: "chat", Owner: "alice"}, Owner: "carol"}, pending[0], "from the first owner, so the clearing covers both before")
+	require.NoError(t, changes.begin(config.Channel{Name: "chat", Owner: "carol"}, "bob"))
+	var cleared []string
+	fail := true
+	clear := func(was config.Channel, owner string) error {
+		if fail {
+			return errors.New("no")
+		}
+		cleared = append(cleared, was.Name+":"+was.Owner+">"+owner)
+		return nil
+	}
+	running := []config.Channel{{Name: "chat", Owner: "bob"}, {Name: "team", Owner: "alice"}}
+	changes.finish(running, clear)
+	pending, err = changes.read()
+	require.NoError(t, err)
+	require.Len(t, pending, 1, "team's change was never written, and is forgotten")
+	assert.Equal(t, "chat", pending[0].Was.Name, "chat's failed again, and is kept")
+
+	fail = false
+	changes.finish(running, clear)
+	assert.Equal(t, []string{"chat:alice>bob"}, cleared)
+	pending, err = changes.read()
+	require.NoError(t, err)
+	assert.Empty(t, pending)
 }

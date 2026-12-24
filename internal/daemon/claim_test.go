@@ -35,19 +35,19 @@ func TestATokenIsTakenOnceByItsOwnerInItsConversation(t *testing.T) {
 		"privately":        {"tg", "", "alice"},
 		"another provider": {"dc", "-5/7", "alice"},
 	} {
-		_, err := c.take(try.provider, try.conv, try.subject, token)
+		_, err := c.take(try.provider, try.conv, try.subject, false, token)
 		if assert.Error(t, err, name) {
 			assert.NotContains(t, err.Error(), token, "%s: no error names the token", name)
 		}
 	}
-	_, err = c.take("tg", "-5/7", "alice", "AAAA-AAAA-AAAA")
+	_, err = c.take("tg", "-5/7", "alice", false, "AAAA-AAAA-AAAA")
 	assert.ErrorContains(t, err, "no token issued is that one")
 
 	typed := " " + token[:4] + token[5:9] + " " + token[10:] + " "
-	got, err := c.take("tg", "-5/7", "alice", typed)
+	got, err := c.take("tg", "-5/7", "alice", false, typed)
 	require.NoError(t, err, "the owner, in the topic, after every refused try: typed without dashes, with spaces, it is the token")
 	assert.Equal(t, def, got.def)
-	_, err = c.take("tg", "-5/7", "alice", token)
+	_, err = c.take("tg", "-5/7", "alice", false, token)
 	assert.ErrorContains(t, err, "no token issued is that one", "used once")
 }
 
@@ -55,9 +55,9 @@ func TestAPrivateTokenIsTakenOnlyInThePrivateConversation(t *testing.T) {
 	c := newClaimTokens(time.Now)
 	token, _, err := c.issue(local.ChannelConfigJSON{Name: "dm"}, where{"tg", config.TargetPrivate, "alice"})
 	require.NoError(t, err)
-	_, err = c.take("tg", "-5", "alice", token)
+	_, err = c.take("tg", "-5", "alice", false, token)
 	assert.Error(t, err, "in a group")
-	_, err = c.take("tg", "", "alice", token)
+	_, err = c.take("tg", "", "alice", false, token)
 	assert.NoError(t, err)
 }
 
@@ -70,9 +70,9 @@ func TestATokenExpiresAndANewOneReplacesTheOneBefore(t *testing.T) {
 	token, _, err := c.issue(def, at)
 	require.NoError(t, err)
 	clk.t = clk.t.Add(claimTTL + time.Second)
-	_, err = c.take("tg", "", "alice", token)
+	_, err = c.take("tg", "", "alice", false, token)
 	assert.ErrorContains(t, err, "expired")
-	_, err = c.take("tg", "", "alice", token)
+	_, err = c.take("tg", "", "alice", false, token)
 	assert.ErrorContains(t, err, "no token issued is that one", "an expired token is gone")
 
 	first, _, err := c.issue(def, at)
@@ -80,10 +80,10 @@ func TestATokenExpiresAndANewOneReplacesTheOneBefore(t *testing.T) {
 	second, _, err := c.issue(def, at)
 	require.NoError(t, err)
 	if first != second {
-		_, err = c.take("tg", "", "alice", first)
+		_, err = c.take("tg", "", "alice", false, first)
 		assert.Error(t, err, "a new token for the channel replaces the one before")
 	}
-	_, err = c.take("tg", "", "alice", second)
+	_, err = c.take("tg", "", "alice", false, second)
 	assert.NoError(t, err)
 }
 

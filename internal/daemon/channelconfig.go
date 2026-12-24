@@ -45,6 +45,9 @@ type channelConfigAPI struct {
 	// ownerChanged clears what was bound to a channel, as it was, once a
 	// claim gave it owner (ADR-0128 point 3); nil clears nothing.
 	ownerChanged func(was config.Channel, owner string) error
+	// pending records each change of a channel's owner until what its former
+	// owner bound to it is cleared; nil records none.
+	pending *ownerChanges
 }
 
 // openClaimant stands for the owner of a channel left open while its
