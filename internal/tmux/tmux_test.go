@@ -343,16 +343,23 @@ func TestAServerStartedWithAnEnvironmentHoldsOnlyThat(t *testing.T) {
 	assert.NotContains(t, env, "PAO_TEST_LEAK", "nothing of the parent's environment")
 }
 
-// TestKeepOnlyEnvScrubsAServerStartedBefore pins KeepOnlyEnv: a server
-// started with the whole environment, as one left by an earlier pao, gives a
-// later session only what keep names.
+// TestKeepOnlyEnvScrubsAServerStartedBefore pins KeepOnlyEnv with WithEnv,
+// as pao uses them: a server started with the whole environment, as one left
+// by an earlier pao, gives a later session only what keep names. Some tmux
+// versions build a new session from the server's global environment, others
+// from the environment of the client that asks, so both are kept to the list.
 func TestKeepOnlyEnvScrubsAServerStartedBefore(t *testing.T) {
 	t.Setenv("PAO_TEST_LEAK", "from-before")
 	d := newDriver(t)
 	require.NoError(t, d.NewSession(context.Background(), "old", "", "sleep 30", nil))
 	require.Contains(t, paneEnviron(t, d, "old"), "PAO_TEST_LEAK=from-before", "the server holds the whole environment")
 
-	require.NoError(t, d.KeepOnlyEnv(context.Background(), func(name string) bool { return name == "PATH" || name == "HOME" }))
+	keep := func(name string) bool { return name == "PATH" || name == "HOME" }
+	d.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	require.NoError(t, d.KeepOnlyEnv(context.Background(), keep))
+	out, err := d.run(context.Background(), nil, "show-environment", "-g")
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "PAO_TEST_LEAK=", "the server's global environment is scrubbed")
 	require.NoError(t, d.NewSession(context.Background(), "new", "", "sleep 30", nil))
 	env := paneEnviron(t, d, "new")
 	assert.NotContains(t, env, "PAO_TEST_LEAK")
