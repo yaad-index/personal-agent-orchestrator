@@ -352,9 +352,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return fmt.Errorf("sweep run secrets: %w", err)
 	}
 	fileSecrets := fileSecretsOf(cfg.Orchestrator)
-	// Every task-agent runs behind the egress plane where the node can confine
-	// it (ADR-0049); pao's MCP is also served on a socket, so a confined agent
-	// reaches it through its own network's forward.
+	// Every agent runs behind the egress plane (ADR-0049); pao's MCP is also
+	// served on a socket, so a sandboxed agent reaches it through its own
+	// network's forward.
 	mcpSock := filepath.Join(sockDir, "mcp.sock")
 	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, drivers.Pass)
 	logins := accountLogins{o: cfg.Orchestrator, home: opts.Home}

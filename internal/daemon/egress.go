@@ -21,11 +21,11 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 )
 
-// egressPlane puts every task-agent behind the credential-injection plane
-// where the node can confine it (ADR-0049): its pane runs confined, its only
+// egressPlane puts every agent behind the credential-injection plane
+// (ADR-0049): where the node can sandbox, its pane runs sandboxed, its only
 // way out is its own proxy, and a secret configured for injection reaches it
-// as a placeholder. Where the node cannot confine, a task with a secret to
-// inject is refused and any other task-agent runs unconfined, and says so.
+// as a placeholder. Where the node cannot, only a configured agent whose own
+// file sets unconfined is started (ADR-0130 point 2), behind an open egress.
 type egressPlane struct {
 	drv  *egress.Driver
 	self string
@@ -207,13 +207,12 @@ func (e *egressPlane) register(agent string) error {
 
 // wrapStart returns the pane command and environment for p. Every agent is given
 // a placeholder for each secret pao injects, put in at its egress while it
-// carries one of the secret's tags (ADR-0109). A registered task-agent, and an
-// agent in auto or skip mode, is confined behind its own proxy, the latter
-// with a default-deny view of pao's home besides (ADR-0097, ADR-0104); any
-// recipe with a system policy also needs confinement and that home view.
-// A recipe requiring settings refuses an unconfined start. Other agents run
-// unconfined behind an open egress, which only its https reaches. An agent in auto or
-// skip mode on a node that cannot confine is asked as in ask mode.
+// carries one of the secret's tags (ADR-0109). Every agent, whatever its mode,
+// is sandboxed behind its own proxy with a default-deny view of pao's home
+// (ADR-0130 point 3), but a configured agent whose own file sets unconfined,
+// which runs behind an open egress that only its https reaches, and is asked
+// as in ask mode in auto or skip mode. A recipe requiring settings refuses an
+// unconfined start. Where the node cannot sandbox, no other agent starts.
 func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []string, error) {
 	command, env := start.Command, start.Env
 	policy := start.Project != nil && start.Project.Policy != nil
@@ -551,7 +550,10 @@ func (e *egressPlane) homeView(s *confine.Spec, p core.Profile) error {
 	if !filepath.IsAbs(home) || home == "/" {
 		return fmt.Errorf("sandbox: no home directory to hide from %s", p.Name)
 	}
-	if p.Workdir == "" || under(filepath.Clean(p.Workdir), home) {
+	if p.Workdir == "" {
+		return fmt.Errorf("sandbox: %s has no working directory to sandbox it in: set workdir in its file", p.Name)
+	}
+	if under(filepath.Clean(p.Workdir), home) {
 		return fmt.Errorf("sandbox: %s's working directory %q holds pao's home, which a sandboxed agent may not see", p.Name, p.Workdir)
 	}
 	s.Mask = append(s.Mask, home)

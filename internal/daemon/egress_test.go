@@ -354,6 +354,8 @@ func TestAnAutoAgentWhoseWorkdirHoldsHomeIsRefused(t *testing.T) {
 		assert.Contains(t, err.Error(), "sandbox", wd)
 		assert.False(t, e.confinedNow("auto-1"))
 	}
+	_, _, err := e.wrap(core.Profile{Name: "careful"}, "claude", nil)
+	assert.ErrorContains(t, err, "set workdir in its file", "an agent with no working directory is told what to set")
 	inside := filepath.Join(e.home, "agents", "a")
 	require.NoError(t, os.MkdirAll(inside, 0o700))
 	cmd, _, err := e.wrap(core.Profile{Name: "auto-1", Workdir: inside}, "claude", nil)
