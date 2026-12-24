@@ -21,7 +21,7 @@ var (
 )
 
 func (d *Driver) blocked(ip netip.Addr, local []net.Addr) bool {
-	if ip.Is4In6() || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || shared.Contains(ip) || benchmarking.Contains(ip) {
+	if ip.Is4In6() || ip.Zone() != "" || !ip.IsGlobalUnicast() || shared.Contains(ip) || benchmarking.Contains(ip) {
 		return true
 	}
 	for _, prefix := range d.LAN {
@@ -157,7 +157,7 @@ func (d *Driver) handle(r *run, c net.Conn) {
 		defer func() { _ = conn.Close() }()
 		tunnel := &bufConn{Conn: conn, r: b.Reader}
 		if port == "443" && len(r.inject[host]) > 0 {
-			// Reject inward targets before accepting TLS or resolving secrets.
+			// Reject blocked targets before accepting TLS or resolving secrets.
 			// The upstream transport checks again at each actual dial.
 			if _, err := d.destinations(req.Context(), host); err != nil {
 				if errors.Is(err, errBlocked) {

@@ -115,7 +115,8 @@ func TestTransportDoesNotRequireAnSSHTag(t *testing.T) {
 	for _, a := range []string{"web1.example:22", "other.example:22", "web1.example:2222"} {
 		assert.Equal(t, http.StatusOK, connect(t, eg.Socket, a))
 	}
-	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, "10.0.0.5:2222"))
+	assert.Equal(t, http.StatusOK, connect(t, eg.Socket, "10.0.0.5:2222"))
+	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, "127.0.0.1:2222"))
 }
 
 func TestTheAgentsSSHDirectoryHoldsItsConfigurationHostKeysAndASigningAgent(t *testing.T) {

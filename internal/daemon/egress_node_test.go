@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,7 +81,7 @@ state_dir=$(dirname "$(dirname "$PAO_GATE_SOCKET")")
 [ -e "$state_dir/grants.json" ] && state=visible || state=hidden
 case "$ACME_TOKEN" in pao-placeholder-*) ph=yes ;; *) ph=no ;; esac
 curl -s --noproxy '*' -o /dev/null -m 3 https://1.1.1.1 && direct=open || direct=closed
-proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://192.168.10.1)
+proxy=$(curl --noproxy "" -s -o /dev/null -w '%{http_connect}' -m 3 https://127.0.0.1)
 [ -f README.md ] && readme=yes || readme=no
 inbox="$state_dir/inbox/$PAO_AGENT"
 [ -d "$inbox" ] && own=yes || own=no
@@ -140,7 +141,7 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	assert.Equal(t, "hidden", fields["state"], "pao's state is masked")
 	assert.Equal(t, "yes", fields["ph"], "the agent holds a placeholder")
 	assert.Equal(t, "closed", fields["direct"], "nothing leaves but through the proxy")
-	assert.Equal(t, "403", fields["proxy"], "the bridge reaches this run's own proxy, which refuses a private address")
+	assert.Equal(t, "403", fields["proxy"], "the bridge reaches this run's own proxy, which refuses loopback")
 	assert.Equal(t, "yes", fields["readme"], "its own workdir is kept")
 	assert.Equal(t, strconv.Itoa(os.Getuid()), fields["uid"], "it runs as the node user")
 	assert.Equal(t, "yes", fields["inbox"], "its own inbox is kept (ADR-0080)")
@@ -237,6 +238,7 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+		cfg.Orchestrator.EgressLAN = []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")}
 		script := filepath.Join(dir, "auto.sh")
 		require.NoError(t, os.WriteFile(script, []byte(autoAgent), 0o700))
 		for i := range cfg.Profiles {
@@ -264,7 +266,7 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 		}
 		got := checks(when)
 		assert.NotEqual(t, "000", got["gate"], "%s a restart, the gate is reached", when)
-		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses a private address", when)
+		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses an explicitly blocked subnet", when)
 		assert.Equal(t, "refused", got["settings"], "%s a restart, its backend's settings cannot be written", when)
 		for _, seen := range strings.Split(strings.TrimSuffix(got["home"], ","), ",") {
 			assert.Contains(t, []string{"", ".claude", ".claude.json"}, seen, "%s a restart, of %s it sees only what its backend needs", when, home)

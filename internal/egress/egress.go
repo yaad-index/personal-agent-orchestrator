@@ -1,7 +1,7 @@
 // Package egress is pao's credential-injection driver for the Connectivity
 // plane (ADR-0039): every outbound call an agent makes leaves through a proxy
-// pao runs, which blocks inward destinations, injects credentials on
-// configured HTTPS hosts and otherwise passes traffic (ADR-0125).
+// pao runs, which blocks the node and excluded destinations, injects credentials on
+// configured HTTPS hosts and otherwise passes traffic (ADRs 0125 and 0130).
 //
 // The agent holds only a placeholder. The proxy resolves the real value
 // through the Secrets plane, keeps it in memory, and puts it into a request
@@ -106,7 +106,7 @@ type Driver struct {
 	// so the hosts it reaches through a tunnel still verify. Empty finds the
 	// system's.
 	SystemBundle string
-	// LAN adds operator-configured addresses to the inward block.
+	// LAN lists additional prefixes the operator blocks.
 	LAN []netip.Prefix
 	// LookupNetIP defaults to the system resolver. Dial receives numeric addresses only.
 	LookupNetIP func(context.Context, string, string) ([]netip.Addr, error)
