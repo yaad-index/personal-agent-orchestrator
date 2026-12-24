@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -18,7 +19,7 @@ import (
 func TestRecoverCallsWithoutReplayingWorkspaceBudget(t *testing.T) {
 	enabled := true
 	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
-	book := budget.New(o.Accounts, accountReader)
+	book := budget.New(o.Accounts, compiledBackends().accountReader)
 	p := core.Profile{Name: "worker", Account: "work", WorkspaceID: "one"}
 	configureRollout(t, t.TempDir(), &p)
 	const id = "00000000-0000-7000-8000-000000000001"
@@ -34,7 +35,7 @@ func TestRecoverCallsWithoutReplayingWorkspaceBudget(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte(meta+call+report(at.Add(-time.Minute))), 0600))
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(p, registry.TempInfo{OneOff: true}))
-	f := followers{ctx: t.Context(), seen: map[string]context.CancelFunc{}, reg: reg, budgetReader: workspaceReader(o, book), poll: time.Millisecond}
+	f := followers{ctx: t.Context(), seen: map[string]context.CancelFunc{}, reg: reg, budgetReader: compiledBackends().workspaceReader(o, book), poll: time.Millisecond}
 	f.Follow(p)
 	defer f.shutdown()
 	require.Eventually(t, func() bool { return reg.ActivityKnown(p.Name) }, 3*time.Second, time.Millisecond)

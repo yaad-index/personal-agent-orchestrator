@@ -156,6 +156,7 @@ func (f taskFleet) Deliver(ctx context.Context, agent, owner, text string) error
 // through the temporary-agent manager, with the task's owner as requester: the
 // access matrix and the gate judge each as the owner's own spawn or kill.
 type taskOneOffs struct {
+	nb  nodeBackends
 	mgr *temp.Manager
 	// egress puts each one-off behind the egress plane; orch says which
 	// secrets are injected; warn tells the operators a one-off runs
@@ -242,6 +243,7 @@ func (o taskOneOffs) Forget(agent, transcript string) error {
 	clean := filepath.Clean(transcript)
 	inWorkdir := strings.HasPrefix(clean, filepath.Clean(workdir)+string(filepath.Separator))
 	var own []string
+	locators := o.nb.locators
 	for _, f := range slices.Sorted(maps.Keys(locators)) {
 		own = append(own, locators[f](home, core.Profile{Name: agent, Workdir: workdir}))
 	}

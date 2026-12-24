@@ -62,14 +62,14 @@ func render(e core.Entry, levels core.Levels, level int) (string, bool) {
 // entryMessage is the message an agent's transcript entry is shown as at level,
 // or false where the entry is not shown at that level. The agent's own words
 // carry a button for each file in its working directory they link to.
-func entryMessage(p core.Profile, e core.Entry, levels core.Levels, level int) (core.Message, bool) {
+func (nb nodeBackends) entryMessage(p core.Profile, e core.Entry, levels core.Levels, level int) (core.Message, bool) {
 	text, ok := render(e, levels, level)
 	if !ok {
 		return core.Message{}, false
 	}
 	m := core.Message{Sender: p.Name, Kind: core.MessageContent, Text: text, Format: formatOf(e), Time: e.Time}
 	if m.Format == core.FormatMarkdown {
-		m.Actions = fileActions(p, text)
+		m.Actions = nb.fileActions(p, text)
 	}
 	return m, true
 }
@@ -81,13 +81,13 @@ const maxFileButtons = 5
 // fileActions are the buttons for the files in p's working directory that text
 // links to: each one is the typed command that sends the file (ADR-0052 point
 // 4). A link to anything else gets none.
-func fileActions(p core.Profile, text string) []core.Action {
+func (nb nodeBackends) fileActions(p core.Profile, text string) []core.Action {
 	var out []core.Action
 	for _, path := range markdown.Paths(text) {
 		if len(out) == maxFileButtons {
 			break
 		}
-		if _, err := workfile.Resolve(p.Workdir, path, keptDirs); err != nil {
+		if _, err := workfile.Resolve(p.Workdir, path, nb.keptDirs); err != nil {
 			continue
 		}
 		out = append(out, core.Action{Label: "📎 " + filepath.Base(path), Command: command.Prefix + " file " + p.Name + " " + path})

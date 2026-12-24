@@ -106,9 +106,13 @@ var writeMu sync.Mutex
 // own, which this package does not know; then it is written whole, so the file
 // is never left half written and never holds what would not load.
 func WriteManaged(path string, m Managed, checks ...func(*Config) error) error {
+	return Loader{}.WriteManaged(path, m, checks...)
+}
+
+func (ld Loader) WriteManaged(path string, m Managed, checks ...func(*Config) error) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	cfg, err := checkManaged(path, m, checks)
+	cfg, err := ld.checkManaged(path, m, checks)
 	if err != nil {
 		return err
 	}
@@ -122,12 +126,16 @@ func WriteManaged(path string, m Managed, checks ...func(*Config) error) error {
 // CheckManaged is WriteManaged without the write: whether the configuration
 // with m as its managed file loads and passes checks.
 func CheckManaged(path string, m Managed, checks ...func(*Config) error) error {
-	_, err := checkManaged(path, m, checks)
+	return Loader{}.CheckManaged(path, m, checks...)
+}
+
+func (ld Loader) CheckManaged(path string, m Managed, checks ...func(*Config) error) error {
+	_, err := ld.checkManaged(path, m, checks)
 	return err
 }
 
-func checkManaged(path string, m Managed, checks []func(*Config) error) (*Config, error) {
-	cfg, err := load(path, &m)
+func (ld Loader) checkManaged(path string, m Managed, checks []func(*Config) error) (*Config, error) {
+	cfg, err := ld.load(path, &m)
 	if err != nil {
 		return nil, err
 	}

@@ -547,7 +547,7 @@ func TestReportedTurnUsesSelectedSession(t *testing.T) {
 	}
 	oldFile := write(sessions, old)
 	file := write(t.TempDir(), active)
-	rd := &taskSelection{TranscriptReader: readers[p.Transcript.Format], file: file}
+	rd := &taskSelection{TranscriptReader: compiledBackends().formats[p.Transcript.Format], file: file}
 	store := &task.Store{Root: t.TempDir()}
 	f := followers{tasks: &task.Service{Store: store}}
 	key := func(thread string) string {
@@ -563,7 +563,7 @@ func TestReportedTurnUsesSelectedSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	require.NotEqual(t, key(old), key(active))
-	require.Equal(t, key(old), builtin.Table().FailedTurn(p, readers[p.Transcript.Format], oldFile, entries[0]))
+	require.Equal(t, key(old), builtin.Table().FailedTurn(p, compiledBackends().formats[p.Transcript.Format], oldFile, entries[0]))
 	require.Equal(t, key(active), builtin.Table().FailedTurn(p, live, file, entries[0]))
 	// Simulate a launch change between parsing the old batch and handling it.
 	require.Empty(t, builtin.Table().FailedTurn(p, live, oldFile, entries[0]))

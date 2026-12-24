@@ -21,6 +21,7 @@ import (
 // time, since that is what pao starts with next, and changes only the file pao
 // manages (ADR-0055); pao.yaml is never written.
 type channelConfigAPI struct {
+	nb nodeBackends
 	// path is the orchestrator config pao was started with.
 	path string
 	// running are the channels the node runs, as it started with them.
@@ -56,7 +57,7 @@ type channelConfigAPI struct {
 const openClaimant = "unclaimed"
 
 func (a *channelConfigAPI) List(context.Context) (local.ChannelConfigListJSON, error) {
-	cfg, err := config.Load(a.path)
+	cfg, err := a.nb.Load(a.path)
 	if err != nil {
 		return local.ChannelConfigListJSON{}, err
 	}
@@ -200,7 +201,7 @@ func (a *channelConfigAPI) check(in local.ChannelConfigJSON) (config.Channel, er
 	if err != nil {
 		return config.Channel{}, err
 	}
-	if err := config.CheckManaged(a.path, m, func(cfg *config.Config) error { return a.startable(cfg.Orchestrator, false) }); err != nil {
+	if err := a.nb.CheckManaged(a.path, m, func(cfg *config.Config) error { return a.startable(cfg.Orchestrator, false) }); err != nil {
 		var t translated
 		if errors.As(err, &t) {
 			return config.Channel{}, err
@@ -271,7 +272,7 @@ func (a *channelConfigAPI) Delete(_ context.Context, name string) error {
 
 // managed reads the configuration and the channels of the file pao manages.
 func (a *channelConfigAPI) managed() (config.Orchestrator, config.Managed, error) {
-	cfg, err := config.Load(a.path)
+	cfg, err := a.nb.Load(a.path)
 	if err != nil {
 		return config.Orchestrator{}, config.Managed{}, err
 	}
@@ -305,7 +306,7 @@ func (a *channelConfigAPI) change(edit func(config.Orchestrator, *config.Managed
 	for _, f := range last {
 		checks = append(checks, func(*config.Config) error { return f() })
 	}
-	if err := config.WriteManaged(a.path, m, checks...); err != nil {
+	if err := a.nb.WriteManaged(a.path, m, checks...); err != nil {
 		var t translated
 		if errors.As(err, &t) {
 			return err
@@ -389,7 +390,7 @@ func (a *channelConfigAPI) startable(o config.Orchestrator, credentials bool) er
 // would stop and not come back, so the restart is refused and pao keeps
 // running as it is.
 func (a *channelConfigAPI) RestartCheck() error {
-	cfg, err := config.Load(a.path)
+	cfg, err := a.nb.Load(a.path)
 	if err != nil {
 		return fmt.Errorf("pao would not start: %w", err)
 	}

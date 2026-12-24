@@ -116,7 +116,7 @@ func TestAnAccountWithNoReaderInThisBuildIsToldToTheOperatorAtStart(t *testing.T
 	cfg := &config.Config{}
 	cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "elsewhere"}}
 	inbox := operatorInbox{got: make(chan core.Message, 4)}
-	book := newBudget(context.Background(), cfg, inbox, nil)
+	book := compiledBackends().newBudget(context.Background(), cfg, inbox, nil)
 	// Run tells first; ended already, it then returns rather than poll.
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -192,7 +192,7 @@ func TestTheConfiguredRecheckAndCountReachTheBook(t *testing.T) {
 	inbox := operatorInbox{got: make(chan core.Message, 4)}
 	r := &switchReader{}
 	r.fail(&budget.TransientError{Err: errors.New("usage endpoint answered HTTP 503")})
-	book := newBudget(context.Background(), cfg, inbox, func(config.Account) (budget.Reader, error) { return r, nil })
+	book := compiledBackends().newBudget(context.Background(), cfg, inbox, func(config.Account) (budget.Reader, error) { return r, nil })
 
 	before := time.Now()
 	book.Poll(context.Background())
@@ -282,8 +282,8 @@ func TestEveryAgentIsGivenPaosStatusLine(t *testing.T) {
 func TestWorkspaceFollowerReportsOnlyCompleteNativeLimits(t *testing.T) {
 	enabled := true
 	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
-	book := budget.New(o.Accounts, accountReader)
-	f := followers{budgetReader: workspaceReader(o, book)}
+	book := budget.New(o.Accounts, compiledBackends().accountReader)
+	f := followers{budgetReader: compiledBackends().workspaceReader(o, book)}
 	p := core.Profile{Account: "work", WorkspaceID: "one", Backend: "codex"}
 	p.Transcript.Format = "codex"
 	at := time.Now().UTC().Truncate(time.Second)
@@ -293,7 +293,7 @@ func TestWorkspaceFollowerReportsOnlyCompleteNativeLimits(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, entries)
 	}
-	parse(readers["codex"], line)
+	parse(compiledBackends().formats["codex"], line)
 	p.WorkspaceID = "other"
 	parse(f.reader(p, ""), line)
 	p.WorkspaceID = "one"
@@ -320,13 +320,13 @@ func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
 	reset := now.Add(5 * time.Hour)
 	file := filepath.Join(t.TempDir(), "figures")
 	open := func() *budget.Book {
-		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }),
+		return budget.New(o.Accounts, compiledBackends().accountReader, budget.WithClock(func() time.Time { return now }),
 			budget.WithFigures(file), budget.WithMaxStale(time.Hour))
 	}
 	book := open()
 	report := func(name, account, workspace string, at time.Time, used int) {
 		t.Helper()
-		f := followers{budgetReader: workspaceReader(o, book)}
+		f := followers{budgetReader: compiledBackends().workspaceReader(o, book)}
 		p := core.Profile{Name: name, Account: account, WorkspaceID: workspace, Backend: "codex"}
 		p.Transcript.Format = "codex"
 		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":%d,"resets_at":%d},"secondary":{"window_minutes":10080,"used_percent":15}}}}`, at.Format(time.RFC3339), used, reset.Unix())
@@ -386,14 +386,14 @@ func TestWeeklyWorkspaceBudget(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	file := filepath.Join(t.TempDir(), "figures")
 	open := func() *budget.Book {
-		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }), budget.WithFigures(file), budget.WithMaxStale(time.Hour))
+		return budget.New(o.Accounts, compiledBackends().accountReader, budget.WithClock(func() time.Time { return now }), budget.WithFigures(file), budget.WithMaxStale(time.Hour))
 	}
 	book := open()
 	p := core.Profile{Account: "work", WorkspaceID: "one", Backend: "codex"}
 	p.Transcript.Format = "codex"
 	parse := func(limits string) {
 		t.Helper()
-		f := followers{budgetReader: workspaceReader(o, book)}
+		f := followers{budgetReader: compiledBackends().workspaceReader(o, book)}
 		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":%s}}`, now.Format(time.RFC3339), limits)
 		_, err := f.reader(p, "").Parse([]byte(line))
 		require.NoError(t, err)
@@ -444,12 +444,12 @@ func TestWorkspaceWindowMismatch(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	file := filepath.Join(t.TempDir(), "figures")
 	open := func() *budget.Book {
-		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }), budget.WithMaxStale(time.Hour), budget.WithFigures(file))
+		return budget.New(o.Accounts, compiledBackends().accountReader, budget.WithClock(func() time.Time { return now }), budget.WithMaxStale(time.Hour), budget.WithFigures(file))
 	}
 	book := open()
 	report := func(agent string, at time.Time, limits string) {
 		t.Helper()
-		f := followers{budgetReader: workspaceReader(o, book)}
+		f := followers{budgetReader: compiledBackends().workspaceReader(o, book)}
 		p := core.Profile{Name: agent, Account: "work", WorkspaceID: "one", Backend: "codex"}
 		p.Transcript.Format = "codex"
 		line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":%s}}`, at.Format(time.RFC3339), limits)
@@ -514,7 +514,7 @@ func checkWorkspaceLimit(t *testing.T, code string) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	file := filepath.Join(t.TempDir(), "figures")
 	open := func() *budget.Book {
-		return budget.New(o.Accounts, accountReader, budget.WithClock(func() time.Time { return now }), budget.WithMaxStale(time.Hour), budget.WithFigures(file))
+		return budget.New(o.Accounts, compiledBackends().accountReader, budget.WithClock(func() time.Time { return now }), budget.WithMaxStale(time.Hour), budget.WithFigures(file))
 	}
 	book := open()
 	rule := core.BudgetRule{}
@@ -522,12 +522,12 @@ func checkWorkspaceLimit(t *testing.T, code string) {
 	book.ReportWorkspace("work", "one", good, now)
 	now = now.Add(time.Minute)
 	hit := now
-	f := followers{budgetReader: workspaceReader(o, book)}
+	f := followers{budgetReader: compiledBackends().workspaceReader(o, book)}
 	p := core.Profile{Name: "worker", Account: "work", WorkspaceID: "one", Backend: "codex"}
 	p.Transcript.Format = "codex"
 	rd := f.reader(p, "")
 	line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn","error":{"message":"private","codex_error_info":%s}}}`, now.Format(time.RFC3339), code)
-	_, err := readers["codex"].Parse([]byte(line))
+	_, err := compiledBackends().formats["codex"].Parse([]byte(line))
 	require.NoError(t, err)
 	for _, other := range []string{strings.Replace(line, "task_complete", "error", 1), strings.Replace(line, `"turn"`, `""`, 1), strings.Replace(line, code, `"unauthorized"`, 1), strings.Replace(line, code, `{"response_too_many_failed_attempts":{"http_status_code":503}}`, 1)} {
 		_, err = rd.Parse([]byte(other))
@@ -581,7 +581,7 @@ func (r *selectedTranscript) LocateTranscript(string) (string, error) {
 func TestMeteringKeepsTheSelectedTranscript(t *testing.T) {
 	enabled := true
 	o := config.Orchestrator{Accounts: []config.Account{{Name: "work", WorkspaceID: "one", Metered: &enabled, Reader: "codex-subscription"}}}
-	book := budget.New(o.Accounts, accountReader)
+	book := budget.New(o.Accounts, compiledBackends().accountReader)
 	p := core.Profile{Name: "worker", Account: "work", WorkspaceID: "one", Backend: "codex"}
 	p.Transcript.Format = "codex"
 	p.Compact.Reader = "codex"
@@ -590,8 +590,8 @@ func TestMeteringKeepsTheSelectedTranscript(t *testing.T) {
 	path := builtin.Table().TranscriptDirs()[p.Backend](t.TempDir(), p)
 	sessions := filepath.Join(path, "live", "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0700))
-	selected := &selectedTranscript{TranscriptReader: readers["codex"], file: filepath.Join(path, "selected.jsonl")}
-	f := followers{formats: transcriptReaders{"codex": selected}, budgetReader: workspaceReader(o, book), gauge: &compact.Gauge{}}
+	selected := &selectedTranscript{TranscriptReader: compiledBackends().formats["codex"], file: filepath.Join(path, "selected.jsonl")}
+	f := followers{formats: transcriptReaders{"codex": selected}, budgetReader: compiledBackends().workspaceReader(o, book), gauge: &compact.Gauge{}}
 	line := fmt.Sprintf(`{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":125}},"rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":23},"secondary":{"window_minutes":10080,"used_percent":42}}}}`, time.Now().UTC().Format(time.RFC3339Nano))
 	require.NoError(t, os.WriteFile(selected.file, []byte(line+"\n"), 0600))
 	// A valid older conversation in the private home must not supply
@@ -600,7 +600,7 @@ func TestMeteringKeepsTheSelectedTranscript(t *testing.T) {
 	old := filepath.Join(sessions, "rollout-"+id+".jsonl")
 	meta := fmt.Sprintf(`{"type":"session_meta","payload":{"cwd":%q,"id":%q,"source":"cli"}}`, p.Workdir, id)
 	require.NoError(t, os.WriteFile(old, []byte(meta+"\n"+strings.Replace(line, "125}", "999}", 1)+"\n"), 0600))
-	fallback, err := mirror.LocateFor(path, readers[p.Transcript.Format])
+	fallback, err := mirror.LocateFor(path, compiledBackends().formats[p.Transcript.Format])
 	require.NoError(t, err)
 	require.Equal(t, old, fallback)
 	rd := f.reader(p, path)

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
-	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -20,6 +19,7 @@ import (
 // calls at pao's egress proxy, each agent holding only a placeholder, and
 // keeps every other credential out of their view (ADR-0111).
 type AccountLogins struct {
+	Loader config.Loader
 	Config config.Orchestrator
 	// Home is the node user's home, which every agent's backend sees its own
 	// files in.
@@ -34,7 +34,7 @@ func (l AccountLogins) login(p core.Profile) (*backend.Login, config.AccountLogi
 		return nil, config.AccountLogin{}, false
 	}
 	a, _ := l.Config.Account(p.Account)
-	return backends.Table().Meters()[a.Reader].Login, al, true
+	return l.Loader.Drivers().Meters()[a.Reader].Login, al, true
 }
 
 // rule is the inject rule that fills p's account's login into its calls to
@@ -103,7 +103,7 @@ func (l AccountLogins) Check(p core.Profile) (bool, error) {
 	if _, _, ok := l.login(p); !ok {
 		return false, nil
 	}
-	k, ok := backends.Table()[p.Backend].(backend.LoginKeeper)
+	k, ok := l.Loader.Drivers()[p.Backend].(backend.LoginKeeper)
 	if !ok {
 		return true, fmt.Errorf("account %q has a login token, which backend %q cannot be given at pao's proxy", p.Account, p.Backend)
 	}
@@ -125,8 +125,9 @@ func (l AccountLogins) Check(p core.Profile) (bool, error) {
 // at the boundary rather than guessed (ADR-0111 point 6). It tells once per
 // secret, and again once a call with it is answered otherwise.
 type refusals struct {
-	o    config.Orchestrator
-	tell func(text string)
+	loader config.Loader
+	o      config.Orchestrator
+	tell   func(text string)
 
 	mu      sync.Mutex
 	refused map[string]bool
@@ -171,7 +172,7 @@ func (r *refusals) answered(agent, secret, host string, status int) {
 func (r *refusals) loginOf(secret string) (string, *backend.Login) {
 	for _, a := range r.o.Accounts {
 		if a.Login != nil && a.Login.Secret == secret {
-			return a.Name, backends.Table().Meters()[a.Reader].Login
+			return a.Name, r.loader.Drivers().Meters()[a.Reader].Login
 		}
 	}
 	return "", nil
@@ -194,13 +195,13 @@ const loginWarnAhead = 30 * 24 * time.Hour
 // loginWarnAhead of now, or has expired: the token carries no expiry pao can
 // read back, so it is reckoned from the day it was issued and how long the
 // backend's tokens last (ADR-0111 point 6).
-func loginExpiries(o config.Orchestrator, now time.Time) []string {
+func loginExpiries(loader config.Loader, o config.Orchestrator, now time.Time) []string {
 	var out []string
 	for _, a := range o.Accounts {
 		if a.Login == nil {
 			continue
 		}
-		bl := backends.Table().Meters()[a.Reader].Login
+		bl := loader.Drivers().Meters()[a.Reader].Login
 		issued, err := time.Parse(config.LoginIssuedLayout, a.Login.Issued)
 		if bl == nil || err != nil {
 			continue
@@ -219,9 +220,9 @@ func loginExpiries(o config.Orchestrator, now time.Time) []string {
 
 // WatchLoginExpiries tells the operator of each account login near or past
 // its expiry at start, and once a day after, until ctx ends.
-func WatchLoginExpiries(ctx context.Context, o config.Orchestrator, tell func(string), now func() time.Time) {
+func WatchLoginExpiries(ctx context.Context, loader config.Loader, o config.Orchestrator, tell func(string), now func() time.Time) {
 	for {
-		for _, text := range loginExpiries(o, now()) {
+		for _, text := range loginExpiries(loader, o, now()) {
 			slog.Warn("an account's login token is near or past its expiry", "notice", text)
 			tell(text)
 		}

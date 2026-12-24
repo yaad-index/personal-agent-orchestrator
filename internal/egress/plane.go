@@ -906,10 +906,10 @@ func linkShown(agent string, shown []backend.Shown) {
 }
 
 // InjectionCheck returns the credential conflict check for profiles and recipes.
-func InjectionCheck(o config.Orchestrator) func(core.Profile) error {
+func InjectionCheck(loader config.Loader, o config.Orchestrator) func(core.Profile) error {
 	return func(p core.Profile) error {
 		rules := injectRules(o.Secrets)
-		if r, ok := (AccountLogins{Config: o}).rule(p); ok {
+		if r, ok := (AccountLogins{Loader: loader, Config: o}).rule(p); ok {
 			rules = append(rules, r)
 		}
 		return proxy.CheckCarried(rules, p.Tags)
@@ -923,8 +923,8 @@ func (e *Plane) SandboxError() error { return e.why }
 func (e *Plane) Holds(agent, secret string) bool { return e.drv.Holds(agent, secret) }
 
 // WatchRefusals connects login notices before serving any agent.
-func (e *Plane) WatchRefusals(o config.Orchestrator, tell func(string)) {
-	e.drv.Answered = (&refusals{o: o, tell: tell}).answered
+func (e *Plane) WatchRefusals(loader config.Loader, o config.Orchestrator, tell func(string)) {
+	e.drv.Answered = (&refusals{loader: loader, o: o, tell: tell}).answered
 }
 
 // under reports whether p is dir or below it.

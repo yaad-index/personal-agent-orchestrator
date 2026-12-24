@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
@@ -20,14 +19,9 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
-// locators maps a transcript format to where its backend writes the
-// transcripts of sessions started in a directory: each backend adapter's own
-// (ADR-0011, ADR-0077).
-var locators = backends.Table().TranscriptDirs()
-
 // locate is the recipe.Locator for this node.
-func locate(format string, p core.Profile) (string, bool) {
-	f, ok := locators[format]
+func (nb nodeBackends) locate(format string, p core.Profile) (string, bool) {
+	f, ok := nb.locators[format]
 	if !ok {
 		return "", false
 	}
@@ -39,8 +33,8 @@ func locate(format string, p core.Profile) (string, bool) {
 }
 
 // checkProfile refuses a profile this node has no reader for.
-func checkProfile(p core.Profile) error {
-	if _, ok := readers[p.Transcript.Format]; !ok {
+func (nb nodeBackends) checkProfile(p core.Profile) error {
+	if _, ok := nb.formats[p.Transcript.Format]; !ok {
 		return fmt.Errorf("unknown transcript format %q", p.Transcript.Format)
 	}
 	return nil
@@ -50,13 +44,13 @@ func checkProfile(p core.Profile) error {
 // comes from a recipe, which may name an account this node does not have or
 // ask its backend for what it cannot do; it is refused then as a profile file
 // is refused at load.
-func tempProfileCheck(live orchestrator) func(core.Profile) error {
+func (nb nodeBackends) tempProfileCheck(live orchestrator) func(core.Profile) error {
 	return func(p core.Profile) error {
 		o := live()
-		if err := checkProfile(p); err != nil {
+		if err := nb.checkProfile(p); err != nil {
 			return err
 		}
-		if err := config.CheckBackend(p, o); err != nil {
+		if err := nb.CheckBackend(p, o); err != nil {
 			return err
 		}
 		if err := o.CheckSkillsDelivered(p); err != nil {
@@ -74,13 +68,13 @@ func tempProfileCheck(live orchestrator) func(core.Profile) error {
 // cannot do is left out of the set as a file that does not parse is, and
 // recorded as its failure, so it is shown and nothing spawns from it until it
 // is fixed, while every other recipe stays usable.
-func loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
-	set, err := recipe.LoadDir(o.RecipesDir)
+func (nb nodeBackends) loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
+	set, err := recipe.LoadDirWithLoader(o.RecipesDir, nb.Loader)
 	if err != nil {
 		return nil, err
 	}
 	set.Drop(func(p core.Profile) error {
-		if err := config.CheckBackend(p, o); err != nil {
+		if err := nb.CheckBackend(p, o); err != nil {
 			return err
 		}
 		if err := o.CheckSkillsDelivered(p); err != nil {
@@ -102,8 +96,9 @@ func loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
 // note for each recipe that names no account: an agent may still be spawned
 // from it by hand, but no task's one-off starts from it, since an account
 // that cannot be read never has budget headroom.
-func CheckRecipes(o config.Orchestrator) ([]string, error) {
-	set, err := loadRecipes(o)
+func CheckRecipes(o config.Orchestrator) ([]string, error) { return compiledBackends().CheckRecipes(o) }
+func (nb nodeBackends) CheckRecipes(o config.Orchestrator) ([]string, error) {
+	set, err := nb.loadRecipes(o)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +108,7 @@ func CheckRecipes(o config.Orchestrator) ([]string, error) {
 	var notes []string
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)
-		if note := config.ToolsNote(fmt.Sprintf("recipe %q (%s)", n, set.Path(n)), r.Profile, o); note != "" {
+		if note := nb.ToolsNote(fmt.Sprintf("recipe %q (%s)", n, set.Path(n)), r.Profile, o); note != "" {
 			notes = append(notes, note)
 		}
 		account := r.AccountName()

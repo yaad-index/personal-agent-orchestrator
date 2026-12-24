@@ -100,10 +100,10 @@ func TestAnAgentFilesTemplateIsReadEvenWhenTheFileWouldNotBeSavedAsItIs(t *testi
 }
 
 func TestWhatABackendKeepsInAWorkingDirectoryIsNeverReadOut(t *testing.T) {
-	assert.Contains(t, keptDirs, ".claude", "the adapter's directory reaches the file reader")
+	assert.Contains(t, compiledBackends().keptDirs, ".claude", "the adapter's directory reaches the file reader")
 	wd := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(wd, ".claude"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(wd, ".claude", "settings.json"), []byte("{}"), 0o600))
-	_, err := workfile.Read(wd, ".claude/settings.json", keptDirs, 1<<10)
+	_, err := workfile.Read(wd, ".claude/settings.json", compiledBackends().keptDirs, 1<<10)
 	assert.ErrorIs(t, err, workfile.ErrNoFile)
 }

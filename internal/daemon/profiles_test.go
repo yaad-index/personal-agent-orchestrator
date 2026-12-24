@@ -34,7 +34,7 @@ func profileSetup(t *testing.T) (*profileFiles, *registry.Registry, string) {
 	templates := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(templates, "cc.yaml"), []byte(ccTemplate), 0o600))
 	reg := registry.New()
-	return newProfileFiles(dir, templates, config.Orchestrator{Owner: "alice"}, reg, checkProfile), reg, dir
+	return compiledBackends().newProfileFiles(dir, templates, config.Orchestrator{Owner: "alice"}, reg, compiledBackends().checkProfile), reg, dir
 }
 
 func TestANewProfileIsWrittenAsGivenAndBecomesAnAgentAtOnce(t *testing.T) {
@@ -362,7 +362,7 @@ transcript:
 	for _, owner := range []string{"", "bob", "alice"} {
 		o := config.Orchestrator{Owner: "alice", StateDir: t.TempDir(), Accounts: []config.Account{{Name: "work", WorkspaceID: "11111111-1111-4111-8111-111111111111", LoginOwner: owner}}}
 		reg := registry.New()
-		f := newProfileFiles(t.TempDir(), templates, o, reg, checkProfile)
+		f := compiledBackends().newProfileFiles(t.TempDir(), templates, o, reg, compiledBackends().checkProfile)
 		text, err := f.Draft(local.ProfileDraftJSON{Name: "notes", Profile: "chat"})
 		require.NoError(t, err)
 		p, err := f.parse([]byte(text))
@@ -399,7 +399,7 @@ transcript:
 `
 	require.NoError(t, os.WriteFile(filepath.Join(templates, "reader.yaml"), []byte(template), 0600))
 	reg := registry.New()
-	f := newProfileFiles(t.TempDir(), templates, o, reg, checkProfile)
+	f := compiledBackends().newProfileFiles(t.TempDir(), templates, o, reg, compiledBackends().checkProfile)
 	text, err := f.Draft(local.ProfileDraftJSON{Name: "critic", Profile: "reader", Workdir: wd, Tags: []string{"books"}})
 	require.NoError(t, err)
 	_, err = f.Create(text)

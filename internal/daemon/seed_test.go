@@ -66,17 +66,17 @@ func TestTheSeedIsWrittenOnlyForANodeThatRanBeforeAndHasNoGrants(t *testing.T) {
 	}
 
 	fresh := filepath.Join(t.TempDir(), "grants.json")
-	require.NoError(t, seedOperator(open(fresh), false, profiles, ""))
+	require.NoError(t, compiledBackends().seedOperator(open(fresh), false, profiles, ""))
 	assert.NoFileExists(t, fresh, "a node that never ran starts with no grants")
 
 	upgraded := filepath.Join(t.TempDir(), "grants.json")
-	require.NoError(t, seedOperator(open(upgraded), true, profiles, ""))
+	require.NoError(t, compiledBackends().seedOperator(open(upgraded), true, profiles, ""))
 	assert.Equal(t, grants.Document{Version: 1, Grants: []grants.Entry{{Subject: "operator", Kind: "agent", Tag: "home"}}}, open(upgraded).Document())
 
 	s := open(upgraded)
 	_, err := s.Remove(access.Grant{Subject: access.Operator, Kind: access.ResourceAgent, Tag: "home"})
 	require.NoError(t, err)
-	require.NoError(t, seedOperator(open(upgraded), true, profiles, ""))
+	require.NoError(t, compiledBackends().seedOperator(open(upgraded), true, profiles, ""))
 	assert.Empty(t, open(upgraded).Document().Grants, "a revoked seed is not written back at the next start")
 }
 
@@ -86,7 +86,7 @@ func TestTheSeedWaitsWhileARecipeFileIsLeftOut(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "grants.json")
 	s, err := grants.Open(path)
 	require.NoError(t, err)
-	err = seedOperator(s, true, []core.Profile{{Name: "assistant", Tags: []string{"home"}}}, rdir)
+	err = compiledBackends().seedOperator(s, true, []core.Profile{{Name: "assistant", Tags: []string{"home"}}}, rdir)
 	require.Error(t, err, "the seed is written once, so not from a set missing a file")
 	assert.Contains(t, err.Error(), "broken.yaml")
 	assert.NoFileExists(t, path)

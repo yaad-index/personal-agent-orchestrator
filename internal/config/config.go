@@ -225,7 +225,7 @@ type Account struct {
 }
 
 // WeeklyOnly reports whether the configured meter has only a weekly window.
-func (a Account) WeeklyOnly() bool { return builtin.Table().Meters()[a.Reader].WeeklyOnly }
+func (a Account) WeeklyOnly() bool { return Loader{}.WeeklyOnly(a) }
 
 // AccountLogin is an account's long-lived login token.
 type AccountLogin struct {
@@ -892,7 +892,7 @@ func checkUpstreams(path string, us []MCPUpstream) error {
 	return nil
 }
 
-func checkAccounts(path string, as []Account) error {
+func (ld Loader) checkAccounts(path string, as []Account) error {
 	var owner string
 	names := map[string]bool{}
 	for i, a := range as {
@@ -918,13 +918,13 @@ func checkAccounts(path string, as []Account) error {
 			return fmt.Errorf("%s: metered must be set: true for an account with a budget, false to declare it unmetered", at)
 		case !*a.Metered && (a.Reader != "" || a.Credentials != ""):
 			return fmt.Errorf("%s: reader and credentials are for a metered account, and this one is unmetered", at)
-		case a.WorkspaceID != "" && (!backend.ValidWorkspaceID(a.WorkspaceID) || (*a.Metered && builtin.Table().Meters()[a.Reader].Transcript == nil) || a.Login != nil || a.Credentials != ""):
+		case a.WorkspaceID != "" && (!backend.ValidWorkspaceID(a.WorkspaceID) || (*a.Metered && ld.Drivers().Meters()[a.Reader].Transcript == nil) || a.Login != nil || a.Credentials != ""):
 			return fmt.Errorf("%s: workspace_id requires a lowercase UUID, a workspace reader if metered and no credentials or login token", at)
-		case builtin.Table().Meters()[a.Reader].Transcript != nil && a.WorkspaceID == "":
+		case ld.Drivers().Meters()[a.Reader].Transcript != nil && a.WorkspaceID == "":
 			return fmt.Errorf("%s: %s requires workspace_id", at, a.Reader)
-		case *a.Metered && !slices.Contains(builtin.Table().MeterNames(), a.Reader):
-			return fmt.Errorf("%s: reader %q is not one of %s", at, a.Reader, strings.Join(builtin.Table().MeterNames(), ", "))
-		case *a.Metered && builtin.Table().Meters()[a.Reader].Credentials && a.Credentials == "":
+		case *a.Metered && !slices.Contains(ld.Drivers().MeterNames(), a.Reader):
+			return fmt.Errorf("%s: reader %q is not one of %s", at, a.Reader, strings.Join(ld.Drivers().MeterNames(), ", "))
+		case *a.Metered && ld.Drivers().Meters()[a.Reader].Credentials && a.Credentials == "":
 			return fmt.Errorf("%s: the %s reader needs credentials, the path of the login's credentials file", at, a.Reader)
 		}
 	}
@@ -1275,11 +1275,13 @@ func CheckTagName(t string) error {
 
 // Load reads the orchestrator config at path and every profile in its
 // profiles directory.
-func Load(path string) (*Config, error) { return load(path, nil) }
+func Load(path string) (*Config, error) { return Loader{}.Load(path) }
+
+func (ld Loader) Load(path string) (*Config, error) { return ld.load(path, nil) }
 
 // load reads the configuration. A non-nil override stands in for the managed
 // file's content, to check a change before it is written.
-func load(path string, override *Managed) (*Config, error) {
+func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	var o Orchestrator
 	if err := decodeFile(path, &o); err != nil {
 		return nil, err
@@ -1439,7 +1441,7 @@ func load(path string, override *Managed) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	giveToolsTheirTags(&o)
-	if err := checkAccounts(path, o.Accounts); err != nil {
+	if err := ld.checkAccounts(path, o.Accounts); err != nil {
 		return nil, err
 	}
 	for i := range o.Accounts {
@@ -1450,7 +1452,7 @@ func load(path string, override *Managed) (*Config, error) {
 	if err := checkPriorities(path, &o.Priorities); err != nil {
 		return nil, err
 	}
-	if err := checkLogins(path, o); err != nil {
+	if err := ld.checkLogins(path, o); err != nil {
 		return nil, err
 	}
 	if err := checkSecrets(path, o.Secrets); err != nil {
@@ -1521,7 +1523,7 @@ func load(path string, override *Managed) (*Config, error) {
 	if !filepath.IsAbs(agentsDir) {
 		agentsDir = filepath.Join(filepath.Dir(path), agentsDir)
 	}
-	templates, err := LoadTemplates(dir)
+	templates, err := ld.LoadTemplates(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -1545,7 +1547,7 @@ func load(path string, override *Managed) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		p, err := ParseAgent(b, templates, o)
+		p, err := ld.ParseAgent(b, templates, o)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
@@ -1558,7 +1560,7 @@ func load(path string, override *Managed) (*Config, error) {
 	// A template no agent runs on is still held to its backend, so it is refused
 	// when it is loaded, not when an agent first starts from it.
 	for _, name := range slices.Sorted(maps.Keys(templates)) {
-		if err := CheckBackend(templates[name], o); err != nil {
+		if err := ld.CheckBackend(templates[name], o); err != nil {
 			return nil, fmt.Errorf("%s: template %q: %w", path, name, err)
 		}
 	}
@@ -1757,9 +1759,11 @@ func checkLoopback(addr string) error {
 }
 
 // ValidateProfile reports whether p is a complete, valid agent profile.
-func ValidateProfile(p core.Profile) error { return validate(p) }
+func ValidateProfile(p core.Profile) error { return Loader{}.ValidateProfile(p) }
 
-func validate(p core.Profile) error {
+func (ld Loader) ValidateProfile(p core.Profile) error { return ld.validate(p) }
+
+func (ld Loader) validate(p core.Profile) error {
 	if err := checkPrompts(p); err != nil {
 		return err
 	}
@@ -1829,13 +1833,13 @@ func validate(p core.Profile) error {
 			return fmt.Errorf("egress.pass: %w", err)
 		}
 	}
-	if err := checkCompact(p); err != nil {
+	if err := ld.checkCompact(p); err != nil {
 		return err
 	}
 	if err := checkInstructions(p); err != nil {
 		return err
 	}
-	return builtin.Table().Check(p)
+	return ld.Drivers().Check(p)
 }
 
 // DecodeFile decodes the YAML file at path into into. Unknown keys are an
@@ -2080,7 +2084,7 @@ func ParseProfile(b []byte, o Orchestrator) (core.Profile, error) {
 		return core.Profile{}, errors.New(strings.TrimSpace(err.Error()))
 	}
 	p = o.withWorkspace(p)
-	if err := checkProfile(p, o); err != nil {
+	if err := (Loader{}).checkProfile(p, o); err != nil {
 		return core.Profile{}, err
 	}
 	return p, nil
@@ -2089,11 +2093,11 @@ func ParseProfile(b []byte, o Orchestrator) (core.Profile, error) {
 // checkProfile checks an agent's resolved profile as loading the configuration
 // does: the profile itself, its backend with the node's default tools applied,
 // and its account.
-func checkProfile(p core.Profile, o Orchestrator) error {
-	if err := validate(p); err != nil {
+func (ld Loader) checkProfile(p core.Profile, o Orchestrator) error {
+	if err := ld.validate(p); err != nil {
 		return err
 	}
-	if err := CheckBackend(p, o); err != nil {
+	if err := ld.CheckBackend(p, o); err != nil {
 		return err
 	}
 	if err := o.CheckSkillsDelivered(p); err != nil {
@@ -2111,7 +2115,11 @@ func checkProfile(p core.Profile, o Orchestrator) error {
 // reached through them (ADR-0119 point 4); "" when there are none. what names
 // p, as `agent "a"`.
 func ToolsNote(what string, p core.Profile, o Orchestrator) string {
-	a, ok := builtin.Table()[p.Backend].(backend.ToolDisabler)
+	return Loader{}.ToolsNote(what, p, o)
+}
+
+func (ld Loader) ToolsNote(what string, p core.Profile, o Orchestrator) string {
+	a, ok := ld.Drivers()[p.Backend].(backend.ToolDisabler)
 	if !ok {
 		return ""
 	}
@@ -2125,8 +2133,10 @@ func ToolsNote(what string, p core.Profile, o Orchestrator) string {
 // CheckBackend checks p against its backend as the node launches it, with the
 // node's default tools applied: a backend that cannot turn them off is refused
 // when p is accepted, not when an agent first starts from it.
-func CheckBackend(p core.Profile, o Orchestrator) error {
-	if err := builtin.Table().Check(o.withWorkspace(p).WithToolDefaults(o.ProfileDefaults.Tools)); err != nil {
+func CheckBackend(p core.Profile, o Orchestrator) error { return Loader{}.CheckBackend(p, o) }
+
+func (ld Loader) CheckBackend(p core.Profile, o Orchestrator) error {
+	if err := ld.Drivers().Check(o.withWorkspace(p).WithToolDefaults(o.ProfileDefaults.Tools)); err != nil {
 		return fmt.Errorf("with profile_defaults: %w", err)
 	}
 	return nil
@@ -2135,7 +2145,7 @@ func CheckBackend(p core.Profile, o Orchestrator) error {
 // checkLogins checks each account's login (ADR-0111): its reader can take one,
 // its secret is configured and the account's alone, not injected or named by
 // tags of its own, and its issue day is a day not in the future.
-func checkLogins(path string, o Orchestrator) error {
+func (ld Loader) checkLogins(path string, o Orchestrator) error {
 	owner := map[string]string{}
 	for i, a := range o.Accounts {
 		if a.Login == nil {
@@ -2143,7 +2153,7 @@ func checkLogins(path string, o Orchestrator) error {
 		}
 		at := fmt.Sprintf("%s: accounts[%d].login", path, i)
 		l := a.Login
-		m := builtin.Table().Meters()[a.Reader]
+		m := ld.Drivers().Meters()[a.Reader]
 		switch {
 		case a.Metered == nil || !*a.Metered || m.Login == nil:
 			return fmt.Errorf("%s: the %q reader takes no login: only a metered account whose backend takes its login at pao's proxy has one", at, a.Reader)
@@ -2176,3 +2186,16 @@ func checkLogins(path string, o Orchestrator) error {
 	}
 	return nil
 }
+
+// Loader checks configuration against a node's backend adapters.
+// Its zero value uses the compiled adapters for standalone commands.
+type Loader struct{ Backends backend.Table }
+
+func (ld Loader) Drivers() backend.Table {
+	if ld.Backends == nil {
+		return builtin.Table()
+	}
+	return ld.Backends
+}
+
+func (ld Loader) WeeklyOnly(a Account) bool { return ld.Drivers().Meters()[a.Reader].WeeklyOnly }

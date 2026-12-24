@@ -12,13 +12,13 @@ import (
 	"strings"
 	"sync"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
-	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
-	"go.yaml.in/yaml/v3"
 )
 
 // profileFiles reads and writes the node's agent profiles for the management
@@ -30,6 +30,7 @@ import (
 // the node loads them at start; a file is written whole, so its own comments
 // and layout are kept exactly as the operator wrote them.
 type profileFiles struct {
+	nb nodeBackends
 	// dir holds the agents, and templates the templates they run on (ADR-0065).
 	dir       string
 	templates string
@@ -51,8 +52,8 @@ type profileFiles struct {
 
 var _ local.ProfilesAPI = (*profileFiles)(nil)
 
-func newProfileFiles(agents, templates string, orch config.Orchestrator, reg *registry.Registry, check func(core.Profile) error) *profileFiles {
-	return &profileFiles{dir: agents, templates: templates, orch: orch, reg: reg, check: check, transcripts: transcriptsOf(backends.Table()), pending: map[string]core.Profile{}}
+func (nb nodeBackends) newProfileFiles(agents, templates string, orch config.Orchestrator, reg *registry.Registry, check func(core.Profile) error) *profileFiles {
+	return &profileFiles{nb: nb, dir: agents, templates: templates, orch: orch, reg: reg, check: check, transcripts: transcriptsOf(nb.Drivers()), pending: map[string]core.Profile{}}
 }
 
 // fileName is a profile file's name: a plain name ending in .yaml, never a path.
@@ -66,11 +67,11 @@ func fileName(file string) error {
 // parse reads an agent's file, resolved over its template as the node loads
 // it; the templates are read afresh, so one added since start counts.
 func (f *profileFiles) parse(b []byte) (core.Profile, error) {
-	templates, err := config.LoadTemplates(f.templates)
+	templates, err := f.nb.LoadTemplates(f.templates)
 	if err != nil {
 		return core.Profile{}, fmt.Errorf("%w: %v", local.ErrInvalid, err)
 	}
-	p, err := config.ParseAgent(b, templates, f.orch)
+	p, err := f.nb.ParseAgent(b, templates, f.orch)
 	if err == nil && f.check != nil {
 		err = f.check(p)
 	}
@@ -180,7 +181,7 @@ func (f *profileFiles) Templates() ([]local.TemplateJSON, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, templateView(strings.TrimSuffix(filepath.Base(file), ".yaml"), b))
+		out = append(out, f.templateView(strings.TrimSuffix(filepath.Base(file), ".yaml"), b))
 	}
 	return out, nil
 }
@@ -197,15 +198,15 @@ func (f *profileFiles) Template(name string) (local.TemplateFileJSON, error) {
 	if err != nil {
 		return local.TemplateFileJSON{}, err
 	}
-	return local.TemplateFileJSON{TemplateJSON: templateView(name, b), Text: string(b)}, nil
+	return local.TemplateFileJSON{TemplateJSON: f.templateView(name, b), Text: string(b)}, nil
 }
 
-func templateView(name string, b []byte) local.TemplateJSON {
-	t, err := config.ParseTemplate(b)
+func (f *profileFiles) templateView(name string, b []byte) local.TemplateJSON {
+	t, err := f.nb.ParseTemplate(b)
 	if err != nil {
 		return local.TemplateJSON{Name: name, Error: err.Error()}
 	}
-	drafts := transcriptsOf(backends.Table())(t.Backend)
+	drafts := f.transcripts(t.Backend)
 	return local.TemplateJSON{Name: name, Backend: t.Backend, Account: t.Account, Drafts: drafts}
 }
 
@@ -482,7 +483,7 @@ func (f *profileFiles) Draft(d local.ProfileDraftJSON) (string, error) {
 // named, whose backend's adapter can tell where an agent's transcripts are
 // kept, or the node's only such template.
 func (f *profileFiles) draftTemplate(name string) (string, string, error) {
-	templates, err := config.LoadTemplates(f.templates)
+	templates, err := f.nb.LoadTemplates(f.templates)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %v", local.ErrInvalid, err)
 	}
