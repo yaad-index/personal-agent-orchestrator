@@ -434,9 +434,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if u := mcpURL.Load(); u != nil {
 				env = append(env, backend.EnvMCPURL+"="+*u)
 			}
-			// Where each file-held secret is, there or not: whether it is
-			// follows the agent's tags, with no relaunch (ADR-0109).
-			return append(env, secrets.Env(agent, fileSecrets.names())...)
+			// Where each file-held secret its tags give it is, there or not:
+			// whether it is follows the agent's tags, with no relaunch
+			// (ADR-0109). One it gains later is named at its next start.
+			return append(env, secrets.Env(agent, fileSecrets.granted(carried(agent)))...)
 		}),
 		control.WithCommand(func(p core.Profile) (string, []string, error) {
 			// The node's profile defaults apply to every agent, a temporary one's

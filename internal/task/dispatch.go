@@ -502,7 +502,9 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		}
 	}
 	switch {
-	case carriers == 0 && d.secretTags(t) != nil:
+	case carriers == 0 && t.Attachments.Secret != "" && len(d.secretTags(t)) == 0:
+		return "", fmt.Sprintf("its secret %s lists no tags, so no agent is given it: give the secret a tag its agents carry", t.Attachments.Secret)
+	case carriers == 0 && len(d.secretTags(t)) > 0:
 		return "", fmt.Sprintf("no agent its owner may reach, and that reaches its tools, carries every tag of %s and one of its secret %s's, %s", strings.Join(t.Tags, ", "), t.Attachments.Secret, strings.Join(d.secretTags(t), ", "))
 	case carriers == 0:
 		return "", fmt.Sprintf("no agent its owner may reach, and that reaches its tools, carries every tag of %s", strings.Join(t.Tags, ", "))

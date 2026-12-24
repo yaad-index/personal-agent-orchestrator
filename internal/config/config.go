@@ -179,9 +179,10 @@ type Secret struct {
 	// it may go to are set here, by the operator, never by the task that names
 	// the secret: a task can be written by an agent.
 	Inject *SecretInject `yaml:"inject"`
-	// Tags, when set, are the tags that give the right to name the secret: a
-	// task may name it only if it carries one of them (ADR-0044 point 2).
-	// Empty leaves it to any task.
+	// Tags are the tags that give the secret: an agent has it only while it
+	// carries one of them, and a task may name it only if it carries one
+	// (ADR-0044 point 2). Empty gives it to no agent, though any task may
+	// name it.
 	Tags []string `yaml:"tags"`
 }
 

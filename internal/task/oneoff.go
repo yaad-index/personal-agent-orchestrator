@@ -163,11 +163,13 @@ func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
 }
 
 // carriesSecret reports whether an agent carrying tags may resolve t's
-// attached secret: it carries one of the tags the secret lists, or the secret
-// lists none (ADR-0107 point 3, ADR-0044 point 2).
+// attached secret: it carries one of the tags the secret lists (ADR-0107
+// point 3, ADR-0044 point 2). A secret that lists none reaches no agent.
 func (d *Dispatcher) carriesSecret(tags []string, t Task) bool {
-	want := d.secretTags(t)
-	return want == nil || slices.ContainsFunc(want, func(tag string) bool { return slices.Contains(tags, tag) })
+	if t.Attachments.Secret == "" {
+		return true
+	}
+	return slices.ContainsFunc(d.secretTags(t), func(tag string) bool { return slices.Contains(tags, tag) })
 }
 
 // secretTags are the tags of t's attached secret, one of which an agent must
@@ -177,10 +179,7 @@ func (d *Dispatcher) secretTags(t Task) []string {
 	if sec == "" || d.Svc.SecretTags == nil {
 		return nil
 	}
-	if want := d.Svc.SecretTags(sec); len(want) > 0 {
-		return want
-	}
-	return nil
+	return d.Svc.SecretTags(sec)
 }
 
 // unreached returns an attached proxied tool of t that an agent carrying tags

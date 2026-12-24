@@ -412,7 +412,15 @@ const (
 // rulesFor are p's inject rules: the node's, and its account's login when the
 // account has one (ADR-0111).
 func (e *egressPlane) rulesFor(p core.Profile) []core.InjectRule {
-	out := e.injectRules()
+	var out []core.InjectRule
+	for _, r := range e.injectRules() {
+		// A secret reaches an agent only through a tag it carries: one with no
+		// tags reaches none, and one it gains later reaches it at its next
+		// start. A tag it loses stops the fill at once, at the proxy.
+		if carriesOne(p.Tags, r.Tags) {
+			out = append(out, r)
+		}
+	}
 	if e.login != nil {
 		if r, ok := e.login(p); ok {
 			out = append(out, r)

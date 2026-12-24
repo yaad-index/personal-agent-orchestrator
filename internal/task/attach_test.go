@@ -78,6 +78,7 @@ func TestABriefNamesTheFileOfASecretThatNamesNoHosts(t *testing.T) {
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.SecretPath = func(agent, secret string) (string, error) { return "/run-secrets/" + agent + "/" + secret, nil }
+	s.SecretTags = func(string) []string { return []string{"r"} }
 	n := newTask("r")
 	n.Attachments.Secret = "report-api"
 	tk, err := s.Create(context.Background(), access.Operator, n)
@@ -91,6 +92,7 @@ func TestAOneOffsBriefNamesThePlaceholderOfAnInjectedSecret(t *testing.T) {
 	fleet := &fakeFleet{}
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	s.SecretTags = func(string) []string { return []string{"r"} }
 	d.Injected = func(secret string) (string, []string, bool) {
 		return "ACME_TOKEN", []string{"api.acme.example", "acme.example"}, secret == "report-api"
 	}
@@ -122,7 +124,9 @@ func TestASecretTaskNoAgentCarriesTheSecretsTagOfWaits(t *testing.T) {
 
 	s.SecretTags = func(string) []string { return nil }
 	d.Pass(context.Background())
-	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "a secret with no tags excludes no agent")
+	got = get(t, s, tk.ID)
+	assert.Empty(t, got.Assignee, "a secret with no tags reaches no agent")
+	assert.Equal(t, "waiting: its secret report-api lists no tags, so no agent is given it: give the secret a tag its agents carry", got.Log[len(got.Log)-1].Text)
 }
 
 func TestAnAttachedProxiedToolNarrowsTheAgentsAndGrantsNothing(t *testing.T) {
@@ -206,6 +210,7 @@ func secretOneOff(t *testing.T, o *fakeOneOffs) (*Dispatcher, *Service, Task, *[
 	t.Helper()
 	fleet := &fakeFleet{}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	s.SecretTags = func(string) []string { return []string{"r"} }
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }
 	n := newTask("r")

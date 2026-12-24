@@ -122,3 +122,15 @@ func TestOnlyAReloadThatChangesSomethingIsApplied(t *testing.T) {
 	require.Len(t, told, 1)
 	assert.Same(t, r.Live.Current(), told[0], "it is told of the configuration now in effect")
 }
+
+// TestConfigCheckNotesASecretWithNoTags pins that config check says when a
+// secret an agent could be given reaches no agent, as it lists no tags.
+func TestConfigCheckNotesASecretWithNoTags(t *testing.T) {
+	path, _ := reloadNode(t, "secrets:\n  - {name: bare, env: PAO_TEST_BARE}\n  - {name: kept, env: PAO_TEST_KEPT, tags: [team]}\n")
+	_, notes, err := CheckConfig(path)
+	require.NoError(t, err)
+	assert.Contains(t, notes, `secret "bare" lists no tags, so no agent is given it: give it a tag the agents that need it carry`)
+	for _, n := range notes {
+		assert.NotContains(t, n, `"kept"`)
+	}
+}

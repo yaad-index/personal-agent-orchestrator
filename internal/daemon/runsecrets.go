@@ -35,17 +35,21 @@ func (f fileSecrets) names() []string {
 	return out
 }
 
-// granted are the file-held secrets an agent carrying tags has: those with no
-// tags, and those one of whose tags it carries.
+// granted are the file-held secrets an agent carrying tags has: those one of
+// whose tags it carries. A secret with no tags reaches no agent.
 func (f fileSecrets) granted(tags []string) []string {
 	var out []string
 	for _, name := range f.names() {
-		want := f[name]
-		if len(want) == 0 || slices.ContainsFunc(want, func(t string) bool { return slices.Contains(tags, t) }) {
+		if carriesOne(tags, f[name]) {
 			out = append(out, name)
 		}
 	}
 	return out
+}
+
+// carriesOne reports whether tags hold one of want; never for an empty want.
+func carriesOne(tags, want []string) bool {
+	return slices.ContainsFunc(want, func(t string) bool { return slices.Contains(tags, t) })
 }
 
 // secretsEvery is how often each running agent's file-held secrets are put in

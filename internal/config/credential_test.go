@@ -110,3 +110,15 @@ func TestTheManagedFileHoldsNoProvider(t *testing.T) {
 	assert.Contains(t, err.Error(), mf)
 	assert.Contains(t, err.Error(), "providers")
 }
+
+// TestASecretWithNoTagsIsNotedAsReachingNoAgent pins config check's note for a
+// secret an agent could be given that lists no tags, and none for one bound to
+// pao's own use.
+func TestASecretWithNoTagsIsNotedAsReachingNoAgent(t *testing.T) {
+	o := Orchestrator{Secrets: []Secret{
+		{Name: "tagged", Env: "A", Tags: []string{"ops"}},
+		{Name: "bare", Env: "B"},
+		{Name: "speech-key", Env: "C"},
+	}, Speech: &Speech{Secret: "speech-key"}}
+	assert.Equal(t, []string{`secret "bare" lists no tags, so no agent is given it: give it a tag the agents that need it carry`}, o.UntaggedSecretNotes())
+}
