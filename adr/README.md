@@ -108,6 +108,9 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 ## Proposed
 
 - [0121 — Running and temporary agents are one launchable instance](0121-running-and-temporary-agents-are-one-launchable-instance.md)
+
+## Withdrawn
+
 - [0124 — Serialize temporary Codex workers per subscription](0124-serialized-codex-workers.md) (#624)
 
 ## Superseded

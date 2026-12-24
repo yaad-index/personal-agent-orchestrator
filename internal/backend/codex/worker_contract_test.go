@@ -207,3 +207,58 @@ func TestWorkerPreflight(t *testing.T) {
 		})
 	}
 }
+
+var fixtureWorkerAccount = workerAccount{user: "fixture-owner", workspace: "fixture"}
+
+// workerAccount is the expected native identity for a managed worker.
+// The launcher supplies both IDs independently of the inspected server.
+// Request only account metadata and never ask Codex to refresh here.
+type workerAccount struct {
+	user, workspace string
+}
+
+func (want workerAccount) matches(raw json.RawMessage) bool {
+	if strings.TrimSpace(want.user) == "" || strings.TrimSpace(want.workspace) == "" {
+		return false
+	}
+	var a struct {
+		Account            struct{ Type string }
+		UserID             string
+		RequiresOpenAIAuth bool
+		WorkspaceRouting   struct{ ChatGPTAccountID, BackendOrigin string }
+	}
+	return json.Unmarshal(raw, &a) == nil && a.Account.Type == "chatgpt" && a.RequiresOpenAIAuth &&
+		a.UserID == want.user && a.WorkspaceRouting.ChatGPTAccountID == want.workspace && a.WorkspaceRouting.BackendOrigin == "https://chatgpt.com"
+}
+
+// Ask for all providers and leave the working directory unfiltered.
+// Two interactive threads already make the worker ambiguous.
+func historyQuery() map[string]any {
+	return map[string]any{"modelProviders": []string{}, "limit": 2}
+}
+
+// An empty path requires a fresh worker. For a completed turn the caller
+// supplies the sole primary rollout validated by Reader.LocateTranscript.
+func matchesHistoryStatus(raw json.RawMessage, work, path, status string) bool {
+	var list struct {
+		Data []struct {
+			ID, SessionID, Cwd, ModelProvider, Path string
+			Status                                  struct{ Type string }
+		}
+		NextCursor json.RawMessage
+	}
+	if json.Unmarshal(raw, &list) != nil || list.Data == nil || string(list.NextCursor) != "null" {
+		return false
+	}
+	if path == "" {
+		return len(list.Data) == 0
+	}
+	if len(list.Data) != 1 {
+		return false
+	}
+	h := list.Data[0]
+	return threadID.MatchString(h.ID) && h.SessionID == h.ID && h.Cwd == work && h.ModelProvider == "openai" && h.Status.Type == status &&
+		h.Path == path && strings.HasSuffix(h.Path, "-"+h.ID+".jsonl")
+}
+
+const fixtureAccountResponse = `{"account":{"type":"chatgpt"},"userId":"fixture-owner","requiresOpenaiAuth":true,"workspaceRouting":{"chatgptAccountId":"fixture","backendOrigin":"https://chatgpt.com"}}`

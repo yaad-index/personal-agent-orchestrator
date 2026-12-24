@@ -9,7 +9,8 @@ This guide uses native ChatGPT login without an API key. Automatic
 directory assignment requires a build with the optional working directory
 field. For older builds that require both paths, use the
 [explicit paths](multi-runtime.md#explicit-paths-for-older-builds).
-Temporary Codex recipes are disabled. [Compare workflows with Claude Code](multi-runtime.md#compare-workflows).
+Configured agents use the interactive Codex terminal. Temporary Codex recipes are disabled.
+[Compare workflows with Claude Code](multi-runtime.md#compare-workflows).
 For separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
 
 ## 1. Check the node and choose a project
@@ -363,7 +364,7 @@ example, use `codex -c forced_login_method=chatgpt --enable memories`
 with a ChatGPT login. Restart the agent to apply the change. To turn it
 off, remove the option and any memory tag and restart the agent.
 A memory tag alone cannot enable memory. A launch with a memory mount
-and no opt-in is refused. Managed workers do not support this option.
+and no opt-in is refused.
 
 With memory enabled, the agent has private memory by default, including
 when a schedule sends it work. Sharing a ChatGPT login does not share
@@ -403,5 +404,5 @@ take disk space and may contain sensitive text.
 Memory processing can make additional model requests on the configured
 provider. ChatGPT agents keep using their subscription. An explicitly
 configured API agent can incur additional charges. The native note tool
-stays disabled. Automatic extraction across disposable workers remains
+stays disabled. Automatic extraction for temporary agents remains
 open in [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661).
