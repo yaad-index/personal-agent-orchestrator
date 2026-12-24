@@ -23,6 +23,7 @@ type fakeAsker struct {
 	once     []bool
 	// described are the descriptions each question carried
 	described [][]string
+	agents    []string
 	ans       Answer
 	err       error
 	block     bool
@@ -31,6 +32,7 @@ type fakeAsker struct {
 func (f *fakeAsker) Ask(ctx context.Context, req Request, canon string) (Answer, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, req.Tool+" "+canon)
+	f.agents = append(f.agents, req.Agent)
 	f.notes = append(f.notes, req.Note)
 	f.attached = append(f.attached, req.Attached)
 	f.binaries = append(f.binaries, req.Binaries)

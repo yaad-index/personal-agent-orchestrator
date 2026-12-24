@@ -17,6 +17,10 @@ import (
 // reports the account's limits to the node, and prints the line the backend
 // draws. It never fails: a status line is not a gate, and what went wrong is
 // drawn in the line instead.
+// envAgent is the agent's name, which the control plane gives every agent it
+// starts; the status line reports its limits under it.
+const envAgent = "PAO_AGENT"
+
 type StatuslineCmd struct {
 	Backend string `name:"backend" help:"The backend running the status line, whose format it reads."`
 }

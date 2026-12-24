@@ -20,6 +20,18 @@ const maxBody = 1 << 20
 // hook asks, and is blocked until the gate answers (ADR-0004 point 1).
 type Server struct {
 	Gate *Gate
+	// Agents gives the agent a live token belongs to. The hook names no
+	// agent: the gate asks for the one its token resolves to, so a process
+	// that sets another agent's name is still itself. Nil resolves none, and
+	// every request is denied.
+	Agents func(token string) (string, bool)
+}
+
+// Call is what the hook asks the gate: the agent's token, and the action.
+type Call struct {
+	Token string          `json:"token"`
+	Tool  string          `json:"tool"`
+	Input json.RawMessage `json:"input"`
 }
 
 // Handler returns the gate's HTTP API.
@@ -30,15 +42,24 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
-	var req Request
+	var c Call
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || req.Agent == "" || req.Tool == "" {
+	if err := dec.Decode(&c); err != nil || c.Tool == "" {
 		// A request the gate cannot read is denied, never waved through.
 		writeDecision(w, http.StatusBadRequest, Decision{Via: "closed", Reason: "the request to the gate was malformed"})
 		return
 	}
-	d := s.Gate.Decide(r.Context(), req)
+	var agent string
+	ok := false
+	if s.Agents != nil {
+		agent, ok = s.Agents(c.Token)
+	}
+	if !ok {
+		writeDecision(w, http.StatusForbidden, Decision{Via: "closed", Reason: "pao does not know this agent's token, so it cannot ask for it: the agent must be started by pao"})
+		return
+	}
+	d := s.Gate.Decide(r.Context(), Request{Agent: agent, Tool: c.Tool, Input: c.Input})
 	writeDecision(w, http.StatusOK, d)
 }
 
@@ -74,12 +95,12 @@ func Listen(path string) (net.Listener, error) {
 	return ln, nil
 }
 
-// Ask puts the request to the gate at socket and returns its decision. It
-// fails closed: when the gate cannot be reached or answers nonsense, the
-// returned decision is a denial that says why (and err is set too, so the
-// caller can log it).
-func Ask(ctx context.Context, socket string, req Request) (Decision, error) {
-	body, err := json.Marshal(req)
+// Ask puts the call to the gate at socket and returns its decision. It fails
+// closed: when the gate cannot be reached or answers nonsense, the returned
+// decision is a denial that says why (and err is set too, so the caller can
+// log it).
+func Ask(ctx context.Context, socket string, c Call) (Decision, error) {
+	body, err := json.Marshal(c)
 	if err != nil {
 		return closed("the request could not be encoded"), err
 	}

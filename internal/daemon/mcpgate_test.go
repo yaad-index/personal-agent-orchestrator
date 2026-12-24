@@ -31,7 +31,7 @@ func TestAnAgentsCallIntoPaoIsJudgedOnceAsPaosActionOnPaosSide(t *testing.T) {
 	require.NoError(t, err)
 
 	// The agent's own hook lets its call to pao through: the agent is not the actor.
-	d := decisionWithin(t, askGate(t, n, "mcp__pao__send_message", `{"name":"tmp-b","text":"hi"}`))
+	d := decisionWithin(t, askGateAs(t, n, "tmp-a", "mcp__pao__send_message", `{"name":"tmp-b","text":"hi"}`))
 	assert.True(t, d.Allow, "%+v", d)
 
 	a := mcpSession(t, n, agentToken(t, n, "tmp-a"))

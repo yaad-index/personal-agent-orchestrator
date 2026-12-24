@@ -36,7 +36,7 @@ func TestAnAgentsModeDecidesWhatNothingElseDid(t *testing.T) {
 	}, confine)
 	started(t, n, "a", "b")
 	ask := func(agent, tool, input string) gate.Decision {
-		d, err := gate.Ask(context.Background(), n.gateSock, gate.Request{Agent: agent, Tool: tool, Input: json.RawMessage(input)})
+		d, err := gate.Ask(context.Background(), n.gateSock, gate.Call{Token: n.agentToken(agent), Tool: tool, Input: json.RawMessage(input)})
 		require.NoError(t, err)
 		return d
 	}
@@ -90,7 +90,7 @@ func TestAConfinedAgentsShellRunsUnasked(t *testing.T) {
 	ask := func(agent, command string) gate.Decision {
 		in, err := json.Marshal(map[string]string{"command": command})
 		require.NoError(t, err)
-		d, err := gate.Ask(context.Background(), n.gateSock, gate.Request{Agent: agent, Tool: "Bash", Input: in})
+		d, err := gate.Ask(context.Background(), n.gateSock, gate.Call{Token: n.agentToken(agent), Tool: "Bash", Input: in})
 		require.NoError(t, err)
 		return d
 	}
@@ -216,7 +216,7 @@ func TestATemporaryAgentInAutoWorksInItsOwnWorkdirUnasked(t *testing.T) {
 	for _, c := range []string{"cd sub && make", "make -C sub", "git -C . status", "make -C " + filepath.Join(wd, "sub"), "ls " + wd} {
 		in, err := json.Marshal(map[string]string{"command": c})
 		require.NoError(t, err)
-		d, err := gate.Ask(ctx, n.gateSock, gate.Request{Agent: "tmp-a", Tool: "Bash", Input: in})
+		d, err := gate.Ask(ctx, n.gateSock, gate.Call{Token: n.agentToken("tmp-a"), Tool: "Bash", Input: in})
 		require.NoError(t, err)
 		assert.True(t, d.Allow, c)
 		assert.Equal(t, gate.ViaMode, d.Via, c)
