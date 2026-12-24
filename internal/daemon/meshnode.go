@@ -15,6 +15,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
@@ -217,8 +218,12 @@ func (s meshNodeServer) Watch(req *pb.WatchRequest, stream grpc.ServerStreamingS
 	return nil
 }
 
+// SetStream binds an agent of this node to a channel of this node for the person
+// the master names, its own owner (ADR-0128 point 3): judged on this node's
+// channels as that person, never as this node's owner, and refused with no person.
 func (s meshNodeServer) SetStream(_ context.Context, req *pb.StreamRequest) (*pb.Result, error) {
-	if err := checkStream(s.owners.operatorSurface(), s.owners, s.streams, req.GetAgent(), req.GetChannel()); err != nil {
+	by := command.By{Person: req.GetPerson(), Operator: true}
+	if err := checkStream(by, s.owners, s.streams, req.GetAgent(), req.GetChannel()); err != nil {
 		return nil, grpcErr(err)
 	}
 	if err := s.streams.SetStream(req.GetAgent(), req.GetChannel(), int(req.GetLevel()), req.GetViewer()); err != nil {

@@ -111,7 +111,7 @@ Binding an agent's output to a channel, by `/pao stream`, `/pao bind`, the UI or
 - the UI, the API and the local channel act as the node's `owner`. With no `owner` set, they bind nothing and set no default;
 - a binding in `pao.yaml` must name an agent of its destination's owner. A `group:` is its channel's owner's, a `private:<person>` that person's and `channel:local` the node's `owner`'s. Otherwise the configuration doesn't load, naming the binding. A binding kept from before that breaks this is dropped at start, and the log says why.
 
-The operator keeps `/pao view` and `/pao log` on every channel. A stream of an agent on another node of the mesh is bound on that node, which judges it as its own `owner`'s.
+The operator keeps `/pao view` and `/pao log` on every channel. A stream of an agent on another node of the mesh is bound on that node, for the master's `owner`: that node binds it only to a channel the master's owner owns there, of their own agent. An older master names no owner, and that node then binds nothing for it.
 
 A non-operator owner's channel is their private conversation with the bot: a group's members are still operators only.
 

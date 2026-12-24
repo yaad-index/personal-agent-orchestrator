@@ -87,7 +87,9 @@ func (a streamAPI) SetStream(ctx context.Context, agent, channel string, level i
 // 3): by reaches the agent and owns the channel, and the agent is their own
 // user's. An agent of another node is bound there, where its channels are and
 // are judged: only the operator surface asks that node, which acts for its own
-// owner as this one does for its.
+// owner as this one does for its. The node judges the binding as by's person,
+// on its own channels, so the master's owner binds there only what they could
+// bind at that node.
 func (a streamAPI) setStreamBy(ctx context.Context, by command.By, agent, channel string, level int) error {
 	if by.Person == "" {
 		return errNoPerson
@@ -100,7 +102,7 @@ func (a streamAPI) setStreamBy(ctx context.Context, by command.By, agent, channe
 		if by != a.owners.operatorSurface() {
 			return translated{local.ErrBadRequest, fmt.Errorf("agent %q is on node %s: bind its output there", agent, e.Node)}
 		}
-		return a.cmds.SetStream(ctx, e.Node, agent, channel, level)
+		return a.cmds.SetStream(ctx, e.Node, by.Person, agent, channel, level)
 	}
 	if err := checkStream(by, a.owners, a.streams, agent, channel); err != nil {
 		return err
@@ -150,7 +152,7 @@ func (a streamAPI) viewBy(ctx context.Context, by command.By, agent, action stri
 	if err := steers(by, owner, ok && known, translated{local.ErrNotFound, fmt.Errorf("agent %q's output follows no channel of yours", agent)}); err != nil {
 		return err
 	}
-	return a.View(ctx, agent, action, 0, 0)
+	return a.localView(ctx, agent, action, 0, 0)
 }
 
 func (a streamAPI) View(ctx context.Context, agent, action string, level, entries int) error {
@@ -161,6 +163,12 @@ func (a streamAPI) View(ctx context.Context, agent, action string, level, entrie
 	if isRemote {
 		return a.cmds.View(ctx, e.Node, agent, action, level, entries)
 	}
+	return a.localView(ctx, agent, action, level, entries)
+}
+
+// localView runs a view action on an agent of this node, whose caller was
+// already judged.
+func (a streamAPI) localView(ctx context.Context, agent, action string, level, entries int) error {
 	switch action {
 	case "pause":
 		return translate(a.streams.Pause(agent, operatorViewer))

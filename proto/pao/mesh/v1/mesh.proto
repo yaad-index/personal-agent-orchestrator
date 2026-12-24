@@ -161,6 +161,10 @@ message StreamRequest {
   string channel = 3;
   int32 level = 4;
   string viewer = 5;
+  // The person the master binds for: its own owner, at its operator surface. The
+  // node binds only to a channel this person owns, of their own agent; with no
+  // person it binds nothing (ADR-0128 point 3).
+  string person = 6;
 }
 
 enum ViewAction {

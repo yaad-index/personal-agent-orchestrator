@@ -162,21 +162,53 @@ func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 	require.NoError(t, c.SetStream(ctx, bob, "wasp", "", 0))
 }
 
-// A master's stream of an agent on this node is made as this node's operator
-// surface, for its owner: only to a channel the node's owner owns, of their own
-// agent, and nothing with no owner.
-func TestAStreamFromTheMasterIsJudgedAsThisNodesOwners(t *testing.T) {
+// A master's stream of an agent on this node is made for the person the master
+// names, its own owner, judged on this node's channels (ADR-0128 point 3): never
+// as this node's owner, and nothing with no person.
+func TestAStreamFromTheMasterIsJudgedAsThePersonItNames(t *testing.T) {
 	r := newStreamRig(t)
-	s := meshNodeServer{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "alice"}}
+	require.NoError(t, r.reg.Add(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}))
+	s := meshNodeServer{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "bob"}}
 	ctx := context.Background()
-	_, err := s.SetStream(ctx, &pb.StreamRequest{RequestId: "s1", Agent: "bee", Channel: "chat", Level: 2, Viewer: operatorViewer})
-	assert.Equal(t, codes.InvalidArgument, status.Code(err), "bob's channel, not the node owner's")
-	_, bound := r.layer.Bound("bee")
+	_, err := s.SetStream(ctx, &pb.StreamRequest{RequestId: "s1", Agent: "wasp", Channel: "chat", Level: 2, Viewer: operatorViewer, Person: "alice"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "alice binding bob's agent to bob's channel, though bob owns this node")
+	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s2", Agent: "wasp", Channel: "local", Level: 2, Viewer: operatorViewer, Person: "alice"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "and to this node's own channel")
+	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s3", Agent: "wasp", Channel: "chat", Level: 2, Viewer: operatorViewer})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "a master that names no one binds nothing")
+	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s4", Agent: "bee", Channel: "chat", Level: 2, Viewer: operatorViewer, Person: "bob"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "bob's channel, of alice's agent")
+	_, bound := r.layer.Bound("wasp")
 	assert.False(t, bound)
-	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s2", Agent: "bee", Channel: "local", Level: 2, Viewer: operatorViewer})
-	require.NoError(t, err, "the node's own channel, of its owner's agent")
+	_, bound = r.layer.Bound("bee")
+	assert.False(t, bound)
 
-	s.owners.node = ""
-	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s3", Agent: "bee", Channel: "local", Level: 2, Viewer: operatorViewer})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err), "a node with no owner binds nothing for the master")
+	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s5", Agent: "wasp", Channel: "chat", Level: 2, Viewer: operatorViewer, Person: "bob"})
+	require.NoError(t, err, "bob's own channel, of his own agent")
+	ch, _ := r.layer.Bound("wasp")
+	assert.Equal(t, "chat", ch)
+	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s6", Agent: "wasp", Viewer: operatorViewer, Person: "alice"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "alice lets nothing go from bob's channel")
+	ch, _ = r.layer.Bound("wasp")
+	assert.Equal(t, "chat", ch)
+}
+
+// An owner's view controls on their channel need only their own reach of the
+// agent, not the operator's too (ADR-0128 point 2).
+func TestAnOwnersViewNeedsOnlyTheirOwnGrant(t *testing.T) {
+	r := newStreamRig(t)
+	require.NoError(t, r.reg.Add(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}))
+	auth := access.Matrix{Grants: grantsOf{
+		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
+	}}
+	c := chatCommands{streams: &streamAPI{auth: auth, streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "alice"}}}
+	ctx := context.Background()
+	bob := command.By{Person: "bob"}
+
+	require.NoError(t, c.SetStream(ctx, bob, "wasp", "chat", 2))
+	require.NoError(t, c.View(ctx, bob, "wasp", "pause"))
+	assert.True(t, r.sc.views.hold("wasp", core.Message{Text: "x"}), "paused")
+	require.NoError(t, c.View(ctx, bob, "wasp", "resume"))
+	assert.False(t, r.sc.views.hold("wasp", core.Message{Text: "y"}), "resumed")
+	assert.Equal(t, `no agent "wasp"`, c.View(ctx, command.By{Person: "alice", Operator: true}, "wasp", "pause").Error(), "the operator, who does not reach it")
 }
