@@ -496,13 +496,14 @@ recovery during native renewal.
 
 ### Native terminal over a local app-server socket (#598)
 
-Run the remote variant with the same prerequisites as the subscription
-provider experiment above, plus the `script` utility for a pseudo-terminal.
-It builds the real pao CLI and uses synthetic credentials exclusively.
+The remote terminal and managed worker experiments below are historical.
+The [original fixtures and commands](https://github.com/yaad-index/personal-agent-orchestrator/blob/164a4af8633c9673ba4f87c13121960a1c9e718b/docs/design/runtime-tests.md#native-terminal-over-a-local-app-server-socket-598)
+are archived with the corresponding source code. For current checks, see
+[project settings](#project-settings-and-skills-in-the-pao-namespace-601),
+[configured memory](#configured-codex-memory) and
+[configured agent homes](#one-native-login-and-distinct-configured-agent-homes-702).
 
-```sh
-go test -race -count=1 -tags contract,spike -v -run '^TestRemoteTmux$' ./internal/backend/codex
-```
+The remote terminal trial used synthetic credentials and a pseudo-terminal.
 
 With Codex 0.179.0 and tmux 3.4 on Linux, each agent has its own
 `codex app-server --listen unix://PATH` and a stock
@@ -552,19 +553,6 @@ use the owner's account. Use only trusted local work for this experiment.
 A fresh home keeps prior conversations separate but leaves the mounted
 login readable.
 
-Run on Linux with the prerequisites above, including `codex` on PATH
-and Python 3 under /usr. Also set PAO_TEST_CODEX_BIN to the absolute
-path of the installed native Codex executable, since the
-minimal mount namespace does not include the package manager's launcher.
-The test skips if the variable is missing. Use verbose output to see
-the access checks. A passing test means the experiment completed.
-
-```sh
-PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
-  go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativeIsolation$' ./internal/backend/codex
-```
-
 The test generates a private synthetic ChatGPT file login and runs a
 loopback provider requiring its bearer. A stock remote TUI in tmux
 initiates the original turn. A managed PreToolUse hook records execution
@@ -607,15 +595,7 @@ This fixture does not enable a production profile.
 
 ### One native writer with confined readers (#609)
 
-Use the #608 prerequisites and a Linux host supporting PAO's
-unprivileged network namespaces. Both agents run native Codex
-app-servers with private Unix sockets and separate tmux clients.
-
-```sh
-PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
-  go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativeRenewal$' ./internal/backend/codex
-```
+The trial used Linux network namespaces, private Unix sockets and separate tmux clients.
 
 The test builds pao and runs each server through `egress-exec`.
 Codex uses its built-in provider and native renewal URL. Test-only
@@ -661,7 +641,6 @@ The trusted-owner credential warning in #608 still applies.
 
 ### Confined renewal during a writable task (#611)
 
-Use the #609 command with `-run '^TestNativeConfinedReload$'`.
 The two native app-servers and their tmux clients have separate homes,
 workspaces, sockets and threads. Each server sees a private home with
 a link to a shared synthetic login directory. The reader sees that
@@ -688,7 +667,7 @@ It does not enforce per-role destinations in production, establish
 how long the reader will retry or test writer loss. The shared login
 remains readable by trusted worker processes. ADR 0123 still applies.
 
-Run `-run '^TestNativeTwoReaders$'` to add a second active reader.
+A second trial added another active reader.
 The model waits for all three workers to submit requests with the
 original login, including a completed build result from each reader.
 The issuer waits for two denied renewal attempts from **each** reader
@@ -700,8 +679,7 @@ The same synthetic routing and trusted-worker limitations apply.
 
 ### Writer exit with a completed build awaiting acknowledgment (#611)
 
-Use the #609 command with `-run '^TestNativeWriterExit$'`. The fixture
-holds the reader's second renewal connection attempt while the writer
+The fixture holds the reader's second renewal connection attempt while the writer
 is stopped. It checks that the writer's lease was busy before shutdown,
 then acquires and holds the lease before allowing the reader to continue.
 No replacement writer starts. Both cases require one issuer request,
@@ -719,14 +697,7 @@ sign-in recovery or a guarantee about retry timing.
 
 ### Writable tools with a native login deny rule (#620)
 
-Use the #608 prerequisites and the `script` utility for a pseudo-terminal.
-This opt-in experiment uses disposable homes and synthetic credentials.
-
-```sh
-PAO_TEST_CODEX_BIN=/absolute/path/to/codex \
-  go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativePermissions$' ./internal/backend/codex
-```
+This experiment used disposable homes and synthetic credentials.
 
 Compare two [native permission profiles](https://developers.openai.com/codex/permissions)
 inside the same type of restricted mount namespace. Both grant read
@@ -763,14 +734,7 @@ or authorize concurrent use of a shared login.
 
 ### Serialized native workers (#624)
 
-Run the [renewal fixture](#one-native-writer-with-confined-readers-609)
-with util-linux flock on the host and Python 3.9+ in the namespace.
-
-```sh
-PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
-  go test -race -count=3 -tags contract,spike -v \
-  -run '^Test(NativeSerialized|QueuedFixtureLease)$' ./internal/backend/codex
-```
+This variant of the renewal experiment used util-linux flock on the host.
 
 The server inherits an exclusive directory lock through exec. The
 directory is stable across worker homes and independent of auth.json.
@@ -792,7 +756,7 @@ the open directory descriptor through a one-shot Unix socket in the
 worker's private socket directory. The receiver inherits it into Codex
 through exec. Only the lock descriptor crosses this channel. Contenders
 are probed on both sides of the move, after the host closes its copy,
-and while the successor serves turns. TestQueuedFixtureLease checks
+and while the successor serves turns. The queued handover trial checked
 that an unread descriptor keeps the lock until the receiver disconnects.
 
 This advisory lock assumes cooperating processes and a trusted receiver.
@@ -803,12 +767,11 @@ This test does not exercise daemon adoption, revocation or live usage.
 
 #### Interrupted handover (#599)
 
-Run the command above with `-run '^Test(NativeInterrupted|InterruptedLoginMove)$'`.
-TestNativeInterrupted releases the lock after a completed rename to
+The interruption trial released the lock after a completed rename to
 simulate launcher failure before the successor starts. Under a new
 lock, the fixture accepts only the expected private, single-link file
 at one of the two locations. The successor must still finish a turn
-without another exchange. TestInterruptedLoginMove exercises missing,
+without another exchange. A separate recovery trial exercised missing,
 ambiguous, substituted and unsafe files.
 
 The harness retains file metadata in memory and controls both homes.
@@ -817,7 +780,6 @@ edit. Durable recovery and fencing of untrusted peers remain open.
 
 #### Explicit logout after renewal (#685)
 
-Run the serialized worker command with `-run '^TestNativeLogout$'`.
 The app-server receives an explicit `account/logout` after two completed
 turns and one synthetic refresh. The local issuer checks that Codex
 attempts to revoke the replacement refresh token exactly once. It
@@ -869,16 +831,7 @@ The adapter still rejects provisioned launches.
 
 #### Managed tools after replacement (#601, #610)
 
-Run these Linux tests with the prerequisites above. They use the
-installed Codex CLI, tmux, make, Python 3 and the locally built pao binary. All
-subscription traffic terminates at the synthetic provider.
-
-```sh
-PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
-  go test -race -count=3 -tags contract,spike -v \
-  -run '^Test(WorkerPreflight|WorkerSkills|NativeProjectSkills|ManagedGatePreflight|NativeSerialized|NativeInterrupted|NativeTaskGate)$' \
-  ./internal/backend/codex
-```
+These historical trials used a synthetic subscription provider.
 
 The worker gets an isolated home and a writable project. The tool
 sandbox has minimal system reads, read access to the native executable,
@@ -922,10 +875,10 @@ produce the corresponding filesystem effect.
 
 | Case | Expected result |
 |---|---|
-| TestNativeSerialized | The approved command copies a Python implementation into place and runs `make test` unattended |
-| TestNativeInterrupted | An explicit deny overrides the remembered permission |
-| TestNativeTaskGate/changed-argument | Changing the source file requires fresh permission and leaves no output |
-| TestNativeTaskGate/gate-unavailable | An unreachable gate denies the write |
+| Approved command | The approved command copies a Python implementation into place and runs `make test` unattended |
+| Explicit deny | An explicit deny overrides the remembered permission |
+| Changed argument | Changing the source file requires fresh permission and leaves no output |
+| Unavailable gate | An unreachable gate denies the write |
 
 The Python test checks the result and verifies that the login file,
 gate socket and app-server socket are absent from this shell sandbox.
@@ -938,14 +891,6 @@ repository setting source and provider authorization remain unverified.
 Production temporary recipes remain disabled.
 
 #### Scheduled one-off handoff (#602)
-
-Use the same prerequisites plus zstd to decode local Responses requests.
-
-```sh
-PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
-  go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativeScheduled$' ./internal/backend/codex
-```
 
 A due operator schedule creates one task across repeated passes. The
 dispatcher requests a temporary worker while the fixture replaces the
@@ -991,14 +936,7 @@ local Codex use. Expiration depends on workspace policy. This route
 uses the workspace member's identity and entitlements. It does not
 establish availability on personal plans.
 
-Use the Linux prerequisites for the serialized worker tests above.
-The test generates a synthetic token. Leave live credentials out of it.
-
-```sh
-PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
-  go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativeWorkspaceToken$' ./internal/backend/codex
-```
+The experiment used a synthetic workspace token.
 
 With Codex 0.179.0 each of two successive workers starts in a fresh
 home. The native CLI reads the synthetic token from stdin through
@@ -1031,17 +969,9 @@ read the credential. Production temporary recipes remain disabled.
 
 ### Memory across disposable Codex workers (#659)
 
-Production decision for Codex 0.179.0 — **keep memory-designating mounts
-disabled**. The native reader can use a persisted summary. A disposable
-worker cannot rely on automatic extraction of its own task before exit.
-
-Use the Linux workspace-token fixture above with zstd installed.
-
-```sh
-PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
-  go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativeMemory$' ./internal/backend/codex
-```
+The disposable worker experiment used Codex 0.179.0. The native reader
+could reuse a persisted summary, but automatic extraction before exit
+was unreliable.
 
 Four successive tmux sessions use separate homes, private thread stores,
 synthetic credentials and an exact command grant for the build. The
@@ -1086,7 +1016,7 @@ Do not persist the login, database or session tree to make extraction work.
 
 #### One memory mount and a private link (#661)
 
-Run the same four-worker trial with `-run '^TestNativeLinkedMemory$'`.
+A four-worker trial tested a single mount with a private link.
 Only `/work/notes` is mounted. A link from the fresh worker's
 `$CODEX_HOME/memories` points there. The native reader receives
 the explicitly saved summary on the next worker's first request.
