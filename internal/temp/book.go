@@ -19,8 +19,10 @@ import (
 // restart takes it back as it was (ADR-0093): its profile as it was built, and
 // what pao tracks of it beyond the profile.
 type Record struct {
-	Profile core.Profile      `json:"profile"`
-	Info    registry.TempInfo `json:"info"`
+	WorkspaceID string            `json:"workspace_id,omitempty"`
+	LoginOwner  string            `json:"login_owner,omitempty"`
+	Profile     core.Profile      `json:"profile"`
+	Info        registry.TempInfo `json:"info"`
 }
 
 // Book keeps the records of the node's temporary agents in one file in pao's

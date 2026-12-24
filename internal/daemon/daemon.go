@@ -403,6 +403,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
+		if p.RecipeLogin && resolveRecipeLogin(&p, orch()) != nil {
+			return false
+		}
 		if checkAssignedHome(p, false) != nil {
 			return false
 		}
@@ -444,6 +447,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return append(env, secrets.Env(agent, fileSecrets.Granted(startTags(agent)))...)
 		}),
 		control.WithCommand(func(p core.Profile) (string, []string, error) {
+			if p.RecipeLogin {
+				if err := resolveRecipeLogin(&p, orch()); err != nil {
+					return "", nil, err
+				}
+			}
 			// The node's profile defaults apply to every agent, a temporary one's
 			// included, where its profile does not give its own (#179).
 			p = p.WithToolDefaults(defaultTools())
@@ -778,6 +786,19 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			set, err := loadRecipes(o)
 			noteRecipes(notices, o.RecipesDir, set, err)
 			return set, err
+		},
+		ResolveLogin: func(p *core.Profile) error {
+			if _, ok := drivers[p.Backend].(backend.RecipeLogin); !ok {
+				return fmt.Errorf("backend %q does not support recipe login", p.Backend)
+			}
+			return resolveRecipeLogin(p, orch())
+		},
+		ReleaseLogin: func(p core.Profile) error {
+			a, ok := drivers[p.Backend].(backend.RecipeLogin)
+			if !ok {
+				return fmt.Errorf("backend %q cannot release recipe login", p.Backend)
+			}
+			return a.ReleaseRecipe(p)
 		},
 		Locate: locate, Check: check, Gate: gt, Follow: rt.Output(),
 		NodeOwner: func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),

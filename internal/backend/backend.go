@@ -422,6 +422,11 @@ func (t Table) Check(p core.Profile) error {
 		return err
 	}
 	a, ok := t[p.Backend]
+	if p.RecipeLogin {
+		if _, supported := a.(RecipeLogin); !p.Provisioned || !supported {
+			return fmt.Errorf("backend %q does not support recipe login", p.Backend)
+		}
+	}
 	if p.WorkspaceID != "" {
 		if _, can := a.(WorkspaceBinder); !can {
 			return fmt.Errorf("the %q backend cannot enforce account workspace_id", p.Backend)

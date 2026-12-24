@@ -50,7 +50,11 @@ func (Adapter) PassHosts(p core.Profile) []string {
 func (Adapter) Isolates() []backend.Category { return []backend.Category{backend.Memory} }
 
 func (Adapter) TranscriptDir(home string, p core.Profile) string {
-	return transcriptDir(home, p.Workdir)
+	dir := transcriptDir(home, p.Workdir)
+	if p.Provisioned {
+		return filepath.Join(filepath.Dir(dir), "recipe-"+filepath.Base(dir))
+	}
+	return dir
 }
 
 func transcriptDir(home, wd string) string {
@@ -123,11 +127,14 @@ func (a Adapter) LaunchError(p core.Profile, cause error) error {
 
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
 	var zero backend.Start
+	if p.Provisioned && l.MCPURL == "" {
+		return zero, errors.New("recipe requires a confined MCP project")
+	}
 	if !startup.MatchString(p.Startup.Command) {
 		return zero, errors.New("expected " + startupUsage)
 	}
-	if p.Provisioned || l.Login {
-		return zero, errors.New("codex does not support provisioned settings isolation or account login injection")
+	if l.Login {
+		return zero, errors.New("codex does not support account login injection")
 	}
 	// Only the profile can authorize background model requests. A tag
 	// chooses storage and cannot enable memory on its own.
@@ -221,7 +228,8 @@ base_url = %q
 env_key = "OPENAI_API_KEY"
 wire_api = "responses"`, endpoint)
 	}
-	// Only the operator's own workdir can be trusted here (ADR-0033).
+	// Recipes require the managed settings and policy mounts before the
+	// terminal starts. Configured agents use an operator-owned workdir.
 	sandbox, approval := `sandbox_mode = "read-only"`, "on-request"
 	mcpApproval := ""
 	if edits(p) || shellEnabled(p) {
@@ -316,9 +324,7 @@ trust_level = "trusted"
 	base := preflight + " &&\nexec " + launch + " --strict-config --no-alt-screen"
 	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
 	start := backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}
-	if p.Provisioned && l.MCPURL == "" {
-		return zero, errors.New("recipe requires a confined MCP project")
-	}
+
 	if (p.AssignedHome || p.Provisioned) && l.MCPURL != "" {
 		local := fmt.Sprintf(`[mcp_servers.%s]
 url = %q

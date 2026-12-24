@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -120,6 +121,9 @@ type Manager struct {
 	// Locate says where a backend writes the transcripts of sessions in a
 	// workdir; recipes that leave transcript.path empty use it.
 	Locate recipe.Locator
+	// ResolveLogin validates the live account before provisioning or adoption.
+	ResolveLogin func(*core.Profile) error
+	ReleaseLogin func(core.Profile) error
 	// Auth is the access seam; nil means operator-only.
 	Auth access.Authorizer
 	// Carries are the tags an agent carries, read afresh: an agent launches an
@@ -383,6 +387,9 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 		}
 	}
+	if rec.ShareLogin && (req.Seed != "" || req.Requester.Kind != access.KindOperator || m.ResolveLogin == nil || m.Book == nil || m.ReleaseLogin == nil) {
+		return core.Profile{}, fmt.Errorf("%w: shared login requires an operator launch with a fresh workdir and durable account tracking", ErrBadRequest)
+	}
 	seed, seeded, err := m.seedFor(req, rec)
 	if err != nil {
 		return core.Profile{}, err
@@ -446,6 +453,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	// An agent of a user carries the user's owner tag (ADR-0065 point 6),
 	// passed on with the user (ADR-0078).
 	prof.User = user
+	if prof.RecipeLogin {
+		if err := m.ResolveLogin(&prof); err != nil {
+			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+		}
+	}
 	if !slices.Contains(prof.Tags, user) {
 		prof.Tags = append(prof.Tags, user)
 	}
@@ -459,6 +471,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	// first, so the name can be spawned again (ADR-0084).
 	if _, err := m.reclaim(ctx, name); err != nil {
 		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
+	}
+	if prof.RecipeLogin {
+		if _, err := os.Lstat(prof.Transcript.Path); !errors.Is(err, os.ErrNotExist) {
+			return core.Profile{}, fmt.Errorf("private state for %q already exists or is inaccessible", name)
+		}
 	}
 	var dir string
 	if seeded {
@@ -521,7 +538,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	}
 	// The record is kept before the session starts, so no session runs that
 	// a restart would not take back (ADR-0093).
-	if err := m.Book.put(Record{Profile: prof, Info: info}); err != nil {
+	if err := m.Book.put(Record{Profile: prof, Info: info, WorkspaceID: prof.WorkspaceID, LoginOwner: prof.LoginOwner}); err != nil {
 		if answers {
 			m.Answer.Release(channel, name)
 		}
@@ -810,6 +827,13 @@ func extraTags(recipe, asked []string) ([]string, error) {
 // dropped is only logged: it names an agent with no session, so the next start
 // harvests what is left of it, or drops it when nothing is (ADR-0093).
 func (m *Manager) forget(name string) {
+	if rec, ok := m.Book.get(name); ok && rec.Profile.RecipeLogin && m.ReleaseLogin != nil {
+		p := rec.Profile
+		p.WorkspaceID, p.LoginOwner = rec.WorkspaceID, rec.LoginOwner
+		if err := m.ReleaseLogin(p); err != nil {
+			slog.Warn("private recipe state needs operator cleanup", "agent", name, "error", err)
+		}
+	}
 	if err := m.Book.drop(name); err != nil {
 		slog.Warn("the record of an ended temporary agent could not be dropped", "agent", name, "error", err)
 		return

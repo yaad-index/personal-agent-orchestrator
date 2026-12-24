@@ -21,8 +21,9 @@ A successful gate test alone leaves the session lifecycle untested.
   there. Instructions and ordinary workspace writes remain available.
   The node refuses to use the fallback command without confinement.
   Linux user namespaces are required for the mount check. The probe covers
-  the daemon contract only. Codex recipes still require separate approval
-  and verification of authentication, isolation and managed hooks.
+  the daemon contract only. The offline native recipe test checks the mounted policy,
+  project settings and skills with a synthetic login. It does not exercise
+  a billed turn.
 - The [mixed node](../../internal/daemon/conformance_test.go) uses real
   tmux and the node's adapters with simulated CLIs. Each fixture goes
   through first delivery, adoption at the same address, another delivery,

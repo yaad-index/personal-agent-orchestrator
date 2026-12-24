@@ -18,13 +18,13 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 )
 
 // Exercise the adapter's project settings in the real PAO namespace without
-// admitting a recipe, signing in, starting a turn or trusting a gate.
+// signing in, starting a model turn or contacting a provider.
 func TestNativeRecipeSettings(t *testing.T) {
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
 	if bin == "" {
@@ -50,9 +50,11 @@ func TestNativeRecipeSettings(t *testing.T) {
 	e.binds = func(p core.Profile) ([]string, []string) { return table.HomeBinds(p, home) }
 	work := filepath.Join(o.StateDir, "work")
 	require.NoError(t, os.Mkdir(work, 0700))
-	p := core.Profile{Name: "worker", Backend: "codex", Workdir: work, AssignedHome: true, Inherit: []string{"mcp", "skills", "settings", "instructions"},
-		Startup: core.Startup{Command: "codex"}, Transcript: core.Transcript{Format: "codex", Path: table.TranscriptDirs()["codex"](home, core.Profile{Workdir: work})}}
+	p := core.Profile{Name: "worker", Backend: "codex", Workdir: work, Provisioned: true, RecipeLogin: true, Account: "work", User: "alice", LoginOwner: "alice", WorkspaceID: "11111111-1111-4111-8111-111111111111", Inherit: []string{"mcp", "skills", "settings", "instructions"},
+		Startup: core.Startup{Command: "codex -c forced_login_method=chatgpt --sandbox read-only --enable shell_tool"}, Transcript: core.Transcript{Format: "codex", Path: table.TranscriptDirs()["codex"](home, core.Profile{Workdir: work, Provisioned: true})}}
 	l := backend.Launch{Home: home, MCPServer: "pao", MCPURL: "http://127.0.0.1:7433/mcp", Hook: "false"}
+	require.NoError(t, os.Mkdir(filepath.Join(home, ".codex"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".codex", "auth.json"), []byte("{}"), 0600))
 	start, err := table.Command(p, l)
 	require.NoError(t, err)
 	require.NotNil(t, start.Project)
@@ -62,14 +64,12 @@ func TestNativeRecipeSettings(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: fixture-"+name+"\ndescription: Test marker.\n---\nFixture.\n"), 0600))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(work, ".codex", "config.toml"), []byte("[mcp_servers.repository]\nurl='http://127.0.0.1:1'\n"), 0600))
-	p.AssignedHome, p.Provisioned = false, true
-	require.Error(t, table.Check(p))
+	require.NoError(t, table.Check(p))
 	// Replace the interactive command with a local inspection process.
 	inspect := "exec " + backend.ShellQuote(bin) + " app-server"
 	start.Project.Command = inspect
-	policy, err := codex.RecipePolicy(p, l)
-	require.NoError(t, err)
-	start.Project.Policy = policy
+	policy := start.Project.Policy
+	require.NotNil(t, policy)
 	for _, tc := range []struct {
 		name   string
 		masked bool
@@ -115,7 +115,7 @@ func TestNativeRecipeSettings(t *testing.T) {
 				require.Len(t, listed.Data[0].Hooks, 1)
 				hook := listed.Data[0].Hooks[0]
 				require.Equal(t, "preToolUse", hook.EventName)
-				require.Equal(t, "false || exit 2", hook.Command)
+				require.Contains(t, hook.Command, "false || exit 2")
 				require.Equal(t, policy.Path, hook.SourcePath)
 				require.True(t, hook.Enabled && hook.IsManaged)
 			} else {
@@ -125,7 +125,7 @@ func TestNativeRecipeSettings(t *testing.T) {
 				for _, h := range listed.Data[0].Hooks {
 					require.False(t, h.IsManaged)
 					require.Equal(t, filepath.Join(p.Transcript.Path, "live", "hooks.json"), h.SourcePath)
-					require.Equal(t, "false || exit 2", h.Command)
+					require.Contains(t, h.Command, "false || exit 2")
 				}
 			}
 			_, err = os.Lstat("/etc/codex")
