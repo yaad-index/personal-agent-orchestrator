@@ -270,19 +270,6 @@ func TestBacktrackRefusesWhatItCannotShow(t *testing.T) {
 	assert.True(t, strings.Contains(strings.Join(r.local.texts(), ""), "nothing to show"), "an empty past is said so")
 }
 
-func TestWhatANodeReportsOfAStreamIsItsChannelLevelAndViewer(t *testing.T) {
-	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, "alice"))
-	src := registrySource{reg: r.reg, layer: r.layer, views: r.sc.views}
-	snap := src.Snapshot()
-	require.Len(t, snap, 1)
-	require.Len(t, snap[0].GetBindings(), 1)
-	b := snap[0].GetBindings()[0]
-	assert.Equal(t, "chat", b.GetChannel())
-	assert.Equal(t, int32(3), b.GetLevel())
-	assert.Equal(t, "alice", b.GetViewer())
-}
-
 func TestLettingABindingGoDropsItsView(t *testing.T) {
 	r := newStreamRig(t)
 	require.NoError(t, r.sc.SetStream("bee", "chat", 3, "alice"))

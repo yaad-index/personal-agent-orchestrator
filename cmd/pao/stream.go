@@ -9,8 +9,8 @@ import (
 // StreamCmd binds an agent's output to a channel, or clears the binding.
 type StreamCmd struct {
 	NodeFlags
-	Agent   string `arg:"" help:"Agent whose output to bind; on this node or, at the master, on another."`
-	Channel string `help:"Channel to send its output to, as the agent's node names it."`
+	Agent   string `arg:"" help:"Agent whose output to bind."`
+	Channel string `help:"Channel to send its output to."`
 	Clear   bool   `help:"Send its output to every channel again."`
 	Level   int    `help:"Verbosity to render it at. Default: the node's level."`
 }

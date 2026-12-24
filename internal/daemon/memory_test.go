@@ -131,7 +131,7 @@ func TestASpawnsExtraTagsMayNotGiveASecondMemoryFolder(t *testing.T) {
 		cfg.Orchestrator.Tags = memoryTags()
 		delete(cfg.Orchestrator.Tags, "alice")
 	})
-	_, err := n.client.Spawn(context.Background(), "fake", "tmp-a", "", "", "m2")
+	_, err := n.client.Spawn(context.Background(), "fake", "tmp-a", "", "m2")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tags m1, m2 each name a memory folder")
 	_, ok := agentByName(t, n, "tmp-a")

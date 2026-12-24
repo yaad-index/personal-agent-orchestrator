@@ -41,7 +41,7 @@ func TestLiveSubscription(t *testing.T) {
 	if token == "" {
 		t.Fatal("missing local operator token")
 	}
-	cfg, err := config.LoadWithoutMesh(os.Getenv("PAO_LIVE_CONFIG"))
+	cfg, err := config.Load(os.Getenv("PAO_LIVE_CONFIG"))
 	if err != nil {
 		t.Fatal("cannot load the acceptance node configuration")
 	}
@@ -100,7 +100,7 @@ func TestLiveSubscription(t *testing.T) {
 	}
 }
 
-// LoadWithoutMesh applies the default and validates the loopback listener.
+// Load applies the default and validates the loopback listener.
 // Keep both backend discovery and delivery on that node, even on redirect.
 func liveClient(cfg *config.Config, token string) *local.Client {
 	return &local.Client{
@@ -122,7 +122,7 @@ func TestLiveClientUsesConfiguredListener(t *testing.T) {
 
 func authorizedProfile(name string, profiles []core.Profile, backends []local.BackendJSON) (core.Profile, bool) {
 	for _, p := range profiles {
-		if p.Name != name || p.Backend != codex.Name || p.Node != "" || p.WorkspaceID == "" || p.Account == "" {
+		if p.Name != name || p.Backend != codex.Name || p.WorkspaceID == "" || p.Account == "" {
 			continue
 		}
 		for _, b := range backends {
@@ -130,7 +130,7 @@ func authorizedProfile(name string, profiles []core.Profile, backends []local.Ba
 				continue
 			}
 			for _, a := range b.Agents {
-				if a.Name == name && a.Account == p.Account && a.Node == "" && a.State == "running" && !a.Temporary {
+				if a.Name == name && a.Account == p.Account && a.State == "running" && !a.Temporary {
 					return p, true
 				}
 			}
@@ -179,7 +179,6 @@ func TestLiveProfileSelection(t *testing.T) {
 	}
 	require.True(t, matches(agent))
 	for _, change := range []func(*local.BackendAgentJSON){
-		func(a *local.BackendAgentJSON) { a.Node = "remote" },
 		func(a *local.BackendAgentJSON) { a.Account = "other" },
 		func(a *local.BackendAgentJSON) { a.Temporary = true },
 		func(a *local.BackendAgentJSON) { a.State = "stopped" },

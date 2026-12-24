@@ -74,10 +74,9 @@ func TestTheBrowserCommandGivesALinkOnlyForAnAgentTheOperatorMayAddressWithABrow
 	cat := upstream.NewCatalog(upstream.New(config.MCPUpstream{Name: "browser", URL: url, PerAgent: true, View: true,
 		Tools: map[string]config.UpstreamTool{"q": {}}}, tok))
 	profiles := map[string]core.Profile{
-		"vault":  {Name: "vault", Tags: []string{"home"}},
-		"fresh":  {Name: "fresh", Tags: []string{"home"}},
-		"other":  {Name: "other", Tags: []string{"elsewhere"}},
-		"remote": {Name: "remote", Tags: []string{"home"}, Node: "n2"},
+		"vault": {Name: "vault", Tags: []string{"home"}},
+		"fresh": {Name: "fresh", Tags: []string{"home"}},
+		"other": {Name: "other", Tags: []string{"elsewhere"}},
 	}
 	c := chatCommands{auth: routeTag("home"), views: browserViews{handles: handles, upstreams: cat},
 		profiles: func(n string) (core.Profile, core.State, bool) {

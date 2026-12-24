@@ -74,7 +74,6 @@ func TestARecipeShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "r-2", Backend: "claude-code"}, registry.TempInfo{Recipe: "researcher"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "r-1", Backend: "claude-code"}, registry.TempInfo{Recipe: "researcher"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "s-1", Backend: "claude-code"}, registry.TempInfo{Recipe: "scribe"}))
-	require.NoError(t, reg.AddTemp(core.Profile{Name: "far-1", Backend: "claude-code", Node: "n2"}, registry.TempInfo{Recipe: "researcher"}))
 	require.NoError(t, reg.Add(core.Profile{Name: "notes", Backend: "claude-code"}))
 	get := recipeOf(fixed(o), reg, m)
 
@@ -90,7 +89,7 @@ func TestARecipeShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
 		},
 		Workdir: local.RecipeWorkdirJSON{Git: &local.RecipeGitJSON{URL: "https://xxxxx@example.org/r.git", Ref: "main"}, Files: []string{}},
 		Agents:  []string{"r-1", "r-2"},
-	}, got, "a credential in the clone URL is not shown; another node's agent of the same recipe name is not this recipe's")
+	}, got, "a credential in the clone URL is not shown")
 
 	got, err = get("scribe")
 	require.NoError(t, err)

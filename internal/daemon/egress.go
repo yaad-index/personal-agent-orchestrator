@@ -801,9 +801,6 @@ func CheckInjected(cfg *config.Config) error {
 		return egress.CheckCarried(rules, p.Tags)
 	}
 	for _, p := range cfg.Profiles {
-		if p.Node != "" {
-			continue
-		}
 		if err := check(p); err != nil {
 			return fmt.Errorf("agent %q: %w", p.Name, err)
 		}

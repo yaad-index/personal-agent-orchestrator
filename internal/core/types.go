@@ -39,10 +39,6 @@ type Profile struct {
 	// Transcript says where the backend writes its transcript and how to read
 	// it (ADR-0008, ADR-0011).
 	Transcript Transcript `yaml:"transcript"`
-	// Node names the node that hosts the agent when it is not this one. It is set
-	// only on the profile of an agent the master knows from the mesh directory, never
-	// read from a profile file.
-	Node string `yaml:"-"`
 	// Provisioned marks a temporary agent's profile, whose working directory pao
 	// provisioned from a source rather than the operator (ADR-0006 point 2). Its
 	// backend loads none of the settings in that directory (ADR-0033 point 1). It
@@ -289,11 +285,7 @@ type Message struct {
 	// what pao or a human writes is plain (ADR-0050 point 2).
 	Format Format
 	// Reply is the ID of the message this one answers, if any.
-	Reply string
-	// ReplyQuote is set only on the copy of a message that goes to an agent on
-	// another node: a snippet of the message being answered, which that node
-	// resolves in the agent's own scope. It is never stored.
-	ReplyQuote  string
+	Reply       string
 	Attachments []Attachment
 	Reactions   []Reaction
 	// Actions are the choices offered with the message. Every action is also a

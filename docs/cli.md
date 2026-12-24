@@ -30,8 +30,6 @@ refresh and pao does not poll the provider.
 | `pao config migrate <config>` | Convert an older configuration, keeping each original beside it. |
 | `pao recipes list <config>` | List the recipes to spawn from. |
 | `pao recipes pull <config> <url>` | Pull a set of recipes from a git repository. |
-| `pao mesh keygen <config>` | Make this node's mesh key and print its fingerprint. |
-| `pao mesh show <config>` | Show this node's identity and the nodes the mesh document lists. |
 | `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
 
 **Agents.**
@@ -48,7 +46,7 @@ refresh and pao does not poll the provider.
 | `pao collect <name>` | Harvest a stopped temporary agent you launched without ending it: its working directory is copied and it stays, to start again. |
 | `pao message <agent> <text>` | Send one message as the operator, without waiting for the answer. |
 | `pao chat --to <agent>` | Talk to agents on the node's local channel. |
-| `pao watch <agent>` | Follow an agent's output, here or on another node. |
+| `pao watch <agent>` | Follow an agent's output. |
 | `pao attach <agent> [--read-only]` | Attach to an agent's terminal on this node. |
 | `pao view pause\|resume <agent>`, `pao view backtrack --level <n> <agent>` | Hold an agent's output back from the view, let it through, or show its recent past again at a higher level. |
 | `pao log pause\|resume <agent>` | Stop or start sending an agent's output to its log channel. |
@@ -83,7 +81,6 @@ refresh and pao does not poll the provider.
 | `pao tasks list\|show\|create\|cancel\|resume\|comment\|edit\|release\|accept\|priority\|promote` | Make and look after tasks ([tasks.md](tasks.md)). |
 | `pao triggers list\|show\|set\|remove\|fire\|resume\|key\|accept` | Make and look after triggers ([tasks.md](tasks.md#triggers)). |
 | `pao budget show\|override\|clear` | Show each account's budget and available window reset times, and override an unreadable one for a while ([budget.md](budget.md)). |
-| `pao mesh status` | Show the running node's view of the mesh. |
 
 `pao hook` is the backend's gate hook, which pao sets up for each agent. It is not for running by hand.
 

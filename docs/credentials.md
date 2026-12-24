@@ -30,7 +30,6 @@ A secret an MCP server or an account names as its credential is that one's alone
 | An exec host's key | a secret named by `key` on a host under `hosts:` ([commands.md](commands.md)) | pao alone, which runs the command on the host. |
 | The agents' ssh key | `ssh.key` ([permissions.md](permissions.md#an-agents-own-ssh)) | pao, which signs for a sandboxed agent through an agent socket. The agent never sees the key. |
 | A transcription endpoint's token | `speech.secret` ([channels.md](channels.md#photos-files-and-voice)) | pao alone. |
-| The mesh key | `mesh_key`, made by `pao mesh keygen` | This node, to prove itself to the others. |
 
 ## Accounts
 

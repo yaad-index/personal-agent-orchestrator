@@ -37,11 +37,9 @@ var (
 
 // AgentJSON is one temporary agent as listed.
 type AgentJSON struct {
-	Name    string `json:"name"`
-	Recipe  string `json:"recipe"`
-	Channel string `json:"channel"`
-	// Node is the node that holds the agent; empty is the node asked.
-	Node         string    `json:"node,omitempty"`
+	Name         string    `json:"name"`
+	Recipe       string    `json:"recipe"`
+	Channel      string    `json:"channel"`
 	State        string    `json:"state"`
 	Flag         string    `json:"flag"`
 	Created      time.Time `json:"created"`
@@ -65,8 +63,6 @@ type SpawnRequestJSON struct {
 	Recipe  string `json:"recipe"`
 	Name    string `json:"name"`
 	Channel string `json:"channel"`
-	// Node is the node to start it on; empty is this node.
-	Node string `json:"node,omitempty"`
 	// Tags are tags for the agent besides its recipe's.
 	Tags []string `json:"tags,omitempty"`
 	// User is the person the agent belongs to; empty is the node's owner,
@@ -105,7 +101,6 @@ type SpawnJSON struct {
 // behalf of the operator, the only caller the bearer token identifies.
 type TempAPI interface {
 	// Spawn returns the agent's name; on ErrNotReady it still returns the name.
-	// Its node is the node to start it on; empty is this node.
 	Spawn(ctx context.Context, req SpawnRequestJSON) (string, error)
 	// Kill ends a temporary agent, harvesting it first unless noCollect.
 	Kill(ctx context.Context, name string, noCollect bool) (KillJSON, error)
@@ -115,12 +110,10 @@ type TempAPI interface {
 	Agents() []AgentJSON
 	// Left lists the temporary agents a restart left behind on this node.
 	Left(ctx context.Context) ([]LeftJSON, error)
-	// Harvests lists those held on node; empty is this node.
-	Harvests(ctx context.Context, node string) ([]harvest.Manifest, error)
+	Harvests(ctx context.Context) ([]harvest.Manifest, error)
 	// Lineage lists this node's harvests of agents spawned from recipe,
 	// newest first: what a launch from it may be seeded from (ADR-0089).
 	Lineage(ctx context.Context, recipe string) ([]harvest.Manifest, error)
-	// A harvest on another node has an id qualified by it, as "node:id".
 	Harvest(ctx context.Context, id string) (harvest.Manifest, error)
 	HarvestFile(ctx context.Context, id, path string) ([]byte, error)
 	DeleteHarvest(ctx context.Context, id string) error
@@ -176,7 +169,14 @@ func tempStatus(err error) int {
 
 func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 	var req SpawnRequestJSON
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || req.Recipe == "" {
+	// An old client naming a destination node must never start the agent here.
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad spawn request: "+err.Error())
+		return
+	}
+	if req.Recipe == "" {
 		writeError(w, http.StatusBadRequest, "a spawn request names a recipe")
 		return
 	}
@@ -241,7 +241,11 @@ func (s *Server) collectTemp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listHarvests(w http.ResponseWriter, r *http.Request) {
-	hs, err := s.temp.Harvests(r.Context(), r.URL.Query().Get("node"))
+	if r.URL.Query().Has("node") {
+		writeError(w, http.StatusBadRequest, "harvests are local: omit node")
+		return
+	}
+	hs, err := s.temp.Harvests(r.Context())
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -378,8 +382,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, want int
 // Spawn asks the node for a temporary agent and returns its name. When the
 // agent was created but did not become ready, the name comes back with the
 // error, so it can be inspected or killed.
-func (c *Client) Spawn(ctx context.Context, recipe, name, channel, node string, tags ...string) (string, error) {
-	return c.SpawnAs(ctx, SpawnRequestJSON{Recipe: recipe, Name: name, Channel: channel, Node: node, Tags: tags})
+func (c *Client) Spawn(ctx context.Context, recipe, name, channel string, tags ...string) (string, error) {
+	return c.SpawnAs(ctx, SpawnRequestJSON{Recipe: recipe, Name: name, Channel: channel, Tags: tags})
 }
 
 // SpawnAs is Spawn with every part of the request given, the user included.
@@ -439,13 +443,9 @@ func (c *Client) Agents(ctx context.Context) ([]AgentJSON, error) {
 	return out, err
 }
 
-// Harvests lists the harvests on node, or on the node asked when node is empty.
-func (c *Client) Harvests(ctx context.Context, node string) ([]harvest.Manifest, error) {
+func (c *Client) Harvests(ctx context.Context) ([]harvest.Manifest, error) {
 	var out []harvest.Manifest
 	path := "/v1/harvests"
-	if node != "" {
-		path += "?node=" + url.QueryEscape(node)
-	}
 	err := c.do(ctx, http.MethodGet, path, nil, http.StatusOK, &out)
 	return out, err
 }

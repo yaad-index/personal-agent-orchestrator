@@ -10,7 +10,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/directory"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
@@ -23,21 +22,13 @@ import (
 type standingAPI struct {
 	auth   access.Authorizer
 	reg    *registry.Registry
-	dir    *directory.Directory
 	set    *bindingSet
 	owners owners
 }
 
 // reach checks that agent is this node's and by may reach it.
 func (a standingAPI) reach(by command.By, agent string) error {
-	e, remote, err := locateFor(a.auth, subjectOf(by), access.Watch, a.reg, a.dir, agent)
-	if err != nil {
-		return err
-	}
-	if remote {
-		return translated{local.ErrBadRequest, fmt.Errorf("agent %q is on node %s: set its bindings there", agent, e.Node)}
-	}
-	return nil
+	return locateFor(a.auth, subjectOf(by), access.Watch, a.reg, agent)
 }
 
 // steers checks that by owns the destination to.

@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh"
 )
 
 func TestEverySettingSaysWhetherAReloadTakesIt(t *testing.T) {
@@ -44,12 +43,11 @@ func TestADiffSortsWhatChangedByWhenItTakesEffect(t *testing.T) {
 	next := &Config{
 		Orchestrator: Orchestrator{Listen: "127.0.0.1:2", Tags: map[string]Bundle{"a": {}, "b": {}}, Gate: Gate{AutoAllow: []string{"read"}}},
 		Profiles:     []core.Profile{{Name: "y"}},
-		Mesh:         &mesh.Document{},
 	}
 	d := Diff(cur, next)
 	assert.False(t, d.Empty())
 	assert.Equal(t, []string{"gate", "profiles", "tags"}, d.Reloadable, "named as the file names them")
-	assert.Equal(t, []string{"listen", "mesh"}, d.RestartOnly)
+	assert.Equal(t, []string{"listen"}, d.RestartOnly)
 
 	managed := &Config{Orchestrator: Orchestrator{Listen: "127.0.0.1:1", Tags: map[string]Bundle{"a": {}}, managedChannels: map[string]bool{"c": true}}, Profiles: []core.Profile{{Name: "x"}}}
 	assert.Equal(t, []string{"channels"}, Diff(cur, managed).Reloadable, "a channel moved into the managed file changes the channels")

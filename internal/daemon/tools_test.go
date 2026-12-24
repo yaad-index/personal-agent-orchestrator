@@ -64,7 +64,7 @@ func TestTheNodesDefaultToolsReachEveryAgentThatDoesNotGiveItsOwn(t *testing.T) 
 	assert.Equal(t, interactive, deniedIn(t, filepath.Join(n.dir, "transcripts", "a.jsonl.args")), "the default")
 	assert.Empty(t, deniedIn(t, filepath.Join(n.dir, "transcripts", "b.jsonl.args")), "its own empty list replaces the default")
 
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
 	require.NoError(t, err)
 	assert.Equal(t, interactive, deniedIn(t, filepath.Join(n.stateDir, "temp", "tmp-a", "t.jsonl.args")), "a temporary agent takes the default too")
 }

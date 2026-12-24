@@ -51,8 +51,7 @@ func recipeOf(orch orchestrator, reg *registry.Registry, m *temp.Manager) func(n
 		}
 		slices.Sort(v.Workdir.Files)
 		for _, a := range reg.All() {
-			// another node's agent was spawned from that node's recipe of the name
-			if a.Temp != nil && a.Profile.Node == "" && a.Temp.Info.Recipe == name {
+			if a.Temp != nil && a.Temp.Info.Recipe == name {
 				v.Agents = append(v.Agents, a.Profile.Name)
 			}
 		}

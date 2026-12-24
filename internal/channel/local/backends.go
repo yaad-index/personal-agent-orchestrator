@@ -20,14 +20,11 @@ type BackendTemplateJSON struct {
 	Account string `json:"account,omitempty"`
 }
 
-// BackendAgentJSON is an agent on a backend: the template it runs on, if it
-// is a configured agent here; the account it draws on; the node hosting it,
-// when that is not this one; and for a temporary agent, its recipe.
+// BackendAgentJSON lists an agent with its backend settings and optional recipe.
 type BackendAgentJSON struct {
 	Name      string `json:"name"`
 	Template  string `json:"template,omitempty"`
 	Account   string `json:"account,omitempty"`
-	Node      string `json:"node,omitempty"`
 	Temporary bool   `json:"temporary"`
 	Recipe    string `json:"recipe,omitempty"`
 	State     string `json:"state"`

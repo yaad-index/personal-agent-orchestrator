@@ -96,7 +96,7 @@ func agentRoots(reg *registry.Registry, inboxes string) func(string) []string {
 		if p.Workdir != "" {
 			out = append(out, p.Workdir)
 		}
-		if p.Node == "" && inboxes != "" && agent != "" && filepath.IsLocal(agent) && filepath.Base(agent) == agent {
+		if inboxes != "" && agent != "" && filepath.IsLocal(agent) && filepath.Base(agent) == agent {
 			out = append(out, filepath.Join(inboxes, agent))
 		}
 		return out
@@ -108,7 +108,7 @@ func agentRoots(reg *registry.Registry, inboxes string) func(string) []string {
 // from, and each person's skills source.
 func paoPlaces(o config.Orchestrator, configPath string, ids *identity.Store) func() []string {
 	return func() []string {
-		out := []string{o.StateDir, o.ProfilesDir, o.AgentsDir, o.RecipesDir, o.Skills, o.MeshFile, o.MeshKey, o.ManagedPath()}
+		out := []string{o.StateDir, o.ProfilesDir, o.AgentsDir, o.RecipesDir, o.Skills, o.ManagedPath()}
 		if configPath != "" {
 			out = append(out, filepath.Dir(configPath))
 		}

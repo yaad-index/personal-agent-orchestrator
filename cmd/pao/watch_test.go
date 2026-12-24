@@ -21,7 +21,7 @@ func TestWatchAsksForTheLevelAndEntriesAndPrintsThePastThenLive(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
 		sse(w, "event: line\ndata: {\"text\":\"before\",\"history\":true}\n\n"+
 			"event: line\ndata: {\"text\":\"now\"}\n\n"+
-			"event: end\ndata: {\"error\":\"the master epoch changed\"}\n\n")
+			"event: end\ndata: {\"error\":\"the transcript closed\"}\n\n")
 	})
 	var out bytes.Buffer
 	err := WatchCmd{NodeFlags: s.flags(t), Agent: "bee", Level: 2, Entries: 5}.run(context.Background(), &out)
@@ -29,7 +29,7 @@ func TestWatchAsksForTheLevelAndEntriesAndPrintsThePastThenLive(t *testing.T) {
 	assert.Equal(t, "Bearer tok", s.auth)
 	assert.Equal(t, "bee: before\n-- bee, live from here --\nbee: now\n", out.String())
 	require.Error(t, err, "the node ended the watch")
-	assert.Contains(t, err.Error(), "the master epoch changed")
+	assert.Contains(t, err.Error(), "the transcript closed")
 }
 
 func TestWatchEndsWithoutErrorWhenTheOperatorInterruptsIt(t *testing.T) {

@@ -22,7 +22,7 @@ func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testi
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
 	require.NoError(t, err)
 	_, err = n.client.Post(ctx, "human", "hello", "name", "boss")
 	require.NoError(t, err, "granted: routed")
@@ -40,7 +40,7 @@ func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testi
 	assert.ErrorContains(t, err, "404", "and a tag reaches none of them")
 	assert.ErrorContains(t, n.client.AgentAction(ctx, "boss", "restart"), `404: no agent "boss"`)
 	assert.ErrorContains(t, n.client.SetStream(ctx, "boss", "local", 0), `404: no agent "boss"`)
-	_, err = n.client.Spawn(ctx, "fake", "tmp-b", "", "")
+	_, err = n.client.Spawn(ctx, "fake", "tmp-b", "")
 	require.NoError(t, err, "launching is giving, not reaching: the operator holds every tag (ADR-0068 point 4)")
 	agents, err := n.client.Agents(ctx)
 	require.NoError(t, err)

@@ -12,12 +12,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -53,29 +54,28 @@ type Decider interface {
 // Server is the local channel. It implements comm.Channel for the outbound
 // direction and serves the inbound HTTP API.
 type Server struct {
-	layer      Layer
-	decider    Decider
-	temp       TempAPI
-	streams    StreamAPI
-	defaults   DefaultsAPI
-	grants     GrantsAPI
-	standing   StandingAPI
-	watch      WatchAPI
-	lifecycle  LifecycleAPI
-	reload     ReloadAPI
-	rejected   RejectedAPI
-	notices    NoticesAPI
-	identity   IdentityAPI
-	meshStatus func() MeshJSON
-	budget     func() []BudgetJSON
-	overrides  BudgetOverrides
-	tasks      TasksAPI
-	mounts     []mount
-	sessions   *webui.Sessions
-	profiles   ProfilesAPI
-	node       func() NodeJSON
-	caveats    func() CaveatsJSON
-	restart    func()
+	layer     Layer
+	decider   Decider
+	temp      TempAPI
+	streams   StreamAPI
+	defaults  DefaultsAPI
+	grants    GrantsAPI
+	standing  StandingAPI
+	watch     WatchAPI
+	lifecycle LifecycleAPI
+	reload    ReloadAPI
+	rejected  RejectedAPI
+	notices   NoticesAPI
+	identity  IdentityAPI
+	budget    func() []BudgetJSON
+	overrides BudgetOverrides
+	tasks     TasksAPI
+	mounts    []mount
+	sessions  *webui.Sessions
+	profiles  ProfilesAPI
+	node      func() NodeJSON
+	caveats   func() CaveatsJSON
+	restart   func()
 	// restartCheck, when set, must pass before a restart is asked.
 	restartCheck func() error
 	// logs pauses and resumes the agents' log channels.
@@ -197,7 +197,6 @@ func (s *Server) Handler() http.Handler {
 	s.registerDefaults(mux)
 	s.registerGrants(mux)
 	s.registerStanding(mux)
-	s.registerMesh(mux)
 	s.registerBudget(mux)
 	s.registerTasks(mux)
 	s.registerProfiles(mux)
@@ -286,16 +285,6 @@ type deliveryJSON struct {
 	Reply string `json:"reply,omitempty"`
 }
 
-// qualify names a message id by its node when the layer is part of a mesh, so the id
-// a human sees says which node holds the message (ADR-0017 point 10). Outside a mesh
-// it is the id unchanged.
-func (s *Server) qualify(id string) string {
-	if q, ok := s.layer.(interface{ Qualify(string) string }); ok {
-		return q.Qualify(id)
-	}
-	return id
-}
-
 func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	var req postMessageRequest
 	if !decode(w, r, &req) {
@@ -341,7 +330,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	out := deliveryJSON{ID: s.qualify(d.Message.ID), Results: []resultJSON{}}
+	out := deliveryJSON{ID: d.Message.ID, Results: []resultJSON{}}
 	for _, res := range d.Results {
 		rj := resultJSON{Agent: res.Agent, Launched: res.Launched}
 		if res.Err != nil {
@@ -416,11 +405,6 @@ func (s *Server) postDecision(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
 		}
-		// An answer carried to another node comes back with that node's refusal.
-		if st := tempStatus(err); st != http.StatusInternalServerError {
-			writeError(w, st, err.Error())
-			return
-		}
 		s.fail(w, err)
 		return
 	}
@@ -483,11 +467,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return // dropped as too slow; the client reconnects
 			}
-			b, err := json.Marshal(MessageJSON{ID: s.qualify(m.ID), Time: m.Time, Sender: m.Sender, Kind: string(m.Kind), Text: m.Text, Reply: s.qualify(m.Reply), Label: m.Label})
+			b, err := json.Marshal(MessageJSON{ID: m.ID, Time: m.Time, Sender: m.Sender, Kind: string(m.Kind), Text: m.Text, Reply: m.Reply, Label: m.Label})
 			if err != nil {
 				continue
 			}
-			_, _ = fmt.Fprintf(w, "id: %s\nevent: message\ndata: %s\n\n", s.qualify(m.ID), b)
+			_, _ = fmt.Fprintf(w, "id: %s\nevent: message\ndata: %s\n\n", m.ID, b)
 			fl.Flush()
 		}
 	}

@@ -14,9 +14,9 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
-// maxWatches bounds how many watches (ADR-0018) one node serves at once. A watch
+// maxWatches bounds how many watches (ADR-0131) one node serves at once. A watch
 // holds a follower of the agent's transcript open for as long as the operator looks,
-// so the bound keeps a master that opens watches without closing them from costing
+// so the bound keeps a client that opens watches without closing them from costing
 // the node more than a few readers.
 const maxWatches = 8
 
@@ -34,7 +34,7 @@ type watchLine struct {
 // watcher serves the operator's watch of an agent of this node: the agent's rendered
 // output at a level the operator names, the recent past first and then as it arrives.
 // It is a read of the transcript on disk and shares nothing with the agent's own
-// channel binding, so a pause of that view does not hold it back (ADR-0018 point 7).
+// channel binding, so a pause of that view does not hold it back (ADR-0131 point 7).
 type watcher struct {
 	formats transcriptReaders
 	reg     *registry.Registry
@@ -61,7 +61,7 @@ func (w *watcher) watch(ctx context.Context, who access.Subject, agent string, l
 		}
 	}
 	// An agent the caller may not watch is answered as one that is not there, so a
-	// watch cannot be used to learn which agents exist (ADR-0018 point 6).
+	// watch cannot be used to learn which agents exist (ADR-0131 point 6).
 	if found && !access.Allowed(w.auth, who, access.Watch, access.AgentResource(p.Name, p.Tags)) {
 		found = false
 	}

@@ -4,7 +4,8 @@ This is pao's model in one page, as it is built. Each section points to the page
 
 ## A node, its operator and its people
 
-A *node* is one pao process on one machine, with its configuration, its state directory and the agents it runs. Several nodes can form a *mesh*, with one master. A message to an agent on another node goes through the mesh, and `pao watch` follows an agent's output from another node. The mesh is set with `mesh_file`, `mesh_listen` and `mesh_key` (`pao mesh keygen`, `pao mesh show`, `pao mesh status`). The Nodes page in the UI shows it.
+A *node* is one independent pao process with its own agents, configuration and state. Connect to the instance running the agent you want to use. Agent names, tags, message IDs and gate questions are local to that instance. [Section 7 of the plan](https://github.com/yaad-index/personal-agent-orchestrator/blob/6f567efe5116aeed48a553f3fd31369a565bbf17/docs/design/simplification-plan.md#7-several-machines-without-a-mesh) describes future coordination through shared tasks.
+
 
 The *operator* is whoever holds the node's token: the command line, the API and the management UI act as the operator. The operator acts for the node's *owner*, the person named `owner` in `pao.yaml`.
 

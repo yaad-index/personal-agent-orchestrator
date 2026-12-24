@@ -49,7 +49,7 @@ func TestATrustQuestionIsAnsweredForAConfiguredAgentAndForATemporaryOneWithItsSe
 	ctx := context.Background()
 
 	require.NoError(t, n.client.AgentAction(ctx, "bee", "start"), "the operator's own agent: answered, and ready")
-	_, err := n.client.Spawn(ctx, "cloned", "tmp-a", "", "")
+	_, err := n.client.Spawn(ctx, "cloned", "tmp-a", "")
 	require.NoError(t, err, "a temporary agent: answered too, since its directory's settings are shut out")
 
 	args := func(workdir string) []string {

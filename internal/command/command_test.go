@@ -249,7 +249,7 @@ func TestViewAndDecide(t *testing.T) {
 		"/pao log coder pause":             "log|coder|pause",
 		"/pao log coder resume":            "log|coder|resume",
 		"/pao allow q3":                    "decide|q3|allow|",
-		"/pao always s2.q3":                "decide|s2.q3|always|",
+		"/pao always q3":                   "decide|q3|always|",
 		"/pao always q3 any":               "decide|q3|always|any",
 		"/pao deny q3":                     "decide|q3|deny|",
 		"/pao deny q3 not on main, please": "decide|q3|deny|not on main, please",

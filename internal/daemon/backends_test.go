@@ -41,13 +41,11 @@ func TestTheNodePageGroupsTemplatesAgentsAndRecipesByBackend(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "notes", Backend: "claude-code", Account: "team"}))
 	require.NoError(t, reg.Add(core.Profile{Name: "coder", Backend: "other-cli"}))
-	require.NoError(t, reg.Add(core.Profile{Name: "far", Backend: "claude-code", Node: "n2"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-1", Backend: "claude-code"}, registry.TempInfo{Recipe: "researcher"}))
 	require.NoError(t, reg.SetState("notes", core.Running))
 	files := fileList{
 		templates: []local.TemplateJSON{{Name: "sonnet", Backend: "claude-code", Account: "team"}, {Name: "oc", Backend: "other-cli"}, {Name: "broken", Error: "bad"}},
-		// "far" is another node's agent: a file of that name here is not its template
-		agents: map[string]string{"notes": "sonnet", "coder": "oc", "far": "sonnet"},
+		agents:    map[string]string{"notes": "sonnet", "coder": "oc"},
 	}
 
 	got, err := backendsOf(reg, files, recipesOnBackends(t, map[string]string{"researcher": "claude-code"}))()
@@ -56,11 +54,10 @@ func TestTheNodePageGroupsTemplatesAgentsAndRecipesByBackend(t *testing.T) {
 	assert.Equal(t, local.BackendJSON{Name: "claude-code",
 		Templates: []local.BackendTemplateJSON{{Name: "sonnet", Account: "team"}},
 		Agents: []local.BackendAgentJSON{
-			{Name: "far", Node: "n2", State: "stopped"},
 			{Name: "notes", Template: "sonnet", Account: "team", State: "running"},
 			{Name: "tmp-1", Temporary: true, Recipe: "researcher", State: "stopped"},
 		},
-		Recipes: []string{"researcher"}}, got[0], "in order of name; another node's agent has no template here")
+		Recipes: []string{"researcher"}}, got[0], "in order of name")
 	assert.Equal(t, local.BackendJSON{Name: "other-cli",
 		Templates: []local.BackendTemplateJSON{{Name: "oc"}},
 		Agents:    []local.BackendAgentJSON{{Name: "coder", Template: "oc", State: "stopped"}},

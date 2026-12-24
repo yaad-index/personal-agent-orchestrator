@@ -380,7 +380,7 @@ func TestConfined(t *testing.T) {
 		own := filepath.Join(state, "temp", "agent-1")
 		require.NoError(t, os.MkdirAll(own, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(own, "f"), []byte("mine"), 0o600))
-		other := filepath.Join(state, "mesh.key")
+		other := filepath.Join(state, "private.key")
 		require.NoError(t, os.WriteFile(other, []byte("node key"), 0o600))
 		kept := Spec{Socket: sock, Mask: []string{state}, Keep: []string{sock, own, filepath.Join(state, "absent")},
 			Forwards: []Forward{{Addr: "127.0.0.1:7778", Socket: sock}}}

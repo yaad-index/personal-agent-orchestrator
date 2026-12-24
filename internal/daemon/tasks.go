@@ -125,9 +125,6 @@ func (f taskFleet) Candidates() []task.Candidate {
 	var out []task.Candidate
 	for _, a := range f.reg.All() {
 		p := a.Profile
-		if p.Node != "" {
-			continue
-		}
 		out = append(out, task.Candidate{Name: p.Name, Tags: p.Tags, Account: p.Account, Budget: p.Budget, Running: a.State == core.Running})
 	}
 	return out

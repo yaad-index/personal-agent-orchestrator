@@ -44,9 +44,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/directory"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/transport"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
@@ -128,8 +125,6 @@ type Options struct {
 	// BudgetReader builds a metered account's reader; nil builds the reader the
 	// account's config names.
 	BudgetReader func(config.Account) (budget.Reader, error)
-	// MeshListener, when set, replaces listening on the configured mesh address.
-	MeshListener net.Listener
 	// Authorizer is the access seam every surface asks. Nil means the access
 	// matrix read from the grants in the state directory.
 	Authorizer access.Authorizer
@@ -702,7 +697,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
 	pending.OnSettled(answeredAt(reg, time.Now))
-	decider := &gateDecider{pending: pending}
+	decider := pending
 	// An agent with a compact policy is watched beside its menus, and
 	// prepared and compacted at its policy's moments (ADR-0069).
 	compactor := &compact.Compactor{
@@ -856,56 +851,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	mcpServers.Store(mcpServer)
 	mcpHandler := mcpServer.Handler()
 
-	var meshNode *transport.Node
-	var dir *directory.Directory
 	var localOpts []local.Option
-	if cfg.Mesh != nil {
-		id, err := mesh.Load(cfg.Orchestrator.MeshKey, cfg.Orchestrator.Node)
-		if err != nil {
-			return fmt.Errorf("mesh: this node's key: %w (create it with `pao mesh keygen`)", err)
-		}
-		meshNode, err = transport.New(transport.Config{
-			Self: id, Doc: cfg.Mesh, StateDir: cfg.Orchestrator.StateDir,
-			Listen: cfg.Orchestrator.MeshListen, Listener: opts.MeshListener,
-		})
-		if err != nil {
-			return fmt.Errorf("mesh: %w", err)
-		}
-		dir = directory.New(func(name string) bool {
-			_, _, ok := reg.Lookup(name)
-			return ok
-		})
-		meshNode.SetSink(dir)
-		layer.SetNode(id.NodeID, meshNode.Knows)
-		pending.SetNode(id.NodeID)
-		prompts.SetNode(id.NodeID)
-		meshNode.SetNodeServer(meshNodeServer{
-			layer: layer, life: life, mgr: mgr, harvest: harvests, streams: streams,
-			watcher: watch, pending: pending, owners: ownersOf(cfg),
-		})
-		router.SetRemote(meshRemote{dir: dir, node: meshNode})
-		ops.dir = dir
-		tempOps.dir = dir
-		streamOps.dir = dir
-		standingOps.dir = dir
-		lifeOps.dir = dir
-		cmds := &meshCommands{self: id.NodeID, node: meshNode, dir: dir, holds: func(name string) bool {
-			_, _, ok := reg.Lookup(name)
-			return ok
-		}}
-		tempOps.cmds, streamOps.cmds, lifeOps.cmds, decider.cmds = cmds, cmds, cmds, cmds
-		// A temporary agent may not take a name an agent on another node holds.
-		mgr.Check = func(p core.Profile) error {
-			if err := check(p); err != nil {
-				return err
-			}
-			if dir.Has(p.Name) {
-				return fmt.Errorf("the name %q is held by an agent on another node", p.Name)
-			}
-			return nil
-		}
-		localOpts = append(localOpts, local.WithMesh(meshStatusWith(meshNode, dir, cfg.Mesh)))
-	}
 
 	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
 
@@ -1230,30 +1176,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	mcpMux.Handle("/mcp", mcpHandler)
 	mcpSrv := &http.Server{Handler: mcpMux, ReadHeaderTimeout: 10 * time.Second}
 
-	serveErr := make(chan error, 4)
+	serveErr := make(chan error, 3)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
 	go func() { serveErr <- mcpSrv.Serve(mcpLn) }()
 	go func() { serveErr <- gateSrv.Serve(gateLn) }()
-	meshCtx, stopMesh := context.WithCancel(ctx)
-	defer stopMesh()
-	meshDone := make(chan struct{})
-	if meshNode != nil {
-		var meshWG sync.WaitGroup
-		meshWG.Add(2)
-		go func() {
-			defer meshWG.Done()
-			if err := meshNode.Serve(meshCtx); err != nil {
-				serveErr <- fmt.Errorf("mesh: %w", err)
-			}
-		}()
-		go func() {
-			defer meshWG.Done()
-			meshNode.RunReporter(meshCtx, registrySource{reg: reg, thresholds: mgr.Thresholds, layer: layer, views: output.views}, time.Second)
-		}()
-		go func() { meshWG.Wait(); close(meshDone) }()
-	} else {
-		close(meshDone)
-	}
 	go book.Run(budgetCtx, cfg.Orchestrator.Budget.Poll)
 	dispatcher.Start(budgetCtx, opts.DispatchEvery)
 	triggerEvery := opts.TriggerEvery
@@ -1270,8 +1196,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		_ = gateSrv.Close()
 		_ = mcpSrv.Close()
 		_ = httpSrv.Close()
-		stopMesh()
-		<-meshDone
 		stopAdapters()
 		adaptersWG.Wait()
 		return err
@@ -1295,8 +1219,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		_ = httpSrv.Close()
 		err = nil
 	}
-	stopMesh()
-	<-meshDone
 	stopAdapters()
 	adaptersWG.Wait()
 	if restarting && err == nil {

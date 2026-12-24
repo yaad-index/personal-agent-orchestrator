@@ -43,13 +43,11 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.Agen
 				Name: a.Profile.Name, Tags: tags, Backend: a.Profile.Backend,
 				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User, Stale: a.Stale,
 			}
-			if a.Profile.Node == "" {
-				if dir := a.Profile.Workdir; a.Temp == nil && filepath.IsAbs(dir) && strings.IndexFunc(dir, unicode.IsControl) == -1 {
-					na.Workdir = dir
-				}
-				na.LoginIssue = builtin.Table().LoginIssue(a.Profile)
-				na.BuiltinTools = builtinTools(a.Profile, defaults())
+			if dir := a.Profile.Workdir; a.Temp == nil && filepath.IsAbs(dir) && strings.IndexFunc(dir, unicode.IsControl) == -1 {
+				na.Workdir = dir
 			}
+			na.LoginIssue = builtin.Table().LoginIssue(a.Profile)
+			na.BuiltinTools = builtinTools(a.Profile, defaults())
 			if m, ok := mode(a.Profile.Name); ok {
 				na.Mode, na.ModeSet, na.ModeFrom, na.ModeUnconfined = m.Mode, m.Set, m.From, m.Unconfined
 			}
@@ -156,7 +154,7 @@ func recipesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.Reci
 func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string {
 	return func(name string) string {
 		for _, a := range reg.All() {
-			if a.Profile.Node == "" && a.Profile.User != name && slices.Contains(a.Profile.Tags, name) {
+			if a.Profile.User != name && slices.Contains(a.Profile.Tags, name) {
 				return fmt.Sprintf("agent %q", a.Profile.Name)
 			}
 		}
@@ -194,9 +192,6 @@ func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store) func() ([
 		carried := map[string]bool{}
 		known := map[string]bool{}
 		for _, a := range reg.All() {
-			if a.Profile.Node != "" {
-				continue
-			}
 			for _, t := range a.Profile.Tags {
 				known[t] = true
 				carried[t] = true
@@ -333,9 +328,6 @@ func bundlesOf(orch orchestrator, reg *registry.Registry, m *temp.Manager, gs *g
 			}
 		}
 		for _, a := range reg.All() {
-			if a.Profile.Node != "" {
-				continue
-			}
 			for _, t := range a.Profile.Tags {
 				get(t).Agents = append(get(t).Agents, a.Profile.Name)
 			}

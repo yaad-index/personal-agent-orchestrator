@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
@@ -23,7 +22,7 @@ import (
 
 // Inbound is what a source hands the layer, before normalization.
 type Inbound struct {
-	// Source is the source kind (a chat front, a peer, a reminder, a system
+	// Source is the source kind (a chat front, a reminder, a system
 	// event). It selects the preprocessor and is otherwise orchestrator-side
 	// only: it never reaches the agent.
 	Source string
@@ -138,11 +137,6 @@ type Layer struct {
 	// bindings are the node's standing bindings (ADR-0029 point 3).
 	bindings []Binding
 
-	// self is this node's id in a mesh, empty outside one; known says whether an id
-	// is a node of the mesh.
-	self  string
-	known func(string) bool
-
 	// identity and recorder serve channel inbound (ReceiveFromChannel).
 	identity Identity
 	recorder Recorder
@@ -190,37 +184,6 @@ type Layer struct {
 func New(store *msgstore.Store, router Router) *Layer {
 	return &Layer{store: store, router: router, pre: make(map[string]Preprocessor), bound: make(map[string]string), origins: map[string]turn{}, tasked: map[string]taskTurn{},
 		channelIDs: map[string]int{}, composites: newCompositeMap(DefaultCompositeWindow)}
-}
-
-// SetNode makes the layer part of a mesh. Message ids shown to a human are then
-// qualified by the node (Qualify), and a reply may name a message by a qualified id.
-// Call it before the layer starts receiving.
-func (l *Layer) SetNode(self string, known func(string) bool) {
-	l.self, l.known = self, known
-}
-
-// Qualify names a message id by this node, so an id shown to a human or logged
-// anywhere in the mesh says which node holds the message (ADR-0017 point 10).
-// Outside a mesh it is the id unchanged.
-func (l *Layer) Qualify(id string) string {
-	if l.self == "" || id == "" {
-		return id
-	}
-	return l.self + ":" + id
-}
-
-// splitID reads a message id a human named: unqualified, or "<node>:<id>". An id
-// with a colon whose node is neither this one nor in the mesh is not a message of
-// any node; ok is false for it.
-func (l *Layer) splitID(id string) (node, rest string, ok bool) {
-	n, r, found := strings.Cut(id, ":")
-	switch {
-	case !found:
-		return "", id, true
-	case l.self != "" && (n == l.self || (l.known != nil && l.known(n))):
-		return n, r, true
-	}
-	return "", id, false
 }
 
 // Preprocess registers the preprocessor for a source kind. Call it before the
@@ -317,13 +280,13 @@ func (l *Layer) Receive(ctx context.Context, in Inbound) (Delivery, error) {
 		scopes[i] = t.Name
 	}
 
-	reply, forwards, err := l.resolveReply(in, targets)
+	reply, err := l.resolveReply(in, targets)
 	if err != nil {
 		return Delivery{}, err
 	}
 
 	// Only a channel the layer has is a channel a prefix may name; a source
-	// such as the mesh or an agent's MCP call is none.
+	// such as an agent's MCP call is none.
 	var channel string
 	if l.HasChannel(in.Source) {
 		channel = in.Source
@@ -341,84 +304,33 @@ func (l *Layer) Receive(ctx context.Context, in Inbound) (Delivery, error) {
 		return Delivery{}, err
 	}
 
-	if len(forwards) == 0 {
-		claims := l.claimOrigin(in, targets)
-		l.mirrorInput(ctx, in, msg, targets)
-		results := l.router.Deliver(ctx, targets, msg)
-		l.settleOrigin(claims, results)
-		return Delivery{Message: msg, Results: results}, nil
-	}
-	// An agent on another node is given the reference its own node resolves, not the
-	// one stored here.
 	claims := l.claimOrigin(in, targets)
 	l.mirrorInput(ctx, in, msg, targets)
-	var results []route.Result
-	for _, t := range targets {
-		m := msg
-		if f, ok := forwards[t.Name]; ok {
-			m.Reply, m.ReplyQuote = f.ref, f.quote
-		}
-		results = append(results, l.router.Deliver(ctx, []core.Profile{t}, m)...)
-	}
+	results := l.router.Deliver(ctx, targets, msg)
 	l.settleOrigin(claims, results)
 	return Delivery{Message: msg, Results: results}, nil
 }
 
-// forward is the reply reference sent to an agent on another node, in that node's
-// own terms: the id of a message it holds, or a snippet for it to resolve.
-type forward struct{ ref, quote string }
-
-// resolveReply turns a reply reference into the message id stored with the
-// message, and for an agent on another node the reference that node resolves. An id
-// must be in scope for every addressed agent; a quote is resolved within the one
-// addressed agent's scope, and a quote with several addressed agents is refused,
-// not guessed. A message of another node is never in the scope of an agent here,
-// and an agent there can only be answered with a message its node holds, so a
-// reference that does not fit is not found, in the same words as an absent one.
-func (l *Layer) resolveReply(in Inbound, targets []core.Profile) (string, map[string]forward, error) {
-	forwards := map[string]forward{}
+func (l *Layer) resolveReply(in Inbound, targets []core.Profile) (string, error) {
 	switch {
 	case in.Reply != "":
-		node, id, ok := l.splitID(in.Reply)
-		if !ok {
-			return "", nil, fmt.Errorf("reply %q: %w", in.Reply, msgstore.ErrNotFound)
-		}
-		stored := in.Reply
 		for _, t := range targets {
-			switch {
-			case t.Node != "":
-				if node != t.Node {
-					return "", nil, fmt.Errorf("reply %q: %w", in.Reply, msgstore.ErrNotFound)
-				}
-				forwards[t.Name] = forward{ref: id}
-			default:
-				if node != "" && node != l.self {
-					return "", nil, fmt.Errorf("reply %q: %w", in.Reply, msgstore.ErrNotFound)
-				}
-				// Out of scope and absent are the same answer (not found), so a
-				// reference cannot be used to probe for messages an agent never saw.
-				if _, err := l.store.GetScoped(t.Name, id); err != nil {
-					return "", nil, fmt.Errorf("reply %q: %w", in.Reply, err)
-				}
-				stored = id
+			if _, err := l.store.GetScoped(t.Name, in.Reply); err != nil {
+				return "", fmt.Errorf("reply %q: %w", in.Reply, err)
 			}
 		}
-		return stored, forwards, nil
+		return in.Reply, nil
 	case in.ReplyQuote != "":
 		if len(targets) != 1 {
-			return "", nil, errors.New("a quoted reply needs exactly one addressed agent")
-		}
-		if t := targets[0]; t.Node != "" {
-			forwards[t.Name] = forward{quote: in.ReplyQuote}
-			return "", forwards, nil
+			return "", errors.New("a quoted reply needs exactly one addressed agent")
 		}
 		m, err := l.store.Resolve(targets[0].Name, in.ReplyQuote)
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
-		return m.ID, nil, nil
+		return m.ID, nil
 	}
-	return "", nil, nil
+	return "", nil
 }
 
 // Send is the single conduit to the human for a message an agent's output was
@@ -502,11 +414,7 @@ func (l *Layer) Fetch(agent, id string) (core.Message, error) {
 // message, so it is not limited to an agent's scope; an agent reacts through
 // ReactAs.
 func (l *Layer) React(id, by, emoji string) error {
-	node, rest, ok := l.splitID(id)
-	if !ok || (node != "" && node != l.self) {
-		return fmt.Errorf("reaction to %q: %w", id, msgstore.ErrNotFound)
-	}
-	return l.store.React(rest, by, emoji)
+	return l.store.React(id, by, emoji)
 }
 
 // ReactAs records an agent's reaction, only on a message in the agent's scope.

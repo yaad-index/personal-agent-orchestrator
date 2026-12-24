@@ -160,7 +160,7 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 	// the operator may add only a tag it holds to a spawn
 	_, err := n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "lab"})
 	require.NoError(t, err)
-	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "", "lab")
+	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "lab")
 	require.NoError(t, err)
 	agent := mcpSession(t, n, agentToken(t, n, "tmp-a"))
 

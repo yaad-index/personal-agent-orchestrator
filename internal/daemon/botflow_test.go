@@ -770,13 +770,13 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	// An end without collecting keeps nothing, and says so (ADR-0092).
 	gsvc.push(groupUpdate(4, 17, person, group, "/pao spawn fake probe"))
 	lineWith(t, gsvc, person, "probe is ready")
-	hs, err := n.client.Harvests(ctx, "")
+	hs, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	svc.push(chatUpdate(6, 15, person, "/pao kill probe --no-collect"))
 	assert.Equal(t, "[pao]: probe is ended without collecting; nothing it made was kept", lineWith(t, svc, person, "probe is ended"))
 	_, ok = agentByName(t, n, "probe")
 	assert.False(t, ok)
-	after, err := n.client.Harvests(ctx, "")
+	after, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	assert.Len(t, after, len(hs), "no harvest was made")
 

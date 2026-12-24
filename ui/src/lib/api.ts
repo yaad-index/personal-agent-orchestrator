@@ -217,33 +217,6 @@ export interface Caveats {
 
 export const caveats = () => call<Caveats>("GET", "/v1/caveats");
 
-// MeshPeer is what this node knows of another node in the mesh.
-export interface MeshPeer {
-  id: string;
-  addr: string;
-  fingerprint: string;
-  up: boolean;
-  last_beat: string;
-  role: string;
-  epoch: number;
-  master: string;
-  // agents is how many of its agents the master's directory holds.
-  agents: number;
-}
-
-// Mesh is this node's view of the mesh; the node answers 404 when it is in none.
-export interface Mesh {
-  node: string;
-  addr: string;
-  fingerprint: string;
-  role: string;
-  epoch: number;
-  master: string;
-  peers: MeshPeer[];
-  conflicts: { name: string; node: string; held_by: string }[];
-}
-
-export const mesh = () => call<Mesh>("GET", "/v1/mesh");
 export const budget = () => call<Budget[]>("GET", "/v1/budget");
 export const profiles = () => call<Profile[]>("GET", "/v1/profiles");
 export const profile = (file: string) => call<ProfileFile>("GET", `/v1/profiles/${encodeURIComponent(file)}`);
@@ -899,13 +872,12 @@ export interface Backend {
 }
 
 // BackendAgent is an agent on a backend: its template (a configured agent
-// here), the account it draws on, its node when not this one, and for a
+// here), the account it draws on, and for a
 // temporary agent, its recipe.
 export interface BackendAgent {
   name: string;
   template?: string;
   account?: string;
-  node?: string;
   temporary: boolean;
   recipe?: string;
   state: string;

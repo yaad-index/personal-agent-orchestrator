@@ -12,8 +12,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
@@ -42,11 +40,11 @@ func sayTool(t *testing.T, n *node, agent, id, cmd string) {
 
 // launch starts the agent by a message to it, which also starts following its
 // transcript for the channel, and returns once its echo has arrived.
-func launch(t *testing.T, from, on *node, agent string) {
+func launch(t *testing.T, n *node, agent string) {
 	t.Helper()
-	_, err := from.client.Post(context.Background(), "human", "hi", "name", agent)
+	_, err := n.client.Post(context.Background(), "human", "hi", "name", agent)
 	require.NoError(t, err)
-	require.Equal(t, "echo: [human]: hi", on.next(t).Text)
+	require.Equal(t, "echo: [human]: hi", n.next(t).Text)
 }
 
 // watching is a watch the operator has open through a node's local channel.
@@ -145,7 +143,7 @@ func TestAWatchOfAnAgentWithNoTranscriptYetShowsItsFirstOutput(t *testing.T) {
 func TestAWatchIsNotHeldBackByThePauseOfTheBoundView(t *testing.T) {
 	n := startNode(t, map[string]string{"bee": ""})
 	ctx := context.Background()
-	launch(t, n, n, "bee")
+	launch(t, n, "bee")
 	require.NoError(t, n.client.SetStream(ctx, "bee", "local", 1))
 	require.NoError(t, n.client.View(ctx, "bee", "pause", 0, 0))
 	w := watch(t, n, "bee", 1, 0)
@@ -161,7 +159,7 @@ func TestAWatchIsNotHeldBackByThePauseOfTheBoundView(t *testing.T) {
 
 func TestAWatchGoesToItsRequestAndIsKeptInNoScope(t *testing.T) {
 	n := startNode(t, map[string]string{"bee": ""})
-	launch(t, n, n, "bee")
+	launch(t, n, "bee")
 	w := watch(t, n, "bee", 1, 0)
 	require.Equal(t, "echo: [human]: hi", w.next(t).Text, "the past first")
 	say(t, n, "bee", "for the watcher")
@@ -247,83 +245,9 @@ func TestANodeServesAtMostItsBoundOfWatchesAndFreesASlotWhenOneEnds(t *testing.T
 	}, 5*time.Second, 50*time.Millisecond, "a slot came back when a watch ended")
 }
 
-func TestTheMasterWatchesAnAgentOnAnotherNode(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", nil, nil)
-	b := f.startWith(t, "n-b", map[string]string{"bee": ""}, nil)
-	directoryHas(t, a, "n-b", 1)
-	launch(t, a, b, "bee")
-	say(t, b, "bee", "one")
-	sayTool(t, b, "bee", "t1", "ls")
-	say(t, b, "bee", "two")
-
-	w := watch(t, a, "bee", 2, 2)
-	l := w.next(t)
-	assert.Equal(t, `tool Bash: {"command":"ls"}`, l.Text, "the master names the agent, the node renders at the level asked")
-	assert.True(t, l.History)
-	assert.Equal(t, "two", w.next(t).Text)
-	w.none(t, 300*time.Millisecond, "the past once")
-
-	say(t, b, "bee", "three")
-	l = w.next(t)
-	assert.Equal(t, "three", l.Text)
-	assert.False(t, l.History)
-	assert.Equal(t, "2026-11-14T10:00:00Z", l.Time, "the entry's own time travels")
-	assert.Equal(t, "one", b.next(t).Text)
-	assert.Equal(t, "two", b.next(t).Text)
-	assert.Equal(t, "three", b.next(t).Text, "the agent's own node channel still gets its output")
-	quiet(t, a, 200*time.Millisecond, "the master's local channel is not fed the stream: the watch is the operator's request")
-}
-
-func TestAWatchOnAnotherNodeIsNotHeldByThePauseThereAndHonoursItsRefusals(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", nil, nil)
-	b := f.startWith(t, "n-b", map[string]string{"bee": ""}, nil)
-	directoryHas(t, a, "n-b", 1)
-	ctx := context.Background()
-	launch(t, a, b, "bee")
-	require.NoError(t, a.client.SetStream(ctx, "bee", "local", 1))
-	require.NoError(t, a.client.View(ctx, "bee", "pause", 0, 0))
-
-	w := watch(t, a, "bee", 1, 0)
-	require.Equal(t, "echo: [human]: hi", w.next(t).Text, "the past first")
-	say(t, b, "bee", "paused there")
-	assert.Equal(t, "paused there", w.next(t).Text)
-	quiet(t, b, 300*time.Millisecond, "held for the bound channel")
-
-	assert.Contains(t, refused(t, a, "ghost", 1, 0).Error(), "404", "an agent nobody holds")
-	assert.Contains(t, refused(t, a, "bee", 0, 0).Error(), "400", "the node's refusal keeps its meaning")
-	assert.Contains(t, refused(t, a, "bee", 1, maxBacktrack+1).Error(), "400")
-}
-
-func TestTheMasterFillingANodesWatchesIsToldItIsBusy(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", nil, nil)
-	b := f.startWith(t, "n-b", map[string]string{"bee": ""}, nil)
-	directoryHas(t, a, "n-b", 1)
-	say(t, b, "bee", "x")
-	for i := 0; i < maxWatches; i++ {
-		watch(t, a, "bee", 1, 1).next(t)
-	}
-	err := refused(t, a, "bee", 1, 1)
-	assert.Contains(t, err.Error(), "429", "the node's bound reaches the operator as busy, not as a failure")
-}
-
-func TestAWatchOfAnAgentOnTheMasterItselfWorksTheSameWay(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", map[string]string{"queen": ""}, nil)
-	f.startWith(t, "n-b", nil, nil)
-	directoryHas(t, a, "n-b", 0)
-	say(t, a, "queen", "mine")
-	assert.Equal(t, "mine", watch(t, a, "queen", 1, 0).next(t).Text)
-}
-
 func TestAWatchEndsWhenTheOperatorStopsItAndTheNodeFreesIt(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", nil, nil)
-	b := f.startWith(t, "n-b", map[string]string{"bee": ""}, nil)
-	directoryHas(t, a, "n-b", 1)
-	say(t, b, "bee", "x")
+	a := startNode(t, map[string]string{"bee": ""})
+	say(t, a, "bee", "x")
 	for round := 0; round < maxWatches+2; round++ {
 		w := watch(t, a, "bee", 1, 1)
 		w.next(t)
@@ -354,5 +278,5 @@ func TestAWatchCannotBeUsedToTellWhichAgentsExist(t *testing.T) {
 	require.ErrorIs(t, denied, temp.ErrNotFound)
 	assert.Equal(t, strings.ReplaceAll(ghost.Error(), "ghost", "bee"), denied.Error(),
 		"an agent the caller may not watch is answered in the words of one that is absent")
-	assert.Equal(t, codes.NotFound, status.Code(grpcErr(denied)))
+
 }

@@ -127,38 +127,12 @@ func (l *Layer) noteComposite(channel, native, id string) {
 	l.composites.put(FormatComposite(n, native), id)
 }
 
-// CompositeOf returns the composite of a pao message id, qualified by this node in
-// a mesh, when the message is on a channel and still in the window.
 func (l *Layer) CompositeOf(id string) (string, bool) {
-	c, ok := l.composites.composite(id)
-	if !ok {
-		return "", false
-	}
-	return l.Qualify(c), true
+	return l.composites.composite(id)
 }
 
-// splitComposite reads the node qualifier off a composite, if there is one. The
-// part before the first ":" is a node only if it is this node or one of the mesh;
-// otherwise the whole string is unqualified, because a native id may itself hold a
-// ":". node is empty when unqualified.
-func (l *Layer) splitComposite(s string) (node, rest string) {
-	n, r, found := strings.Cut(s, ":")
-	if found && l.self != "" && (n == l.self || (l.known != nil && l.known(n))) {
-		return n, r
-	}
-	return "", s
-}
-
-// ResolveComposite returns the pao id of the message a composite names. A
-// composite outside the window, one naming a channel that is not configured, one
-// held by another node, and a string that is no composite all give the same answer:
-// not found (ADR-0021 point 6).
 func (l *Layer) ResolveComposite(s string) (string, bool) {
-	node, rest := l.splitComposite(s)
-	if node != "" && node != l.self {
-		return "", false
-	}
-	n, native, ok := ParseComposite(rest)
+	n, native, ok := ParseComposite(s)
 	if !ok {
 		return "", false
 	}
@@ -169,11 +143,7 @@ func (l *Layer) ResolveComposite(s string) (string, bool) {
 // carries the named channel's id: a channel acts only on composites of its own
 // (ADR-0021 point 4).
 func (l *Layer) NativeOf(channel, s string) (string, bool) {
-	node, rest := l.splitComposite(s)
-	if node != "" && node != l.self {
-		return "", false
-	}
-	n, native, ok := ParseComposite(rest)
+	n, native, ok := ParseComposite(s)
 	if !ok {
 		return "", false
 	}

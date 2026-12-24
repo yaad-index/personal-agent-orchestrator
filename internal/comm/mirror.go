@@ -42,7 +42,7 @@ func (l *Layer) mirrorInput(ctx context.Context, in Inbound, m core.Message, age
 		if !slices.Contains(channels, t.at.channel) {
 			channels = append(channels, t.at.channel)
 			if err := l.sendTo(ctx, t.at.channel, m); err != nil {
-				slog.Warn("could not mirror a delivered message", "channel", t.at.channel, "message", l.Qualify(m.ID), "error", err)
+				slog.Warn("could not mirror a delivered message", "channel", t.at.channel, "message", m.ID, "error", err)
 			}
 		}
 	}

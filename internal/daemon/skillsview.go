@@ -36,9 +36,6 @@ func skillsView(orch orchestrator, reg *registry.Registry, ids subjectLister, re
 		}
 		// reg.All is in order of name
 		for _, a := range reg.All() {
-			if a.Profile.Node != "" {
-				continue
-			}
 			out.Agents = append(out.Agents, agentSkillsView(a.Profile, a.State == core.Running, ref))
 		}
 		return out, nil

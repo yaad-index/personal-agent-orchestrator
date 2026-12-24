@@ -104,8 +104,7 @@ type BrowserLink struct {
 type Killed struct {
 	// Harvest is the id of what was harvested.
 	Harvest string
-	// Report is what was harvested, file by file, where the node has it; empty
-	// for a kill on another node of the mesh.
+	// Report is what was harvested, file by file.
 	Report string
 	// WorkdirKept is whether the workdir was kept.
 	WorkdirKept bool
@@ -134,7 +133,7 @@ type Agent struct {
 	// State is "running" or "stopped".
 	State string
 	// Mode is the agent's permission mode where it is not the default ask
-	// (ADR-0094 point 6); empty for ask, and for an agent another node judges.
+	// (ADR-0094 point 6); empty for ask.
 	Mode string
 }
 
