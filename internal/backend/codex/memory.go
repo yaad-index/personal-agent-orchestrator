@@ -51,13 +51,15 @@ func memoryScope(p core.Profile, l backend.Launch) string {
 }
 
 // A shared folder is reached through the existing revocable mount only.
-// Do not expose the host source to the command or grant another bind.
+// Do not expose the host source to the command or grant another bind. Every
+// agent is sandboxed, whatever its mode, but one set unconfined, which has no
+// mount to reach it through (ADR-0130 point 3).
 func checkMemoryTarget(p core.Profile, l backend.Launch) error {
 	if l.Memory == "" && l.MemorySource == "" {
 		return nil
 	}
 	rel, err := filepath.Rel(p.Workdir, l.Memory)
-	if !p.Mode.Confined() || err != nil || !filepath.IsLocal(rel) || rel == "." || filepath.Clean(l.Memory) != l.Memory || !filepath.IsAbs(l.MemorySource) || strings.ContainsAny(l.Memory, "\n\r\x00") {
+	if p.Unconfined || err != nil || !filepath.IsLocal(rel) || rel == "." || filepath.Clean(l.Memory) != l.Memory || !filepath.IsAbs(l.MemorySource) || strings.ContainsAny(l.Memory, "\n\r\x00") {
 		return errors.New("codex memory requires a writable tag mount inside the agent workdir")
 	}
 	return nil
