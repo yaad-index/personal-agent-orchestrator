@@ -52,7 +52,7 @@ func describeGrant(g local.GrantJSON) string {
 // AccessGrantCmd adds a grant.
 type AccessGrantCmd struct {
 	NodeFlags
-	Subject string `arg:"" help:"Who is granted: operator, or agent:<name>."`
+	Subject string `arg:"" help:"Who is granted: operator, person:<name> or agent:<name>."`
 	grantTarget
 }
 
@@ -85,7 +85,7 @@ func (c AccessGrantCmd) run(w io.Writer) error {
 // AccessRevokeCmd removes a grant.
 type AccessRevokeCmd struct {
 	NodeFlags
-	Subject string `arg:"" help:"Whose grant: operator, or agent:<name>."`
+	Subject string `arg:"" help:"Whose grant: operator, person:<name> or agent:<name>."`
 	grantTarget
 }
 

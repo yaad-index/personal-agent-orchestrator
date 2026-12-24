@@ -1641,7 +1641,11 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 			return nil, fmt.Errorf("%s: tags.%s: %s defines an agent of that name; a tag may not reuse an agent's name", path, name, f)
 		}
 	}
-	if err := checkBindings(path, &cfg.Orchestrator, seen); err != nil {
+	users := make(map[string]string, len(cfg.Profiles))
+	for _, p := range cfg.Profiles {
+		users[p.Name] = p.User
+	}
+	if err := checkBindings(path, &cfg.Orchestrator, seen, users); err != nil {
 		return nil, err
 	}
 	for _, p := range cfg.Profiles {
@@ -1680,7 +1684,7 @@ func CheckLogChannel(p core.Profile, chs []Channel, others []core.Profile) error
 
 // checkBindings validates the standing bindings against the node's agents,
 // channels and admitted groups, and fills in their defaults.
-func checkBindings(path string, o *Orchestrator, agents map[string]string) error {
+func checkBindings(path string, o *Orchestrator, agents map[string]string, users map[string]string) error {
 	k := BindingKnown{
 		Agent:    func(name string) bool { return agents[name] != "" },
 		Groups:   map[string]bool{},
@@ -1702,6 +1706,9 @@ func checkBindings(path string, o *Orchestrator, agents map[string]string) error
 			return fmt.Errorf("%s: %w", at, err)
 		}
 		b := o.Bindings[i]
+		if err := CheckBindingOwner(b, users[b.Agent], o.Channels, o.Owner); err != nil {
+			return fmt.Errorf("%s: %w", at, err)
+		}
 		key := b.Key()
 		if prev, dup := seen[key]; dup {
 			return fmt.Errorf("%s: agent %q is already bound to %s at bindings[%d]", at, b.Agent, b.To, prev)
@@ -1753,6 +1760,50 @@ func CheckBinding(b *Binding, k BindingKnown) error {
 		return fmt.Errorf("prefix is longer than %d characters", MaxPrefix)
 	case strings.ContainsAny(b.Prefix, "\r\n"):
 		return fmt.Errorf("prefix is one line")
+	}
+	return nil
+}
+
+// DestinationOwner is the person a binding's destination belongs to: the owner
+// of the channel an admitted group or a named topic is in, the subject whose
+// private conversation it is, or the node's owner for the node's own channel.
+// ok is false where the destination belongs to no one this node knows.
+func DestinationOwner(d Destination, chs []Channel, nodeOwner string) (owner string, ok bool) {
+	switch d.Kind {
+	case DestGroup:
+		for _, c := range chs {
+			for _, g := range c.Groups {
+				if slices.Contains(g.Names(), d.Name) {
+					return c.Owner, c.Owner != ""
+				}
+			}
+		}
+	case DestPrivate:
+		return d.Name, d.Name != ""
+	case DestChannel:
+		if reservedChannelNames[d.Name] {
+			return nodeOwner, nodeOwner != ""
+		}
+	}
+	return "", false
+}
+
+// CheckBindingOwner checks that a binding names an agent of the person its
+// destination belongs to: a destination follows only its owner's own agents.
+// user is the agent's user.
+func CheckBindingOwner(b Binding, user string, chs []Channel, nodeOwner string) error {
+	d, err := ParseDestination(b.To)
+	if err != nil {
+		return err
+	}
+	owner, ok := DestinationOwner(d, chs, nodeOwner)
+	switch {
+	case !ok && d.Kind == DestChannel:
+		return fmt.Errorf("%s belongs to the node's owner, and the node has none: set owner in the config", d)
+	case !ok:
+		return fmt.Errorf("%s belongs to no one", d)
+	case user != owner:
+		return fmt.Errorf("%s is %s's and agent %q is %s's: a destination follows only its owner's own agents", d, owner, b.Agent, user)
 	}
 	return nil
 }

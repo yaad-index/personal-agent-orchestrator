@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -42,6 +43,9 @@ type meshNodeServer struct {
 	streams *streamControl
 	watcher *watcher
 	pending *gate.Pending
+	// owners says whose this node's channels are: the master's binding of an
+	// agent's output here is made as this node's operator surface, for its owner.
+	owners owners
 }
 
 func (s meshNodeServer) Launch(ctx context.Context, req *pb.AgentRef) (*pb.Result, error) {
@@ -177,13 +181,13 @@ func grpcErr(err error) error {
 		return err
 	}
 	switch {
-	case errors.Is(err, temp.ErrNotFound), errors.Is(err, temp.ErrNoRecipe), errors.Is(err, harvest.ErrNotFound), errors.Is(err, gate.ErrNoSuchQuestion):
+	case errors.Is(err, temp.ErrNotFound), errors.Is(err, temp.ErrNoRecipe), errors.Is(err, harvest.ErrNotFound), errors.Is(err, gate.ErrNoSuchQuestion), errors.Is(err, local.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource):
+	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource), errors.Is(err, local.ErrBadRequest):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists):
 		return status.Error(codes.AlreadyExists, err.Error())
-	case errors.Is(err, temp.ErrDenied):
+	case errors.Is(err, temp.ErrDenied), errors.Is(err, local.ErrForbidden):
 		return status.Error(codes.PermissionDenied, err.Error())
 	case errors.Is(err, errViewer), errors.Is(err, errTemporaryAgent):
 		return status.Error(codes.FailedPrecondition, err.Error())
@@ -214,6 +218,9 @@ func (s meshNodeServer) Watch(req *pb.WatchRequest, stream grpc.ServerStreamingS
 }
 
 func (s meshNodeServer) SetStream(_ context.Context, req *pb.StreamRequest) (*pb.Result, error) {
+	if err := checkStream(s.owners.operatorSurface(), s.owners, s.streams, req.GetAgent(), req.GetChannel()); err != nil {
+		return nil, grpcErr(err)
+	}
 	if err := s.streams.SetStream(req.GetAgent(), req.GetChannel(), int(req.GetLevel()), req.GetViewer()); err != nil {
 		return nil, grpcErr(err)
 	}

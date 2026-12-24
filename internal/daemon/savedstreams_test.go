@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	pb "github.com/yaad-index/personal-agent-orchestrator/internal/mesh/meshpb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
@@ -103,19 +109,74 @@ func TestACorruptBindingsFileStopsTheStart(t *testing.T) {
 // The chat commands run the operator surface's own operations (ADR-0026 point 2).
 func TestChatCommandsRunTheOperatorsOperations(t *testing.T) {
 	r := newStreamRig(t)
-	c := chatCommands{streams: &streamAPI{streams: r.sc}}
-	require.NoError(t, c.SetStream(context.Background(), "bee", "chat", 2))
+	c := chatCommands{streams: &streamAPI{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}, node: "alice"}}}
+	alice := command.By{Person: "alice", Operator: true}
+	require.NoError(t, c.SetStream(context.Background(), alice, "bee", "chat", 2))
 	ch, ok := r.layer.Bound("bee")
 	require.True(t, ok)
 	assert.Equal(t, "chat", ch)
 	_, viewer := r.sc.views.info("bee")
 	assert.Equal(t, operatorViewer, viewer, "a chat command acts as the operator's view")
 
-	require.NoError(t, c.View(context.Background(), "bee", "pause"))
+	require.NoError(t, c.View(context.Background(), alice, "bee", "pause"))
 	assert.True(t, r.sc.views.hold("bee", core.Message{Text: "x"}))
-	require.NoError(t, c.View(context.Background(), "bee", "resume"))
+	require.NoError(t, c.View(context.Background(), alice, "bee", "resume"))
 
-	err := c.SetStream(context.Background(), "ghost", "chat", 2)
+	err := c.SetStream(context.Background(), alice, "ghost", "chat", 2)
 	require.Error(t, err)
 	assert.Equal(t, `no agent "ghost"`, err.Error(), "the operator surface's own words")
+}
+
+// A stream is a binding (ADR-0128 point 3): only the channel's owner makes it,
+// and only of their own user's agent; the view controls are the operator's on
+// every channel, and an owner's on theirs (point 2).
+func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
+	r := newStreamRig(t)
+	require.NoError(t, r.reg.Add(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}))
+	auth := access.Matrix{Grants: grantsOf{
+		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
+		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
+	}}
+	c := chatCommands{streams: &streamAPI{auth: auth, streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "alice"}}}
+	ctx := context.Background()
+	alice := command.By{Person: "alice", Operator: true}
+	bob := command.By{Person: "bob"}
+
+	err := c.SetStream(ctx, alice, "wasp", "chat", 2)
+	assert.Equal(t, `no channel "chat"`, err.Error(), "the operator binding bob's agent to bob's channel: refused as unknown")
+	err = c.SetStream(ctx, bob, "bee", "chat", 2)
+	assert.Equal(t, `no agent "bee"`, err.Error(), "an agent out of bob's reach is unknown to him")
+	err = c.SetStream(ctx, alice, "wasp", "local", 2)
+	assert.ErrorContains(t, err, `channel local is alice's and agent "wasp" is bob's`, "and another user's agent, on the operator's own channel")
+	assert.ErrorIs(t, c.SetStream(ctx, command.By{Operator: true}, "bee", "local", 2), errNoPerson, "a caller with no identity")
+	_, bound := r.layer.Bound("wasp")
+	assert.False(t, bound, "nothing is bound")
+
+	require.NoError(t, c.SetStream(ctx, bob, "wasp", "chat", 2), "bob binds his own agent to his own channel")
+	ch, _ := r.layer.Bound("wasp")
+	assert.Equal(t, "chat", ch)
+	require.NoError(t, c.View(ctx, bob, "wasp", "pause"), "the owner's view controls on his channel")
+	require.NoError(t, c.View(ctx, alice, "wasp", "resume"), "and the operator's, on every channel")
+	assert.Error(t, c.View(ctx, command.By{Person: "carol"}, "wasp", "pause"), "anyone else's are refused")
+	assert.Equal(t, `no channel "chat"`, c.SetStream(ctx, alice, "wasp", "", 0).Error(), "the operator lets nothing go from bob's channel")
+	require.NoError(t, c.SetStream(ctx, bob, "wasp", "", 0))
+}
+
+// A master's stream of an agent on this node is made as this node's operator
+// surface, for its owner: only to a channel the node's owner owns, of their own
+// agent, and nothing with no owner.
+func TestAStreamFromTheMasterIsJudgedAsThisNodesOwners(t *testing.T) {
+	r := newStreamRig(t)
+	s := meshNodeServer{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "alice"}}
+	ctx := context.Background()
+	_, err := s.SetStream(ctx, &pb.StreamRequest{RequestId: "s1", Agent: "bee", Channel: "chat", Level: 2, Viewer: operatorViewer})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "bob's channel, not the node owner's")
+	_, bound := r.layer.Bound("bee")
+	assert.False(t, bound)
+	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s2", Agent: "bee", Channel: "local", Level: 2, Viewer: operatorViewer})
+	require.NoError(t, err, "the node's own channel, of its owner's agent")
+
+	s.owners.node = ""
+	_, err = s.SetStream(ctx, &pb.StreamRequest{RequestId: "s3", Agent: "bee", Channel: "local", Level: 2, Viewer: operatorViewer})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "a node with no owner binds nothing for the master")
 }

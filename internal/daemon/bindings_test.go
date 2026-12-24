@@ -43,9 +43,9 @@ func newBindingRig(t *testing.T, configured ...config.Binding) *bindingRig {
 	r.layer.AddChannel(r.local)
 	r.layer.AddChannel(r.chat)
 	r.cfg = &config.Config{
-		Orchestrator: config.Orchestrator{Level: 2, Bindings: configured,
-			Channels: []config.Channel{{Name: "chat", Groups: []config.Group{{ID: "-5", Name: "team", Members: config.MembersOperators}}}}},
-		Profiles: []core.Profile{{Name: "bee"}, {Name: "wasp"}},
+		Orchestrator: config.Orchestrator{Level: 2, Bindings: configured, Owner: "alice",
+			Channels: []config.Channel{{Name: "chat", Owner: "alice", Groups: []config.Group{{ID: "-5", Name: "team", Members: config.MembersOperators}}}}},
+		Profiles: []core.Profile{{Name: "bee", User: "alice"}, {Name: "wasp", User: "alice"}},
 	}
 	r.set = r.load(t)
 	return r
@@ -55,7 +55,7 @@ func (r *bindingRig) path() string { return filepath.Join(r.dir, "bindings.json"
 
 func (r *bindingRig) load(t *testing.T) *bindingSet {
 	t.Helper()
-	s, err := loadBindingSet(r.path(), r.cfg, r.layer, func(name string) bool { return name == "alice" }, profilesIn(r.cfg))
+	s, err := loadBindingSet(r.path(), r.cfg, r.layer, func(name string) bool { return name == "alice" }, profilesIn(r.cfg), usersIn(r.cfg))
 	require.NoError(t, err)
 	return s
 }
@@ -171,7 +171,7 @@ func TestASavedBindingThatNoLongerChecksIsDroppedOnLoad(t *testing.T) {
 func TestAnUnreadableBindingsFileStopsTheNode(t *testing.T) {
 	r := newBindingRig(t)
 	require.NoError(t, os.WriteFile(r.path(), []byte(`{not json`), 0o600))
-	_, err := loadBindingSet(r.path(), r.cfg, r.layer, func(string) bool { return true }, profilesIn(r.cfg))
+	_, err := loadBindingSet(r.path(), r.cfg, r.layer, func(string) bool { return true }, profilesIn(r.cfg), usersIn(r.cfg))
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, os.ErrNotExist))
 }
@@ -188,6 +188,18 @@ func TestALevelIsReadAndWrittenAsTheConfigWritesIt(t *testing.T) {
 }
 
 // profilesIn says whether a name is one of cfg's profiles.
+// usersIn is the user each of cfg's agents belongs to.
+func usersIn(cfg *config.Config) func(string) string {
+	return func(name string) string {
+		for _, p := range cfg.Profiles {
+			if p.Name == name {
+				return p.User
+			}
+		}
+		return ""
+	}
+}
+
 func profilesIn(cfg *config.Config) func(string) bool {
 	return func(name string) bool {
 		for _, p := range cfg.Profiles {

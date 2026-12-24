@@ -117,7 +117,7 @@ func (l *Layer) receiveMedia(ctx context.Context, in ChannelInbound, subject str
 		}
 		text, attachments = fmt.Sprintf(NoteMediaRefused, in.Media, why)+"\n"+caption, nil
 	}
-	d, err := l.ReceiveAsOperator(ctx, Inbound{
+	d, err := l.receiveAs(ctx, subject, Inbound{
 		Source:       in.Channel,
 		Sender:       subject,
 		Text:         text,
