@@ -4,6 +4,16 @@
 
 - Configured Codex agents can opt into native memory with `--enable memories`. Existing agents keep memory disabled. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.23.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.22.0...pao-v0.23.0) (2026-12-24)
+
+
+### Features
+
+* a secret reaches an agent only through a tag it carries ([#799](https://github.com/yaad-index/personal-agent-orchestrator/issues/799) S3) ([#815](https://github.com/yaad-index/personal-agent-orchestrator/issues/815)) ([31144a9](https://github.com/yaad-index/personal-agent-orchestrator/commit/31144a9e0d7704ba71940a33e43b5dd8207126a7))
+* agents run under a tmux server with an allow-listed environment ([#799](https://github.com/yaad-index/personal-agent-orchestrator/issues/799) S6) ([#822](https://github.com/yaad-index/personal-agent-orchestrator/issues/822)) ([d7f2da7](https://github.com/yaad-index/personal-agent-orchestrator/commit/d7f2da792ffb96fc783f8d9cbf172f801d1736c8))
+* **egress:** allow home network destinations ([#799](https://github.com/yaad-index/personal-agent-orchestrator/issues/799) S8) ([#821](https://github.com/yaad-index/personal-agent-orchestrator/issues/821)) ([a4c12fd](https://github.com/yaad-index/personal-agent-orchestrator/commit/a4c12fdcae33a1a1289248c06d8e6b5da904a885))
+* the gate asks for the agent its token belongs to, never a name ([#818](https://github.com/yaad-index/personal-agent-orchestrator/issues/818)) ([2ab4044](https://github.com/yaad-index/personal-agent-orchestrator/commit/2ab40443db03adab5dfa1b35855d082d3d2559f4)), refs [#799](https://github.com/yaad-index/personal-agent-orchestrator/issues/799)
+
 ## [0.22.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.21.0...pao-v0.22.0) (2026-12-24)
 
 
