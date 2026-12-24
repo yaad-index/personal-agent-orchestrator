@@ -10,11 +10,9 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 )
 
-// WatchCmd follows an agent's output on demand, on this node or, at the master, on
-// another node, until it is interrupted.
 type WatchCmd struct {
 	NodeFlags
-	Agent   string `arg:"" help:"Agent to watch; on this node or, at the master, on another."`
+	Agent   string `arg:"" help:"Agent to watch."`
 	Level   int    `default:"1" help:"Verbosity to show it at."`
 	Entries int    `help:"How many recent entries to show first. Default: the node's window."`
 }

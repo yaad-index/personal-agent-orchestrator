@@ -102,15 +102,29 @@ func TestASubjectThatIsNotTheOwnerIsRecordedNotAnsweredAndNeverRouted(t *testing
 	assert.Equal(t, []rec{{"chat", "plain", RecordMessage, "not the channel's owner", "RAW"}}, rc.got)
 }
 
-func TestAnOwnerThatIsNotFlaggedIsRecordedAndNeverRouted(t *testing.T) {
+func TestAnOwnerThatIsNotFlaggedIsRoutedWithinTheirOwnReach(t *testing.T) {
 	l, r, _, rc := chanSetup(t)
 	l.SetScopes(map[string]Scope{"chat": {Owner: "bob"}})
-	res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "plain", Text: "hi", Target: byName("a"), Raw: "RAW"})
-	require.NoError(t, err)
+	in := ChannelInbound{Channel: "chat", Sender: "plain", Text: "hi", Target: byName("a"), Raw: "RAW"}
+
+	// granted nothing, bob reaches nothing: not the operator's reach
+	res, err := l.ReceiveFromChannel(context.Background(), in)
+	require.Error(t, err)
 	assert.Nil(t, res.Delivery)
-	assert.Equal(t, ReplyNoAccess, res.Reply)
 	assert.Empty(t, r.routed)
-	assert.Equal(t, []rec{{"chat", "plain", RecordMessage, "outside access", "RAW"}}, rc.got)
+
+	var asked []string
+	l.SetPersonAccess(func(person string, p core.Profile) bool {
+		asked = append(asked, person)
+		return person == "bob" && p.Name == "a"
+	})
+	res, err = l.ReceiveFromChannel(context.Background(), in)
+	require.NoError(t, err)
+	require.NotNil(t, res.Delivery)
+	require.Len(t, r.routed, 1)
+	assert.Equal(t, "[bob]: hi", r.routed[0].Line(), "the owner is attributed under their own name")
+	assert.Contains(t, asked, "bob", "the owner's own reach is asked")
+	assert.Empty(t, rc.got, "nothing rejected")
 }
 
 func TestAGroupMessageIsRecordedAndNeverRoutedWhoeverSendsIt(t *testing.T) {
@@ -158,10 +172,12 @@ func TestTheOperatorFlagIsReadAtEachMessage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, r.routed, 1)
 
+	// cleared, alice still owns the channel, and reaches only what she is
+	// granted as a person: nothing here
 	id.operators["alice"] = false
 	res, err := l.ReceiveFromChannel(context.Background(), in)
-	require.NoError(t, err)
-	assert.Nil(t, res.Delivery, "cleared, it stops at once")
+	require.Error(t, err)
+	assert.Nil(t, res.Delivery, "cleared, the operator's reach stops at once")
 	assert.Len(t, r.routed, 1)
 
 	delete(id.bound, "chat\x00op")
@@ -246,6 +262,20 @@ func TestAChannelsInboundRunsThatChannelsPreprocessorAndKeepsItsReplyReference(t
 	res, err = l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "op", Text: "yes", Target: byName("a"), ReplyQuote: "question?"})
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, res.Delivery.Message.Reply, "a quote resolves too")
+}
+
+func TestAnOwnerWhoIsNotTheOperatorIsShownTheirAgentsWordsAndNotPaosOwn(t *testing.T) {
+	l, _, _, _ := chanSetup(t)
+	l.SetScopes(map[string]Scope{"chat": {Owner: "bob"}})
+	output := core.Message{Sender: "a", Kind: core.MessageContent, Text: "done"}
+	notice := core.Message{Sender: "pao", Kind: core.MessageSystemEvent, Text: "hello"}
+	question := core.Message{Sender: "pao", Kind: core.MessageSystemEvent, Text: "allow?", Actions: []core.Action{{Label: "allow", Command: "/pao allow x"}}}
+
+	assert.Empty(t, l.Destinations("chat", output), "granted nothing, bob is shown nothing")
+	l.SetPersonAccess(func(person string, p core.Profile) bool { return person == "bob" && p.Name == "a" })
+	assert.Equal(t, []string{"plain"}, l.Destinations("chat", output), "an agent bob reaches: his private conversation")
+	assert.Empty(t, l.Destinations("chat", notice), "pao's own messages are the operator's")
+	assert.Empty(t, l.Destinations("chat", question), "and a gate question never reaches him")
 }
 
 func TestARejectionWithNoRecorderIsStillSilentAndSafe(t *testing.T) {

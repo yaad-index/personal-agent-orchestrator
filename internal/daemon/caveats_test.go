@@ -65,6 +65,9 @@ func TestTheNodeWideCaveatsFollowTheGateAndConfinement(t *testing.T) {
 	out = caveatNode(reg, nil, read, errors.New("no user namespaces")).caveats()
 	assert.Equal(t, []string{"shared-user", "reads-unasked", "cannot-confine"}, caveatKeys(out.Node))
 	assert.Contains(t, out.Node[2].Means, "no user namespaces", "it says why")
+	assert.Contains(t, out.Node[2].Means, "starts only a configured agent whose own file sets unconfined: true")
+
+	assert.Contains(t, out.Node[2].Means, "no other agent, temporary agent or task one-off")
 
 	for _, c := range out.Node {
 		assert.NotEmpty(t, c.Title, c.Key)
@@ -82,18 +85,17 @@ func TestAnAgentsCaveatsHoldExactlyWhenTheirConditionDoes(t *testing.T) {
 		}
 	}
 	tags := map[string]config.Bundle{"careful": {Mode: core.ModeAuto}, "tight": {Mode: core.ModePlan}}
-	add(core.Profile{Name: "quiet"}, false)                                                             // stopped, inherits nothing, ask
-	add(core.Profile{Name: "heir", Inherit: []string{"instructions", "mcp"}}, false)                    // inherits, stopped
-	add(core.Profile{Name: "heir-open", Inherit: []string{"skills"}}, true)                             // inherits, running unconfined
-	add(core.Profile{Name: "open"}, true)                                                               // running unconfined, ask
-	add(core.Profile{Name: "boxed"}, true)                                                              // running confined, ask
-	add(core.Profile{Name: "auto", Mode: core.ModeAuto}, true)                                          // auto, confined
-	add(core.Profile{Name: "auto-open", Mode: core.ModeAuto}, true)                                     // auto, not started confined: asked
-	add(core.Profile{Name: "auto-stopped", Mode: core.ModeAuto}, false)                                 // auto, stopped
-	add(core.Profile{Name: "skip", Mode: core.ModeSkip}, true)                                          // skip, confined
-	add(core.Profile{Name: "careful", Mode: core.ModeSkip, Tags: []string{"careful"}}, true)            // auto from its tag, confined
-	add(core.Profile{Name: "planned", Mode: core.ModeAuto, Tags: []string{"tight"}}, true)              // plan wins over auto, confined
-	add(core.Profile{Name: "far", Node: "n-b", Inherit: []string{"memory"}, Mode: core.ModeSkip}, true) // another node's
+	add(core.Profile{Name: "quiet"}, false)                                                  // stopped, inherits nothing, ask
+	add(core.Profile{Name: "heir", Inherit: []string{"instructions", "mcp"}}, false)         // inherits, stopped
+	add(core.Profile{Name: "heir-open", Inherit: []string{"skills"}}, true)                  // inherits, running unconfined
+	add(core.Profile{Name: "open"}, true)                                                    // running unconfined, ask
+	add(core.Profile{Name: "boxed"}, true)                                                   // running confined, ask
+	add(core.Profile{Name: "auto", Mode: core.ModeAuto}, true)                               // auto, confined
+	add(core.Profile{Name: "auto-open", Mode: core.ModeAuto}, true)                          // auto, not started confined: asked
+	add(core.Profile{Name: "auto-stopped", Mode: core.ModeAuto}, false)                      // auto, stopped
+	add(core.Profile{Name: "skip", Mode: core.ModeSkip}, true)                               // skip, confined
+	add(core.Profile{Name: "careful", Mode: core.ModeSkip, Tags: []string{"careful"}}, true) // auto from its tag, confined
+	add(core.Profile{Name: "planned", Mode: core.ModeAuto, Tags: []string{"tight"}}, true)   // plan wins over auto, confined
 
 	out := caveatNode(reg, tags, nil, nil, "boxed", "auto", "skip", "careful", "planned").caveats()
 	assert.Equal(t, map[string][]string{

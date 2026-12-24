@@ -57,10 +57,8 @@ func TestTheSkillsPageListsEachSourceWithTheTagsCarryingEachSkill(t *testing.T) 
 func TestTheSkillsPageShowsWhatEachAgentResolvesToAndFromWhere(t *testing.T) {
 	o := config.Orchestrator{Skills: skillDir(t, "shelve", "lights"), Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights", "notes"}}}}
 	ids := sourced{"alice": skillDir(t, "lights")}
-	remote := skilled("r", "", "books")
-	remote.Node = "elsewhere"
-	v, _, _ := skillsPage(t, o, ids, skilled("a", "alice", "alice", "books"), skilled("b", "", "books"), skilled("c", "", "plain"), remote)
-	require.Len(t, v.Agents, 3, "an agent on another node is not this node's to deliver to")
+	v, _, _ := skillsPage(t, o, ids, skilled("a", "alice", "alice", "books"), skilled("b", "", "books"), skilled("c", "", "plain"))
+	require.Len(t, v.Agents, 3)
 
 	a := v.Agents[0]
 	assert.Equal(t, "a", a.Agent)

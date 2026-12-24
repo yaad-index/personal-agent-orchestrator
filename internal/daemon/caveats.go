@@ -29,15 +29,10 @@ type caveatSource struct {
 	mode func(agent string) core.Mode
 }
 
-// caveats are the node-wide caveats, then those of each of the node's own
-// agents that has one now, by name. Another node's agents are that node's to
-// list.
+// caveats lists node-wide caveats followed by agent caveats in name order.
 func (c caveatSource) caveats() local.CaveatsJSON {
 	out := local.CaveatsJSON{Node: c.nodeCaveats(), Agents: []local.AgentCaveatsJSON{}}
 	for _, a := range c.reg.All() {
-		if a.Profile.Node != "" {
-			continue
-		}
 		if cs := c.agentCaveats(a); len(cs) > 0 {
 			out.Agents = append(out.Agents, local.AgentCaveatsJSON{Agent: a.Profile.Name, Caveats: cs})
 		}
@@ -79,9 +74,9 @@ func (c caveatSource) nodeCaveats() []local.CaveatJSON {
 	if c.cannotConfine != nil {
 		out = append(out, local.CaveatJSON{
 			Key:    "cannot-confine",
-			Title:  "This node cannot confine agents",
-			Means:  fmt.Sprintf("No agent here is started confined (%v): a task's agent runs unconfined, a task with a secret to inject is refused, and an agent in auto or skip mode is asked as in ask mode.", c.cannotConfine),
-			Remedy: "Run pao where it can confine, which needs unprivileged user namespaces, and restart it.",
+			Title:  "This node cannot sandbox agents",
+			Means:  fmt.Sprintf("This node cannot sandbox (%v), so it starts only a configured agent whose own file sets unconfined: true, and no other agent, temporary agent or task one-off.", c.cannotConfine),
+			Remedy: "Run pao where it can sandbox, which needs unprivileged user namespaces, and restart it.",
 		})
 	}
 	return out
@@ -101,8 +96,8 @@ func (c caveatSource) agentCaveats(a registry.AgentView) []local.CaveatJSON {
 		out = append(out, local.CaveatJSON{
 			Key:    "unconfined",
 			Title:  "Runs unconfined",
-			Means:  "Its session was not started confined, so it sees every file the node's user sees, pao's state included, and nothing holds its network traffic to its own proxy.",
-			Remedy: "An agent in auto or skip mode, a task's agent and a recipe's agent with a system policy start confined where the node can confine; otherwise the gate is its only control.",
+			Means:  "Its session was not started in the sandbox, so it sees every file the node's user sees, pao's state included, and nothing holds its network traffic to its own proxy.",
+			Remedy: "Take unconfined out of its file and restart it: every other agent starts in the sandbox where the node can sandbox; otherwise the gate is its only control.",
 		})
 	}
 	switch c.mode(a.Profile.Name) {

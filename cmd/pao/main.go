@@ -23,7 +23,6 @@ type CLI struct {
 	Run      RunCmd      `cmd:"" help:"Run the node daemon."`
 	Chat     ChatCmd     `cmd:"" help:"Talk to agents through the node's local channel."`
 	Message  MessageCmd  `cmd:"" help:"Send one message to an agent as the operator, without waiting for its answer."`
-	Mesh     MeshCmd     `cmd:"" help:"This node's place in a mesh: its key and the nodes it trusts."`
 	Recipes  RecipesCmd  `cmd:"" help:"Recipes that temporary agents are spawned from."`
 	Spawn    SpawnCmd    `cmd:"" help:"Start a temporary agent from a recipe."`
 	Kill     KillCmd     `cmd:"" help:"Tear a temporary agent down, harvesting its outputs first."`
@@ -31,7 +30,7 @@ type CLI struct {
 	Agents   AgentsCmd   `cmd:"" help:"List the temporary agents and their status flags; with --all the configured agents too."`
 	Stream   StreamCmd   `cmd:"" help:"Bind an agent's output to a channel, or clear the binding."`
 	Bindings StandingCmd `cmd:"" help:"Standing bindings: which destinations follow an agent's output or stderr."`
-	Watch    WatchCmd    `cmd:"" help:"Follow an agent's output on demand, here or on another node."`
+	Watch    WatchCmd    `cmd:"" help:"Follow an agent's output on demand."`
 	Attach   AttachCmd   `cmd:"" help:"Attach to an agent's terminal on this node; detach to leave it running."`
 	View     ViewCmd     `cmd:"" help:"Pause, resume or backtrack the view of an agent's output."`
 	Log      LogCmd      `cmd:"" help:"Pause or resume an agent's log channel."`

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
@@ -63,6 +64,7 @@ func TestALogChannelIsNoAgentsDefaultAndNoOnesPermissionChannel(t *testing.T) {
 	logs := func() map[string]string { return map[string]string{"logs": "a"} }
 	d := newDefaultsAPI(store, logChs, resolve)
 	d.logs = logs
+	d.by, d.auth = command.By{Person: "alice", Operator: true}, allowAll{}
 	ctx := context.Background()
 	_, err = d.SetDefault(ctx, "logs", "b")
 	require.ErrorIs(t, err, local.ErrBadRequest)

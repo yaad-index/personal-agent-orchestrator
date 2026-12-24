@@ -77,13 +77,13 @@ func newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, 
 
 // agentAccount names the account each of this node's agents draws on, so the
 // limits its status line reports go to that account's figure (ADR-0110 point
-// 5). An agent of another node, or none by that name, has none.
+// 5).
 func agentAccount(reg interface {
 	Lookup(name string) (core.Profile, core.State, bool)
 }) func(string) (string, bool) {
 	return func(agent string) (string, bool) {
 		p, _, ok := reg.Lookup(agent)
-		if !ok || p.Node != "" {
+		if !ok {
 			return "", false
 		}
 		return p.Account, true

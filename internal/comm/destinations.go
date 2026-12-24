@@ -2,6 +2,7 @@ package comm
 
 import (
 	"log/slog"
+	"slices"
 	"sort"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -60,12 +61,40 @@ func (l *Layer) wide(channel string, m core.Message) []string {
 }
 
 // privately returns the private conversation of each operator bound on the
-// channel, if an operator may see m.
+// channel, if an operator may see m, and those of the channel's owner who is not
+// the operator, if they may see it.
 func (l *Layer) privately(channel string, m core.Message) []string {
-	if !l.readersMay(PolicyOperators, m) {
-		return nil
+	var out []string
+	if l.readersMay(PolicyOperators, m) {
+		out = l.identity.Operators(l.providerOf(channel))
 	}
-	return l.identity.Operators(l.providerOf(channel))
+	if s, ok := l.scopes[channel]; ok && s.Conversation == "" && !l.identity.IsOperator(s.Owner) && l.personMay(s.Owner, m) {
+		for _, c := range l.identity.Senders(s.Owner, l.providerOf(channel)) {
+			if !slices.Contains(out, c) {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// personMay reports whether a person who is not the operator may see m: an
+// agent's words, of an agent they reach (ADR-0012). pao's own messages are the
+// operator's, a gate question among them (ADR-0046 point 4).
+func (l *Layer) personMay(person string, m core.Message) bool {
+	if m.Kind == core.MessageSystemEvent || l.personAllow == nil {
+		return false
+	}
+	ps, err := l.router.Resolve(core.Target{Kind: core.ByName, Value: m.Sender})
+	if err != nil || len(ps) == 0 {
+		return false
+	}
+	for _, p := range ps {
+		if !l.personAllow(person, p) {
+			return false
+		}
+	}
+	return true
 }
 
 // isQuestion reports whether m is a gate question: pao's own message offering

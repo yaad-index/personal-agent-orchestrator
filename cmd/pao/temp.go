@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,7 +36,6 @@ type SpawnCmd struct {
 	Recipe   string   `arg:"" help:"Recipe to spawn from (see 'pao recipes list')."`
 	Name     string   `help:"Name for the agent. Default: generated from the recipe."`
 	Channel  string   `help:"Channel it talks on, and answers on if the channel takes chat. Default: the node's only channel."`
-	On       string   `help:"Node of the mesh to start it on. Default: the node asked."`
 	Tag      []string `help:"A tag for the agent besides its recipe's; repeatable. Each must be a tag the operator's grants reach."`
 	User     string   `help:"The person on the node the agent belongs to. Default: the node's owner."`
 	TakeOver bool     `help:"Take the channel from the agent that answers there, until this one ends, when it is put back. Without it, a channel that has an agent refuses the spawn." name:"take-over"`
@@ -56,7 +54,7 @@ func (c SpawnCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Node: c.On, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed, Mode: c.Mode, Checkout: c.Checkout})
+	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed, Mode: c.Mode, Checkout: c.Checkout})
 	if name != "" {
 		// Even when it did not become ready the agent exists: say its name, so
 		// it can be inspected or killed.
@@ -168,16 +166,12 @@ func (c AgentsCmd) run(w io.Writer) error {
 		if a.LoginIssue != "" {
 			suffix += "\t" + a.LoginIssue
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t-\t%s\t-\t-\t-%s\n", a.Name, a.State, suffix); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t-\t%s\t-\t-%s\n", a.Name, a.State, suffix); err != nil {
 			return err
 		}
 	}
 	for _, a := range agents {
-		node := a.Node
-		if node == "" {
-			node = "-"
-		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Recipe, a.Channel, node, staleMark(a.Stale)); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Recipe, a.Channel, staleMark(a.Stale)); err != nil {
 			return err
 		}
 	}
@@ -204,7 +198,6 @@ type HarvestsCmd struct {
 // HarvestsListCmd lists harvests, newest first.
 type HarvestsListCmd struct {
 	NodeFlags
-	On     string `help:"Node of the mesh to list the harvests of. Default: the node asked."`
 	Recipe string `help:"Only the harvests of agents spawned from this recipe: what 'pao spawn --seed' may continue."`
 }
 
@@ -220,12 +213,10 @@ func (c HarvestsListCmd) run(w io.Writer) error {
 	defer cancel()
 	var hs []harvest.Manifest
 	switch {
-	case c.Recipe != "" && c.On != "":
-		return errors.New("--recipe lists the node asked: a seed is a harvest of the node the agent is spawned on")
 	case c.Recipe != "":
 		hs, err = cl.Lineage(ctx, c.Recipe)
 	default:
-		hs, err = cl.Harvests(ctx, c.On)
+		hs, err = cl.Harvests(ctx)
 	}
 	if err != nil {
 		return err

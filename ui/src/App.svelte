@@ -11,7 +11,6 @@
   import Skills from "./pages/Skills.svelte";
   import Recipes from "./pages/Recipes.svelte";
   import RecipeView from "./pages/RecipeView.svelte";
-  import Nodes from "./pages/Nodes.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
   import TagDialog from "./components/TagDialog.svelte";
@@ -259,8 +258,6 @@
       <Recipes onLost={lost} />
     {:else if page.startsWith("recipes/")}
       {#key page}<RecipeView name={decodeURIComponent(page.slice("recipes/".length))} onLost={lost} />{/key}
-    {:else if page === "nodes"}
-      <Nodes onLost={lost} />
     {:else if page === "profiles"}
       <Profiles onLost={lost} />
     {:else if page === "profiles/new"}

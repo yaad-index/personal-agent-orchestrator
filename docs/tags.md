@@ -31,8 +31,7 @@ tags:
 - **An agent reaches a tool by carrying a tag** whose bundle lists it, by the tool's pao-side name `<server>__<tool>`, or `exec` for pao's exec tool. No grant gives an agent a tool; `pao access grant agent:… --tool-tag …` is refused, and says which tag to put on the agent instead. What an agent carries depends on the agent:
   - a configured agent: the tags in its file;
   - a temporary agent: its recipe's tags and its spawn's extra tags;
-  - a one-off: while it works its task, its recipe's tags and its task's, every one of which the task's owner held when it was started (ADR-0068). Before it has a task, and once the task is no longer its, it carries nothing;
-  - an agent on another node: nothing here.
+  - a one-off: while it works its task, its recipe's tags and its task's, every one of which the task's owner held when it was started (ADR-0068). Before it has a task, and once the task is no longer its, it carries nothing.
 
   A configured agent's tags are read at start, so an edit to its file applies when it is restarted. To change the tags of an agent while it runs, configured or temporary, use `pao agent tags <name> --add <tag> --remove <tag>` (ADR-0068). The change applies from the agent's next call, without a restart:
   - for a configured agent, it is written to the agent's file, held to the same checks as a save from the UI, so a restart keeps it;
@@ -64,7 +63,7 @@ A tag's groups are danger groups like the node's ([permissions.md](permissions.m
 
 A tag no longer holds deny and ask rules. A configuration that still gives a tag a `policy:` is refused at start; `pao config migrate <config>` turns each tag's rules into red groups, `denied` and `asked`, so what was refused or asked is asked in every mode, and keeps the original beside it as `.pre-0114`. To refuse a call outright, put a deny rule in the node's policy file ([tasks.md](tasks.md), "Running unattended").
 
-The registry is read at start: a change to it applies when pao restarts. Reloading it in place is not built yet ([#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507)).
+Use [`pao reload`](running.md#reloading-the-configuration) after editing the tag registry. Settings read on each call take effect on the next call. Mounts and other launch settings take effect the next time the agent starts.
 
 ### An MCP server
 
@@ -327,7 +326,7 @@ An agent whose tags mount folders also has them listed in its instructions file,
 <!-- pao:mounts:begin -->
 <!-- Written by pao from this agent's tags. Edits inside this block are replaced. -->
 
-These folders are mounted in your working directory by your tags. Reach them only at these paths, relative to your working directory: they are not at any other path.
+These folders are mounted in your working directory by your tags. Reach them at these paths, relative to your working directory.
 
 - `docs/ref/`: read-only
 - `vault/`: read-write

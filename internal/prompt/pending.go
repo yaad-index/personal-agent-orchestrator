@@ -88,7 +88,6 @@ type Pending struct {
 	notify gate.Notifier
 
 	mu      sync.Mutex
-	node    string
 	seq     int
 	waiting map[string]*entry
 	now     func() time.Time
@@ -98,13 +97,6 @@ type Pending struct {
 // NewPending returns a Pending that announces through notify.
 func NewPending(notify gate.Notifier) *Pending {
 	return &Pending{notify: notify, waiting: make(map[string]*entry), now: time.Now}
-}
-
-// SetNode prefixes question ids with the node's id.
-func (p *Pending) SetNode(id string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.node = id
 }
 
 // OnSettled has settled told of each question's agent as the question stops
@@ -121,9 +113,6 @@ func (p *Pending) Ask(ctx context.Context, q Question) error {
 	p.mu.Lock()
 	p.seq++
 	id := fmt.Sprintf("p%d", p.seq)
-	if p.node != "" {
-		id = p.node + "." + id
-	}
 	text, actions := render(id, q)
 	e := &entry{q: q, waiting: Waiting{ID: id, Agent: q.Agent, Text: text, Asked: p.now()}, done: make(chan error, 1)}
 	p.waiting[id] = e

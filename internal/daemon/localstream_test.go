@@ -11,10 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
-	pb "github.com/yaad-index/personal-agent-orchestrator/internal/mesh/meshpb"
 )
 
 func appendLine(t *testing.T, n *node, agent, line string) {
@@ -97,68 +93,4 @@ func TestTheStreamRoutesNeedTheToken(t *testing.T) {
 			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s %s with %q", c.method, c.path, auth)
 		}
 	}
-}
-
-func TestTheMasterSetsTheViewOfAnAgentOnAnotherNode(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", nil, nil)
-	b := f.startWith(t, "n-b", map[string]string{"bee": ""}, nil)
-	directoryHas(t, a, "n-b", 1)
-	ctx := context.Background()
-
-	_, err := a.client.Post(ctx, "human", "hi", "name", "bee")
-	require.NoError(t, err)
-	assert.Equal(t, "echo: [human]: hi", b.next(t).Text, "its output is on its own node's channel")
-
-	require.NoError(t, a.client.SetStream(ctx, "bee", "local", 2), "the master names it by agent, not by node")
-	appendLine(t, b, "bee", `{"type":"assistant","uuid":"tc1","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}`)
-	assert.Contains(t, b.next(t).Text, "tool Bash", "the node renders at the level the master set")
-
-	require.NoError(t, a.client.View(ctx, "bee", "pause", 0, 0))
-	_, err = a.client.Post(ctx, "human", "held", "name", "bee")
-	require.NoError(t, err)
-	quiet(t, b, 400*time.Millisecond, "paused on its node")
-	require.NoError(t, a.client.View(ctx, "bee", "resume", 0, 0))
-	assert.Equal(t, "echo: [human]: held", b.next(t).Text)
-
-	require.NoError(t, a.client.View(ctx, "bee", "backtrack", 2, 3))
-	assert.Contains(t, b.next(t).Text, "bee, the last")
-
-	err = a.client.SetStream(ctx, "bee", "nowhere", 1)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "400", "the node's refusal keeps its meaning")
-	err = a.client.SetStream(ctx, "ghost", "local", 1)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "404")
-	err = b.client.SetStream(ctx, "bee", "", 0)
-	require.NoError(t, err, "an agent of its own node is controlled there, with no master")
-}
-
-func TestANodeKeepsAViewForItsViewerAndTheMasterIsTheOneItNames(t *testing.T) {
-	f, _, _ := meshWithRecipes(t)
-	ctx := context.Background()
-	node := asMaster(t, f, "n-b")
-
-	_, err := node.SetStream(ctx, &pb.StreamRequest{RequestId: "s1", Agent: "bee", Channel: "local", Level: 2, Viewer: "alice"})
-	require.NoError(t, err)
-	_, err = node.View(ctx, &pb.ViewRequest{RequestId: "v1", Viewer: "bob", Agent: "bee", Action: pb.ViewAction_VIEW_ACTION_PAUSE})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "bob cannot pause alice's view")
-	_, err = node.View(ctx, &pb.ViewRequest{RequestId: "v2", Viewer: "alice", Agent: "bee", Action: pb.ViewAction_VIEW_ACTION_PAUSE})
-	require.NoError(t, err)
-	_, err = node.View(ctx, &pb.ViewRequest{RequestId: "v3", Viewer: "alice", Agent: "bee", Action: pb.ViewAction_VIEW_ACTION_RESUME})
-	require.NoError(t, err)
-	_, err = node.View(ctx, &pb.ViewRequest{RequestId: "v4", Viewer: "alice", Agent: "bee"})
-	assert.Equal(t, codes.InvalidArgument, status.Code(err), "an action is required")
-
-	_, err = node.SetStream(ctx, &pb.StreamRequest{RequestId: "s2", Agent: "ghost", Channel: "local"})
-	assert.Equal(t, codes.NotFound, status.Code(err))
-	_, err = node.SetStream(ctx, &pb.StreamRequest{RequestId: "s3", Agent: "bee", Channel: "nowhere"})
-	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-}
-
-func TestAViewRequestForAnAgentNoNodeHoldsIsNotFound(t *testing.T) {
-	_, _, b := meshWithRecipes(t)
-	err := b.client.View(context.Background(), "nobody", "pause", 0, 0)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "404")
 }

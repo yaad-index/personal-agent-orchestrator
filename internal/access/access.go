@@ -18,12 +18,16 @@ const (
 	KindOperator Kind = iota + 1
 	// KindAgent is an agent acting on its own account.
 	KindAgent
+	// KindPerson is a person who is not acting as the operator: a human subject
+	// of the matrix with its own row and the same default of no access
+	// (ADR-0012 point 1).
+	KindPerson
 )
 
 // Subject is who is asking.
 type Subject struct {
 	Kind Kind
-	// Name is the agent's name for KindAgent.
+	// Name is the agent's name for KindAgent, and the person's for KindPerson.
 	Name string
 }
 
@@ -32,6 +36,9 @@ var Operator = Subject{Kind: KindOperator}
 
 // Agent is the named agent as a requester.
 func Agent(name string) Subject { return Subject{Kind: KindAgent, Name: name} }
+
+// Person is the named person as a requester.
+func Person(name string) Subject { return Subject{Kind: KindPerson, Name: name} }
 
 // Action is what the subject wants to do.
 type Action string
@@ -49,7 +56,7 @@ const (
 	Kill Action = "kill"
 	// ReadHarvest reads a harvested slice (ADR-0006 point 4).
 	ReadHarvest Action = "read_harvest"
-	// Watch reads an agent's rendered output on demand (ADR-0018 point 6), or
+	// Watch reads an agent's rendered output on demand (ADR-0131 point 3), or
 	// changes how it is shown.
 	Watch Action = "watch"
 	// Lifecycle starts, stops or restarts a configured agent (ADR-0007).
@@ -113,13 +120,16 @@ func Allowed(a Authorizer, s Subject, act Action, r Resource) bool {
 	return a.Allow(s, act, r)
 }
 
-// String is the subject as grants name it: "operator", or "agent:<name>".
+// String is the subject as grants name it: "operator", "agent:<name>" or
+// "person:<name>".
 func (s Subject) String() string {
 	switch s.Kind {
 	case KindOperator:
 		return "operator"
 	case KindAgent:
 		return "agent:" + s.Name
+	case KindPerson:
+		return "person:" + s.Name
 	}
 	return ""
 }
@@ -132,7 +142,10 @@ func ParseSubject(v string) (Subject, error) {
 	if name, ok := strings.CutPrefix(v, "agent:"); ok && name != "" && !strings.ContainsAny(name, " \t\n:") {
 		return Agent(name), nil
 	}
-	return Subject{}, fmt.Errorf("subject %q is not \"operator\" or \"agent:<name>\"", v)
+	if name, ok := strings.CutPrefix(v, "person:"); ok && name != "" && !strings.ContainsAny(name, " \t\n:") {
+		return Person(name), nil
+	}
+	return Subject{}, fmt.Errorf("subject %q is not \"operator\", \"agent:<name>\" or \"person:<name>\"", v)
 }
 
 // Grant gives a subject one cell of the matrix (a resource by name) or a tag

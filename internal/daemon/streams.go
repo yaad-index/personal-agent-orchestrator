@@ -30,8 +30,7 @@ var errViewer = errors.New("the stream is for another viewer")
 
 // view is what a node holds about how one agent's output is shown to a viewer
 // (ADR-0008 point 3): the level it is rendered at, whose view it is, and what a
-// pause is holding back. It is local state, reported to the master but never needed
-// from it.
+// pause is holding back.
 type view struct {
 	// delivery pins the binding during a resume or backtrack. Live output
 	// can still join the pause while a channel is slow.
@@ -158,8 +157,7 @@ func (b bindings) Unbind(agent string) {
 }
 
 // streamControl is what binds an agent's output to a channel, sets how it is
-// rendered, and carries a viewer's pause, resume and backtrack. The operator's
-// local routes and the master's commands to a node both come here.
+// rendered, and carries a viewer's pause, resume and backtrack.
 type streamControl struct {
 	formats transcriptReaders
 	layer   *comm.Layer
@@ -171,6 +169,10 @@ type streamControl struct {
 	level int
 	// saved keeps the bindings across a restart; nil keeps none.
 	saved *savedStreams
+	// owners says whose each channel is: a stream kept from before that binds
+	// an agent not of its channel's owner's user is dropped at start (ADR-0128
+	// point 3). Unset, nothing is dropped for it.
+	owners *owners
 }
 
 func (c *streamControl) profile(name string) (core.Profile, error) {

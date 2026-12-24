@@ -4,7 +4,8 @@ This is pao's model in one page, as it is built. Each section points to the page
 
 ## A node, its operator and its people
 
-A *node* is one pao process on one machine, with its configuration, its state directory and the agents it runs. Several nodes can form a *mesh*, with one master. A message to an agent on another node goes through the mesh, and `pao watch` follows an agent's output from another node. The mesh is set with `mesh_file`, `mesh_listen` and `mesh_key` (`pao mesh keygen`, `pao mesh show`, `pao mesh status`). The Nodes page in the UI shows it.
+A *node* is one independent pao process with its own agents, configuration and state. Connect to the instance running the agent you want to use. Agent names, tags, message IDs and gate questions are local to that instance. [Section 7 of the plan](https://github.com/yaad-index/personal-agent-orchestrator/blob/6f567efe5116aeed48a553f3fd31369a565bbf17/docs/design/simplification-plan.md#7-several-machines-without-a-mesh) describes future coordination through shared tasks.
+
 
 The *operator* is whoever holds the node's token: the command line, the API and the management UI act as the operator. The operator acts for the node's *owner*, the person named `owner` in `pao.yaml`.
 
@@ -40,14 +41,14 @@ A **tag** is how anything is given to an agent ([tags.md](tags.md)). A tag's bun
 
 - **tools**: an MCP server's tools, by their pao-side names `<server>__<tool>`, or pao's `exec` tool;
 - **skills**: instruction files its agents read when the work calls for them;
-- **folders** a confined agent sees, and a **memory folder** that outlives each agent ([permissions.md](permissions.md#a-tags-folders));
+- **folders** a sandboxed agent sees, and a **memory folder** that outlives each agent ([permissions.md](permissions.md#a-tags-folders));
 - **hosts**: those an `exec` block reaches ([commands.md](commands.md)) and those the agent's own ssh reaches;
 - **danger groups**, which raise the level of what it gives;
 - a **mode**, which an agent carrying the tag can't be looser than.
 
 An agent *carries* tags: a configured agent the ones in its file, a temporary agent its recipe's and its spawn's, a one-off its recipe's and its task's. A tag named after a person is that person's *owner tag* and marks the agent as theirs. `pao agent tags` changes what a running agent carries, from its next call.
 
-A **grant** lets a subject, the operator or an agent, reach agents (by name or by a tag they carry) or tools (by a tag, or one of pao's own tools by its name). `pao access grant` and the People page's Access tab set them. An agent may give another agent only tags it holds: it carries the tag and has a grant reaching agents that carry it.
+A **grant** lets a subject, the operator, a person who is not the operator (`person:<name>`) or an agent, reach agents (by name or by a tag they carry) or tools (by a tag, or one of pao's own tools by its name). `pao access grant` and the People page's Access tab set them. An agent may give another agent only tags it holds: it carries the tag and has a grant reaching agents that carry it.
 
 ## The gate
 
@@ -59,7 +60,7 @@ Every tool call an agent makes goes through pao's gate before it runs ([permissi
 - An agent's own working directory and inbox are its own: its file tools run there unasked.
 - A question goes to the operator, on their channel and on the Approvals page. "Always" remembers an allow, which the Approvals page can take back. An unanswered question is denied after `gate.ask_timeout`.
 
-**Confinement** is the fence behind the gate. A confined agent sees only its own working directory and what it needs to run, and reaches the network only through its own proxy. A task's one-off, and an agent in auto or skip mode, run confined.
+**The sandbox** is the fence behind the gate. A sandboxed agent sees only its own working directory and what it needs to run, and reaches the network only through its own proxy. Every agent runs sandboxed, whatever its mode, unless its own file sets `unconfined: true` ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)). A node that cannot sandbox starts only agents set so.
 
 ## Tasks and triggers
 

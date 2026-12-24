@@ -16,6 +16,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -66,7 +67,7 @@ func newStreamRig(t *testing.T) *streamRig {
 	r := &streamRig{transcript: filepath.Join(dir, "bee.jsonl"), local: &recChannel{name: "local"}, other: &recChannel{name: "chat"}}
 	require.NoError(t, os.WriteFile(r.transcript, nil, 0o600))
 	r.reg = registry.New()
-	require.NoError(t, r.reg.Add(core.Profile{Name: "bee", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}))
+	require.NoError(t, r.reg.Add(core.Profile{Name: "bee", User: "alice", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}))
 	st, err := msgstore.Open(filepath.Join(dir, "m.db"), 100)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
@@ -269,19 +270,6 @@ func TestBacktrackRefusesWhatItCannotShow(t *testing.T) {
 	assert.True(t, strings.Contains(strings.Join(r.local.texts(), ""), "nothing to show"), "an empty past is said so")
 }
 
-func TestWhatANodeReportsOfAStreamIsItsChannelLevelAndViewer(t *testing.T) {
-	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, "alice"))
-	src := registrySource{reg: r.reg, layer: r.layer, views: r.sc.views}
-	snap := src.Snapshot()
-	require.Len(t, snap, 1)
-	require.Len(t, snap[0].GetBindings(), 1)
-	b := snap[0].GetBindings()[0]
-	assert.Equal(t, "chat", b.GetChannel())
-	assert.Equal(t, int32(3), b.GetLevel())
-	assert.Equal(t, "alice", b.GetViewer())
-}
-
 func TestLettingABindingGoDropsItsView(t *testing.T) {
 	r := newStreamRig(t)
 	require.NoError(t, r.sc.SetStream("bee", "chat", 3, "alice"))
@@ -296,7 +284,7 @@ func TestLettingABindingGoDropsItsView(t *testing.T) {
 
 func TestTheOperatorsStreamIsTheOperatorsViewAndAViewerMismatchIsAConflict(t *testing.T) {
 	r := newStreamRig(t)
-	api := streamAPI{streams: r.sc}
+	api := streamAPI{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}, node: "alice"}}
 	require.NoError(t, api.SetStream(context.Background(), "bee", "chat", 2))
 	_, viewer := r.sc.views.info("bee")
 	assert.Equal(t, operatorViewer, viewer, "the view is the operator's, so no one else's control takes")

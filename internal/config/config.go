@@ -29,7 +29,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh"
 )
 
 // Orchestrator is the node-level config. Sources, channels, routing and
@@ -112,18 +111,6 @@ type Orchestrator struct {
 	// path is resolved against the directory of the orchestrator config.
 	// Empty means the node keeps none.
 	Skills string `yaml:"skills"`
-	// MeshFile is the mesh document: the list of nodes in the mesh, the same on
-	// every node (ADR-0017 point 9). Empty means this node is not part of a mesh.
-	// A relative path is resolved against the directory of the orchestrator config.
-	MeshFile string `yaml:"mesh_file"`
-	// MeshListen is the host:port this node accepts other nodes on. Required when
-	// MeshFile is set. Unlike the local channel it is meant to be reached from
-	// other machines, so it is not limited to loopback.
-	MeshListen string `yaml:"mesh_listen"`
-	// MeshKey is this node's private key, created by `pao mesh keygen`. Default:
-	// mesh.key in the state dir. A relative path is resolved against the directory
-	// of the orchestrator config.
-	MeshKey string `yaml:"mesh_key"`
 	// Gate configures the approval gate (ADR-0004).
 	Gate Gate `yaml:"gate"`
 	// Temp configures temporary agents (ADR-0006).
@@ -1283,8 +1270,6 @@ const (
 type Config struct {
 	Orchestrator Orchestrator
 	Profiles     []core.Profile
-	// Mesh is the mesh document, nil when the node is not part of a mesh.
-	Mesh *mesh.Document
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -1300,16 +1285,11 @@ func CheckTagName(t string) error {
 
 // Load reads the orchestrator config at path and every profile in its
 // profiles directory.
-func Load(path string) (*Config, error) { return load(path, true, nil) }
-
-// LoadWithoutMesh is Load without reading or checking the mesh document. It is
-// for the command that creates this node's key, which has to run before the node
-// can be listed in a mesh document that names its key.
-func LoadWithoutMesh(path string) (*Config, error) { return load(path, false, nil) }
+func Load(path string) (*Config, error) { return load(path, nil) }
 
 // load reads the configuration. A non-nil override stands in for the managed
 // file's content, to check a change before it is written.
-func load(path string, withMesh bool, override *Managed) (*Config, error) {
+func load(path string, override *Managed) (*Config, error) {
 	var o Orchestrator
 	if err := decodeFile(path, &o); err != nil {
 		return nil, err
@@ -1446,11 +1426,6 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	if o.Skills != "" && !filepath.IsAbs(o.Skills) {
 		o.Skills = filepath.Join(filepath.Dir(path), o.Skills)
 	}
-	if o.MeshKey == "" {
-		o.MeshKey = filepath.Join(o.StateDir, "mesh.key")
-	} else if !filepath.IsAbs(o.MeshKey) {
-		o.MeshKey = filepath.Join(filepath.Dir(path), o.MeshKey)
-	}
 	managed, err := readManaged(path, &o, override)
 	if err != nil {
 		return nil, err
@@ -1557,31 +1532,6 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 		return nil, fmt.Errorf("%s: budget.override_for must be positive", path)
 	}
 
-	var meshDoc *mesh.Document
-	if o.MeshFile != "" && !withMesh {
-		if !filepath.IsAbs(o.MeshFile) {
-			o.MeshFile = filepath.Join(filepath.Dir(path), o.MeshFile)
-		}
-	} else if o.MeshFile != "" {
-		if !filepath.IsAbs(o.MeshFile) {
-			o.MeshFile = filepath.Join(filepath.Dir(path), o.MeshFile)
-		}
-		if o.MeshListen == "" {
-			return nil, fmt.Errorf("%s: mesh_listen is required when mesh_file is set", path)
-		}
-		if _, _, err := net.SplitHostPort(o.MeshListen); err != nil {
-			return nil, fmt.Errorf("%s: mesh_listen %q must be host:port", path, o.MeshListen)
-		}
-		var err error
-		if meshDoc, err = mesh.LoadDocument(o.MeshFile); err != nil {
-			return nil, err
-		}
-		if _, ok := meshDoc.Entry(o.Node); !ok {
-			return nil, fmt.Errorf("%s: this node (%q) is not in the mesh document %s", path, o.Node, o.MeshFile)
-		}
-	} else if o.MeshListen != "" {
-		return nil, fmt.Errorf("%s: mesh_listen is set but mesh_file is not", path)
-	}
 	dir := o.ProfilesDir
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(filepath.Dir(path), dir)
@@ -1610,7 +1560,7 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 	if err := checkMounts(path, &o); err != nil {
 		return nil, err
 	}
-	cfg := &Config{Orchestrator: o, Mesh: meshDoc}
+	cfg := &Config{Orchestrator: o}
 	seen := make(map[string]string)
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -1641,7 +1591,11 @@ func load(path string, withMesh bool, override *Managed) (*Config, error) {
 			return nil, fmt.Errorf("%s: tags.%s: %s defines an agent of that name; a tag may not reuse an agent's name", path, name, f)
 		}
 	}
-	if err := checkBindings(path, &cfg.Orchestrator, seen); err != nil {
+	users := make(map[string]string, len(cfg.Profiles))
+	for _, p := range cfg.Profiles {
+		users[p.Name] = p.User
+	}
+	if err := checkBindings(path, &cfg.Orchestrator, seen, users); err != nil {
 		return nil, err
 	}
 	for _, p := range cfg.Profiles {
@@ -1680,7 +1634,7 @@ func CheckLogChannel(p core.Profile, chs []Channel, others []core.Profile) error
 
 // checkBindings validates the standing bindings against the node's agents,
 // channels and admitted groups, and fills in their defaults.
-func checkBindings(path string, o *Orchestrator, agents map[string]string) error {
+func checkBindings(path string, o *Orchestrator, agents map[string]string, users map[string]string) error {
 	k := BindingKnown{
 		Agent:    func(name string) bool { return agents[name] != "" },
 		Groups:   map[string]bool{},
@@ -1702,6 +1656,9 @@ func checkBindings(path string, o *Orchestrator, agents map[string]string) error
 			return fmt.Errorf("%s: %w", at, err)
 		}
 		b := o.Bindings[i]
+		if err := CheckBindingOwner(b, users[b.Agent], o.Channels, o.Owner); err != nil {
+			return fmt.Errorf("%s: %w", at, err)
+		}
 		key := b.Key()
 		if prev, dup := seen[key]; dup {
 			return fmt.Errorf("%s: agent %q is already bound to %s at bindings[%d]", at, b.Agent, b.To, prev)
@@ -1753,6 +1710,50 @@ func CheckBinding(b *Binding, k BindingKnown) error {
 		return fmt.Errorf("prefix is longer than %d characters", MaxPrefix)
 	case strings.ContainsAny(b.Prefix, "\r\n"):
 		return fmt.Errorf("prefix is one line")
+	}
+	return nil
+}
+
+// DestinationOwner is the person a binding's destination belongs to: the owner
+// of the channel an admitted group or a named topic is in, the subject whose
+// private conversation it is, or the node's owner for the node's own channel.
+// ok is false where the destination belongs to no one this node knows.
+func DestinationOwner(d Destination, chs []Channel, nodeOwner string) (owner string, ok bool) {
+	switch d.Kind {
+	case DestGroup:
+		for _, c := range chs {
+			for _, g := range c.Groups {
+				if slices.Contains(g.Names(), d.Name) {
+					return c.Owner, c.Owner != ""
+				}
+			}
+		}
+	case DestPrivate:
+		return d.Name, d.Name != ""
+	case DestChannel:
+		if reservedChannelNames[d.Name] {
+			return nodeOwner, nodeOwner != ""
+		}
+	}
+	return "", false
+}
+
+// CheckBindingOwner checks that a binding names an agent of the person its
+// destination belongs to: a destination follows only its owner's own agents.
+// user is the agent's user.
+func CheckBindingOwner(b Binding, user string, chs []Channel, nodeOwner string) error {
+	d, err := ParseDestination(b.To)
+	if err != nil {
+		return err
+	}
+	owner, ok := DestinationOwner(d, chs, nodeOwner)
+	switch {
+	case !ok && d.Kind == DestChannel:
+		return fmt.Errorf("%s belongs to the node's owner, and the node has none: set owner in the config", d)
+	case !ok:
+		return fmt.Errorf("%s belongs to no one", d)
+	case user != owner:
+		return fmt.Errorf("%s is %s's and agent %q is %s's: a destination follows only its owner's own agents", d, owner, b.Agent, user)
 	}
 	return nil
 }

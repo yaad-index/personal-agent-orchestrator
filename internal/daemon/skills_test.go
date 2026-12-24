@@ -380,12 +380,6 @@ func TestOnlyARunningAgentOfThisNodeIsRefreshed(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(p.Workdir, ".pao"), "stopped: its next start delivers")
 	r.refresh(context.Background(), "nobody")
 
-	remote := skilled("b", "", "books")
-	remote.Workdir, remote.Node = t.TempDir(), "n2"
-	require.NoError(t, reg.Add(remote))
-	require.NoError(t, reg.SetState("b", core.Running))
-	r.refresh(context.Background(), "b")
-	assert.NoDirExists(t, filepath.Join(remote.Workdir, ".pao"), "another node's agent is its node's to deliver to")
 }
 
 func TestATagChangeDeliversTheAgentsSkillsAtOnce(t *testing.T) {

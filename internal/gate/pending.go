@@ -65,7 +65,6 @@ type Pending struct {
 	notify Notifier
 
 	mu      sync.Mutex
-	node    string
 	seq     int
 	waiting map[string]chan Answer
 	// asked are the waiting questions themselves, for a surface that lists
@@ -89,22 +88,6 @@ func NewPending(notify Notifier) *Pending {
 	return &Pending{notify: notify, waiting: make(map[string]chan Answer), asked: make(map[string]Waiting), now: time.Now}
 }
 
-// SetNode makes the questions asked from now on carry this node's id, "<node>.q3"
-// (ADR-0017, G2), so an answer that reaches the master can be sent to the node that
-// asked. Without it, as on a node that is not in a mesh, an id is "q3".
-func (p *Pending) SetNode(id string) {
-	p.mu.Lock()
-	p.node = id
-	p.mu.Unlock()
-}
-
-// Node returns the node id the questions carry, or "" when they carry none.
-func (p *Pending) Node() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.node
-}
-
 // OnSettled has settled told of each question's agent as the question stops
 // waiting, however it ends: as it is answered, before it leaves List, and
 // again once its asker has the answer or gives up. settled must not call back
@@ -122,9 +105,6 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 	p.mu.Lock()
 	p.seq++
 	id := fmt.Sprintf("q%d", p.seq)
-	if p.node != "" {
-		id = p.node + "." + id
-	}
 	ch := make(chan Answer, 1)
 	p.waiting[id] = ch
 	settled := p.settled
@@ -229,7 +209,7 @@ func outcome(a Answer) string {
 }
 
 // Answer delivers the operator's answer to the question with the given id, in the
-// form it was asked: another node's question is not found here.
+// form it was asked.
 func (p *Pending) Answer(id string, ans Answer) error {
 	p.mu.Lock()
 	ch, ok := p.waiting[id]

@@ -1,6 +1,8 @@
 # ADR 0039: pao is the orchestrator; every external capability is a swappable driver
 
-**Status:** Partially implemented
+**Status:** Superseded by ADR-0130
+
+**Superseded-by:** [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md).
 
 ## Context
 

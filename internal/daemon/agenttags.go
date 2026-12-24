@@ -58,9 +58,6 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 	if !ok {
 		return nil, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
 	}
-	if p.Node != "" {
-		return nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q runs on node %s; change its tags there", name, p.Node)}
-	}
 	if a.memory != nil {
 		// Refused before anything is written: the tags it would carry give it
 		// one memory folder at most (ADR-0116 point 4).

@@ -314,80 +314,6 @@ func TestAProfileMayNotBeNamedLikePao(t *testing.T) {
 	}
 }
 
-const meshFp1 = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
-const meshFp2 = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
-
-func meshSetup(t *testing.T, node, orch, doc string) string {
-	t.Helper()
-	path := setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup})
-	dir := filepath.Dir(path)
-	write(t, path, "node: "+node+"\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+orch)
-	if doc != "" {
-		write(t, filepath.Join(dir, "mesh.yaml"), doc)
-	}
-	return path
-}
-
-const meshDoc = "master: n1\nnodes:\n  - id: n1\n    addr: 10.0.0.1:7745\n    fingerprint: " + meshFp1 + "\n  - id: n2\n    addr: 10.0.0.2:7745\n    fingerprint: " + meshFp2 + "\n"
-
-func TestAMeshIsLoadedAlongsideTheConfig(t *testing.T) {
-	path := meshSetup(t, "n1", "mesh_file: mesh.yaml\nmesh_listen: 0.0.0.0:7745\n", meshDoc)
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	require.NotNil(t, cfg.Mesh)
-	assert.Len(t, cfg.Mesh.Nodes, 2)
-	assert.Equal(t, filepath.Join(filepath.Dir(path), "mesh.yaml"), cfg.Orchestrator.MeshFile, "a relative path is resolved against the config")
-	assert.Equal(t, "0.0.0.0:7745", cfg.Orchestrator.MeshListen, "the mesh listener is for other machines: not limited to loopback")
-	assert.Equal(t, filepath.Join(filepath.Dir(path), "state", "mesh.key"), cfg.Orchestrator.MeshKey, "by default the key lives in the state dir")
-}
-
-func TestAConfigWithoutAMeshFileIsASingleNode(t *testing.T) {
-	cfg, err := Load(meshSetup(t, "n1", "", ""))
-	require.NoError(t, err)
-	assert.Nil(t, cfg.Mesh)
-}
-
-func TestMeshSettingsMustBeConsistent(t *testing.T) {
-	cases := map[string]struct{ orch, doc, want string }{
-		"file without listen":  {"mesh_file: mesh.yaml\n", meshDoc, "mesh_listen is required"},
-		"listen without file":  {"mesh_listen: 0.0.0.0:7745\n", "", "mesh_file is not"},
-		"bad listen":           {"mesh_file: mesh.yaml\nmesh_listen: nowhere\n", meshDoc, "host:port"},
-		"this node not listed": {"mesh_file: mesh.yaml\nmesh_listen: 0.0.0.0:7745\n", "master: n2\nnodes:\n  - id: n2\n    addr: h:1\n    fingerprint: " + meshFp2 + "\n", `this node ("n1") is not in the mesh document`},
-		"missing document":     {"mesh_file: gone.yaml\nmesh_listen: 0.0.0.0:7745\n", "", "gone.yaml"},
-		"invalid document":     {"mesh_file: mesh.yaml\nmesh_listen: 0.0.0.0:7745\n", "master: n1\nnodes: []\n", "lists no nodes"},
-	}
-	for name, c := range cases {
-		_, err := Load(meshSetup(t, "n1", c.orch, c.doc))
-		require.Error(t, err, name)
-		assert.ErrorContains(t, err, c.want, name)
-	}
-}
-
-func TestLoadWithoutMeshDoesNotNeedTheNodeToBeListedYet(t *testing.T) {
-	// The command that creates the node's key runs before the node can be in a
-	// document that names its key.
-	path := meshSetup(t, "n3", "mesh_file: mesh.yaml\nmesh_listen: 0.0.0.0:7745\n", meshDoc)
-	_, err := Load(path)
-	require.Error(t, err, "n3 is not in the document")
-	cfg, err := LoadWithoutMesh(path)
-	require.NoError(t, err)
-	assert.Equal(t, "n3", cfg.Orchestrator.Node)
-	assert.Nil(t, cfg.Mesh, "it did not read the document")
-	assert.Equal(t, filepath.Join(filepath.Dir(path), "mesh.yaml"), cfg.Orchestrator.MeshFile)
-
-	path = meshSetup(t, "n3", "mesh_file: nowhere.yaml\nmesh_listen: 0.0.0.0:7745\n", "")
-	_, err = LoadWithoutMesh(path)
-	assert.NoError(t, err, "a document that is not there yet is not an error for keygen")
-}
-
-func TestMeshKeyAndFileResolution(t *testing.T) {
-	path := meshSetup(t, "n1", "mesh_file: /abs/mesh.yaml\nmesh_listen: 0.0.0.0:7745\nmesh_key: keys/n1.key\n", "")
-	cfg, err := LoadWithoutMesh(path)
-	require.NoError(t, err)
-	assert.Equal(t, "/abs/mesh.yaml", cfg.Orchestrator.MeshFile)
-	assert.Equal(t, filepath.Join(filepath.Dir(path), "keys", "n1.key"), cfg.Orchestrator.MeshKey)
-}
-
 func channelsConfig(t *testing.T, channels string) (string, error) {
 	t.Helper()
 	dir := t.TempDir()
@@ -557,19 +483,19 @@ func TestTheSameGroupMayBeListedOnTwoChannels(t *testing.T) {
 	require.NoError(t, err)
 }
 
-const bindingsHead = "level: 2\nproviders:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: alice\n    target: \"-5\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\nbindings:\n"
+const bindingsHead = "level: 2\nowner: op\nproviders:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: op\n    target: \"-5\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\nbindings:\n"
 
 func TestBindingsAreLoadedWithTheirDefaults(t *testing.T) {
 	path, err := channelsConfig(t, bindingsHead+
 		"  - agent: a\n    to: group:team\n"+
-		"  - agent: a\n    stream: stdout\n    to: private:alice@chat\n    level: 3\n    prefix: \"TA:\"\n"+
+		"  - agent: a\n    stream: stdout\n    to: private:op@chat\n    level: 3\n    prefix: \"TA:\"\n"+
 		"  - agent: a\n    to: channel:local\n    level: 1\n")
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, []Binding{
 		{Agent: "a", Stream: "stdout", To: "group:team", Level: 2},
-		{Agent: "a", Stream: "stdout", To: "private:alice@chat", Level: 3, Prefix: "TA:"},
+		{Agent: "a", Stream: "stdout", To: "private:op@chat", Level: 3, Prefix: "TA:"},
 		{Agent: "a", Stream: "stdout", To: "channel:local", Level: 1},
 	}, cfg.Orchestrator.Bindings, "the stream defaults to stdout and the level to the node's")
 }
@@ -585,13 +511,13 @@ func TestBindingsRejects(t *testing.T) {
 		"unknown kind":       {"  - agent: a\n    to: room:team\n", `kind "room"`},
 		"unknown group":      {"  - agent: a\n    to: group:other\n", `no admitted group is named "other"`},
 		"bad subject":        {"  - agent: a\n    to: private:Al ice\n", "is not a subject name"},
-		"unknown channel":    {"  - agent: a\n    to: private:alice@nope\n", `no channel is named "nope"`},
-		"bad channel":        {"  - agent: a\n    to: private:alice@\n", "is not a channel name"},
+		"unknown channel":    {"  - agent: a\n    to: private:op@nope\n", `no channel is named "nope"`},
+		"bad channel":        {"  - agent: a\n    to: private:op@\n", "is not a channel name"},
 		"channel with convs": {"  - agent: a\n    to: channel:chat\n", `channel "chat" has several conversations`},
 		"negative level":     {"  - agent: a\n    to: group:team\n    level: -1\n", "level must be at least 1"},
 		"long prefix":        {"  - agent: a\n    to: group:team\n    prefix: \"12345678901\"\n", "longer than 10"},
 		"two-line prefix":    {"  - agent: a\n    to: group:team\n    prefix: \"a\\nb\"\n", "one line"},
-		"duplicate":          {"  - agent: a\n    to: private:alice\n  - agent: a\n    to: private:alice\n    level: 3\n", `bindings[1]: agent "a" is already bound to private:alice at bindings[0]`},
+		"duplicate":          {"  - agent: a\n    to: private:op\n  - agent: a\n    to: private:op\n    level: 3\n", `bindings[1]: agent "a" is already bound to private:op at bindings[0]`},
 		"unknown field":      {"  - agent: a\n    to: group:team\n    mode: quiet\n", "mode"},
 		"unknown level word": {"  - agent: a\n    to: group:team\n    level: loud\n", `level must be a number or "log"`},
 	} {
@@ -601,16 +527,32 @@ func TestBindingsRejects(t *testing.T) {
 	}
 }
 
+func TestABindingNamingAnAgentOfAnotherThanItsDestinationsOwnerDoesNotLoad(t *testing.T) {
+	// agent a is op's; the channel, and so its group, is alice's
+	head := strings.Replace(bindingsHead, "    owner: op\n", "    owner: alice\n", 1)
+	for name, c := range map[string]struct{ head, body, want string }{
+		"another's group":         {head, "  - agent: a\n    to: group:team\n", `group:team is alice's and agent "a" is op's`},
+		"another's private":       {bindingsHead, "  - agent: a\n    to: private:alice\n", `private:alice is alice's and agent "a" is op's`},
+		"another's private there": {bindingsHead, "  - agent: a\n    to: private:alice@chat\n", `private:alice@chat is alice's and agent "a" is op's`},
+		"the node's, not op's":    {strings.Replace(bindingsHead, "owner: op\nproviders", "owner: alice\nproviders", 1), "  - agent: a\n    to: channel:local\n", `channel:local is alice's and agent "a" is op's`},
+		"a node with no owner":    {strings.Replace(bindingsHead, "owner: op\nproviders", "providers", 1), "  - agent: a\n    to: channel:local\n", "channel:local belongs to the node's owner, and the node has none"},
+	} {
+		_, err := channelsConfig(t, c.head+c.body)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "bindings[0]: "+c.want, name)
+	}
+}
+
 func TestAStderrBindingIsLoadedBesideAStdoutOneToTheSameDestination(t *testing.T) {
 	path, err := channelsConfig(t, bindingsHead+
-		"  - agent: a\n    to: private:alice\n"+
-		"  - agent: a\n    stream: stderr\n    to: private:alice\n")
+		"  - agent: a\n    to: private:op\n"+
+		"  - agent: a\n    stream: stderr\n    to: private:op\n")
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, []Binding{
-		{Agent: "a", Stream: "stdout", To: "private:alice", Level: 2},
-		{Agent: "a", Stream: "stderr", To: "private:alice"},
+		{Agent: "a", Stream: "stdout", To: "private:op", Level: 2},
+		{Agent: "a", Stream: "stderr", To: "private:op"},
 	}, cfg.Orchestrator.Bindings, "a stderr binding gets no level")
 }
 
@@ -620,7 +562,7 @@ func TestAPrefixOfTenCharactersIsAllowedCountedAsCharacters(t *testing.T) {
 }
 
 func TestParseDestinationRoundTrips(t *testing.T) {
-	for _, s := range []string{"group:team", "private:alice", "private:alice@chat", "channel:local"} {
+	for _, s := range []string{"group:team", "private:op", "private:op@chat", "channel:local"} {
 		d, err := ParseDestination(s)
 		require.NoError(t, err, s)
 		assert.Equal(t, s, d.String())
@@ -808,7 +750,7 @@ func TestASecretsInjectRejects(t *testing.T) {
 }
 
 func TestAGroupsNamedTopicsAreLoadedAndNameDestinations(t *testing.T) {
-	path, err := channelsConfig(t, "providers:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: alice\n    target: \"-5/42\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\n        topics:\n          - id: \"42\"\n            name: games\n"+
+	path, err := channelsConfig(t, "providers:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: op\n    target: \"-5/42\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\n        topics:\n          - id: \"42\"\n            name: games\n"+
 		"bindings:\n  - agent: a\n    to: group:games\n")
 	require.NoError(t, err)
 	cfg, err := Load(path)
@@ -1068,5 +1010,12 @@ func TestUnresponsiveAfterDefaultsAndHasAFloor(t *testing.T) {
 		_, err = Load(path)
 		require.Error(t, err, bad)
 		assert.Contains(t, err.Error(), "tasks.unresponsive_after must be at least 1m")
+	}
+}
+
+func TestRemovedMeshSettingsAreRefused(t *testing.T) {
+	for _, key := range []string{"mesh_file", "mesh_key", "mesh_listen"} {
+		_, err := channelsConfig(t, key+": obsolete\n")
+		require.ErrorContains(t, err, key)
 	}
 }

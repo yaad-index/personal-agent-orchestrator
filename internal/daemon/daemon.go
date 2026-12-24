@@ -44,9 +44,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/directory"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/transport"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
@@ -128,18 +125,19 @@ type Options struct {
 	// BudgetReader builds a metered account's reader; nil builds the reader the
 	// account's config names.
 	BudgetReader func(config.Account) (budget.Reader, error)
-	// MeshListener, when set, replaces listening on the configured mesh address.
-	MeshListener net.Listener
 	// Authorizer is the access seam every surface asks. Nil means the access
 	// matrix read from the grants in the state directory.
 	Authorizer access.Authorizer
 	// Adapters is the table of channel adapters to build configured channels from.
 	// Nil means the adapters compiled into this build.
 	Adapters adapter.Table
-	// Self is the pao binary a task-agent's pane runs to confine it behind the
-	// egress plane (ADR-0049). Empty means the node does not confine: a task
-	// with a secret to inject is refused and other task-agents run unconfined.
+	// Self is the pao binary an agent's pane runs to sandbox it behind the
+	// egress plane (ADR-0049). Empty means the node cannot sandbox: it starts
+	// only a configured agent whose own file sets unconfined.
 	Self string
+	// Unsandboxed runs every agent outside the sandbox. It is for pao's own
+	// tests, which have no pao binary to sandbox with; pao never sets it.
+	Unsandboxed bool
 	// ConfigPath is the orchestrator config the node was loaded from. Set, the
 	// management UI may change the channels of the file pao manages beside it
 	// (ADR-0055); empty, it shows and changes none.
@@ -349,9 +347,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return fmt.Errorf("sweep run secrets: %w", err)
 	}
 	fileSecrets := fileSecretsOf(cfg.Orchestrator)
-	// Every task-agent runs behind the egress plane where the node can confine
-	// it (ADR-0049); pao's MCP is also served on a socket, so a confined agent
-	// reaches it through its own network's forward.
+	// Every agent runs behind the egress plane (ADR-0049); pao's MCP is also
+	// served on a socket, so a sandboxed agent reaches it through its own
+	// network's forward.
 	mcpSock := filepath.Join(sockDir, "mcp.sock")
 	egressPl := newEgressPlane(cfg.Orchestrator, opts.Self, secretValues, sockDir, mcpSock, drivers.Pass)
 	logins := accountLogins{o: cfg.Orchestrator, home: opts.Home}
@@ -381,12 +379,24 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	egressPl.mounts = newTagMounts(orch)
 	egressPl.hides = func(p core.Profile) []string { return drivers.HomeHides(p, egressPl.home) }
 	egressPl.unconfined = drivers.CheckUnconfined
+	egressPl.off = opts.Unsandboxed
+	egressPl.noteUnconfined = func(agent string, unconfined bool) {
+		if !unconfined {
+			notices.Clear(noticeUnconfined + agent)
+			return
+		}
+		notices.Raise(noticeUnconfined+agent, fmt.Sprintf("Agent %s runs outside the sandbox, as its file sets unconfined: true: it sees pao's home and the node's whole network.", agent))
+	}
 	if err := egressPl.sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
 	}
-	if egressPl.why != nil {
-		slog.Warn("task-agents will not be confined behind the egress plane", "reason", egressPl.why)
-		notices.Raise(noticeEgress, fmt.Sprintf("Agents cannot be confined behind the egress plane, so task one-offs run with the node's open network and an agent in auto or skip mode is asked as in ask mode: %v", egressPl.why))
+	switch {
+	case egressPl.off:
+		slog.Warn("every agent runs outside the sandbox")
+		notices.Raise(noticeEgress, "Every agent of this node runs outside the sandbox: each sees pao's home and the node's whole network, and an agent in auto or skip mode is asked as in ask mode.")
+	case egressPl.why != nil:
+		slog.Warn("this node cannot sandbox, so only a configured agent whose file sets unconfined is started", "reason", egressPl.why)
+		notices.Raise(noticeEgress, fmt.Sprintf("This node cannot sandbox (%v), so it starts only a configured agent whose own file sets unconfined: true, and no other agent, temporary agent or task one-off. Run pao where it can sandbox, which needs unprivileged user namespaces, to start them.", egressPl.why))
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
@@ -562,10 +572,18 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The layer routes by the defaults that belong to their channel's owner.
 	defaultsCtl := newDefaultsAPI(defaults, cfg.Orchestrator.Channels, router.Resolve)
 	defaultsCtl.logs = logChannels
+	defaultsCtl.by, defaultsCtl.auth = ownersOf(cfg).operatorSurface(), auth
 	layer.SetDefaults(defaultsCtl)
 	layer.SetOperatorAccess(func(p core.Profile) bool {
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
 	})
+	// A channel's owner who is not the operator reaches what they are granted
+	// (ADR-0128 point 2, ADR-0012 point 1), and the node's own channel is its
+	// owner's (ADR-0078).
+	layer.SetPersonAccess(func(person string, p core.Profile) bool {
+		return access.Allowed(auth, access.Person(person), access.Route, access.AgentResource(p.Name, p.Tags))
+	})
+	layer.SetLocalPerson(cfg.Orchestrator.Owner)
 	node.layer = layer
 	// A host that refuses a secret pao put in is told to the operator, an
 	// account's expired login among them (ADR-0111 point 6).
@@ -646,6 +664,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	streams := &streamControl{
 		formats: formats,
 		layer:   layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
+		owners: func() *owners { o := ownersOf(cfg); return &o }(),
 		send: func(ctx context.Context, agent string, m core.Message) error {
 			_, err := layer.Send(ctx, agent, m)
 			return err
@@ -678,7 +697,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
 	pending.OnSettled(answeredAt(reg, time.Now))
-	decider := &gateDecider{pending: pending}
+	decider := pending
 	// An agent with a compact policy is watched beside its menus, and
 	// prepared and compacted at its policy's moments (ADR-0069).
 	compactor := &compact.Compactor{
@@ -772,12 +791,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	watch := newWatcher(reg, opts.MirrorPoll)
 	watch.auth = auth
 	watch.formats = formats
-	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch}
-	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured)
+	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch, owners: ownersOf(cfg)}
+	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured, userIn(reg))
 	if err != nil {
 		return err
 	}
-	standingOps := &standingAPI{auth: auth, reg: reg, set: standing}
+	standingOps := &standingAPI{auth: auth, reg: reg, set: standing, owners: ownersOf(cfg)}
 	socket := cfg.Orchestrator.TmuxSocket
 	if socket == "" {
 		socket = config.DefaultTmuxSocket
@@ -832,58 +851,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	mcpServers.Store(mcpServer)
 	mcpHandler := mcpServer.Handler()
 
-	var meshNode *transport.Node
-	var dir *directory.Directory
 	var localOpts []local.Option
-	if cfg.Mesh != nil {
-		id, err := mesh.Load(cfg.Orchestrator.MeshKey, cfg.Orchestrator.Node)
-		if err != nil {
-			return fmt.Errorf("mesh: this node's key: %w (create it with `pao mesh keygen`)", err)
-		}
-		meshNode, err = transport.New(transport.Config{
-			Self: id, Doc: cfg.Mesh, StateDir: cfg.Orchestrator.StateDir,
-			Listen: cfg.Orchestrator.MeshListen, Listener: opts.MeshListener,
-		})
-		if err != nil {
-			return fmt.Errorf("mesh: %w", err)
-		}
-		dir = directory.New(func(name string) bool {
-			_, _, ok := reg.Lookup(name)
-			return ok
-		})
-		meshNode.SetSink(dir)
-		layer.SetNode(id.NodeID, meshNode.Knows)
-		pending.SetNode(id.NodeID)
-		prompts.SetNode(id.NodeID)
-		meshNode.SetNodeServer(meshNodeServer{
-			layer: layer, life: life, mgr: mgr, harvest: harvests, streams: streams,
-			watcher: watch, pending: pending,
-		})
-		router.SetRemote(meshRemote{dir: dir, node: meshNode})
-		ops.dir = dir
-		tempOps.dir = dir
-		streamOps.dir = dir
-		standingOps.dir = dir
-		lifeOps.dir = dir
-		cmds := &meshCommands{self: id.NodeID, node: meshNode, dir: dir, holds: func(name string) bool {
-			_, _, ok := reg.Lookup(name)
-			return ok
-		}}
-		tempOps.cmds, streamOps.cmds, lifeOps.cmds, decider.cmds = cmds, cmds, cmds, cmds
-		// A temporary agent may not take a name an agent on another node holds.
-		mgr.Check = func(p core.Profile) error {
-			if err := check(p); err != nil {
-				return err
-			}
-			if dir.Has(p.Name) {
-				return fmt.Errorf("the name %q is held by an agent on another node", p.Name)
-			}
-			return nil
-		}
-		localOpts = append(localOpts, local.WithMesh(meshStatusWith(meshNode, dir, cfg.Mesh)))
-	}
 
-	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}})
+	layer.SetCommands(chatCommands{prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.confinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -939,6 +909,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)
 	}
 	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithBudgetOverrides(budgetOverrides{book: book, def: cfg.Orchestrator.Budget.OverrideFor, now: time.Now}))
+	ownerChangesAt := &ownerChanges{path: filepath.Join(cfg.Orchestrator.StateDir, ownerChangesFile)}
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {
 		startEnv := opts.StartEnv
@@ -952,6 +923,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		channelConfig = &channelConfigAPI{
 			path: opts.ConfigPath, running: slices.Clone(cfg.Orchestrator.Channels), startEnv: startEnv, adapters: adapters,
 			claims: newClaimTokens(time.Now), senders: sendersOn(ids),
+			isAgent:      func(name string) bool { _, _, ok := reg.Lookup(name); return ok },
+			ownerChanged: clearFormerOwners(standing, streams, defaults),
+			pending:      ownerChangesAt,
 		}
 		layer.SetClaimer(channelConfig)
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
@@ -1158,8 +1132,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		days = config.DefaultInboxDays
 	}
 	go box.sweepEvery(ctx, time.Duration(days)*24*time.Hour, 24*time.Hour)
-	// Every channel is known now: the bindings kept from before can be applied.
+	// Every channel is known now: the bindings kept from before can be applied,
+	// and a change of a channel's owner a claim did not finish clearing for is
+	// finished (ADR-0128 point 3).
 	streams.restore()
+	ownerChangesAt.finish(cfg.Orchestrator.Channels, clearFormerOwners(standing, streams, defaults))
 	adaptersCtx, stopAdapters := context.WithCancel(ctx)
 	defer stopAdapters()
 	var adaptersWG sync.WaitGroup
@@ -1199,30 +1176,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	mcpMux.Handle("/mcp", mcpHandler)
 	mcpSrv := &http.Server{Handler: mcpMux, ReadHeaderTimeout: 10 * time.Second}
 
-	serveErr := make(chan error, 4)
+	serveErr := make(chan error, 3)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
 	go func() { serveErr <- mcpSrv.Serve(mcpLn) }()
 	go func() { serveErr <- gateSrv.Serve(gateLn) }()
-	meshCtx, stopMesh := context.WithCancel(ctx)
-	defer stopMesh()
-	meshDone := make(chan struct{})
-	if meshNode != nil {
-		var meshWG sync.WaitGroup
-		meshWG.Add(2)
-		go func() {
-			defer meshWG.Done()
-			if err := meshNode.Serve(meshCtx); err != nil {
-				serveErr <- fmt.Errorf("mesh: %w", err)
-			}
-		}()
-		go func() {
-			defer meshWG.Done()
-			meshNode.RunReporter(meshCtx, registrySource{reg: reg, thresholds: mgr.Thresholds, layer: layer, views: output.views}, time.Second)
-		}()
-		go func() { meshWG.Wait(); close(meshDone) }()
-	} else {
-		close(meshDone)
-	}
 	go book.Run(budgetCtx, cfg.Orchestrator.Budget.Poll)
 	dispatcher.Start(budgetCtx, opts.DispatchEvery)
 	triggerEvery := opts.TriggerEvery
@@ -1239,8 +1196,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		_ = gateSrv.Close()
 		_ = mcpSrv.Close()
 		_ = httpSrv.Close()
-		stopMesh()
-		<-meshDone
 		stopAdapters()
 		adaptersWG.Wait()
 		return err
@@ -1264,8 +1219,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		_ = httpSrv.Close()
 		err = nil
 	}
-	stopMesh()
-	<-meshDone
 	stopAdapters()
 	adaptersWG.Wait()
 	if restarting && err == nil {

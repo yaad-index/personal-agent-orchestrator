@@ -1,6 +1,7 @@
 # ADR 0013: Node transport and failover
 
-**Status:** Partially implemented
+**Status:** Superseded by ADR-0131
+**Superseded-by:** ADR-0131
 
 ## Context
 

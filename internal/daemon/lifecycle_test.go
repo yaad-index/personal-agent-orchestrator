@@ -10,10 +10,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"time"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
-	"time"
 )
 
 const stuckAgent = `sh -c "echo please log in to continue; exec cat"`
@@ -75,7 +76,7 @@ func TestAnAgentActionThatCannotBeDoneIsRefusedWithAReason(t *testing.T) {
 func TestTheOperatorStopsRestartsAndCollectsAnAgentItLaunched(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
 	require.NoError(t, err)
 	first := panePID(t, n, "tmp-a")
 
@@ -130,65 +131,6 @@ func TestTheAgentActionRouteNeedsTheToken(t *testing.T) {
 	assert.False(t, tmuxHasSession(t, n, "bee"), "nothing started")
 }
 
-func TestTheMasterStartsStopsAndRestartsAnAgentOnAnotherNode(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", nil, nil)
-	b := f.startWith(t, "n-b", map[string]string{"bee": ""}, map[string]string{"fake": goodRecipe("fake")})
-	directoryHas(t, a, "n-b", 1)
-	ctx := context.Background()
-
-	require.NoError(t, a.client.AgentAction(ctx, "bee", "start"))
-	assert.True(t, tmuxHasSession(t, b, "bee"), "started on its own node")
-	assert.False(t, tmuxHasSession(t, a, "bee"))
-	first := panePID(t, b, "bee")
-	require.NoError(t, a.client.AgentAction(ctx, "bee", "restart"))
-	assert.NotEqual(t, first, panePID(t, b, "bee"))
-	require.NoError(t, a.client.AgentAction(ctx, "bee", "stop"))
-	assert.False(t, tmuxHasSession(t, b, "bee"))
-
-	_, err := a.client.Spawn(ctx, "fake", "tmp-r", "", "n-b")
-	require.NoError(t, err)
-	directoryHas(t, a, "n-b", 2)
-	require.NoError(t, a.client.AgentAction(ctx, "tmp-r", "stop"), "an agent the operator launched is stopped on its node (ADR-0121)")
-	assert.False(t, tmuxHasSession(t, b, "tmp-r"))
-	require.NoError(t, a.client.AgentAction(ctx, "tmp-r", "start"), "and started again there, in the home it kept")
-	assert.True(t, tmuxHasSession(t, b, "tmp-r"))
-
-	err = a.client.AgentAction(ctx, "ghost", "start")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "404")
-	assert.Contains(t, err.Error(), `no agent "ghost" in the mesh`, "the master asked the directory")
-	require.NoError(t, b.client.AgentAction(ctx, "bee", "start"), "its own node's agent, with no master")
-}
-
-func TestARemoteStartThatIsNeverReadyIsAGatewayError(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", nil, nil)
-	b := f.startWith(t, "n-b", map[string]string{"stuck": stuckAgent}, nil)
-	directoryHas(t, a, "n-b", 1)
-	ctx := context.Background()
-
-	err := a.client.AgentAction(ctx, "stuck", "start")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "502")
-	assert.True(t, tmuxHasSession(t, b, "stuck"))
-	require.NoError(t, a.client.AgentAction(ctx, "stuck", "stop"))
-}
-
-func TestASecondaryDoesNotCommandAnotherNodesAgents(t *testing.T) {
-	f := newMeshFixture(t, "n-a", "n-b")
-	a := f.startWith(t, "n-a", map[string]string{"boss": ""}, nil)
-	b := f.startWith(t, "n-b", nil, nil)
-	directoryHas(t, a, "n-b", 0)
-	err := b.client.AgentAction(context.Background(), "boss", "start")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "404", "the master's agent is not this node's, and a secondary has no directory")
-	assert.False(t, tmuxHasSession(t, a, "boss"))
-}
-
-// TestATemplatesPromptAnswersAQuestionItsBackendStopsAt starts an agent whose
-// backend stops at a first-run question until a key is pressed: only the
-// template's prompt gets it to ready (ADR-0065 point 15).
 func TestATemplatesPromptAnswersAQuestionItsBackendStopsAt(t *testing.T) {
 	const question = `sh -c 'echo Choose the text style that looks best with your terminal; read x; echo "READY>"; exec sleep 300' sh`
 	for name, prompts := range map[string][]core.StartPrompt{

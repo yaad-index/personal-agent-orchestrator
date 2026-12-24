@@ -1,6 +1,8 @@
 # ADR 0004: The approval gate
 
-**Status:** Partially implemented; amended by ADR-0062, ADR-0063, ADR-0085, ADR-0094, ADR-0105
+**Status:** Superseded by ADR-0130
+
+**Superseded-by:** [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md). Keeps the gate and operator decisions, withdraws the judge.
 
 **Amended-by:** ADR-0105 point 4 (an unanswered question no longer waits without bound: every ask auto-denies after a configurable timeout, default 10 minutes, `0` restoring the unbounded wait).
 

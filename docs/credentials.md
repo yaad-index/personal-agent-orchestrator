@@ -28,9 +28,8 @@ A secret an MCP server or an account names as its credential is that one's alone
 | The backend's login | the backend's own sign-in, or an account's `login` token ([budget.md](budget.md#a-subscriptions-login-token)) | The agents on that account. With `deliver: proxy`, an agent holds only a placeholder and pao's proxy fills in the token. |
 | A task's secret | `secrets:` with `tags` ([tasks.md](tasks.md#secrets)) | The agents carrying one of its tags: as a placeholder pao's proxy fills in for the hosts it names, or as a file. |
 | An exec host's key | a secret named by `key` on a host under `hosts:` ([commands.md](commands.md)) | pao alone, which runs the command on the host. |
-| The agents' ssh key | `ssh.key` ([permissions.md](permissions.md#an-agents-own-ssh)) | pao, which signs for a confined agent through an agent socket. The agent never sees the key. |
+| The agents' ssh key | `ssh.key` ([permissions.md](permissions.md#an-agents-own-ssh)) | pao, which signs for a sandboxed agent through an agent socket. The agent never sees the key. |
 | A transcription endpoint's token | `speech.secret` ([channels.md](channels.md#photos-files-and-voice)) | pao alone. |
-| The mesh key | `mesh_key`, made by `pao mesh keygen` | This node, to prove itself to the others. |
 
 ## Accounts
 
@@ -38,4 +37,4 @@ An *account* is what an agent's backend draws on, such as a subscription. It is 
 
 ## What an unconfined agent can reach
 
-An agent that is not confined runs as pao's user and sees that user's whole filesystem: a file a secret is read from and pao's state directory included. The gate decides what it does there by its mode and rules, but only confinement keeps it out ([permissions.md](permissions.md)). Keep credentials an agent must never read out of the reach of pao's user, or run every agent that could reach them confined.
+An agent whose own file sets `unconfined: true` runs as pao's user and sees that user's whole filesystem: a file a secret is read from and pao's state directory included. The gate decides what it does there by its mode and rules, but only the sandbox keeps it out ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)). Keep credentials an agent must never read out of the reach of pao's user, or set no agent that could reach them unconfined.

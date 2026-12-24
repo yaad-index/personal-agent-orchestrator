@@ -1,6 +1,8 @@
 # ADR 0034: The governor replies where it was asked
 
-**Status:** Implemented; superseded by ADR-0048, whose removal of the governor is not built, so this is what runs
+**Status:** Superseded by ADR-0048
+
+**Superseded-by:** [0048 — Budgeting is pao-native, and the governor is removed](0048-pao-native-budget-governor-removed.md). The governor has been removed.
 
 **Superseded-by:** ADR-0048 (budgeting is pao-native, and the governor is removed)
 

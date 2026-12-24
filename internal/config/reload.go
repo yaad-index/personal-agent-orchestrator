@@ -50,7 +50,7 @@ const (
 // start that nothing makes again. Each says why.
 var orchestratorReach = map[string]Reach{
 	"EgressLAN":            RestartOnly, // the egress plane's networks are made at start
-	"Node":                 RestartOnly, // names the node to its peers and its state
+	"Node":                 RestartOnly, // names the local installation
 	"Managed":              RestartOnly, // the file pao writes its managed settings to
 	"AgentsDir":            RestartOnly, // the profile files the UI edits are opened at start
 	"ProfilesDir":          RestartOnly, // the profile files the UI edits are opened at start
@@ -70,9 +70,6 @@ var orchestratorReach = map[string]Reach{
 	"SSH":                  RestartOnly, // its key is resolved once, at start
 	"Tags":                 Reloadable,
 	"Skills":               Reloadable,
-	"MeshFile":             RestartOnly, // the mesh is joined at start
-	"MeshListen":           RestartOnly, // the mesh is joined at start
-	"MeshKey":              RestartOnly, // the mesh is joined at start
 	"Gate":                 Reloadable,
 	"Temp":                 Reloadable,
 	"ProfileDefaults":      Reloadable,
@@ -111,7 +108,7 @@ type Difference struct {
 func (d Difference) Empty() bool { return len(d.Reloadable) == 0 && len(d.RestartOnly) == 0 }
 
 // Diff is what next changes from cur. The agents' profiles are reloadable and
-// named "profiles"; the mesh document is restart-only and named "mesh".
+// named "profiles".
 func Diff(cur, next *Config) Difference {
 	var d Difference
 	add := func(name string, r Reach) {
@@ -146,9 +143,6 @@ func Diff(cur, next *Config) Difference {
 	}
 	if !reflect.DeepEqual(cur.Profiles, next.Profiles) {
 		add("profiles", Reloadable)
-	}
-	if !reflect.DeepEqual(cur.Mesh, next.Mesh) {
-		add("mesh", RestartOnly)
 	}
 	slices.Sort(d.Reloadable)
 	slices.Sort(d.RestartOnly)

@@ -118,12 +118,6 @@ func (a Adapter) LaunchError(p core.Profile, cause error) error {
 }
 
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
-	return a.command(p, l, "", "")
-}
-
-// A worker socket is supplied only by the managed launch owner, never
-// by an agent profile. Ordinary configured sessions keep the local TUI.
-func (a Adapter) command(p core.Profile, l backend.Launch, socket, lease string) (backend.Start, error) {
 	var zero backend.Start
 	if !startup.MatchString(p.Startup.Command) {
 		return zero, errors.New("expected " + startupUsage)
@@ -134,9 +128,6 @@ func (a Adapter) command(p core.Profile, l backend.Launch, socket, lease string)
 	// Only the profile can authorize background model requests. A tag
 	// chooses storage and cannot enable memory on its own.
 	enabled := strings.Contains(p.Startup.Command, memoryOption)
-	if enabled && socket != "" {
-		return zero, errors.New("managed Codex workers do not support native memory")
-	}
 	if !enabled && l.Memory != "" {
 		return zero, errors.New("codex memory mounts require --enable memories in the startup command")
 	}
@@ -164,16 +155,6 @@ func (a Adapter) command(p core.Profile, l backend.Launch, socket, lease string)
 		p.Transcript.Format != Name || p.Transcript.Path != a.TranscriptDir(l.Home, p.Workdir) {
 		return zero, errors.New("codex requires an absolute home and workdir and its own transcript directory")
 	}
-	if socket != "" || lease != "" {
-		for _, path := range []string{socket, lease} {
-			if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\n\r\x00") {
-				return zero, errors.New("managed Codex requires a private socket and lease directory with clean absolute paths")
-			}
-		}
-		if !subscription(p) || !p.AssignedHome || !p.Mode.Confined() || !edits(p) || !shellEnabled(p) || l.MCPURL == "" {
-			return zero, errors.New("managed Codex requires a confined assigned home, ChatGPT, MCP and a writable shell profile")
-		}
-	}
 	if err := a.BindTranscript(p); err != nil {
 		return zero, err
 	}
@@ -182,12 +163,6 @@ func (a Adapter) command(p core.Profile, l backend.Launch, socket, lease string)
 	if err != nil {
 		return zero, err
 	}
-	if socket != "" && nativePath == "" {
-		nativePath, err = sandboxBinary()
-		if err != nil {
-			return zero, err
-		}
-	}
 	if nativePath != "" {
 		cli = backend.ShellQuote(nativePath)
 	}
@@ -195,15 +170,6 @@ func (a Adapter) command(p core.Profile, l backend.Launch, socket, lease string)
 	// The native --sandbox preset would override our narrower permission profile.
 	launch := cli + strings.TrimSuffix(strings.TrimPrefix(p.Startup.Command, "codex"), editOption+shellOption)
 	launch = strings.TrimSuffix(launch, readShellOption)
-	if socket != "" {
-		// app-server accepts model and approval policy as configuration,
-		// while the foreground TUI has dedicated command-line flags.
-		launch = cli + chatLogin
-		args := strings.TrimSuffix(strings.TrimPrefix(p.Startup.Command, "codex"+chatLogin), editOption+shellOption)
-		if fields := strings.Fields(args); len(fields) == 2 {
-			launch += " -c " + backend.ShellQuote(fmt.Sprintf("model=%q", fields[1]))
-		}
-	}
 	prepare := `: "${OPENAI_API_KEY:?missing provider key}"`
 	if subscription(p) {
 		home := filepath.Join(p.Transcript.Path, "live")
@@ -260,11 +226,7 @@ wire_api = "responses"`, endpoint)
 		// gate at call time, including after a tag change (ADR-0024).
 		mcpApproval = `,default_tools_approval_mode=\"approve\"`
 		approval = "never"
-		if socket == "" {
-			launch += " --ask-for-approval never"
-		} else {
-			launch += " -c approval_policy=never"
-		}
+		launch += " --ask-for-approval never"
 		launch += " -c features.hooks=true"
 		if shellEnabled(p) {
 			profile, access := "pao-read", "read"
@@ -365,32 +327,7 @@ required = true
 			RecipeMasks: []string{".agents"}, Command: base,
 		}
 	}
-	if socket != "" {
-		// The managed server requires the mounted project settings.
-		start.Command = "exit 1"
-		start.Project.Command = workerPane(preflight, cli, launch, socket, lease)
-	}
 	return start, nil
-}
-
-// The server and interactive client share one confined process tree.
-// Bound the wait even if a failed server stays alive without listening.
-func workerPane(preflight, cli, launch, socket, lease string) string {
-	uri := backend.ShellQuote(socket)
-	server := fmt.Sprintf(`%s &&
-test -r /etc/codex/requirements.toml && test ! -w /etc/codex/requirements.toml &&
-test ! -w /etc && test ! -e %[2]s && test ! -L %[2]s || exit 1
-exec %[3]s app-server --strict-config --listen unix://%[2]s`, preflight, uri, launch)
-	return fmt.Sprintf(`unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN
-flock -n -F %[1]s sh -c %[3]s >/dev/null &
-server=$!
-remaining=160
-while ! test -S %[2]s; do
-  kill -0 "$server" && test "$remaining" -gt 0 || exit 1
-  remaining=$((remaining - 1))
-  sleep 0.05
-done
-exec %[4]s --no-alt-screen --remote unix://%[2]s`, backend.ShellQuote(lease), uri, backend.ShellQuote(server), cli)
 }
 
 // BindTranscript reserves the workdir before attaching a follower.

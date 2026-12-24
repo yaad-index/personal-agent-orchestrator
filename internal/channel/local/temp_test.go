@@ -30,11 +30,10 @@ type fakeTemp struct {
 	file      []byte
 	err       error
 
-	gotSpawn     [4]string
+	gotSpawn     [3]string
 	gotSeed      string
 	gotRecipe    string
 	gotTags      []string
-	gotNode      string
 	gotUser      string
 	gotKill      string
 	gotNoCollect bool
@@ -45,7 +44,7 @@ type fakeTemp struct {
 }
 
 func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error) {
-	f.gotSpawn = [4]string{req.Recipe, req.Name, req.Channel, req.Node}
+	f.gotSpawn = [3]string{req.Recipe, req.Name, req.Channel}
 	f.gotTags = req.Tags
 	f.gotUser = req.User
 	f.gotSeed = req.Seed
@@ -64,8 +63,7 @@ func (f *fakeTemp) Agents() []AgentJSON { return f.agents }
 func (f *fakeTemp) Left(context.Context) ([]LeftJSON, error) {
 	return f.left, f.err
 }
-func (f *fakeTemp) Harvests(_ context.Context, node string) ([]harvest.Manifest, error) {
-	f.gotNode = node
+func (f *fakeTemp) Harvests(_ context.Context) ([]harvest.Manifest, error) {
 	return f.harvests, f.err
 }
 func (f *fakeTemp) Lineage(_ context.Context, recipe string) ([]harvest.Manifest, error) {
@@ -132,10 +130,10 @@ func TestTempRoutesNeedTheBearerToken(t *testing.T) {
 func TestSpawnPassesTheRequestAndReturnsTheName(t *testing.T) {
 	f := &fakeTemp{spawnName: "tmp-a"}
 	c, _ := tempServer(t, f)
-	name, err := c.Spawn(context.Background(), "researcher", "tmp-a", "chat", "n-b")
+	name, err := c.Spawn(context.Background(), "researcher", "tmp-a", "chat")
 	require.NoError(t, err)
 	assert.Equal(t, "tmp-a", name)
-	assert.Equal(t, [4]string{"researcher", "tmp-a", "chat", "n-b"}, f.gotSpawn)
+	assert.Equal(t, [3]string{"researcher", "tmp-a", "chat"}, f.gotSpawn)
 }
 
 func TestSpawnWithoutARecipeIsABadRequest(t *testing.T) {
@@ -160,7 +158,7 @@ func TestErrorsBecomeStatusCodes(t *testing.T) {
 		f := &fakeTemp{spawnErr: c.err, killErr: c.err, err: c.err}
 		cl, _ := tempServer(t, f)
 		ctx := context.Background()
-		_, err := cl.Spawn(ctx, "r", "", "", "")
+		_, err := cl.Spawn(ctx, "r", "", "")
 		require.Error(t, err)
 		assert.True(t, strings.HasPrefix(err.Error(), fmt.Sprint(c.code)), "spawn %v: %v", c.err, err)
 		_, err = cl.Kill(ctx, "a", false)
@@ -169,7 +167,7 @@ func TestErrorsBecomeStatusCodes(t *testing.T) {
 		assert.True(t, strings.HasPrefix(err.Error(), fmt.Sprint(c.code)), "harvest %v: %v", c.err, err)
 		_, err = cl.HarvestFile(ctx, "a", "p")
 		assert.True(t, strings.HasPrefix(err.Error(), fmt.Sprint(c.code)), "file %v: %v", c.err, err)
-		_, err = cl.Harvests(ctx, "")
+		_, err = cl.Harvests(ctx)
 		assert.True(t, strings.HasPrefix(err.Error(), fmt.Sprint(c.code)), "list %v: %v", c.err, err)
 		err = cl.DeleteHarvest(ctx, "a")
 		assert.True(t, strings.HasPrefix(err.Error(), fmt.Sprint(c.code)), "delete %v: %v", c.err, err)
@@ -179,7 +177,7 @@ func TestErrorsBecomeStatusCodes(t *testing.T) {
 func TestAnAgentThatIsNotReadyStillReturnsItsName(t *testing.T) {
 	f := &fakeTemp{spawnName: "tmp-a", spawnErr: fmt.Errorf("%w: pane text", ErrNotReady)}
 	c, _ := tempServer(t, f)
-	name, err := c.Spawn(context.Background(), "r", "tmp-a", "", "")
+	name, err := c.Spawn(context.Background(), "r", "tmp-a", "")
 	require.Error(t, err)
 	assert.Equal(t, "tmp-a", name)
 	assert.True(t, strings.HasPrefix(err.Error(), "502"))
@@ -208,7 +206,7 @@ func TestKillAndListAndHarvestRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, f.agents, agents)
 
-	hs, err := c.Harvests(ctx, "n-b")
+	hs, err := c.Harvests(ctx)
 	require.NoError(t, err)
 	require.Len(t, hs, 1)
 
@@ -269,11 +267,11 @@ func TestAMountedHandlerIsServedAndAuthenticatesItself(t *testing.T) {
 func TestSpawnPassesExtraTags(t *testing.T) {
 	f := &fakeTemp{spawnName: "tmp-a"}
 	c, _ := tempServer(t, f)
-	_, err := c.Spawn(context.Background(), "researcher", "tmp-a", "", "", "night", "late")
+	_, err := c.Spawn(context.Background(), "researcher", "tmp-a", "", "night", "late")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"night", "late"}, f.gotTags)
 
-	_, err = c.Spawn(context.Background(), "researcher", "tmp-b", "", "")
+	_, err = c.Spawn(context.Background(), "researcher", "tmp-b", "")
 	require.NoError(t, err)
 	assert.Empty(t, f.gotTags, "none unless given")
 }
@@ -395,4 +393,22 @@ func TestCollectRoundTripsAndCarriesItsRefusal(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "400")
 	assert.Contains(t, err.Error(), "stop it first")
+}
+
+func TestRemoteRequestsDoNotFallBackToLocalOperations(t *testing.T) {
+	f := &fakeTemp{}
+	_, ts := newServer(t, &fakeLayer{}, WithTemp(f))
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"POST", "/v1/temp", `{"recipe":"writer","node":"other"}`, http.StatusBadRequest},
+		{"GET", "/v1/harvests?node=other", "", http.StatusBadRequest},
+		{"GET", "/v1/mesh", "", http.StatusNotFound},
+	} {
+		resp := do(t, ts, tc.method, tc.path, tc.body, "Bearer "+token)
+		_ = resp.Body.Close()
+		assert.Equal(t, tc.status, resp.StatusCode, tc.path)
+	}
+	assert.Empty(t, f.gotSpawn)
 }

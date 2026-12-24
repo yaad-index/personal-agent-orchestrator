@@ -297,9 +297,9 @@
     return g.tag ? `Use tools tagged ${g.tag}` : `Use the tool ${g.name}`;
   }
 
-  const whoText = (subject: string) => (subject === "operator" ? "You" : subject.replace(/^agent:/, ""));
+  const whoText = (subject: string) => (subject === "operator" ? "You" : subject.replace(/^(agent|person):/, ""));
   const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
-  const toWhom = (subject: string) => (subject === "operator" ? "you" : subject.replace(/^agent:/, ""));
+  const toWhom = (subject: string) => (subject === "operator" ? "you" : subject.replace(/^(agent|person):/, ""));
   // short is a grant in a few words: "agents tagged ops", "the tool x"
   const short = (g: Grant) => (g.tag ? `${plural(g.kind)} tagged ${g.tag}` : `the ${g.kind} ${g.name}`);
   const of = (subject: string) => grantList.filter((g) => g.subject === subject);
@@ -318,7 +318,12 @@
   // a chip's deny and ask marks
   const marks = $derived(new Map(bundleList.map((b) => [b.name, tagRules(b, rules)])));
   const ruleCount = $derived(rules.length + execDenies.reduce((n, e) => n + e.deny.length, 0));
-  const reachers = $derived(["operator", ...agentSubjects]);
+  // the people who are not the operator, who reach what they are granted
+  // themselves: a channel's owner steers it within that reach (ADR-0128)
+  const personSubjects = $derived(
+    [...new Set([...grantList.map((g) => g.subject).filter((s) => s.startsWith("person:")), ...persons.filter((p) => !p.operator).map((p) => `person:${p.name}`)])].sort(),
+  );
+  const reachers = $derived(["operator", ...personSubjects, ...agentSubjects]);
 </script>
 
 {#snippet grantLine(g: Grant)}
@@ -477,8 +482,8 @@
     {#each reachers as subj (subj)}
       <div class="flex flex-col gap-2">
         <h2 class="text-sm font-semibold">
-          {subj === "operator" ? "You" : subj.slice("agent:".length)}
-          <span class="font-normal opacity-60">{subj === "operator" ? (operators.length ? `· also ${operators.join(", ")}` : "") : "· agent"}</span>
+          {whoText(subj)}
+          <span class="font-normal opacity-60">{subj === "operator" ? (operators.length ? `· also ${operators.join(", ")}` : "") : subj.startsWith("person:") ? "· person" : "· agent"}</span>
         </h2>
         {#if of(subj).length === 0 && launchedBy(subj).length === 0}
           <p class="text-sm opacity-60">reaches nothing yet</p>
@@ -501,6 +506,7 @@
         <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <select class="d-select d-select-sm w-full" aria-label="Who" bind:value={gSubject}>
             <option value="operator">you</option>
+            {#each persons.filter((p) => !p.operator) as p (p.name)}<option value={`person:${p.name}`}>person {p.name}</option>{/each}
             {#each agents as a (a.name)}<option value={`agent:${a.name}`}>agent {a.name}</option>{/each}
           </select>
           <select class="d-select d-select-sm w-full" aria-label="Reaches" bind:value={gKind}>
@@ -516,7 +522,7 @@
         <datalist id="g-tags">{#each tagNames as t (t)}<option value={t}></option>{/each}</datalist>
         <datalist id="g-tools">{#each toolNames as t (t)}<option value={t}></option>{/each}</datalist>
         <datalist id="g-agents">{#each agents as a (a.name)}<option value={a.name}></option>{/each}</datalist>
-        {#if gSubject !== "operator" && gKind === "tool"}<p class="text-xs opacity-70">An agent gets tools from its tags; pao refuses most of these.</p>{/if}
+        {#if gSubject.startsWith("agent:") && gKind === "tool"}<p class="text-xs opacity-70">An agent gets tools from its tags; pao refuses most of these.</p>{/if}
         <div><button class="d-btn d-btn-primary d-btn-sm" type="submit" disabled={busy || !gValue.trim()}>Give</button></div>
       </form>
     </details>

@@ -50,7 +50,7 @@ func conferralGate(cfg *config.Config) error {
 //     point 6); none before it has a task or once the task is not its;
 //   - another temporary agent: its recipe's tags and its spawn's extra tags;
 //   - a configured agent here: its own file's tags;
-//   - anything else, an agent on another node included: none.
+//   - anything else: none.
 func carriedTags(reg *registry.Registry, runOf func(agent string) (task.Task, bool)) func(string) []string {
 	return func(name string) []string {
 		if v, ok := reg.TempOf(name); ok {
@@ -63,7 +63,7 @@ func carriedTags(reg *registry.Registry, runOf func(agent string) (task.Task, bo
 			return v.Profile.Tags
 		}
 		p, _, ok := reg.Lookup(name)
-		if !ok || p.Node != "" {
+		if !ok {
 			return nil
 		}
 		return p.Tags

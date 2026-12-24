@@ -23,12 +23,12 @@ const Prefix = "/pao"
 type Ops interface {
 	// SetStream binds the agent's output to channel at level; an empty channel
 	// clears the binding.
-	SetStream(ctx context.Context, agent, channel string, level int) error
+	SetStream(ctx context.Context, by By, agent, channel string, level int) error
 	// View pauses or resumes the agent's view.
-	View(ctx context.Context, agent, action string) error
+	View(ctx context.Context, by By, agent, action string) error
 	// Log pauses or resumes the agent's log channel (ADR-0058 point 7): action
 	// is "pause" or "resume".
-	Log(ctx context.Context, agent, action string) error
+	Log(ctx context.Context, by By, agent, action string) error
 	// Decide answers a gate question: decision is "allow", "always" or "deny".
 	// reason is the rest of the answer: a denial's reason, or the scope an
 	// "always" remembers (ADR-0091).
@@ -42,12 +42,12 @@ type Ops interface {
 	Agents(ctx context.Context) ([]Agent, error)
 	// Bind sets a standing binding (ADR-0029 point 8) and returns it as set,
 	// its defaults filled in.
-	Bind(ctx context.Context, b Binding) (Binding, error)
+	Bind(ctx context.Context, by By, b Binding) (Binding, error)
 	// Unbind removes a standing binding set while the node runs.
-	Unbind(ctx context.Context, b Binding) (Binding, error)
-	// Bindings lists the standing bindings of the agents the operator may
+	Unbind(ctx context.Context, by By, b Binding) (Binding, error)
+	// Bindings lists the standing bindings of the agents the caller may
 	// reach, of one agent when agent is not empty.
-	Bindings(ctx context.Context, agent string) ([]Binding, error)
+	Bindings(ctx context.Context, by By, agent string) ([]Binding, error)
 	// Spawn starts a temporary agent from recipe (ADR-0006 point 2), its stream
 	// bound to channel, and returns its name. An empty name is generated from the
 	// recipe. On an agent created that did not become ready it returns the name
@@ -63,7 +63,7 @@ type Ops interface {
 	// (ADR-0052). An agent the caller may not address, and a path that is not
 	// a regular file inside the working directory, are both a refusal that
 	// says nothing about which.
-	File(ctx context.Context, agent, path string) (File, error)
+	File(ctx context.Context, by By, agent, path string) (File, error)
 	// Mode reads an agent's permission mode, setting it to mode first where
 	// mode is not empty (ADR-0094 point 6).
 	Mode(ctx context.Context, agent, mode string) (AgentMode, error)
@@ -104,8 +104,7 @@ type BrowserLink struct {
 type Killed struct {
 	// Harvest is the id of what was harvested.
 	Harvest string
-	// Report is what was harvested, file by file, where the node has it; empty
-	// for a kill on another node of the mesh.
+	// Report is what was harvested, file by file.
 	Report string
 	// WorkdirKept is whether the workdir was kept.
 	WorkdirKept bool
@@ -134,8 +133,19 @@ type Agent struct {
 	// State is "running" or "stopped".
 	State string
 	// Mode is the agent's permission mode where it is not the default ask
-	// (ADR-0094 point 6); empty for ask, and for an agent another node judges.
+	// (ADR-0094 point 6); empty for ask.
 	Mode string
+}
+
+// By is who runs an operation: the person, and whether they act as the
+// operator. What they may reach and which channels are theirs are decided
+// from it.
+type By struct {
+	// Person is the person the sender is bound to; empty where none is known,
+	// and then nothing that needs one is done.
+	Person string
+	// Operator is whether the caller's subject is routed as the operator.
+	Operator bool
 }
 
 // Caller is who sent a command, and where from.
@@ -143,8 +153,11 @@ type Caller struct {
 	// Channel is the channel the command came in on. A command's answer goes
 	// back there, to the caller alone (ADR-0026 point 5).
 	Channel string
-	// Operator is whether the caller's subject is routed as the operator.
-	Operator bool
+	By
+	// OwnsAChannel is whether the caller owns any channel. A channel's steering
+	// commands are offered to an owner, each refused on a channel the caller
+	// does not own (ADR-0128 point 2).
+	OwnsAChannel bool
 	// Later sends the caller alone a later answer, for a command whose outcome
 	// comes after its reply, such as a spawn. Nil where no later answer can be
 	// sent: such a command is then not available.
@@ -167,14 +180,40 @@ type Result struct {
 	Private bool
 }
 
+// who is who may run a command.
+type who int
+
+const (
+	// whoAnyone may run it: it reaches only what the caller reaches.
+	whoAnyone who = iota
+	// whoOwner is a channel's steering: the operator, or a person who owns a
+	// channel, and each operation checks the channel it names (ADR-0128
+	// point 2).
+	whoOwner
+	// whoOperator is lifecycle, the gate's answer and administration: the
+	// operator's alone (ADR-0046 points 3 to 5).
+	whoOperator
+)
+
 // spec is one command of the table.
 type spec struct {
 	word  string
 	args  string
 	about string
-	// operator marks a command only the operator may run (ADR-0026 point 3).
-	operator bool
-	run      func(ctx context.Context, ops Ops, c Caller, args []string, rest string) (Result, bool)
+	who   who
+	run   func(ctx context.Context, ops Ops, c Caller, args []string, rest string) (Result, bool)
+}
+
+// may reports whether c may run s. A command c may not run is answered as one
+// that does not exist (ADR-0012 point 4).
+func (s spec) may(c Caller) bool {
+	switch s.who {
+	case whoOwner:
+		return c.Operator || c.OwnsAChannel
+	case whoOperator:
+		return c.Operator
+	}
+	return true
 }
 
 // table is every command, in the order help lists them.
@@ -182,22 +221,22 @@ var table = []spec{
 	{word: "help", about: "show the commands you may run"}, // run by Run itself: help reads the table
 	{word: "agent", args: "<name> <message>", about: "send a message to an agent (short form: /pao <name> <message>)", run: runAgent},
 	{word: "tag", args: "<tag> <message>", about: "send a message to every agent with a tag", run: runTag},
-	{word: "agents", about: "list the agents you may reach, with their tags and whether each is running", operator: true, run: runAgents},
-	{word: "stream", args: "<agent> [channel] [level] | <agent> --clear", about: "send an agent's output to one channel (this one if none is named), at a level; --clear sends it to every channel again", operator: true, run: runStream},
-	{word: "bind", args: "<agent> <destination> [stderr] [level|log] [prefix]", about: "make a destination (group:<name>, private:<subject>, channel:local) follow an agent's output, or with stderr its gate questions and notices", operator: true, run: runBind},
-	{word: "unbind", args: "<agent> <destination> [stderr]", about: "remove a binding set with bind", operator: true, run: runUnbind},
-	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", operator: true, run: runBindings},
-	{word: "spawn", args: "<recipe> [name] [--take-over] [--seed <harvest|latest>]", about: "start a temporary agent from a recipe that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the recipe's, or its latest; you are told when it is ready", operator: true, run: runSpawn},
-	{word: "kill", args: "<agent> [--no-collect]", about: "harvest a temporary agent's outputs, then remove it; --no-collect removes it with nothing kept", operator: true, run: runKill},
-	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode, or set it: ask puts what nothing else allows to you, auto lets it through but for the node's deny-list, skip lets it all through, plan lets only reads run; it applies from the agent's next action", operator: true, run: runMode},
+	{word: "agents", about: "list the agents you may reach, with their tags and whether each is running", who: whoOperator, run: runAgents},
+	{word: "stream", args: "<agent> [channel] [level] | <agent> --clear", about: "send an agent's output to one channel (this one if none is named), at a level; --clear sends it to every channel again", who: whoOwner, run: runStream},
+	{word: "bind", args: "<agent> <destination> [stderr] [level|log] [prefix]", about: "make a destination (group:<name>, private:<subject>, channel:local) follow an agent's output, or with stderr its gate questions and notices", who: whoOwner, run: runBind},
+	{word: "unbind", args: "<agent> <destination> [stderr]", about: "remove a binding set with bind", who: whoOwner, run: runUnbind},
+	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", who: whoOwner, run: runBindings},
+	{word: "spawn", args: "<recipe> [name] [--take-over] [--seed <harvest|latest>]", about: "start a temporary agent from a recipe that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the recipe's, or its latest; you are told when it is ready", who: whoOperator, run: runSpawn},
+	{word: "kill", args: "<agent> [--no-collect]", about: "harvest a temporary agent's outputs, then remove it; --no-collect removes it with nothing kept", who: whoOperator, run: runKill},
+	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode, or set it: ask puts what nothing else allows to you, auto lets it through but for the node's deny-list, skip lets it all through, plan lets only reads run; it applies from the agent's next action", who: whoOperator, run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
-	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", operator: true, run: runBrowser},
-	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", operator: true, run: runView},
-	{word: "log", args: "<agent> pause|resume", about: "stop sending an agent's output to its log channel, or start again; what it says meanwhile is not sent later", operator: true, run: runLog},
-	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", operator: true, run: decide("allow")},
-	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", operator: true, run: decide("always")},
-	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", operator: true, run: decide("deny")},
-	{word: "choose", args: "<question> <option>|leave|stop", about: "answer a menu an agent waits on: send the keys of an option by its number, send nothing, or stop the agent", operator: true, run: runChoose},
+	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", who: whoOperator, run: runBrowser},
+	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", who: whoOwner, run: runView},
+	{word: "log", args: "<agent> pause|resume", about: "stop sending an agent's output to its log channel, or start again; what it says meanwhile is not sent later", who: whoOwner, run: runLog},
+	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", who: whoOperator, run: decide("allow")},
+	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", who: whoOperator, run: decide("always")},
+	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", who: whoOperator, run: decide("deny")},
+	{word: "choose", args: "<question> <option>|leave|stop", about: "answer a menu an agent waits on: send the keys of an option by its number, send nothing, or stop the agent", who: whoOperator, run: runChoose},
 }
 
 // Words returns the command words, in table order.
@@ -244,7 +283,7 @@ func Run(ctx context.Context, ops Ops, c Caller, text string) Result {
 		}
 		return address(core.ByName, word, rest)
 	}
-	if s.operator && !c.Operator {
+	if !s.may(c) {
 		return Result{Reply: fmt.Sprintf("unknown command %q.\n%s", word, Help(c))}
 	}
 	args := strings.Fields(rest)
@@ -284,7 +323,7 @@ func Help(c Caller) string {
 	var b strings.Builder
 	b.WriteString("pao commands:")
 	for _, s := range table {
-		if s.operator && !c.Operator {
+		if !s.may(c) {
 			continue
 		}
 		fmt.Fprintf(&b, "\n%s: %s", usage(s), s.about)
@@ -345,7 +384,7 @@ func runStream(ctx context.Context, ops Ops, c Caller, args []string, _ string) 
 	}
 	agent := args[0]
 	if len(args) == 2 && args[1] == "--clear" {
-		if err := ops.SetStream(ctx, agent, "", 0); err != nil {
+		if err := ops.SetStream(ctx, c.By, agent, "", 0); err != nil {
 			return Result{Reply: err.Error()}, true
 		}
 		return Result{Reply: fmt.Sprintf("%s's output goes to every channel again", agent)}, true
@@ -369,7 +408,7 @@ func runStream(ctx context.Context, ops Ops, c Caller, args []string, _ string) 
 	if strings.HasPrefix(channel, "-") {
 		return Result{}, false
 	}
-	if err := ops.SetStream(ctx, agent, channel, level); err != nil {
+	if err := ops.SetStream(ctx, c.By, agent, channel, level); err != nil {
 		return Result{Reply: err.Error()}, true
 	}
 	at := "the node's level"
@@ -379,11 +418,11 @@ func runStream(ctx context.Context, ops Ops, c Caller, args []string, _ string) 
 	return Result{Reply: fmt.Sprintf("%s's output goes to %s only, at %s", agent, channel, at)}, true
 }
 
-func runView(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runView(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) != 2 || (args[1] != "pause" && args[1] != "resume") {
 		return Result{}, false
 	}
-	if err := ops.View(ctx, args[0], args[1]); err != nil {
+	if err := ops.View(ctx, c.By, args[0], args[1]); err != nil {
 		return Result{Reply: err.Error()}, true
 	}
 	if args[1] == "pause" {
@@ -405,11 +444,11 @@ func runBrowser(ctx context.Context, ops Ops, _ Caller, args []string, _ string)
 		args[0], mins, l.Expires.UTC().Format("15:04"), l.URL), Private: true}, true
 }
 
-func runLog(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runLog(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) != 2 || (args[1] != "pause" && args[1] != "resume") {
 		return Result{}, false
 	}
-	if err := ops.Log(ctx, args[0], args[1]); err != nil {
+	if err := ops.Log(ctx, c.By, args[0], args[1]); err != nil {
 		return Result{Reply: err.Error()}, true
 	}
 	if args[1] == "pause" {
@@ -592,14 +631,14 @@ const (
 
 // runFile reads /pao file <agent> <path>. The path is the rest of the line,
 // so it may hold a space.
-func runFile(ctx context.Context, ops Ops, _ Caller, args []string, rest string) (Result, bool) {
+func runFile(ctx context.Context, ops Ops, c Caller, args []string, rest string) (Result, bool) {
 	if len(args) < 2 {
 		return Result{}, false
 	}
 	agent := args[0]
 	_, path := cut(rest)
 	path = strings.TrimSpace(path)
-	f, err := ops.File(ctx, agent, path)
+	f, err := ops.File(ctx, c.By, agent, path)
 	if err != nil {
 		return Result{Reply: err.Error()}, true
 	}
@@ -608,7 +647,7 @@ func runFile(ctx context.Context, ops Ops, _ Caller, args []string, rest string)
 
 // runBind reads /pao bind <agent> <destination> [stdout|stderr] [level|log]
 // [prefix]. The prefix is the rest of the line, so it may hold a space.
-func runBind(ctx context.Context, ops Ops, _ Caller, args []string, rest string) (Result, bool) {
+func runBind(ctx context.Context, ops Ops, c Caller, args []string, rest string) (Result, bool) {
 	if len(args) < 2 {
 		return Result{}, false
 	}
@@ -622,14 +661,14 @@ func runBind(ctx context.Context, ops Ops, _ Caller, args []string, rest string)
 		b.Level, rest = w, more
 	}
 	b.Prefix = strings.TrimSpace(rest)
-	set, err := ops.Bind(ctx, b)
+	set, err := ops.Bind(ctx, c.By, b)
 	if err != nil {
 		return Result{Reply: err.Error()}, true
 	}
 	return Result{Reply: describeBinding(set, "follows")}, true
 }
 
-func runUnbind(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runUnbind(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) < 2 || len(args) > 3 {
 		return Result{}, false
 	}
@@ -640,14 +679,14 @@ func runUnbind(ctx context.Context, ops Ops, _ Caller, args []string, _ string) 
 		}
 		b.Stream = args[2]
 	}
-	gone, err := ops.Unbind(ctx, b)
+	gone, err := ops.Unbind(ctx, c.By, b)
 	if err != nil {
 		return Result{Reply: err.Error()}, true
 	}
 	return Result{Reply: fmt.Sprintf("%s no longer follows %s's %s", gone.To, gone.Agent, streamOf(gone))}, true
 }
 
-func runBindings(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runBindings(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) > 1 {
 		return Result{}, false
 	}
@@ -655,7 +694,7 @@ func runBindings(ctx context.Context, ops Ops, _ Caller, args []string, _ string
 	if len(args) == 1 {
 		agent = args[0]
 	}
-	bs, err := ops.Bindings(ctx, agent)
+	bs, err := ops.Bindings(ctx, c.By, agent)
 	if err != nil {
 		return Result{Reply: err.Error()}, true
 	}

@@ -18,7 +18,6 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -65,8 +64,17 @@ func TestNativeRecipeSettings(t *testing.T) {
 	// Replace the interactive command with a local inspection process.
 	inspect := "exec " + backend.ShellQuote(bin) + " app-server"
 	start.Project.Command = inspect
-	policy, verify, err := codex.ContractPolicy(p, l.For(p))
-	require.NoError(t, err)
+	// The fixture tests policy placement independently of the interactive hook.
+	policy := &backend.SystemPolicy{Path: "/etc/codex/requirements.toml", Data: []byte(`allow_managed_hooks_only = true
+[features]
+hooks = true
+[[hooks.PreToolUse]]
+matcher = ".*"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "false"
+timeout = 1
+`)}
 	start.Project.Policy = policy
 	for _, tc := range []struct {
 		name   string
@@ -97,14 +105,27 @@ func TestNativeRecipeSettings(t *testing.T) {
 				require.False(t, check(changed))
 			})
 			require.False(t, check(*policy), "the namespace exited")
-			require.Equal(t, tc.masked, verify(hooks, work), "only the policy mount supplies the managed gate")
+			var listed struct {
+				Data []struct {
+					Cwd   string
+					Hooks []struct {
+						Command, SourcePath, EventName string
+						Enabled, IsManaged             bool
+					}
+				}
+			}
+			require.NoError(t, json.Unmarshal(hooks, &listed))
+			require.Len(t, listed.Data, 1)
+			require.Equal(t, work, listed.Data[0].Cwd)
 			if tc.masked {
-				require.False(t, verify(hooks, work+"-other"))
-				changed := l
-				changed.Hook = "other"
-				_, other, err := codex.ContractPolicy(p, changed.For(p))
-				require.NoError(t, err)
-				require.False(t, other(hooks, work))
+				require.Len(t, listed.Data[0].Hooks, 1)
+				hook := listed.Data[0].Hooks[0]
+				require.Equal(t, "preToolUse", hook.EventName)
+				require.Equal(t, "false", hook.Command)
+				require.Equal(t, policy.Path, hook.SourcePath)
+				require.True(t, hook.Enabled && hook.IsManaged)
+			} else {
+				require.Empty(t, listed.Data[0].Hooks)
 			}
 			_, err = os.Lstat("/etc/codex")
 			require.ErrorIs(t, err, os.ErrNotExist)

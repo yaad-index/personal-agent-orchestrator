@@ -172,6 +172,8 @@
 
   // a new channel, or one put elsewhere, is defined by its owner's claim, posted there
   const needsClaim = $derived(editing !== "" && whereOf(current()) !== was);
+  // a new group or topic may be left open: the first person registered with the bot to claim it owns it
+  const openClaim = $derived(was === "" && convWay === "group" && owner.trim() === "");
   // a token given for what the form no longer says is no use
   const claimFits = $derived(claimFor !== "" && claimFor === whereOf(current()));
 
@@ -205,11 +207,12 @@
         try {
           const l = await channelConfig();
           const got = l.channels.find((x) => x.name === c.name);
-          if (got && whereOf(got) === claimFor && before !== claimFor) {
+          const claimed = c.owner === "" ? got?.provider === c.provider && got?.target === c.target : got !== undefined && whereOf(got) === claimFor;
+          if (got && claimed && before !== claimFor) {
             stopWatch();
             list = l;
             editing = "";
-            notice = `${c.name} was claimed by ${c.owner} and saved in ${l.managed_file}. It applies when pao next starts.`;
+            notice = `${c.name} was claimed by ${got.owner} and saved in ${l.managed_file}. It applies when pao next starts.`;
             await load();
           }
         } catch (err) {
@@ -351,7 +354,7 @@
             </label>
             <label class="d-fieldset p-0 sm:col-span-2">
               <span class="d-fieldset-legend">Belongs to</span>
-              <input class="d-input w-full" bind:value={owner} required placeholder="the person it belongs to" autocomplete="off" />
+              <input class="d-input w-full" bind:value={owner} required={!(was === "" && convWay === "group")} placeholder={was === "" && convWay === "group" ? "the person it belongs to, or empty for whoever claims it" : "the person it belongs to"} autocomplete="off" />
             </label>
           </div>
           <fieldset class="d-fieldset rounded-box border border-base-300 p-3">
@@ -369,9 +372,13 @@
 
           {#if needsClaim}
             <div class="rounded-box flex flex-col gap-2 bg-base-200 p-3 text-sm">
-              <p>{owner.trim() || "The person"} claims it by posting a one-time token in {placeOf(current())}, which shows the chat is theirs. They need to be registered with the bot first.</p>
+              {#if openClaim}
+                <p>It is left open: the first person registered with the bot to post a one-time token in {placeOf(current())} owns it. Only someone you invited and who registered can claim it.</p>
+              {:else}
+                <p>{owner.trim() || "The person"} claims it by posting a one-time token in {placeOf(current())}, which shows the chat is theirs. They need to be registered with the bot first.</p>
+              {/if}
               {#if claimFits}
-                <p>Have {owner.trim()} post this in {placeOf(current())} by {expires}:</p>
+                <p>Have {openClaim ? "the person who will own it" : owner.trim()} post this in {placeOf(current())} by {expires}:</p>
                 <code class="rounded-box wrap-any select-all bg-base-100 px-3 py-2 font-mono">/claim {token}</code>
                 {#if convWay === "group"}<p class="text-xs opacity-70">In a group where the bot sees only commands addressed to it, add its name: <code>/claim@yourbot {token}</code>.</p>{/if}
                 <p class="flex items-center gap-2 opacity-70" role="status"><span class="d-loading d-loading-dots d-loading-xs"></span> Waiting for the claim. It works once.</p>
@@ -381,7 +388,7 @@
                 </div>
               {:else}
                 <div class="flex flex-wrap gap-2">
-                  <button type="button" class="d-btn d-btn-sm d-btn-primary" disabled={busy || !name.trim() || !provider || !owner.trim()} onclick={getToken}>
+                  <button type="button" class="d-btn d-btn-sm d-btn-primary" disabled={busy || !name.trim() || !provider || (!owner.trim() && !openClaim)} onclick={getToken}>
                     {busy ? "Getting…" : claimFor ? "Get a token for these settings" : "Get a claim token"}
                   </button>
                   <button class="d-btn d-btn-sm d-btn-ghost" type="button" onclick={() => { stopWatch(); editing = ""; }}>Cancel</button>

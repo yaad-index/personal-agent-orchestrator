@@ -40,6 +40,10 @@ type bindingSet struct {
 	config []config.Binding
 	// subject reports whether a subject exists, for a private destination.
 	subject func(name string) bool
+	// userOf is the user an agent belongs to, and owners whose each destination
+	// is: a destination follows only its owner's own agents (ADR-0128 point 3).
+	userOf func(agent string) string
+	owners owners
 
 	mu      sync.Mutex
 	runtime []config.Binding
@@ -49,8 +53,8 @@ type bindingSet struct {
 // none, and gives the layer every binding. A saved binding that no longer checks,
 // such as one whose agent or group the config dropped, is dropped and said so in
 // the log.
-func loadBindingSet(path string, cfg *config.Config, layer *comm.Layer, subject func(string) bool, configured func(string) bool) (*bindingSet, error) {
-	s := &bindingSet{path: path, layer: layer, config: cfg.Orchestrator.Bindings, subject: subject, known: knownFor(cfg, configured)}
+func loadBindingSet(path string, cfg *config.Config, layer *comm.Layer, subject func(string) bool, configured func(string) bool, userOf func(string) string) (*bindingSet, error) {
+	s := &bindingSet{path: path, layer: layer, config: cfg.Orchestrator.Bindings, subject: subject, known: knownFor(cfg, configured), userOf: userOf, owners: ownersOf(cfg)}
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -99,10 +103,13 @@ func knownFor(cfg *config.Config, configured func(string) bool) config.BindingKn
 	return k
 }
 
-// check validates a binding set at runtime: as the config checks one, and its
-// private destination's subject must exist.
+// check validates a binding set at runtime: as the config checks one, its agent
+// its destination owner's, and its private destination's subject must exist.
 func (s *bindingSet) check(b *config.Binding) error {
 	if err := config.CheckBinding(b, s.known); err != nil {
+		return err
+	}
+	if err := config.CheckBindingOwner(*b, s.userOf(b.Agent), s.owners.channels, s.owners.node); err != nil {
 		return err
 	}
 	if d, _ := config.ParseDestination(b.To); d.Kind == config.DestPrivate && !s.subject(d.Name) {
@@ -216,4 +223,32 @@ func subjectExists(ids *identity.Store) func(string) bool {
 		}
 		return slices.ContainsFunc(subjects, func(s identity.Subject) bool { return s.Name == name })
 	}
+}
+
+// clearChannel drops every binding set at runtime that the channel's change
+// of owner breaks: its destination is the channel's, and the agent is not of
+// the new owner's user (ADR-0128 point 3). A binding in the config is the
+// config's: a config that would break it does not load, so the owner of a
+// channel the config binds to cannot change before the config does.
+func (s *bindingSet) clearChannel(was config.Channel, owner string) error {
+	chs := slices.Clone(s.owners.channels)
+	for i := range chs {
+		if chs[i].Name == was.Name {
+			chs[i].Owner = owner
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := slices.DeleteFunc(slices.Clone(s.runtime), func(b config.Binding) bool {
+		return config.CheckBindingOwner(b, s.userOf(b.Agent), chs, s.owners.node) != nil
+	})
+	if len(next) == len(s.runtime) {
+		return nil
+	}
+	if err := statefile.Write(s.path, next); err != nil {
+		return fmt.Errorf("drop the standing bindings to channel %q: %w", was.Name, err)
+	}
+	s.runtime = next
+	s.applyLocked()
+	return nil
 }

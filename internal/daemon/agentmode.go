@@ -29,12 +29,8 @@ type agentModer struct {
 }
 
 func (a agentModer) AgentMode(_ context.Context, name string) (local.AgentModeJSON, error) {
-	p, _, ok := a.reg.Lookup(name)
-	if !ok {
+	if _, _, ok := a.reg.Lookup(name); !ok {
 		return local.AgentModeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
-	}
-	if p.Node != "" {
-		return local.AgentModeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("agent %q runs on node %s; its mode is that node's", name, p.Node)}
 	}
 	v, _ := a.view(name)
 	return v, nil
@@ -45,12 +41,8 @@ func (a agentModer) SetAgentMode(ctx context.Context, name, mode string) (local.
 	if err := core.CheckMode(m); err != nil || m == "" {
 		return local.AgentModeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("mode %q is not one of %s", mode, core.ModeNames)}
 	}
-	p, _, ok := a.reg.Lookup(name)
-	if !ok {
+	if _, _, ok := a.reg.Lookup(name); !ok {
 		return local.AgentModeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
-	}
-	if p.Node != "" {
-		return local.AgentModeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("agent %q runs on node %s; set its mode there", name, p.Node)}
 	}
 	if _, temp := a.reg.TempOf(name); temp {
 		if a.remode != nil {

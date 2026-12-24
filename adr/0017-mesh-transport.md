@@ -1,6 +1,7 @@
 # ADR 0017: Mesh transport and the cross-node gaps
 
-**Status:** Partially implemented
+**Status:** Superseded by ADR-0131
+**Superseded-by:** ADR-0131
 
 ## Context
 

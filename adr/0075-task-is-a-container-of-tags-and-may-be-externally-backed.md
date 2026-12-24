@@ -1,6 +1,8 @@
 # ADR 0075: A task is a container of tags, its capabilities come from them, and its definition may be backed by an external task manager
 
-**Status:** Proposed (not built)
+**Status:** Superseded by ADR-0130
+
+**Superseded-by:** [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md). Retains the task proposal for Phase 8 with built-ins granted by tags.
 
 **Builds on:** 0036, 0037, 0044, 0060, 0062, 0072, 0011, 0024, 0053, 0049, 0042, 0039, 0012, 0004. **Amends:** 0036 point 2 (a task no longer attaches tag-granted capability — tools, scripts, a secret reference; these come from its tags), completing ADR-0044's routing of capability onto the tag; and 0062 point 3 (a task's declared *built-ins* stay a per-task scope narrowing, now coexisting with tools-and-scripts-as-capabilities moving to tags). **Settles:** ADR-0060 point 7's deferred external-task-manager connector for task definitions. **Supersedes:** nothing.
 

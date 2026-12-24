@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
@@ -16,7 +15,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mesh/directory"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
@@ -139,10 +137,6 @@ type tempAPI struct {
 	reg   *registry.Registry
 	mgr   *temp.Manager
 	store *harvest.Store
-	// cmds sends the commands to other nodes; nil when this node is not in a mesh.
-	cmds *meshCommands
-	// dir is the master's directory of the mesh's agents; nil outside a mesh.
-	dir *directory.Directory
 }
 
 // translated carries a domain error under the status-bearing sentinel the
@@ -182,38 +176,11 @@ func translate(err error) error {
 }
 
 func (a tempAPI) Spawn(ctx context.Context, sr local.SpawnRequestJSON) (string, error) {
-	recipe, name, channel, node, tags := sr.Recipe, sr.Name, sr.Channel, sr.Node, sr.Tags
-	if node != "" {
-		if a.cmds == nil {
-			return "", translated{local.ErrBadRequest, errors.New("this node is not in a mesh, so it has no other node to start an agent on")}
-		}
-		switch {
-		case a.cmds.node.Knows(node):
-			if len(tags) > 0 || sr.User != "" || sr.TakeOver || sr.Seed != "" || sr.Mode != "" || sr.Checkout != "" {
-				// Grants, tags, channel defaults, harvests and a mode are this
-				// node's own (single machine): another node would not carry
-				// them, so they are refused, not dropped. An agent spawned
-				// there is output only.
-				return "", translated{local.ErrBadRequest, errors.New("extra tags, a user, take over, a seed, a mode and a checkout are not carried to another node; spawn without them, or on this node")}
-			}
-			return a.cmds.Spawn(ctx, node, recipe, name, channel)
-		case node != a.cmds.self:
-			return "", translated{local.ErrBadRequest, fmt.Errorf("no node %q in the mesh", node)}
-		}
-	}
-	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: recipe, Name: name, Channel: channel, Tags: tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: access.Operator})
+	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: sr.Recipe, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: access.Operator})
 	return p.Name, translate(err)
 }
 
 func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (local.KillJSON, error) {
-	if a.dir != nil {
-		// A name this node holds is its own; one held elsewhere is killed there.
-		if !a.holds(name) {
-			if e, ok := a.dir.Lookup(name); ok {
-				return a.cmds.Kill(ctx, e, noCollect)
-			}
-		}
-	}
 	res, err := a.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: access.Operator, NoCollect: noCollect})
 	if err != nil {
 		return local.KillJSON{}, translate(err)
@@ -222,23 +189,13 @@ func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (local.K
 }
 
 // Collect harvests a stopped agent the operator launched on this node,
-// leaving it as it is (ADR-0121 point 3). An agent of another node is
-// collected on that node.
+// leaving it as it is (ADR-0121 point 3).
 func (a tempAPI) Collect(ctx context.Context, name string) (harvest.Manifest, error) {
 	m, err := a.mgr.Collect(ctx, name, access.Operator)
 	if err != nil {
 		return harvest.Manifest{}, translate(err)
 	}
 	return m, nil
-}
-
-func (a tempAPI) holds(name string) bool {
-	for _, s := range a.mgr.List() {
-		if s.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 func (a tempAPI) Left(ctx context.Context) ([]local.LeftJSON, error) {
@@ -265,40 +222,10 @@ func (a tempAPI) Agents() []local.AgentJSON {
 			Flag: string(s.Flag), Created: s.Created, LastActivity: s.LastActivity, Stale: a.reg.Stale(s.Name),
 		})
 	}
-	if a.dir != nil {
-		for _, e := range a.dir.All() {
-			if !e.Agent.GetTemporary() || !access.Allowed(a.auth, access.Operator, access.List, access.AgentResource(e.Agent.GetName(), e.Agent.GetTags())) {
-				continue
-			}
-			out = append(out, local.AgentJSON{
-				Name: e.Agent.GetName(), Recipe: e.Agent.GetRecipe(), Channel: e.Agent.GetChannel(),
-				State: strings.ToLower(strings.TrimPrefix(e.Agent.GetState().String(), "AGENT_STATE_")), Flag: e.Agent.GetFlag(), Node: e.Node,
-			})
-		}
-	}
 	return out
 }
 
-// remote says whether a harvest id names one on another node.
-func (a tempAPI) remote(id string) (node, rest string, ok bool) {
-	if a.cmds == nil {
-		return "", id, false
-	}
-	node, rest = a.cmds.split(id)
-	return node, rest, node != ""
-}
-
-func (a tempAPI) Harvests(ctx context.Context, node string) ([]harvest.Manifest, error) {
-	if node != "" {
-		switch {
-		case a.cmds == nil:
-			return nil, translated{local.ErrBadRequest, errors.New("this node is not in a mesh, so it has no other node to list the harvests of")}
-		case a.cmds.node.Knows(node):
-			return a.cmds.Harvests(ctx, node)
-		case node != a.cmds.self:
-			return nil, translated{local.ErrBadRequest, fmt.Errorf("no node %q in the mesh", node)}
-		}
-	}
+func (a tempAPI) Harvests(_ context.Context) ([]harvest.Manifest, error) {
 	ms, err := a.store.List(access.Operator)
 	return ms, translate(err)
 }
@@ -308,53 +235,31 @@ func (a tempAPI) Lineage(_ context.Context, recipe string) ([]harvest.Manifest, 
 	return ms, translate(err)
 }
 
-func (a tempAPI) Harvest(ctx context.Context, id string) (harvest.Manifest, error) {
-	if node, rest, ok := a.remote(id); ok {
-		return a.cmds.Harvest(ctx, node, rest)
-	}
+func (a tempAPI) Harvest(_ context.Context, id string) (harvest.Manifest, error) {
 	m, err := a.store.Get(access.Operator, id)
 	return m, translate(err)
 }
 
-func (a tempAPI) HarvestFile(ctx context.Context, id, path string) ([]byte, error) {
-	if node, rest, ok := a.remote(id); ok {
-		return a.cmds.HarvestFile(ctx, node, rest, path)
-	}
+func (a tempAPI) HarvestFile(_ context.Context, id, path string) ([]byte, error) {
 	b, err := a.store.Read(access.Operator, id, path)
 	return b, translate(err)
 }
 
-func (a tempAPI) DeleteHarvest(ctx context.Context, id string) error {
-	if node, rest, ok := a.remote(id); ok {
-		return a.cmds.DeleteHarvest(ctx, node, rest)
-	}
+func (a tempAPI) DeleteHarvest(_ context.Context, id string) error {
 	return translate(a.store.Delete(access.Operator, id))
 }
 
-// errRemoteHarvest is a change to a harvest held on another node: a harvest
-// is changed only on its own node.
-var errRemoteHarvest = errors.New("a harvest on another node is changed on that node")
-
 func (a tempAPI) AddHarvestFile(_ context.Context, id, path string, r io.Reader) (harvest.Manifest, error) {
-	if _, _, ok := a.remote(id); ok {
-		return harvest.Manifest{}, translated{local.ErrBadRequest, errRemoteHarvest}
-	}
 	m, err := a.store.AddFile(access.Operator, id, path, r)
 	return m, translate(err)
 }
 
 func (a tempAPI) DeleteHarvestFile(_ context.Context, id, path string) (harvest.Manifest, error) {
-	if _, _, ok := a.remote(id); ok {
-		return harvest.Manifest{}, translated{local.ErrBadRequest, errRemoteHarvest}
-	}
 	m, err := a.store.DeleteFile(access.Operator, id, path)
 	return m, translate(err)
 }
 
 func (a tempAPI) LabelHarvest(_ context.Context, id, label string) (harvest.Manifest, error) {
-	if _, _, ok := a.remote(id); ok {
-		return harvest.Manifest{}, translated{local.ErrBadRequest, errRemoteHarvest}
-	}
 	m, err := a.store.SetLabel(access.Operator, id, label)
 	return m, translate(err)
 }

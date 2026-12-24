@@ -247,7 +247,7 @@ func runCommonHome(t *testing.T, bin string, layout historyLayout, expiry *paire
 	var issuer string
 	var routes map[string][]string
 	if expiry != nil && expiry.blocked != nil {
-		writeSubscription(t, left, key, "fixture", false)
+		writeSubscription(t, left, key, "fixture")
 		routes = expiry.denialRoutes(t, model)
 	} else {
 		env = subscriptionEnv(t, left, key, "fixture", model, nil)

@@ -25,11 +25,9 @@ type chatCommands struct {
 	streams  *streamAPI
 	standing *standingAPI
 	temps    *tempAPI
-	decider  *gateDecider
-	// agents is the node's agent list: this node's agents and, on a master, those
-	// in the mesh directory.
-	agents interface{ Agents() []mcpsrv.AgentInfo }
-	auth   access.Authorizer
+	decider  *gate.Pending
+	agents   interface{ Agents() []mcpsrv.AgentInfo }
+	auth     access.Authorizer
 	// profiles finds an agent of this node by name, for its working directory.
 	profiles func(name string) (core.Profile, core.State, bool)
 	// logs pauses and resumes the agents' log channels.
@@ -42,6 +40,8 @@ type chatCommands struct {
 	modes local.AgentModer
 	// views gives links to an agent's browser view (ADR-0101); nil gives none.
 	views viewLinker
+	// owners says whose each channel is, for an agent's log channel.
+	owners owners
 }
 
 // viewLinker gives a fresh link to an agent's browser view.
@@ -71,7 +71,7 @@ func (b browserViews) ViewLink(ctx context.Context, agent string) (upstream.View
 func (c chatCommands) BrowserLink(ctx context.Context, agent string) (command.BrowserLink, error) {
 	refused := fmt.Errorf("no browser of agent %q to show you: it has not used one, or you may not address it", agent)
 	p, _, ok := c.profiles(agent)
-	if !ok || p.Node != "" || c.views == nil || !access.Allowed(c.auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags)) {
+	if !ok || c.views == nil || !access.Allowed(c.auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags)) {
 		return command.BrowserLink{}, refused
 	}
 	l, err := c.views.ViewLink(ctx, agent)
@@ -111,16 +111,28 @@ const maxFile = 50 << 20
 
 var _ command.Ops = chatCommands{}
 
-func (c chatCommands) SetStream(ctx context.Context, agent, channel string, level int) error {
-	return c.streams.SetStream(ctx, agent, channel, level)
+func (c chatCommands) SetStream(ctx context.Context, by command.By, agent, channel string, level int) error {
+	return c.streams.setStreamBy(ctx, by, agent, channel, level)
 }
 
-func (c chatCommands) View(ctx context.Context, agent, action string) error {
-	return c.streams.View(ctx, agent, action, 0, 0)
+func (c chatCommands) View(ctx context.Context, by command.By, agent, action string) error {
+	return c.streams.viewBy(ctx, by, agent, action)
 }
 
-// Log pauses or resumes the agent's log channel.
-func (c chatCommands) Log(_ context.Context, agent, action string) error {
+// Log pauses or resumes the agent's log channel: the operator's on every
+// channel, and anyone else's for an agent they reach whose log channel they own
+// (ADR-0128 point 2).
+func (c chatCommands) Log(_ context.Context, by command.By, agent, action string) error {
+	if !by.Operator {
+		p, _, ok := c.profiles(agent)
+		if !ok || !access.Allowed(c.auth, subjectOf(by), access.Route, access.AgentResource(p.Name, p.Tags)) {
+			return translated{local.ErrNotFound, fmt.Errorf("no agent %q", agent)}
+		}
+		owner, known := c.owners.channel(p.LogChannel)
+		if err := steers(by, owner, p.LogChannel != "" && known, fmt.Errorf("agent %q has no log channel of yours", agent)); err != nil {
+			return err
+		}
+	}
 	return c.logs.PauseLog(agent, action == "pause")
 }
 
@@ -154,7 +166,7 @@ func (c chatCommands) Agents(context.Context) ([]command.Agent, error) {
 			out = append(out, ca)
 			continue
 		}
-		if p, _, ok := c.profiles(a.Name); ok && p.Node == "" {
+		if _, _, ok := c.profiles(a.Name); ok {
 			if m := c.mode(a.Name); m != core.ModeAsk {
 				ca.Mode = string(m)
 			}
@@ -164,18 +176,18 @@ func (c chatCommands) Agents(context.Context) ([]command.Agent, error) {
 	return out, nil
 }
 
-func (c chatCommands) Bind(ctx context.Context, b command.Binding) (command.Binding, error) {
-	set, err := c.standing.Bind(ctx, local.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: b.Level, Prefix: b.Prefix})
+func (c chatCommands) Bind(ctx context.Context, by command.By, b command.Binding) (command.Binding, error) {
+	set, err := c.standing.bindBy(ctx, by, local.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: b.Level, Prefix: b.Prefix})
 	return commandBinding(set), err
 }
 
-func (c chatCommands) Unbind(ctx context.Context, b command.Binding) (command.Binding, error) {
-	gone, err := c.standing.Unbind(ctx, local.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To})
+func (c chatCommands) Unbind(ctx context.Context, by command.By, b command.Binding) (command.Binding, error) {
+	gone, err := c.standing.unbindBy(ctx, by, local.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To})
 	return commandBinding(gone), err
 }
 
-func (c chatCommands) Bindings(ctx context.Context, agent string) ([]command.Binding, error) {
-	list, err := c.standing.Bindings(ctx, agent)
+func (c chatCommands) Bindings(ctx context.Context, by command.By, agent string) ([]command.Binding, error) {
+	list, err := c.standing.bindingsBy(ctx, by, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -197,32 +209,27 @@ func (c chatCommands) Spawn(ctx context.Context, recipe, name, channel string, t
 	return c.temps.Spawn(ctx, local.SpawnRequestJSON{Recipe: recipe, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed})
 }
 
-// Kill is the operator surface's kill: on this node, or on the node of the mesh
-// that holds the agent. The answer carries the harvest report where this node
-// has it: a kill on another node reports only the harvest's id. With noCollect
-// it is ended with nothing kept (ADR-0092).
 func (c chatCommands) Kill(ctx context.Context, name string, noCollect bool) (command.Killed, error) {
-	here := c.temps.dir == nil || c.temps.holds(name)
 	k, err := c.temps.Kill(ctx, name, noCollect)
 	if err != nil {
 		return command.Killed{}, err
 	}
 	out := command.Killed{Harvest: k.Harvest.ID, WorkdirKept: k.WorkdirKept, NotCollected: k.NotCollected}
-	if here && !k.NotCollected {
+	if !k.NotCollected {
 		out.Report = k.Harvest.Summary()
 	}
 	return out, nil
 }
 
-// File reads a file from an agent's working directory for the operator, who
-// may have it if they may address the agent (ADR-0052 point 2). An agent out of
-// reach, an agent of another node and a path that may not be read all get the
+// File reads a file from an agent's working directory for the caller, who may
+// have it if they may address the agent (ADR-0052 point 2). An agent out of
+// reach and a path that may not be read all get the
 // one refusal, so neither who exists nor what is on disk shows (ADR-0012 point
 // 4, ADR-0052 point 3).
-func (c chatCommands) File(_ context.Context, agent, path string) (command.File, error) {
+func (c chatCommands) File(_ context.Context, by command.By, agent, path string) (command.File, error) {
 	refused := fmt.Errorf("no file %q for agent %q that you may have", path, agent)
 	p, _, ok := c.profiles(agent)
-	if !ok || !access.Allowed(c.auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags)) {
+	if !ok || (!by.Operator && by.Person == "") || !access.Allowed(c.auth, subjectOf(by), access.Route, access.AgentResource(p.Name, p.Tags)) {
 		return command.File{}, refused
 	}
 	f, err := workfile.Read(p.Workdir, path, keptDirs, maxFile)

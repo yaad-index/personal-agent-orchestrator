@@ -210,21 +210,14 @@ type SpawnRequest struct {
 	Requester access.Subject
 	// OneOff says the task dispatcher spawns the agent for a task.
 	OneOff bool
-	// Authorized says the request was already authorized by whoever sent it, so it is
-	// not decided again here. The master sets it when it commands a node: the master
-	// has checked the access seam and the gate for the real requester, which it names
-	// in Requester for the record. Nothing that takes a request from a caller sets it.
-	Authorized bool
 }
 
 // KillRequest asks for a temporary agent to be torn down.
 type KillRequest struct {
 	Name      string
 	Requester access.Subject
-	// Authorized is as for SpawnRequest.
-	Authorized bool
 	// NoReport leaves the report of what was harvested to the caller, which has the
-	// result: a node commanded by the master does not post it to its own operator.
+	// result: the task dispatcher supplies its own report.
 	NoReport bool
 	// NoCollect ends the agent without harvesting it: its working directory is
 	// removed and nothing of it is kept (ADR-0092). Only the operator may ask
@@ -337,7 +330,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	}
 	rec, ok := set.Get(req.Recipe)
 	if !ok {
-		if !req.Authorized && req.Requester.Kind != access.KindOperator {
+		if req.Requester.Kind != access.KindOperator {
 			// Which recipes exist is not for a caller to probe: to anyone but
 			// the operator an unknown recipe is the same refusal as one they
 			// may not use.
@@ -394,34 +387,32 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
-	if !req.Authorized {
-		// The launcher holds every tag the agent will carry, the recipe's
-		// included, each on its own (ADR-0068 points 3 and 5): a recipe is not
-		// a way to a tag the launcher lacks. By tag only: a grant of one
-		// agent's name says nothing about which tags it may be given.
-		carried := append(slices.Clone(rec.Tags), extra...)
-		if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, carried); missing {
-			return core.Profile{}, ErrNotFound
-		}
-		detail := map[string]string{"recipe": rec.Name, "agent": name}
-		if len(extra) > 0 {
-			detail["tags"] = strings.Join(extra, ",")
-		}
-		if seeded {
-			detail["seed"] = seed.ID
-		}
-		if req.Checkout != "" {
-			detail["checkout"] = req.Checkout
-		}
-		if req.Requester.Kind == access.KindOperator {
-			// The operator holds every tag (ADR-0068 point 4); only a deny
-			// rule refuses its launch.
-			if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
-				return core.Profile{}, err
-			}
-		} else if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, rec.Tags), detail); err != nil {
+	// The launcher holds every tag the agent will carry, the recipe's
+	// included, each on its own (ADR-0068 points 3 and 5): a recipe is not
+	// a way to a tag the launcher lacks. By tag only: a grant of one
+	// agent's name says nothing about which tags it may be given.
+	carried := append(slices.Clone(rec.Tags), extra...)
+	if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, carried); missing {
+		return core.Profile{}, ErrNotFound
+	}
+	detail := map[string]string{"recipe": rec.Name, "agent": name}
+	if len(extra) > 0 {
+		detail["tags"] = strings.Join(extra, ",")
+	}
+	if seeded {
+		detail["seed"] = seed.ID
+	}
+	if req.Checkout != "" {
+		detail["checkout"] = req.Checkout
+	}
+	if req.Requester.Kind == access.KindOperator {
+		// The operator holds every tag (ADR-0068 point 4); only a deny
+		// rule refuses its launch.
+		if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
 			return core.Profile{}, err
 		}
+	} else if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, rec.Tags), detail); err != nil {
+		return core.Profile{}, err
 	}
 
 	channel, err := m.pickChannel(req.Channel)
@@ -573,11 +564,6 @@ func (m *Manager) userFor(req SpawnRequest) (string, error) {
 			return "", fmt.Errorf("%w: an agent's spawn belongs to the agent's own user, and names none", ErrBadRequest)
 		}
 		p, _, ok := m.Registry.Lookup(req.Requester.Name)
-		if !ok && req.Authorized {
-			// An agent of another node, whose user the mesh does not carry
-			// yet: everything on this node belongs to its owner.
-			return m.nodeOwner()
-		}
 		if !ok {
 			return "", fmt.Errorf("%w: agent %q is not on this node, so the user it would pass on is not known here", ErrBadRequest, req.Requester.Name)
 		}
@@ -599,11 +585,9 @@ func (m *Manager) userFor(req SpawnRequest) (string, error) {
 
 // answers reports whether the spawn becomes the agent of the channel it is
 // launched onto, refusing one whose agent it may not be (ADR-0079). Only the
-// operator's own launch answers: an agent's, the master's for another node's
-// agent, and a task's one-off stay output only, so none of them becomes the
-// agent a person talks to without the operator launching it.
+// operator's own launch answers. Agent launches and task one-offs stay output only.
 func (m *Manager) answers(req SpawnRequest, channel, user string) (bool, error) {
-	if m.Answer == nil || req.Requester.Kind != access.KindOperator || req.OneOff || req.Authorized {
+	if m.Answer == nil || req.Requester.Kind != access.KindOperator || req.OneOff {
 		return false, nil
 	}
 	ok, err := m.Answer.MayAnswer(channel, user, req.TakeOver)
@@ -721,11 +705,9 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 		}
 		return res, nil
 	}
-	if !req.Authorized {
-		if err := m.authorize(ctx, req.Requester, access.Kill, access.AgentResource(view.Profile.Name, view.Profile.Tags),
-			map[string]string{"agent": view.Profile.Name}); err != nil {
-			return KillResult{}, err
-		}
+	if err := m.authorize(ctx, req.Requester, access.Kill, access.AgentResource(view.Profile.Name, view.Profile.Tags),
+		map[string]string{"agent": view.Profile.Name}); err != nil {
+		return KillResult{}, err
 	}
 
 	if err := m.Plane.Kill(ctx, view.Profile); err != nil {

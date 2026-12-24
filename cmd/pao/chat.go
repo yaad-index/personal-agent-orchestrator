@@ -149,9 +149,7 @@ func (c ChatCmd) run(ctx context.Context, in io.Reader, out, errw io.Writer) err
 	}
 }
 
-// questionID is the id of a gate question: "q3", or "s2.q3" when a node in a mesh
-// asked it.
-var questionID = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*\.)?q[0-9]+$`)
+var questionID = regexp.MustCompile(`^q[0-9]+$`)
 
 // parseDecision recognizes the operator's answers to the gate's questions:
 // "/allow q1", "/always q1" and "/deny q1 [reason]". Any other line, including
