@@ -48,6 +48,10 @@ type tagMounts struct {
 	// home holds each confined agent's home, which its folders are mounted
 	// inside (ADR-0121 point 5).
 	home map[string]string
+	// shown holds, by agent and then by folder, where a folder is also shown
+	// in the home the agent's sandbox hides, so that a path written from that
+	// home reaches it.
+	shown map[string]map[string]string
 	// unsure holds the agents taken back with no record of what is mounted
 	// in them: they hold what their tags say, so no other agent takes a
 	// folder they may hold, but what they hold is not told to them.
@@ -67,7 +71,7 @@ func newTagMounts(o orchestrator) *tagMounts {
 		of:      func(tags []string) []config.Mount { return o().Mounts(tags) },
 		folders: func() []string { return o().MountFolders() },
 		writer:  map[string]string{}, held: map[string][]config.Mount{}, home: map[string]string{},
-		unsure: map[string]bool{}, memory: map[string]string{}, unmount: confine.Unmount, readOnly: confine.RemountReadOnly,
+		unsure: map[string]bool{}, memory: map[string]string{}, shown: map[string]map[string]string{}, unmount: confine.Unmount, readOnly: confine.RemountReadOnly,
 		memoryOf: func(tags []string) string {
 			// Tags naming more than one memory folder do not start.
 			m, _ := o().MemoryFolder(tags)
@@ -142,6 +146,7 @@ func (t *tagMounts) release(agent string) {
 	delete(t.home, agent)
 	delete(t.unsure, agent)
 	delete(t.memory, agent)
+	delete(t.shown, agent)
 	for f, w := range t.writer {
 		if w == agent {
 			delete(t.writer, f)
@@ -167,6 +172,45 @@ func (t *tagMounts) apply(spec *confine.Spec, home string, ms []config.Mount) er
 		spec.Places = append(spec.Places, confine.Place{From: m.Folder, At: at, Write: m.Write})
 	}
 	return nil
+}
+
+// showInHidden also shows each of ms in hidden, the home the agent's sandbox
+// hides behind a small empty mount, at the path its tag names under it. A
+// path written from that home, such as ~/<at>, then reaches the folder, and
+// is not written into the empty mount that hides the home, which has no room
+// (#629). A folder whose place there is, holds or lies inside something else
+// the agent sees is shown only in its own home. The caller holds the plane's
+// lock.
+func (t *tagMounts) showInHidden(spec *confine.Spec, agent, hidden string, ms []config.Mount) {
+	hidden = filepath.Clean(hidden)
+	seen := slices.Concat(spec.Keep, spec.ReadOnly, spec.Hide)
+	for _, pl := range spec.Places {
+		seen = append(seen, pl.At)
+	}
+	shown := map[string]string{}
+	for _, m := range ms {
+		at := mountPoint(hidden, m)
+		if at == hidden || slices.ContainsFunc(seen, func(p string) bool { return under(p, at) || under(at, p) }) {
+			slog.Info("tag mounts: a folder is shown only in the agent's own home, as its place in the hidden home holds something else it sees", "agent", agent, "folder", m.Folder, "at", at)
+			continue
+		}
+		spec.Places = append(spec.Places, confine.Place{From: m.Folder, At: at, Write: m.Write})
+		shown[m.Folder] = at
+		seen = append(seen, at)
+	}
+	if len(shown) > 0 {
+		t.shown[agent] = shown
+	}
+}
+
+// points are the places m is mounted in agent: inside its own home, and
+// where it is also shown in the home its sandbox hides, if it is.
+func (t *tagMounts) points(agent string, m config.Mount) []string {
+	out := []string{mountPoint(t.home[agent], m)}
+	if at, ok := t.shown[agent][m.Folder]; ok {
+		out = append([]string{at}, out...)
+	}
+	return out
 }
 
 // mountPoint is where in home m is mounted.
@@ -214,11 +258,13 @@ func (t *tagMounts) retag(agent, dir string, tags []string) error {
 		n, still := now[m.Folder]
 		switch {
 		case !still:
-			at := mountPoint(t.home[agent], m)
-			changes = append(changes, func(pid int) error { return t.unmount(pid, at) })
+			for _, at := range t.points(agent, m) {
+				changes = append(changes, func(pid int) error { return t.unmount(pid, at) })
+			}
 		case m.Write && !n.Write:
-			at := mountPoint(t.home[agent], m)
-			changes = append(changes, func(pid int) error { return t.readOnly(pid, at) })
+			for _, at := range t.points(agent, m) {
+				changes = append(changes, func(pid int) error { return t.readOnly(pid, at) })
+			}
 			m.Write, m.Concurrent, m.Tags = false, false, n.Tags
 			keep = append(keep, m)
 		default:
@@ -244,10 +290,19 @@ func (t *tagMounts) retag(agent, dir string, tags []string) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	home, unsure, memory := t.home[agent], t.unsure[agent], t.memory[agent]
+	home, unsure, memory, shown := t.home[agent], t.unsure[agent], t.memory[agent], t.shown[agent]
 	t.release(agent)
 	t.held[agent] = keep
 	t.home[agent] = home
+	kept := map[string]string{}
+	for _, m := range keep {
+		if at, ok := shown[m.Folder]; ok {
+			kept[m.Folder] = at
+		}
+	}
+	if len(kept) > 0 {
+		t.shown[agent] = kept
+	}
 	if !memoryKept(memory, keep) {
 		memory = ""
 	}
@@ -260,7 +315,7 @@ func (t *tagMounts) retag(agent, dir string, tags []string) error {
 		t.unsure[agent] = true
 		_ = os.Remove(filepath.Join(dir, heldFile))
 	} else {
-		recordHeld(agent, dir, held{Mounts: keep, Memory: memory})
+		recordHeld(agent, dir, held{Mounts: keep, Memory: memory, Shown: t.shown[agent]})
 	}
 	for _, m := range keep {
 		if m.Write && !m.Concurrent {
@@ -290,6 +345,9 @@ func memoryKept(memory string, ms []config.Mount) bool {
 type held struct {
 	Mounts []config.Mount `json:"mounts"`
 	Memory string         `json:"memory,omitempty"`
+	// Shown is, by folder, where a folder is also shown in the home the
+	// agent's sandbox hides.
+	Shown map[string]string `json:"shown,omitempty"`
 }
 
 // writeHeld records in dir what is mounted in an agent's namespaces.

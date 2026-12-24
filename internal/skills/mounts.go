@@ -10,7 +10,7 @@ import (
 var mountsBlock = Delims{Begin: "<!-- pao:mounts:begin -->", End: "<!-- pao:mounts:end -->"}
 
 // mountsLead is the sentence the mounts block opens with.
-const mountsLead = "These folders are mounted in your working directory by your tags. Reach them only at these paths, relative to your working directory: they are not at any other path."
+const mountsLead = "These folders are mounted in your working directory by your tags. Reach them at these paths, relative to your working directory."
 
 // MountEntry is one mounted folder as the block lists it.
 type MountEntry struct {
