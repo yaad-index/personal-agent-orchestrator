@@ -1,6 +1,8 @@
 # ADR 0042: The data source a task runs on, and its versioned, non-destructive round-trip
 
-**Status:** Proposed (not built)
+**Status:** Superseded by ADR-0130
+
+**Superseded-by:** [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md).
 
 ## Context
 

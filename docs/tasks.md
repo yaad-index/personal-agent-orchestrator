@@ -97,7 +97,7 @@ The agent cannot resume, remove or rename a trigger, nor give a call trigger a n
 
 Every such act goes to the gate, and the request carries the whole of what is made: every field of a task; the name, signal and task or reminder of a trigger, and for a replace each part that changes with its earlier value; and for a firing, the trigger's name, owner, task title and tags, and the payload. An unanswered question refuses it. If the trigger changed while you were asked, the act is refused and the agent is told to ask again.
 
-**Your answer accepts it.** If you answered the question, you read the whole of it, so what it made starts accepted, like a task you wrote. If a rule, an earlier "always" or a judge let it through, no one read it:
+**Your answer accepts it.** If you answered the question, you read the whole of it, so what it made starts accepted, like a task you wrote. If a rule or an earlier "always" let it through, no one read it:
 - such a task starts unaccepted: its runs go to the gate until you accept it (`pao tasks accept <id>`, or "Accept task" on its page);
 - such a trigger is unaccepted, and every task it fires starts unaccepted, until you accept the trigger (`pao triggers accept <name>`, or "Accept" on its page). Setting the trigger whole yourself also accepts it;
 - a manual trigger the agent fires makes a task as accepted as the trigger is.

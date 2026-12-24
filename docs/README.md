@@ -31,6 +31,7 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 
 ## For contributors
 
+- [The pao 1.0 simplification plan](https://github.com/yaad-index/personal-agent-orchestrator/blob/72efc715adb3c68019a3f444d837f7f14debf061/docs/design/simplification-plan.md) and [the goals behind it](../adr/0130-pao-is-a-personal-orchestrator.md)
 - [Adding a runtime](design/adding-a-runtime.md)
 - [Runtime conformance and real CLI tests](design/runtime-tests.md)
 
@@ -44,21 +45,14 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 
 | What | Page | Issue |
 |---|---|---|
-| One native ChatGPT sign-in across concurrent Codex agents | [backend comparison](multi-runtime.md#compare-workflows) | [#596](https://github.com/yaad-index/personal-agent-orchestrator/issues/596) |
 | Temporary Codex recipes and scheduled one-offs | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
 | Native Codex memory across disposable workers | [backend comparison](multi-runtime.md#compare-workflows) | [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661) |
-| A judge that answers gate questions before the operator; ask mode goes straight to the operator | [permissions](permissions.md) | [#521](https://github.com/yaad-index/personal-agent-orchestrator/issues/521) |
-| Reloading the configuration without restarting pao | [tags](tags.md) | [#507](https://github.com/yaad-index/personal-agent-orchestrator/issues/507) |
 | An agent taken back after a restart reaching pao's tools again without its own restart | [running](running.md) | [#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554) |
-| Memory kept by pao itself (namespaces, memory tools), and memory carried by a template | [tags](tags.md) | [#519](https://github.com/yaad-index/personal-agent-orchestrator/issues/519), [#528](https://github.com/yaad-index/personal-agent-orchestrator/issues/528), [#529](https://github.com/yaad-index/personal-agent-orchestrator/issues/529) |
 | Each agent confined under a uid of its own | [permissions](permissions.md) | [#514](https://github.com/yaad-index/personal-agent-orchestrator/issues/514) |
 | A person other than the operator steering pao from a channel they own | [channels](channels.md) | [#530](https://github.com/yaad-index/personal-agent-orchestrator/issues/530), [#524](https://github.com/yaad-index/personal-agent-orchestrator/issues/524) |
 | Liveness for a configured agent, and a quiet-hours notifier | [running](running.md) | [#522](https://github.com/yaad-index/personal-agent-orchestrator/issues/522), [#526](https://github.com/yaad-index/personal-agent-orchestrator/issues/526) |
-| Mesh failover and promotion, and configuration pushed across the mesh | [concepts](concepts.md) | [#525](https://github.com/yaad-index/personal-agent-orchestrator/issues/525), [#527](https://github.com/yaad-index/personal-agent-orchestrator/issues/527) |
 | An agent fetching or quoting a message by id, and platform reactions | [channels](channels.md) | [#523](https://github.com/yaad-index/personal-agent-orchestrator/issues/523) |
-| Data sources that a task works on and writes back to | [tasks](tasks.md) | [#518](https://github.com/yaad-index/personal-agent-orchestrator/issues/518), [#531](https://github.com/yaad-index/personal-agent-orchestrator/issues/531) |
 | A task's capability from its tags alone, and an external task manager | [tasks](tasks.md) | [#520](https://github.com/yaad-index/personal-agent-orchestrator/issues/520) |
 | Tasks owned by a person rather than an agent | [tasks](tasks.md) | [#476](https://github.com/yaad-index/personal-agent-orchestrator/issues/476) |
-| A per-user orchestrator and vault | [concepts](concepts.md) | [#517](https://github.com/yaad-index/personal-agent-orchestrator/issues/517) |
 | Operational metrics | [running](running.md) | [#474](https://github.com/yaad-index/personal-agent-orchestrator/issues/474) |
 | `/pao mode`'s own help, which still describes auto and skip as they were before danger levels | [cli](cli.md) | [#553](https://github.com/yaad-index/personal-agent-orchestrator/issues/553) |

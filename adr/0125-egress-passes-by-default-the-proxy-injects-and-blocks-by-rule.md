@@ -1,6 +1,6 @@
 # ADR 0125: Egress passes by default; the proxy injects credentials and blocks only by rule
 
-**Status:** Accepted
+**Status:** Implemented
 
 **Builds on:** [0049](0049-credential-injection-connectivity.md), [0104](0104-a-confined-agents-shell-runs-and-reaches-the-hosts-its-tags-name.md), [0099](0099-an-agent-is-confined-as-its-own-host-uid-via-subuid-mapping.md), [0012](0012-multiple-humans-access.md), [0037](0037-secret-leaves-no-transcript.md), [0111](0111-a-claude-subscription-authenticates-with-a-long-lived-token-injected-at-paos-proxy.md).
 **Amends:** 0049 (replaces point 4's three classes with the ordered block / inject / pass-default below, and point 6's reachable hosts), 0104 (removes point 6's ask-once; its ssh points stand).
