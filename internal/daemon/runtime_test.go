@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
@@ -41,6 +43,7 @@ func TestRuntimeLaunchAndAdoption(t *testing.T) {
 	ctx := t.Context()
 	probe := &runtimeProbe{paneTerm: paneTerm{pane: "ready"}}
 	var rt core.AgentRuntime = &nodeRuntime{
+		nb: newNodeBackends(backend.Table{"test": injectedBackend{}}),
 		Plane: control.New(probe, control.WithCommand(func(p core.Profile) (string, []string, error) {
 			return "start " + p.Backend, nil, nil
 		})),
@@ -49,10 +52,10 @@ func TestRuntimeLaunchAndAdoption(t *testing.T) {
 		skills:   func(_ context.Context, p core.Profile) { probe.events = append(probe.events, "skills "+p.Name) },
 	}
 	p := core.Profile{Name: "a", Backend: "test", Startup: core.Startup{ReadyPattern: "ready", ReadyTimeout: time.Second}}
-	p.Transcript.Format = "missing"
+	p.Transcript.Format = "claude-code"
 	require.ErrorContains(t, rt.Launch(ctx, p), "unknown transcript format")
 	require.Empty(t, probe.events)
-	p.Transcript.Format = "claude-code"
+	p.Transcript.Format = "custom"
 	require.NoError(t, rt.Launch(ctx, p))
 	require.True(t, rt.Alive(ctx, p.Name))
 	require.Equal(t, []string{"follow a", "skills a", "start test a"}, probe.events)
@@ -80,4 +83,25 @@ func TestRuntimeLaunchAndAdoption(t *testing.T) {
 	rt.Output().Stop(p.Name)
 	require.True(t, rt.Gone(ctx, p.Name))
 	require.Equal(t, []string{"follow a", "kill a", "detach a"}, probe.events)
+}
+
+type injectedBackend struct{ backend.Adapter }
+
+func (injectedBackend) TranscriptFormat() string { return "custom" }
+func (injectedBackend) TranscriptReader() core.TranscriptReader {
+	return compiledBackends().formats["claude-code"]
+}
+func (injectedBackend) TranscriptDir(string, core.Profile) string { return "/custom" }
+func (injectedBackend) KeptDirs() []string                        { return []string{".custom"} }
+
+func TestInjectedBackendPolicies(t *testing.T) {
+	nb := newNodeBackends(backend.Table{"test": injectedBackend{}})
+	dir, ok := nb.locate("custom", core.Profile{})
+	require.True(t, ok)
+	require.Equal(t, "/custom", dir)
+	require.Equal(t, []string{".custom"}, nb.keptDirs)
+	p := core.Profile{Name: "test", Workdir: workdirWith(t, map[string]string{".custom/a.md": "hidden", "a.md": "visible"})}
+	require.Equal(t, []core.Action{{Label: "📎 a.md", Command: "/pao file test a.md"}}, nb.fileActions(p, "[hidden](.custom/a.md) [visible](a.md)"))
+	require.NotContains(t, compiledBackends().formats, "custom")
+	require.Empty(t, newNodeBackends(backend.Table{}).Drivers())
 }

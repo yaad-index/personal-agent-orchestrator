@@ -372,7 +372,7 @@ func TestARecipeItsBackendCannotRunFailsTheLoad(t *testing.T) {
 		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(recipe), 0o600))
 	o := config.Orchestrator{RecipesDir: dir}
-	set, err := loadRecipes(o)
+	set, err := compiledBackends().loadRecipes(o)
 	require.NoError(t, err, "a recipe its backend can run loads")
 	assert.Equal(t, []string{"r"}, set.Names())
 
@@ -387,10 +387,10 @@ func TestATemporaryAgentsBackendIsCheckedWithTheNodesDefaults(t *testing.T) {
 	p := core.Profile{Name: "t", Backend: "other", Inherit: []string{"instructions", "mcp", "skills", "settings", "memory"},
 		Transcript: core.Transcript{Format: "claude-code"}}
 	o := config.Orchestrator{}
-	require.NoError(t, tempProfileCheck(fixed(o))(p))
+	require.NoError(t, compiledBackends().tempProfileCheck(fixed(o))(p))
 
 	o.ProfileDefaults.Tools.Disable = &[]string{"AskUserQuestion"}
-	err := tempProfileCheck(fixed(o))(p)
+	err := compiledBackends().tempProfileCheck(fixed(o))(p)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "with profile_defaults")
 }
@@ -495,7 +495,7 @@ func TestTheOperatorEndsATemporaryAgentWithoutCollecting(t *testing.T) {
 // when none was.
 func loadErr(t *testing.T, o config.Orchestrator) error {
 	t.Helper()
-	set, err := loadRecipes(o)
+	set, err := compiledBackends().loadRecipes(o)
 	require.NoError(t, err)
 	return set.Err()
 }
@@ -510,7 +510,7 @@ func TestARecipeTheNodeCannotRunIsLeftOutAndTheOthersStillLoad(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "torn.yaml"), []byte("name: torn\nprofile: {}\n"), 0o600))
 	o := config.Orchestrator{RecipesDir: dir}
 
-	set, err := loadRecipes(o)
+	set, err := compiledBackends().loadRecipes(o)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ok"}, set.Names(), "neither a file that does not parse nor one the node cannot run hides the others")
 	var left []string

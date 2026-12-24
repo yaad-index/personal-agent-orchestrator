@@ -28,7 +28,7 @@ func reloadNode(t *testing.T, body string) (string, *Reloader) {
 	require.NoError(t, os.WriteFile(path, []byte(reloadBase+body), 0o600))
 	cfg, _, err := CheckConfig(path)
 	require.NoError(t, err)
-	return path, &Reloader{Path: path, Live: config.NewLive(cfg)}
+	return path, &Reloader{nb: compiledBackends(), Path: path, Live: config.NewLive(cfg)}
 }
 
 func TestAReloadPutsTheNewConfigurationInEffect(t *testing.T) {

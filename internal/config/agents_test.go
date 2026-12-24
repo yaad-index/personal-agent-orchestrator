@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -222,10 +223,11 @@ func TestWorkspaceAccounts(t *testing.T) {
 	const two = "22222222-2222-4222-8222-222222222222"
 	o := Orchestrator{Accounts: []Account{{Name: "work", Metered: boolp(true), Reader: "codex-subscription", WorkspaceID: one}, {Name: "personal", Metered: boolp(false), WorkspaceID: two}}}
 	o.Accounts[0].LoginOwner = "alice"
-	require.NoError(t, checkAccounts("pao.yaml", o.Accounts))
+	require.NoError(t, (Loader{}).checkAccounts("pao.yaml", o.Accounts))
+	require.Error(t, (Loader{Backends: backend.Table{}}).checkAccounts("pao.yaml", o.Accounts), "an empty table must not supply the compiled workspace meter")
 	other := o.Accounts[1]
 	other.LoginOwner = "bob"
-	require.ErrorContains(t, checkAccounts("pao.yaml", []Account{o.Accounts[0], other}), "only one login_owner")
+	require.ErrorContains(t, (Loader{}).checkAccounts("pao.yaml", []Account{o.Accounts[0], other}), "only one login_owner")
 	for _, a := range []Account{
 		{Name: "bad", LoginOwner: "alice", Metered: boolp(false)},
 		{Name: "bad", Metered: boolp(true), Reader: "codex-subscription"},
@@ -234,7 +236,7 @@ func TestWorkspaceAccounts(t *testing.T) {
 		{Name: "bad", WorkspaceID: one, Metered: boolp(true)},
 		{Name: "bad", WorkspaceID: one, Metered: boolp(false), Login: &AccountLogin{}},
 	} {
-		require.ErrorContains(t, checkAccounts("pao.yaml", []Account{a}), "workspace_id")
+		require.ErrorContains(t, (Loader{}).checkAccounts("pao.yaml", []Account{a}), "workspace_id")
 	}
 	tmpl, err := ParseTemplate([]byte(`backend: codex
 account: work

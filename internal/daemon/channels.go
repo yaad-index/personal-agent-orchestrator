@@ -106,9 +106,9 @@ func logChannelsOf(reg *registry.Registry, chs []config.Channel) func() map[stri
 // if it names one, among the node's channels and no other agent's. Each skill
 // its tags carry must be in a source it looks in, read as valid (ADR-0070
 // point 3), which a node starting only warns of.
-func savedProfileCheck(reg *registry.Registry, o config.Orchestrator, ids subjectLister) func(core.Profile) error {
+func (nb nodeBackends) savedProfileCheck(reg *registry.Registry, o config.Orchestrator, ids subjectLister) func(core.Profile) error {
 	return func(p core.Profile) error {
-		if err := checkProfile(p); err != nil {
+		if err := nb.checkProfile(p); err != nil {
 			return err
 		}
 		if err := checkOwnerTags(ids, []core.Profile{p}); err != nil {

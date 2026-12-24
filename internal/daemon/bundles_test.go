@@ -30,7 +30,7 @@ func (p people) Subjects() ([]identity.Subject, error) { return p.subs, p.err }
 
 func bundlesByName(t *testing.T, o config.Orchestrator, gs *grants.Store, ids subjectLister) map[string]local.BundleJSON {
 	t.Helper()
-	list, err := bundlesOf(fixed(o), registry.New(), nil, gs, ids, nil)(context.Background())
+	list, err := compiledBackends().bundlesOf(fixed(o), registry.New(), nil, gs, ids, nil)(context.Background())
 	require.NoError(t, err)
 	by := map[string]local.BundleJSON{}
 	for _, b := range list {

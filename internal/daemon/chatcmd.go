@@ -21,6 +21,7 @@ import (
 // surface's own stream, binding, view, temporary-agent and gate operations, with the same checks, so a
 // command can do nothing from chat that the operator could not do at the node.
 type chatCommands struct {
+	nb       nodeBackends
 	prompts  *prompt.Pending
 	streams  *streamAPI
 	standing *standingAPI
@@ -232,7 +233,7 @@ func (c chatCommands) File(_ context.Context, by command.By, agent, path string)
 	if !ok || (!by.Operator && by.Person == "") || !access.Allowed(c.auth, subjectOf(by), access.Route, access.AgentResource(p.Name, p.Tags)) {
 		return command.File{}, refused
 	}
-	f, err := workfile.Read(p.Workdir, path, keptDirs, maxFile)
+	f, err := workfile.Read(p.Workdir, path, c.nb.keptDirs, maxFile)
 	switch {
 	case errors.Is(err, workfile.ErrTooLarge):
 		return command.File{}, fmt.Errorf("%s in agent %q's working directory is larger than %d MB", path, agent, maxFile>>20)

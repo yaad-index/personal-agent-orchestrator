@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -17,6 +16,7 @@ import (
 // nodeRuntime joins the adapter-configured control plane to the node's
 // transcript followers. Both use the same profile selected by the router.
 type nodeRuntime struct {
+	nb nodeBackends
 	*control.Plane
 	output       core.SessionOutput
 	reuse        func(context.Context, core.Profile) error
@@ -64,13 +64,13 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 			return err
 		}
 	}
-	if err := checkProfile(p); err != nil {
+	if err := h.nb.checkProfile(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
 	if err := checkAssignedHome(p, true); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
-	if err := builtin.Table().BindTranscript(p); err != nil {
+	if err := h.nb.Drivers().BindTranscript(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
 	// Follow before launching: the transcript a fresh agent writes then arrives
@@ -87,10 +87,10 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	}
 	// A scheduled launch may have no operator waiting for its return.
 	// Keep local paths, login commands and terminal diagnostics off chat.
-	if builtin.Table().LoginIssue(p) != "" && h.ReleaseIfGone(ctx, p.Name) {
+	if h.nb.Drivers().LoginIssue(p) != "" && h.ReleaseIfGone(ctx, p.Name) {
 		h.output.Stop(p.Name)
 		if _, sent := h.loginNotices.LoadOrStore(p.Name, true); sent {
-			return builtin.Table().LaunchError(p, err)
+			return h.nb.Drivers().LaunchError(p, err)
 		}
 		text := fmt.Sprintf("Agent %q is stopped. Its configured login needs attention. Check Sign-in help on the Agents page before retrying.", p.Name)
 		if _, nerr := h.layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); nerr != nil {
@@ -103,5 +103,5 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 			slog.Error("could not show the operator the pane", "agent", p.Name, "error", nerr)
 		}
 	}
-	return builtin.Table().LaunchError(p, err)
+	return h.nb.Drivers().LaunchError(p, err)
 }

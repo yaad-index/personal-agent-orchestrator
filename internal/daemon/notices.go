@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
@@ -120,14 +119,14 @@ func noteRecipes(s *notice.Store, dir string, set *recipe.Set, err error) {
 // node's skills source reads, and the configuration on disk would start pao
 // again, each by the configuration in effect at that look. A nil recipes or
 // restartCheck, and an unset directory, is not looked at.
-func noticeProbe(s *notice.Store, orch orchestrator, recipes func() (*recipe.Set, error), restartCheck func() error) func() {
+func (nb nodeBackends) noticeProbe(s *notice.Store, orch orchestrator, recipes func() (*recipe.Set, error), restartCheck func() error) func() {
 	return func() {
 		o := orch()
 		if recipes != nil {
 			_, _ = recipes()
 		}
 		if o.ProfilesDir != "" {
-			if _, err := config.LoadTemplates(o.ProfilesDir); err != nil {
+			if _, err := nb.LoadTemplates(o.ProfilesDir); err != nil {
 				s.Raise(noticeTemplates, fmt.Sprintf("The templates do not load, so no agent file can be created or saved: %v", err))
 			} else {
 				s.Clear(noticeTemplates)

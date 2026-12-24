@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
-	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
@@ -18,8 +17,8 @@ import (
 
 // accountReader builds the reader a metered account's figure is read by, or
 // says the account's agents report it (ADR-0110).
-func accountReader(a config.Account) (budget.Reader, error) {
-	m, ok := backends.Table().Meters()[a.Reader]
+func (nb nodeBackends) accountReader(a config.Account) (budget.Reader, error) {
+	m, ok := nb.Drivers().Meters()[a.Reader]
 	if !ok {
 		return nil, fmt.Errorf("no reader %q in this build", a.Reader)
 	}
@@ -41,16 +40,16 @@ type operatorNotifier interface {
 
 var _ operatorNotifier = (*comm.Layer)(nil)
 
-func newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, reader func(config.Account) (budget.Reader, error)) *budget.Book {
+func (nb nodeBackends) newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, reader func(config.Account) (budget.Reader, error)) *budget.Book {
 	if reader == nil {
-		reader = accountReader
+		reader = nb.accountReader
 	}
 	tell := func(text string) {
 		if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
 			slog.Warn("could not tell the operator of a budget fault", "error", err)
 		}
 	}
-	book := budget.New(cfg.Orchestrator.Accounts, reader, budget.WithMaxStale(cfg.Orchestrator.Budget.MaxStale),
+	book := budget.New(cfg.Orchestrator.Accounts, reader, budget.WithLoader(nb.Loader), budget.WithMaxStale(cfg.Orchestrator.Budget.MaxStale),
 		budget.WithRecheck(cfg.Orchestrator.Budget.Recheck), budget.WithNotifyAfter(cfg.Orchestrator.Budget.NotifyAfter),
 		budget.WithFigures(filepath.Join(cfg.Orchestrator.StateDir, budgetFiguresFile)), budget.WithNotices(
 			func(s budget.Status) {
@@ -110,8 +109,8 @@ func budgetJSON(b *budget.Book) func() []local.BudgetJSON {
 
 // workspaceReader attaches reporting only to live followers. History reads
 // must never refresh an allowance.
-func workspaceReader(o config.Orchestrator, book *budget.Book) func(core.Profile) core.TranscriptReader {
-	meters := backends.Table().Meters()
+func (nb nodeBackends) workspaceReader(o config.Orchestrator, book *budget.Book) func(core.Profile) core.TranscriptReader {
+	meters := nb.Drivers().Meters()
 	return func(p core.Profile) core.TranscriptReader {
 		if p.WorkspaceID == "" {
 			return nil

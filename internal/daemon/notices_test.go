@@ -91,7 +91,7 @@ func TestTheProbeFindsTemplatesSkillsAndConfigurationThatDoNotLoad(t *testing.T)
 	index := filepath.Join(src, skills.IndexFile)
 	require.NoError(t, os.WriteFile(index, []byte("skills: []\n"), 0o600))
 	var restart error
-	probe := noticeProbe(s, fixed(config.Orchestrator{ProfilesDir: templates, Skills: src}), nil, func() error { return restart })
+	probe := compiledBackends().noticeProbe(s, fixed(config.Orchestrator{ProfilesDir: templates, Skills: src}), nil, func() error { return restart })
 
 	probe()
 	assert.Empty(t, s.List(), "all well")
@@ -161,7 +161,7 @@ func TestTheProbeLooksAtTheSkillsSourceInEffect(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(bad, skills.IndexFile), []byte(": not yaml ["), 0o600))
 	s := notice.New(nil)
 	in := config.Orchestrator{Skills: good}
-	probe := noticeProbe(s, func() config.Orchestrator { return in }, nil, nil)
+	probe := compiledBackends().noticeProbe(s, func() config.Orchestrator { return in }, nil, nil)
 
 	probe()
 	assert.Empty(t, s.List())

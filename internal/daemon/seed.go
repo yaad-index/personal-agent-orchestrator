@@ -51,11 +51,11 @@ func operatorSeed(profiles []core.Profile, recipes *recipe.Set) (seed []access.G
 // operator off from its own agents. A node that has never run starts with no
 // grants at all (ADR-0012 point 2), and a node that has grants already is left
 // as it is. ranBefore says whether the node had kept state before this start.
-func seedOperator(store *grants.Store, ranBefore bool, profiles []core.Profile, recipesDir string) error {
+func (nb nodeBackends) seedOperator(store *grants.Store, ranBefore bool, profiles []core.Profile, recipesDir string) error {
 	if store.Found() || !ranBefore {
 		return nil
 	}
-	recipes, err := recipe.LoadDir(recipesDir)
+	recipes, err := recipe.LoadDirWithLoader(recipesDir, nb.Loader)
 	if err == nil {
 		// the seed is written once, so it waits for a set it can read whole
 		err = recipes.Err()

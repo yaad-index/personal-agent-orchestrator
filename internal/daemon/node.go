@@ -16,7 +16,6 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -31,7 +30,7 @@ import (
 
 // nodeInfo is what the node is and the agents it holds, for the management
 // UI's node page.
-func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds) func() local.NodeJSON {
+func (nb nodeBackends) nodeInfo(node string, reg *registry.Registry, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds) func() local.NodeJSON {
 	build := buildRevision()
 	return func() local.NodeJSON {
 		now, th := time.Now(), cmp.Or(thresholdsOf(thresholds), registry.DefaultThresholds)
@@ -49,8 +48,8 @@ func nodeInfo(node string, reg *registry.Registry, mode func(string) (local.Agen
 			if dir := a.Profile.Workdir; a.Temp == nil && filepath.IsAbs(dir) && strings.IndexFunc(dir, unicode.IsControl) == -1 {
 				na.Workdir = dir
 			}
-			na.LoginIssue = builtin.Table().LoginIssue(a.Profile)
-			na.BuiltinTools = builtinTools(a.Profile, defaults())
+			na.LoginIssue = nb.Drivers().LoginIssue(a.Profile)
+			na.BuiltinTools = nb.builtinTools(a.Profile, defaults())
 			if m, ok := mode(a.Profile.Name); ok {
 				na.Mode, na.ModeSet, na.ModeFrom, na.ModeUnconfined = m.Mode, m.Set, m.From, m.Unconfined
 			}
@@ -129,7 +128,7 @@ func recipeFailuresOf(dir string, m *temp.Manager) func() ([]local.RecipeFailure
 }
 
 // recipesOf is the recipes a temporary agent can be spawned from, for the UI.
-func recipesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.RecipeJSON, error) {
+func (nb nodeBackends) recipesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.RecipeJSON, error) {
 	return func() ([]local.RecipeJSON, error) {
 		out := []local.RecipeJSON{}
 		if m == nil || m.Recipes == nil {
@@ -145,7 +144,7 @@ func recipesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.Reci
 			if tags == nil {
 				tags = []string{}
 			}
-			out = append(out, local.RecipeJSON{Name: n, Description: r.Description, Backend: r.Profile.Backend, Tags: tags, BuiltinTools: builtinTools(r.Profile, defaults())})
+			out = append(out, local.RecipeJSON{Name: n, Description: r.Description, Backend: r.Profile.Backend, Tags: tags, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
 		}
 		return out, nil
 	}
@@ -190,7 +189,7 @@ func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string 
 // recipes carry, and those grants name. Held is read afresh, as the operator's
 // access is now; Carried says whether something here would run a task tagged
 // with it alone, as dispatch picks: a local agent or a recipe (ADR-0036 point 3).
-func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store) func() ([]local.TagJSON, error) {
+func (nb nodeBackends) tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store) func() ([]local.TagJSON, error) {
 	return func() ([]local.TagJSON, error) {
 		carried := map[string]bool{}
 		known := map[string]bool{}
@@ -202,7 +201,7 @@ func tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store) func() ([
 		}
 		// A recipe that cannot be read is shown on the recipes page; it does not
 		// keep the agents' and grants' tags from being offered.
-		recipes, err := recipesOf(m, func() core.Tools { return core.Tools{} })()
+		recipes, err := nb.recipesOf(m, func() core.Tools { return core.Tools{} })()
 		if err != nil {
 			slog.Warn("tags: the recipes could not be read, so their tags are not offered", "error", err)
 		}
@@ -247,7 +246,7 @@ func channelsOf(providers []config.Provider, chans []config.Channel) []local.Cha
 // rules as configured, where each tool comes from, the skills it carries, who
 // holds it, and the local agents, recipes and open tasks carrying it, read
 // afresh.
-func bundlesOf(orch orchestrator, reg *registry.Registry, m *temp.Manager, gs *grants.Store, ids subjectLister, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
+func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *temp.Manager, gs *grants.Store, ids subjectLister, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
 	return func(ctx context.Context) ([]local.BundleJSON, error) {
 		o := orch()
 		by := map[string]*local.BundleJSON{}
@@ -335,7 +334,7 @@ func bundlesOf(orch orchestrator, reg *registry.Registry, m *temp.Manager, gs *g
 				get(t).Agents = append(get(t).Agents, a.Profile.Name)
 			}
 		}
-		recipes, err := recipesOf(m, func() core.Tools { return core.Tools{} })()
+		recipes, err := nb.recipesOf(m, func() core.Tools { return core.Tools{} })()
 		if err != nil {
 			slog.Warn("tags: the recipes could not be read, so what they carry is not shown", "error", err)
 		}
@@ -414,8 +413,8 @@ func orEmpty[T any](s []T) []T {
 
 // builtinTools is what p has of its backend's built-in tools on this node,
 // with the node's default form d; nil for a backend pao has no list of.
-func builtinTools(p core.Profile, d core.Tools) *local.BuiltinToolsJSON {
-	b, ok := builtin.Table().Builtins(p, d)
+func (nb nodeBackends) builtinTools(p core.Profile, d core.Tools) *local.BuiltinToolsJSON {
+	b, ok := nb.Drivers().Builtins(p, d)
 	if !ok {
 		return nil
 	}

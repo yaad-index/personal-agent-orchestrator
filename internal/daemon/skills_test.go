@@ -56,7 +56,7 @@ func TestAnAgentSavedWhileTheNodeRunsHasItsSkillsLookedUpInItsUsersSourceThenThe
 		Skills: skillDir(t, "shelve"),
 		Tags:   map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}},
 	}
-	check := savedProfileCheck(registry.New(), o, sourced{"alice": skillDir(t, "lights"), "bob": ""})
+	check := compiledBackends().savedProfileCheck(registry.New(), o, sourced{"alice": skillDir(t, "lights"), "bob": ""})
 
 	assert.NoError(t, check(skilled("a", "alice", "alice", "books")), "lights from alice's own, shelve from the node's")
 	err := check(skilled("b", "bob", "bob", "books"))
@@ -65,7 +65,7 @@ func TestAnAgentSavedWhileTheNodeRunsHasItsSkillsLookedUpInItsUsersSourceThenThe
 	assert.NoError(t, check(skilled("d", "bob", "bob")), "no skills, nothing to look up")
 
 	broken := sourced{"alice": t.TempDir()}
-	assert.ErrorContains(t, savedProfileCheck(registry.New(), o, broken)(skilled("a", "alice", "alice", "books")), "index.yaml",
+	assert.ErrorContains(t, compiledBackends().savedProfileCheck(registry.New(), o, broken)(skilled("a", "alice", "alice", "books")), "index.yaml",
 		"a source whose index does not read: a save is refused, since what it holds cannot be checked")
 }
 
@@ -114,7 +114,7 @@ func TestARecipeWhoseSkillsAreNotInTheNodesSourceFailsTheLoad(t *testing.T) {
 
 func TestASpawnWhoseTagsCarrySkillsNeedsAnInstructionsFile(t *testing.T) {
 	o := config.Orchestrator{Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
-	check := tempProfileCheck(fixed(o))
+	check := compiledBackends().tempProfileCheck(fixed(o))
 	p := skilled("t", "", "books")
 	p.Backend = "claude-code"
 	assert.NoError(t, check(p))
