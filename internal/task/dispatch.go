@@ -88,6 +88,10 @@ type Dispatcher struct {
 	// placeholder in and the hosts its value is put in at (ADR-0109), for
 	// the brief.
 	Injected func(secret string) (env string, hosts []string, ok bool)
+	// Holds, when set, says a running agent's process holds the placeholder
+	// of a secret put into its calls: one that came to carry the secret's
+	// tag after it started does not, until it starts again.
+	Holds func(agent, secret string) bool
 	// Warn, when set, tells the operator of something pao could not do that
 	// leaves a risk behind, such as a transcript of a run with a secret it
 	// could not remove.
@@ -485,11 +489,15 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		return "", "it checks out " + t.Attachments.Checkout + ", so it runs only on an agent started for it"
 	}
 	var free, withHeadroom []Candidate
-	carriers := 0
+	carriers, unheld := 0, 0
 	for _, c := range candidates {
-		// A task's secret goes to an agent that carries one of its tags, as
-		// any agent that does holds its placeholder (ADR-0109 point 2).
+		// A task's secret goes to an agent that carries one of its tags
+		// (ADR-0109 point 2).
 		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
+			continue
+		}
+		if c.Running && !d.holdsPlaceholder(c.Name, t) {
+			unheld++
 			continue
 		}
 		carriers++
@@ -502,6 +510,8 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		}
 	}
 	switch {
+	case carriers == 0 && unheld > 0:
+		return "", fmt.Sprintf("every agent that could run it came to carry a tag of its secret %s after it started, so none holds its placeholder: it runs on one once that one starts again", t.Attachments.Secret)
 	case carriers == 0 && t.Attachments.Secret != "" && len(d.secretTags(t)) == 0:
 		return "", fmt.Sprintf("its secret %s lists no tags, so no agent is given it: give the secret a tag its agents carry", t.Attachments.Secret)
 	case carriers == 0 && len(d.secretTags(t)) > 0:
@@ -711,6 +721,19 @@ func (d *Dispatcher) brief(t Task, agent string) string {
 		}
 	}
 	return BriefWith(t, path)
+}
+
+// holdsPlaceholder says agent may be given t's secret as it runs: t has no
+// secret put into calls, or the agent's process holds its placeholder.
+func (d *Dispatcher) holdsPlaceholder(agent string, t Task) bool {
+	sec := t.Attachments.Secret
+	if sec == "" || d.Holds == nil || d.Injected == nil {
+		return true
+	}
+	if _, _, injected := d.Injected(sec); !injected {
+		return true
+	}
+	return d.Holds(agent, sec)
 }
 
 // BriefInjected is Brief for a task whose secret is put into the agent's calls

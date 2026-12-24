@@ -809,3 +809,44 @@ func TestDispatchOffersTheRecipesThatLoadWhenAnotherFileIsBroken(t *testing.T) {
 	assert.Equal(t, "ok", got[0].Name)
 	assert.Equal(t, []string{"t"}, got[0].Tags)
 }
+
+// TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt pins that a one-off,
+// whose run is recorded only after it is up, starts with the path of each
+// file-held secret its tags give it, and of no other: a variable cannot be
+// added to its process later.
+func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
+	t.Setenv("PAO_TEST_REPORT_SECRET", "sk-TEST-REPORT-0452")
+	t.Setenv("PAO_TEST_OTHER_SECRET", "sk-TEST-OTHER-0453")
+	no := false
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, solo]\n", 1)
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
+		cfg.Orchestrator.Secrets = []config.Secret{
+			{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"solo"}},
+			{Name: "other-api", Env: "PAO_TEST_OTHER_SECRET", Tags: []string{"elsewhere"}},
+		}
+		for i := range cfg.Profiles {
+			cfg.Profiles[i].Account = "local"
+		}
+	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
+	ctx := context.Background()
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
+	require.NoError(t, err)
+	var got local.TaskJSON
+	require.Eventually(t, func() bool {
+		got, err = n.client.Task(ctx, created.ID)
+		return err == nil && got.Assignee != ""
+	}, 15*time.Second, 50*time.Millisecond)
+	require.NotEqual(t, "a", got.Assignee, "a carries no solo, so the task runs on a one-off")
+
+	env := paneEnv(t, n, got.Assignee)
+	path := filepath.Join(n.stateDir, "run-secrets", got.Assignee, "report-api")
+	assert.Contains(t, env, "PAO_SECRET_REPORT_API="+path+"\n", "the one-off's tags give it the secret, so it starts naming its path")
+	assert.NotContains(t, env, "PAO_SECRET_OTHER_API", "nor any secret its tags do not give it")
+	require.Eventually(t, func() bool { _, err := os.Stat(path); return err == nil }, 10*time.Second, 50*time.Millisecond, "the file arrives once its run is recorded")
+}

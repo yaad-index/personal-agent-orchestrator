@@ -69,3 +69,17 @@ func carriedTags(reg *registry.Registry, runOf func(agent string) (task.Task, bo
 		return p.Tags
 	}
 }
+
+// launchTags gives the tags an agent starts with: its profile's, a one-off's
+// included before its run is recorded, as its launch comes first.
+func launchTags(reg *registry.Registry) func(string) []string {
+	return func(name string) []string {
+		if v, ok := reg.TempOf(name); ok {
+			return v.Profile.Tags
+		}
+		if p, _, ok := reg.Lookup(name); ok {
+			return p.Tags
+		}
+		return nil
+	}
+}
