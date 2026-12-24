@@ -27,7 +27,7 @@ func TestServiceLogin(t *testing.T) {
 		q := p
 		q.Name = name
 		q.Workdir = t.TempDir()
-		q.Transcript.Path = a.TranscriptDir(home, q.Workdir)
+		q.Transcript.Path = a.TranscriptDir(home, q)
 		live := filepath.Join(q.Transcript.Path, "live")
 		link := filepath.Join(live, "auth.json")
 		links = append(links, link)
@@ -98,7 +98,7 @@ func TestServiceLoginRefusesSubstitution(t *testing.T) {
 	_, err = a.Command(p, l)
 	require.ErrorContains(t, err, "refusing to replace")
 	p.Workdir = dir
-	p.Transcript = core.Transcript{Format: Name, Path: a.TranscriptDir(home, dir)}
+	p.Transcript = core.Transcript{Format: Name, Path: a.TranscriptDir(home, core.Profile{Workdir: dir})}
 	_, err = a.Command(p, l)
 	require.ErrorContains(t, err, "overlaps")
 }

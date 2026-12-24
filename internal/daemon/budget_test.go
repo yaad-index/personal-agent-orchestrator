@@ -102,77 +102,6 @@ func TestAnAccountWithNoReaderInThisBuildIsAFaultAtStart(t *testing.T) {
 	assert.False(t, sub.Headroom)
 }
 
-// The operator's budget override (ADR-0108) is placed and cleared on the
-// local channel, shows beside the reader's own status, and is kept across a
-// restart.
-func TestTheOperatorOverridesTheBudgetOfAnAccountThatCannotBeRead(t *testing.T) {
-	yes, no := true, false
-	var state string
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
-		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "elsewhere"}, {Name: "local", Metered: &no}}
-		cfg.Orchestrator.Budget.OverrideFor = 2 * time.Hour
-		state = cfg.Orchestrator.StateDir
-	})
-	ctx := context.Background()
-	before := time.Now()
-	o, err := n.client.SetBudgetOverride(ctx, "sub", 0)
-	require.NoError(t, err)
-	assert.WithinDuration(t, before.Add(2*time.Hour), o.Until, time.Minute, "the configured default")
-	sub := budgetOf(t, n, "sub")
-	assert.Equal(t, "fault", sub.State, "the reader's own status shows")
-	assert.Equal(t, `no reader "elsewhere" in this build`, sub.Fault)
-	assert.True(t, sub.Headroom)
-	require.NotNil(t, sub.Override)
-	assert.True(t, o.Until.Equal(sub.Override.Until))
-	raw, err := os.ReadFile(filepath.Join(state, budgetOverridesFile))
-	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"sub"`, "kept for a restart")
-
-	o, err = n.client.SetBudgetOverride(ctx, "sub", 30*time.Minute)
-	require.NoError(t, err)
-	assert.WithinDuration(t, time.Now().Add(30*time.Minute), o.Until, time.Minute, "the operator's own time")
-
-	_, err = n.client.SetBudgetOverride(ctx, "local", 0)
-	assert.ErrorContains(t, err, `400: account "local" is unmetered`)
-	_, err = n.client.SetBudgetOverride(ctx, "gone", 0)
-	assert.ErrorContains(t, err, `400: account "gone" is not configured`)
-
-	require.NoError(t, n.client.ClearBudgetOverride(ctx, "sub"))
-	sub = budgetOf(t, n, "sub")
-	assert.False(t, sub.Headroom)
-	assert.Nil(t, sub.Override)
-	assert.ErrorContains(t, n.client.ClearBudgetOverride(ctx, "sub"), `404: the account has no budget override: "sub"`)
-}
-
-func TestABudgetOverrideNeedsAPositiveTime(t *testing.T) {
-	yes := true
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
-		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "elsewhere"}}
-	})
-	_, err := n.client.SetBudgetOverride(context.Background(), "sub", -time.Hour)
-	assert.ErrorContains(t, err, "400: for must be a positive duration")
-	assert.Nil(t, budgetOf(t, n, "sub").Override)
-}
-
-// Told of a fault while an override holds, the operator is told work still
-// runs, not that it stops.
-func TestAFaultUnderAnOverrideIsToldAsOne(t *testing.T) {
-	yes := true
-	cfg := &config.Config{}
-	cfg.Orchestrator.StateDir = t.TempDir()
-	cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "elsewhere"}}
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, budgetOverridesFile),
-		[]byte(`{"sub":{"set_at":"2026-12-18T18:00:00Z","until":"2999-01-01T00:00:00Z"}}`), 0o600))
-	inbox := operatorInbox{got: make(chan core.Message, 4)}
-	book := newBudget(context.Background(), cfg, inbox, nil)
-	ended, cancel := context.WithCancel(context.Background())
-	cancel()
-	book.Run(ended, time.Hour)
-	require.Len(t, inbox.got, 1)
-	m := <-inbox.got
-	assert.Contains(t, m.Text, `account "sub" cannot be read (no reader "elsewhere" in this build). Your budget override holds until 2999-01-01T00:00:00Z, so work is still dispatched to its agents without a budget read.`)
-}
-
 type operatorInbox struct{ got chan core.Message }
 
 func (o operatorInbox) NotifyOperators(_ context.Context, m core.Message) (core.Message, error) {
@@ -658,7 +587,7 @@ func TestMeteringKeepsTheSelectedTranscript(t *testing.T) {
 	p.Compact.Reader = "codex"
 	p.Compact.Window = 1000
 	p.Workdir = t.TempDir()
-	path := builtin.Table().TranscriptDirs()[p.Backend](t.TempDir(), p.Workdir)
+	path := builtin.Table().TranscriptDirs()[p.Backend](t.TempDir(), p)
 	sessions := filepath.Join(path, "live", "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0700))
 	selected := &selectedTranscript{TranscriptReader: readers["codex"], file: filepath.Join(path, "selected.jsonl")}

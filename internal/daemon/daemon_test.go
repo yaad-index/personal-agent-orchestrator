@@ -190,7 +190,8 @@ func (n *node) runAt(t *testing.T, addr string) {
 	go func() {
 		// A test node has no pao binary to sandbox with, so it runs its agents
 		// outside the sandbox; one given a binary, or told not to, sandboxes.
-		o := Options{Listener: ln, MirrorPoll: 10 * time.Millisecond, PollInterval: 20 * time.Millisecond, Unsandboxed: true}
+		o := Options{Listener: ln, MirrorPoll: 10 * time.Millisecond, PollInterval: 20 * time.Millisecond, Unsandboxed: true,
+			ServerEnvKept: testServerEnvKept}
 		for _, f := range n.optFns {
 			f(&o)
 		}
@@ -388,7 +389,7 @@ func TestTheAgentIsStartedKnowingWhoItIsAndWhereTheGateIs(t *testing.T) {
 
 	// An agent started before the sockets moved still reaches the gate where
 	// it was told it is, and pao's MCP too.
-	d, err := gate.Ask(context.Background(), filepath.Join(n.stateDir, "gate.sock"), gate.Request{Agent: "a", Tool: "Read", Input: json.RawMessage(`{"file_path":"/etc/hostname"}`)})
+	d, err := gate.Ask(context.Background(), filepath.Join(n.stateDir, "gate.sock"), gate.Call{Token: n.agentToken("a"), Tool: "Read", Input: json.RawMessage(`{"file_path":"/etc/hostname"}`)})
 	require.NoError(t, err)
 	assert.True(t, d.Allow, "through the link at its former place")
 	c, err := net.Dial("unix", filepath.Join(n.stateDir, "mcp.sock"))
@@ -452,9 +453,15 @@ func TestTheBackendAdapterStartsTheAgentWithOnlyPaosContext(t *testing.T) {
 // block for the decision.
 func askGate(t *testing.T, n *node, tool, input string) <-chan gate.Decision {
 	t.Helper()
+	return askGateAs(t, n, "a", tool, input)
+}
+
+// askGateAs is askGate from agent's hook.
+func askGateAs(t *testing.T, n *node, agent, tool, input string) <-chan gate.Decision {
+	t.Helper()
 	out := make(chan gate.Decision, 1)
 	go func() {
-		d, err := gate.Ask(context.Background(), n.gateSock, gate.Request{Agent: "a", Tool: tool, Input: json.RawMessage(input)})
+		d, err := gate.Ask(context.Background(), n.gateSock, gate.Call{Token: n.agentToken(agent), Tool: tool, Input: json.RawMessage(input)})
 		if err != nil {
 			n.askMu.Lock()
 			n.askErrs = append(n.askErrs, fmt.Errorf("asking the gate about %s: %w", tool, err))
@@ -677,4 +684,30 @@ func TestFollowerShutdown(t *testing.T) {
 	p.Name = "late"
 	f.Follow(p)
 	require.Empty(t, f.seen)
+}
+
+// agentToken is agent's token as pao handed it to its session, which the gate hook
+// sends: it waits a while for a session still starting, and is empty for an
+// agent pao started none for.
+func (n *node) agentToken(agent string) string {
+	path := filepath.Join(n.stateDir, "agent-tokens", agent)
+	if _, err := os.Stat(path); err != nil {
+		// A configured agent not yet up is started, as a hook only ever runs
+		// in a live session.
+		_ = n.client.AgentAction(context.Background(), agent, "start")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		b, err := os.ReadFile(filepath.Join(n.stateDir, "agent-tokens", agent))
+		if err == nil || time.Now().After(deadline) {
+			return string(b)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// testServerEnvKept is what a test node's agents' tmux server keeps: what pao
+// keeps, and the variables the tests' stand-in harnesses read from it.
+func testServerEnvKept(name string) bool {
+	return paneEnvKept(name) || name == "OPENAI_API_KEY" || name == "REPORT_AGENT_TOKEN"
 }

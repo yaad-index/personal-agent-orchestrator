@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -121,4 +122,30 @@ func TestOnlyAReloadThatChangesSomethingIsApplied(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, told, 1)
 	assert.Same(t, r.Live.Current(), told[0], "it is told of the configuration now in effect")
+}
+
+// TestConfigCheckNotesASecretWithNoTags pins that config check says when a
+// secret an agent could be given reaches no agent, as it lists no tags.
+func TestConfigCheckNotesASecretWithNoTags(t *testing.T) {
+	path, _ := reloadNode(t, "secrets:\n  - {name: bare, env: PAO_TEST_BARE}\n  - {name: kept, env: PAO_TEST_KEPT, tags: [team]}\n")
+	_, notes, err := CheckConfig(path)
+	require.NoError(t, err)
+	assert.Contains(t, notes, `secret "bare" lists no tags, so no agent is given it: give it a tag the agents that need it carry`)
+	for _, n := range notes {
+		assert.NotContains(t, n, `"kept"`)
+	}
+}
+
+// TestConfigCheckNotesAClaudeAgentWithNoWorkdir pins config check's note for
+// an agent its backend cannot find the transcripts of: the fixture's agent a
+// has a transcript path and no workdir.
+func TestConfigCheckNotesAClaudeAgentWithNoWorkdir(t *testing.T) {
+	path, _ := reloadNode(t, "")
+	_, notes, err := CheckConfig(path)
+	require.NoError(t, err)
+	found := false
+	for _, n := range notes {
+		found = found || (strings.HasPrefix(n, `agent "a": it has no workdir`) && strings.Contains(n, "set workdir"))
+	}
+	assert.True(t, found, "%q", notes)
 }

@@ -88,6 +88,10 @@ type Dispatcher struct {
 	// placeholder in and the hosts its value is put in at (ADR-0109), for
 	// the brief.
 	Injected func(secret string) (env string, hosts []string, ok bool)
+	// Holds, when set, says a running agent's process holds the placeholder
+	// of a secret put into its calls: one that came to carry the secret's
+	// tag after it started does not, until it starts again.
+	Holds func(agent, secret string) bool
 	// Warn, when set, tells the operator of something pao could not do that
 	// leaves a risk behind, such as a transcript of a run with a secret it
 	// could not remove.
@@ -485,11 +489,15 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		return "", "it checks out " + t.Attachments.Checkout + ", so it runs only on an agent started for it"
 	}
 	var free, withHeadroom []Candidate
-	carriers := 0
+	carriers, unheld := 0, 0
 	for _, c := range candidates {
-		// A task's secret goes to an agent that carries one of its tags, as
-		// any agent that does holds its placeholder (ADR-0109 point 2).
+		// A task's secret goes to an agent that carries one of its tags
+		// (ADR-0109 point 2).
 		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
+			continue
+		}
+		if c.Running && !d.holdsPlaceholder(c.Name, t) {
+			unheld++
 			continue
 		}
 		carriers++
@@ -502,7 +510,11 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		}
 	}
 	switch {
-	case carriers == 0 && d.secretTags(t) != nil:
+	case carriers == 0 && unheld > 0:
+		return "", fmt.Sprintf("every agent that could run it came to carry a tag of its secret %s after it started, so none holds its placeholder: it runs on one once that one starts again", t.Attachments.Secret)
+	case carriers == 0 && t.Attachments.Secret != "" && len(d.secretTags(t)) == 0:
+		return "", fmt.Sprintf("its secret %s lists no tags, so no agent is given it: give the secret a tag its agents carry", t.Attachments.Secret)
+	case carriers == 0 && len(d.secretTags(t)) > 0:
 		return "", fmt.Sprintf("no agent its owner may reach, and that reaches its tools, carries every tag of %s and one of its secret %s's, %s", strings.Join(t.Tags, ", "), t.Attachments.Secret, strings.Join(d.secretTags(t), ", "))
 	case carriers == 0:
 		return "", fmt.Sprintf("no agent its owner may reach, and that reaches its tools, carries every tag of %s", strings.Join(t.Tags, ", "))
@@ -579,12 +591,7 @@ func (d *Dispatcher) wait(id, why string) {
 
 // assign gives the task to agent and tells the agent. If the agent cannot be
 // told, the assignment is taken back and the task is open again.
-//
-// override, when not empty, says the agent's account has headroom only through
-// the operator's budget override: the task's log and the node's say so, so a
-// run without a real budget read is never invisible after it (ADR-0108 point
-// 6).
-func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) bool {
+func (d *Dispatcher) assign(ctx context.Context, id, agent, budgetNote string) bool {
 	d.Svc.mu.Lock()
 	t, _, err := d.Svc.Store.Get(id)
 	if err != nil || t.Status != Open || t.Assignee != "" {
@@ -592,7 +599,7 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) boo
 		return false
 	}
 	t.Assignee, t.Status = agent, Assigned
-	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: "assigned to " + agent + override})
+	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: "assigned to " + agent + budgetNote})
 	err = d.Svc.Store.Put(FolderOpen, t)
 	d.Svc.mu.Unlock()
 	if err != nil {
@@ -604,7 +611,7 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, override string) boo
 		d.unassign(id, agent, err)
 		return false
 	}
-	logOverride(id, agent, override)
+	logBudgetNote(id, agent, budgetNote)
 	d.pickedUp(ctx, t)
 	return true
 }
@@ -624,17 +631,14 @@ func (d *Dispatcher) admit(t Task, account string, rule core.BudgetRule) (string
 		d.wait(t.ID, fmt.Sprintf("account %s could not admit the task under its budget", account))
 		return "", false
 	}
-	if until := decision.OverrideUntil; !until.IsZero() {
-		return fmt.Sprintf(", under the operator's budget override on account %s until %s: its budget cannot be read", account, until.UTC().Format(time.RFC3339)), true
-	}
 	if decision.Bootstrap {
 		return fmt.Sprintf(", with account %s's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", account), true
 	}
 	return "", true
 }
 
-// logOverride logs a dispatch that ran without a real budget read.
-func logOverride(id, agent, note string) {
+// logBudgetNote logs a dispatch that ran without a real budget read.
+func logBudgetNote(id, agent, note string) {
 	if note != "" {
 		slog.Warn("dispatch: a task was dispatched without a real budget read", "task", id, "agent", agent, "why", strings.TrimPrefix(note, ", "))
 	}
@@ -709,6 +713,19 @@ func (d *Dispatcher) brief(t Task, agent string) string {
 		}
 	}
 	return BriefWith(t, path)
+}
+
+// holdsPlaceholder says agent may be given t's secret as it runs: t has no
+// secret put into calls, or the agent's process holds its placeholder.
+func (d *Dispatcher) holdsPlaceholder(agent string, t Task) bool {
+	sec := t.Attachments.Secret
+	if sec == "" || d.Holds == nil || d.Injected == nil {
+		return true
+	}
+	if _, _, injected := d.Injected(sec); !injected {
+		return true
+	}
+	return d.Holds(agent, sec)
 }
 
 // BriefInjected is Brief for a task whose secret is put into the agent's calls

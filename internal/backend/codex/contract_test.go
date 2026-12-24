@@ -453,7 +453,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		l.MCPURL = server.URL + "/mcp"
 		p.Workdir = filepath.Join(home, "work")
 		require.NoError(t, os.MkdirAll(p.Workdir, 0700))
-		p.Transcript.Path = Adapter{}.TranscriptDir(home, p.Workdir)
+		p.Transcript.Path = Adapter{}.TranscriptDir(home, p)
 		modes.forward(t, server, p)
 		if modes.memoryFact != "" {
 			dir := filepath.Join(p.Transcript.Path, "live", "memories")
@@ -593,7 +593,7 @@ class TestWork(unittest.TestCase):
 		if modes != nil && shell {
 			modes.configure(t, g, p)
 		}
-		handler := (&gate.Server{Gate: g}).Handler()
+		handler := (&gate.Server{Gate: g, Agents: contractAgents}).Handler()
 		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if reporting || trial != nil || exclusionTrial {
 				handler.ServeHTTP(w, r)
@@ -614,7 +614,7 @@ class TestWork(unittest.TestCase):
 		go func() { _ = srv.Serve(ln) }()
 		stopGate = func() { _ = srv.Close() }
 		t.Cleanup(stopGate)
-		env = append(env, "PAO_AGENT="+p.Name, "PAO_GATE_SOCKET="+sock)
+		env = append(env, "PAO_AGENT_TOKEN=tok-"+p.Name, "PAO_GATE_SOCKET="+sock)
 	}
 	// Keep background plugin clones off the network and out of TempDir cleanup.
 	env = append(env, "GIT_ALLOW_PROTOCOL=file")
@@ -1160,4 +1160,11 @@ func ageMemoryFixture(t *testing.T, p core.Profile) {
 with sqlite3.connect(sys.argv[1]) as c:
  assert c.execute("update threads set updated_at_ms=updated_at_ms-86400000 where memory_mode='enabled'").rowcount>0`, db[0]).CombinedOutput()
 	require.NoError(t, err, string(out))
+}
+
+// contractAgents resolves the tokens the contract's agents are started with,
+// "tok-" and the agent's name, as the node's token registry does.
+func contractAgents(token string) (string, bool) {
+	name, ok := strings.CutPrefix(token, "tok-")
+	return name, ok && name != ""
 }

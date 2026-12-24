@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,10 @@ type Driver struct {
 	// it, so the terminal has taken the paste before the key arrives.
 	settle time.Duration
 
+	// env, when set, is the whole environment every tmux command runs with,
+	// so a server this driver starts has that and nothing of pao's own.
+	env []string
+
 	mu         sync.Mutex
 	pasteLocks map[string]*sync.Mutex
 }
@@ -48,6 +53,12 @@ func WithSocket(name string) Option { return func(d *Driver) { d.socket = name }
 
 // WithBinary sets the tmux executable.
 func WithBinary(path string) Option { return func(d *Driver) { d.bin = path } }
+
+// WithEnv sets the whole environment (KEY=value entries) tmux is run with. A
+// server it starts holds only that, and every session inherits it.
+func WithEnv(env []string) Option {
+	return func(d *Driver) { d.env = append([]string{}, env...) }
+}
 
 // WithPasteSettle sets the pause between a paste and its submitting Enter.
 func WithPasteSettle(dur time.Duration) Option { return func(d *Driver) { d.settle = dur } }
@@ -72,14 +83,47 @@ func (d *Driver) NewSession(ctx context.Context, agent, dir, command string, env
 	if dir != "" {
 		args = append(args, "-c", dir)
 	}
-	for _, e := range env {
+	// What the driver was given goes to the session itself, not only to a
+	// server it starts: a server already running holds what it started with.
+	for _, e := range append(slices.Clone(d.env), env...) {
 		args = append(args, "-e", e)
+	}
+	if d.env != nil {
+		// Whatever the server holds, which tmux versions pass on to a new
+		// pane differently, the command runs with only what the driver was
+		// given, the session's own variables and those tmux sets for it.
+		command = keepOnly(append(names(d.env), append(names(env), tmuxSets...)...), command)
 	}
 	// Record the initial pane in the same tmux command queue. The session
 	// option survives a daemon restart and stays put when focus moves.
 	args = append(args, command, ";", "set-option", "-F", "-t", exact(agent)+":", "@pao-pane", paneIdentity)
 	_, err := d.run(ctx, nil, args...)
 	return err
+}
+
+// KeepOnlyEnv unsets every variable of a running server's global environment
+// that keep does not name, so a session started later does not inherit it. A
+// server started before pao ran with its own environment still holds pao's
+// earlier one until this. No server running is nothing to do.
+func (d *Driver) KeepOnlyEnv(ctx context.Context, keep func(name string) bool) error {
+	out, err := d.run(ctx, nil, "show-environment", "-g")
+	if err != nil {
+		if isNoSession(err) {
+			return nil
+		}
+		return err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		name, _, _ := strings.Cut(line, "=")
+		name = strings.TrimPrefix(name, "-")
+		if name == "" || keep(name) {
+			continue
+		}
+		if _, err := d.run(ctx, nil, "set-environment", "-g", "-u", name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // HasSession reports whether the agent's session exists.
@@ -280,6 +324,9 @@ func isNoSession(err error) bool {
 
 func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, d.bin, append([]string{"-L", d.socket}, args...)...)
+	if d.env != nil {
+		cmd.Env = d.env
+	}
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
@@ -290,3 +337,32 @@ func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string)
 	}
 	return stdout.Bytes(), nil
 }
+
+// tmuxSets are the variables tmux gives every pane itself.
+var tmuxSets = []string{"TMUX", "TMUX_PANE", "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM", "PWD", "OLDPWD", "SHLVL"}
+
+// names are the variable names of env (KEY=value entries).
+func names(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if n, _, ok := strings.Cut(kv, "="); ok && n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// keepOnlyScript drops from its environment every variable not named in $0
+// (space separated), then runs $1. Only names reach a command line, never a
+// value.
+const keepOnlyScript = `c=$1; k=" $0 "; set --; ` +
+	`for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do ` +
+	`case "$k" in *" $v "*) ;; *) set -- "$@" -u "$v" ;; esac; done; ` +
+	`exec env "$@" sh -c "$c"`
+
+// keepOnly is command run with only the variables named in keep.
+func keepOnly(keep []string, command string) string {
+	return "sh -c " + quote(keepOnlyScript) + " " + quote(strings.Join(keep, " ")) + " " + quote(command)
+}
+
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

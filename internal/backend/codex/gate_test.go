@@ -11,7 +11,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 )
 
-const fixtureGateCommand = "PAO_AGENT=worker PAO_GATE_SOCKET=/run/gate/sock /opt/pao hook --within=3s --backend=codex || exit 2"
+const fixtureGateCommand = "PAO_AGENT_TOKEN=tok-worker PAO_GATE_SOCKET=/run/gate/sock /opt/pao hook --within=3s --backend=codex || exit 2"
 
 func fixtureGate() gateHook { return gateHook{command: fixtureGateCommand, timeout: 5} }
 

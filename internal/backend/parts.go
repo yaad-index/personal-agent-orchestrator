@@ -23,9 +23,9 @@ type Transcripter interface {
 	TranscriptFormat() string
 	// TranscriptReader turns a line of it into entries.
 	TranscriptReader() core.TranscriptReader
-	// TranscriptDir is where the backend writes the transcripts of sessions
-	// started in workdir, for the node user whose home is home.
-	TranscriptDir(home, workdir string) string
+	// TranscriptDir is where the backend writes the transcripts of agent p's
+	// sessions, started in its workdir, for the node user whose home is home.
+	TranscriptDir(home string, p core.Profile) string
 }
 
 // ContextReporter is an adapter whose backend's context usage can be read
@@ -43,7 +43,10 @@ type HookCall struct {
 }
 
 // Hooker is an adapter whose backend runs pao's gate hook before each tool
-// call, in the backend's own wire format.
+// call, in the backend's own wire format. The backend runs the hook in the
+// agent's environment, where the hook finds the agent's token in
+// EnvAgentToken: the gate asks for the agent the token belongs to. Neither
+// the hook's command nor its input names the agent.
 type Hooker interface {
 	// ParseHook reads the call the backend gave the hook on standard input.
 	ParseHook(r io.Reader) (HookCall, error)
@@ -143,6 +146,61 @@ type SessionHomer interface {
 	SessionBinds(p core.Profile, home string) (rw, ro []string)
 }
 
+// HarnessHomer is an adapter that gives each agent its backend's own home, its
+// history, settings and caches its alone, in place of the node user's
+// (ADR-0130 point 2).
+type HarnessHomer interface {
+	// HarnessHome makes p's own home ready under home, the node user's, and
+	// says where it is.
+	HarnessHome(p core.Profile, home string) (HarnessHome, error)
+}
+
+// HarnessHome is an agent's own home for its backend.
+type HarnessHome struct {
+	// Dir is the home, written by the agent alone.
+	Dir string
+	// Env tells the backend to keep its state in Dir.
+	Env []string
+	// Shown are the node user's own files the agent reads in Dir, read-only,
+	// as its profile inherits them. Each is there on the host.
+	Shown []Shown
+	// Managed are every path in Dir the user's files may be shown at, shown
+	// now or not: what pao left at one is cleared before each start.
+	Managed []string
+}
+
+// Shown puts the node user's file or directory From at At, in an agent's own
+// home.
+type Shown struct {
+	From, At string
+}
+
+// HarnessHome is p's own home for its backend, ok false where its adapter
+// gives none.
+func (t Table) HarnessHome(p core.Profile, home string) (HarnessHome, bool, error) {
+	h, ok := t[p.Backend].(HarnessHomer)
+	if !ok {
+		return HarnessHome{}, false, nil
+	}
+	hh, err := h.HarnessHome(p, home)
+	return hh, true, err
+}
+
+// ProfileNoter is an adapter with something to tell the operator about an
+// agent the configuration loads but its backend cannot run as it is.
+type ProfileNoter interface {
+	ProfileNote(p core.Profile) string
+}
+
+// ProfileNote is what p's adapter has to tell the operator about it, empty
+// for nothing.
+func (t Table) ProfileNote(p core.Profile) string {
+	if n, ok := t[p.Backend].(ProfileNoter); ok {
+		return n.ProfileNote(p)
+	}
+	return ""
+}
+
 // HomeBinds returns what p's backend needs of home, nothing where its adapter
 // keeps nothing there.
 func (t Table) HomeBinds(p core.Profile, home string) (rw, ro []string) {
@@ -209,9 +267,9 @@ func (t Table) TranscriptReaders() map[string]core.TranscriptReader {
 }
 
 // TranscriptDirs returns, by transcript format, where each adapter's backend
-// writes the transcripts of sessions started in a directory.
-func (t Table) TranscriptDirs() map[string]func(home, workdir string) string {
-	out := map[string]func(home, workdir string) string{}
+// writes the transcripts of an agent's sessions.
+func (t Table) TranscriptDirs() map[string]func(home string, p core.Profile) string {
+	out := map[string]func(home string, p core.Profile) string{}
 	for _, a := range t {
 		if tr, ok := a.(Transcripter); ok {
 			out[tr.TranscriptFormat()] = tr.TranscriptDir

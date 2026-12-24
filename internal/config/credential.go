@@ -121,3 +121,16 @@ func checkProviderCredentials(path string, o Orchestrator) error {
 	}
 	return nil
 }
+
+// UntaggedSecretNotes are a note for each secret an agent could be given that
+// lists no tags: a secret reaches an agent only through a tag it carries, so
+// such a secret reaches none.
+func (o Orchestrator) UntaggedSecretNotes() []string {
+	var out []string
+	for _, s := range o.Secrets {
+		if len(s.Tags) == 0 && o.ForAgents(s.Name) {
+			out = append(out, fmt.Sprintf("secret %q lists no tags, so no agent is given it: give it a tag the agents that need it carry", s.Name))
+		}
+	}
+	return out
+}

@@ -88,7 +88,7 @@ func primaryRollout(dir, path string) (bool, error) {
 		return false, err
 	}
 	home := filepath.Dir(filepath.Dir(dir))
-	if (Adapter{}).TranscriptDir(home, cwd) != filepath.Clean(dir) {
+	if transcriptDir(home, cwd) != filepath.Clean(dir) {
 		return false, errors.New("codex session workdir mismatch")
 	}
 	return true, nil

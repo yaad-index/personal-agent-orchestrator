@@ -138,6 +138,10 @@ type Options struct {
 	// Unsandboxed runs every agent outside the sandbox. It is for pao's own
 	// tests, which have no pao binary to sandbox with; pao never sets it.
 	Unsandboxed bool
+	// ServerEnvKept, when set, stands for paneEnvKept: what of pao's
+	// environment the agents' tmux server is given. It is for pao's own tests,
+	// whose stand-in harnesses read what the test sets; pao never sets it.
+	ServerEnvKept func(name string) bool
 	// ConfigPath is the orchestrator config the node was loaded from. Set, the
 	// management UI may change the channels of the file pao manages beside it
 	// (ADR-0055); empty, it shows and changes none.
@@ -370,9 +374,20 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// A secret with tags is put into an agent's calls only while the agent
 	// carries one of them, read at each request (ADR-0109).
 	egressPl.drv.Carries = carried
+	startTags := launchTags(reg)
 	egressPl.drv.SSHHosts = sshHostsIn(orch, carried)
 	egressPl.home, _ = os.UserHomeDir()
 	egressPl.binds = func(p core.Profile) (rw, ro []string) { return drivers.HomeBinds(p, egressPl.home) }
+	egressPl.harness = func(p core.Profile) (backend.HarnessHome, bool, error) { return drivers.HarnessHome(p, egressPl.home) }
+	// label is an agent's session label. One whose backend gives it a home of
+	// its own is told apart from a session left keeping that backend's state
+	// in the user's home, whose transcript is not where pao follows it.
+	label := func(p core.Profile) string {
+		if _, own := drivers[p.Backend].(backend.HarnessHomer); own {
+			return sessionLabel(p, "own-home")
+		}
+		return sessionLabel(p)
+	}
 	egressPl.kept = keptDirs
 	egressPl.mode = modeOf(reg, orch)
 	egressPl.ssh = sshOf(orch, opts.Self)
@@ -434,9 +449,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if u := mcpURL.Load(); u != nil {
 				env = append(env, backend.EnvMCPURL+"="+*u)
 			}
-			// Where each file-held secret is, there or not: whether it is
-			// follows the agent's tags, with no relaunch (ADR-0109).
-			return append(env, secrets.Env(agent, fileSecrets.names())...)
+			// Where each file-held secret its launch tags give it is, there
+			// or not: whether it is follows the tags it carries, with no
+			// relaunch (ADR-0109). One it gains later is named at its next
+			// start.
+			return append(env, secrets.Env(agent, fileSecrets.granted(startTags(agent)))...)
 		}),
 		control.WithCommand(func(p core.Profile) (string, []string, error) {
 			// The node's profile defaults apply to every agent, a temporary one's
@@ -489,7 +506,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				}
 				command = loginFiles.loadAs(envName, p.Name, command)
 			}
-			return tokenFiles.load(p.Name, command), append(env, "PAO_SESSION_LABEL="+sessionLabel(p)), nil
+			return tokenFiles.load(p.Name, command), append(env, "PAO_SESSION_LABEL="+label(p)), nil
 		}),
 		// A backend's start-up question, such as whether to trust the working
 		// directory, is answered for an agent the operator configured,
@@ -537,15 +554,24 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				slog.Warn("could not close an agent's egress", "agent", agent, "error", err)
 			}
 		}))
-	term := tmux.New(tmux.WithSocket(cfg.Orchestrator.TmuxSocket))
+	// Agents run under a tmux server with only the environment paneEnvKept
+	// keeps, not pao's: a server left by an earlier run is brought to the same.
+	kept := paneEnvKept
+	if opts.ServerEnvKept != nil {
+		kept = opts.ServerEnvKept
+	}
+	term := tmux.New(tmux.WithSocket(cfg.Orchestrator.TmuxSocket), tmux.WithEnv(serverEnv(os.Environ(), kept)))
+	if err := term.KeepOnlyEnv(ctx, kept); err != nil {
+		return fmt.Errorf("clear the agents' tmux server's environment: %w", err)
+	}
 	plane := control.New(term, append(ctlOpts, control.WithMessagePrefix(cfg.Orchestrator.MessagePrefix))...)
 
 	reuse := func(ctx context.Context, p core.Profile) error {
-		label, err := term.SessionLabel(ctx, p.Name)
+		was, err := term.SessionLabel(ctx, p.Name)
 		if err != nil {
 			return fmt.Errorf("check session for %q: %w", p.Name, err)
 		}
-		if label != "" && label != sessionLabel(p) {
+		if was != "" && was != label(p) {
 			return fmt.Errorf("agent %q has a session from a different profile, stop it before starting this one", p.Name)
 		}
 		return nil
@@ -748,7 +774,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The gate socket also takes the limits agents' status lines report
 	// (ADR-0110), registered once the budget book exists, before it serves.
 	gateMux := http.NewServeMux()
-	gateMux.Handle("/", (&gate.Server{Gate: gt}).Handler())
+	gateMux.Handle("/", (&gate.Server{Gate: gt, Agents: tokens.Resolve}).Handler())
 	gateSrv := &http.Server{Handler: gateMux, ReadHeaderTimeout: 10 * time.Second}
 
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
@@ -896,6 +922,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		return r.Env, r.Hosts, true
 	}
+	dispatcher.Holds = egressPl.drv.Holds
 	dispatcher.Warn = warnOperators
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
@@ -908,7 +935,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
 		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)
 	}
-	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithBudgetOverrides(budgetOverrides{book: book, def: cfg.Orchestrator.Budget.OverrideFor, now: time.Now}))
+	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)))
 	ownerChangesAt := &ownerChanges{path: filepath.Join(cfg.Orchestrator.StateDir, ownerChangesFile)}
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {

@@ -67,6 +67,9 @@ type egressPlane struct {
 	home  string
 	binds func(core.Profile) (rw, ro []string)
 	kept  []string
+	// harness is an agent's own home for its backend, ok false for a backend
+	// that gives none (ADR-0130 point 2).
+	harness func(core.Profile) (h backend.HarnessHome, ok bool, err error)
 	// mode is an agent's permission mode as configured, read at its start.
 	mode func(agent string) core.Mode
 	// ssh gives an agent in auto or skip mode its own ssh (ADR-0104 point
@@ -245,7 +248,24 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 	if e.mounts != nil {
 		ms = e.mounts.of(p.Tags)
 	}
+	var own backend.HarnessHome
+	hasOwn := false
+	if e.harness != nil {
+		var err error
+		if own, hasOwn, err = e.harness(p); err != nil {
+			return "", nil, fmt.Errorf("agent %q's own home: %w", p.Name, err)
+		}
+	}
+	if hasOwn {
+		if err := clearShown(own.Managed); err != nil {
+			return "", nil, fmt.Errorf("agent %q's own home: %w", p.Name, err)
+		}
+		env = append(slices.Clone(env), own.Env...)
+	}
 	if unconfined {
+		if hasOwn {
+			linkShown(p.Name, own.Shown)
+		}
 		if p.Provisioned && start.Project != nil {
 			return "", nil, errors.New("agent settings: a provisioned project requires a confined settings mount")
 		}
@@ -296,6 +316,12 @@ func (e *egressPlane) wrapStart(p core.Profile, start backend.Start) (string, []
 	}
 	if err := e.homeView(&spec, p); err != nil {
 		return "", nil, err
+	}
+	if hasOwn {
+		spec.Keep = append(spec.Keep, own.Dir)
+		for _, s := range own.Shown {
+			spec.Places = append(spec.Places, confine.Place{From: s.From, At: s.At})
+		}
 	}
 	if e.hides != nil {
 		hide, err := hidden(e.hides(p))
@@ -412,7 +438,15 @@ const (
 // rulesFor are p's inject rules: the node's, and its account's login when the
 // account has one (ADR-0111).
 func (e *egressPlane) rulesFor(p core.Profile) []core.InjectRule {
-	out := e.injectRules()
+	var out []core.InjectRule
+	for _, r := range e.injectRules() {
+		// A secret reaches an agent only through a tag it carries: one with no
+		// tags reaches none, and one it gains later reaches it at its next
+		// start. A tag it loses stops the fill at once, at the proxy.
+		if carriesOne(p.Tags, r.Tags) {
+			out = append(out, r)
+		}
+	}
 	if e.login != nil {
 		if r, ok := e.login(p); ok {
 			out = append(out, r)
@@ -816,4 +850,40 @@ func CheckInjected(cfg *config.Config) error {
 		}
 	}
 	return nil
+}
+
+// clearShown takes away what showing the user's files in an agent's own home
+// left at each of paths: a link, or the empty file or folder a sandbox made to
+// put one over. Anything else there is the agent's and stays.
+func clearShown(paths []string) error {
+	for _, path := range paths {
+		fi, err := os.Lstat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			return err
+		case fi.Mode()&fs.ModeSymlink != 0, fi.Mode().IsRegular() && fi.Size() == 0:
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		case fi.IsDir():
+			if entries, err := os.ReadDir(path); err == nil && len(entries) == 0 {
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// linkShown shows the user's files in an unconfined agent's own home by a
+// link to each, where the agent has put nothing of its own.
+func linkShown(agent string, shown []backend.Shown) {
+	for _, s := range shown {
+		if err := os.Symlink(s.From, s.At); err != nil {
+			slog.Warn("a file the agent's profile inherits is not shown in its own home", "agent", agent, "path", s.At, "error", err)
+		}
+	}
 }

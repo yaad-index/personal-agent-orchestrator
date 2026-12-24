@@ -182,7 +182,7 @@ tags: [alice]
 workdir: %q
 transcript:
   path: %q
-`, p.Name, p.Workdir, Adapter{}.TranscriptDir(home, p.Workdir)))
+`, p.Name, p.Workdir, Adapter{}.TranscriptDir(home, p)))
 	}
 	node := exec.CommandContext(t.Context(), r.pao, "run", "pao.yaml")
 	node.Dir, node.Env = home, r.nodeEnv

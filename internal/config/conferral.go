@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,14 +51,11 @@ func (c Conferral) Clean() bool {
 	return len(c.Drop) == 0 && len(c.Collisions) == 0 && len(c.Refused) == 0
 }
 
-// Problems are what stops a conversion, after confirmations: the refusals and
-// each collision not confirmed.
-func (c Conferral) Problems(confirmed map[string]bool) []string {
+// Problems lists grants and tag collisions requiring operator attention.
+func (c Conferral) Problems() []string {
 	out := slices.Clone(c.Refused)
 	for _, col := range c.Collisions {
-		if !confirmed[col] {
-			out = append(out, fmt.Sprintf("%s: carrying the tag would now give the tools of its bundle, which nothing granted before; confirm it with --confer %s, or rename the tag or the bundle", col, col))
-		}
+		out = append(out, fmt.Sprintf("%s: carrying the tag would now give the tools of its bundle, which nothing granted before", col))
 	}
 	return out
 }
@@ -152,102 +150,6 @@ func recipeTags(dir string) (map[string][]string, error) {
 	return out, nil
 }
 
-// convertConferral does the conversion for the config at path, once nothing
-// stops it: each converted grant's tag goes onto its agent's file, the grant
-// leaves the grants file, and the marker is written last, so a conversion
-// that stops part way is run again, never taken as done. confirmed are the
-// collisions the operator confirmed, as "<agent-or-recipe>:<tag>".
-func convertConferral(path string, confirmed []string) ([]Migration, error) {
-	cfg, err := Load(path)
-	if err != nil {
-		return nil, err
-	}
-	o := cfg.Orchestrator
-	marker := filepath.Join(o.StateDir, ConferralMarker)
-	if _, err := os.Stat(marker); err == nil {
-		return nil, nil
-	}
-	plan, err := PlanConferral(cfg)
-	if err != nil {
-		return nil, err
-	}
-	ok := map[string]bool{}
-	for _, c := range confirmed {
-		if !slices.Contains(plan.Collisions, c) {
-			return nil, fmt.Errorf("--confer %s: no agent or recipe carries that tag as a collision", c)
-		}
-		ok[c] = true
-	}
-	if problems := plan.Problems(ok); len(problems) > 0 {
-		return nil, fmt.Errorf("carrying a tag now gives its bundle's tools (ADR-0065), and turning that on here would change who reaches what:\n  %s", strings.Join(problems, "\n  "))
-	}
-	var out []Migration
-	files, err := filepath.Glob(filepath.Join(o.AgentsDir, "*.yaml"))
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return out, err
-		}
-		in, err := ParseInstance(b)
-		if err != nil {
-			return out, fmt.Errorf("%s: %w", f, err)
-		}
-		add := plan.Convert[in.Name]
-		if len(add) == 0 {
-			continue
-		}
-		nb, err := ChangeAgentTags(b, add, nil)
-		if err != nil {
-			return out, fmt.Errorf("%s: %w", f, err)
-		}
-		info, err := os.Stat(f)
-		if err != nil {
-			return out, err
-		}
-		kept, err := keepOriginal(f, b, info.Mode().Perm())
-		if err != nil {
-			return out, err
-		}
-		if err := os.WriteFile(f, nb, info.Mode().Perm()); err != nil {
-			return out, err
-		}
-		out = append(out, Migration{Agent: f, Kept: kept, Tags: add})
-	}
-	if len(plan.Drop) > 0 {
-		gpath := filepath.Join(o.StateDir, "grants.json")
-		b, err := os.ReadFile(gpath)
-		if err != nil {
-			return out, err
-		}
-		if _, err := keepOriginal(gpath, b, 0o600); err != nil {
-			return out, err
-		}
-		store, err := grants.Open(gpath)
-		if err != nil {
-			return out, err
-		}
-		for _, e := range plan.Drop {
-			g, err := e.Grant()
-			if err != nil {
-				return out, err
-			}
-			if _, err := store.Remove(g); err != nil {
-				return out, err
-			}
-		}
-	}
-	if err := os.MkdirAll(o.StateDir, 0o700); err != nil {
-		return out, err
-	}
-	if err := os.WriteFile(marker, []byte("converted\n"), 0o600); err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
 // SetAgentMode sets an agent file's permission mode (ADR-0094 point 6),
 // keeping everything else in the file, its comments included.
 func SetAgentMode(b []byte, mode core.Mode) ([]byte, error) {
@@ -300,4 +202,17 @@ func ChangeAgentTags(b []byte, add, remove []string) ([]byte, error) {
 		}
 	}
 	return encode(top)
+}
+
+func encode(n *yaml.Node) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(n); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

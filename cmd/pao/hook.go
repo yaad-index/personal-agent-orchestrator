@@ -14,11 +14,8 @@ import (
 )
 
 // Environment the control plane gives every agent it starts, which the hook
-// reads to find the gate and say who is asking.
-const (
-	envAgent      = "PAO_AGENT"
-	envGateSocket = "PAO_GATE_SOCKET"
-)
+// reads to find the gate. Who is asking is the agent's token, never a name.
+const envGateSocket = "PAO_GATE_SOCKET"
 
 // HookCmd is the backend's pre-tool-call hook. It reads the hook payload on
 // standard input, asks the node's gate, and prints the backend's decision. It
@@ -48,22 +45,22 @@ func (h HookCmd) Run() error {
 		// as an allow: a failing hook is the denial its wrapper makes of it.
 		return fmt.Errorf("no backend %q with a hook in this build", h.Backend)
 	}
-	return runHook(ctx, hk, os.Stdin, os.Stdout, os.Getenv(envAgent), os.Getenv(envGateSocket))
+	return runHook(ctx, hk, os.Stdin, os.Stdout, os.Getenv(backend.EnvAgentToken), os.Getenv(envGateSocket))
 }
 
-func runHook(ctx context.Context, hk backend.Hooker, stdin io.Reader, stdout io.Writer, agent, socket string) error {
+func runHook(ctx context.Context, hk backend.Hooker, stdin io.Reader, stdout io.Writer, token, socket string) error {
 	deny := func(reason string) error {
 		_, err := stdout.Write(append(hk.HookReply(false, reason), '\n'))
 		return err
 	}
-	if agent == "" || socket == "" {
+	if token == "" || socket == "" {
 		return deny("this agent was not started by pao, so there is no gate to ask")
 	}
 	in, err := hk.ParseHook(stdin)
 	if err != nil {
 		return deny("pao could not read the action: " + err.Error())
 	}
-	d, err := gate.Ask(ctx, socket, gate.Request{Agent: agent, Tool: in.Tool, Input: in.Input})
+	d, err := gate.Ask(ctx, socket, gate.Call{Token: token, Tool: in.Tool, Input: in.Input})
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		d = gate.Decision{Reason: "pao's gate did not answer in time"}
 	}

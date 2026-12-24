@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -22,7 +24,7 @@ func profileText(name, extra string) string {
 		"transcript:\n  path: /tmp/t\n" + extra
 }
 
-const ccTemplate = "backend: claude-code\ninherit: [instructions, mcp, skills, settings, memory]\n" +
+const ccTemplate = "backend: claude-code\ninherit: [instructions, skills, settings, memory]\n" +
 	"startup:\n  command: run\n  ready_pattern: READY\n  ready_timeout: 5s\n" +
 	"transcript:\n  format: claude-code\n"
 
@@ -229,7 +231,7 @@ func TestADraftIsAProfileTheNodeWouldLoadAndNothingIsWritten(t *testing.T) {
 	assert.Equal(t, "/srv/agents/notes", p.Workdir)
 	assert.Equal(t, "run", p.Startup.Command, "the template's, the node's only Claude Code one")
 	home, _ := os.UserHomeDir()
-	assert.Equal(t, filepath.Join(home, ".claude", "projects", "-srv-agents-notes"), p.Transcript.Path, "where Claude Code keeps that directory's transcripts")
+	assert.Equal(t, filepath.Join(claudecode.ConfigDir(home, core.Profile{Name: "notes", Workdir: "/srv/agents/notes"}), "projects", "-srv-agents-notes"), p.Transcript.Path, "where Claude Code keeps that directory's transcripts, in the agent's own home")
 	assert.Contains(t, text, "# notes: an agent run on template cc.")
 	entries, _ := os.ReadDir(dir)
 	assert.Empty(t, entries)
@@ -303,7 +305,7 @@ func TestTemplatesAreListedEachOnItsOwnAndReadNotWritten(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, local.TemplateJSON{Name: "cc", Backend: "claude-code", Drafts: true}, got[0], "its backend's adapter can tell where a new agent's transcripts go")
 	assert.Equal(t, "old", got[1].Name)
-	assert.Contains(t, got[1].Error, "pao config migrate", "an old profile is shown with why, not hiding the others")
+	assert.Contains(t, got[1].Error, "ADR-0065", "an old profile is shown with why, not hiding the others")
 
 	one, err := f.Template("cc")
 	require.NoError(t, err)
@@ -468,9 +470,9 @@ transcript:
 			require.NoError(t, err)
 			require.False(t, explicit.AssignedHome)
 			require.Equal(t, wd, explicit.Workdir)
-			expected, ok := f.transcripts(p.Backend, wd)
-			require.True(t, ok)
-			require.Equal(t, expected, explicit.Transcript.Path)
+			home, err := os.UserHomeDir()
+			require.NoError(t, err)
+			require.Equal(t, builtin.Table().TranscriptDirs()[explicit.Transcript.Format](home, explicit), explicit.Transcript.Path)
 		}
 	}
 }

@@ -15,6 +15,12 @@ configuration, the state directory, other agents' working directories and
 environments, and the local sockets. Everything below follows from that, together with the gate's default
 described later: reads are not asked.
 
+- **The agents' environment.** Agents run under a tmux server pao starts with
+  an allow-listed environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+  `LANG`, `LANGUAGE`, `LC_*`, `TZ`, `TMPDIR` and `TERM`, and nothing else of
+  pao's own. A server left running by an earlier pao is brought to the same
+  list when pao starts. What an agent is given beyond that, pao gives its
+  session by name: its token, its proxy, and the secrets its tags carry.
 - **The operator token.** The node unsets the variable it came from before it
   starts anything, so agents do not inherit it. That keeps it out of an agent's
   environment by accident. It is not a barrier: another process of the same
@@ -53,9 +59,10 @@ described later: reads are not asked.
   a channel's credential: a channel it defines names one, the value is put in
   place by hand, and the UI says only whether it is there to read.
 - **Agent tokens.** Each agent session gets a token it uses to call pao as
-  itself (the MCP surface). It ties the identity to a live session and ends
-  with it, so a token from a finished session is useless and a name alone is
-  never taken as identity. A process of the same user that can read an agent's
+  itself: the MCP surface, and the gate hook, which asks for the agent its
+  token belongs to and names no agent. It ties the identity to a live session
+  and ends with it, so a token from a finished session is useless and a name
+  alone is never taken as identity. A process of the same user that can read an agent's
   environment can use that agent's token while the session lasts.
 - **Agent isolation is cooperative.** Nothing in pao stops one agent reading
   another's directory or environment if the operating system lets it.
@@ -84,14 +91,15 @@ never less.
 Claude Code's `skills` are kept out by what loads, not by turning slash
 commands off (ADR-0117): built-in commands work in every agent, so pao's
 compaction and a person attached to the pane can use them, and a profile's own
-skills in its working directory load. For a sandboxed agent whose profile does
-not inherit `skills`, pao hides the user's `skills` and `commands` folders
-under `~/.claude` in its namespace, creating them empty first where they are
-missing; for any other agent, leaving out the user's settings keeps them out.
-An agent that runs unconfined and inherits `settings` but not `skills` has
-neither, so it is refused at start and by `pao config check` (for an agent
-whose own file sets `unconfined: true`): drop `unconfined`,
-inherit `skills` too, or stop inheriting `settings`.
+skills in its working directory load. Each agent keeps Claude Code's state in
+a home of its own, under `~/.pao.claude`, not the user's `~/.claude`: the
+user's `skills` and `commands` folders are in it only for a profile that
+inherits `skills`, shown read-only, and a template can't inherit the user's
+MCP servers, which Claude Code keeps with the rest of its state. An agent that
+runs unconfined and inherits `settings` but not `skills` is still refused at
+start and by `pao config check` (for an agent whose own file sets
+`unconfined: true`): drop `unconfined`, inherit `skills` too, or stop
+inheriting `settings`.
 
 This is about what the backend is told to load. It does not stop an agent that
 may read files from reading the same files on purpose; that is the limit above.

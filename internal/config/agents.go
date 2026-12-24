@@ -63,9 +63,8 @@ type Instance struct {
 }
 
 // ErrLegacyProfile is a profile that still holds an agent's identity, from
-// before profiles and agents were separate: it is converted once by `pao config
-// migrate`, never read both ways (ADR-0065 point 5).
-var ErrLegacyProfile = errors.New("holds an agent (a name, tags, a workdir, a user or another agent's own setting), not a template: profiles and agents are now separate files (ADR-0065); run `pao config migrate <config>` to convert it")
+// before profiles and agents were separate (ADR-0065 point 5).
+var ErrLegacyProfile = errors.New("holds an agent (a name, tags, a workdir, a user or another agent's own setting), not a template: profiles and agents are now separate files (ADR-0065)")
 
 // instanceFields reports which of an agent's own settings p carries, by their
 // names in a file.
@@ -208,7 +207,7 @@ func (o Orchestrator) resolveHome(p *core.Profile) error {
 	if err != nil {
 		return err
 	}
-	p.Transcript.Path = tr.TranscriptDir(home, p.Workdir)
+	p.Transcript.Path = tr.TranscriptDir(home, *p)
 	return nil
 }
 

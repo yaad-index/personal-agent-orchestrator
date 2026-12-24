@@ -1,7 +1,7 @@
 // Package egress is pao's credential-injection driver for the Connectivity
 // plane (ADR-0039): every outbound call an agent makes leaves through a proxy
-// pao runs, which blocks inward destinations, injects credentials on
-// configured HTTPS hosts and otherwise passes traffic (ADR-0125).
+// pao runs, which blocks the node and excluded destinations, injects credentials on
+// configured HTTPS hosts and otherwise passes traffic (ADRs 0125 and 0130).
 //
 // The agent holds only a placeholder. The proxy resolves the real value
 // through the Secrets plane, keeps it in memory, and puts it into a request
@@ -106,7 +106,7 @@ type Driver struct {
 	// so the hosts it reaches through a tunnel still verify. Empty finds the
 	// system's.
 	SystemBundle string
-	// LAN adds operator-configured addresses to the inward block.
+	// LAN lists additional prefixes the operator blocks.
 	LAN []netip.Prefix
 	// LookupNetIP defaults to the system resolver. Dial receives numeric addresses only.
 	LookupNetIP func(context.Context, string, string) ([]netip.Addr, error)
@@ -156,6 +156,9 @@ type rule struct {
 	// tags, when set, are the tags one of which the agent must carry, at the
 	// moment of the request, for the value to be put in (ADR-0044 point 2).
 	tags []string
+	// given says the agent's process holds the placeholder: it was in the
+	// environment the agent started with.
+	given bool
 }
 
 // Open validates p and starts serving the agent's egress. The agent must not
@@ -259,9 +262,11 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 	// One placeholder a variable: secrets sharing it are told apart at each
 	// request by the tags the agent carries then.
 	byEnv := map[string]string{}
+	keptEnv := map[string]bool{}
 	for _, ir := range p.Inject {
 		if ph := kept[ir.Secret]; ph != "" && byEnv[ir.Env] == "" {
 			byEnv[ir.Env] = ph
+			keptEnv[ir.Env] = true
 		}
 	}
 	for _, ir := range p.Inject {
@@ -273,7 +278,7 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 			byEnv[ir.Env] = ph
 		}
 		shared := slices.ContainsFunc(r.rules, func(o *rule) bool { return o.placeholder == ph })
-		ru := &rule{secret: ir.Secret, placeholder: ph, hosts: slices.Clone(ir.Hosts), tags: slices.Clone(ir.Tags)}
+		ru := &rule{secret: ir.Secret, placeholder: ph, hosts: slices.Clone(ir.Hosts), tags: slices.Clone(ir.Tags), given: !again || keptEnv[ir.Env]}
 		r.rules = append(r.rules, ru)
 		for _, h := range ir.Hosts {
 			if len(r.inject[h]) == 0 {
@@ -475,9 +480,21 @@ func readPlaceholders(dir string) map[string]string {
 func writePlaceholders(dir string, rules []*rule) error {
 	var b strings.Builder
 	for _, ru := range rules {
-		fmt.Fprintf(&b, "%s %s\n", ru.secret, ru.placeholder)
+		if ru.given {
+			fmt.Fprintf(&b, "%s %s\n", ru.secret, ru.placeholder)
+		}
 	}
 	return os.WriteFile(filepath.Join(dir, placeholdersFile), []byte(b.String()), 0o600)
+}
+
+// Holds says the agent's process holds secret's placeholder: its egress is
+// open and the placeholder was in the environment it started with. One the
+// agent came to carry the tag of later is not, until it starts again.
+func (d *Driver) Holds(agent, secret string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r, ok := d.runs[agent]
+	return ok && slices.ContainsFunc(r.rules, func(ru *rule) bool { return ru.secret == secret && ru.given })
 }
 
 func (d *Driver) log() *slog.Logger {

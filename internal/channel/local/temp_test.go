@@ -40,7 +40,6 @@ type fakeTemp struct {
 	gotCollect   string
 	gotID        string
 	gotPath      string
-	gotLabel     string
 }
 
 func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error) {
@@ -79,24 +78,6 @@ func (f *fakeTemp) HarvestFile(_ context.Context, id, path string) ([]byte, erro
 	return f.file, f.err
 }
 func (f *fakeTemp) DeleteHarvest(_ context.Context, id string) error { f.gotID = id; return f.err }
-func (f *fakeTemp) AddHarvestFile(_ context.Context, id, path string, r io.Reader) (harvest.Manifest, error) {
-	f.gotID, f.gotPath = id, path
-	b, err := io.ReadAll(r)
-	if err != nil {
-		return harvest.Manifest{}, err
-	}
-	f.file = b
-	return f.harvest, f.err
-}
-func (f *fakeTemp) DeleteHarvestFile(_ context.Context, id, path string) (harvest.Manifest, error) {
-	f.gotID, f.gotPath = id, path
-	return f.harvest, f.err
-}
-func (f *fakeTemp) LabelHarvest(_ context.Context, id, label string) (harvest.Manifest, error) {
-	f.gotID, f.gotLabel = id, label
-	return f.harvest, f.err
-}
-
 func tempServer(t *testing.T, f *fakeTemp) (*Client, string) {
 	t.Helper()
 	_, ts := newServer(t, &fakeLayer{}, WithTemp(f))
@@ -117,7 +98,6 @@ func TestTempRoutesNeedTheBearerToken(t *testing.T) {
 	for _, c := range [][2]string{
 		{"GET", "/v1/temp"}, {"POST", "/v1/temp"}, {"DELETE", "/v1/temp/a"}, {"GET", "/v1/temp/left"},
 		{"GET", "/v1/harvests"}, {"GET", "/v1/harvests/a"}, {"GET", "/v1/harvests/a/file?path=x"}, {"DELETE", "/v1/harvests/a"},
-		{"PUT", "/v1/harvests/a/file?path=x"}, {"DELETE", "/v1/harvests/a/file?path=x"}, {"PATCH", "/v1/harvests/a"},
 	} {
 		for _, auth := range []string{"", "Bearer nope", token} {
 			resp := do(t, ts, c[0], c[1], "{}", auth)
@@ -344,40 +324,6 @@ func TestAKillCanBeAskedNotToCollect(t *testing.T) {
 	}
 }
 
-func TestAHarvestIsChangedThroughItsRoutes(t *testing.T) {
-	f := &fakeTemp{harvest: harvest.Manifest{ID: "a-1", Label: "named"}}
-	c, _ := tempServer(t, f)
-	ctx := context.Background()
-
-	m, err := c.AddHarvestFile(ctx, "a-1", "dir/with space/x.txt", []byte("raw\x00bytes"))
-	require.NoError(t, err)
-	assert.Equal(t, "a-1", m.ID, "the harvest as it is now")
-	assert.Equal(t, "dir/with space/x.txt", f.gotPath)
-	assert.Equal(t, "raw\x00bytes", string(f.file), "the body is the file, as sent")
-
-	_, err = c.DeleteHarvestFile(ctx, "a-2", "x.txt")
-	require.NoError(t, err)
-	assert.Equal(t, [2]string{"a-2", "x.txt"}, [2]string{f.gotID, f.gotPath})
-
-	m, err = c.LabelHarvest(ctx, "a-3", "")
-	require.NoError(t, err)
-	assert.Equal(t, "named", m.Label)
-	assert.Equal(t, [2]string{"a-3", ""}, [2]string{f.gotID, f.gotLabel}, "an empty label takes the name away")
-}
-
-func TestAChangeToAHarvestSaysWhyItWasRefused(t *testing.T) {
-	_, ts := newServer(t, &fakeLayer{}, WithTemp(&fakeTemp{}))
-	for _, body := range []string{"", "{}", `{"label":1}`} {
-		resp := do(t, ts, "PATCH", "/v1/harvests/a", body, bearer())
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "%q names no label", body)
-	}
-	for err, code := range map[error]int{ErrTooBig: http.StatusRequestEntityTooLarge, ErrConflict: http.StatusConflict, ErrNotFound: http.StatusNotFound, ErrBadRequest: http.StatusBadRequest} {
-		_, ts := newServer(t, &fakeLayer{}, WithTemp(&fakeTemp{err: err}))
-		resp := do(t, ts, "PUT", "/v1/harvests/a/file?path=x", "x", bearer())
-		assert.Equal(t, code, resp.StatusCode, "%v", err)
-	}
-}
-
 func TestCollectRoundTripsAndCarriesItsRefusal(t *testing.T) {
 	f := &fakeTemp{harvest: harvest.Manifest{ID: "a-1", Agent: "a", Complete: true}}
 	c, _ := tempServer(t, f)
@@ -411,4 +357,15 @@ func TestRemoteRequestsDoNotFallBackToLocalOperations(t *testing.T) {
 		assert.Equal(t, tc.status, resp.StatusCode, tc.path)
 	}
 	assert.Empty(t, f.gotSpawn)
+}
+
+func TestHarvestFilesAndLabelsAreReadOnly(t *testing.T) {
+	_, ts := newServer(t, &fakeLayer{}, WithTemp(&fakeTemp{}))
+	for _, tc := range [][2]string{
+		{"PUT", "/v1/harvests/a/file?path=x"}, {"DELETE", "/v1/harvests/a/file?path=x"}, {"PATCH", "/v1/harvests/a"},
+	} {
+		resp := do(t, ts, tc[0], tc[1], "{}", "Bearer "+token)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode, tc)
+	}
 }

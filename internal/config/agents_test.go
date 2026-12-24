@@ -49,7 +49,7 @@ func TestATemplateCarriesNothingOfAnyOneAgent(t *testing.T) {
 		require.Error(t, err, field)
 		assert.True(t, errors.Is(err, ErrLegacyProfile), field)
 		assert.Contains(t, err.Error(), field, "names what it carries")
-		assert.Contains(t, err.Error(), "pao config migrate")
+		assert.Contains(t, err.Error(), "ADR-0065")
 	}
 	_, err := ParseTemplate([]byte("backend: claude-code\naccount: sub\n"))
 	assert.NoError(t, err, "a default account is the template's")
@@ -81,7 +81,7 @@ func TestATemplateIsNamedByItsFile(t *testing.T) {
 }
 
 func TestSplittingAnOldProfileLosesNothing(t *testing.T) {
-	name, tmpl, agent, err := SplitLegacy([]byte(legacyProfile))
+	name, tmpl, agent, err := splitFixture([]byte(legacyProfile))
 	require.NoError(t, err)
 	assert.Equal(t, "notes", name)
 	assert.Contains(t, string(agent), "# notes: hand-written", "the file's head comment rides on name, the agent's")
@@ -97,57 +97,8 @@ func TestSplittingAnOldProfileLosesNothing(t *testing.T) {
 	require.NoError(t, err, string(agent))
 	assert.Equal(t, old, in.Resolve(tp), "the agent over its template is the old profile exactly")
 
-	_, _, _, err = SplitLegacy([]byte("backend: x\n"))
+	_, _, _, err = splitFixture([]byte("backend: x\n"))
 	assert.Error(t, err, "no name to split by")
-}
-
-// loadableLegacy is legacyProfile without a log channel, which would need the
-// node's channels configured.
-var loadableLegacy = strings.Replace(legacyProfile, "log_channel: notes-log\n", "", 1)
-
-func TestMigrateConvertsOnceKeepsTheOriginalAndNeverOverwrites(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "pao.yaml")
-	writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\naccounts:\n  - {name: sub, metered: false}\n")
-	writeRaw(t, filepath.Join(dir, "profiles", "old-file.yaml"), loadableLegacy)
-	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\n")
-
-	_, err := Load(path)
-	require.ErrorIs(t, err, ErrLegacyProfile, "a node never reads an old profile as a template")
-
-	done, err := Migrate(path)
-	require.NoError(t, err)
-	require.Len(t, done, 1, "the template already written as one is left alone")
-	assert.Equal(t, filepath.Join(dir, "profiles", "notes.yaml"), done[0].Template, "the template is named after the agent")
-	assert.Equal(t, filepath.Join(dir, "agents", "notes.yaml"), done[0].Agent)
-	_, err = os.Stat(filepath.Join(dir, "profiles", "old-file.yaml"))
-	assert.True(t, os.IsNotExist(err), "the old file is replaced by the template")
-	kept, err := os.ReadFile(filepath.Join(dir, "profiles", "old-file.yaml.pre-0065"))
-	require.NoError(t, err)
-	assert.Equal(t, loadableLegacy, string(kept))
-
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	require.Len(t, cfg.Profiles, 1)
-	assert.Equal(t, "notes", cfg.Profiles[0].Name)
-
-	again, err := Migrate(path)
-	require.NoError(t, err)
-	assert.Empty(t, again, "nothing left to do")
-
-	writeRaw(t, filepath.Join(dir, "profiles", "dup.yaml"), loadableLegacy)
-	_, err = Migrate(path)
-	assert.ErrorContains(t, err, "agent file", "an agent file is never overwritten")
-	require.NoError(t, os.Remove(filepath.Join(dir, "profiles", "dup.yaml")))
-
-	writeRaw(t, filepath.Join(dir, "profiles", "other.yaml"), strings.Replace(loadableLegacy, "name: notes", "name: cc", 1))
-	_, err = Migrate(path)
-	assert.ErrorContains(t, err, "template file", "a template is never overwritten")
-	b, err := os.ReadFile(filepath.Join(dir, "profiles", "cc.yaml"))
-	require.NoError(t, err)
-	assert.Equal(t, "backend: claude-code\n", string(b))
-	_, err = os.Stat(filepath.Join(dir, "agents", "cc.yaml"))
-	assert.True(t, os.IsNotExist(err), "and nothing of that profile was written")
 }
 
 func TestSeveralAgentsRunOnOneTemplate(t *testing.T) {
@@ -301,7 +252,7 @@ transcript:
 		{"alpha", "", one}, {"beta", "account: personal\n", two},
 	} {
 		wd := filepath.Join(home, tc.name)
-		dir := builtin.Table().TranscriptDirs()[tmpl.Backend](home, wd)
+		dir := builtin.Table().TranscriptDirs()[tmpl.Backend](home, core.Profile{Name: tc.name, Workdir: wd})
 		body := tc.override + "name: " + tc.name + "\nprofile: chat\nuser: alice\ntags: [alice]\nworkdir: " + wd + "\ntranscript:\n  path: " + dir + "\n"
 		p, err := ParseAgent([]byte(body), Templates{"chat": tmpl}, o)
 		require.NoError(t, err)

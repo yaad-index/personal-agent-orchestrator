@@ -14,7 +14,7 @@ secrets:
     file: secrets/events-refresh # read from a file; relative to pao.yaml
 ```
 
-A secret an MCP server or an account names as its credential is that one's alone: no task can name it. Any other secret is given to the agents that carry one of its `tags`, or to every agent when it lists none: put into their calls to the hosts it names, or else given as a file. That is in [tasks.md](tasks.md#secrets).
+A secret an MCP server or an account names as its credential is that one's alone: no task can name it. Any other secret is given only to the agents that carry one of its `tags`, and a secret that lists none is given to no agent: put into their calls to the hosts it names, or else given as a file. That is in [tasks.md](tasks.md#secrets).
 
 ## Who holds what
 

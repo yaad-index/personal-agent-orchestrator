@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +40,7 @@ func injectNode(t *testing.T, recipe string, optFns ...func(*Options)) *node {
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
-		cfg.Orchestrator.Secrets = []config.Secret{{Name: "acme", Env: "PAO_TEST_INJECT_SECRET",
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "acme", Env: "PAO_TEST_INJECT_SECRET", Tags: []string{"team"},
 			Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}}}
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Account = "local"
@@ -80,7 +81,7 @@ state_dir=$(dirname "$(dirname "$PAO_GATE_SOCKET")")
 [ -e "$state_dir/grants.json" ] && state=visible || state=hidden
 case "$ACME_TOKEN" in pao-placeholder-*) ph=yes ;; *) ph=no ;; esac
 curl -s --noproxy '*' -o /dev/null -m 3 https://1.1.1.1 && direct=open || direct=closed
-proxy=$(curl -s -o /dev/null -w '%{http_connect}' -m 3 https://192.168.10.1)
+proxy=$(curl --noproxy "" -s -o /dev/null -w '%{http_connect}' -m 3 https://127.0.0.1)
 [ -f README.md ] && readme=yes || readme=no
 inbox="$state_dir/inbox/$PAO_AGENT"
 [ -d "$inbox" ] && own=yes || own=no
@@ -140,7 +141,7 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	assert.Equal(t, "hidden", fields["state"], "pao's state is masked")
 	assert.Equal(t, "yes", fields["ph"], "the agent holds a placeholder")
 	assert.Equal(t, "closed", fields["direct"], "nothing leaves but through the proxy")
-	assert.Equal(t, "403", fields["proxy"], "the bridge reaches this run's own proxy, which refuses a private address")
+	assert.Equal(t, "403", fields["proxy"], "the bridge reaches this run's own proxy, which refuses loopback")
 	assert.Equal(t, "yes", fields["readme"], "its own workdir is kept")
 	assert.Equal(t, strconv.Itoa(os.Getuid()), fields["uid"], "it runs as the node user")
 	assert.Equal(t, "yes", fields["inbox"], "its own inbox is kept (ADR-0080)")
@@ -237,6 +238,7 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+		cfg.Orchestrator.EgressLAN = []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")}
 		script := filepath.Join(dir, "auto.sh")
 		require.NoError(t, os.WriteFile(script, []byte(autoAgent), 0o700))
 		for i := range cfg.Profiles {
@@ -264,13 +266,54 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 		}
 		got := checks(when)
 		assert.NotEqual(t, "000", got["gate"], "%s a restart, the gate is reached", when)
-		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses a private address", when)
+		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses an explicitly blocked subnet", when)
 		assert.Equal(t, "refused", got["settings"], "%s a restart, its backend's settings cannot be written", when)
 		for _, seen := range strings.Split(strings.TrimSuffix(got["home"], ","), ",") {
-			assert.Contains(t, []string{"", ".claude", ".claude.json"}, seen, "%s a restart, of %s it sees only what its backend needs", when, home)
+			assert.Contains(t, []string{"", ".pao.claude"}, seen, "%s a restart, of %s it sees only its own backend home", when, home)
 		}
 		a, ok := nodeAgent(t, n, "a")
 		require.True(t, ok)
 		assert.False(t, a.ModeUnconfined, when)
 	}
+}
+
+// TestARunningAgentThatGainsASecretsTagWaitsForItsPlaceholder pins that the
+// node tells dispatch which placeholders an agent's process holds: a task
+// whose secret is put into calls is not given to a running agent that came to
+// carry the secret's tag after it started, as its process has no placeholder.
+func TestARunningAgentThatGainsASecretsTagWaitsForItsPlaceholder(t *testing.T) {
+	t.Setenv("PAO_TEST_INJECT_SECRET", injectedValue)
+	no := false
+	var wd string
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+		wd = filepath.Join(dir, "b-wd")
+		require.NoError(t, os.MkdirAll(wd, 0o755))
+		script := filepath.Join(dir, "listens.sh")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\necho \"READY>\"\nwhile IFS= read -r line; do :; done\n"), 0o700))
+		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
+		cfg.Orchestrator.ProfilesDir = filepath.Join(dir, "profiles")
+		cfg.Orchestrator.AgentsDir = filepath.Join(dir, "agents")
+		require.NoError(t, os.MkdirAll(cfg.Orchestrator.ProfilesDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "listen.yaml"), []byte("backend: claude-code\naccount: local\n"+
+			"startup:\n  command: \"sh "+script+"\"\n"+
+			"  ready_pattern: READY>\n  ready_timeout: 10s\ntranscript:\n  format: claude-code\n"), 0o600))
+		cfg.Orchestrator.Secrets = []config.Secret{{Name: "acme", Env: "PAO_TEST_INJECT_SECRET", Tags: []string{"vault"},
+			Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}}}
+	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
+	ctx := context.Background()
+	_, err := n.client.CreateProfile(ctx, "name: b\nprofile: listen\nuser: alice\ntags: [team, alice]\nworkdir: "+wd+"\ntranscript:\n  path: "+filepath.Join(n.dir, "transcripts", "b.jsonl")+"\n")
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "b", "start"))
+	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"vault"}})
+	require.NoError(t, err)
+
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "vault"}, Attachments: task.Attachments{Secret: "acme"}})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		got, err := n.client.Task(ctx, created.ID)
+		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "none holds its placeholder")
+	}, 15*time.Second, 50*time.Millisecond)
+	got, err := n.client.Task(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.Assignee, "b gained vault after it started, so it has no ACME_TOKEN")
 }

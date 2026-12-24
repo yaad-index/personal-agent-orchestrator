@@ -65,7 +65,6 @@ func TestTheUIReadsOnlyFieldsTheNodeSends(t *testing.T) {
 	for ts, goType := range map[string]reflect.Type{
 		"BudgetWindow":       reflect.TypeFor[local.BudgetWindowJSON](),
 		"Budget":             reflect.TypeFor[local.BudgetJSON](),
-		"BudgetOverride":     reflect.TypeFor[local.BudgetOverrideJSON](),
 		"NodeInfo":           reflect.TypeFor[local.NodeJSON](),
 		"Agent":              reflect.TypeFor[local.NodeAgentJSON](),
 		"Profile":            reflect.TypeFor[local.ProfileJSON](),

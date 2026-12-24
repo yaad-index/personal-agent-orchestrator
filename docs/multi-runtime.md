@@ -345,7 +345,7 @@ Never edit the owner file or copy a login to force a match.
 ### Use an API key
 
 Copy the [API template](agents.md#running-a-configured-codex-agent).
-For a shared node use proxy injection. Add this top-level entry to `pao.yaml`, merging into any existing
+Give it through proxy injection. Add this top-level entry to `pao.yaml`, merging into any existing
 `secrets` list. Give the daemon the API key as `PAO_RESEARCH_KEY` through
 its protected service environment. Keep the value out of YAML and argv.
 
@@ -365,13 +365,9 @@ to that host from agents carrying the `research` tag. Check who can grant
 that tag. Agents set unconfined run as the same OS user and can reach
 that user's files. Use separate OS identities for mutually untrusted workloads.
 
-On a dedicated node where every agent may hold the key, you can instead
-supply `OPENAI_API_KEY` in the protected service environment and omit the
-injection entry and `PAO_RESEARCH_KEY`. The CLI reads the actual key from
-its environment. Other sessions can inherit it too. This choice changes
-credential delivery only. The node's egress policy still applies. An
-existing tmux server can retain its original environment across a daemon
-restart, so plan for that when rotating a directly inherited key.
+Agents do not inherit pao's own environment, so setting `OPENAI_API_KEY`
+for the pao service does not reach them. The secret above, carried by the
+agents' tag, is the way to give it.
 
 ### Create the agent
 
@@ -544,7 +540,7 @@ platform binaries, install the standalone native CLI on the node PATH.
 
 - **Upgrading Claude**. Keep the existing split template and agent files.
   Run the config check before and after the upgrade. If it reports the
-  old combined format, run `pao config migrate pao.yaml` and check again.
+  old combined format, split the files with pao 0.22.0 before upgrading.
   Legacy hook commands missing a backend name now fail closed. Restart
   those agents to regenerate the hook. Named Claude hooks need no rewrite.
 - **Tool exclusion error**. Check node defaults. The Codex template's

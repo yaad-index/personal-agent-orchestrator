@@ -21,8 +21,8 @@ func TestAHostlessSecretIsGivenToEachAgentCarryingOneOfItsTags(t *testing.T) {
 	}, Speech: &config.Speech{Secret: "speech-key"}}
 	f := fileSecretsOf(o)
 	assert.Equal(t, []string{"deploy-key", "open-key"}, f.names(), "an injected secret is a placeholder, and the transcription endpoint's is its own")
-	assert.Equal(t, []string{"deploy-key", "open-key"}, f.granted([]string{"release"}))
-	assert.Equal(t, []string{"open-key"}, f.granted([]string{"lights"}), "a secret with no tags is every agent's")
+	assert.Equal(t, []string{"deploy-key"}, f.granted([]string{"release"}))
+	assert.Empty(t, f.granted([]string{"lights"}), "a secret with no tags is no agent's")
 }
 
 // TestAGrantOrARevocationIsInStepWithNoRelaunch pins ADR-0109 point 1 for a

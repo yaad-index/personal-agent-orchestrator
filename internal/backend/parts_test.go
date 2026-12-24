@@ -25,9 +25,11 @@ type nameContext string
 func (n nameContext) Format() string                        { return string(n) }
 func (nameContext) Read([]byte) (core.ContextReading, bool) { return core.ContextReading{}, false }
 
-func (f full) TranscriptFormat() string                   { return f.name + "-log" }
-func (f full) TranscriptReader() core.TranscriptReader    { return nameReader(f.name) }
-func (f full) TranscriptDir(home, workdir string) string  { return home + "/." + f.name + workdir }
+func (f full) TranscriptFormat() string                { return f.name + "-log" }
+func (f full) TranscriptReader() core.TranscriptReader { return nameReader(f.name) }
+func (f full) TranscriptDir(home string, p core.Profile) string {
+	return home + "/." + f.name + p.Workdir
+}
 func (f full) ContextReader() core.ContextReader          { return nameContext(f.name + "-log") }
 func (f full) ParseHook(io.Reader) (HookCall, error)      { return HookCall{Tool: f.name}, nil }
 func (f full) HookReply(allow bool, reason string) []byte { return []byte(f.name + ":" + reason) }
@@ -42,7 +44,7 @@ func TestEachPartIsReachedThroughTheTableByItsOwnName(t *testing.T) {
 	assert.Equal(t, map[string]core.TranscriptReader{"a-log": nameReader("a"), "b-log": nameReader("b")}, tb.TranscriptReaders(), "by transcript format; an adapter without the part has none")
 	dirs := tb.TranscriptDirs()
 	require.Len(t, dirs, 2)
-	assert.Equal(t, "/h/.b/w", dirs["b-log"]("/h", "/w"))
+	assert.Equal(t, "/h/.b/w", dirs["b-log"]("/h", core.Profile{Workdir: "/w"}))
 	assert.Equal(t, map[string]core.ContextReader{"a-log": nameContext("a-log"), "b-log": nameContext("b-log")}, tb.ContextReaders(), "by the format each reads")
 
 	assert.Equal(t, []string{"a-login", "b-login"}, tb.MeterNames())

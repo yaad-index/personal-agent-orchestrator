@@ -32,8 +32,7 @@ type Bundle struct {
 	// A tag with one carries the exec tool.
 	Exec *action.Scope `yaml:"exec"`
 	// Policy is the older form of a tag's rules, a deny or an ask on one of
-	// its tools. A tag now carries danger groups instead (ADR-0114), and
-	// `pao config migrate` converts the one to the other; a tag still
+	// its tools. A tag now carries danger groups instead (ADR-0114), and a tag still
 	// carrying it is refused at load.
 	Policy []BundleRule `yaml:"policy"`
 	// Groups are the tag's danger groups by name (ADR-0114 point 1), each
@@ -368,12 +367,11 @@ type BundleRule struct {
 
 // ErrLegacyTagPolicy is a configuration whose tag still holds deny or ask
 // rules.
-var ErrLegacyTagPolicy = errors.New("a tag's deny and ask rules are now danger groups on the tag (ADR-0114), both red: asked in every mode; run `pao config migrate <config>` to convert, and put a refusal that must hold outright in the node's policy file")
+var ErrLegacyTagPolicy = errors.New("a tag's deny and ask rules are now danger groups on the tag (ADR-0114), both red: asked in every mode; put a refusal that must hold outright in the node's policy file")
 
 // ErrLegacyToolTags is a configuration that still gives an upstream tool its
 // tags one tool at a time: a tool is now in the bundles that list it, and
-// `pao config migrate` converts the one to the other.
-var ErrLegacyToolTags = errors.New("tags are given to a tool by the bundles under tags: that list it, not on the tool (ADR-0065); run `pao config migrate <config>` to convert")
+var ErrLegacyToolTags = errors.New("tags are given to a tool by the bundles under tags: that list it, not on the tool (ADR-0065)")
 
 // checkBundles checks the tag registry against the tools the node offers.
 func checkBundles(o Orchestrator) error {

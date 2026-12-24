@@ -15,13 +15,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// testAgents resolves the one live token the transport tests hold: agent a's.
+func testAgents(token string) (string, bool) { return "a", token == "tok-a" }
+
+// call is req as the hook sends it: agent a's token, never its name.
+func call(tool, input string) Call {
+	return Call{Token: "tok-a", Tool: tool, Input: json.RawMessage(input)}
+}
+
 func serve(t *testing.T, g *Gate) string {
 	t.Helper()
 	// Unix socket paths are short-limited; keep it directly under the temp dir.
 	sock := filepath.Join(t.TempDir(), "g.sock")
 	ln, err := Listen(sock)
 	require.NoError(t, err)
-	srv := &http.Server{Handler: (&Server{Gate: g}).Handler(), ReadHeaderTimeout: time.Second}
+	srv := &http.Server{Handler: (&Server{Gate: g, Agents: testAgents}).Handler(), ReadHeaderTimeout: time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return sock
@@ -31,12 +39,12 @@ func TestAskRoundTripsAllowAndDeny(t *testing.T) {
 	g, _ := newGate(t, "", nil, &fakeAsker{ans: Answer{Allow: false, Reason: "nope"}})
 	sock := serve(t, g)
 
-	d, err := Ask(context.Background(), sock, req("Read", `{"file_path":"/x"}`))
+	d, err := Ask(context.Background(), sock, call("Read", `{"file_path":"/x"}`))
 	require.NoError(t, err)
 	assert.True(t, d.Allow)
 	assert.Equal(t, "rule", d.Via)
 
-	d, err = Ask(context.Background(), sock, req("Bash", `{"command":"rm -rf /"}`))
+	d, err = Ask(context.Background(), sock, call("Bash", `{"command":"rm -rf /"}`))
 	require.NoError(t, err)
 	assert.False(t, d.Allow)
 	assert.Equal(t, "nope", d.Reason)
@@ -51,7 +59,7 @@ func TestAskBlocksWhileTheOperatorDecides(t *testing.T) {
 
 	done := make(chan Decision, 1)
 	go func() {
-		d, _ := Ask(context.Background(), sock, req("Bash", `{"command":"x"}`))
+		d, _ := Ask(context.Background(), sock, call("Bash", `{"command":"x"}`))
 		done <- d
 	}()
 	select {
@@ -63,7 +71,7 @@ func TestAskBlocksWhileTheOperatorDecides(t *testing.T) {
 }
 
 func TestAskFailsClosedWhenTheGateIsDown(t *testing.T) {
-	d, err := Ask(context.Background(), filepath.Join(t.TempDir(), "absent.sock"), req("Read", `{}`))
+	d, err := Ask(context.Background(), filepath.Join(t.TempDir(), "absent.sock"), call("Read", `{}`))
 	require.Error(t, err)
 	assert.False(t, d.Allow, "an unreachable gate is a denial, even for a read")
 	assert.Equal(t, "closed", d.Via)
@@ -80,7 +88,7 @@ func TestAskFailsClosedOnAnUnreadableAnswer(t *testing.T) {
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	d, err := Ask(context.Background(), sock, req("Read", `{}`))
+	d, err := Ask(context.Background(), sock, call("Read", `{}`))
 	require.Error(t, err)
 	assert.False(t, d.Allow)
 }
@@ -89,9 +97,38 @@ func TestAskFailsClosedOnARefusal(t *testing.T) {
 	g, _ := newGate(t, "", nil, nil)
 	sock := serve(t, g)
 
-	d, err := Ask(context.Background(), sock, Request{Agent: "", Tool: "Read", Input: json.RawMessage(`{}`)})
+	d, err := Ask(context.Background(), sock, Call{Tool: "Read", Input: json.RawMessage(`{}`)})
 	require.Error(t, err)
-	assert.False(t, d.Allow, "a request with no agent is refused, not waved through")
+	assert.False(t, d.Allow, "a request with no token is refused, not waved through")
+}
+
+// TestTheGateAsksForTheAgentItsTokenBelongsTo pins that the hook's caller is
+// the agent its token resolves to: a token pao does not know is refused, and
+// a name in the request is not read at all.
+func TestTheGateAsksForTheAgentItsTokenBelongsTo(t *testing.T) {
+	asker := &fakeAsker{ans: Answer{Allow: true}}
+	g, _ := newGate(t, "", nil, asker)
+	sock := serve(t, g)
+
+	d, err := Ask(context.Background(), sock, Call{Token: "tok-stale", Tool: "Bash", Input: json.RawMessage(`{"command":"x"}`)})
+	require.Error(t, err)
+	assert.False(t, d.Allow, "a token pao does not know is refused")
+	assert.Contains(t, d.Reason, "does not know this agent's token")
+	assert.Empty(t, asker.asked(), "and nothing is asked for it")
+
+	_, err = Ask(context.Background(), sock, call("Bash", `{"command":"x"}`))
+	require.NoError(t, err)
+	require.Len(t, asker.asked(), 1)
+	asker.mu.Lock()
+	assert.Equal(t, []string{"a"}, asker.agents, "asked for the agent the token belongs to")
+	asker.mu.Unlock()
+
+	resp, err := (&http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}).Post("http://gate/v1/decide", "application/json", strings.NewReader(`{"agent":"other","token":"tok-a","tool":"Bash","input":{}}`))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "a request naming an agent is malformed, not read")
 }
 
 func TestAskHonoursItsContext(t *testing.T) {
@@ -101,7 +138,7 @@ func TestAskHonoursItsContext(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	d, err := Ask(ctx, sock, req("Bash", `{}`))
+	d, err := Ask(ctx, sock, call("Bash", `{}`))
 	require.Error(t, err)
 	assert.False(t, d.Allow)
 }

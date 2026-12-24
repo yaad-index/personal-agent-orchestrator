@@ -64,7 +64,7 @@ gate:
 
 A group names tools (by name or a pattern), programs (by name or a pattern, `mkfs.*`), and `flagged` programs, named only when they run with every option listed. Each entry of `flags` is one option in its spellings: `[[-r, -R, --recursive], [-f, --force]]` is `rm -rf`, `rm -r -f` and `rm --recursive --force`. A one-letter option counts among others (`-rf`); a long one counts whole. Nothing after `--` is an option. A group that names something needs a `level`: `green`, `yellow` or `red`. A group with nothing in it, or level `green`, removes the shipped group of its name. `matches` names a tool only for the calls whose input a regular expression matches, read as JSON with sorted keys, as a rule's `match` is.
 
-A group may carry a `description`: what allowing what it names does, in plain words. A red group that names something must have one, and pao refuses to start without it; `pao config migrate <config>` gives one to each red group a configuration already had, a shipped group's own text where the group has a shipped name. Every shipped group has one, yellow ones included.
+A group may carry a `description`: what allowing what it names does, in plain words. A red group that names something must have one, and pao refuses to start without it. Every shipped group has one, yellow ones included.
 
 A line's level is the highest of every program it runs, including those it runs through `sudo`, `sh -c`, `ssh` and the wrappers pao follows. So with `privilege` removed, `sudo make install` is green, and `sudo rm -rf /srv` is still red, from `disk-destructive`. A wrapper never makes a red program green. The same groups decide a line run here and one sent over ssh, and an exec call.
 
@@ -111,8 +111,8 @@ An action auto or skip mode lets through is marked `mode`, never `operator`, so 
 
 The sandbox is the fence. Every agent runs sandboxed where the node can sandbox, unless it is set unconfined (below), whatever its mode: ask, plan, auto or skip, configured, temporary or a task's one-off. The mode decides only what the agent is asked, never what it sees. A sandboxed agent reaches the network only through its own proxy, and pao's state is hidden from it. It sees none of pao's home but what it needs to run:
 - its working directory and its inbox;
-- what its backend keeps in that home (for Claude Code, `~/.claude` and `~/.claude.json`);
-- read-only: the `pao` binary its gate hook runs, the program its profile starts, its backend's user settings, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
+- its backend's own home, its alone (for Claude Code, under `~/.pao.claude`), with what its profile inherits of the user's backend files shown there read-only;
+- read-only: the `pao` binary its gate hook runs, the program its profile starts, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
 
 Everything else in pao's home is absent: dotfiles, `~/.ssh` (but see below), `~/.config` and the rest. So a sandboxed agent has no `~/.gitconfig`, and nothing reaches the network but through its proxy. A working directory that holds pao's home is refused.
 
@@ -137,12 +137,12 @@ A node that cannot sandbox starts only the configured agents whose own file sets
 
 ### Outbound connections
 
-The proxy forwards HTTP and accepts CONNECT tunnels to public destinations by default (ADR-0125). Package downloads and web requests need no profile entry or prompt. CONNECT can carry any protocol. The proxy fills placeholders only on the configured HTTPS hosts. The node log records the agent, run, host, port and connected IP for each outbound connection. The proxy does not cache content.
+The proxy forwards HTTP and accepts CONNECT tunnels to the internet and home network by default (ADRs 0125 and 0130). This includes private IPv4 addresses and IPv6 unique local addresses. An agent can reach a home server without a network grant. A service that trusts all LAN clients will also trust a compromised agent. Package downloads and web requests need no profile entry or prompt. CONNECT can carry any protocol. The proxy fills placeholders only on the configured HTTPS hosts. The node log records the agent, run, host, port and connected IP for each outbound connection. The proxy does not cache content.
 
-The proxy checks the resolved address on every new connection, including redirect destinations. It blocks loopback, private, shared carrier, link-local, metadata and node addresses, including the proxy bridge. These blocks take precedence over injection, SSH tags and legacy pass lists. The proxy also blocks the benchmarking range `198.18.0.0/15`. For NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`), it checks both the IPv6 address and the embedded IPv4 address. Use `egress_lan` to block additional LAN ranges and any site-specific translation prefixes that route to internal services.
+The proxy checks the resolved address on every new connection, including redirect destinations. It blocks loopback, shared carrier, link-local, metadata and node addresses, including the proxy bridge. These blocks take precedence over injection, SSH tags and legacy pass lists. The proxy also blocks the benchmarking range `198.18.0.0/15`. For NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`), it checks both the IPv6 address and the embedded IPv4 address. Use the optional top-level `egress_lan` setting to block sensitive subnets or site-specific translation prefixes. For example, to exclude all private IPv4 and unique local IPv6 networks, set
 
 ```yaml
-egress_lan: [192.0.2.0/24, "2001:db8:1::/48"]
+egress_lan: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "fc00::/7"]
 ```
 
 A compromised agent can send readable files, direct-mode login tokens and secrets delivered as values to any permitted destination. Limit what each agent can read.

@@ -50,9 +50,10 @@ func TestAnAccountsLoginIsItsOwnAgentsRule(t *testing.T) {
 		assert.False(t, ok, account)
 	}
 
-	e := &egressPlane{secrets: []config.Secret{{Name: "tool", Inject: &config.SecretInject{Hosts: []string{"tool.test"}, Env: "T"}}}, login: l.rule}
-	assert.Len(t, e.rulesFor(core.Profile{Name: "a", Account: "sub"}), 2, "the node's rules and its account's login")
-	assert.Len(t, e.rulesFor(core.Profile{Name: "b", Account: "plain"}), 1)
+	e := &egressPlane{secrets: []config.Secret{{Name: "tool", Tags: []string{"tools"}, Inject: &config.SecretInject{Hosts: []string{"tool.test"}, Env: "T"}}}, login: l.rule}
+	assert.Len(t, e.rulesFor(core.Profile{Name: "a", Account: "sub", Tags: []string{"tools"}}), 2, "the node's rule its tag carries, and its account's login")
+	assert.Len(t, e.rulesFor(core.Profile{Name: "b", Account: "plain", Tags: []string{"tools"}}), 1)
+	assert.Equal(t, []core.InjectRule{r}, e.rulesFor(core.Profile{Name: "a", Account: "sub"}), "with no tag for the node's secret, only its own login")
 	assert.Equal(t, []string{"pass.test"}, passLess([]string{"api.anthropic.com", "pass.test"}, e.rulesFor(core.Profile{Account: "sub"})), "the injected model host is no longer a tunnel")
 	assert.Equal(t, []string{"api.anthropic.com", "pass.test"}, passLess([]string{"api.anthropic.com", "pass.test"}, e.rulesFor(core.Profile{Account: "direct"})),
 		"a login delivered directly leaves the model host a tunnel for a confined agent")

@@ -591,9 +591,9 @@ func TestAOneOffForASecretStartsOnlyFromARecipeCarryingOneOfItsTags(t *testing.T
 		secretTags []string
 		want       string // the recipe spawned, or "" for a task that waits
 	}{
-		"untagged: no requirement, the fewest beside wins": {[]Recipe{plain, vault}, nil, "a-plain"},
-		"one of its tags carried":                          {[]Recipe{plain, vault}, []string{"vault", "other"}, "b-vault"},
-		"none carried: the task waits":                     {[]Recipe{plain}, []string{"vault"}, ""},
+		"untagged: no recipe may be given it, the task waits": {[]Recipe{plain, vault}, nil, ""},
+		"one of its tags carried":                             {[]Recipe{plain, vault}, []string{"vault", "other"}, "b-vault"},
+		"none carried: the task waits":                        {[]Recipe{plain}, []string{"vault"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := &fakeOneOffs{recipes: c.recipes}

@@ -112,13 +112,13 @@ pao gives an open task to an agent that:
 - carries every one of its tags;
 - the task's owner may reach;
 - holds no other task;
-- has budget headroom by its own profile's rule, or, while its account cannot be read, under the operator's budget override (see [budget.md](budget.md)), or the task's priority is one the budget does not hold back (see [Priority](#priority)).
+- has budget headroom by its own profile's rule, or the task's priority is one the budget does not hold back (see [Priority](#priority)).
 
 With no such agent, pao starts a one-off for it (ADR-0068, ADR-0107). A recipe is the one-off's whole profile: its instructions and working directory are what the one-off does. So a recipe is a candidate only if:
 - it already carries every one of the task's tags;
 - the task's owner holds every one of the recipe's tags;
 - the one-off would reach the task's attached tools;
-- it carries one of the tags of the task's attached secret, if the secret lists any. A secret that lists no tags excludes no recipe.
+- it carries one of the tags of the task's attached secret, if the task has one. A secret that lists no tags is given to no agent, so a task attached to one waits, and its log says to give the secret a tag.
 
 A recipe that lacks one of the task's tags is never used, even when the recipe that matches has no headroom. The task waits instead. A tag on the task such as `opus` therefore runs it only on a recipe that carries `opus`.
 
@@ -128,7 +128,7 @@ Among the candidates, pao picks:
 
 The recipe chosen is the first in that order whose account has headroom. A recipe that names no account never has headroom, so no one-off starts from it, though an agent may still be spawned from it by hand. `pao config check` notes each such recipe. Once the one-off is ready, pao checks that its owner still holds every tag of the task and the worker, including tags from the recipe. The one-off inherits its launching agent's user tag without a separate spawn grant. A tag explicitly required by the task still needs a route grant. If the owner lost a required tag during startup, pao withholds the brief, pauses the task and schedules the one-off for removal. The same check runs on each dispatch pass while the one-off works. The one-off is killed when the task is over, and what it made is harvested. If neither an agent nor a one-off is possible, the task waits. Its log says why, and the operator is told once. The reason says which fix applies:
 - no recipe carries every one of its tags: add a recipe, or tag one;
-- a recipe that carries its tags has no budget headroom: free or add budget, or, if its meter is down, place a budget override;
+- a recipe that carries its tags has no budget headroom: free or add budget or wait for a fresh reading;
 - every recipe that carries its tags is excluded, each reason named: the owner does not hold a recipe's tag, no recipe reaches an attached tool, none carries a tag of the attached secret, or none can check out the task's ref.
 
 Before it is given to any agent, a task's tags are checked again against what its owner holds now: an agent that owns a task must still carry each tag and be granted it. The operator holds every tag, so the operator's tasks are never paused this way. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
@@ -307,7 +307,7 @@ The answer is `202` with the id of the task it made, `409` if the trigger is pau
 
 ## Secrets
 
-A secret's tags are its access (ADR-0109). Every agent that carries one of a secret's tags has the secret, whatever kind of agent it is and whatever its mode, and a secret with no tags is every agent's. A task that names a secret routes by its tags like any task: to a free agent that carries its tags and one of the secret's, or to a one-off from a recipe that does when none is free.
+A secret's tags are its access (ADR-0109). Every agent that carries one of a secret's tags has the secret, whatever kind of agent it is and whatever its mode, and only those: a secret with no tags is no agent's. `pao config check` notes each such secret. A task that names a secret routes by its tags like any task: to a free agent that carries its tags and one of the secret's, or to a one-off from a recipe that does when none is free.
 
 ```yaml
 secrets:
@@ -334,10 +334,10 @@ secrets:
     tags: [acme]
 ```
 
-- **A placeholder, not the value.** Every agent's `ACME_TOKEN` holds a placeholder from its start. pao's proxy replaces it with the real value in a request header on its way to one of the listed hosts, but only while the agent carries one of the secret's tags, checked at each request. It puts the placeholder back if a response echoes the value. The placeholder works nowhere else. The value is read for each request and held no longer. The brief names the variable and the hosts.
+- **A placeholder, not the value.** An agent that carries one of the secret's tags when it starts has a placeholder in `ACME_TOKEN`; any other agent has no such variable. pao's proxy replaces the placeholder with the real value in a request header on its way to one of the listed hosts, but only while the agent still carries one of the secret's tags, checked at each request. A tag it loses stops that at once; a tag it gains gives it the placeholder at its next start, and until then a task naming the secret is not given to it while it runs. It puts the placeholder back if a response echoes the value. The placeholder works nowhere else. The value is read for each request and held no longer. The brief names the variable and the hosts.
 - **The hosts are the operator's.** A task names only the secret. Where the value may go is set here, because a task can be written by another agent.
 - **Several secrets may share a host.** The placeholder a request carries says which one is put in.
-- **Several secrets may share a variable under different tags.** For example, each user's own token can set `GH_TOKEN`. The agent gets one placeholder for the variable. At each request, pao puts in the one secret whose tag the agent carries at that moment. pao refuses a configuration where two secrets without tags, or two secrets that share a tag, set the same variable. It also refuses to start an agent that carries tags giving it two such secrets. A request made while the agent carries more than one such tag is refused. `pao config check` reports each configured agent and recipe that would be refused.
+- **Several secrets may share a variable under different tags.** For example, each user's own token can set `GH_TOKEN`. The agent gets one placeholder for the variable, for the secrets whose tags it carries when it starts. At each request, pao puts in the one of those whose tag the agent carries at that moment. pao refuses a configuration where two secrets without tags, or two secrets that share a tag, set the same variable. It also refuses to start an agent that carries tags giving it two such secrets. A request made while the agent carries more than one such tag is refused. `pao config check` reports each configured agent and recipe that would be refused.
 - **Every agent's https goes through its proxy.** A confined agent's only way out is its own proxy. An agent whose own file sets `unconfined: true` has `HTTPS_PROXY` set to a proxy of its own on a loopback port. It reaches any unblocked host through that proxy, and only a call carrying a placeholder is touched. Its plain http goes out directly. While pao is down, such an agent's https doesn't work. When pao starts again, it serves the agent's proxy at the same port, with the same placeholders and trust, so the agent carries on without a restart. If the port was taken meanwhile, the agent needs a restart.
 - **The same user can use an unconfined agent's proxy.** Anything running as the node's user can read that agent's placeholder and send it through the proxy. This is the same reach that user already has over pao's own state.
 
@@ -345,7 +345,7 @@ secrets:
 
 A secret that names no hosts can't be put into calls, so it is given as a file:
 
-- **The file and its path.** pao puts the value in a file only the node user can read, in a directory of the agent's own outside its working directory. The file is there while the agent carries one of the secret's tags, and pao checks every few seconds. Every agent's environment names the path in `PAO_SECRET_<NAME>` from its start, whether the file is there or not. The brief names the path too. The value itself is never in the brief, the task file or any channel.
+- **The file and its path.** pao puts the value in a file only the node user can read, in a directory of the agent's own outside its working directory. The file is there while the agent carries one of the secret's tags, and pao checks every few seconds. An agent that carries one of the secret's tags when it starts has the path in `PAO_SECRET_<NAME>`, whether the file is there or not; one that gains a tag later has it from its next start. The brief names the path too. The value itself is never in the brief, the task file or any channel.
 - **The agent holds the value.** Unlike an injected secret, there is no placeholder to stand in for it.
 - **Wiped.** The directory is removed when the agent's session ends, and any left over is removed when the node starts.
 - **A file-reading tool is needed.** The agent reads the value from the file, so it needs the harness's Read tool or a shell. An agent that has neither can't use the secret, and it will report the task blocked.

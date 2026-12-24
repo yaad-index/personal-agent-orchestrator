@@ -28,7 +28,7 @@ func testPlane(t *testing.T) (*egressPlane, config.Orchestrator) {
 	t.Helper()
 	state := t.TempDir()
 	o := config.Orchestrator{StateDir: state, Secrets: []config.Secret{
-		{Name: "token", Env: "X", Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}},
+		{Name: "token", Env: "X", Tags: []string{"acme"}, Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}},
 		{Name: "file-key", File: filepath.Join(t.TempDir(), "key")},
 	}}
 	e := &egressPlane{
@@ -64,7 +64,7 @@ func writeRoots(t *testing.T) string {
 // goes through an open egress that gives it each secret's placeholder.
 func TestAnAgentSetUnconfinedRunsBehindAnOpenEgress(t *testing.T) {
 	e, o := testPlane(t)
-	cmd, env, err := e.wrap(core.Profile{Name: "standing", Unconfined: true}, "claude --x", []string{"A=1"})
+	cmd, env, err := e.wrap(core.Profile{Name: "standing", Unconfined: true, Tags: []string{"acme"}}, "claude --x", []string{"A=1"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.stop("standing") })
 	assert.Equal(t, "claude --x", cmd, "not sandboxed")
@@ -77,6 +77,22 @@ func TestAnAgentSetUnconfinedRunsBehindAnOpenEgress(t *testing.T) {
 	marker, err := os.ReadFile(filepath.Join(o.StateDir, "egress", "standing", againMarker))
 	require.NoError(t, err)
 	assert.Equal(t, openMarker, string(marker), "served again, open, if pao restarts while it runs")
+}
+
+// TestASecretReachesOnlyAnAgentCarryingOneOfItsTags pins that pao gives an
+// agent the placeholder of an injected secret only through a tag it carries:
+// none to an agent without one, and none of a secret that lists no tags.
+func TestASecretReachesOnlyAnAgentCarryingOneOfItsTags(t *testing.T) {
+	e, _ := testPlane(t)
+	e.secrets = append(e.secrets, config.Secret{Name: "untagged", Env: "Y", Inject: &config.SecretInject{Hosts: []string{"api.other.example"}, Env: "OTHER_TOKEN"}})
+	for name, tags := range map[string][]string{"carrier": {"acme"}, "other": {"lab"}, "bare": nil} {
+		_, env, err := e.wrap(core.Profile{Name: name, Workdir: t.TempDir(), Tags: tags}, "claude", nil)
+		require.NoError(t, err, name)
+		t.Cleanup(func() { _ = e.stop(name) })
+		vars := envVars(env)
+		assert.Equal(t, name == "carrier", vars["ACME_TOKEN"] != "", "%s: the tagged secret only to its carrier", name)
+		assert.Empty(t, vars["OTHER_TOKEN"], "%s: a secret with no tags to no agent", name)
+	}
 }
 
 func envVars(env []string) map[string]string {
@@ -93,7 +109,7 @@ func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 	require.NoError(t, e.register("one-1"))
 	t.Cleanup(func() { _ = e.stop("one-1") })
 	workdir := filepath.Join(o.StateDir, "temp", "one-1")
-	cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: workdir, Egress: core.EgressProfile{Pass: []string{"api.model.example"}}}, "claude --x", []string{"A=1"})
+	cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: workdir, Tags: []string{"acme"}, Egress: core.EgressProfile{Pass: []string{"api.model.example"}}}, "claude --x", []string{"A=1"})
 	require.NoError(t, err)
 
 	assert.True(t, strings.HasPrefix(cmd, "exec '/opt/pao/bin/pao' egress-exec --socket "), cmd)
@@ -175,7 +191,7 @@ func TestWhereTheNodeCannotSandbox(t *testing.T) {
 	require.ErrorIs(t, err, errCannotSandbox, "nor an agent whose file does not set unconfined")
 	assert.False(t, e.confinedNow("careful"))
 
-	cmd, env, err := e.wrap(core.Profile{Name: "standing", Workdir: t.TempDir(), Unconfined: true}, "claude", nil)
+	cmd, env, err := e.wrap(core.Profile{Name: "standing", Workdir: t.TempDir(), Unconfined: true, Tags: []string{"acme"}}, "claude", nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.stop("standing") })
 	assert.Equal(t, "claude", cmd, "one that sets it runs as it is")
@@ -193,7 +209,7 @@ func TestAnUnsandboxedNodeRunsEveryAgentOutsideTheSandbox(t *testing.T) {
 			err := e.register("one-1")
 			require.ErrorIs(t, err, errUnconfined, "a task-agent runs, declared unconfined")
 			t.Cleanup(func() { _ = e.stop("one-1") })
-			cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir()}, "claude", nil)
+			cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir(), Tags: []string{"acme"}}, "claude", nil)
 			require.NoError(t, err)
 			assert.Equal(t, "claude", cmd)
 			assert.NotEmpty(t, envVars(env)["ACME_TOKEN"])
