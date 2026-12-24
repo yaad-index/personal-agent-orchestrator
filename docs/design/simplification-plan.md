@@ -157,8 +157,9 @@ otherwise phases may interleave.
   goals and superseding 0039, 0040, 0041, 0042, 0043 (unbuilt v2) and
   recording that the Judge of 0004 point 5 is withdrawn. It also records
   the decision in section 7: the mesh is replaced by an external task
-  source shared between independent pao instances, so ADR-0075 is kept and
-  Phase 8 builds it.
+  source shared between independent pao instances. Under the all-or-nothing
+  supersession rule it supersedes 0075 whole in order to replace point 1,
+  carrying points 2 to 6 forward for Phase 8 to build.
 - Fix status drift: 0120, 0122, 0125, 0126, 0127 are built; 0034's "this is
   what runs" is stale (the governor is removed by 0048).
 - Add this page to `docs/README.md` under "For contributors".
@@ -671,7 +672,8 @@ amendments above, which should land in 0129 before it is Accepted.
 
 Supersedes 0036 (points about the store), 0037 (kept: the transcript
 cleanup), 0060, 0061, 0071, 0072, 0073, 0113, 0115, 0126 (kept in spirit:
-a question parks the task, now as a bucket). Builds 0075 and 0129; #520
+a question parks the task, now as a bucket). Builds 0075 as carried by
+ADR-0130 (which supersedes it whole to replace point 1) and 0129; #520
 closes with #807.
 
 ## 8. One folder of text
