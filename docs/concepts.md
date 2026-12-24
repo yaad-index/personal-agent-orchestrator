@@ -40,7 +40,7 @@ A **tag** is how anything is given to an agent ([tags.md](tags.md)). A tag's bun
 
 - **tools**: an MCP server's tools, by their pao-side names `<server>__<tool>`, or pao's `exec` tool;
 - **skills**: instruction files its agents read when the work calls for them;
-- **folders** a confined agent sees, and a **memory folder** that outlives each agent ([permissions.md](permissions.md#a-tags-folders));
+- **folders** a sandboxed agent sees, and a **memory folder** that outlives each agent ([permissions.md](permissions.md#a-tags-folders));
 - **hosts**: those an `exec` block reaches ([commands.md](commands.md)) and those the agent's own ssh reaches;
 - **danger groups**, which raise the level of what it gives;
 - a **mode**, which an agent carrying the tag can't be looser than.
@@ -59,7 +59,7 @@ Every tool call an agent makes goes through pao's gate before it runs ([permissi
 - An agent's own working directory and inbox are its own: its file tools run there unasked.
 - A question goes to the operator, on their channel and on the Approvals page. "Always" remembers an allow, which the Approvals page can take back. An unanswered question is denied after `gate.ask_timeout`.
 
-**Confinement** is the fence behind the gate. A confined agent sees only its own working directory and what it needs to run, and reaches the network only through its own proxy. A task's one-off, and an agent in auto or skip mode, run confined.
+**The sandbox** is the fence behind the gate. A sandboxed agent sees only its own working directory and what it needs to run, and reaches the network only through its own proxy. Every agent runs sandboxed, whatever its mode, unless its own file sets `unconfined: true` ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)). A node that cannot sandbox starts only agents set so.
 
 ## Tasks and triggers
 

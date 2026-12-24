@@ -6,10 +6,10 @@ This page takes a new node from nothing to an agent that answers you, first from
 
 - **Linux**, with **tmux**: pao runs each agent in a session of its own tmux server.
 - Install each agent's CLI on the node user's PATH. This walkthrough uses Claude Code with a sign-in or [login token](credentials.md). For Codex, follow the [ChatGPT subscription setup](codex.md) or the [API key setup](multi-runtime.md#use-an-api-key).
-- **Unprivileged user namespaces**, if agents are to run confined. A task's one-off, and an agent in auto or skip mode, run confined. Without them a node still runs, and an agent in auto or skip mode is asked as in ask mode ([permissions.md](permissions.md)).
+- **Unprivileged user namespaces**, for agents to run at all, but for a configured agent you set unconfined. Every agent runs sandboxed, and the sandbox needs them. Without them pao still starts, but it starts only a configured agent whose own file sets `unconfined: true` ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)).
 - **git**, if a recipe clones its working directory from a repository.
 
-Run pao as a user of its own. Every agent runs as that user, so whatever that user can reach outside an agent's confinement, an unconfined agent can reach too.
+Run pao as a user of its own. Every agent runs as that user, so whatever that user can reach outside an agent's sandbox, an agent set unconfined can reach too.
 
 ## Installing
 

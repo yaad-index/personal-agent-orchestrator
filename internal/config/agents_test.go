@@ -239,16 +239,29 @@ func TestAnAgentThatRunsUnconfinedAndInheritsSettingsButNotSkillsIsRefused(t *te
 		_, err := ParseAgent([]byte("name: a\nprofile: "+profile+"\nuser: alice\ntranscript:\n  path: /p\n"+extra), templates, o)
 		return err
 	}
-	err := agent("cc", "tags: [alice]\n")
+	err := agent("cc", "tags: [alice]\nunconfined: true\n")
 	require.Error(t, err)
-	assert.ErrorContains(t, err, "in ask mode it runs unconfined")
+	assert.ErrorContains(t, err, "it is set unconfined")
 	assert.ErrorContains(t, err, "cannot shut out skills")
-	assert.ErrorContains(t, agent("cc", "tags: [alice]\nmode: plan\n"), "cannot shut out skills")
-	assert.NoError(t, agent("cc", "tags: [alice]\nmode: auto\n"))
-	assert.NoError(t, agent("cc", "tags: [alice]\nmode: skip\n"))
-	assert.NoError(t, agent("cc", "tags: [alice, loose]\n"), "a tag that carries auto mode confines it")
-	assert.NoError(t, agent("both", "tags: [alice]\n"))
-	assert.NoError(t, agent("none", "tags: [alice]\n"))
+	assert.ErrorContains(t, agent("cc", "tags: [alice, loose]\nunconfined: true\n"), "cannot shut out skills", "whatever its mode")
+	for _, mode := range []string{"", "mode: plan\n", "mode: auto\n", "mode: skip\n"} {
+		assert.NoError(t, agent("cc", "tags: [alice]\n"+mode), "sandboxed, whatever its mode: %q", mode)
+	}
+	assert.NoError(t, agent("both", "tags: [alice]\nunconfined: true\n"))
+	assert.NoError(t, agent("none", "tags: [alice]\nunconfined: true\n"))
+}
+
+func TestUnconfinedIsAnAgentsOwnNeverATemplates(t *testing.T) {
+	_, err := ParseTemplate([]byte(compactable + "unconfined: true\n"))
+	require.ErrorIs(t, err, ErrLegacyProfile)
+	assert.ErrorContains(t, err, "unconfined")
+
+	in, err := ParseInstance([]byte("name: a\nprofile: cc\nunconfined: true\n"))
+	require.NoError(t, err)
+	assert.True(t, in.Resolve(core.Profile{}).Unconfined, "set by the agent's file")
+	in, err = ParseInstance([]byte("name: a\nprofile: cc\n"))
+	require.NoError(t, err)
+	assert.False(t, in.Resolve(core.Profile{Unconfined: true}).Unconfined, "never carried over from a template")
 }
 
 func TestWorkspaceAccounts(t *testing.T) {

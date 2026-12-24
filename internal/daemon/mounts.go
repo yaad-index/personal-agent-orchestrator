@@ -99,7 +99,7 @@ func refuseUnconfined(p core.Profile, ms []config.Mount) error {
 	if len(ms) == 0 {
 		return nil
 	}
-	return fmt.Errorf("agent %q carries %s, which mounts folders only into a confined agent, and it would run unconfined: confine it or drop the tag", p.Name, mountTags(ms))
+	return fmt.Errorf("agent %q carries %s, which mounts folders only into a sandboxed agent, and it would run unconfined: drop unconfined or the tag", p.Name, mountTags(ms))
 }
 
 // claim takes agent's read-write folders held alone, or none of them: a

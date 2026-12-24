@@ -26,6 +26,7 @@ const (
 	noticeAgentSkills  = "agent-skills:"
 	noticeConfig       = "config"
 	noticeEgress       = "egress"
+	noticeUnconfined   = "unconfined:"
 	noticeAgentToken   = "agent-token:"
 )
 

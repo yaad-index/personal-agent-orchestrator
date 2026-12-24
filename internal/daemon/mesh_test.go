@@ -133,7 +133,7 @@ func runFor(t *testing.T, cfg *config.Config) error {
 	t.Cleanup(func() { _ = ln.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return Run(ctx, cfg, token, Options{Listener: ln})
+	return Run(ctx, cfg, token, Options{Listener: ln, Unsandboxed: true})
 }
 
 func TestANodeWithoutItsKeyDoesNotStartAndSaysHowToMakeOne(t *testing.T) {

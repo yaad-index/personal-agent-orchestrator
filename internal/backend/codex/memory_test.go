@@ -10,9 +10,35 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
+// TestMemoryScope pins that an agent's memory folder is used in whatever mode
+// it runs: the sandbox, not the mode, is what holds it to its mount.
 func TestMemoryScope(t *testing.T) {
+	for _, mode := range []core.Mode{core.ModeAsk, core.ModePlan, core.ModeAuto, core.ModeSkip} {
+		t.Run(string(mode), func(t *testing.T) { checkMemoryScope(t, mode) })
+	}
+}
+
+// TestAnUnconfinedAgentHasNoMemoryFolder pins that an agent set unconfined,
+// which has no mount to reach a memory folder through, is refused one.
+func TestAnUnconfinedAgentHasNoMemoryFolder(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
-	p.Mode = core.ModeAuto
+	p.Startup.Command += memoryOption
+	p.Unconfined = true
+	_, err := (Adapter{}).Command(p, l)
+	require.NoError(t, err, "with no memory folder it starts")
+	l.Memory = filepath.Join(p.Workdir, "project", "notes")
+	l.MemorySource = t.TempDir()
+	_, err = (Adapter{}).Command(p, l)
+	require.ErrorContains(t, err, "codex memory requires a writable tag mount")
+	require.False(t, memoryMatches(p, l), "nor is it ready")
+	p.Unconfined = false
+	_, err = (Adapter{}).Command(p, l)
+	require.NoError(t, err, "sandboxed, the same folder is its")
+}
+
+func checkMemoryScope(t *testing.T, mode core.Mode) {
+	p, l := fixture(t, t.TempDir())
+	p.Mode = mode
 	p.Startup.Command += memoryOption
 	dir := p.Transcript.Path
 	live := filepath.Join(dir, "live")

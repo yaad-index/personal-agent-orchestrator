@@ -34,10 +34,10 @@ binary installed alongside the launcher.
 
 The example assumes the pao owner is `alice`. Leave the working directory
 blank to let pao create the agent home on first launch. For an existing
-project, mount it under that home with a tag in a confined mode. Start
-with an empty home for this walkthrough. The example uses ask mode
-until step 6. [Add the project mount](#7-mount-an-existing-project)
-after switching to auto or skip.
+project, mount it under that home with a tag. Start with an empty home
+for this walkthrough. The example uses ask mode until step 6.
+[Add the project mount](#7-mount-an-existing-project) after switching
+to auto or skip.
 
 If you specify a working directory yourself, create it first and use
 its real absolute path. Review the project and parent directories.
@@ -270,9 +270,9 @@ test file when finished.
 ## 6. Run approved work unattended
 
 After the first test, choose a [permission mode](permissions.md) on
-the **Agents** page or use the CLI. Auto and skip require confinement
-and Linux user namespaces. To switch from ask to auto, finish any work
-first. Stopping the agent ends the current conversation.
+the **Agents** page or use the CLI. Auto and skip take effect only in
+a session that started sandboxed. To switch from ask to auto, finish
+any work first. Stopping the agent ends the current conversation.
 
 ```sh
 pao agent stop research
@@ -281,8 +281,8 @@ pao agent start research
 pao agent mode research
 ```
 
-Check the effective mode. If the UI says the agent started unconfined,
-it will still ask. Check the [node prerequisites](getting-started.md#what-a-node-needs)
+Check the effective mode. If the UI says the agent was not started
+confined, it will still ask. Check the [node prerequisites](getting-started.md#what-a-node-needs)
 and service permissions before leaving the agent unattended.
 
 - **auto** runs green actions without asking. **skip** also runs yellow
@@ -372,7 +372,7 @@ extract memories from older threads on a later launch after they have
 been idle (six hours by default). Consolidation into a summary is separate.
 Use an explicit project file for a handoff that must be available immediately.
 
-To share native memory, give trusted, confined agents a
+To share native memory, give trusted, sandboxed agents a
 [memory tag](permissions.md#a-memory-folder) such as `reviewer` and
 restart them. Use a dedicated folder on the node.
 

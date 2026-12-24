@@ -108,9 +108,9 @@ prompts:
   instructions, MCP servers, skills, settings or memory, only the
   template's and pao's. List the ones it should load, for example
   `inherit: [instructions]`. The user's own MCP servers and skills load
-  only with `settings` inherited too. Only confinement keeps the user's
+  only with `settings` inherited too. Only the sandbox keeps the user's
   skills out of an agent that inherits `settings` without `skills`, so
-  `pao config check` refuses that list for an agent in ask mode.
+  `pao config check` refuses that list for an agent set unconfined.
 - `instructions` names the file in the working directory where pao
   lists the skills and mounted folders the agent's tags give it. Put the
   agent's role there too.
@@ -228,9 +228,11 @@ hook pao gives it, whatever the settings the agent loads.
 - **plan** runs only reads.
 
 [Permissions](permissions.md#an-agents-permission-mode) covers
-levels, groups and rules. Auto and skip take effect only in a session
-that started confined, which needs unprivileged user namespaces. Set the
-mode while the agent is stopped so its next start is confined:
+levels, groups and rules. The mode decides what the agent is asked,
+never what it sees: every agent runs sandboxed where the node can
+sandbox. Auto and skip take effect only in a session that started
+sandboxed. Set the mode while the
+agent is stopped so it takes effect at its next start:
 
 ```sh
 pao agent stop helper
@@ -243,7 +245,7 @@ The last command shows the mode in effect. If it says the agent was not
 started confined, it still asks. A tag with a stricter mode wins over the
 agent's own. Stopping the agent ends its conversation.
 
-A confined agent sees its workdir, its inbox, `~/.claude` and
+A sandboxed agent sees its workdir, its inbox, `~/.claude` and
 `~/.claude.json`, and none of the rest of the service user's home. It
 reaches the network only through its own proxy.
 
@@ -279,4 +281,4 @@ ends it and harvests its workdir.
 | The agent waits on a question in its terminal | Check that `profile_defaults` or the template turns off `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode`. |
 | No reply reaches the chat | Compare `transcript.path` with the directory under `~/.claude/projects/` that Claude Code made for the workdir. |
 | The agent shows **stale link** after a pao restart | It has lost pao's tools until it restarts. Run `pao agent restart helper`, which starts a new conversation ([running.md](running.md#what-a-restart-keeps-and-what-it-doesnt)). |
-| Auto mode still asks | The agent was not started confined. Stop and start it, and check the node's user namespaces. |
+| Auto mode still asks | The agent was not started sandboxed, or it is set unconfined. Stop and start it ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)). |

@@ -33,7 +33,7 @@ For Claude Code and Codex, omit both `workdir` and `transcript.path` to let pao 
 
 To find a local configured agent's directory, expand **Working directory** on its **Agents** card or run `pao agent workdir NAME`. The command prints the absolute path on the node, even before first launch. Looking up the path leaves the filesystem untouched.
 
-Use tag mounts to put projects inside this directory in a confined session. For an existing working directory, set `workdir` to its absolute path. The selected adapter computes the transcript path when omitted. Explicit paths still work.
+Use tag mounts to put projects inside this directory in a sandboxed session. For an existing working directory, set `workdir` to its absolute path. The selected adapter computes the transcript path when omitted. Explicit paths still work.
 
 Keep `state_dir/homes` and the assigned directory private to the node user (mode `0700`). If either disappears, becomes a symbolic link or gains group or other permissions, pao refuses new messages, skips skill and mount list updates and leaves a surviving pane running without adopting it on daemon restart. Check the pane for work in progress. Restore the original directories and permissions before restarting the agent. Only a fresh launch creates missing directories.
 

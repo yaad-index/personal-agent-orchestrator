@@ -104,6 +104,11 @@ type Profile struct {
 	// Mode is the agent's permission mode (ADR-0094): the agent's own, never a
 	// template's. Empty sets none.
 	Mode Mode `yaml:"mode"`
+	// Unconfined runs the agent outside the sandbox, with pao's own view of
+	// the node: the agent's own, never a template's, and never a temporary
+	// agent's. Every other agent is sandboxed where the node can sandbox, and
+	// not started where it cannot.
+	Unconfined bool `yaml:"unconfined"`
 }
 
 // The windows of an account's figure a budget rule may weigh.
