@@ -39,7 +39,18 @@ type channelConfigAPI struct {
 	providers map[string]adapter.Adapter
 	// senders lists the sender ids bound to subject on provider.
 	senders func(provider, subject string) ([]string, error)
+	// isAgent reports whether a subject is an agent, which never claims a
+	// channel left open; nil knows of none.
+	isAgent func(subject string) bool
+	// ownerChanged clears what was bound to a channel, as it was, once a
+	// claim gave it owner (ADR-0128 point 3); nil clears nothing.
+	ownerChanged func(was config.Channel, owner string) error
 }
+
+// openClaimant stands for the owner of a channel left open while its
+// definition is checked: a group's or a topic's definition does not depend on
+// who will own it.
+const openClaimant = "unclaimed"
 
 func (a *channelConfigAPI) List(context.Context) (local.ChannelConfigListJSON, error) {
 	cfg, err := config.Load(a.path)
@@ -123,13 +134,40 @@ func (a *channelConfigAPI) Put(_ context.Context, in local.ChannelConfigJSON) er
 // IssueClaim gives a token for the channel in would define, once the
 // definition would be written. Its owner posts it in the channel's
 // conversation as "/claim <token>", and the channel is then defined (Claim).
+//
+// A definition with no owner opens the conversation for a claim (ADR-0128
+// point 4): any known person posting the token there becomes its owner. It is
+// given only for a group or a topic that is no channel, under a name no
+// channel has.
 func (a *channelConfigAPI) IssueClaim(_ context.Context, in local.ChannelConfigJSON) (local.ClaimTokenJSON, error) {
+	open := in.Owner == ""
+	if open {
+		if in.Target == config.TargetPrivate {
+			return local.ClaimTokenJSON{}, translated{local.ErrBadRequest, fmt.Errorf("a private conversation is one person's: name its owner")}
+		}
+		o, _, err := a.managed()
+		if err != nil {
+			return local.ClaimTokenJSON{}, err
+		}
+		if slices.ContainsFunc(o.Channels, func(x config.Channel) bool { return x.Name == in.Name }) {
+			return local.ClaimTokenJSON{}, translated{local.ErrConflict, fmt.Errorf("channel %q exists: a claim left open is only for a new channel; name its new owner to change it", in.Name)}
+		}
+		in.Owner = openClaimant
+	}
 	c, err := a.check(in)
 	if err != nil {
 		return local.ClaimTokenJSON{}, err
 	}
 	if _, ok := a.providers[c.Provider]; !ok {
 		return local.ClaimTokenJSON{}, translated{local.ErrConflict, fmt.Errorf("provider %q is not running, as pao was started without its credential or before it was defined; start pao again with it", c.Provider)}
+	}
+	if open {
+		c.Owner = ""
+		token, exp, err := a.claims.issue(channelToJSON(c), whereOf(c))
+		if err != nil {
+			return local.ClaimTokenJSON{}, err
+		}
+		return local.ClaimTokenJSON{Token: token, Expires: exp}, nil
 	}
 	to, err := a.senders(c.Provider, c.Owner)
 	if err != nil {

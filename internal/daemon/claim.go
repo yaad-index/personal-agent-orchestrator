@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,8 +29,18 @@ const (
 )
 
 // where is the conversation a claim must be made in, by whom: one target, of
-// one owner, on one provider (ADR-0058 point 2).
+// one owner, on one provider (ADR-0058 point 2). An empty owner leaves it open:
+// any known person may claim it (ADR-0128 point 4).
 type where struct{ provider, target, owner string }
+
+// open reports whether the claim names no owner.
+func (w where) open() bool { return w.owner == "" }
+
+// sameConversation reports whether two claims are for one conversation: a
+// group or a topic on one provider. Private conversations are each person's.
+func (w where) sameConversation(o where) bool {
+	return w.target != config.TargetPrivate && w.provider == o.provider && w.target == o.target
+}
 
 func whereOf(c config.Channel) where { return where{c.Provider, c.Target, c.Owner} }
 
@@ -54,7 +65,8 @@ func newClaimTokens(now func() time.Time) *claimTokens {
 }
 
 // issue makes a new token for the channel def defines, at at, replacing any
-// before it for that channel, and returns it with its expiry.
+// before it for that channel or that conversation, and returns it with its
+// expiry.
 func (c *claimTokens) issue(def local.ChannelConfigJSON, at where) (string, time.Time, error) {
 	b := make([]byte, tokenGroups*tokenGroup)
 	if _, err := rand.Read(b); err != nil {
@@ -72,12 +84,19 @@ func (c *claimTokens) issue(def local.ChannelConfigJSON, at where) (string, time
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	exp := c.now().Add(claimTTL)
+	for n, p := range c.by {
+		if p.at.sameConversation(at) {
+			delete(c.by, n)
+		}
+	}
 	c.by[def.Name] = pendingClaim{at: at, def: def, hash: sha256.Sum256([]byte(normalToken(token))), expires: exp}
 	return token, exp, nil
 }
 
 // take uses the token posted by subject in conversation on provider, if it was
-// issued for that conversation with subject as the owner, and has not expired.
+// issued for that conversation with subject as the owner, or with its owner
+// left open, and has not expired. An open token's channel is returned with
+// subject as its owner.
 // An empty conversation is a private one with the provider's bot. A token
 // posted where or by whom it was not issued for is kept for its owner; a used
 // or expired one is gone. No error names the token.
@@ -103,12 +122,15 @@ func (c *claimTokens) take(provider, conversation, subject, token string) (pendi
 		return pendingClaim{}, fmt.Errorf("the token for channel %q has expired", name)
 	case p.at.provider != provider:
 		return pendingClaim{}, fmt.Errorf("the token for channel %q was issued for provider %q", name, p.at.provider)
-	case p.at.owner != subject:
+	case !p.at.open() && p.at.owner != subject:
 		return pendingClaim{}, fmt.Errorf("the token for channel %q was issued for %s to post, not %s", name, p.at.owner, subject)
 	case !targetIs(p.at.target, conversation):
 		return pendingClaim{}, fmt.Errorf("the token for channel %q was issued for another conversation", name)
 	}
 	delete(c.by, name)
+	if p.at.open() {
+		p.def.Owner = subject
+	}
 	return p, nil
 }
 
@@ -151,19 +173,38 @@ func sendersOn(ids *identity.Store) func(provider, subject string) ([]string, er
 }
 
 // Claim completes a claim posted in a conversation (comm.Claimer): the token
-// was issued for it, by this person as the channel's owner, and the channel it
-// was issued for is then written to the managed file, as Put writes one. It
-// applies when pao next starts.
+// was issued for it, by this person as the channel's owner or with its owner
+// left open, and the channel it was issued for is then written to the managed
+// file, as Put writes one. It applies when pao next starts. An open claim is
+// made only by a person, never an agent, and never takes a channel that
+// exists (ADR-0128 points 5 and 6). A channel whose owner changes has its
+// bindings and defaults cleared (point 3).
 func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error) {
 	p, err := a.claims.take(c.Provider, c.Conversation, c.Subject, c.Token)
 	if err != nil {
 		return "", err
 	}
+	if p.at.open() && a.isAgent != nil && a.isAgent(c.Subject) {
+		return "", fmt.Errorf("the token for channel %q was posted by agent %q, and only a person claims", p.def.Name, c.Subject)
+	}
+	var before *config.Channel
 	if err := a.change(func(o config.Orchestrator, m *config.Managed) error {
+		if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == p.def.Name }); i >= 0 {
+			if p.at.open() {
+				return fmt.Errorf("channel %q exists, and an open claim never takes a channel", p.def.Name)
+			}
+			was := o.Channels[i]
+			before = &was
+		}
 		_, _, err := a.put(o, m, p.def)
 		return err
 	}); err != nil {
 		return "", fmt.Errorf("channel %q could not be written: %w", p.def.Name, err)
+	}
+	if before != nil && before.Owner != p.def.Owner && a.ownerChanged != nil {
+		if err := a.ownerChanged(*before, p.def.Owner); err != nil {
+			return "", fmt.Errorf("channel %q is written with owner %s, but what its former owner bound to it is not all cleared: %w", p.def.Name, p.def.Owner, err)
+		}
 	}
 	return p.def.Name, nil
 }

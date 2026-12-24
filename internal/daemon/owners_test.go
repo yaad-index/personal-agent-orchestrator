@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,4 +180,77 @@ func TestALogChannelIsPausedByItsOwnerOrTheOperator(t *testing.T) {
 	assert.False(t, logs["wasp"])
 	_, paused := logs["bee"]
 	assert.False(t, paused)
+}
+
+// A channel whose owner changes keeps no binding, stream or default of its
+// former owner's agents, and what is not the channel's is kept (ADR-0128 point 3).
+func TestAChangeOfOwnerClearsWhatTheFormerOwnerBoundToTheChannel(t *testing.T) {
+	o := newOwnedBindings(t,
+		config.Binding{Agent: "bee", To: "group:team"},
+		config.Binding{Agent: "hive", To: "group:team"},
+		config.Binding{Agent: "bee", To: "private:alice"},
+		config.Binding{Agent: "wasp", To: "group:crew"},
+	)
+	chat := o.cfg.Orchestrator.Channels[0]
+	require.NoError(t, o.api.set.clearChannel(chat, "bob"))
+	var left []string
+	for _, b := range o.api.set.list("") {
+		left = append(left, b.Agent+" "+b.To)
+	}
+	assert.ElementsMatch(t, []string{"bee private:alice", "wasp group:crew"}, left)
+	b, err := os.ReadFile(filepath.Join(o.dir, "bindings.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "group:team", "dropped from what is kept too")
+
+	defaults, err := defaultagent.Open(filepath.Join(o.dir, "defaults.json"))
+	require.NoError(t, err)
+	for _, k := range []string{"chat", "group:team", "bchat"} {
+		_, err := defaults.Set(k, "bee")
+		require.NoError(t, err)
+	}
+	require.NoError(t, clearChannelDefaults(defaults, chat))
+	assert.Equal(t, map[string]string{"bchat": "bee"}, defaults.Document().Defaults)
+}
+
+// A stream to a channel whose owner changes is dropped, and so, at start, is one
+// kept from before that binds an agent not of its channel's owner's user.
+func TestAStreamToAChannelOfAnotherOwnerIsDropped(t *testing.T) {
+	r := newStreamRig(t)
+	require.NoError(t, r.sc.SetStream("bee", "chat", 2, ""))
+	require.NoError(t, r.sc.clearChannel("local"))
+	_, bound := r.layer.Bound("bee")
+	assert.True(t, bound, "a stream to another channel is kept")
+	require.NoError(t, r.sc.clearChannel("chat"))
+	_, bound = r.layer.Bound("bee")
+	assert.False(t, bound)
+	assert.Empty(t, r.sc.saved.all())
+
+	require.NoError(t, r.sc.SetStream("bee", "chat", 2, ""))
+	r.layer.Unbind("bee")
+	r.sc.owners = &owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "alice"}
+	r.sc.restore()
+	_, bound = r.layer.Bound("bee")
+	assert.False(t, bound, "bob's channel does not follow alice's agent")
+	assert.Empty(t, r.sc.saved.all())
+
+	require.NoError(t, r.sc.saved.set("bee", savedStream{Channel: "local", Level: 2}))
+	r.sc.restore()
+	ch, bound := r.layer.Bound("bee")
+	assert.True(t, bound && ch == "local", "the node owner's channel follows their agent")
+}
+
+func TestAClaimThatChangesAnOwnerClearsTheBindingsStreamsAndDefaultsTogether(t *testing.T) {
+	o := newOwnedBindings(t, config.Binding{Agent: "bee", To: "group:team"}, config.Binding{Agent: "wasp", To: "group:crew"})
+	sc := &streamControl{layer: o.api.set.layer, reg: o.api.reg, views: newViews(), level: 1}
+	require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+	defaults, err := defaultagent.Open(filepath.Join(o.dir, "defaults.json"))
+	require.NoError(t, err)
+	_, err = defaults.Set("chat", "bee")
+	require.NoError(t, err)
+
+	require.NoError(t, clearFormerOwners(o.api.set, sc, defaults)(o.cfg.Orchestrator.Channels[0], "bob"))
+	assert.Len(t, o.api.set.list(""), 1, "wasp's binding to bob's crew is kept")
+	_, bound := sc.layer.Bound("bee")
+	assert.False(t, bound)
+	assert.Empty(t, defaults.Document().Defaults)
 }

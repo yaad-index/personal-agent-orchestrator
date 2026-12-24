@@ -654,6 +654,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	streams := &streamControl{
 		formats: formats,
 		layer:   layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
+		owners: func() *owners { o := ownersOf(cfg); return &o }(),
 		send: func(ctx context.Context, agent string, m core.Message) error {
 			_, err := layer.Send(ctx, agent, m)
 			return err
@@ -960,6 +961,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		channelConfig = &channelConfigAPI{
 			path: opts.ConfigPath, running: slices.Clone(cfg.Orchestrator.Channels), startEnv: startEnv, adapters: adapters,
 			claims: newClaimTokens(time.Now), senders: sendersOn(ids),
+			isAgent:      func(name string) bool { _, _, ok := reg.Lookup(name); return ok },
+			ownerChanged: clearFormerOwners(standing, streams, defaults),
 		}
 		layer.SetClaimer(channelConfig)
 		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))

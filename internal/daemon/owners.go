@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
@@ -93,4 +94,19 @@ func ownAgent(agent, user, what, owner string) error {
 		return translated{local.ErrBadRequest, fmt.Errorf("%s is %s's and agent %q is %s's: it follows only its owner's own agents", what, owner, agent, user)}
 	}
 	return nil
+}
+
+// clearFormerOwners clears what a channel's former owner bound to it, once a
+// claim gave it another owner: the standing bindings it breaks, the streams to
+// it and its default agents (ADR-0128 point 3).
+func clearFormerOwners(standing *bindingSet, streams *streamControl, defaults *defaultagent.Store) func(was config.Channel, owner string) error {
+	return func(was config.Channel, owner string) error {
+		if err := standing.clearChannel(was, owner); err != nil {
+			return err
+		}
+		if err := streams.clearChannel(was.Name); err != nil {
+			return err
+		}
+		return clearChannelDefaults(defaults, was)
+	}
 }

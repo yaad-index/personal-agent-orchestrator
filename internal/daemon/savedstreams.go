@@ -92,6 +92,40 @@ func (s *savedStreams) all() map[string]savedStream {
 	return maps.Clone(s.m)
 }
 
+// notOwners says why the agent's output may not follow channel, or nil if it
+// may: the agent is of the channel's owner's user.
+func (c *streamControl) notOwners(agent, channel string) error {
+	if c.owners == nil {
+		return nil
+	}
+	owner, ok := c.owners.channel(channel)
+	if !ok {
+		return fmt.Errorf("channel %q belongs to no one", channel)
+	}
+	p, _ := c.profile(agent)
+	return ownAgent(agent, p.User, "channel "+channel, owner)
+}
+
+// clearChannel drops every agent's stream to channel, kept or not: once the
+// channel has another owner, each was of its former owner's user (ADR-0128
+// point 3).
+func (c *streamControl) clearChannel(channel string) error {
+	for _, a := range c.reg.All() {
+		agent := a.Profile.Name
+		if cur, ok := c.layer.Bound(agent); !ok || cur != channel {
+			continue
+		}
+		if err := c.saved.forget(agent); err != nil {
+			return err
+		}
+		c.layer.Unbind(agent)
+		c.views.mu.Lock()
+		delete(c.views.m, agent)
+		c.views.mu.Unlock()
+	}
+	return nil
+}
+
 // restore applies the saved bindings at start. One whose agent or channel this node
 // no longer has is dropped, and said so in the log.
 func (c *streamControl) restore() {
@@ -102,6 +136,8 @@ func (c *streamControl) restore() {
 			slog.Info("stream binding dropped: no such agent on this node", "agent", agent, "channel", b.Channel)
 		case !c.layer.HasChannel(b.Channel):
 			slog.Info("stream binding dropped: no such channel", "agent", agent, "channel", b.Channel)
+		case c.notOwners(agent, b.Channel) != nil:
+			slog.Warn("stream binding dropped: a channel follows only its owner's own agents", "agent", agent, "channel", b.Channel, "reason", c.notOwners(agent, b.Channel))
 		default:
 			c.apply(agent, b)
 			continue

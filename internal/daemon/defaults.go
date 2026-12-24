@@ -264,3 +264,21 @@ func (a defaultsAPI) has(agent string) bool {
 	ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent})
 	return err == nil && len(ps) == 1 && ps[0].Name == agent
 }
+
+// clearChannelDefaults removes the default agent of a channel and of each of its
+// admitted groups and named topics, as the channel was: once it has another
+// owner, each was an agent of its former owner's (ADR-0128 point 3).
+func clearChannelDefaults(store *defaultagent.Store, was config.Channel) error {
+	keys := []string{was.Name}
+	for _, g := range was.Groups {
+		for _, n := range g.Names() {
+			keys = append(keys, comm.DefaultKey(n))
+		}
+	}
+	for _, k := range keys {
+		if _, err := store.Clear(k); err != nil {
+			return fmt.Errorf("clear the default agent of %s: %w", k, err)
+		}
+	}
+	return nil
+}
