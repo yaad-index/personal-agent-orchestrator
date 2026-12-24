@@ -18,9 +18,9 @@ import (
 func write(t *testing.T, path, body string) {
 	t.Helper()
 	// A profile written the old way, agent and template in one, goes in as the
-	// node now reads it: split by the same code as `pao config migrate`.
+	// node now reads it: split into two fixture files.
 	if filepath.Base(filepath.Dir(path)) == "profiles" && strings.HasSuffix(path, ".yaml") {
-		if name, tmpl, agent, err := SplitLegacy([]byte(body)); err == nil {
+		if name, tmpl, agent, err := splitFixture([]byte(body)); err == nil {
 			writeRaw(t, filepath.Join(filepath.Dir(path), name+".yaml"), string(tmpl))
 			writeRaw(t, filepath.Join(filepath.Dir(filepath.Dir(path)), "agents", filepath.Base(path)), string(agent))
 			return
@@ -428,7 +428,7 @@ func TestUpstreamsRejects(t *testing.T) {
 		"bad tool":       {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      \"a b\": {}\n", `tool "a b"`},
 		"long tool":      {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      " + strings.Repeat("t", 62) + ": {}\n", "at most 64"},
 		"bad risk":       {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      q:\n        risk: harmless\n", "unknown risk"},
-		"per-tool tags":  {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      q:\n        tags: [x]\n", "pao config migrate"},
+		"per-tool tags":  {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    tools:\n      q:\n        tags: [x]\n", "ADR-0065"},
 		"unknown field":  {"mcp_upstreams:\n  - name: a\n    url: https://x/mcp\n    token: x\n" + tools, "token"},
 	} {
 		_, err := channelsConfig(t, c.body)
@@ -628,6 +628,7 @@ func TestAccountsRejects(t *testing.T) {
 		"credential in config":   {"accounts:\n  - name: a\n    metered: false\n    token: x\n", "", "token"},
 		"unmetered with creds":   {"accounts:\n  - name: a\n    metered: false\n    credentials: c.json\n", "", "this one is unmetered"},
 		"negative poll":          {"budget:\n  poll: -1s\n", "", "budget.poll must be positive"},
+		"removed override_for":   {"budget:\n  override_for: 1h\n", "", "field override_for not found"},
 		"node-wide floor":        {"budget:\n  floor: 10\n", "", "floor"},
 		"stale below poll":       {"budget:\n  poll: 10m\n  max_stale: 5m\n", "", "max_stale must be at least budget.poll"},
 		"recheck above poll":     {"budget:\n  poll: 1m\n  recheck: 2m\n", "", "recheck must be positive and at most budget.poll"},

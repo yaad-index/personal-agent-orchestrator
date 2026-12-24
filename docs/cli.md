@@ -27,7 +27,6 @@ refresh and pao does not poll the provider.
 | `pao version` | Print the build version. |
 | `pao run <config>` | Run the node. |
 | `pao config check <config>` | Check the configuration, every template, agent and recipe, and every channel's options, as a start would. |
-| `pao config migrate <config>` | Convert an older configuration, keeping each original beside it. |
 | `pao recipes list <config>` | List the recipes to spawn from. |
 | `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
 

@@ -19,3 +19,5 @@ Recipe files are installed by the operator. Recipe workdir checkout remains avai
 ## Consequences
 
 Remove any budget.override_for setting before upgrading. Existing override files have no effect. To revise a harvest, launch from it and collect the resulting work as a new harvest.
+
+Before upgrading older installations, use pao 0.22.0 to convert legacy configuration. The new build removes the migration command. Strict YAML validation still rejects unknown keys, including governor and command_grants. The startup check for unexpected tool access remains in place.

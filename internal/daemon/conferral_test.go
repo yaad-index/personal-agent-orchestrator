@@ -74,7 +74,7 @@ func TestANodeStartsOnlyOnceCarryingConfersNothingUnseen(t *testing.T) {
 	err := conferralGate(cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "boss:ha")
-	assert.Contains(t, err.Error(), "pao config migrate")
+	assert.Contains(t, err.Error(), "complete tag conversion")
 	_, statErr := os.Stat(filepath.Join(state, config.ConferralMarker))
 	assert.True(t, os.IsNotExist(statErr), "nothing is taken as done")
 
@@ -167,7 +167,7 @@ func TestANodeWithUnconvertedConferralDoesNotStart(t *testing.T) {
 	}
 	err := Run(context.Background(), cfg, token, Options{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "pao config migrate")
+	assert.Contains(t, err.Error(), "complete tag conversion")
 }
 
 func TestATasksTagsCarryAToolWhenOneOfThemIsItsBundle(t *testing.T) {

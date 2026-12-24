@@ -303,7 +303,7 @@ func TestTemplatesAreListedEachOnItsOwnAndReadNotWritten(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, local.TemplateJSON{Name: "cc", Backend: "claude-code", Drafts: true}, got[0], "its backend's adapter can tell where a new agent's transcripts go")
 	assert.Equal(t, "old", got[1].Name)
-	assert.Contains(t, got[1].Error, "pao config migrate", "an old profile is shown with why, not hiding the others")
+	assert.Contains(t, got[1].Error, "ADR-0065", "an old profile is shown with why, not hiding the others")
 
 	one, err := f.Template("cc")
 	require.NoError(t, err)

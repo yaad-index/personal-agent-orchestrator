@@ -15,8 +15,8 @@ import (
 // conferralGate lets a node start only once carrying a tag can confer its
 // bundle's tools without changing who reaches what unseen (ADR-0065 point
 // 14). A node that converted, or has nothing to convert, carries the marker;
-// one with anything to convert or confirm stops, naming each, until `pao
-// config migrate` has done it.
+// one with anything to convert or confirm stops, naming each, until the operator
+// has completed the conversion with an earlier release.
 func conferralGate(cfg *config.Config) error {
 	marker := filepath.Join(cfg.Orchestrator.StateDir, config.ConferralMarker)
 	switch _, err := os.Stat(marker); {
@@ -34,11 +34,11 @@ func conferralGate(cfg *config.Config) error {
 		for agent, tags := range plan.Convert {
 			lines = append(lines, fmt.Sprintf("agent:%s holds tool-tag grants %s, which become tags on it", agent, strings.Join(tags, ", ")))
 		}
-		lines = append(lines, plan.Problems(nil)...)
+		lines = append(lines, plan.Problems()...)
 		if len(lines) == 0 {
 			lines = append(lines, fmt.Sprintf("%d agent tool-tag grant(s) for tags the agents already carry, which the conversion removes", len(plan.Drop)))
 		}
-		return fmt.Errorf("an agent now reaches a tool by the tags it carries (ADR-0065), and this node has not been converted:\n  %s\nrun: pao config migrate <config> (add --confer <agent>:<tag> for each tag you confirm)", strings.Join(lines, "\n  "))
+		return fmt.Errorf("an agent now reaches a tool by the tags it carries (ADR-0065), and this node has not been converted:\n  %s\ncomplete tag conversion with pao 0.22.0 before upgrading", strings.Join(lines, "\n  "))
 	}
 	return os.WriteFile(marker, []byte("nothing to convert\n"), 0o600)
 }

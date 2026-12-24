@@ -109,7 +109,7 @@ type Provisioner struct {
 	// Root holds one directory per agent. It is created if missing.
 	Root string
 	// AllowLocal permits cloning from the local file system (file:// URLs and
-	// plain paths). Off by default: a recipe pulled from elsewhere must not be
+	// plain paths). Off by default: a recipe from another author must not be
 	// able to copy a repository off this machine into an agent's reach.
 	AllowLocal bool
 	// CloneTimeout bounds a clone; DefaultCloneTimeout if zero.

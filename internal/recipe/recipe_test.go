@@ -320,13 +320,13 @@ func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {
 	}
 }
 
-func TestAnOldRecipeIsRefusedWithThePointerToMigrate(t *testing.T) {
+func TestAnOldRecipeIsRefused(t *testing.T) {
 	old := strings.Replace(validRecipe, "tags: [research]\nprofile:\n  backend: claude-code\n", "profile:\n  backend: claude-code\n  tags: [research]\n", 1)
 	_, err := parse(t, old)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "profile:")
 	assert.Contains(t, err.Error(), "tags")
-	assert.Contains(t, err.Error(), "pao config migrate")
+	assert.Contains(t, err.Error(), "ADR-0065")
 	for _, field := range []string{"  name: x\n", "  workdir: /w\n", "  user: alice\n"} {
 		_, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n"+field, 1))
 		assert.Error(t, err, field)

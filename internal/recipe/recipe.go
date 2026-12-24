@@ -311,8 +311,6 @@ func (s *Set) CheckWith(check func(core.Profile) error) error {
 // fails the load.
 func LoadDir(dir string) (*Set, error) {
 	s := &Set{byName: make(map[string]Recipe), paths: make(map[string]string)}
-	// The same walk migration converts, so the two never disagree on what a
-	// recipe file is.
 	files, err := config.RecipeFiles(dir)
 	if err != nil {
 		return nil, err

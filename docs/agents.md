@@ -140,7 +140,7 @@ Each compaction is a line in the node's log and in the agent's output at the log
 
 Set `must` below the point where the backend compacts on its own, or it never fires. The command and the prompt only ever come from these files, never from the agent or its screen.
 
-A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Convert such files once with `pao config migrate /path/to/pao.yaml`. It splits each one into a template, named after the agent, and an agent file, keeping every setting and its comments, and leaves the original beside it as `<file>.pre-0065`. Templates that came out alike can be merged by hand afterwards.
+A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Before upgrading, use pao 0.22.0 to split combined profiles into templates and agent files. Run `pao config check` with the new version before starting the node.
 
 ## Agents in the UI
 
@@ -232,7 +232,7 @@ workdir:
 tools: [Read, Grep]
 ```
 
-Besides `tags`, the top level takes `levels`, `budget`, `message_prefix`, `compact_policy`, `transcript.path` (which may use `{name}`, `{workdir}` and `{tools}`), and an `account` that overrides the template's. A recipe that still sets one of these inside `profile:` is refused at start. `pao config migrate` moves them up, recipe by recipe, keeping comments, and leaves each original beside it as `<file>.pre-0065`. For a set pulled from git, change the set's repository too, or the next pull brings the old form back.
+Besides `tags`, the top level takes `levels`, `budget`, `message_prefix`, `compact_policy`, `transcript.path` (which may use `{name}`, `{workdir}` and `{tools}`), and an `account` that overrides the template's. A recipe that still sets one of these inside `profile:` is refused at start. Move these settings to the top level of the recipe.
 
 ### Continuing a harvest
 

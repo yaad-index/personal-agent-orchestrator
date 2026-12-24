@@ -11,7 +11,6 @@ import (
 
 	"github.com/alecthomas/kong"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 )
@@ -54,44 +53,7 @@ type CLI struct {
 
 // ConfigCmd groups the configuration commands.
 type ConfigCmd struct {
-	Check   ConfigCheckCmd   `cmd:"" help:"Validate the orchestrator config, every template and agent it references and every channel's adapter options."`
-	Migrate ConfigMigrateCmd `cmd:"" help:"Convert an older configuration: split each old profile into a template and an agent (ADR-0065), and turn the tags' deny and ask rules into danger groups (ADR-0114), keeping each original beside it."`
-}
-
-// ConfigMigrateCmd converts old profiles into templates and agents, once.
-type ConfigMigrateCmd struct {
-	Path   string   `arg:"" type:"existingfile" help:"Path to the orchestrator config file."`
-	Confer []string `name:"confer" placeholder:"AGENT:TAG" help:"Confirm that an agent or recipe carrying a tag should now have that tag's tools (repeatable)."`
-}
-
-// Run implements config migrate.
-func (c ConfigMigrateCmd) Run() error {
-	done, err := config.Migrate(c.Path, c.Confer...)
-	for _, m := range done {
-		line := fmt.Sprintf("%s -> template %s, agent %s (original kept as %s)", m.Profile, m.Template, m.Agent, m.Kept)
-		switch {
-		case m.Recipe != "":
-			line = fmt.Sprintf("recipe %s converted (original kept as %s)", m.Recipe, m.Kept)
-		case len(m.Tags) > 0:
-			line = fmt.Sprintf("%s: tags %s added, each from a tool-tag grant it held (original kept as %s)", m.Agent, strings.Join(m.Tags, ", "), m.Kept)
-		case m.Groups:
-			line = fmt.Sprintf("%s: the tags' deny and ask rules became red danger groups, and every red group has a description (original kept as %s)", m.Config, m.Kept)
-		case m.Config != "":
-			line = fmt.Sprintf("%s: the tools' tags moved into tags: (original kept as %s)", m.Config, m.Kept)
-		}
-		if _, werr := fmt.Fprintln(os.Stdout, line); werr != nil {
-			return werr
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if len(done) == 0 {
-		_, err = fmt.Fprintln(os.Stdout, "nothing to migrate: every profile is already a template, and every recipe already converted")
-		return err
-	}
-	_, err = fmt.Fprintln(os.Stdout, "check the result with: pao config check "+c.Path)
-	return err
+	Check ConfigCheckCmd `cmd:"" help:"Validate the orchestrator config, every template and agent it references and every channel's adapter options."`
 }
 
 // ConfigCheckCmd loads and validates a config without starting anything.
