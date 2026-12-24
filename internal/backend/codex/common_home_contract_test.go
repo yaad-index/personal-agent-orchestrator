@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -54,7 +56,7 @@ func commonProvider(t *testing.T, key string, prompts map[string]string, read ma
 			w.WriteHeader(403)
 			return
 		}
-		b, err := workerRequest(r)
+		b, err := commonRequest(r)
 		if err != nil {
 			t.Error(err)
 			w.WriteHeader(400)
@@ -547,7 +549,7 @@ log_dir="/opt/private/log"
 	}
 	gate := gateHook{command: fmt.Sprintf("cat > gated; touch project/%s; %sgrep -rho 'answer-[A-Z2-7]*' /home/test/.codex/sessions > visible; echo denied-%s >&2; exit 2", p.Name, probe, p.Name), timeout: 5}
 	require.NoError(t, os.WriteFile(policy, gate.sessionPolicy(), 0600))
-	args := nativeFixtureArgs(bin, fixtureSocketDir(t), fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid()))
+	args := nativeFixtureArgs(bin)
 	for _, v := range env {
 		k, value, _ := strings.Cut(v, "=")
 		if k == "OPENAI_API_KEY" {
@@ -631,4 +633,44 @@ func checkHistoryFiles(t *testing.T, dir string, prompts map[string]string, layo
 			}
 		}
 	}
+}
+
+func commonRequest(r *http.Request) ([]byte, error) {
+	var data []byte
+	var err error
+	if r.Header.Get("Content-Encoding") == "zstd" {
+		cmd := exec.Command("zstd", "-dc")
+		cmd.Stdin = r.Body
+		data, err = cmd.Output()
+	} else {
+		data, err = io.ReadAll(r.Body)
+	}
+	return data, err
+}
+
+func nativeFixtureLogin(t *testing.T, home, key, refresh string) string {
+	t.Helper()
+	jwt := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture","chatgpt_user_id":"fixture-owner"}}`))
+	login := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":%q,"account_id":"fixture"},"last_refresh":%q}`, jwt, key, refresh, time.Now().UTC().Format(time.RFC3339))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte(login), 0600))
+	return login
+}
+
+func nativeFixtureArgs(bin string) []string {
+	return []string{
+		"--die-with-parent", "--unshare-user", "--unshare-pid", "--clearenv",
+		"--ro-bind", "/usr", "/usr",
+		"--symlink", "usr/bin", "/bin",
+		"--symlink", "usr/lib", "/lib",
+		"--symlink", "usr/lib64", "/lib64",
+		"--dev", "/dev", "--proc", "/proc",
+		"--tmpfs", "/tmp",
+		"--ro-bind", bin, "/opt/codex",
+		"--setenv", "HOME", "/home/test",
+		"--setenv", "CODEX_HOME", "/home/test/.codex",
+		"--setenv", "PATH", "/usr/bin:/bin",
+		"--setenv", "TERM", "xterm-256color",
+		"--setenv", "LANG", "C.UTF-8",
+		"--setenv", "HTTPS_PROXY", "http://127.0.0.1:1",
+		"--setenv", "NO_PROXY", "127.0.0.1"}
 }
