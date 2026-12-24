@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -316,4 +317,103 @@ func TestRespawnDuringPasteStopsSubmission(t *testing.T) {
 	_, err = d.run(ctx, nil, "respawn-pane", "-k", "-t", p.target, "cat")
 	require.NoError(t, err)
 	require.Error(t, <-done)
+}
+
+// paneEnviron is the environment of the process in agent's pane.
+func paneEnviron(t *testing.T, d *Driver, agent string) string {
+	t.Helper()
+	out, err := d.run(context.Background(), nil, "display-message", "-p", "-t", exact(agent)+":", "#{pane_pid}")
+	require.NoError(t, err)
+	// The pane's command runs at the end of a chain of shells: read the
+	// environment of the sleep it starts, once it is there.
+	var env string
+	require.Eventually(t, func() bool {
+		pid, ok := descendant(strings.TrimSpace(string(out)), "sleep")
+		if !ok {
+			return false
+		}
+		b, err := os.ReadFile("/proc/" + pid + "/environ")
+		env = strings.ReplaceAll(string(b), "\x00", "\n")
+		return err == nil && env != ""
+	}, 5*time.Second, 10*time.Millisecond, "the pane's command is running")
+	return env
+}
+
+// TestAServerStartedWithAnEnvironmentHoldsOnlyThat pins WithEnv: a session
+// started on the server it starts inherits the environment it was given and
+// its own variables, and nothing of the process that runs tmux.
+func TestAServerStartedWithAnEnvironmentHoldsOnlyThat(t *testing.T) {
+	t.Setenv("PAO_TEST_LEAK", "from-the-parent")
+	d := newDriver(t)
+	d.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "PAO_TEST_KEPT=kept"}
+	require.NoError(t, d.NewSession(context.Background(), "a", "", "sleep 30", []string{"PAO_TEST_OWN=own"}))
+	env := paneEnviron(t, d, "a")
+	assert.Contains(t, env, "PAO_TEST_KEPT=kept\n")
+	assert.Contains(t, env, "PAO_TEST_OWN=own\n", "the session's own variables still reach it")
+	assert.NotContains(t, env, "PAO_TEST_LEAK", "nothing of the parent's environment")
+}
+
+// TestKeepOnlyEnvScrubsAServerStartedBefore pins KeepOnlyEnv with WithEnv,
+// as pao uses them: a server started with the whole environment, as one left
+// by an earlier pao, gives a later session only what keep names. Some tmux
+// versions build a new session from the server's global environment, others
+// from the environment of the client that asks, so both are kept to the list.
+func TestKeepOnlyEnvScrubsAServerStartedBefore(t *testing.T) {
+	t.Setenv("PAO_TEST_LEAK", "from-before")
+	d := newDriver(t)
+	require.NoError(t, d.NewSession(context.Background(), "old", "", "sleep 30", nil))
+	require.Contains(t, paneEnviron(t, d, "old"), "PAO_TEST_LEAK=from-before", "the server holds the whole environment")
+
+	keep := func(name string) bool { return name == "PATH" || name == "HOME" }
+	d.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	require.NoError(t, d.KeepOnlyEnv(context.Background(), keep))
+	out, err := d.run(context.Background(), nil, "show-environment", "-g")
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "PAO_TEST_LEAK=", "the server's global environment is scrubbed")
+	require.NoError(t, d.NewSession(context.Background(), "new", "", "sleep 30", nil))
+	env := paneEnviron(t, d, "new")
+	assert.NotContains(t, env, "PAO_TEST_LEAK")
+	assert.Contains(t, env, "PATH=")
+
+	other := New(WithSocket(fmt.Sprintf("pao-test-none-%d", time.Now().UnixNano())))
+	assert.NoError(t, other.KeepOnlyEnv(context.Background(), func(string) bool { return false }), "no server is nothing to do")
+}
+
+// TestANewPaneHoldsOnlyWhatTheDriverKeepsWhateverTheServerHolds pins the
+// filter on a new pane's command: on a server that still holds a variable
+// the driver was not given, unscrubbed, as a tmux version may pass on the
+// server's own environment, a pane started through the driver lacks it and
+// keeps what it was given and its session's own variables.
+func TestANewPaneHoldsOnlyWhatTheDriverKeepsWhateverTheServerHolds(t *testing.T) {
+	t.Setenv("PAO_TEST_LEAK", "server-held")
+	d := newDriver(t)
+	require.NoError(t, d.NewSession(context.Background(), "old", "", "sleep 30", nil))
+	out, err := d.run(context.Background(), nil, "show-environment", "-g", "PAO_TEST_LEAK")
+	require.NoError(t, err)
+	require.Contains(t, string(out), "server-held", "the server holds it")
+
+	d.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LC_TIME=C"}
+	require.NoError(t, d.NewSession(context.Background(), "new", "", "sleep 30", []string{"PAO_TEST_OWN=own"}))
+	env := paneEnviron(t, d, "new")
+	assert.NotContains(t, env, "PAO_TEST_LEAK")
+	assert.Contains(t, env, "LC_TIME=C\n")
+	assert.Contains(t, env, "PAO_TEST_OWN=own\n")
+	assert.Contains(t, env, "TMUX_PANE=", "and what tmux sets for it")
+}
+
+// descendant is pid itself or the first process under it named comm.
+func descendant(pid, comm string) (string, bool) {
+	if b, err := os.ReadFile("/proc/" + pid + "/comm"); err == nil && strings.TrimSpace(string(b)) == comm {
+		return pid, true
+	}
+	b, err := os.ReadFile("/proc/" + pid + "/task/" + pid + "/children")
+	if err != nil {
+		return "", false
+	}
+	for _, c := range strings.Fields(string(b)) {
+		if p, ok := descendant(c, comm); ok {
+			return p, true
+		}
+	}
+	return "", false
 }

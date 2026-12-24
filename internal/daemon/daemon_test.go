@@ -190,7 +190,8 @@ func (n *node) runAt(t *testing.T, addr string) {
 	go func() {
 		// A test node has no pao binary to sandbox with, so it runs its agents
 		// outside the sandbox; one given a binary, or told not to, sandboxes.
-		o := Options{Listener: ln, MirrorPoll: 10 * time.Millisecond, PollInterval: 20 * time.Millisecond, Unsandboxed: true}
+		o := Options{Listener: ln, MirrorPoll: 10 * time.Millisecond, PollInterval: 20 * time.Millisecond, Unsandboxed: true,
+			ServerEnvKept: testServerEnvKept}
 		for _, f := range n.optFns {
 			f(&o)
 		}
@@ -703,4 +704,10 @@ func (n *node) agentToken(agent string) string {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// testServerEnvKept is what a test node's agents' tmux server keeps: what pao
+// keeps, and the variables the tests' stand-in harnesses read from it.
+func testServerEnvKept(name string) bool {
+	return paneEnvKept(name) || name == "OPENAI_API_KEY" || name == "REPORT_AGENT_TOKEN"
 }

@@ -15,6 +15,12 @@ configuration, the state directory, other agents' working directories and
 environments, and the local sockets. Everything below follows from that, together with the gate's default
 described later: reads are not asked.
 
+- **The agents' environment.** Agents run under a tmux server pao starts with
+  an allow-listed environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+  `LANG`, `LANGUAGE`, `LC_*`, `TZ`, `TMPDIR` and `TERM`, and nothing else of
+  pao's own. A server left running by an earlier pao is brought to the same
+  list when pao starts. What an agent is given beyond that, pao gives its
+  session by name: its token, its proxy, and the secrets its tags carry.
 - **The operator token.** The node unsets the variable it came from before it
   starts anything, so agents do not inherit it. That keeps it out of an agent's
   environment by accident. It is not a barrier: another process of the same
