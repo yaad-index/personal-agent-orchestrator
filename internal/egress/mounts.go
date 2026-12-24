@@ -1,4 +1,4 @@
-package daemon
+package egress
 
 import (
 	"encoding/json"
@@ -39,8 +39,8 @@ const heldFile = "mounts.json"
 type tagMounts struct {
 	// of gives the mounts a set of tags gives; folders are every folder any
 	// tag mounts, hidden from a confined agent that carries no tag naming it.
-	of      func(tags []string) []config.Mount
-	folders func() []string
+	Of      func(tags []string) []config.Mount
+	Folders func() []string
 	// writer holds, by folder, the agent holding it read-write alone
 	// (point 3); held holds each confined agent's mounts.
 	writer map[string]string
@@ -66,10 +66,11 @@ type tagMounts struct {
 	unmount, readOnly func(pid int, path string) error
 }
 
-func newTagMounts(o orchestrator) *tagMounts {
+// NewTagMounts tracks held folders and reads current grants on each change.
+func NewTagMounts(o func() config.Orchestrator) *tagMounts {
 	return &tagMounts{
-		of:      func(tags []string) []config.Mount { return o().Mounts(tags) },
-		folders: func() []string { return o().MountFolders() },
+		Of:      func(tags []string) []config.Mount { return o().Mounts(tags) },
+		Folders: func() []string { return o().MountFolders() },
 		writer:  map[string]string{}, held: map[string][]config.Mount{}, home: map[string]string{},
 		unsure: map[string]bool{}, memory: map[string]string{}, shown: map[string]map[string]string{}, unmount: confine.Unmount, readOnly: confine.RemountReadOnly,
 		memoryOf: func(tags []string) string {
@@ -160,7 +161,7 @@ func (t *tagMounts) release(agent string) {
 // The place each goes is made in the home, empty; one already holding
 // something is refused, as a mount over it would hide what is there.
 func (t *tagMounts) apply(spec *confine.Spec, home string, ms []config.Mount) error {
-	spec.Mask = append(spec.Mask, t.folders()...)
+	spec.Mask = append(spec.Mask, t.Folders()...)
 	if len(ms) > 0 && !filepath.IsAbs(home) {
 		return fmt.Errorf("it carries %s, whose folders are mounted inside an agent's home, and it has no home to mount them in", mountTags(ms))
 	}
@@ -249,7 +250,7 @@ func (t *tagMounts) retag(agent, dir string, tags []string) error {
 		return nil
 	}
 	now := map[string]config.Mount{}
-	for _, m := range t.of(tags) {
+	for _, m := range t.Of(tags) {
 		now[m.Folder] = m
 	}
 	var keep []config.Mount

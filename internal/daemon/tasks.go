@@ -19,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
@@ -159,7 +160,7 @@ type taskOneOffs struct {
 	// egress puts each one-off behind the egress plane; orch says which
 	// secrets are injected; warn tells the operators a one-off runs
 	// unconfined.
-	egress *egressPlane
+	egress *egress.Plane
 	orch   config.Orchestrator
 	warn   func(string)
 	// quiet is how long a removed transcript must stay gone, and poll how
@@ -196,8 +197,8 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, se
 	}
 	req.Name = name
 	if o.egress != nil {
-		switch err := o.egress.register(name); {
-		case errors.Is(err, errUnconfined):
+		switch err := o.egress.Register(name); {
+		case errors.Is(err, egress.ErrUnconfined):
 			if o.warn != nil {
 				o.warn(fmt.Sprintf("one-off %s runs unconfined, with the node's open network: %v", name, err))
 			}
@@ -206,7 +207,7 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, se
 		}
 		defer func() {
 			if err != nil {
-				_ = o.egress.stop(name)
+				_ = o.egress.Stop(name)
 			}
 		}()
 	}
@@ -429,60 +430,6 @@ func (f taskFleet) Tell(ctx context.Context, agent, owner, text string) error {
 	return f.Deliver(ctx, agent, owner, text)
 }
 
-// resolveSecret reads a secret's value from where the orchestrator config holds
-// it: a variable's value as read at start, before it was taken out of the
-// environment, or a file's as it is now. Its errors name the secret and where
-// it was looked for, never a value.
-func resolveSecret(o config.Orchestrator, fromEnv map[string]string) func(name string) ([]byte, error) {
-	read := readSecret(o, fromEnv)
-	return func(name string) ([]byte, error) {
-		// A server's, a channel's or a host's key is never
-		// resolved into a run (ADR-0053 point 1, ADR-0057 point 3, ADR-0064
-		// point 4).
-		if o.BoundToUpstream(name) || o.BoundToProvider(name) || o.BoundToGrant(name) || o.BoundToSSH(name) || o.BoundToAccount(name) {
-			return nil, fmt.Errorf("no secret named %q is configured", name)
-		}
-		return read(name)
-	}
-}
-
-// egressSecret resolves a secret the egress proxy puts into a call: any a run
-// may be given, and an account's login, which only its own agents' rule names
-// and which the proxy alone ever holds (ADR-0111 point 2).
-func egressSecret(o config.Orchestrator, fromEnv map[string]string) func(name string) ([]byte, error) {
-	run, read := resolveSecret(o, fromEnv), readSecret(o, fromEnv)
-	return func(name string) ([]byte, error) {
-		if o.BoundToAccount(name) {
-			return read(name)
-		}
-		return run(name)
-	}
-}
-
-// readSecret reads a configured secret's value, from the daemon's environment
-// as it was at start or from its file.
-func readSecret(o config.Orchestrator, fromEnv map[string]string) func(name string) ([]byte, error) {
-	return func(name string) ([]byte, error) {
-		s, ok := o.Secret(name)
-		switch {
-		case !ok:
-			return nil, fmt.Errorf("no secret named %q is configured", name)
-		case s.Env != "":
-			v := fromEnv[name]
-			if v == "" {
-				return nil, fmt.Errorf("secret %q: variable %s is empty", name, s.Env)
-			}
-			return []byte(v), nil
-		default:
-			b, err := os.ReadFile(s.File)
-			if err != nil {
-				return nil, fmt.Errorf("secret %q: %w", name, err)
-			}
-			return b, nil
-		}
-	}
-}
-
 // taskTools says which tool names are pao's proxied tools, and whether an
 // agent's own access reaches one.
 type taskTools struct {
@@ -520,7 +467,7 @@ func (t taskTools) Reaches(agent, tool string) bool {
 func upstreamCredential(u config.MCPUpstream, o config.Orchestrator, fromEnv map[string]string) func() (string, error) {
 	switch {
 	case u.Secret != "":
-		read := readSecret(o, fromEnv)
+		read := egress.ReadSecret(o, fromEnv)
 		return func() (string, error) {
 			b, err := read(u.Secret)
 			return string(b), err
@@ -560,7 +507,7 @@ func (c formConfirmer) Confirm(ctx context.Context, f upstream.Form) bool {
 // credential (ADR-0102 points 1 and 3). The refresh token is a secret held in
 // a file, which configuration checking ensures.
 func upstreamOAuth(oa config.UpstreamOAuth, o config.Orchestrator, fromEnv map[string]string) upstream.OAuthSecrets {
-	read := readSecret(o, fromEnv)
+	read := egress.ReadSecret(o, fromEnv)
 	reader := func(name string) func() (string, error) {
 		return func() (string, error) {
 			b, err := read(name)

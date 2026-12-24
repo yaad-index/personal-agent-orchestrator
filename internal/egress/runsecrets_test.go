@@ -1,4 +1,4 @@
-package daemon
+package egress
 
 import (
 	"os"
@@ -19,10 +19,10 @@ func TestAHostlessSecretIsGivenToEachAgentCarryingOneOfItsTags(t *testing.T) {
 		{Name: "api", Env: "API", Inject: &config.SecretInject{Hosts: []string{"api.example.org"}, Env: "API_TOKEN"}},
 		{Name: "speech-key", Env: "SPEECH"},
 	}, Speech: &config.Speech{Secret: "speech-key"}}
-	f := fileSecretsOf(o)
+	f := FileSecretsOf(o)
 	assert.Equal(t, []string{"deploy-key", "open-key"}, f.names(), "an injected secret is a placeholder, and the transcription endpoint's is its own")
-	assert.Equal(t, []string{"deploy-key"}, f.granted([]string{"release"}))
-	assert.Empty(t, f.granted([]string{"lights"}), "a secret with no tags is no agent's")
+	assert.Equal(t, []string{"deploy-key"}, f.Granted([]string{"release"}))
+	assert.Empty(t, f.Granted([]string{"lights"}), "a secret with no tags is no agent's")
 }
 
 // TestAGrantOrARevocationIsInStepWithNoRelaunch pins ADR-0109 point 1 for a

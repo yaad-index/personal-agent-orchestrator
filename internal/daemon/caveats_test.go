@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +12,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
@@ -20,12 +22,9 @@ import (
 // confined. An agent's mode is the one the gate holds it to, as the node
 // computes it.
 func caveatNode(reg *registry.Registry, tags map[string]config.Bundle, auto map[gate.Risk]bool, cannot error, confined ...string) caveatSource {
-	e := &egressPlane{confined: map[string]bool{}}
-	for _, a := range confined {
-		e.confined[a] = true
-	}
+	isConfined := func(agent string) bool { return slices.Contains(confined, agent) }
 	return caveatSource{reg: reg, settings: func() gate.Settings { return gate.Settings{AutoAllow: auto} }, cannotConfine: cannot,
-		confined: e.confinedNow, mode: e.modeInEffect(modeOf(reg, fixed(config.Orchestrator{Tags: tags})))}
+		confined: isConfined, mode: egress.EffectiveMode(isConfined, modeOf(reg, fixed(config.Orchestrator{Tags: tags})))}
 }
 
 func caveatKeys(cs []local.CaveatJSON) []string {

@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
@@ -182,4 +183,28 @@ type reloadAPI func() (Reloaded, error)
 func (f reloadAPI) Reload(context.Context) (local.ReloadJSON, error) {
 	r, err := f()
 	return local.ReloadJSON{Applied: r.Applied, Notes: r.Notes}, err
+}
+
+// CheckInjected reports an agent of cfg, or one a recipe spawns, whose tags
+// give it two secrets for one variable: an agent its launch would refuse.
+// Tags given at a spawn or granted later are checked when they are used.
+func CheckInjected(cfg *config.Config) error {
+	o := cfg.Orchestrator
+	check := egress.InjectionCheck(o)
+	for _, p := range cfg.Profiles {
+		if err := check(p); err != nil {
+			return fmt.Errorf("agent %q: %w", p.Name, err)
+		}
+	}
+	set, err := loadRecipes(o)
+	if err != nil {
+		return err
+	}
+	for _, n := range set.Names() {
+		r, _ := set.Get(n)
+		if err := r.CheckWith(check); err != nil {
+			return fmt.Errorf("%s: %w", set.Path(n), err)
+		}
+	}
+	return nil
 }

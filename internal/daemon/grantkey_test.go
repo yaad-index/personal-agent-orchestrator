@@ -10,6 +10,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 )
 
 func TestAHostsKeyIsNeverATasks(t *testing.T) {
@@ -23,7 +24,7 @@ func TestAHostsKeyIsNeverATasks(t *testing.T) {
 	assert.True(t, has("task"))
 	assert.False(t, has("web1-key"), "a task naming a host's key is told there is no such secret")
 
-	_, err := resolveSecret(o, map[string]string{"task": "t"})("web1-key")
+	_, err := egress.ResolveSecret(o, map[string]string{"task": "t"})("web1-key")
 	require.Error(t, err)
 	assert.Equal(t, `no secret named "web1-key" is configured`, err.Error(), "never resolved into a run")
 }

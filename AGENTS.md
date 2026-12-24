@@ -18,6 +18,8 @@ stores and the human channel stay swappable (ADR-0002).
 ```
 cmd/pao/        thin CLI (Kong): parse flags, wire collaborators, run
 internal/core/  the engine: domain types and the collaborator interfaces
+internal/daemon/  node wiring and session lifecycle
+internal/egress/  confinement plane, with proxy/ for outbound traffic and confine/ for sandbox setup
 internal/...    one package per concern, added as each ADR is built
 adr/            architecture decision records
 ```

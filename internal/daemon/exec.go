@@ -21,6 +21,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
@@ -469,7 +470,7 @@ func lookupIP(ctx context.Context, host string) ([]net.IP, error) {
 // grantKeys resolves the hosts' keys and nothing else, for the runner alone
 // (ADR-0064 point 4).
 func grantKeys(o config.Orchestrator, fromEnv map[string]string) func(name string) ([]byte, error) {
-	read := readSecret(o, fromEnv)
+	read := egress.ReadSecret(o, fromEnv)
 	return func(name string) ([]byte, error) {
 		if !o.BoundToGrant(name) {
 			return nil, fmt.Errorf("no host key named %q is configured", name)

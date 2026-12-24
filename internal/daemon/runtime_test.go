@@ -9,6 +9,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 )
 
 // runtimeProbe observes both sides of the session without a live CLI.
@@ -69,7 +70,7 @@ func TestRuntimeLaunchAndAdoption(t *testing.T) {
 	found, err := adopter{
 		sessions: rt.Sessions,
 		follow:   rt.Output(),
-		files:    agentTokenFiles{dir: t.TempDir()},
+		files:    egress.AgentTokenFiles{Dir: t.TempDir()},
 		running:  func(string) error { return nil },
 	}.adopt(ctx, []core.Profile{p})
 	require.NoError(t, err)

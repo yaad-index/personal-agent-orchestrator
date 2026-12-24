@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 )
 
 // sessionLabel distinguishes successive agents with the same name. Only
@@ -57,13 +58,13 @@ type adopter struct {
 		Restore(name string) (p core.Profile, ok bool, err error)
 	}
 	tokens  interface{ Restore(agent, token string) }
-	files   agentTokenFiles
+	files   egress.AgentTokenFiles
 	follow  interface{ Follow(p core.Profile) }
 	running func(agent string) error
 	// egress serves again the network of an agent started confined; nil
 	// serves none.
 	egress interface {
-		adopt(p core.Profile) (bool, error)
+		Adopt(p core.Profile) (bool, error)
 	}
 }
 
@@ -96,13 +97,13 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 			out.unknown = append(out.unknown, name)
 			continue
 		}
-		if tok, err := a.files.read(name); err == nil {
+		if tok, err := a.files.Read(name); err == nil {
 			a.tokens.Restore(name, tok)
 		} else {
 			out.tokenless = append(out.tokenless, name)
 		}
 		if a.egress != nil {
-			if _, err := a.egress.adopt(p); err != nil {
+			if _, err := a.egress.Adopt(p); err != nil {
 				slog.Warn("an agent started confined was taken back, but its network could not be served again", "agent", name, "error", err)
 				out.cutOff = append(out.cutOff, name)
 			}

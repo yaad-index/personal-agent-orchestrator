@@ -1,4 +1,4 @@
-package daemon
+package egress
 
 import (
 	"context"
@@ -16,24 +16,24 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// accountLogins puts an account's long-lived login token into its agents'
+// AccountLogins puts an account's long-lived login token into its agents'
 // calls at pao's egress proxy, each agent holding only a placeholder, and
 // keeps every other credential out of their view (ADR-0111).
-type accountLogins struct {
-	o config.Orchestrator
-	// home is the node user's home, which every agent's backend sees its own
+type AccountLogins struct {
+	Config config.Orchestrator
+	// Home is the node user's home, which every agent's backend sees its own
 	// files in.
-	home string
+	Home string
 }
 
 // login is the backend's way of taking p's account's login, and the
 // account's, when the account has one.
-func (l accountLogins) login(p core.Profile) (*backend.Login, config.AccountLogin, bool) {
-	al, ok := l.o.AccountLogin(p.Account)
+func (l AccountLogins) login(p core.Profile) (*backend.Login, config.AccountLogin, bool) {
+	al, ok := l.Config.AccountLogin(p.Account)
 	if !ok {
 		return nil, config.AccountLogin{}, false
 	}
-	a, _ := l.o.Account(p.Account)
+	a, _ := l.Config.Account(p.Account)
 	return backends.Table().Meters()[a.Reader].Login, al, true
 }
 
@@ -41,7 +41,7 @@ func (l accountLogins) login(p core.Profile) (*backend.Login, config.AccountLogi
 // the backend's host, for an agent whose account's login is delivered at the
 // proxy (ADR-0111 point 4). It carries no tags: drawing on the account is the
 // grant.
-func (l accountLogins) rule(p core.Profile) (core.InjectRule, bool) {
+func (l AccountLogins) rule(p core.Profile) (core.InjectRule, bool) {
 	bl, al, ok := l.login(p)
 	if !ok || bl == nil || al.Deliver != config.LoginProxy {
 		return core.InjectRule{}, false
@@ -49,10 +49,10 @@ func (l accountLogins) rule(p core.Profile) (core.InjectRule, bool) {
 	return core.InjectRule{Secret: al.Secret, Hosts: []string{bl.Host}, Env: bl.Env}, true
 }
 
-// direct is how p's account's login is given to it directly (ADR-0111 point
+// Direct is how p's account's login is given to it directly (ADR-0111 point
 // 3): the secret, the variable the agent reads it from, and the backend's host,
 // which an unconfined agent reaches with pao out of the connection.
-func (l accountLogins) direct(p core.Profile) (secret, env, host string, ok bool) {
+func (l AccountLogins) Direct(p core.Profile) (secret, env, host string, ok bool) {
 	bl, al, ok := l.login(p)
 	if !ok || bl == nil || al.Deliver != config.LoginDirect {
 		return "", "", "", false
@@ -62,8 +62,8 @@ func (l accountLogins) direct(p core.Profile) (secret, env, host string, ok bool
 
 // directHosts are the hosts an unconfined p reaches with pao out of the
 // connection: its backend's, when its account's login is delivered directly.
-func (l accountLogins) directHosts(p core.Profile) []string {
-	if _, _, host, ok := l.direct(p); ok {
+func (l AccountLogins) directHosts(p core.Profile) []string {
+	if _, _, host, ok := l.Direct(p); ok {
 		return []string{host}
 	}
 	return nil
@@ -96,10 +96,10 @@ func withNoProxy(env, hosts []string) []string {
 	return out
 }
 
-// check reports why p, whose account has a login, may not start: its backend
+// Check reports why p, whose account has a login, may not start: its backend
 // cannot take a login at the proxy, or its view holds another credential
 // (ADR-0111 points 2 and 5). It reports whether p's account has a login.
-func (l accountLogins) check(p core.Profile) (bool, error) {
+func (l AccountLogins) Check(p core.Profile) (bool, error) {
 	if _, _, ok := l.login(p); !ok {
 		return false, nil
 	}
@@ -107,7 +107,7 @@ func (l accountLogins) check(p core.Profile) (bool, error) {
 	if !ok {
 		return true, fmt.Errorf("account %q has a login token, which backend %q cannot be given at pao's proxy", p.Account, p.Backend)
 	}
-	if err := k.CheckLogin(l.home, p.Workdir); err != nil {
+	if err := k.CheckLogin(l.Home, p.Workdir); err != nil {
 		return true, fmt.Errorf("account %q's agents are given its login token, so none may hold another credential: %w", p.Account, err)
 	}
 	// What the launch unsets is what the agent inherits; a variable its own
@@ -217,9 +217,9 @@ func loginExpiries(o config.Orchestrator, now time.Time) []string {
 	return out
 }
 
-// watchLoginExpiries tells the operator of each account login near or past
+// WatchLoginExpiries tells the operator of each account login near or past
 // its expiry at start, and once a day after, until ctx ends.
-func watchLoginExpiries(ctx context.Context, o config.Orchestrator, tell func(string), now func() time.Time) {
+func WatchLoginExpiries(ctx context.Context, o config.Orchestrator, tell func(string), now func() time.Time) {
 	for {
 		for _, text := range loginExpiries(o, now()) {
 			slog.Warn("an account's login token is near or past its expiry", "notice", text)

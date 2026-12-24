@@ -2,14 +2,12 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +17,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -96,7 +95,7 @@ while IFS= read -r line; do :; done
 `
 
 func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
-	if why := kernelForbidsUserNamespaces(); why != "" {
+	if why := egresstest.NamespaceRestriction(); why != "" {
 		t.Skipf("unprivileged user namespaces are off here: %s", why)
 	}
 	if _, err := exec.LookPath("curl"); err != nil {
@@ -169,47 +168,15 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	}, 5*time.Second, 50*time.Millisecond, "its proxy is closed with it")
 }
 
-func kernelForbidsUserNamespaces() string {
-	for file, bad := range map[string]string{
-		"/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1",
-		"/proc/sys/kernel/unprivileged_userns_clone":             "0",
-		"/proc/sys/user/max_user_namespaces":                     "0",
-	} {
-		if b, err := os.ReadFile(file); err == nil && strings.TrimSpace(string(b)) == bad {
-			return fmt.Sprintf("%s is %s", file, bad)
-		}
-	}
-	return ""
-}
-
-var (
-	paoBinOnce sync.Once
-	paoBin     string
-	paoBinErr  error
-)
-
 // confining is the option that lets a test node confine, with a pao binary
 // built once for the package, and whether it does: where the kernel's own
 // settings rule out unprivileged user namespaces it gives none, and an agent
 // in auto mode there runs unconfined and is asked (ADR-0097 point 4).
 func confining(t *testing.T) (func(*Options), bool) {
 	t.Helper()
-	if kernelForbidsUserNamespaces() != "" {
-		return func(*Options) {}, false
-	}
-	paoBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "pao-bin")
-		if err != nil {
-			paoBinErr = err
-			return
-		}
-		paoBin = filepath.Join(dir, "pao")
-		build := exec.Command("go", "build", "-o", paoBin, "github.com/yaad-index/personal-agent-orchestrator/cmd/pao")
-		build.Stderr = os.Stderr
-		paoBinErr = build.Run()
-	})
-	require.NoError(t, paoBinErr)
-	return func(o *Options) { o.Self = paoBin }, true
+	paoBin, ok := egresstest.SandboxBinary(t)
+	return func(o *Options) { o.Self = paoBin }, ok
+
 }
 
 // autoAgent reports, for each line it reads, what a confined agent in auto
