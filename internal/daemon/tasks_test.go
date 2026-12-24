@@ -19,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -406,7 +407,7 @@ func TestASecretIsResolvedFromWhatWasReadAtStartOrFromItsFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(f, []byte("file-value"), 0o600))
 	o := config.Orchestrator{Secrets: []config.Secret{{Name: "api", Env: "X_API"}, {Name: "empty", Env: "X_EMPTY"}, {Name: "deploy", File: f}, {Name: "gone", File: filepath.Join(dir, "missing")}}}
 	t.Setenv("X_API", "not-this")
-	resolve := resolveSecret(o, map[string]string{"api": "env-value"})
+	resolve := egress.ResolveSecret(o, map[string]string{"api": "env-value"})
 	v, err := resolve("api")
 	require.NoError(t, err)
 	assert.Equal(t, "env-value", string(v), "the value read at start, not the environment as it is now")

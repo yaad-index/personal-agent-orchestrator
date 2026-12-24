@@ -1,4 +1,4 @@
-package daemon
+package egress
 
 import (
 	"context"
@@ -14,18 +14,20 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
-// Keep the last authorized session labels, never credentials. A pane can
+// SharedLogins keeps the last authorized session labels without credentials. A pane can
 // disappear while its assigned work is still in the task store.
-type sharedLogins struct {
-	path   string
-	labels map[string]string
-	term   *tmux.Driver
-	life   lifecycle
-	tasks  *task.Service
-	tell   func(string)
+type SharedLogins struct {
+	path           string
+	labels         map[string]string
+	Term           *tmux.Driver
+	WithLaunchLock func(string, func() error) error
+	StopSession    func(context.Context, string) error
+	Label          func(core.Profile) string
+	Tasks          *task.Service
+	Tell           func(string)
 }
 
-func (s *sharedLogins) load(ctx context.Context, dir string, profiles []core.Profile) error {
+func (s *SharedLogins) Load(ctx context.Context, dir string, profiles []core.Profile) error {
 	s.path = filepath.Join(dir, "shared-logins.json")
 	b, err := os.ReadFile(s.path)
 	if err == nil {
@@ -38,7 +40,7 @@ func (s *sharedLogins) load(ctx context.Context, dir string, profiles []core.Pro
 	next := make(map[string]string)
 	for _, p := range profiles {
 		if p.LoginOwner != "" {
-			next[p.Name] = sessionLabel(p)
+			next[p.Name] = s.Label(p)
 		}
 	}
 	for name, label := range s.labels {
@@ -51,7 +53,7 @@ func (s *sharedLogins) load(ctx context.Context, dir string, profiles []core.Pro
 	return s.save(next)
 }
 
-func (s *sharedLogins) save(next map[string]string) error {
+func (s *SharedLogins) save(next map[string]string) error {
 	if !maps.Equal(next, s.labels) {
 		if err := statefile.Write(s.path, next); err != nil {
 			return err
@@ -63,16 +65,16 @@ func (s *sharedLogins) save(next map[string]string) error {
 
 // Called under the profile file lock. Serialize withdrawal with a launch
 // and replace the old profile before allowing another launch.
-func (s *sharedLogins) change(ctx context.Context, p core.Profile, apply func() error) error {
+func (s *SharedLogins) Change(ctx context.Context, p core.Profile, apply func() error) error {
 	old := s.labels[p.Name]
 	label := ""
 	if p.LoginOwner != "" {
-		label = sessionLabel(p)
+		label = s.Label(p)
 	}
 	if old == label {
 		return apply()
 	}
-	return s.life.router.WithLaunchLock(p.Name, func() error {
+	return s.WithLaunchLock(p.Name, func() error {
 		next := maps.Clone(s.labels)
 		if old != "" {
 			if err := s.revoke(ctx, p.Name, old); err != nil {
@@ -90,13 +92,13 @@ func (s *sharedLogins) change(ctx context.Context, p core.Profile, apply func() 
 	})
 }
 
-func (s *sharedLogins) revoke(ctx context.Context, name, label string) error {
-	live, err := s.term.HasSession(ctx, name)
+func (s *SharedLogins) revoke(ctx context.Context, name, label string) error {
+	live, err := s.Term.HasSession(ctx, name)
 	if err != nil {
 		return err
 	}
 	if live {
-		got, err := s.term.SessionLabel(ctx, name)
+		got, err := s.Term.SessionLabel(ctx, name)
 		if err != nil {
 			return err
 		}
@@ -105,18 +107,12 @@ func (s *sharedLogins) revoke(ctx context.Context, name, label string) error {
 			return nil
 		}
 	}
-	if err := s.life.plane.Kill(ctx, core.Profile{Name: name}); err != nil {
+	if err := s.StopSession(ctx, name); err != nil {
 		return err
 	}
-	s.life.follow.Stop(name)
-	if _, _, ok := s.life.reg.Lookup(name); ok {
-		if err := s.life.reg.SetState(name, core.Stopped); err != nil {
-			return err
-		}
-	}
-	if err := s.tasks.PauseForLogin(name); err != nil {
+	if err := s.Tasks.PauseForLogin(name); err != nil {
 		return fmt.Errorf("pause work for %q: %w", name, err)
 	}
-	s.tell(fmt.Sprintf("Shared login withdrawn for %s. The agent is stopped. Any assigned work is paused for operator review.", name))
+	s.Tell(fmt.Sprintf("Shared login withdrawn for %s. The agent is stopped. Any assigned work is paused for operator review.", name))
 	return nil
 }

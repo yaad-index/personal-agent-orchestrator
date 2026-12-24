@@ -16,6 +16,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
@@ -85,26 +86,26 @@ func TestALostMemoryFolderPausesAOneOffAndRestartsAnyOtherAgent(t *testing.T) {
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "one"}, registry.TempInfo{OneOff: true}))
 	var paused, restarted, told []string
 	restartErr := error(nil)
-	m := memoryLoss{reg: reg,
-		pause: func(_ context.Context, agent, why string) bool {
+	m := egress.MemoryLoss{Registry: reg,
+		Pause: func(_ context.Context, agent, why string) bool {
 			paused = append(paused, agent+": "+why)
 			return true
 		},
-		restart: func(_ context.Context, agent string) error {
+		Restart: func(_ context.Context, agent string) error {
 			restarted = append(restarted, agent)
 			return restartErr
 		},
-		tell: func(text string) { told = append(told, text) }}
+		Tell: func(text string) { told = append(told, text) }}
 	ctx := context.Background()
-	m.lost(ctx, "one")
-	m.lost(ctx, "conf")
-	m.lost(ctx, "tmp")
+	m.Lost(ctx, "one")
+	m.Lost(ctx, "conf")
+	m.Lost(ctx, "tmp")
 	assert.Equal(t, []string{"one: its agent one no longer carries the tag that gave it its memory folder"}, paused)
 	assert.Equal(t, []string{"conf", "tmp"}, restarted)
 	assert.Empty(t, told)
 
 	restartErr = errors.New("no tmux")
-	m.lost(ctx, "conf")
+	m.Lost(ctx, "conf")
 	require.Len(t, told, 1)
 	assert.Contains(t, told[0], `Agent "conf" lost the tag that gave it its memory folder, and its session could not be restarted (no tmux)`)
 }
@@ -184,10 +185,10 @@ func TestMemoryLaunch(t *testing.T) {
 	p := core.Profile{Workdir: "/agent"}
 	var l backend.Launch
 	ms := []config.Mount{{At: "project", Folder: "/srv/shared"}}
-	require.Error(t, memoryLaunch(&l, p, ms, "project/notes"))
+	require.Error(t, egress.MemoryLaunch(&l, p, ms, "project/notes"))
 	ms[0].Write = true
-	require.Error(t, memoryLaunch(&l, p, ms, "project2/notes"))
-	require.NoError(t, memoryLaunch(&l, p, ms, "project/notes"))
+	require.Error(t, egress.MemoryLaunch(&l, p, ms, "project2/notes"))
+	require.NoError(t, egress.MemoryLaunch(&l, p, ms, "project/notes"))
 	require.Equal(t, "/agent/project/notes", l.Memory)
 	require.Equal(t, "/srv/shared/notes", l.MemorySource)
 }

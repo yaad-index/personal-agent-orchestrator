@@ -1,6 +1,6 @@
 //go:build linux && contract && spike
 
-package daemon
+package egress
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 )
 
 // Exercise the adapter's project settings in the real PAO namespace without
@@ -29,7 +30,8 @@ func TestNativeRecipeSettings(t *testing.T) {
 		t.Skip("requires native Codex executable")
 	}
 	require.True(t, filepath.IsAbs(bin))
-	if _, ok := confining(t); !ok {
+	paoBin, ok := egresstest.SandboxBinary(t)
+	if !ok {
 		t.Skip("requires user namespaces")
 	}
 	if _, err := os.Lstat("/etc/codex"); !os.IsNotExist(err) {
@@ -82,17 +84,17 @@ timeout = 1
 	}{{"control", false}, {"mounted", true}, {"manual", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name != "manual" {
-				require.NoError(t, e.register(p.Name))
+				require.NoError(t, e.Register(p.Name))
 			}
 			s := start
 			if !tc.masked {
 				s.Project = nil
 				s.Command = inspect
 			}
-			command, env, err := e.wrapStart(p, s)
+			command, env, err := e.WrapStart(p, s)
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, e.stop(p.Name)) })
-			check := e.policyCheck(p.Name)
+			t.Cleanup(func() { require.NoError(t, e.Stop(p.Name)) })
+			check := e.PolicyCheck(p.Name)
 			require.False(t, check(*policy), "staging alone is insufficient")
 			skills, config, hooks := inspectRecipeSettings(t, command, env, work, home, func() {
 				require.Equal(t, tc.masked, check(*policy))

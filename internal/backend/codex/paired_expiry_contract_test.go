@@ -25,8 +25,8 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
+	egressproxy "github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
@@ -294,7 +294,7 @@ type renewalRouting struct {
 // has per-role routing. Never resolve a name or dial upstream on the host.
 func (r renewalRouting) open(t *testing.T, role, chat string) core.Egress {
 	t.Helper()
-	d := &egress.Driver{Dir: t.TempDir()}
+	d := &egressproxy.Driver{Dir: t.TempDir()}
 	d.LookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
 		ip := "127.0.0.1" // PAO blocks inward addresses before dialing.
 		switch host {

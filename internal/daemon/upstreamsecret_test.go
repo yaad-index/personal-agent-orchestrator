@@ -11,6 +11,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -27,7 +28,7 @@ func TestAServersSecretIsNeverATasks(t *testing.T) {
 	assert.False(t, has("srv"), "a task naming a server's secret is told there is no such secret")
 	assert.False(t, has("missing"))
 
-	resolve := resolveSecret(o, map[string]string{"task": "t-value"})
+	resolve := egress.ResolveSecret(o, map[string]string{"task": "t-value"})
 	_, err := resolve("srv")
 	require.Error(t, err)
 	assert.Equal(t, `no secret named "srv" is configured`, err.Error(), "the same words as a secret that does not exist")

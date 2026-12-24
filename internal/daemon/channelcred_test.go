@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 )
 
 func TestAProvidersCredentialIsReadThroughWhatItNames(t *testing.T) {
@@ -42,7 +43,7 @@ func TestAProvidersSecretIsNeverATasks(t *testing.T) {
 	has := taskHasSecret(fixed(o))
 	assert.False(t, has("bot"), "to a task, a provider's secret is not configured")
 	assert.True(t, has("free"))
-	_, err := resolveSecret(o, map[string]string{"bot": "v", "free": "w"})("bot")
+	_, err := egress.ResolveSecret(o, map[string]string{"bot": "v", "free": "w"})("bot")
 	require.Error(t, err, "and it is never resolved into a run")
 	assert.Contains(t, err.Error(), `no secret named "bot"`)
 }

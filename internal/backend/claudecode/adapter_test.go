@@ -15,7 +15,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
 var launch = backend.Launch{MCPServer: "pao", Hook: "'/opt/pao it''s' hook", HookTimeout: 11 * time.Minute, Home: "/home/u"}
@@ -350,7 +350,7 @@ func TestAConfiguredAgentStillLoadsItsOwnDirectorysSettings(t *testing.T) {
 func TestTheBackendPassesItsModelsHostBehindTheEgressPlane(t *testing.T) {
 	hosts := Adapter{}.PassHosts(core.Profile{})
 	assert.Equal(t, []string{APIHost}, hosts)
-	require.NoError(t, egress.CheckHost(APIHost), "a host the proxy accepts")
+	require.NoError(t, proxy.CheckHost(APIHost), "a host the proxy accepts")
 	var _ backend.Egresser = Adapter{}
 }
 

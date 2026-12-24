@@ -35,6 +35,11 @@ func TestTheOperatorStartsStopsAndRestartsAConfiguredAgentOnThisNode(t *testing.
 
 	require.NoError(t, n.client.AgentAction(ctx, "bee", "start"))
 	require.True(t, tmuxHasSession(t, n, "bee"))
+	info, err := n.client.Node(ctx)
+	require.NoError(t, err)
+	require.Len(t, info.Agents, 1)
+	assert.Equal(t, "active", info.Agents[0].Flag)
+	assert.False(t, info.Agents[0].LastActivity.IsZero())
 	first := panePID(t, n, "bee")
 	require.NoError(t, n.client.AgentAction(ctx, "bee", "start"), "starting a running agent is not an error")
 	assert.Equal(t, first, panePID(t, n, "bee"), "and does not start it twice")
@@ -45,6 +50,10 @@ func TestTheOperatorStartsStopsAndRestartsAConfiguredAgentOnThisNode(t *testing.
 
 	require.NoError(t, n.client.AgentAction(ctx, "bee", "stop"))
 	assert.False(t, tmuxHasSession(t, n, "bee"))
+	info, err = n.client.Node(ctx)
+	require.NoError(t, err)
+	require.Len(t, info.Agents, 1)
+	assert.Equal(t, "stopped", info.Agents[0].Flag)
 
 	rep, err := n.client.Post(ctx, "human", "back", "name", "bee")
 	require.NoError(t, err)

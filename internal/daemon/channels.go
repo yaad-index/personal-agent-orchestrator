@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
@@ -296,7 +297,7 @@ func admittedGroups(chs []config.Channel) map[string]map[string]comm.Group {
 // without the line end a file holds. A provider whose credential cannot be
 // read is given none, and its adapter reports it as an unset credential.
 func providerCredentials(o config.Orchestrator, secretValues map[string]string) map[string]string {
-	read := readSecret(o, secretValues)
+	read := egress.ReadSecret(o, secretValues)
 	creds := make(map[string]string, len(o.Providers))
 	for _, p := range o.Providers {
 		if p.CredentialEnv != "" {

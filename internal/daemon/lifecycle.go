@@ -136,3 +136,16 @@ func (l lifecycle) stop(ctx context.Context, p core.Profile) error {
 	}
 	return nil
 }
+
+func (l lifecycle) stopSharedSession(ctx context.Context, name string) error {
+	if err := l.plane.Kill(ctx, core.Profile{Name: name}); err != nil {
+		return err
+	}
+	l.follow.Stop(name)
+	if _, _, ok := l.reg.Lookup(name); ok {
+		if err := l.reg.SetState(name, core.Stopped); err != nil {
+			return err
+		}
+	}
+	return nil
+}

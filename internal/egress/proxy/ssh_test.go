@@ -1,4 +1,4 @@
-package egress_test
+package proxy_test
 
 import (
 	"bufio"
@@ -24,14 +24,14 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
 // sshFixture is a driver whose every dial reaches one echo server,
 // with a node key named "node-key".
 type sshFixture struct {
-	d   *egress.Driver
+	d   *proxy.Driver
 	pub ssh.PublicKey
 }
 
@@ -61,7 +61,7 @@ func newSSHFixture(t *testing.T) *sshFixture {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	f := &sshFixture{pub: sshPub}
-	f.d = &egress.Driver{
+	f.d = &proxy.Driver{
 		Dir: dir,
 		SSHKey: core.SecretResolverFunc(func(name string) ([]byte, error) {
 			if name != "node-key" {
@@ -187,12 +187,12 @@ func TestCheckSSHHost(t *testing.T) {
 		"[fd00::9]:22":      "[fd00::9]:22",
 		"fd00::9":           "[fd00::9]:22",
 	} {
-		got, err := egress.CheckSSHHost(in)
+		got, err := proxy.CheckSSHHost(in)
 		require.NoError(t, err, in)
 		assert.Equal(t, want, got, in)
 	}
 	for _, in := range []string{"", "web1", "Web1.example", "web1.example:0", "web1.example:70000", "web1.example:x", "web1.example:022", "*.example", "user@web1.example"} {
-		_, err := egress.CheckSSHHost(in)
+		_, err := proxy.CheckSSHHost(in)
 		assert.Error(t, err, in)
 	}
 }

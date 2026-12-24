@@ -15,6 +15,19 @@
   let { seed: launchFrom = "", onLost }: { seed?: string; onLost: (err: unknown) => void } = $props();
   let preset = $state.raw<Harvest | null>(null);
   let agents: Agent[] = $state([]);
+  const rank = { unused: 0, idle: 1, active: 2, stopped: 3 };
+  const ordered = $derived([...agents].sort((a, b) => rank[a.flag] - rank[b.flag]));
+  let now = $state(Date.now());
+
+  function ago(timestamp: string) {
+    const minutes = Math.floor((now - Date.parse(timestamp)) / 60000);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} min ago`;
+    if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
+    const days = Math.floor(minutes / 1440);
+    return `${days} ${days === 1 ? "day" : "days"} ago`;
+  }
+
   // temporary agents a restart left behind, which pao ends on the operator's word
   let left: Left[] = $state([]);
   let tagDefs: Bundle[] = $state.raw([]);
@@ -95,6 +108,18 @@
 
   onMount(() => {
     load();
+    // Refresh only the agent list. Keep the launch form and tag edits intact.
+    const timer = setInterval(async () => {
+      now = Date.now();
+      if (document.hidden || busy || tagging || !loaded) return;
+      const previous = agents;
+      try {
+        const info = await node();
+        if (agents === previous && !busy && !tagging) agents = info.agents;
+      } catch (err) {
+        onLost(err);
+      }
+    }, 30000);
     if (launchFrom) {
       harvest(launchFrom)
         .then((h) => (preset = h))
@@ -107,6 +132,7 @@
     people()
       .then((ps) => (owners = ps.map((p) => p.name)))
       .catch(() => {});
+    return () => clearInterval(timer);
   });
 
   // run does one action, shows how it went, and reloads.
@@ -249,7 +275,7 @@
     <div class="d-card d-card-border bg-base-100"><div class="d-card-body opacity-70">No agents yet.</div></div>
   {:else}
     <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-      {#each agents as a (a.name)}
+      {#each ordered as a (a.name)}
         <li class="d-card d-card-border bg-base-100 shadow-xs">
           <div class="d-card-body gap-3 p-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -258,9 +284,15 @@
                 <span class="d-badge d-badge-sm d-badge-outline">{a.backend}</span>
               </div>
               <div class="flex max-w-full flex-wrap items-center gap-1">
-                <span class={["d-badge d-badge-sm h-auto min-h-5 max-w-full py-0.5",running(a) ? "d-badge-success" : "d-badge-ghost"]}>
-                  {running(a) ? "running" : a.state === "stopped" ? "stopped" : a.state}{a.one_off ? " · temporary" : ""}{a.answers ? ` · answers in ${a.answers}` : ""}{a.mode && a.mode !== "ask" ? ` · ${a.mode} mode` : ""}
+                <span class={["d-badge d-badge-sm h-auto min-h-5 max-w-full py-0.5",a.flag === "active" ? "d-badge-success" : a.flag === "stopped" ? "d-badge-ghost" : "d-badge-warning"]}>
+                  {a.flag}
                 </span>
+                {#if a.last_activity}
+                  <time class="text-xs opacity-70" datetime={a.last_activity} title={new Date(a.last_activity).toLocaleString()}>Last activity {ago(a.last_activity)}</time>
+                {/if}
+                {#if a.one_off}<span class="text-xs">temporary</span>{/if}
+                {#if a.answers}<span class="text-xs">answers in {a.answers}</span>{/if}
+                {#if a.mode && a.mode !== "ask"}<span class="text-xs">{a.mode} mode</span>{/if}
                 {#if a.stale}<span class="d-badge d-badge-sm d-badge-warning">stale link</span>{/if}
                 {#if caveated[a.name]?.length}
                   {@const cs = caveated[a.name]}

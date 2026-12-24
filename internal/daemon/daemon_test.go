@@ -20,6 +20,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
@@ -156,7 +157,7 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 
 	n := &node{
 		dir: dir, sock: sock, scriptPath: scriptPath,
-		gateSock: filepath.Join(cfg.Orchestrator.StateDir, socketsDir, "gate.sock"),
+		gateSock: filepath.Join(cfg.Orchestrator.StateDir, egress.SocketsDir, "gate.sock"),
 		stateDir: cfg.Orchestrator.StateDir,
 		cfg:      cfg, token: token, optFns: optFns,
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 )
 
@@ -42,7 +43,10 @@ func noticesAfterStop(t *testing.T, n *node) []string {
 }
 
 func TestARestartedPaoTakesBackARunningAgentAsItWas(t *testing.T) {
-	n := startNode(t, map[string]string{"a": ""})
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Temp.UnusedAfter = time.Nanosecond
+		cfg.Orchestrator.Temp.IdleAfter = time.Nanosecond
+	})
 	_, err := n.client.Post(context.Background(), "human", "hi", "name", "a")
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human]: hi", n.next(t).Text)
@@ -50,6 +54,10 @@ func TestARestartedPaoTakesBackARunningAgentAsItWas(t *testing.T) {
 	token := agentToken(t, n, "a")
 
 	n.restart(t)
+
+	a, ok := nodeAgent(t, n, "a")
+	require.True(t, ok)
+	assert.Equal(t, "idle", a.Flag, "an adopted session counts as used before its next delivery")
 
 	assert.Equal(t, pid, panePID(t, n, "a"), "the agent was not started again")
 	assert.Equal(t, token, agentToken(t, n, "a"), "it keeps the token it was started with")
@@ -106,10 +114,10 @@ type fakeTokens map[string]string
 func (f fakeTokens) Restore(agent, token string) { f[agent] = token }
 
 func TestAdoptionTakesBackOnlyConfiguredAgentsWithALiveSession(t *testing.T) {
-	files := agentTokenFiles{dir: t.TempDir()}
+	files := egress.AgentTokenFiles{Dir: t.TempDir()}
 	tok := strings.Repeat("cd", 32)
-	require.NoError(t, files.write("a", tok))
-	require.NoError(t, files.write("ghost", tok))
+	require.NoError(t, files.Write("a", tok))
+	require.NoError(t, files.Write("ghost", tok))
 	follow, tokens := &fakeFollow{}, fakeTokens{}
 	var running []string
 	found, err := adopter{
@@ -142,8 +150,8 @@ func TestAdoptionTakesBackOnlyConfiguredAgentsWithALiveSession(t *testing.T) {
 }
 
 func TestATokenFileThatHoldsNoTokenIsNotRestored(t *testing.T) {
-	files := agentTokenFiles{dir: t.TempDir()}
-	require.NoError(t, os.WriteFile(files.path("a"), []byte("not a token"), 0o600))
+	files := egress.AgentTokenFiles{Dir: t.TempDir()}
+	require.NoError(t, os.WriteFile(files.Path("a"), []byte("not a token"), 0o600))
 	tokens := fakeTokens{}
 	found, err := adopter{
 		sessions: func(context.Context) ([]string, error) { return []string{"a"}, nil },
@@ -156,12 +164,12 @@ func TestATokenFileThatHoldsNoTokenIsNotRestored(t *testing.T) {
 }
 
 func TestPruneKeepsOnlyTheNamedTokens(t *testing.T) {
-	files := agentTokenFiles{dir: t.TempDir()}
-	require.NoError(t, files.write("a", "x"))
-	require.NoError(t, files.write("b", "y"))
-	require.NoError(t, files.prune(map[string]bool{"a": true}))
-	assert.FileExists(t, files.path("a"))
-	assert.NoFileExists(t, files.path("b"))
+	files := egress.AgentTokenFiles{Dir: t.TempDir()}
+	require.NoError(t, files.Write("a", "x"))
+	require.NoError(t, files.Write("b", "y"))
+	require.NoError(t, files.Prune(map[string]bool{"a": true}))
+	assert.FileExists(t, files.Path("a"))
+	assert.NoFileExists(t, files.Path("b"))
 }
 
 func TestARestartAskedOfTheNodeStopsItGracefullyForTheCallerToStartAgain(t *testing.T) {
@@ -185,8 +193,8 @@ func TestARestartAskedOfTheNodeStopsItGracefullyForTheCallerToStartAgain(t *test
 }
 
 func TestAdoptionLeavesUnreadySessionUnknown(t *testing.T) {
-	files := agentTokenFiles{dir: t.TempDir()}
-	require.NoError(t, files.write("a", strings.Repeat("cd", 32)))
+	files := egress.AgentTokenFiles{Dir: t.TempDir()}
+	require.NoError(t, files.Write("a", strings.Repeat("cd", 32)))
 	follow, tokens := &fakeFollow{}, fakeTokens{}
 	found, err := adopter{
 		sessions: func(context.Context) ([]string, error) { return []string{"a"}, nil },

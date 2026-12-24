@@ -1,4 +1,4 @@
-package egress_test
+package proxy_test
 
 import (
 	"context"
@@ -13,13 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
 func TestContract(t *testing.T) {
 	egresstest.Run(t, func(_ *testing.T, f egresstest.Fixture) core.Connectivity {
-		return &egress.Driver{
+		return &proxy.Driver{
 			Dir:           f.Dir,
 			Secrets:       f.Secrets,
 			Log:           slog.New(slog.NewTextHandler(f.Log, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -37,7 +37,7 @@ func TestAnAgentsEgressIsServedAgainInTheDirectoryItWasLeft(t *testing.T) {
 	dir, err := os.MkdirTemp("", "eg")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	d := &egress.Driver{Dir: dir}
+	d := &proxy.Driver{Dir: dir}
 	ctx := context.Background()
 	pol := core.EgressPolicy{Pass: []string{"api.model.example"}}
 
@@ -81,7 +81,7 @@ func TestAnAgentsEgressIsServedAgainInTheDirectoryItWasLeft(t *testing.T) {
 func TestAnEgressThatInjectsIsServedAgainWithItsPlaceholdersAndTrust(t *testing.T) {
 	dir := t.TempDir()
 	pol := core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}}
-	first, err := (&egress.Driver{Dir: dir, SystemBundle: os.DevNull}).Open(context.Background(), "a", pol)
+	first, err := (&proxy.Driver{Dir: dir, SystemBundle: os.DevNull}).Open(context.Background(), "a", pol)
 	require.NoError(t, err)
 	caBefore, err := os.ReadFile(filepath.Join(dir, "a", "ca.pem"))
 	require.NoError(t, err)
@@ -90,7 +90,7 @@ func TestAnEgressThatInjectsIsServedAgainWithItsPlaceholdersAndTrust(t *testing.
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the authority's key is its owner's alone")
 
 	// The node restarts: a new driver serves the run again in its directory.
-	d := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	d := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	again, err := d.Reopen(context.Background(), "a", pol)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close("a") })
@@ -100,7 +100,7 @@ func TestAnEgressThatInjectsIsServedAgainWithItsPlaceholdersAndTrust(t *testing.
 	assert.Equal(t, caBefore, caAfter, "the trust it already has")
 
 	other := core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example", "h2.example"}, Env: "T"}}}
-	d2 := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	d2 := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	require.NoError(t, d.Close("a"))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "a"), 0o700))
 	_, err = d2.Reopen(context.Background(), "a", other)
@@ -121,7 +121,7 @@ func TestAnEgressThatCannotBeOpenedSaysWhy(t *testing.T) {
 	// a socket's path longer than a Unix socket's may be
 	dir := filepath.Join(t.TempDir(), strings.Repeat("d", 100))
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	d := &egress.Driver{Dir: dir}
+	d := &proxy.Driver{Dir: dir}
 	_, err := d.Open(context.Background(), "a", core.EgressPolicy{Pass: []string{"h.example"}})
 	require.Error(t, err)
 	assert.NoDirExists(t, filepath.Join(dir, "a"), "what was made for it is removed")
@@ -133,12 +133,12 @@ func TestAnEgressThatCannotBeOpenedSaysWhy(t *testing.T) {
 func TestAnOpenEgressIsServedAgainAtTheSameAddress(t *testing.T) {
 	dir := t.TempDir()
 	pol := core.EgressPolicy{Open: true, Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}}
-	first := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	first := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	eg, err := first.Open(context.Background(), "a", pol)
 	require.NoError(t, err)
 	addr := envOf(eg.Env)["HTTPS_PROXY"]
 	// The node stops: its listener goes, its directory stays.
-	d := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	d := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	require.NoError(t, first.Close("a"))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "a"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "addr"), []byte(strings.TrimPrefix(addr, "http://")), 0o600))
@@ -168,7 +168,7 @@ func TestAnOpenEgressIsServedAgainAtTheSameAddress(t *testing.T) {
 // as held either.
 func TestAnAgentHoldsOnlyThePlaceholdersItStartedWith(t *testing.T) {
 	dir := t.TempDir()
-	first := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+	first := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	_, err := first.Open(context.Background(), "a", core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = first.Close("a") })
@@ -182,7 +182,7 @@ func TestAnAgentHoldsOnlyThePlaceholdersItStartedWith(t *testing.T) {
 		{Secret: "s3", Hosts: []string{"h3.example"}, Env: "T", Tags: []string{"other"}},
 	}}
 	for range 2 {
-		d := &egress.Driver{Dir: dir, SystemBundle: os.DevNull}
+		d := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 		_, err = d.Reopen(context.Background(), "a", grown)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close("a") })

@@ -29,8 +29,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
+	egressproxy "github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
@@ -103,7 +103,7 @@ func fixtureLookup(want string) func(context.Context, string, string) ([]netip.A
 func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string, responses http.Handler, fills *atomic.Int32) []string {
 	t.Helper()
 	addr, roots := egresstest.StartTLS(t, responses)
-	proxy := &egress.Driver{
+	proxy := &egressproxy.Driver{
 		Dir: t.TempDir(), UpstreamRoots: roots,
 		LookupNetIP: fixtureLookup("a.test"),
 		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
@@ -174,7 +174,7 @@ func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string
 func subscriptionTunnel(t *testing.T, p core.Profile, responses http.Handler, modes *modeTrial) []string {
 	t.Helper()
 	addr, root := egresstest.TunnelTLS(t, "chatgpt.com", responses)
-	proxy := &egress.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),
+	proxy := &egressproxy.Driver{Dir: t.TempDir(), LookupNetIP: fixtureLookup("chatgpt.com"),
 		Dial: func(ctx context.Context, network, host string) (net.Conn, error) {
 			if host != "192.0.2.1:443" {
 				return nil, fmt.Errorf("unexpected destination %q", host)
