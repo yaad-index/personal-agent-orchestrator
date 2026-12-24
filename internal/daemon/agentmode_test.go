@@ -21,7 +21,7 @@ import (
 // workdir: an action only its mode decides.
 func writeElsewhere(t *testing.T, n *node, agent string) gate.Decision {
 	t.Helper()
-	d, err := gate.Ask(context.Background(), n.gateSock, gate.Request{Agent: agent, Tool: "Write", Input: json.RawMessage(`{"file_path":"/tmp/elsewhere/x","content":"y"}`)})
+	d, err := gate.Ask(context.Background(), n.gateSock, gate.Call{Token: n.agentToken(agent), Tool: "Write", Input: json.RawMessage(`{"file_path":"/tmp/elsewhere/x","content":"y"}`)})
 	require.NoError(t, err)
 	return d
 }
@@ -112,7 +112,7 @@ func TestAConfiguredAgentsModeIsSetInItsFile(t *testing.T) {
 			"  ready_pattern: READY>\n  ready_timeout: 700ms\ntranscript:\n  format: claude-code\n"), 0o600))
 	})
 	ctx := context.Background()
-	text := "# b keeps the notes\nname: b\nprofile: echo\nuser: alice\ntags: [alice]\nworkdir: " + n.dir + "\n" +
+	text := "# b keeps the notes\nname: b\nprofile: echo\nuser: alice\ntags: [team, alice]\nworkdir: " + n.dir + "\n" +
 		"transcript:\n  path: " + filepath.Join(n.dir, "transcripts", "b.jsonl") + "\n"
 	_, err := n.client.CreateProfile(ctx, text)
 	require.NoError(t, err)

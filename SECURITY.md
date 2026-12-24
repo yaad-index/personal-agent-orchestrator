@@ -53,9 +53,10 @@ described later: reads are not asked.
   a channel's credential: a channel it defines names one, the value is put in
   place by hand, and the UI says only whether it is there to read.
 - **Agent tokens.** Each agent session gets a token it uses to call pao as
-  itself (the MCP surface). It ties the identity to a live session and ends
-  with it, so a token from a finished session is useless and a name alone is
-  never taken as identity. A process of the same user that can read an agent's
+  itself: the MCP surface, and the gate hook, which asks for the agent its
+  token belongs to and names no agent. It ties the identity to a live session
+  and ends with it, so a token from a finished session is useless and a name
+  alone is never taken as identity. A process of the same user that can read an agent's
   environment can use that agent's token while the session lasts.
 - **Agent isolation is cooperative.** Nothing in pao stops one agent reading
   another's directory or environment if the operating system lets it.

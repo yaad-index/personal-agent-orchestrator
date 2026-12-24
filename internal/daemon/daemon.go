@@ -748,7 +748,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The gate socket also takes the limits agents' status lines report
 	// (ADR-0110), registered once the budget book exists, before it serves.
 	gateMux := http.NewServeMux()
-	gateMux.Handle("/", (&gate.Server{Gate: gt}).Handler())
+	gateMux.Handle("/", (&gate.Server{Gate: gt, Agents: tokens.Resolve}).Handler())
 	gateSrv := &http.Server{Handler: gateMux, ReadHeaderTimeout: 10 * time.Second}
 
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,19 +190,26 @@ func TestARunsCallIsUnaskedAndStaysSoWhenTheOperatorLosesAGrant(t *testing.T) {
 }
 
 func TestTheNodeRunsAnOptedInRunsDeclaredCallUnasked(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+		rdir := filepath.Join(dir, "recipes")
+		require.NoError(t, os.MkdirAll(rdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		cfg.Orchestrator.RecipesDir = rdir
 		cfg.Orchestrator.UnattendedTags = []string{"ha"}
 		require.NoError(t, os.MkdirAll(cfg.Orchestrator.StateDir, 0o700))
 		gs, err := grants.Open(filepath.Join(cfg.Orchestrator.StateDir, grantsFile))
 		require.NoError(t, err)
 		_, err = gs.Add(access.Grant{Subject: access.Operator, Kind: access.ResourceAgent, Tag: "ha"})
 		require.NoError(t, err)
-		run := task.Task{ID: "t-20261128-120000-000001", Title: "Lights", Description: "Turn the lights off.", Done: "They are off.",
-			Tags: []string{"ha"}, Owner: "operator", Status: task.Running, Assignee: "writer-a", OneOff: true,
-			Attachments: task.Attachments{Tools: []string{"Write"}}, Created: time.Now(), Updated: time.Now()}
-		require.NoError(t, (&task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}).Put(task.FolderOpen, run))
 	})
-	d, err := gate.Ask(context.Background(), n.gateSock, gate.Request{Agent: "writer-a", Tool: "Write", Input: json.RawMessage(`{"file_path":"/tmp/x"}`)})
+	// The run's agent is up, so its hook holds a token.
+	_, err := n.client.Spawn(context.Background(), "fake", "writer-a", "")
+	require.NoError(t, err)
+	run := task.Task{ID: "t-20261128-120000-000001", Title: "Lights", Description: "Turn the lights off.", Done: "They are off.",
+		Tags: []string{"ha"}, Owner: "operator", Status: task.Running, Assignee: "writer-a", OneOff: true,
+		Attachments: task.Attachments{Tools: []string{"Write"}}, Created: time.Now(), Updated: time.Now()}
+	require.NoError(t, (&task.Store{Root: filepath.Join(n.stateDir, "tasks")}).Put(task.FolderOpen, run))
+	d, err := gate.Ask(context.Background(), n.gateSock, gate.Call{Token: n.agentToken("writer-a"), Tool: "Write", Input: json.RawMessage(`{"file_path":"/tmp/x"}`)})
 	require.NoError(t, err)
 	assert.True(t, d.Allow, d.Reason)
 	assert.Equal(t, "standing", d.Via)

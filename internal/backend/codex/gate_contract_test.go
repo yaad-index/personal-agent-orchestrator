@@ -34,7 +34,7 @@ func fixtureWorkerPolicy(t *testing.T, trial renewalTrial, decisions *atomic.Int
 	cmds, err := action.ParseShell(workspaceProbe)
 	require.NoError(t, err)
 	require.NoError(t, policy.RememberCommands(action.ShellTool, cmds, gate.ScopeExact))
-	handler := (&gate.Server{Gate: &gate.Gate{Policy: policy}}).Handler()
+	handler := (&gate.Server{Gate: &gate.Gate{Policy: policy}, Agents: contractAgents}).Handler()
 	dir := t.TempDir()
 	ln, err := gate.Listen(filepath.Join(dir, "sock"))
 	require.NoError(t, err)

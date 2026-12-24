@@ -43,7 +43,10 @@ type HookCall struct {
 }
 
 // Hooker is an adapter whose backend runs pao's gate hook before each tool
-// call, in the backend's own wire format.
+// call, in the backend's own wire format. The backend runs the hook in the
+// agent's environment, where the hook finds the agent's token in
+// EnvAgentToken: the gate asks for the agent the token belongs to. Neither
+// the hook's command nor its input names the agent.
 type Hooker interface {
 	// ParseHook reads the call the backend gave the hook on standard input.
 	ParseHook(r io.Reader) (HookCall, error)
