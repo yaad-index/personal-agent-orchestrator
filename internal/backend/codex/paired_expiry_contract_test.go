@@ -8,8 +8,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +26,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
+	egressproxy "github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
@@ -254,7 +257,7 @@ func (e *pairedExpiry) denialRoutes(t *testing.T, model http.Handler) map[string
 	chat, chatCA := egresstest.TunnelTLS(t, "chatgpt.com", model)
 	auth, authCA := egresstest.TunnelTLS(t, "auth.openai.com", e.issuerHandler(t))
 	roots := renewalRoots(t, chatCA, authCA)
-	routing := renewalRouting{issuer: auth, loopback: true, readerLookup: func() {
+	routing := renewalRouting{issuer: auth, readerLookup: func() {
 		// Hold the writer until the reader has tried renewal twice.
 		if e.refusals.Add(1) == 2 {
 			close(e.blocked)
@@ -266,4 +269,62 @@ func (e *pairedExpiry) denialRoutes(t *testing.T, model http.Handler) map[string
 		routes[name] = append(eg.Env, "SSL_CERT_FILE="+roots, "OPENAI_API_KEY=wrong-key")
 	}
 	return routes
+}
+
+func renewalRoots(t *testing.T, certs ...string) string {
+	t.Helper()
+	roots := filepath.Join(t.TempDir(), "roots")
+	var pem []byte
+	for _, path := range certs {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		pem = append(pem, data...)
+	}
+	require.NoError(t, os.WriteFile(roots, pem, 0600))
+
+	return roots
+}
+
+type renewalRouting struct {
+	issuer       string
+	readerLookup func()
+}
+
+// ADR 0125 makes public egress open by default. Only this fixture
+// has per-role routing. Never resolve a name or dial upstream on the host.
+func (r renewalRouting) open(t *testing.T, role, chat string) core.Egress {
+	t.Helper()
+	d := &egressproxy.Driver{Dir: t.TempDir()}
+	d.LookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		ip := "127.0.0.1" // PAO blocks inward addresses before dialing.
+		switch host {
+		case "chatgpt.com":
+			ip = "192.0.2.1"
+		case "auth.openai.com":
+			if role == "writer" {
+				ip = "192.0.2.2"
+			}
+			if role == "reader" {
+				r.readerLookup()
+			}
+		}
+		return []netip.Addr{netip.MustParseAddr(ip)}, nil
+	}
+	d.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		var local string
+		switch {
+		case addr == "192.0.2.1:443":
+			local = chat
+		case addr == "192.0.2.2:443" && role == "writer":
+			local = r.issuer
+		}
+		if local == "" {
+			return nil, fmt.Errorf("unexpected destination %q", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, local)
+	}
+	eg, err := d.Open(t.Context(), role, core.EgressPolicy{Open: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close(role)) })
+	return eg
 }

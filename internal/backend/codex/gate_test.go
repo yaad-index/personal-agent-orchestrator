@@ -11,10 +11,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 )
 
-const fixtureGateCommand = "PAO_AGENT_TOKEN=tok-worker PAO_GATE_SOCKET=/run/gate/sock /opt/pao hook --within=3s --backend=codex || exit 2"
-
-func fixtureGate() gateHook { return gateHook{command: fixtureGateCommand, timeout: 5} }
-
 func TestLaunchGate(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	p.Startup.Command += editOption + shellOption
@@ -36,39 +32,8 @@ func TestLaunchGate(t *testing.T) {
 	require.ErrorIs(t, err, backend.ErrNoHook)
 }
 
-const managedHookJSON = `{"eventName":"preToolUse","handlerType":"command","command":"` + fixtureGateCommand + `","matcher":".*","timeoutSec":5,"async":false,"enabled":true,"isManaged":true,"source":"system","sourcePath":"/etc/codex/requirements.toml","trustStatus":"managed"}`
-const managedGateJSON = `{"data":[{"cwd":"/work","errors":[],"warnings":[],"hooks":[` + managedHookJSON + `]}]}`
-
-func TestManagedGatePreflight(t *testing.T) {
-	const hook, good = managedHookJSON, managedGateJSON
-	require.True(t, fixtureGate().matches([]byte(good), "/work"))
-	require.False(t, fixtureGate().matches(nil, "/work"))
-	for _, tc := range []struct{ name, from, to string }{
-		{"missing", hook, ""},
-		{"extra", hook, hook + "," + hook},
-		{"modified", fixtureGateCommand, "true"},
-		{"disabled", `"enabled":true`, `"enabled":false`},
-		{"async", `"async":false`, `"async":true`},
-		{"unknown blocking", `"async":false,`, ""},
-		{"wrong event", "preToolUse", "postToolUse"},
-		{"partial matcher", ".*", "Read"},
-		{"timeout", `"timeoutSec":5`, `"timeoutSec":1`},
-		{"wrong directory", "/work", "/other"},
-		{"project", "system", "project"},
-		{"trust", "managed", "untrusted"},
-		{"error", `"errors":[]`, `"errors":[{}]`},
-		{"warning", `"warnings":[]`, `"warnings":["warning"]`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			raw := []byte(strings.Replace(good, tc.from, tc.to, 1))
-			require.True(t, json.Valid(raw))
-			require.False(t, fixtureGate().matches(raw, "/work"))
-		})
-	}
-}
-
 func TestSessionPolicyKeepsToolGate(t *testing.T) {
-	g := fixtureGate()
+	g := gateHook{command: "pao hook --backend=codex", timeout: 5}
 	start, ok := strings.CutPrefix(string(g.sessionPolicy()), string(g.policy()))
 	require.True(t, ok)
 	require.Equal(t, `[[hooks.SessionStart]]
@@ -95,35 +60,6 @@ type = "command"
 command = %s
 timeout = %d
 `, command, g.timeout)
-}
-
-// Require exactly one synchronous managed hook with the expected identity.
-func (gate gateHook) matches(raw json.RawMessage, work string) bool {
-	var result struct {
-		Data []struct {
-			Cwd              string
-			Errors, Warnings []json.RawMessage
-			Hooks            []struct {
-				EventName, HandlerType, Command, Matcher string
-				SourcePath, Source, TrustStatus          string
-				Enabled, IsManaged                       bool
-				Async                                    *bool
-				TimeoutSec                               int
-			}
-		}
-	}
-	if gate.command == "" || gate.timeout < 1 || json.Unmarshal(raw, &result) != nil || len(result.Data) != 1 {
-		return false
-	}
-	d := result.Data[0]
-	if d.Cwd != work || len(d.Hooks) != 1 || d.Errors == nil || d.Warnings == nil || len(d.Errors)+len(d.Warnings) != 0 {
-		return false
-	}
-	h := d.Hooks[0]
-	return h.EventName == "preToolUse" && h.HandlerType == "command" &&
-		h.Command == gate.command && h.Matcher == ".*" && h.TimeoutSec == gate.timeout &&
-		h.Async != nil && !*h.Async && h.Enabled && h.IsManaged && h.TrustStatus == "managed" &&
-		h.Source == "system" && h.SourcePath == "/etc/codex/requirements.toml"
 }
 
 // A native launch with a shared history gets one writable file mounted
