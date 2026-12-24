@@ -1,6 +1,6 @@
 # ADR 0124: Serialize temporary Codex workers per subscription
 
-**Status:** Proposed
+**Status:** Withdrawn (#800). The managed worker experiment ended before adoption. Configured Codex agents continue to use the interactive adapter.
 
 **Builds on:** [0123](0123-subscription-authorization-for-temporary-agents.md), 0122.
 **Relates to:** #596, #599, #624.

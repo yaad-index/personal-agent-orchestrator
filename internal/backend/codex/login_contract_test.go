@@ -134,7 +134,7 @@ func runConfiguredPair(t *testing.T, privateRight bool) {
 			require.NoFileExists(t, filepath.Join(p.Transcript.Path, "live", "auth.json"))
 		}
 		if i == 0 || p.LoginOwner == "" {
-			writeSubscription(t, p, key, workspace, false)
+			writeSubscription(t, p, key, workspace)
 		}
 		env := subscriptionTunnel(t, p, responses, m)
 		a := Adapter{}
@@ -143,7 +143,7 @@ func runConfiguredPair(t *testing.T, privateRight bool) {
 			if err != nil {
 				return "", nil, err
 			}
-			return m.wrap(t, p, l, pao, start), append(append(start.Env, env...), "PAO_AGENT_TOKEN="+name, "PAO_MCP_URL="+l.MCPURL, "GIT_ALLOW_PROTOCOL=file"), nil
+			return m.wrap(t, p, pao, start), append(append(start.Env, env...), "PAO_AGENT_TOKEN="+name, "PAO_MCP_URL="+l.MCPURL, "GIT_ALLOW_PROTOCOL=file"), nil
 		}))
 		launchReviewed(t, ctx, plane, driver, p, l)
 		sessions = append(sessions, func() { require.NoError(t, plane.Deliver(ctx, p, core.Message{Text: prompts[i]})) })

@@ -25,7 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
@@ -151,15 +150,12 @@ func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string,
 	return nil
 }
 
-func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace string, managed bool) {
+func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace string) {
 	t.Helper()
 	dir, err := loginHome(p)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	claims := fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q}}`, workspace)
-	if managed {
-		claims = fmt.Sprintf(`{"https://api.openai.com/auth":{"chatgpt_account_id":%q,"chatgpt_user_id":"fixture-owner"}}`, workspace)
-	}
 	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":"e30.%s.fixture","access_token":%q,"refresh_token":"synthetic","account_id":%q},"last_refresh":%q}`, base64.RawURLEncoding.EncodeToString([]byte(claims)), providerKey, workspace, time.Now().UTC().Format(time.RFC3339))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0600))
 }
@@ -170,7 +166,7 @@ func writeSubscription(t *testing.T, p core.Profile, providerKey, workspace stri
 func subscriptionEnv(t *testing.T, p core.Profile, providerKey, workspace string, responses http.Handler, modes *modeTrial) []string {
 	t.Helper()
 
-	writeSubscription(t, p, providerKey, workspace, modes != nil && modes.managed != nil)
+	writeSubscription(t, p, providerKey, workspace)
 
 	return subscriptionTunnel(t, p, responses, modes)
 }
@@ -239,7 +235,6 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	if mode == "workspace" || mode == "schedule" || limited || shared {
 		workspace = "11111111-1111-4111-8111-111111111111"
 	}
-	managed := modes != nil && modes.verify != nil
 	var connected, memorySeen, extracted atomic.Bool
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	var reports atomic.Int32
@@ -257,16 +252,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		}
 	}
 	agentToken := "fixture-agent"
-	if managed {
-		agentToken = agenttoken.New().Mint("probe")
-		// Only bootstrap discovery here. The real daemon must serve both
-		// list calls after replacing this listener.
-		mcp.AddTool(srv, &mcp.Tool{Name: "list_agents", Description: "List visible PAO agents"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
-			t.Error("discovery fixture received a tool call after shutdown")
-			return nil, nil, fmt.Errorf("offline")
-		})
-	}
-	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: !managed, JSONResponse: true})
+	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	if trial != nil {
 		handler = trial.Handler
 	}
@@ -379,9 +365,6 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			var req struct{ Model string }
 			// Keep native title requests out of the foreground tool sequence.
 			body := modelRequest(t, r)
-			if managed && strings.Contains(body, agentToken) {
-				t.Error("agent token appeared in the model request")
-			}
 			if err := json.Unmarshal([]byte(body), &req); err != nil {
 				t.Error(err)
 				w.WriteHeader(http.StatusBadRequest)
@@ -407,11 +390,6 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		}
 		if editing {
 			switch i := calls.Add(1); i {
-			case 9, 10, 11, 12, 13, 14:
-				if managed {
-					respondToRestart(w, i)
-					return
-				}
 			case -2:
 				writeEditCall(w, 10, "reference/forbidden")
 				return
@@ -471,9 +449,6 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	p, l := fixture(t, home)
 	if modes != nil {
 		p.Mode = modes.mode
-		if modes.managed != nil {
-			p.User = "alice"
-		}
 		p.AssignedHome = modes.assigned
 		l.MCPURL = server.URL + "/mcp"
 		p.Workdir = filepath.Join(home, "work")
@@ -608,21 +583,10 @@ class TestWork(unittest.TestCase):
         Path("project/result").write_text(Path("allowed").read_text())
 `
 			}
-			if managed {
-				script += fmt.Sprintf(`        with self.assertRaises(OSError):
-            Path(%q).read_bytes()
-`, filepath.Join(modes.nodeDir, "agent-tokens", p.Name))
-			}
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "test_work.py"), []byte(script), 0600))
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "Makefile"), []byte("test:\n\tpython3 -m unittest test_work\nchanged:\n\ttouch changed\n"), 0600))
 		}
 		sock := filepath.Join(t.TempDir(), "gate.sock")
-		if managed {
-			sock = filepath.Join(modes.nodeDir, "sock", "gate.sock")
-			dir := filepath.Join(modes.nodeDir, "agent-tokens")
-			require.NoError(t, os.Mkdir(dir, 0700))
-			require.NoError(t, os.WriteFile(filepath.Join(dir, p.Name), []byte(agentToken), 0600))
-		}
 		ln, err := gate.Listen(sock)
 		require.NoError(t, err)
 		g := &gate.Gate{Policy: policy}
@@ -658,17 +622,8 @@ class TestWork(unittest.TestCase):
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	ready := func(p core.Profile) bool { return a.Ready(p, l) }
-	if managed {
-		ready = func(core.Profile) bool {
-			return modes.verify(t, p, false)
-		}
-	}
 	plane := control.New(driver, control.WithReady(ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
-		var socket, lease string
-		if managed {
-			socket, lease = modes.managedSocket, modes.managedLease
-		}
-		s, err := a.command(p, l, socket, lease)
+		s, err := a.Command(p, l)
 		if reporting {
 			// This native server receives neither the node token nor its approval.
 			extra := ` -c 'mcp_servers.other={url="` + server.URL + `/other",required=true}'`
@@ -678,7 +633,7 @@ class TestWork(unittest.TestCase):
 			}
 		}
 		if err == nil && modes != nil {
-			s.Command = modes.wrap(t, p, l, pao, s)
+			s.Command = modes.wrap(t, p, pao, s)
 		}
 		return s.Command, append(append(s.Env, env...), "PAO_AGENT_TOKEN="+agentToken, "PAO_MCP_URL="+server.URL+"/mcp"), err
 	}))
@@ -690,12 +645,7 @@ class TestWork(unittest.TestCase):
 			t.Log(strings.ReplaceAll(pane, providerKey, "[redacted]"))
 		}
 	}()
-	if managed {
-		require.NoError(t, plane.Launch(ctx, p))
-		require.False(t, a.Ready(p, l), "the fixture must not create user-level trust")
-	} else {
-		launchReviewed(t, ctx, plane, driver, p, l)
-	}
+	launchReviewed(t, ctx, plane, driver, p, l)
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
 		// Native sessions may defer MCP initialization until the first prompt.
@@ -795,16 +745,6 @@ class TestWork(unittest.TestCase):
 				db, err := filepath.Glob(filepath.Join(p.Transcript.Path, "live", "memory-state", "state_*.sqlite"))
 				require.NoError(t, err)
 				require.NotEmpty(t, db)
-			}
-			if managed {
-				modes.closeMCP()
-				require.True(t, modes.verify(t, p, true), "gate and history after delivery")
-				require.Equal(t, int32(14), calls.Load(), "unexpected turn after failed adoption")
-				if modes.stopServer != nil {
-					modes.stopServer(t, p)
-					err := plane.Deliver(ctx, p, core.Message{Text: "after server exit"})
-					require.ErrorContains(t, err, "backend readiness check")
-				}
 			}
 		}
 		if p.Mode != core.ModePlan {
@@ -1174,28 +1114,6 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_%[1]d","object":"response","status":"completed"}}
 
 `, i, data)
-}
-
-func respondToRestart(w http.ResponseWriter, i int32) {
-	item := map[string]any{"call_id": fmt.Sprintf("restart_%d", i)}
-	switch i {
-	case 9, 12:
-		item["type"] = "tool_search_call"
-		item["execution"] = "client"
-		item["arguments"] = map[string]string{"query": "list_agents"}
-	case 10, 13:
-		item["type"] = "function_call"
-		item["namespace"] = "mcp__pao"
-		item["name"] = "list_agents"
-		item["arguments"] = "{}"
-	case 11:
-		writeFixtureReply(w, "adopted reply")
-		return
-	case 14:
-		writeFixtureReply(w, "resumed reply")
-		return
-	}
-	writeToolItem(w, i, item)
 }
 
 func launchReviewed(t *testing.T, ctx context.Context, plane *control.Plane, driver *tmux.Driver, p core.Profile, l backend.Launch) {
