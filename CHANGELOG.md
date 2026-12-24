@@ -4,6 +4,20 @@
 
 - Configured Codex agents can opt into native memory with `--enable memories`. Existing agents keep memory disabled. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.22.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.21.0...pao-v0.22.0) (2026-12-24)
+
+
+### Features
+
+* a channel's owner steers it, and only the owner binds to it (ADR-0128, part 1) ([#796](https://github.com/yaad-index/personal-agent-orchestrator/issues/796)) ([f80499d](https://github.com/yaad-index/personal-agent-orchestrator/commit/f80499d9b8949215222b4a0a537aed441501eab3))
+* a known person claims an open channel, and a new owner clears the old one's bindings (ADR-0128, part 2) ([#797](https://github.com/yaad-index/personal-agent-orchestrator/issues/797)) ([8554f99](https://github.com/yaad-index/personal-agent-orchestrator/commit/8554f99c4946a7b46ca571d5ff326c305440ea4a))
+* every agent runs sandboxed where the node can, whatever its mode ([#799](https://github.com/yaad-index/personal-agent-orchestrator/issues/799) S1+S2) ([#812](https://github.com/yaad-index/personal-agent-orchestrator/issues/812)) ([42b6a15](https://github.com/yaad-index/personal-agent-orchestrator/commit/42b6a15282d2e29c9acdc0a776387ddd339da7b0))
+
+
+### Bug Fixes
+
+* an agent whose home is hidden finds its tag folders there too ([#810](https://github.com/yaad-index/personal-agent-orchestrator/issues/810)) ([f3ed905](https://github.com/yaad-index/personal-agent-orchestrator/commit/f3ed90586046d68d97608a1d1c35d604acee47a4)), refs [#629](https://github.com/yaad-index/personal-agent-orchestrator/issues/629)
+
 ## [0.21.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.20.0...pao-v0.21.0) (2026-12-23)
 
 
