@@ -531,12 +531,17 @@ type countingOneOffs struct {
 	*fakeOneOffs
 	mu     sync.Mutex
 	spawns int
+	gate   chan struct{} // when set, a spawn waits for it to be closed
 }
 
 func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
 	c.mu.Lock()
 	c.spawns++
+	gate := c.gate
 	c.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
 	return c.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, tags)
 }
 
@@ -818,8 +823,14 @@ func TestAYoungerTaskDoesNotTakeWhatAnOlderOneWaitsOutFor(t *testing.T) {
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
 	older := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, older.ID) })
+	clockMu.Lock()
+	clock = clock.Add(time.Second)
+	clockMu.Unlock()
 	younger := create(t, s, access.Operator, "r")
 	o.mu.Lock()
 	o.spawnErr = nil
@@ -831,4 +842,70 @@ func TestAYoungerTaskDoesNotTakeWhatAnOlderOneWaitsOutFor(t *testing.T) {
 	assert.Empty(t, get(t, s, younger.ID).Assignee, "the older task is first in line while it waits")
 	assert.Contains(t, last(get(t, s, younger.ID)).Text, older.ID)
 	assert.Equal(t, 1, c.count())
+}
+
+// The older task keeps its place through its retry and while that retry is in
+// flight: a younger task cannot start until the older claim resolves.
+func TestAnOlderTaskKeepsItsPlaceThroughItsRetry(t *testing.T) {
+	fleet := &fakeFleet{}
+	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	c := &countingOneOffs{fakeOneOffs: o}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	d.OneOffs = c
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
+	older := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, older.ID) })
+	clockMu.Lock()
+	clock = clock.Add(time.Second)
+	clockMu.Unlock()
+	younger := create(t, s, access.Operator, "r")
+
+	// Past the deadline, the older retry is blocked in flight.
+	gate := make(chan struct{})
+	c.mu.Lock()
+	c.gate = gate
+	c.mu.Unlock()
+	clockMu.Lock()
+	clock = clock.Add(unavailableWait(1) + time.Second)
+	clockMu.Unlock()
+	passUntil(t, d, func() bool { return c.count() == 2 && d.inFlight(d.spawning, older.ID) })
+	for range 5 {
+		d.Pass(context.Background())
+	}
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 2, c.count(), "the younger task does not spawn while the older claim is unresolved")
+	assert.Empty(t, get(t, s, younger.ID).Assignee)
+
+	// The claim resolves, and the older task takes the folder first.
+	o.mu.Lock()
+	o.spawnErr = nil
+	o.mu.Unlock()
+	close(gate)
+	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" })
+	assert.Equal(t, "writer-a", get(t, s, older.ID).Assignee, "the older task took the first claim")
+}
+
+func TestAGenuineSpawnErrorEndsTheWaitOnAHeldResource(t *testing.T) {
+	fleet := &fakeFleet{}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: fmt.Errorf("%w: folder held", core.ErrUnavailable)}
+	c := &countingOneOffs{fakeOneOffs: o}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	d.OneOffs = c
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
+	older := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, older.ID) })
+	require.NotEmpty(t, d.waitingRecipe(older.ID))
+	o.mu.Lock()
+	o.spawnErr = errors.New("boom")
+	o.mu.Unlock()
+	clockMu.Lock()
+	clock = clock.Add(unavailableWait(1) + time.Second)
+	clockMu.Unlock()
+	passUntil(t, d, func() bool { return c.count() == 2 && !d.inFlight(d.spawning, older.ID) })
+	assert.Empty(t, d.waitingRecipe(older.ID), "a genuine failure no longer reserves the recipe")
 }

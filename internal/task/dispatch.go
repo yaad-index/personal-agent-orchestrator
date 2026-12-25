@@ -235,6 +235,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		}
 		return open[i].ID < open[j].ID
 	})
+	d.forgetUnavailable(open)
 	candidates := d.Fleet.Candidates()
 	// queued are the recipes an older task is waiting out a held resource to
 	// start a one-off from: a younger task does not take it ahead of that one.
@@ -251,6 +252,14 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				continue
 			}
 			running[t.Trigger] = t.ID
+		}
+		// A task waiting out a held resource keeps its place in line for the
+		// recipe whether it is backing off, starting again or about to: a
+		// younger task does not take the recipe's one-off from under it.
+		if recipe := d.waitingRecipe(t.ID); recipe != "" {
+			if _, ok := queued[recipe]; !ok {
+				queued[recipe] = t.ID
+			}
 		}
 		// The set read before the tasks: a one-off that finished starting
 		// since has its task assigned, which the list read may not show, and
@@ -271,9 +280,6 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			if recipe != "" && d.spawnHeld(t.ID) {
 				// Its last one-off failed to start: it waits out the retry,
 				// so a refused spawn is not asked about on every pass.
-				if d.unavailableFor(t.ID) {
-					queued[recipe] = t.ID
-				}
 				continue
 			}
 			if first, ok := queued[recipe]; recipe != "" && ok && first != t.ID {

@@ -86,11 +86,32 @@ func unavailableWait(n int) time.Duration {
 	return min(w, unavailableCeiling)
 }
 
-// unavailableFor reports whether task id waits on a resource that is held.
-func (d *Dispatcher) unavailableFor(id string) bool {
+// waitingRecipe is the recipe task id waits to start a one-off from because
+// what it needs is held, or "" if it does not wait on that.
+func (d *Dispatcher) waitingRecipe(id string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.unavailable[id] > 0
+	if d.unavailable[id] == 0 {
+		return ""
+	}
+	return d.unavailableRecipe[id]
+}
+
+// forgetUnavailable drops the waiting state of tasks that are no longer open
+// and unassigned, such as one cancelled while it waited.
+func (d *Dispatcher) forgetUnavailable(open []Task) {
+	live := make(map[string]bool, len(open))
+	for _, t := range open {
+		live[t.ID] = true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id := range d.unavailable {
+		if !live[id] {
+			delete(d.unavailable, id)
+			delete(d.unavailableRecipe, id)
+		}
+	}
 }
 
 // pickRecipe chooses the recipe to start a one-off from for t, or says why
@@ -275,6 +296,12 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 		return
 	}
 	if err != nil {
+		// A genuine failure ends the wait on a held resource, so its own
+		// retry does not hold up other tasks that want the recipe.
+		d.mu.Lock()
+		delete(d.unavailable, id)
+		delete(d.unavailableRecipe, id)
+		d.mu.Unlock()
 		why := fmt.Sprintf("a one-off from recipe %s could not be started: %v", recipe, err)
 		if n, failed := d.attemptFailed(ctx, id, "", why); !failed {
 			d.mu.Lock()
