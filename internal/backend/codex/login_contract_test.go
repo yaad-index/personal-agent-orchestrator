@@ -41,7 +41,7 @@ func runConfiguredPair(t *testing.T, privateRight bool) {
 	}
 	home := t.TempDir()
 	_, _, native := npmFixture(t, home)
-	require.NoError(t, exec.Command("cp", bin, native).Run())
+	copyCodexPair(t, bin, native)
 	pao := filepath.Join(t.TempDir(), "pao")
 	output, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
 	require.NoError(t, err, string(output))

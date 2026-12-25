@@ -141,7 +141,7 @@ func (Adapter) SessionBinds(p core.Profile, userHome string) ([]string, []string
 	home := filepath.Join(p.Transcript.Path, "live")
 	ro := []string{filepath.Join(home, "hooks.json")}
 	if path, err := homeExecutable(userHome); err == nil && path != "" && inHome(userHome, path) {
-		ro = append(ro, path)
+		ro = append(ro, path, codeHost(path))
 	}
 	rw := []string{home}
 	if usesServiceLogin(p) {

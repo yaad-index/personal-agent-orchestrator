@@ -49,12 +49,26 @@ func TestHomeNPM(t *testing.T) {
 	require.Equal(t, unrelated, resolved)
 	require.NoError(t, os.Remove(native))
 	require.NoError(t, os.WriteFile(native, nil, 0700))
+	host := codeHost(native)
+	for _, setup := range []func() error{
+		func() error { return nil },
+		func() error { return os.Symlink(unrelated, host) },
+		func() error { return os.WriteFile(host, nil, 0600) },
+	} {
+		require.NoError(t, setup())
+		_, err = a.Command(p, l)
+		require.ErrorContains(t, err, "codex-code-mode-host")
+		_, ro := a.SessionBinds(p, l.Home)
+		require.NotContains(t, ro, host)
+		_ = os.Remove(host)
+	}
+	require.NoError(t, os.WriteFile(host, nil, 0700))
 	p.Startup.Command += editOption + shellOption
 	start, err := a.Command(p, l)
 	require.NoError(t, err)
 	require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+" --model")
 	_, ro := a.SessionBinds(p, l.Home)
-	require.Equal(t, []string{filepath.Join(p.Transcript.Path, "live/hooks.json"), native}, ro)
+	require.Equal(t, []string{filepath.Join(p.Transcript.Path, "live/hooks.json"), native, host}, ro)
 	_, ro = a.SessionBinds(p, t.TempDir())
 	require.Len(t, ro, 1)
 	other := filepath.Join(filepath.Dir(native), "../../other/bin/codex")
@@ -69,6 +83,7 @@ func TestHomeNPMHoisted(t *testing.T) {
 	_, _, native := npmFixture(t, l.Home)
 	hoisted := strings.Replace(native, "/codex/node_modules/@openai/", "/", 1)
 	require.NoError(t, os.MkdirAll(filepath.Dir(hoisted), 0700))
+	require.NoError(t, os.WriteFile(codeHost(hoisted), nil, 0700))
 	require.NoError(t, os.WriteFile(hoisted, nil, 0700))
 	a := Adapter{}
 	start, err := a.Command(p, l)
@@ -84,13 +99,15 @@ func TestHomeNPMHoisted(t *testing.T) {
 func TestHomeStandalone(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	t.Setenv("PATH", l.Home)
-	require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex"), nil, 0700))
+	native := filepath.Join(l.Home, "codex")
+	require.NoError(t, os.WriteFile(native, nil, 0700))
+	require.NoError(t, os.WriteFile(codeHost(native), nil, 0700))
 	a := Adapter{}
 	start, err := a.Command(p, l)
 	require.NoError(t, err)
-	require.Contains(t, start.Command, "exec codex --model")
+	require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+" --model")
 	_, ro := a.SessionBinds(p, l.Home)
-	require.Equal(t, []string{filepath.Join(p.Transcript.Path, "live/hooks.json")}, ro)
+	require.Equal(t, []string{filepath.Join(p.Transcript.Path, "live/hooks.json"), native, codeHost(native)}, ro)
 }
 
 func TestHomeNPMAlias(t *testing.T) {
@@ -99,6 +116,7 @@ func TestHomeNPMAlias(t *testing.T) {
 	require.NoError(t, os.Symlink(real, alias))
 	p, l := fixture(t, alias)
 	link, _, native := npmFixture(t, real)
+	require.NoError(t, os.WriteFile(codeHost(native), nil, 0700))
 	require.NoError(t, os.WriteFile(native, nil, 0700))
 	for _, dir := range []string{filepath.Dir(link), filepath.Join(alias, "bin")} {
 		t.Setenv("PATH", dir)

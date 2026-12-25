@@ -206,10 +206,6 @@ cli_auth_credentials_store = "file"`
 			provider += fmt.Sprintf("\nforced_chatgpt_workspace_id = %q", p.WorkspaceID)
 		}
 		launch += native
-		if p.LoginOwner != "" {
-			// Each interactive CLI must use its own PAO hook, environment and MCP settings.
-			launch += " --no-daemon"
-		}
 		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && { " + cli + chatLogin + native + ` login status >/dev/null 2>&1 || {
   status=$?
   mkdir "$CODEX_HOME/` + loginFailed + `"
@@ -295,6 +291,7 @@ approval_policy = %q
 web_search = "disabled"
 %s
 [features]
+code_mode_host = true
 shell_tool = %t
 %s
 [projects.%q]
@@ -321,7 +318,7 @@ trust_level = "trusted"
 	// Keep the gate and credential checks identical with either source of
 	// MCP settings. The bearer itself is supplied only at execution time.
 	preflight := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}"`, prepare, backend.EnvAgentToken, backend.EnvMCPURL)
-	base := preflight + " &&\nexec " + launch + " --strict-config --no-alt-screen"
+	base := preflight + " &&\nexec " + launch + " --no-daemon --strict-config --no-alt-screen"
 	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
 	start := backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}
 
@@ -447,6 +444,9 @@ func homeExecutable(home string) (string, error) {
 		return "", nil
 	}
 	real, err := filepath.EvalSymlinks(path)
+	if err == nil && filepath.Base(real) == "codex" && inHome(home, real) {
+		return withCodeHost(real)
+	}
 	if err != nil || !strings.HasSuffix(real, "/@openai/codex/bin/codex.js") ||
 		(!inHome(home, path) && !inHome(home, real)) {
 		return "", nil
@@ -469,6 +469,20 @@ func homeExecutable(home string) (string, error) {
 	}[runtime.GOARCH]
 	if target == "" || !strings.HasSuffix(binary, target) {
 		return "", errors.New("unexpected Codex npm platform executable; install the native Linux CLI")
+	}
+	return withCodeHost(binary)
+}
+
+// Use only the companion shipped beside this CLI. A PATH lookup could
+// select a different release, and a symlink could expose another home file.
+func codeHost(binary string) string {
+	return filepath.Join(filepath.Dir(binary), "codex-code-mode-host")
+}
+
+func withCodeHost(binary string) (string, error) {
+	fi, err := os.Lstat(codeHost(binary))
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0111 == 0 {
+		return "", fmt.Errorf("install the complete Codex package: expected an executable codex-code-mode-host beside %s", binary)
 	}
 	return binary, nil
 }

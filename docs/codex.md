@@ -29,9 +29,13 @@ pao config check pao.yaml
 
 Install any missing [node prerequisites](getting-started.md#what-a-node-needs)
 and the [Codex CLI](https://developers.openai.com/codex/cli/). The
-[native tests](design/runtime-tests.md) used Codex 0.179.0. If the CLI
-is installed under the service user's home through npm, keep the platform
-binary installed alongside the launcher.
+[native tests](design/runtime-tests.md) used Codex 0.179.0. Install the complete
+CLI package (for example, `npm install -g @openai/codex@0.179.0`). Keep
+`codex-code-mode-host` beside the native `codex` executable from the same
+release. On Linux, pao makes both executables available read-only inside
+the confined home and enables `features.code_mode_host`. Shell access still
+requires the profile to opt in. Each agent runs in embedded mode
+(`--no-daemon`) so its launch overrides apply to its own session.
 
 The example assumes the pao owner is `alice`. Leave the working directory
 blank to let pao create the agent home on first launch. For an existing

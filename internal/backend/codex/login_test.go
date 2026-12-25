@@ -3,6 +3,7 @@ package codex
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -34,7 +35,7 @@ func TestServiceLogin(t *testing.T) {
 		for range 2 {
 			start, err := a.Command(q, l)
 			require.NoError(t, err)
-			require.Contains(t, start.Command, "--no-daemon")
+			require.Equal(t, 1, strings.Count(start.Command, "--no-daemon"))
 			require.NotContains(t, start.Command, "synthetic-login")
 			require.Equal(t, []string{"CODEX_HOME=" + live}, start.Env)
 			require.Empty(t, a.LoginIssue(q))
@@ -160,7 +161,7 @@ func TestRecipeLoginLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, start.Project)
 		require.NotNil(t, start.Project.Policy)
-		require.Contains(t, start.Project.Command, "--no-daemon")
+		require.Equal(t, 1, strings.Count(start.Project.Command, "--no-daemon"))
 		require.False(t, a.Ready(p, l))
 		l.PolicyMounted = func(want backend.SystemPolicy) bool {
 			return want.Path == start.Project.Policy.Path && string(want.Data) == string(start.Project.Policy.Data)

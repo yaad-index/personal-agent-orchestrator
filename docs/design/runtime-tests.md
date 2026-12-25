@@ -48,7 +48,8 @@ CLI is absent. The interactive tests also skip without tmux.
 go test -tags contract -count=1 -v -run '^TestContract$' ./internal/backend/codex
 ```
 
-On Linux, set `PAO_TEST_CODEX_BIN` to an absolute native executable and run
+On Linux, set `PAO_TEST_CODEX_BIN` to the absolute path of the native `codex`
+executable beside its matching `codex-code-mode-host`. Run
 `go test -tags contract,spike -count=1 -run "^TestConfinedNPM$" ./internal/backend/codex`
 to check the npm layout under the auto and skip home mask. This runs the
 native login check with synthetic credentials and adds `--version` to the

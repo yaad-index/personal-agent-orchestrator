@@ -14,6 +14,12 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 )
 
+func copyCodexPair(t *testing.T, bin, native string) {
+	t.Helper()
+	require.NoError(t, exec.Command("cp", bin, native).Run())
+	require.NoError(t, exec.Command("cp", codeHost(bin), codeHost(native)).Run())
+}
+
 func TestConfinedNPM(t *testing.T) {
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
 	if bin == "" {
@@ -24,7 +30,7 @@ func TestConfinedNPM(t *testing.T) {
 	require.NoError(t, err, string(out))
 	p, l := fixture(t, t.TempDir())
 	link, launcher, native := npmFixture(t, l.Home)
-	require.NoError(t, exec.Command("cp", bin, native).Run())
+	copyCodexPair(t, bin, native)
 	neighbor := filepath.Join(filepath.Dir(native), "private")
 	require.NoError(t, os.WriteFile(neighbor, nil, 0600))
 	p.Startup.Command = "codex" + chatLogin + editOption + shellOption
@@ -36,7 +42,11 @@ func TestConfinedNPM(t *testing.T) {
 	require.NoError(t, err)
 	rw, ro := a.SessionBinds(p, l.Home)
 	spec := confine.Spec{Socket: filepath.Join(t.TempDir(), "unused"), Mask: []string{l.Home}, Keep: rw, ReadOnly: append([]string{link, filepath.Dir(launcher)}, ro...)}
-	check := "test ! -e " + backend.ShellQuote(neighbor) + " && test ! -w " + backend.ShellQuote(native) + " && "
+	check := "test ! -e " + backend.ShellQuote(neighbor) + " && "
+	for _, file := range []string{native, codeHost(native)} {
+		q := backend.ShellQuote(file)
+		check += "test -x " + q + " && test ! -w " + q + " && "
+	}
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", confine.PaneCommand(pao, spec, check+start.Command+" --version"))
 	cmd.Dir = p.Workdir
 	cmd.Env = append(start.Env, "HOME="+l.Home, "PATH="+os.Getenv("PATH"), backend.EnvAgentToken+"=fixture", backend.EnvMCPURL+"=http://127.0.0.1:1")
@@ -54,7 +64,7 @@ func TestConfiguredModes(t *testing.T) {
 	t.Run("report-assigned", func(t *testing.T) {
 		home := t.TempDir()
 		_, _, native := npmFixture(t, home)
-		require.NoError(t, exec.Command("cp", bin, native).Run())
+		copyCodexPair(t, bin, native)
 		runConfiguredCLI(t, "report", nil, &modeTrial{mode: core.ModeAuto, assigned: true, home: home})
 	})
 	for _, tc := range []modeTrial{
@@ -72,7 +82,7 @@ func TestConfiguredModes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			_, _, native := npmFixture(t, home)
-			require.NoError(t, exec.Command("cp", bin, native).Run())
+			copyCodexPair(t, bin, native)
 			tc.home = home
 			runConfiguredCLI(t, "shell", nil, &tc)
 		})

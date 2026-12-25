@@ -271,13 +271,14 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	start, err := table.Command(p, l)
 	require.NoError(t, err)
 	require.NotContains(t, start.Command, "--sandbox")
-	for _, flag := range []string{"default_permissions=pao", "features.shell_tool=true", "features.hooks=true", "features.unified_exec_tty=false", "shell_environment_policy.inherit=core", "features.shell_snapshot=false", "features.shell_snapshot_v2=false", "allow_login_shell=false"} {
+	for _, flag := range []string{"--no-daemon", "default_permissions=pao", "features.shell_tool=true", "features.hooks=true", "features.unified_exec_tty=false", "shell_environment_policy.inherit=core", "features.shell_snapshot=false", "features.shell_snapshot_v2=false", "allow_login_shell=false"} {
 		require.Contains(t, start.Command, flag)
 	}
 	home := filepath.Join(p.Transcript.Path, "live")
 	path := filepath.Join(home, "config.toml")
 	cfg, err := os.ReadFile(path)
 	require.NoError(t, err)
+	require.Contains(t, string(cfg), "code_mode_host = true")
 	require.Contains(t, string(cfg), `":minimal" = "read"`)
 	require.Contains(t, string(cfg), `"`+p.Workdir+`" = "write"`)
 	require.Contains(t, string(cfg), `"`+exe+`" = "read"`)
