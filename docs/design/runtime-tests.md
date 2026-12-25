@@ -6,6 +6,7 @@ sockets. They run in the default race suite. No CLI installation or account
 is needed for this group.
 
 ```sh
+go test -race -count=1 ./internal/backend/builtin
 go test -race -count=1 -v \
   -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestProvisionedDriverSettings|TestRecipeMasks|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
   ./internal/daemon ./internal/egress ./cmd/pao

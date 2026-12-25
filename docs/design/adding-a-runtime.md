@@ -1,66 +1,87 @@
 # Adding a coding-agent runtime
 
+Start with the [shared harness contract](../../internal/backend/builtin/contract_test.go).
+Each entry in [builtin.Table](../../internal/backend/builtin/builtin.go) needs
+one matching contract. A new CLI supplies an adapter, transcripts, native
+fixtures and operator guidance. The [node runtime](../../internal/daemon/runtime.go)
+owns session control, token issuance, delivery, adoption and output following.
+
 Read [ADR 0122](../../adr/0122-agent-runtime-through-the-backend-adapter.md)
-and trace one launch through [nodeRuntime](../../internal/daemon/runtime.go).
-The node implements [core.AgentRuntime](../../internal/core/runtime.go).
-It owns the session, tokens, policy, adoption, delivery and output follower.
-Keep the existing control plane and tmux driver. A new CLI supplies an
-adapter and its transcript format.
+and [ADR 0077](../../adr/0077-only-a-backends-adapter-knows-its-backend.md)
+before adding an interface. Keep backend names inside the adapter package
+and the built-in table. The node receives its adapters through the injected
+`backend.Table`.
 
-## 1. Establish what the CLI can enforce
+## 1. Observe the CLI in a disposable home
 
-Use a disposable home and workdir. Record the CLI version, interactive
-command, ready prompt, blocking menus, native tool events and where two
-simultaneous sessions write their results. Check what happens when the
-hook is missing, denied, times out or crashes. Verify which settings,
-project files, plugins, credentials and memories it loads. Limit supported
-profiles to combinations you can enforce. Never accept a trust prompt on
-behalf of the operator without an explicit trust policy.
+Record the CLI version, interactive command, ready prompt and blocking
+menus. Start two sessions. Identify each session's primary transcript and
+check what happens after a restart. Capture a sanitized assistant message,
+a tool call and any budget reports. Remove tokens, user paths and account
+identifiers from fixtures.
 
-## 2. Implement the adapter
+Check which user and project settings, hooks, plugins, credentials, skills
+and memories the CLI loads. Exercise missing hooks, denials, timeouts and
+crashes. Reject a profile if the CLI cannot enforce its requested limits.
+Trust prompts require an explicit policy.
+
+## 2. Register the adapter and declare its contract
 
 Create a package under `internal/backend/` with a stable `Name` and an
-`Adapter`. See [the launch contract](../../internal/backend/backend.go)
-and [capability interfaces](../../internal/backend/parts.go). Add compile-time
-interface checks such as `var _ backend.Adapter = Adapter{}`.
+`Adapter`. Implement [backend.Adapter](../../internal/backend/backend.go)
+and add `yourpackage.Name: yourpackage.Adapter{},` to `builtin.Table`.
+Use `Isolates` for categories the CLI can exclude, `Owned` for conflicting
+startup options and `Command` for the effective launch. Validate templates
+and resolved instances through `ProfileChecker`.
 
-| Interface | Implementation |
+Add a fixture keyed by that same name to `contracts`. Run the following
+checks as you implement the [capability interfaces](../../internal/backend/parts.go).
+
+```sh
+go test -count=1 -v ./internal/backend/builtin -run 'TestHarness|TestHookIdentityByToken'
+```
+
+| Case | What to supply |
 |---|---|
-| `backend.Adapter` | `Isolates` lists categories you can exclude. `Owned` identifies conflicting startup options. `Command` translates the resolved profile and launch into a `backend.Start`. |
-| `backend.ProfileChecker` | Validate templates and resolved instances, including the transcript path once the workdir is known. Recheck effective requirements at launch. |
-| `backend.Hooker` | Parse native calls into pao actions and encode the decision in the CLI's format. Reject unknown actions. Install the supplied hook and fail closed on errors. |
-| `backend.Transcripter` | Return the format, a reader producing normalized `core.Entry` values and a directory for the agent editor. Match the reader's format to the template. |
-| `backend.TranscriptBinder`, `core.TranscriptLocator` | If needed, reserve the instance before following and resolve its unique live source on the reader. A missing first record can wait. Refuse ambiguous ownership. |
-| `backend.Prompter`, `backend.Readiness` | Describe startup menus and any prerequisite beyond the pane pattern. Readiness is checked on adoption too. |
-| `backend.ToolDisabler`, `backend.Egresser` | Declare tool exclusions only if enforced. Report required provider hosts for egress. |
-| `backend.ContextReporter`, `backend.StatusLiner`, `backend.Meterer` | Add context, status and account readings independently when supported. Keep them separate from conversation output. |
+| Isolation | Declare required categories in `mustInherit` and prohibited ones in `cannotInherit`. The test tries each category both ways and checks it against `Isolates` and the profile validator. |
+| Tools | Choose a tool to keep and another to disable. Set `rejectsAll` if disabling everything is unsupported. Declare tools needed to reach PAO in `PaoNeeds`. Verify effective exclusions at native launch too. |
+| Transcript | Set `format` and provide one native `message` record that reads as an assistant reply containing `hello`. Register the reader and directory through `Transcripter`. |
+| Budget | For each reported meter, provide a native status or transcript record with 35% weekly usage and 20% five-hour usage. For a weekly-only plan, set `weeklyOnly` and omit the short window. Leave the map empty for an unmetered CLI. |
+| Home | Set `homeEnv` and the minimal startup command. Provide a `HarnessHomer` or bind the session home at launch. Set `workdirRefusal` to the expected error text if a second agent must be refused the same directory. |
+| Gate | Implement `Hooker`. Exercise the real PAO hook with valid, missing and contradictory identities. If the CLI uses a different event or decision format, supply its native fixture in the [hook test](../../internal/backend/builtin/hook_test.go). |
 
-Use the supplied MCP server, URL and token environment references.
-Keep credentials out of argv, generated settings and diagnostics. Inspect
-`Keeper`, `Homer`, `SessionHomer` and `Hider` for directories the runtime
-must preserve, mount or hide. Verify confined and unconfined behavior.
-Reject unsupported login delivery, memory mounts or provisioned workdirs.
+Keep credentials out of arguments, generated settings and diagnostics.
+Use the MCP server and token environment references from the launch.
+Declare paths to preserve, mount or hide through `Keeper`, `Homer`,
+`SessionHomer` and `Hider`. Check provisioned workdirs independently of
+configured homes. A recipe needs confined settings and a gate that can
+be verified on every adoption.
 
-Use [Claude Code](../../internal/backend/claudecode/adapter.go) for a
-settings-driven launch and [Codex](../../internal/backend/codex/adapter.go)
-for a private home with a session-specific transcript. Deliver prompts
-through tmux and read replies from transcripts. Bind live output, replay,
-context and cleanup to the same source.
+## 3. Check behavior across sessions
 
-## 3. Register and verify
-
-Import the package in [builtin.Table](../../internal/backend/builtin/builtin.go)
-and add `yourpackage.Name: yourpackage.Adapter{},` to the table. The node
-discovers readers and other capabilities by interface. Keep backend names
-and CLI-specific branches out of the daemon, core and UI.
+Deliver through tmux and bind live output, replay, context and cleanup to
+the same transcript. Use `TranscriptBinder` and `core.TranscriptLocator`
+where necessary. A missing first record can wait. Ambiguous ownership
+must block delivery. Use `Prompter` and `Readiness` for requirements beyond
+the pane pattern.
 
 Add a mixed-node fixture and native gate cases following the
 [conformance guide](runtime-tests.md). Check a live daemon restart with
 two sessions and confirm failures leave other agents untouched. Include
-an opt-in smoke test for the installed CLI. Run the default checks from
-the repository root.
+an opt-in smoke test for the installed CLI.
+
+## 4. Publish the comparison and setup instructions
+
+Add a linked title and workflow notes for the adapter in the
+[comparison declarations](../../internal/backend/builtin/comparison_test.go).
+The generator combines these operator notes with the tested caveats,
+meter windows and reader formats. It replaces only the marked table in
+[Compare workflows](../multi-runtime.md#compare-workflows). An ordinary
+test run fails if the checked-in table is stale.
 
 ```sh
+go generate ./internal/backend/builtin
+git diff -- docs/multi-runtime.md
 go build ./...
 go vet ./...
 gofmt -l .
@@ -68,7 +89,7 @@ golangci-lint run
 go test -race ./...
 ```
 
-Add the template, credential setup, restrictions and recovery steps to
-the [operator guide](../multi-runtime.md). Extend
-`TestDocumentedRuntimeUpgrade` in [the CLI tests](../../cmd/pao/main_test.go)
-so the published files load alongside the existing profiles.
+Document the template, credential setup, restrictions and recovery steps
+outside the generated section. Extend `TestDocumentedRuntimeUpgrade` in
+[the CLI tests](../../cmd/pao/main_test.go) so the published files load
+alongside the existing profiles.

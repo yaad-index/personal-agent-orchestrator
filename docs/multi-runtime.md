@@ -7,20 +7,25 @@ chat, scheduled tasks and an attachable tmux pane. If each task needs
 a fresh checkout, use a recipe. Adding the Codex template
 below leaves existing Claude Code logins, recipes and gate rules in place.
 
+<!-- BEGIN generated harness comparison -->
+
 | Workflow | [Claude Code](claude-code.md) | [Codex with ChatGPT](codex.md) |
 |---|---|---|
 | Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Sign in separately per home or [choose the service login](codex.md#share-your-native-login) for individual agents on the same account. |
-| Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders). | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. |
+| Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders). | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. Each agent needs a separate workdir. |
 | Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | For configured agents, review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
 | Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Commands run offline. |
 | Schedule an existing agent | Use an account with enough budget headroom. | [Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows. |
 | Start a temporary agent | [Recipes](agents.md#recipes) support manual launches and scheduled one-offs, including checkout attachments and harvests. | [Read-only reviewers](codex.md#read-only-recipes) use a shared ChatGPT login and a managed gate in a confined workspace. |
 | Grant tools and skills | Tags grant tools and list skills in the agent's instructions. | Tags also apply. Allow [skill file reads](#read-tag-skills-in-a-configured-workspace) for the skills listed in `AGENTS.md`. |
 | Carry memory between tasks | A [memory folder](permissions.md#a-memory-folder) can persist native auto-memory across disposable agents. | Configured agents can opt into [native memory](codex.md#native-memory) with `--enable memories`, privately or with a writable memory tag. Tested summary reuse across agents and extraction after restart. |
-| Isolate settings | The starter template requests isolation across all five inheritance categories. | The template inherits instructions, MCP, skills and settings. Review those sources before launch. |
-| Restrict built-in tools | Pao retains `ToolSearch` even with `tools.disable: all`. Move any custom `--tools` startup option into [template settings](agents.md#turning-an-agents-own-tools-off). | [Keep only the patch tool](#exclude-codex-tools) with `tools.keep: [apply_patch]`. Pao rejects `disable: all` because it cannot remove that tool. The default profile is read-only. Web search stays disabled. |
-| Compact context | Use the [compaction policy](agents.md#compacting-an-agent) with `reader: claude-code` and `/compact`. | Use `reader: codex` and `/compact`. Set the window for the selected model and account. |
-| Follow a conversation | Pao reads project JSONL transcripts. | Pao needs one identifiable primary conversation once transcripts appear. An ambiguous selection blocks delivery and adoption. Relaunch excludes previous sessions from delivery and keeps them for extraction only when memory is enabled in the same folder. |
+| Isolate settings | All inheritance categories can be excluded. Cannot inherit `mcp`. | Must inherit `instructions`, `mcp`, `skills`, `settings`. Review these sources before launch. |
+| Restrict built-in tools | Use `tools.keep: [Read]` or `tools.disable: [Write]`. Even `tools.disable: all` retains `ToolSearch`. Move any custom `--tools` startup option into [template settings](agents.md#turning-an-agents-own-tools-off). | Use `tools.keep: [apply_patch]` or `tools.disable: [view_image]`. PAO rejects `tools.disable: all`. See [tool exclusions](#exclude-codex-tools). The default profile is read-only. Web search stays disabled. |
+| Compact context | Use the [compaction policy](agents.md#compacting-an-agent) with `reader: claude-code` and `/compact`. | Use the [compaction policy](agents.md#compacting-an-agent) with `reader: codex` and `/compact`. |
+| Follow a conversation | Format `claude-code`. Pao reads project JSONL transcripts. | Format `codex`. Pao needs one identifiable primary conversation once transcripts appear. An ambiguous selection blocks delivery and adoption. Relaunch excludes previous sessions from delivery and keeps them for extraction only when memory is enabled in the same folder. |
+| Budget windows | `claude-subscription` (five-hour and weekly). | `codex-subscription` (five-hour and weekly). `codex-subscription-weekly` (weekly only). |
+
+<!-- END generated harness comparison -->
 
 Codex keeps the active rollout in its private home. Live output and
 replay show only the text blocks of structured tool results.
