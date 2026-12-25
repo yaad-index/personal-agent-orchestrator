@@ -222,7 +222,7 @@ func TestRestartDoesNotReassignLiveSession(t *testing.T) {
 				t.Setenv("HOME", home)
 				t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 				t.Setenv("OPENAI_API_KEY", "synthetic")
-				require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+				writeCodexFixture(t, home, rolloutCLI)
 				n.stop(t)
 				configureRollout(t, home, p)
 				n.runAt(t, strings.TrimPrefix(n.url, "http://"))
@@ -281,7 +281,7 @@ func TestLiveAssignedHome(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 			t.Setenv("OPENAI_API_KEY", "synthetic")
-			require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+			writeCodexFixture(t, home, rolloutCLI)
 			n := startNodeWith(t, map[string]string{"research": ""}, func(_, script string, cfg *config.Config) {
 				template := core.Profile{Backend: backend, Inherit: []string{"instructions", "skills", "settings"},
 					Startup:    core.Startup{Command: backend, ReadyPattern: "READY>", ReadyTimeout: 3 * time.Second},

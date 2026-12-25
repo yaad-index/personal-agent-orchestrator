@@ -107,7 +107,7 @@ func TestRuntimeConformance(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	writeCodexFixture(t, home, rolloutCLI)
 	secret := rand.Text()
 	path := filepath.Join(home, "source")
 	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
@@ -200,7 +200,7 @@ func TestAdoptionRejectsReplacedGate(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 	t.Setenv("OPENAI_API_KEY", "synthetic")
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	writeCodexFixture(t, home, rolloutCLI)
 	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
 		configureRollout(t, home, &cfg.Profiles[0])
 	})
@@ -249,7 +249,7 @@ func TestFailedTurnReachesAgentStderr(t *testing.T) {
     echo '{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"private diagnostic","codex_error_info":"unauthorized"}}}' >> "$rollout"
     continue
   fi`, 1)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(cli), 0700))
+	writeCodexFixture(t, home, cli)
 	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
 		configureRollout(t, home, &cfg.Profiles[0])
 	})
@@ -273,7 +273,7 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte("#!/bin/sh\necho private-diagnostic >&2\nexit 7\n"), 0700))
+	writeCodexFixture(t, home, "#!/bin/sh\necho private-diagnostic >&2\nexit 7\n")
 	var dir string
 	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
 		p := &cfg.Profiles[0]
@@ -314,7 +314,7 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	// Repeated attempts must not flood the operator. A successful
 	// launch makes the next failure worth reporting again.
 	require.ErrorContains(t, n.client.AgentAction(t.Context(), "research", "start"), "ChatGPT login")
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	writeCodexFixture(t, home, rolloutCLI)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("research "+n.cfg.Profiles[0].WorkspaceID+"\n"), 0600))
 	require.NoError(t, n.client.AgentAction(t.Context(), "research", "start"))
 	require.NoError(t, n.client.AgentAction(t.Context(), "research", "stop"))
@@ -340,7 +340,7 @@ func TestAssignedHomeLaunch(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("OPENAI_API_KEY", rand.Text())
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	writeCodexFixture(t, home, rolloutCLI)
 	var dir string
 	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
 		template := core.Profile{Backend: "codex", Inherit: []string{"instructions", "mcp", "settings", "skills"},
@@ -395,7 +395,7 @@ test "$(ls -d ../*)" = "../${PWD##*/}"
 echo "$PWD" > "mounted/$PAO_AGENT"
 `
 	cli := strings.Replace(rolloutCLI, `cd "$CODEX_HOME"`, probe+`cd "$CODEX_HOME"`, 1)
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "codex"), []byte(cli), 0700))
+	writeCodexFixture(t, bin, cli)
 	dirs := map[string]string{}
 	n := startNodeWith(t, map[string]string{"north": "", "south": ""}, func(_, _ string, cfg *config.Config) {
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {Mounts: []config.TagMount{{Folder: project, Mode: config.MountReadWrite, At: "mounted", Concurrent: true}}}}
@@ -437,7 +437,7 @@ func checkReportedFailure(t *testing.T, offline bool) {
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 	t.Setenv("OPENAI_API_KEY", "synthetic")
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	writeCodexFixture(t, home, rolloutCLI)
 	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
 		configureRollout(t, home, &cfg.Profiles[0])
 	})
@@ -487,7 +487,7 @@ func TestAmbiguousRolloutBlocksDeliveryAndAdoption(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
 	t.Setenv("OPENAI_API_KEY", "synthetic")
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	writeCodexFixture(t, home, rolloutCLI)
 	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
 		configureRollout(t, home, &cfg.Profiles[0])
 	})
@@ -596,7 +596,7 @@ func TestWithdrawSharedLoginBeforeAdoption(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	writeCodexFixture(t, home, rolloutCLI)
 	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
 		p := &cfg.Profiles[0]
 		configureRollout(t, home, p)
@@ -643,7 +643,7 @@ func TestWithdrawSharedLoginOnProfileSave(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "codex"), []byte(rolloutCLI), 0700))
+	writeCodexFixture(t, home, rolloutCLI)
 	n := startNodeWith(t, nil, func(dir, _ string, cfg *config.Config) {
 		o := &cfg.Orchestrator
 		o.ProfilesDir = filepath.Join(dir, "profiles")
@@ -678,4 +678,10 @@ transcript:
 	require.Contains(t, n.next(t).Text, "Shared login withdrawn for research")
 	require.False(t, tmuxHasSession(t, n, "research"))
 	require.Error(t, n.client.AgentAction(ctx, "research", "start"))
+}
+
+func writeCodexFixture(t *testing.T, dir, cli string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "codex"), []byte(cli), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "codex-code-mode-host"), []byte("#!/bin/sh\nexit 1\n"), 0700))
 }
