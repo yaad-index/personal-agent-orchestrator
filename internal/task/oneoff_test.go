@@ -287,13 +287,16 @@ func TestOneSpawnAtATimePerTask(t *testing.T) {
 
 func TestAOneOffWhoseTaskWentElsewhereIsKilled(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
-	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	base := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, base)
+	d.OneOffs = o
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
+	require.Eventually(t, func() bool { return len(o.order()) == 1 }, 5*time.Second, 5*time.Millisecond)
 	_, err := s.Cancel(context.Background(), access.Operator, tk.ID, "")
 	require.NoError(t, err)
-	close(o.block)
+	close(o.release)
 	require.Eventually(t, func() bool { _, k := o.snapshot(); return len(k) == 1 }, 5*time.Second, 10*time.Millisecond)
 	_, killed := o.snapshot()
 	assert.Equal(t, []string{"operator writer-a"}, killed)
@@ -931,4 +934,59 @@ func TestTwoRecipesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing.T) {
 	close(o.release)
 	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" && get(t, s, younger.ID).Assignee != "" })
 	assert.Equal(t, []string{"alpha", "beta"}, o.order())
+}
+
+func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
+	fleet := &fakeFleet{}
+	base := &fakeOneOffs{recipes: []Recipe{
+		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
+		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+	}}
+	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	d.OneOffs = o
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
+	older := create(t, s, access.Operator, "ra")
+	clockMu.Lock()
+	clock = clock.Add(time.Second)
+	clockMu.Unlock()
+	younger := create(t, s, access.Operator, "rb")
+
+	passUntil(t, d, func() bool { return len(o.order()) >= 1 })
+	d.Pass(context.Background())
+	_, err := s.Cancel(context.Background(), access.Operator, younger.ID, "")
+	require.NoError(t, err)
+	close(o.release)
+	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" })
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, []string{"alpha"}, o.order(), "the canceled task's start never began")
+	assert.False(t, d.inFlight(d.spawning, younger.ID))
+}
+
+func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
+	fleet := &fakeFleet{}
+	base := &fakeOneOffs{recipes: []Recipe{
+		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
+		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+	}}
+	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	d.OneOffs = o
+	// No folder is shared between the two recipes.
+	d.FolderClash = func(held, wants []string) (string, bool) { return "", false }
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
+	create(t, s, access.Operator, "ra")
+	clockMu.Lock()
+	clock = clock.Add(time.Second)
+	clockMu.Unlock()
+	create(t, s, access.Operator, "rb")
+
+	// The first start is held open; the second begins all the same.
+	passUntil(t, d, func() bool { return len(o.order()) >= 2 })
+	assert.ElementsMatch(t, []string{"alpha", "beta"}, o.order())
+	close(o.release)
 }

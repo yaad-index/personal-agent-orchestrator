@@ -113,11 +113,11 @@ type Dispatcher struct {
 	retryAt  map[string]time.Time
 	// spawnAt is when a task whose one-off failed to start may be tried again.
 	spawnAt map[string]time.Time
-	// spawnTail is the end of the line of one-offs being started: a start
-	// waits for the one launched before it, so tasks claim what they need in
-	// the order the pass reached them. The line is shared by all recipes,
-	// since two recipes can carry the same exclusive mount (#864).
-	spawnTail chan struct{}
+	// starts are the one-offs being started, oldest first: a start waits for
+	// each earlier one that competes with it for a read-write folder, so
+	// tasks claim what they need in the order the pass reached them, across
+	// recipes, while a start with nothing in common goes at once (#864).
+	starts []*pendingStart
 	// told are the tasks the operator was told no one-off can start for.
 	told map[string]bool
 	// toldHeld are the tasks the operator was told wait on a parked task's
@@ -284,11 +284,22 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 						d.end(d.spawning, t.ID)
 						continue
 					}
-					prev, done := d.queueSpawn()
+					ps, prev := d.queueSpawn(d.startTags(recipe, t.Tags))
 					d.inflight.Go(func() {
-						defer close(done)
-						if prev != nil {
-							<-prev
+						defer d.finishSpawn(ps)
+						for _, p := range prev {
+							select {
+							case <-p.done:
+							case <-ctx.Done():
+								d.end(d.spawning, t.ID)
+								return
+							}
+						}
+						// The task may have been canceled, or gone elsewhere,
+						// while it waited its turn: do not start it then.
+						if !d.stillOpen(t.ID) {
+							d.end(d.spawning, t.ID)
+							return
 						}
 						d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, note)
 					})
@@ -310,15 +321,55 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	}
 }
 
-// queueSpawn puts a start of a one-off at the end of the line and returns the
-// end it waits for, if any, and the one it closes when it is over.
-func (d *Dispatcher) queueSpawn() (prev, done chan struct{}) {
+// pendingStart is a one-off being started, with the tags it will carry.
+type pendingStart struct {
+	tags []string
+	done chan struct{}
+}
+
+// startTags are the tags a one-off for a task from recipe carries.
+func (d *Dispatcher) startTags(recipe string, taskTags []string) []string {
+	var tags []string
+	for _, r := range d.OneOffs.Recipes() {
+		if r.Name == recipe {
+			tags = append(tags, r.Tags...)
+		}
+	}
+	return append(tags, taskTags...)
+}
+
+// queueSpawn puts a start of a one-off at the end of the line and returns it,
+// with the earlier starts it must wait for: those that could hold a folder it
+// needs read-write. With no way to tell, it waits for all of them.
+func (d *Dispatcher) queueSpawn(tags []string) (ps *pendingStart, prev []*pendingStart) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	prev = d.spawnTail
-	done = make(chan struct{})
-	d.spawnTail = done
-	return prev, done
+	for _, p := range d.starts {
+		if d.FolderClash == nil {
+			prev = append(prev, p)
+		} else if _, clash := d.FolderClash(p.tags, tags); clash {
+			prev = append(prev, p)
+		}
+	}
+	ps = &pendingStart{tags: tags, done: make(chan struct{})}
+	d.starts = append(d.starts, ps)
+	return ps, prev
+}
+
+// finishSpawn takes ps out of the line and lets the starts behind it go.
+func (d *Dispatcher) finishSpawn(ps *pendingStart) {
+	d.mu.Lock()
+	d.starts = slices.DeleteFunc(d.starts, func(p *pendingStart) bool { return p == ps })
+	d.mu.Unlock()
+	close(ps.done)
+}
+
+// stillOpen says the task is still open and has no assignee.
+func (d *Dispatcher) stillOpen(id string) bool {
+	d.Svc.mu.Lock()
+	defer d.Svc.mu.Unlock()
+	t, _, err := d.Svc.Store.Get(id)
+	return err == nil && t.Status == Open && t.Assignee == ""
 }
 
 // holdTrigger marks t as the task of its trigger that holds the trigger's
