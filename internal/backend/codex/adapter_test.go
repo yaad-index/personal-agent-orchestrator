@@ -470,3 +470,33 @@ func TestRecipeGateRequiresExactLivePolicy(t *testing.T) {
 	l.Hook = "other hook"
 	require.False(t, recipeGateReady(p, l))
 }
+
+func TestShellProxyPolicy(t *testing.T) {
+	for _, key := range []string{"*", "TOKEN?", "PAO_AGENT_TOKEN", "pao_gate_socket", "A=B"} {
+		_, err := shellEnvironment([]string{key})
+		require.Error(t, err)
+	}
+	for _, option := range []string{readShellOption, editOption + shellOption} {
+		p, l := fixture(t, t.TempDir())
+		p.Startup.Command += option
+		t.Setenv("GH_TOKEN", "fixture-placeholder")
+		t.Setenv("PATH", l.Home)
+		require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex"), nil, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex-code-mode-host"), nil, 0700))
+		l.ProxyEnv = []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "GH_TOKEN", "WORK_CREDENTIAL"}
+		l.ProxyFiles = []string{"/run/example/bundle.pem", "/run/example/ca.pem"}
+		start, err := (Adapter{}).Command(p, l)
+		require.NoError(t, err)
+		require.Contains(t, start.Command, "shell_environment_policy.include_only=")
+		for _, key := range l.ProxyEnv {
+			require.Contains(t, start.Command, `"`+key+`"`)
+		}
+		cfg, err := os.ReadFile(filepath.Join(p.Transcript.Path, "live", "config.toml"))
+		require.NoError(t, err)
+		require.Contains(t, string(cfg), ".network]\nenabled = true")
+		for _, path := range l.ProxyFiles {
+			require.Contains(t, string(cfg), `"`+path+`" = "read"`)
+		}
+		require.NotContains(t, start.Command+string(cfg), "fixture-placeholder")
+	}
+}

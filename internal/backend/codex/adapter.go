@@ -3,6 +3,7 @@ package codex
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -87,6 +88,7 @@ func edits(p core.Profile) bool {
 
 var startup = regexp.MustCompile(`^codex(` + regexp.QuoteMeta(chatLogin) + `)?( (--model|-m) [a-zA-Z0-9][a-zA-Z0-9._-]*)?(` + regexp.QuoteMeta(memoryOption) + `)?(` +
 	regexp.QuoteMeta(editOption) + `(` + regexp.QuoteMeta(shellOption) + `)?|` + regexp.QuoteMeta(readShellOption) + `)?$`)
+var envKey = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*$`)
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func (Adapter) Owned(command string) []string {
@@ -248,12 +250,24 @@ wire_api = "responses"`, endpoint)
 [permissions.%[1]s.filesystem]
 ":minimal" = "read"
 %[2]q = "read"
-%[3]q = %[4]q
-[permissions.%[1]s.network]
-enabled = false`, profile, binary, p.Workdir, access)
+%[3]q = %[4]q`, profile, binary, p.Workdir, access)
+			network := len(l.ProxyEnv) > 0 && !p.Unconfined
+			if network {
+				for _, file := range l.ProxyFiles {
+					provider += fmt.Sprintf("\n%q = \"read\"", file)
+				}
+				policy, err := shellEnvironment(l.ProxyEnv)
+				if err != nil {
+					return zero, err
+				}
+				launch += policy
+			} else {
+				launch += " -c shell_environment_policy.inherit=core"
+			}
+			provider += fmt.Sprintf("\n[permissions.%s.network]\nenabled = %t", profile, network)
 			launch += " -c default_permissions=" + profile + " -c features.shell_tool=true -c features.unified_exec_tty=false" +
 				" -c features.shell_snapshot=false -c features.shell_snapshot_v2=false" +
-				" -c allow_login_shell=false -c shell_environment_policy.inherit=core"
+				" -c allow_login_shell=false"
 		} else {
 			sandbox = `sandbox_mode = "workspace-write"`
 			if !strings.Contains(overrides, "features.shell_tool=false") {
@@ -494,4 +508,21 @@ func npmBinary(launcher string) (string, error) {
 		}
 	}
 	return "", errors.New("cannot locate a unique native Codex executable in the npm installation")
+}
+
+// Codex drops token-like names by default. Allow only the core shell
+// variables and the proxy's exact names, never patterns or PAO controls.
+func shellEnvironment(proxy []string) (string, error) {
+	keys := []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR"}
+	for _, key := range proxy {
+		if !envKey.MatchString(key) || strings.HasPrefix(strings.ToUpper(key), "PAO_") {
+			return "", fmt.Errorf("invalid shell proxy variable %q", key)
+		}
+		keys = append(keys, key)
+	}
+	names, err := json.Marshal(keys)
+	if err != nil {
+		return "", err
+	}
+	return " -c shell_environment_policy.inherit=all -c shell_environment_policy.ignore_default_excludes=true -c " + backend.ShellQuote("shell_environment_policy.include_only="+string(names)), nil
 }

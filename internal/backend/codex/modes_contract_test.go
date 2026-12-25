@@ -20,6 +20,7 @@ import (
 )
 
 type modeTrial struct {
+	proxyEnv, proxyFiles     []string
 	memoryFact, memoryFolder string
 	shared                   bool
 	mode                     core.Mode

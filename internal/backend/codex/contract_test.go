@@ -181,11 +181,43 @@ func subscriptionTunnel(t *testing.T, p core.Profile, responses http.Handler, mo
 			}
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
 		}}
-	eg, err := proxy.Open(t.Context(), p.Name, core.EgressPolicy{Open: modes == nil || !modes.mode.Confined()})
+	policy := core.EgressPolicy{Open: modes == nil || !modes.mode.Confined()}
+	if !policy.Open {
+		api, roots := egresstest.StartTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer fixture-upstream" {
+				http.Error(w, "missing injection", 401)
+				return
+			}
+			_, _ = w.Write([]byte("ok"))
+		}))
+		proxy.SystemBundle = root
+		proxy.UpstreamRoots = roots
+		proxy.Carries = func(string) []string { return []string{"work"} }
+		proxy.Secrets = core.SecretResolverFunc(func(string) ([]byte, error) { return []byte("fixture-upstream"), nil })
+		proxy.LookupNetIP = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+			if host == "a.test" {
+				return []netip.Addr{netip.MustParseAddr("192.0.2.2")}, nil
+			}
+			return fixtureLookup("chatgpt.com")(ctx, network, host)
+		}
+		dial := proxy.Dial
+		proxy.Dial = func(ctx context.Context, network, host string) (net.Conn, error) {
+			if host == "192.0.2.2:443" {
+				return (&net.Dialer{}).DialContext(ctx, network, api)
+			}
+			return dial(ctx, network, host)
+		}
+		policy.Inject = []core.InjectRule{{Secret: "test", Env: "GH_TOKEN", Hosts: []string{"a.test"}, Tags: []string{"work"}}}
+		modes.proxyEnv, modes.proxyFiles = proxy.ShellAccess(p.Name, policy.Inject)
+	}
+	eg, err := proxy.Open(t.Context(), p.Name, policy)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, proxy.Close(p.Name)) })
 	if modes != nil {
 		modes.socket = eg.Socket
+		if !policy.Open {
+			return append(eg.Env, "OPENAI_API_KEY=wrong-key", "UNRELATED_VALUE=private")
+		}
 	}
 	return append(eg.Env, "SSL_CERT_FILE="+root, "OPENAI_API_KEY=wrong-key")
 }
@@ -495,6 +527,9 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 			p.User, p.LoginOwner = "alice", "alice"
 		}
 		env = subscriptionEnv(t, p, providerKey, workspace, responses, modes)
+		if modes != nil {
+			l.ProxyEnv, l.ProxyFiles = modes.proxyEnv, modes.proxyFiles
+		}
 		if rotation || scheduled {
 			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -581,6 +616,17 @@ class TestWork(unittest.TestCase):
         with self.assertRaises(OSError):
             Path("reference/input").write_text("overwritten")
         Path("project/result").write_text(Path("allowed").read_text())
+`
+			}
+			if len(l.ProxyEnv) > 0 {
+				script += `        import urllib.request
+        self.assertNotIn("UNRELATED_VALUE", os.environ)
+        self.assertNotEqual(os.environ.get("GH_TOKEN"),"fixture-upstream")
+        for key in ["HTTPS_PROXY","HTTP_PROXY","NO_PROXY","GH_TOKEN","SSL_CERT_FILE"]:
+            self.assertTrue(os.environ.get(key),key)
+        req = urllib.request.Request("https://a.test/", headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"]})
+        with urllib.request.urlopen(req,timeout=3) as res:
+            self.assertEqual(res.read(),b"ok")
 `
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "test_work.py"), []byte(script), 0600))
