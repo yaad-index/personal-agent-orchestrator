@@ -12,11 +12,12 @@ backend: claude-code
 inherit: []
 startup:
   command: claude --model sonnet
-  ready_pattern: 'for shortcuts|bypass permissions|Try "'
   ready_timeout: 60s
 transcript:
   format: claude-code
 ```
+
+An agent is ready once its screen rests at an input prompt, recognized by shape (the harness's input line, not a menu option, with only a short footer below it, and the screen unchanged between two looks), never by banner wording, so a harness update that rewords its banner does not stop an agent from registering ready. `ready_pattern` is optional and only an extra way to count as ready; an agent whose record still carries an old one keeps working when the harness changes.
 
 ```yaml
 # agents/notes.yaml: an agent

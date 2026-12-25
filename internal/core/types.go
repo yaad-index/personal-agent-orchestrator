@@ -174,8 +174,9 @@ func (p Profile) EffectiveLevels() Levels {
 type Startup struct {
 	// Command is the shell command that starts the backend in the terminal.
 	Command string `yaml:"command"`
-	// ReadyPattern is a regular expression that matches the pane once the
-	// backend is ready for input.
+	// ReadyPattern is an optional regular expression that also counts the pane
+	// as ready. Readiness is read by shape, a pane at its input prompt, so
+	// this is not needed and a stale one does no harm.
 	ReadyPattern string `yaml:"ready_pattern"`
 	// ReadyTimeout bounds how long startup may take before the operator is
 	// shown the pane instead.

@@ -1855,9 +1855,6 @@ func (ld Loader) validate(p core.Profile) error {
 	if p.Startup.Command == "" {
 		return errors.New("startup.command is required")
 	}
-	if p.Startup.ReadyPattern == "" {
-		return errors.New("startup.ready_pattern is required")
-	}
 	if _, err := regexp.Compile(p.Startup.ReadyPattern); err != nil {
 		return fmt.Errorf("startup.ready_pattern: %w", err)
 	}

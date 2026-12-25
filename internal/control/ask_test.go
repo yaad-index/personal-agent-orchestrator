@@ -210,7 +210,7 @@ func TestAMenuIsNotAskedWhenAPromptAnswersItOrNoBlockingIsSet(t *testing.T) {
 func TestAMenuThatCannotBeReadIsAskedWithNoOption(t *testing.T) {
 	a := &asker{}
 	p, lt := plane(t, a)
-	lt.set("Continue?\n❯ \n")
+	lt.set("Continue?\n❯ yes\n❯ no\n")
 	require.Error(t, p.Launch(context.Background(), menuProfile(100*time.Millisecond)))
 	require.Equal(t, 1, a.count())
 	assert.False(t, a.asked[0].Parsed)
