@@ -651,6 +651,24 @@ func TestTheOperatorResumesOnlyAPausedTask(t *testing.T) {
 	assert.ErrorContains(t, err, "404")
 }
 
+func TestTheOperatorRetriesACanceledTask(t *testing.T) {
+	n := startNode(t, map[string]string{"a": ""})
+	ctx := context.Background()
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	require.NoError(t, err)
+	_, err = n.client.RetryTask(ctx, created.ID)
+	assert.ErrorContains(t, err, "400")
+	assert.ErrorContains(t, err, "not failed or canceled")
+	_, err = n.client.CancelTask(ctx, created.ID, "by mistake")
+	require.NoError(t, err)
+	got, err := n.client.RetryTask(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", string(got.Status))
+	assert.Equal(t, "open", got.Folder)
+	_, err = n.client.RetryTask(ctx, "t-20991231-000000-000000")
+	assert.ErrorContains(t, err, "404")
+}
+
 type noticeFleet struct {
 	running map[string]bool
 	fail    error

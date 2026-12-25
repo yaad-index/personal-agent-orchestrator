@@ -6,6 +6,14 @@ export const terminal = (s: TaskStatus) => s === "done" || s === "failed" || s =
 // A status that wants the operator's eye is shown as a warning.
 export const warns = (s: TaskStatus) => s === "blocked" || s === "failed" || s === "paused";
 
+// A task that ended abnormally, failed or canceled, may be retried: put back
+// to open and dispatched again.
+export const retryable = (s: TaskStatus) => s === "failed" || s === "canceled";
+
+// A task that wants the operator's attention for a problem: it failed, was
+// canceled, or is stuck. A paused task has its own Resume.
+export const problem = (s: TaskStatus) => s === "failed" || s === "canceled" || s === "blocked";
+
 // list splits a comma- or newline-separated field into its entries.
 export const list = (v: string) =>
   v

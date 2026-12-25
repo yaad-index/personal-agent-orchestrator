@@ -536,6 +536,7 @@ export const tasks = () => call<Task[]>("GET", "/v1/tasks");
 export const getTask = (id: string) => call<Task>("GET", `/v1/tasks/${encodeURIComponent(id)}`);
 export const createTask = (t: NewTask) => call<Task>("POST", "/v1/tasks", t);
 export const resumeTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/resume`);
+export const retryTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/retry`);
 export const acceptTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/accept`);
 export const promoteTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/promote`);
 export const cancelTask = (id: string, reason: string) =>

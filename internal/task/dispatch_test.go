@@ -471,3 +471,33 @@ func TestAdmissionRechecksBudgetBeforeAssignmentAndSpawn(t *testing.T) {
 		require.Len(t, f.sent(want), 1)
 	}
 }
+
+func TestAFailedOrCanceledTaskIsRetriedToOpenByTheOperatorAndRunsAgain(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	g := grants{"operator": {tagGrant("operator", "r")}}
+	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
+	ctx := context.Background()
+	tk := create(t, s, access.Operator, "r")
+
+	_, err := s.Retry(ctx, access.Operator, tk.ID)
+	assert.ErrorIs(t, err, ErrBadRequest, "an open task is not retried")
+	assert.ErrorContains(t, err, "not failed or canceled")
+
+	stored := get(t, s, tk.ID)
+	stored.Status, stored.Attempts = Failed, MaxAttempts
+	require.NoError(t, s.Store.Put(FolderArchive, stored))
+
+	_, err = s.Retry(ctx, access.Agent("bee"), tk.ID)
+	assert.ErrorIs(t, err, ErrDenied, "the operator's act alone")
+
+	got, err := s.Retry(ctx, access.Operator, tk.ID)
+	require.NoError(t, err)
+	assert.Equal(t, Open, got.Status)
+	assert.Zero(t, got.Attempts)
+	_, folder, err := s.Store.Get(tk.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FolderOpen, folder)
+
+	d.Pass(ctx)
+	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "handed out again")
+}
