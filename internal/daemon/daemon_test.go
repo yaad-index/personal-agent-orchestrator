@@ -59,11 +59,16 @@ done
 `
 
 // storedPathBackend is the claude-code adapter for a test node whose fake agent
-// writes the transcript at the path its profile stores: where the transcript is
-// written is the profile's own, not derived from the agent's home.
+// writes the transcript at the path its profile stores; a profile with none has it
+// derived from the agent's home, as the backend does.
 type storedPathBackend struct{ claudecode.Adapter }
 
-func (storedPathBackend) TranscriptDir(_ string, p core.Profile) string { return p.Transcript.Path }
+func (storedPathBackend) TranscriptDir(home string, p core.Profile) string {
+	if p.Transcript.Path != "" {
+		return p.Transcript.Path
+	}
+	return claudecode.TranscriptDir(home, p)
+}
 
 func testBackends() backend.Table {
 	t := backend.Table{}
