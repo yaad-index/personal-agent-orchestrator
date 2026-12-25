@@ -296,8 +296,12 @@ and service permissions before leaving the agent unattended.
 - Review `apply_patch` and `Bash` separately. A rule for Claude's `Edit`
   tool does not authorize Codex patches. A task assignment alone gives
   no shell approval. Check the exact build command before authorizing it.
-- Commands run with restricted filesystem access and networking disabled.
-  Prepare dependencies in the workspace. Test the actual build before
+- Confined shell commands use pao's egress proxy. They inherit the proxy
+  addresses, certificate paths and credential placeholders granted by the
+  agent's tags. For example, a tag with `inject.env: GH_TOKEN` lets `gh`
+  authenticate through the proxy to the configured hosts. Restart existing
+  sessions to pick up the shell policy. Commands outside confinement keep
+  networking disabled. Test the actual build before
   [scheduling work for this agent](multi-runtime.md#schedule-work-for-research).
 
 ## 7. Mount an existing project

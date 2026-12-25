@@ -14,7 +14,7 @@ below leaves existing Claude Code logins, recipes and gate rules in place.
 | Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Sign in separately per home or [choose the service login](codex.md#share-your-native-login) for individual agents on the same account. |
 | Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders). | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. Each agent needs a separate workdir. |
 | Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | For configured agents, review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
-| Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Commands run offline. |
+| Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Confined commands use the agent's egress proxy. |
 | Schedule an existing agent | Use an account with enough budget headroom. | [Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows. |
 | Start a temporary agent | [Recipes](agents.md#recipes) support manual launches and scheduled one-offs, including checkout attachments and harvests. | [Read-only reviewers](codex.md#read-only-recipes) use a shared ChatGPT login and a managed gate in a confined workspace. |
 | Grant tools and skills | Tags grant tools and list skills in the agent's instructions. | Tags also apply. Allow [skill file reads](#read-tag-skills-in-a-configured-workspace) for the skills listed in `AGENTS.md`. |
@@ -276,12 +276,16 @@ Restart the agent and review the changed hook. Keep the existing
 provider and model selection.
 The adapter translates these two options into a custom Codex permissions
 profile. It allows workspace writes and minimal system reads, including
-the native Codex executable, with networking disabled for commands.
+the native Codex executable and the public proxy certificates.
 Use a native Linux executable or the npm distribution on the node PATH.
 User-installed tools, dependency caches and toolchains outside the
 workspace may be unavailable. Prepare dependencies in the workspace.
 The adapter disables shell snapshots, login shells and interactive TTY
-input and selects core environment variables for commands.
+input. Confined commands can use the agent's egress proxy. The shell
+inherits a fixed list of basic variables plus the proxy addresses,
+certificate paths and tag-granted injection placeholders. Only the proxy
+substitutes the credentials on matching requests. A shell outside the
+node's network namespace keeps the core environment and networking disabled.
 
 Pao checks the native command as `Bash` in the configured directory.
 Use the normal [command approvals](permissions.md) for unattended work.

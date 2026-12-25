@@ -974,3 +974,11 @@ func under(dir, p string) bool { return p == dir || strictlyUnder(dir, p) }
 func strictlyUnder(dir, p string) bool {
 	return strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
+
+// ShellAccess is available only behind the node's private network namespace.
+func (e *Plane) ShellAccess(p core.Profile) ([]string, []string) {
+	if e.off || p.Unconfined {
+		return nil, nil
+	}
+	return e.drv.ShellAccess(p.Name, e.rulesFor(p))
+}

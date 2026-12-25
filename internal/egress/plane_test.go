@@ -87,7 +87,19 @@ func TestASecretReachesOnlyAnAgentCarryingOneOfItsTags(t *testing.T) {
 	e, _ := testPlane(t)
 	e.secrets = append(e.secrets, config.Secret{Name: "untagged", Env: "Y", Inject: &config.SecretInject{Hosts: []string{"api.other.example"}, Env: "OTHER_TOKEN"}})
 	for name, tags := range map[string][]string{"carrier": {"acme"}, "other": {"lab"}, "bare": nil} {
-		_, env, err := e.wrap(core.Profile{Name: name, Workdir: t.TempDir(), Tags: tags}, "claude", nil)
+		p := core.Profile{Name: name, Workdir: t.TempDir(), Tags: tags}
+		names, files := e.ShellAccess(p)
+		_, env, err := e.wrap(p, "claude", nil)
+		for _, kv := range env {
+			key, _, _ := strings.Cut(kv, "=")
+			require.Contains(t, names, key)
+		}
+		require.Len(t, names, len(env))
+		if name == "carrier" {
+			require.ElementsMatch(t, files, []string{envVars(env)["SSL_CERT_FILE"], envVars(env)["NODE_EXTRA_CA_CERTS"]})
+		} else {
+			require.Empty(t, files)
+		}
 		require.NoError(t, err, name)
 		t.Cleanup(func() { _ = e.Stop(name) })
 		vars := envVars(env)

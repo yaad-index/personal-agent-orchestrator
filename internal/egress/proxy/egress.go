@@ -770,3 +770,20 @@ func RemoveRun(dir string) error {
 	}
 	return os.RemoveAll(dir)
 }
+
+// ShellAccess describes the environment and public roots of a confined run.
+// Placeholders and credentials never enter the launch configuration.
+func (d *Driver) ShellAccess(agent string, rules []core.InjectRule) (names, files []string) {
+	names = append(names, proxyVars...)
+	names = append(names, noProxyVars...)
+	if len(rules) > 0 {
+		names = append(names, bundleVars...)
+		names = append(names, extraVars...)
+		for _, r := range rules {
+			names = append(names, r.Env)
+		}
+		dir := filepath.Join(d.Dir, agent)
+		files = []string{filepath.Join(dir, "bundle.pem"), filepath.Join(dir, "ca.pem")}
+	}
+	return names, files
+}
