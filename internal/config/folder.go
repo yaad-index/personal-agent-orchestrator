@@ -16,7 +16,6 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
@@ -499,9 +498,6 @@ func renderAccess(gs []grants.Entry) ([]byte, error) {
 	}
 	return encodeFile(d)
 }
-
-// grantOf is an access.Grant of an entry, for the callers that hold one.
-func grantOf(g access.Grant) grants.Entry { return grants.EntryOf(g) }
 
 // defaultKnown reports whether a defaults key names a channel, or a group as
 // group:<name>, which is how a group's default is kept.
