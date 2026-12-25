@@ -5,6 +5,8 @@
 // table.
 package builtin
 
+//go:generate go test -count=1 -run TestRuntimeComparison -args -write-comparison
+
 import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"

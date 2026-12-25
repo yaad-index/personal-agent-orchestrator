@@ -153,7 +153,7 @@ func TestTheUINamesNoBackend(t *testing.T) {
 }
 
 func TestHookNeedsAnExplicitBackendWithBothRuntimes(t *testing.T) {
-	for _, name := range []string{"claude-code", "codex"} {
+	for name := range Table() {
 		_, ok := Table().Hooker(name)
 		require.True(t, ok)
 	}

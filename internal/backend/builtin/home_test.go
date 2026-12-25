@@ -18,6 +18,7 @@ func TestHarnessHome(t *testing.T) {
 	table := Table()
 	for name := range table {
 		t.Run(name, func(t *testing.T) {
+			h := contracts[name]
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			launch := func(agent, work string) (string, error) {
@@ -27,21 +28,20 @@ func TestHarnessHome(t *testing.T) {
 				require.NoError(t, err)
 				if ok {
 					require.Empty(t, own.Shown)
-					require.Contains(t, own.Env, "CLAUDE_CONFIG_DIR="+own.Dir)
+					require.Contains(t, own.Env, h.homeEnv+"="+own.Dir)
 					return own.Dir, nil
 				}
-				// Codex assigns the native home at launch and binds it per session.
-				require.Equal(t, "codex", name, "declare how this adapter supplies a private home")
-				p.Inherit = []string{"mcp", "skills", "instructions", "settings"}
-				p.Startup = core.Startup{Command: "codex", ReadyPattern: "for shortcuts", ReadyTimeout: 8 * time.Second}
-				p.Transcript = core.Transcript{Format: name, Path: table.TranscriptDirs()[name](home, p)}
+				// A session-scoped home is allocated by the launch itself.
+				p.Inherit = h.mustInherit
+				p.Startup = core.Startup{Command: h.command}
+				p.Transcript = core.Transcript{Format: h.format, Path: table.TranscriptDirs()[h.format](home, p)}
 				start, err := table.Command(p, backend.Launch{Home: home, MCPServer: "pao", Hook: "false", HookTimeout: 10 * time.Second})
 				if err != nil {
 					return "", err
 				}
 				rw, _ := table.HomeBinds(p, home)
 				require.Len(t, rw, 1)
-				require.Contains(t, start.Env, "CODEX_HOME="+rw[0])
+				require.Contains(t, start.Env, h.homeEnv+"="+rw[0])
 				return rw[0], nil
 			}
 			work := t.TempDir()
@@ -65,8 +65,8 @@ func TestHarnessHome(t *testing.T) {
 			_, err = os.Stat(filepath.Join(second, marker))
 			require.ErrorIs(t, err, os.ErrNotExist)
 			peer, err := launch("peer", work)
-			if name == "codex" {
-				require.ErrorContains(t, err, "workspace belongs to a different agent")
+			if h.workdirRefusal != "" {
+				require.ErrorContains(t, err, h.workdirRefusal)
 			} else {
 				require.NoError(t, err)
 				require.NotEqual(t, first, peer)
