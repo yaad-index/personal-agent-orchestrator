@@ -122,16 +122,32 @@ func (a lifecycleAPI) withStarts(view func() local.NodeJSON) func() local.NodeJS
 	return func() local.NodeJSON {
 		s := a.starts
 		s.mu.Lock()
-		pending := make(map[string]startResult, len(s.entries))
+		type snapshot struct {
+			startResult
+			entry *startResult
+		}
+		pending := make(map[string]snapshot, len(s.entries))
 		for name, r := range s.entries {
-			pending[name] = *r
+			pending[name] = snapshot{*r, r}
 		}
 		s.mu.Unlock()
 		out := view()
 		for i := range out.Agents {
 			agent := &out.Agents[i]
 			r, ok := pending[agent.Name]
-			if !ok || agent.State == "running" {
+			if !ok {
+				continue
+			}
+			if agent.State == "running" {
+				// A successful start supersedes an earlier failure, but a
+				// new attempt may have replaced it while view was reading.
+				if r.done {
+					s.mu.Lock()
+					if s.entries[agent.Name] == r.entry {
+						delete(s.entries, agent.Name)
+					}
+					s.mu.Unlock()
+				}
 				continue
 			}
 			agent.Starting = !r.done

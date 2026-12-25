@@ -12,6 +12,7 @@ import (
 
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -232,4 +233,22 @@ func TestBrowserStartReportsPendingAndKeepsTimedOutSessionStoppable(t *testing.T
 	require.NoError(t, err)
 	assert.False(t, info.Agents[0].SessionPending)
 	assert.Empty(t, info.Agents[0].StartError)
+}
+
+func TestRunningStateClearsOnlyObservedStartFailure(t *testing.T) {
+	failed := &startResult{done: true, problem: "timeout"}
+	s := &startTracker{entries: map[string]*startResult{"bee": failed}}
+	a := lifecycleAPI{starts: s}
+	running := func() local.NodeJSON {
+		return local.NodeJSON{Agents: []local.NodeAgentJSON{{Name: "bee", State: "running"}}}
+	}
+	a.withStarts(running)()
+	require.Empty(t, s.entries)
+	s.entries["bee"] = failed
+	next := &startResult{done: true, problem: "retry failed"}
+	a.withStarts(func() local.NodeJSON {
+		s.entries["bee"] = next
+		return running()
+	})()
+	require.Same(t, next, s.entries["bee"])
 }
