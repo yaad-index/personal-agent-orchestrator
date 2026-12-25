@@ -63,6 +63,7 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 - What pao reads at each call, such as an agent's tags, a tag's tools and the gate's settings, applies from the next call. What an agent is started with, such as its tools, its mounts and its memory folder, applies at its next start.
 - pao tells the operator what a reload changed. A reload that changes nothing says so, and tells no one.
 - Changes to an agent's file are taken into the configuration but not into the running agent's definition until pao restarts.
+- On the [configuration folder](getting-started.md#the-configuration-folder), a hand edit of `people/<name>/` or `access.yaml` is read by the same reload, and a file that does not load is named in the refusal while the last good configuration stays in effect. pao's own writes to those files go through one store that checks the whole folder before writing, and a write to a restart-only setting (`accounts:` in `pao.yaml`) says "written, takes effect at next restart". The node's own `bindings:` stay restart-only.
 - A reload that changes the channels is refused for now: the channel layer is set up when pao starts, so a channel change needs a restart.
 
 ## Attaching to an agent's terminal

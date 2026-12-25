@@ -142,6 +142,14 @@ func Diff(cur, next *Config) Difference {
 	if !reflect.DeepEqual(cur.Profiles, next.Profiles) {
 		add("profiles", Reloadable)
 	}
+	// the three files that move per person, and the grants, are taken by a
+	// reload; the node's own bindings stay restart-only (ADR-0120 point 3)
+	if !reflect.DeepEqual(cur.People, next.People) {
+		add("people", Reloadable)
+	}
+	if !reflect.DeepEqual(cur.Access, next.Access) {
+		add("access", Reloadable)
+	}
 	slices.Sort(d.Reloadable)
 	slices.Sort(d.RestartOnly)
 	return d

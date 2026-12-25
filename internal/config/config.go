@@ -212,16 +212,16 @@ type Account struct {
 	Metered *bool `yaml:"metered"`
 	// Reader names how a metered account's figure is read. It is required on a
 	// metered account and refused on an unmetered one.
-	Reader string `yaml:"reader"`
+	Reader string `yaml:"reader,omitempty"`
 	// Credentials is the path of the file the reader reads the account's
 	// credential from, kept orchestrator-side (ADR-0015 point 4): for a reader
 	// of a backend's login, that backend's credentials file for the login. A
 	// relative path is resolved against the config file's directory.
-	Credentials string `yaml:"credentials"`
+	Credentials string `yaml:"credentials,omitempty"`
 	// Login, when set, is the account's long-lived login token, held as a
 	// node secret and put into its agents' calls at pao's egress proxy: each
 	// agent holds only a placeholder (ADR-0111).
-	Login *AccountLogin `yaml:"login"`
+	Login *AccountLogin `yaml:"login,omitempty"`
 }
 
 // WeeklyOnly reports whether the configured meter has only a weekly window.
@@ -1260,6 +1260,12 @@ const (
 type Config struct {
 	Orchestrator Orchestrator
 	Profiles     []core.Profile
+	// People are the people of the configuration folder (people/<name>/), with
+	// their channels, routes and remembered allows; none when the node is not
+	// on the folder layout.
+	People []Person
+	// Access are the grants beyond ownership, from access.yaml.
+	Access []AccessGrant
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -1283,7 +1289,7 @@ func (ld Loader) Load(path string) (*Config, error) { return ld.load(path, nil) 
 // file's content, to check a change before it is written.
 func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	var o Orchestrator
-	if err := decodeFile(path, &o); err != nil {
+	if err := ld.decode(path, &o); err != nil {
 		return nil, err
 	}
 	if o.Node == "" {
@@ -1412,6 +1418,22 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if o.Skills != "" && !filepath.IsAbs(o.Skills) {
 		o.Skills = filepath.Join(filepath.Dir(path), o.Skills)
 	}
+	src := source{root: filepath.Dir(path), overlay: ld.overlay}
+	var (
+		fold     folder
+		folderOn bool
+		err      error
+	)
+	if !ld.ignoreFolder {
+		if fold, folderOn, err = src.readFolder(); err != nil {
+			return nil, err
+		}
+	}
+	// On the folder layout the channels are the people's, and managed.yaml is
+	// left as the original a downgrade reads.
+	if folderOn && override == nil && o.Managed != ManagedOff {
+		override = &Managed{}
+	}
 	managed, err := readManaged(path, &o, override)
 	if err != nil {
 		return nil, err
@@ -1419,12 +1441,28 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if err := checkProviders(path, o.Providers); err != nil {
 		return nil, err
 	}
-	if err := checkChannels(o.Providers, channelSource{path, o.Channels}, channelSource{o.Managed, managed.Channels}); err != nil {
-		return nil, err
-	}
+	sources := []channelSource{{path, o.Channels}, {o.Managed, managed.Channels}}
 	o.managedChannels = map[string]bool{}
 	for _, c := range managed.Channels {
 		o.managedChannels[c.Name] = true
+	}
+	for i := range fold.people {
+		p := &fold.people[i]
+		at := filepath.Join(src.root, PeopleDir, p.Name, channelsFile)
+		for j := range p.Channels {
+			switch c := &p.Channels[j]; {
+			case c.Owner == "":
+				c.Owner = p.Name
+			case c.Owner != p.Name:
+				return nil, fmt.Errorf("%s: channels[%d]: owner %q is not %s, whose channel file this is", at, j, c.Owner, p.Name)
+			}
+			o.managedChannels[p.Channels[j].Name] = true
+		}
+		sources = append(sources, channelSource{at, p.Channels})
+		managed.Channels = append(managed.Channels, p.Channels...)
+	}
+	if err := checkChannels(o.Providers, sources...); err != nil {
+		return nil, err
 	}
 	o.Channels = append(o.Channels, managed.Channels...)
 	for _, u := range o.MCPUpstreams {
@@ -1582,6 +1620,24 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		if err := CheckLogChannel(p, cfg.Orchestrator.Channels, cfg.Profiles); err != nil {
 			return nil, fmt.Errorf("%s: %w", seen[p.Name], err)
 		}
+	}
+	if folderOn {
+		provs := map[string]bool{}
+		for _, p := range o.Providers {
+			provs[p.Name] = true
+		}
+		if err := checkFolder(src.root, fold, cfg.Orchestrator, provs); err != nil {
+			return nil, err
+		}
+		agentUsers := map[string]string{}
+		for _, p := range cfg.Profiles {
+			agentUsers[p.Name] = p.User
+		}
+		if err := checkRoutes(src.root, fold, cfg.Orchestrator, agentUsers); err != nil {
+			return nil, err
+		}
+		cfg.People = fold.people
+		cfg.Access = fold.grants
 	}
 	return cfg, nil
 }
@@ -2189,7 +2245,23 @@ func (ld Loader) checkLogins(path string, o Orchestrator) error {
 
 // Loader checks configuration against a node's backend adapters.
 // Its zero value uses the compiled adapters for standalone commands.
-type Loader struct{ Backends backend.Table }
+type Loader struct {
+	Backends backend.Table
+	// overlay stands in for files of the folder, to check a change before it is
+	// written (a nil content is a file the change removes).
+	overlay map[string][]byte
+	// ignoreFolder reads the node as the old state files hold it, as an import
+	// does.
+	ignoreFolder bool
+}
+
+// decode reads path, or what the overlay says it is.
+func (ld Loader) decode(path string, into any) error {
+	if b, ok := ld.overlay[path]; ok {
+		return decodeStrict(path, b, into)
+	}
+	return decodeFile(path, into)
+}
 
 func (ld Loader) Drivers() backend.Table {
 	if ld.Backends == nil {

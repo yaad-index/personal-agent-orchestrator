@@ -106,6 +106,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 
 - [0131 — Each pao instance runs independently](0131-independent-instances.md) (#800)
 - [0132 — Budget exceptions follow task priority and harvest files stay fixed](0132-budget-and-harvest.md) (#800)
+- [0133 — One configuration folder of text files, people as directories](0133-one-configuration-folder-of-text-files.md) (#801)
 
 ## Withdrawn
 

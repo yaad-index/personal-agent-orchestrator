@@ -251,6 +251,8 @@ report.pdf: it is 25.3 MB, more than the 20 MB this node sends
 
 ## The file pao manages
 
+> On a node that has adopted the [configuration folder](getting-started.md#the-configuration-folder) (a `people/` directory beside `pao.yaml`), channels live in `people/<name>/channels.yaml`, one file per owner, and `managed.yaml` below is ignored and left as written. A channel with no person stays in `pao.yaml`.
+
 pao never writes `pao.yaml`. Settings the management UI sets go in a second file, `managed.yaml` beside `pao.yaml` unless you name another:
 
 ```yaml
