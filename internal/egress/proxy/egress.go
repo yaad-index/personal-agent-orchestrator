@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -296,7 +297,7 @@ func (d *Driver) open(agent string, p core.EgressPolicy, again bool) (r *run, en
 		if err != nil {
 			made.wipe()
 			if made.dir != "" {
-				_ = os.RemoveAll(made.dir)
+				_ = RemoveRun(made.dir)
 			}
 		}
 	}()
@@ -434,7 +435,7 @@ func (d *Driver) Close(agent string) error {
 	r.mu.Unlock()
 	r.wg.Wait()
 	r.wipe()
-	if rerr := os.RemoveAll(r.dir); rerr != nil && err == nil {
+	if rerr := RemoveRun(r.dir); rerr != nil && err == nil {
 		err = rerr
 	}
 	if errors.Is(err, net.ErrClosed) {
@@ -742,3 +743,30 @@ func (d *Driver) intercept(r *run, c net.Conn, host string) {
 
 // contextT keeps the transport's dial signature readable.
 type contextT = context.Context
+
+// RemoveRun removes a stopped session, including its disposable home.
+// Module caches can contain read-only directories. Only repair directory
+// permissions inside that home, and never follow a link out of the run.
+func RemoveRun(dir string) error {
+	err := os.RemoveAll(dir)
+	if !errors.Is(err, os.ErrPermission) {
+		return err
+	}
+	root, openErr := os.OpenRoot(dir)
+	if openErr != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if walkErr := fs.WalkDir(root.FS(), "home", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return root.Chmod(path, 0700)
+		}
+		return nil
+	}); walkErr != nil {
+		return walkErr
+	}
+	return os.RemoveAll(dir)
+}

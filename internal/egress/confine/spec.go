@@ -18,6 +18,9 @@ type Spec struct {
 	// empty, a file shows as empty, and a path that does not exist stays
 	// unseen even if the host makes it while the command runs.
 	Mask []string `json:"mask"`
+	// Home is a masked directory that receives a fresh disk-backed root
+	// before any of the agent's allowed paths are restored.
+	Home string `json:"home,omitempty"`
 	// Keep lists paths that stay visible even inside a masked directory, such
 	// as the sockets of pao's own surfaces and the agent's own working
 	// directory. A missing path is left alone.
@@ -80,6 +83,9 @@ type Forward struct {
 func PaneCommand(self string, s Spec, inner string) string {
 	var b strings.Builder
 	b.WriteString("exec " + shell.Quote(self) + " egress-exec --socket " + shell.Quote(s.Socket))
+	if s.Home != "" {
+		b.WriteString(" --private-home " + shell.Quote(s.Home))
+	}
 	for _, m := range s.Mask {
 		b.WriteString(" --mask " + shell.Quote(m))
 	}

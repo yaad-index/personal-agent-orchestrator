@@ -4,6 +4,24 @@ pao runs each agent in a session of its own tmux server. When pao starts, it tak
 
 pao starts the tmux server itself the first time an agent comes up, so the server is pao's child. A service manager that stops a service's whole process group takes the server down too, and every agent with it.
 
+## Storage for confined agents
+
+A confined session sees a fresh private directory at the service user's
+usual `$HOME` path. Its storage comes from `state_dir/egress/<agent>/home`.
+Keep `state_dir` on a filesystem with room for builds. A daemon restart
+keeps the home of a surviving session. Ending the session removes this
+directory. Store lasting output in the workdir or a mounted folder.
+
+For configured agents, PAO keeps `~/.cache` and `~/go` under
+`state_dir/agent-caches`, keyed by owner and agent name. A workdir or
+explicit mount overlapping either path takes priority. Temporary agents
+and task one-offs get fresh caches with each session. The usual backend
+and SSH mounts still apply. The service user's other files stay hidden.
+
+The persistent directories can grow. Stop the affected agents before
+clearing them. Check for installed tools and other files under `~/go`
+before deleting anything.
+
 ## Upgrading from a mesh
 
 Each installation now runs independently. Before restarting, remove `mesh_file`, `mesh_listen` and `mesh_key` from each configuration and run `pao config check /path/to/pao.yaml`. The loader rejects these keys. Retire the old listener and update any scripts using `pao mesh`, `--on` or node-qualified IDs. Run commands against the instance that owns the agent and use the IDs it returns. Check that each instance has its own channels and avoid polling the same bot from two instances.

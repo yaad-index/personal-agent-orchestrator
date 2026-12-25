@@ -246,6 +246,7 @@ func setup(s Spec) (err error) {
 		// place is put at another path: bound alone, not with what is
 		// mounted below its own path, which includes the mask over it.
 		place bool
+		home  bool
 	}
 	var keeps []held
 	defer func() {
@@ -253,6 +254,18 @@ func setup(s Spec) (err error) {
 			_ = unix.Close(k.fd)
 		}
 	}()
+	// Open the empty session directory before masking the state tree.
+	// Restore it first, so nested workdirs, credentials and sockets stay visible.
+	if s.Home != "" {
+		if !filepath.IsAbs(s.Home) || s.Home == "/" || filepath.Clean(s.Home) != s.Home || !slices.Contains(s.Mask, s.Home) {
+			return errors.New("private home must be a masked directory")
+		}
+		fd, err := unix.Open(filepath.Join(filepath.Dir(s.Socket), "home"), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return fmt.Errorf("private home: %w", err)
+		}
+		keeps = append(keeps, held{path: s.Home, fd: fd, dir: true, home: true})
+	}
 	// The read-only paths go back after every kept one, so one inside a kept
 	// directory is not covered by it; a placed path goes back at its own
 	// place, after both, read-only unless it is written to.
@@ -292,6 +305,15 @@ func setup(s Spec) (err error) {
 		}
 	}
 	for _, k := range keeps {
+		if k.home {
+			if err := putBack(k.path, k.fd, true, unix.MS_BIND); err != nil {
+				return fmt.Errorf("private home: %w", err)
+			}
+			if err := unix.MountSetattr(-1, k.path, unix.AT_SYMLINK_NOFOLLOW, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOEXEC}); err != nil {
+				return fmt.Errorf("private home flags: %w", err)
+			}
+			continue
+		}
 		if !k.readOnly {
 			if err := putBack(k.path, k.fd, k.dir, unix.MS_BIND); err != nil {
 				return fmt.Errorf("keep %s: %w", k.path, err)
