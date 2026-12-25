@@ -113,7 +113,7 @@ func (t *tagMounts) claim(agent, home string, ms []config.Mount) error {
 			continue
 		}
 		if w, ok := t.writer[m.Folder]; ok && w != agent {
-			return fmt.Errorf("folder %s is held read-write by agent %q, and one agent at a time holds it read-write: agent %q waits until it lets go", m.Folder, w, agent)
+			return fmt.Errorf("%w: folder %s is held read-write by agent %q, and one agent at a time holds it read-write: agent %q waits until it lets go", core.ErrUnavailable, m.Folder, w, agent)
 		}
 		if m.Concurrent {
 			continue
@@ -125,7 +125,7 @@ func (t *tagMounts) claim(agent, home string, ms []config.Mount) error {
 			}
 			for _, om := range t.held[other] {
 				if om.Folder == m.Folder && om.Write {
-					return fmt.Errorf("folder %s is held read-write by agent %q, so agent %q cannot hold it read-write alone", m.Folder, other, agent)
+					return fmt.Errorf("%w: folder %s is held read-write by agent %q, so agent %q cannot hold it read-write alone", core.ErrUnavailable, m.Folder, other, agent)
 				}
 			}
 		}
