@@ -206,10 +206,6 @@ cli_auth_credentials_store = "file"`
 			provider += fmt.Sprintf("\nforced_chatgpt_workspace_id = %q", p.WorkspaceID)
 		}
 		launch += native
-		if p.LoginOwner != "" {
-			// Each interactive CLI must use its own PAO hook, environment and MCP settings.
-			launch += " --no-daemon"
-		}
 		prepare = "unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_ACCESS_TOKEN && { " + cli + chatLogin + native + ` login status >/dev/null 2>&1 || {
   status=$?
   mkdir "$CODEX_HOME/` + loginFailed + `"
