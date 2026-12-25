@@ -845,3 +845,90 @@ func TestAGenuineSpawnErrorStillCountsAsAnAttempt(t *testing.T) {
 	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, tk.ID) })
 	assert.Equal(t, 1, get(t, s, tk.ID).Attempts, "a genuine failure counts")
 }
+
+// TestARefusedStartDoesNotWakeTheRunLoop pins that a start refused because a
+// resource is held does not kick the loop: with a long interval and no other
+// kick, the task is tried once, not over and over (#864).
+func TestARefusedStartDoesNotWakeTheRunLoop(t *testing.T) {
+	fleet := &fakeFleet{}
+	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	c := &countingOneOffs{fakeOneOffs: o}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	d.OneOffs = c
+	create(t, s, access.Operator, "r")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); d.Run(ctx, time.Hour) }()
+	require.Eventually(t, func() bool { return c.count() >= 1 }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
+	// One try from the first pass, and at most one more from the create's
+	// own kick; never a spin.
+	assert.LessOrEqual(t, c.count(), 2)
+
+	// An external kick still brings a retry.
+	before := c.count()
+	d.Kick()
+	require.Eventually(t, func() bool { return c.count() > before }, 5*time.Second, 5*time.Millisecond)
+	cancel()
+	<-done
+}
+
+// orderedOneOffs records the order spawns begin and holds the first until
+// released, standing in for two recipes that claim the same exclusive folder.
+type orderedOneOffs struct {
+	*fakeOneOffs
+	mu      sync.Mutex
+	began   []string
+	release chan struct{}
+}
+
+func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
+	o.mu.Lock()
+	o.began = append(o.began, recipe)
+	first := len(o.began) == 1
+	o.mu.Unlock()
+	if first {
+		<-o.release
+	}
+	return o.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, tags)
+}
+
+func (o *orderedOneOffs) order() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.began)
+}
+
+func TestTwoRecipesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing.T) {
+	fleet := &fakeFleet{}
+	base := &fakeOneOffs{recipes: []Recipe{
+		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
+		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+	}}
+	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	d.OneOffs = o
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
+	older := create(t, s, access.Operator, "ra")
+	clockMu.Lock()
+	clock = clock.Add(time.Second)
+	clockMu.Unlock()
+	younger := create(t, s, access.Operator, "rb")
+
+	passUntil(t, d, func() bool { return len(o.order()) >= 1 })
+	// The younger task's start, of another recipe, does not begin while the
+	// older one's is under way: they would race for the same folder.
+	for range 5 {
+		d.Pass(context.Background())
+		time.Sleep(20 * time.Millisecond)
+	}
+	assert.Equal(t, []string{"alpha"}, o.order())
+
+	close(o.release)
+	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" && get(t, s, younger.ID).Assignee != "" })
+	assert.Equal(t, []string{"alpha", "beta"}, o.order())
+}

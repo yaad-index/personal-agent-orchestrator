@@ -231,15 +231,22 @@ func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
 func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attachments, tags []string, owner access.Subject, budgetNote string) {
+	// A refused start (a resource held) must not wake the loop: it would retry
+	// at once, and spin for as long as the resource stays held. The task is
+	// retried on the next tick or on any other kick (#864).
+	refused := false
 	defer func() {
 		d.end(d.spawning, id)
-		d.Kick()
+		if !refused {
+			d.Kick()
+		}
 	}()
 	secret := att.Secret
 	worker, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, att.Checkout, tags)
 	if err != nil && errors.Is(err, core.ErrUnavailable) {
 		// Not a failure, not an attempt and no backoff: the task stays open and
 		// is tried again on the next pass, in its place in line (#864).
+		refused = true
 		d.wait(id, fmt.Sprintf("a one-off from recipe %s cannot start yet: %v", recipe, err))
 		return
 	}

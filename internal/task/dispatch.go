@@ -113,10 +113,11 @@ type Dispatcher struct {
 	retryAt  map[string]time.Time
 	// spawnAt is when a task whose one-off failed to start may be tried again.
 	spawnAt map[string]time.Time
-	// spawnTail is, for each recipe, the end of the line of one-offs being
-	// started from it: a start waits for the one launched before it, so
-	// tasks claim what they need in the order the pass reached them (#864).
-	spawnTail map[string]chan struct{}
+	// spawnTail is the end of the line of one-offs being started: a start
+	// waits for the one launched before it, so tasks claim what they need in
+	// the order the pass reached them. The line is shared by all recipes,
+	// since two recipes can carry the same exclusive mount (#864).
+	spawnTail chan struct{}
 	// told are the tasks the operator was told no one-off can start for.
 	told map[string]bool
 	// toldHeld are the tasks the operator was told wait on a parked task's
@@ -159,7 +160,7 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 // NewDispatcher returns a dispatcher whose Kick wakes its Run.
 func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
 	return &Dispatcher{Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
-		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, spawnTail: map[string]chan struct{}{}, told: map[string]bool{}, toldHeld: map[string]bool{}}
+		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}, toldHeld: map[string]bool{}}
 }
 
 // Pass dispatches the open tasks once, the oldest first: it walks them in that
@@ -283,7 +284,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 						d.end(d.spawning, t.ID)
 						continue
 					}
-					prev, done := d.queueSpawn(recipe)
+					prev, done := d.queueSpawn()
 					d.inflight.Go(func() {
 						defer close(done)
 						if prev != nil {
@@ -309,14 +310,14 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	}
 }
 
-// queueSpawn puts a start of a one-off from recipe at the end of the line and
-// returns the end it waits for, if any, and the one it closes when it is over.
-func (d *Dispatcher) queueSpawn(recipe string) (prev, done chan struct{}) {
+// queueSpawn puts a start of a one-off at the end of the line and returns the
+// end it waits for, if any, and the one it closes when it is over.
+func (d *Dispatcher) queueSpawn() (prev, done chan struct{}) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	prev = d.spawnTail[recipe]
+	prev = d.spawnTail
 	done = make(chan struct{})
-	d.spawnTail[recipe] = done
+	d.spawnTail = done
 	return prev, done
 }
 
