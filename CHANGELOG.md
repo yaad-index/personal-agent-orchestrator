@@ -4,6 +4,18 @@
 
 - Configured Codex agents can opt into native memory with `--enable memories`. Existing agents keep memory disabled. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.25.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.24.0...pao-v0.25.0) (2026-12-25)
+
+
+### Features
+
+* **config:** one configuration folder of text files, people as directories ([#844](https://github.com/yaad-index/personal-agent-orchestrator/issues/844)) ([d275ee5](https://github.com/yaad-index/personal-agent-orchestrator/commit/d275ee564bfb4138966c1b9786f7d2f92a1799ba))
+
+
+### Bug Fixes
+
+* **codex:** expose the Code Mode host and launch agents in embedded mode ([#850](https://github.com/yaad-index/personal-agent-orchestrator/issues/850)) ([b2e5b36](https://github.com/yaad-index/personal-agent-orchestrator/commit/b2e5b3679a5ae812c0bc9ff68bc1b71e5a1de8c2))
+
 ## [0.24.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.23.0...pao-v0.24.0) (2026-12-25)
 
 
