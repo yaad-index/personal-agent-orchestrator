@@ -35,7 +35,7 @@ func checkOwner(p core.Profile) error {
 	}
 	// Older claims have no PAO user. Never silently assign them to the
 	// first profile to open them after an upgrade.
-	if string(owner) != ownerID(p) && string(owner) != legacyOwnerID(p) {
+	if string(owner) != ownerID(p) && (p.Provisioned || string(owner) != legacyOwnerID(p)) {
 		return errors.New("codex workspace belongs to a different agent, user or account; use a fresh workdir")
 	}
 	return nil
@@ -48,7 +48,18 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 		return errors.New("codex requires transcript.format: codex")
 	}
 	if p.Provisioned {
-		return errors.New("codex requires an operator-owned workdir")
+		if !p.RecipeLogin || !subscription(p) || p.Account == "" || p.Unconfined || edits(p) || strings.Contains(p.Startup.Command, memoryOption) {
+			return errors.New("codex recipes require share_login, a named ChatGPT account and a confined read-only profile without memories")
+		}
+		// Recipe validation precedes assignment of the launcher's user. No
+		// session may bind or start until that identity has been resolved.
+		if p.User == "" {
+			_, err := toolOverrides(p)
+			return err
+		}
+		if !usesServiceLogin(p) {
+			return errors.New("codex recipe requires a workspace matching login_owner")
+		}
 	}
 	if p.WorkspaceID != "" && (!subscription(p) || p.Account == "" || !backend.ValidWorkspaceID(p.WorkspaceID)) {
 		return errors.New("workspace_id requires a named ChatGPT subscription account with a lowercase UUID")
@@ -92,6 +103,9 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 func (a Adapter) checkSession(p core.Profile) error {
 	if err := a.CheckProfile(p); err != nil {
 		return err
+	}
+	if p.Provisioned && !usesServiceLogin(p) {
+		return errors.New("recipe login is unresolved")
 	}
 	if !edits(p) && !shellEnabled(p) && p.LoginOwner == "" {
 		return nil
@@ -183,13 +197,13 @@ func checkLoginFile(home string) error {
 	return nil
 }
 
-// Ready requires an operator-reviewed gate even if the pane briefly shows
-// a prompt before review, or the operator skips the hook review menu.
+// Ready requires the live managed policy for a recipe. Configured agents
+// still require the operator's native hook review.
 func (a Adapter) Ready(p core.Profile, l backend.Launch) bool {
 	if p.Provisioned && !recipeGateReady(p, l) {
 		return false
 	}
-	if !a.Reviewed(p) || !memoryMatches(p, l) {
+	if !a.reviewed(p) || !memoryMatches(p, l) {
 		return false
 	}
 	want, err := gateDefinition(p, l)
@@ -240,12 +254,16 @@ func openSetting(path string) (*os.File, error) {
 // Reviewed checks profile state for the external live-test client. The
 // daemon also checks the exact launch definition in Ready.
 func (a Adapter) Reviewed(p core.Profile) bool {
+	return !p.Provisioned && a.reviewed(p)
+}
+
+func (a Adapter) reviewed(p core.Profile) bool {
 	if a.checkSession(p) != nil {
 		return false
 	}
 	home := filepath.Join(p.Transcript.Path, "live")
 	config, err := readSetting(filepath.Join(home, "config.toml"))
-	if err != nil || len(hookState(home, config)) == 0 || !toolSettingsMatch(config, p) {
+	if err != nil || (!p.Provisioned && len(hookState(home, config)) == 0) || !toolSettingsMatch(config, p) {
 		return false
 	}
 	// A daemon restart must not adopt a session under changed write access
@@ -297,4 +315,46 @@ func replace(home, name string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), filepath.Join(home, name))
+}
+
+// ReleaseRecipe removes only a stopped recipe's private state. Its login
+// is a symlink. Removing the link leaves the service login in place.
+func (a Adapter) ReleaseRecipe(p core.Profile) error {
+	if !p.Provisioned || !p.RecipeLogin || !usesServiceLogin(p) {
+		return errors.New("expected an owned recipe")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	dir := a.TranscriptDir(home, p)
+	if dir != p.Transcript.Path {
+		return errors.New("unexpected recipe transcript path")
+	}
+	if err := privateDirs(dir); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err := checkOwner(p); err != nil {
+		return err
+	}
+	// Keep the ownership proof until every private file has been removed.
+	// A partial failure must still be verifiable on the next attempt.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() != "owner" {
+			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "owner")); err != nil {
+		return err
+	}
+	return os.Remove(dir)
 }

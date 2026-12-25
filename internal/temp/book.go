@@ -19,8 +19,13 @@ import (
 // restart takes it back as it was (ADR-0093): its profile as it was built, and
 // what pao tracks of it beyond the profile.
 type Record struct {
-	Profile core.Profile      `json:"profile"`
-	Info    registry.TempInfo `json:"info"`
+	// Cleanup marks an ended session. Keep its ownership proof until the
+	// private backend state is gone, without ever adopting it again.
+	Cleanup     bool              `json:"cleanup,omitempty"`
+	WorkspaceID string            `json:"workspace_id,omitempty"`
+	LoginOwner  string            `json:"login_owner,omitempty"`
+	Profile     core.Profile      `json:"profile"`
+	Info        registry.TempInfo `json:"info"`
 }
 
 // Book keeps the records of the node's temporary agents in one file in pao's

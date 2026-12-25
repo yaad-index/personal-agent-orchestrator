@@ -244,8 +244,21 @@ func (o taskOneOffs) Forget(agent, transcript string) error {
 	inWorkdir := strings.HasPrefix(clean, filepath.Clean(workdir)+string(filepath.Separator))
 	var own []string
 	locators := o.nb.locators
+	var provisioned []string
 	for _, f := range slices.Sorted(maps.Keys(locators)) {
-		own = append(own, locators[f](home, core.Profile{Name: agent, Workdir: workdir}))
+		path := locators[f](home, core.Profile{Name: agent, Workdir: workdir})
+		own = append(own, path)
+		if tmp := locators[f](home, core.Profile{Name: agent, Workdir: workdir, Provisioned: true}); tmp != path {
+			provisioned = append(provisioned, tmp)
+		}
+	}
+	if slices.Contains(provisioned, clean) {
+		// Private recipe state is removed with its owner record. Never delete
+		// a replacement session just because it has the same agent name.
+		if _, err := os.Lstat(clean); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return errors.New("private recipe state still exists")
 	}
 	if !slices.Contains(own, clean) && !inWorkdir {
 		return fmt.Errorf("%s is not the agent's own transcript (neither %s nor under its working directory), so it is not removed", clean, strings.Join(own, " nor "))

@@ -139,3 +139,45 @@ func TestServiceLoginMatchesSessionBinds(t *testing.T) {
 		})
 	}
 }
+
+func TestRecipeLoginLifecycle(t *testing.T) {
+	home := t.TempDir()
+	a := Adapter{}
+	p, l := fixture(t, home)
+	p.Provisioned, p.RecipeLogin = true, true
+	p.Startup.Command = "codex" + chatLogin
+	p.User, p.LoginOwner, p.Account, p.WorkspaceID = "alice", "alice", "work", "11111111-1111-4111-8111-111111111111"
+	dir := filepath.Join(home, ".codex")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	target := filepath.Join(dir, "auth.json")
+	require.NoError(t, os.WriteFile(target, []byte("synthetic-login"), 0600))
+	p.Transcript.Path = a.TranscriptDir(home, p)
+	_, err := a.Command(p, l)
+	require.Error(t, err)
+	l.MCPURL = "http://127.0.0.1:7433/mcp"
+	for range 2 {
+		start, err := a.Command(p, l)
+		require.NoError(t, err)
+		require.NotNil(t, start.Project)
+		require.NotNil(t, start.Project.Policy)
+		require.Contains(t, start.Project.Command, "--no-daemon")
+		require.False(t, a.Ready(p, l))
+		l.PolicyMounted = func(want backend.SystemPolicy) bool {
+			return want.Path == start.Project.Policy.Path && string(want.Data) == string(start.Project.Policy.Data)
+		}
+		root := filepath.Join(p.Transcript.Path, "live", "sessions")
+		require.NoError(t, os.MkdirAll(root, 0700))
+		file := filepath.Join(root, "rollout-"+firstThread+".jsonl")
+		require.NoError(t, os.WriteFile(file, []byte(rolloutMeta(firstThread, p.Workdir, `"cli"`)), 0600))
+		require.True(t, a.Ready(p, l))
+		l.PolicyMounted = nil
+		require.False(t, a.Ready(p, l))
+		other := p
+		other.User = "bob"
+		require.Error(t, a.ReleaseRecipe(other))
+		require.Error(t, a.CheckProfile(other))
+		require.NoError(t, a.ReleaseRecipe(p))
+		require.NoDirExists(t, p.Transcript.Path)
+		require.FileExists(t, target)
+	}
+}

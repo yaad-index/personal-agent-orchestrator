@@ -47,6 +47,9 @@ func (nb nodeBackends) checkProfile(p core.Profile) error {
 func (nb nodeBackends) tempProfileCheck(live orchestrator) func(core.Profile) error {
 	return func(p core.Profile) error {
 		o := live()
+		if err := resolveRecipeLogin(&p, o); err != nil {
+			return err
+		}
 		if err := nb.checkProfile(p); err != nil {
 			return err
 		}
@@ -74,6 +77,12 @@ func (nb nodeBackends) loadRecipes(o config.Orchestrator) (*recipe.Set, error) {
 		return nil, err
 	}
 	set.Drop(func(p core.Profile) error {
+		if p.RecipeLogin {
+			a, ok := o.Account(p.Account)
+			if !ok || a.LoginOwner == "" || a.WorkspaceID == "" {
+				return errors.New("share_login requires an account with workspace_id and login_owner")
+			}
+		}
 		if err := nb.CheckBackend(p, o); err != nil {
 			return err
 		}
@@ -266,4 +275,21 @@ func isPerson(ids subjectLister) func(name string) bool {
 		}
 		return false
 	}
+}
+
+// resolveRecipeLogin pins the account for the entire session. A change to
+// either the user or workspace requires a new launch.
+func resolveRecipeLogin(p *core.Profile, o config.Orchestrator) error {
+	if !p.RecipeLogin {
+		return nil
+	}
+	a, ok := o.Account(p.Account)
+	if !p.Provisioned || !ok || a.LoginOwner == "" || a.LoginOwner != p.User || a.WorkspaceID == "" {
+		return errors.New("share_login requires an account with workspace_id and login_owner matching the agent user")
+	}
+	if (p.LoginOwner != "" && p.LoginOwner != a.LoginOwner) || (p.WorkspaceID != "" && p.WorkspaceID != a.WorkspaceID) {
+		return errors.New("recipe login changed since launch")
+	}
+	p.LoginOwner, p.WorkspaceID = a.LoginOwner, a.WorkspaceID
+	return nil
 }

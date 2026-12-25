@@ -66,7 +66,8 @@ type Recipe struct {
 	// (ADR-0069 point 2); none never compacts it.
 	CompactPolicy core.CompactPolicy `yaml:"compact_policy"`
 	// Account overrides the template's account, when set.
-	Account string `yaml:"account"`
+	Account    string `yaml:"account"`
+	ShareLogin bool   `yaml:"share_login,omitempty"`
 	// Workdir says where the agent's isolated workdir comes from.
 	Workdir Workdir `yaml:"workdir"`
 	// Tools is the tool set the agent may use. It reaches the startup command
@@ -138,6 +139,15 @@ func (r Recipe) Instantiate(name, workdir string, locate Locator) (core.Profile,
 	p.Workdir = workdir
 	// Backend checks must see the same workdir provenance at load and spawn.
 	p.Provisioned = true
+	p.RecipeLogin = r.ShareLogin
+	if r.ShareLogin {
+		if p.Account == "" || r.Transcript.Path != "" {
+			return core.Profile{}, errors.New("share_login requires a named account and a derived transcript path")
+		}
+		if g := r.Workdir.Git; g != nil && (g.Dir == "" || filepath.Clean(g.Dir) == "." || strings.HasPrefix(filepath.Clean(g.Dir), ".")) {
+			return core.Profile{}, errors.New("share_login requires a checkout in a non-hidden subdirectory")
+		}
+	}
 
 	cmdVars := map[string]string{"name": shell.Quote(name), "workdir": shell.Quote(workdir), "tools": shell.Quote(strings.Join(r.Tools, ","))}
 	rawVars := map[string]string{"name": name, "workdir": workdir, "tools": strings.Join(r.Tools, ",")}

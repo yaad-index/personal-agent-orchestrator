@@ -45,7 +45,7 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 
 | What | Page | Issue |
 |---|---|---|
-| Temporary Codex recipes and scheduled one-offs | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
+| Delegated Codex recipes beyond operator-owned read-only reviews | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
 | Native Codex memory across disposable workers | [backend comparison](multi-runtime.md#compare-workflows) | [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661) |
 | An agent taken back after a restart reaching pao's tools again without its own restart | [running](running.md) | [#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554) |
 | Each agent confined under a uid of its own | [permissions](permissions.md) | [#514](https://github.com/yaad-index/personal-agent-orchestrator/issues/514) |

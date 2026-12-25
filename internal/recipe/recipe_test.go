@@ -399,7 +399,7 @@ func TestARecipesInstructionsFileIsInsideItsWorkdir(t *testing.T) {
 	assert.ErrorContains(t, err, "must be a file inside the working directory")
 }
 
-func TestCodexRecipeRequiresOperatorOwnedWorkdir(t *testing.T) {
+func TestCodexRecipeRequiresExplicitLogin(t *testing.T) {
 	_, err := parse(t, `name: researcher
 tags: [research]
 profile:
@@ -415,7 +415,7 @@ workdir:
   files:
     README.md: hello
 `)
-	require.ErrorContains(t, err, "codex requires an operator-owned workdir")
+	require.ErrorContains(t, err, "codex recipes require share_login")
 }
 
 func TestInstantiateDoesNotShareToolLists(t *testing.T) {

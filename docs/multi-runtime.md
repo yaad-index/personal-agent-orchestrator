@@ -4,17 +4,17 @@
 
 Both backends support configured agents with a persistent workspace,
 chat, scheduled tasks and an attachable tmux pane. If each task needs
-a fresh checkout, use a Claude Code recipe. Adding the Codex template
+a fresh checkout, use a recipe. Adding the Codex template
 below leaves existing Claude Code logins, recipes and gate rules in place.
 
 | Workflow | [Claude Code](claude-code.md) | [Codex with ChatGPT](codex.md) |
 |---|---|---|
 | Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Sign in separately per home or [choose the service login](codex.md#share-your-native-login) for individual agents on the same account. |
 | Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders). | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. |
-| Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | Review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
+| Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | For configured agents, review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
 | Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Commands run offline. |
 | Schedule an existing agent | Use an account with enough budget headroom. | [Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows. |
-| Start a temporary agent | [Recipes](agents.md#recipes) support manual launches and scheduled one-offs, including checkout attachments and harvests. | Schedule an existing interactive agent. Its workspace persists between tasks. |
+| Start a temporary agent | [Recipes](agents.md#recipes) support manual launches and scheduled one-offs, including checkout attachments and harvests. | [Read-only reviewers](codex.md#read-only-recipes) use a shared ChatGPT login and a managed gate in a confined workspace. |
 | Grant tools and skills | Tags grant tools and list skills in the agent's instructions. | Tags also apply. Allow [skill file reads](#read-tag-skills-in-a-configured-workspace) for the skills listed in `AGENTS.md`. |
 | Carry memory between tasks | A [memory folder](permissions.md#a-memory-folder) can persist native auto-memory across disposable agents. | Configured agents can opt into [native memory](codex.md#native-memory) with `--enable memories`, privately or with a writable memory tag. Tested summary reuse across agents and extraction after restart. |
 | Isolate settings | The starter template requests isolation across all five inheritance categories. | The template inherits instructions, MCP, skills and settings. Review those sources before launch. |

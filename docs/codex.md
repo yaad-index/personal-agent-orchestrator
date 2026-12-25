@@ -9,7 +9,7 @@ This guide uses native ChatGPT login without an API key. Automatic
 directory assignment requires a build with the optional working directory
 field. For older builds that require both paths, use the
 [explicit paths](multi-runtime.md#explicit-paths-for-older-builds).
-Configured agents use the interactive Codex terminal.
+Configured agents use the interactive Codex terminal. For a disposable reviewer, see [read-only recipes](#read-only-recipes).
 [Compare workflows with Claude Code](multi-runtime.md#compare-workflows).
 For separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
 
@@ -405,3 +405,61 @@ Memory processing can make additional model requests on the configured
 provider. ChatGPT agents keep using their subscription. An explicitly
 configured API agent can incur additional charges. The native note tool
 stays disabled.
+
+## Read-only recipes
+
+Use a [shared native login](#share-your-native-login) only for trusted
+reviewers. A shared login gives the CLI write access to the service login
+directory, including its settings and history. Read-only here describes
+the Codex workspace permission. PAO tools still follow the grants on
+the agent and its tags. Review those grants before enabling a watcher.
+
+Save this as `recipes/nava-reviewer.yaml`. Substitute your account, tag and
+repository. Keep the checkout in a subdirectory so PAO owns the top level.
+
+```yaml
+name: nava-reviewer
+account: personal
+share_login: true
+tags: [review]
+profile:
+  backend: codex
+  inherit: [instructions, mcp, skills, settings]
+  tools:
+    disable: []
+  instructions: AGENTS.md
+  startup:
+    command: codex -c forced_login_method=chatgpt --sandbox read-only --enable shell_tool
+    ready_pattern: 'for shortcuts'
+    ready_timeout: 120s
+  transcript:
+    format: codex
+workdir:
+  git:
+    url: https://github.com/yaad-index/personal-agent-orchestrator.git
+    dir: repo
+```
+
+Run `pao config check pao.yaml` and try `pao spawn nava-reviewer --checkout pull/123/head`
+with an existing PR number. For a watcher, use an operator-owned task with
+a dedicated tag matching this recipe. The dispatcher checks the account
+budget. The effective user must match the account's `login_owner` and the
+account must pin a `workspace_id`. Agent-initiated spawns, harvest seeds,
+workspace writes and native memory are unsupported. The read-only shell
+runs offline. Use ask mode for the first run and review the permission
+rules before granting unattended actions.
+
+The node requires Linux confinement, a local MCP endpoint and a managed
+hook policy inside the session. PAO covers project settings and skills
+at the workdir root and checks the mounted policy before delivery and
+adoption. A host policy that prevents the mount stops the launch. Keep
+the service account and workdir ancestors under operator control.
+
+End the reviewer with the normal kill action. Its private transcript
+and login link are removed along with the temporary session. The shared
+login remains. End reviewers before changing their account or workspace.
+If adoption fails, inspect the pane and stop it before reusing its name.
+PAO retries private-state cleanup on restart or before reusing a name.
+If it still fails, check the agent's owner record under
+`~/.pao.codex/recipe-*` before removing any stale state. Never remove the
+service login as part of reviewer cleanup.

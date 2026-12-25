@@ -524,3 +524,34 @@ func TestARecipeTheNodeCannotRunIsLeftOutAndTheOthersStillLoad(t *testing.T) {
 	assert.Contains(t, err.Error(), "bad.yaml")
 	assert.Contains(t, err.Error(), "torn.yaml")
 }
+
+func TestDocumentedReviewerRecipe(t *testing.T) {
+	b, err := os.ReadFile("../../docs/codex.md")
+	require.NoError(t, err)
+	_, example, ok := strings.Cut(string(b), "name: nava-reviewer\n")
+	require.True(t, ok)
+	example, _, ok = strings.Cut(example, "```")
+	require.True(t, ok)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nava-reviewer.yaml"), []byte("name: nava-reviewer\n"+example), 0600))
+	o := config.Orchestrator{RecipesDir: dir, Accounts: []config.Account{{Name: "personal", LoginOwner: "alice", WorkspaceID: "11111111-1111-4111-8111-111111111111"}}}
+	_, err = CheckRecipes(o)
+	require.NoError(t, err)
+	set, err := compiledBackends().loadRecipes(o)
+	require.NoError(t, err)
+	r, ok := set.Get("nava-reviewer")
+	require.True(t, ok)
+	t.Setenv("HOME", t.TempDir())
+	p, err := r.Instantiate("r1", t.TempDir(), compiledBackends().locate)
+	require.NoError(t, err)
+	p.User = "bob"
+	require.Error(t, resolveRecipeLogin(&p, o))
+	p.User = "alice"
+	require.NoError(t, resolveRecipeLogin(&p, o))
+	require.NoError(t, compiledBackends().tempProfileCheck(func() config.Orchestrator { return o })(p))
+	o.Accounts[0].WorkspaceID = "22222222-2222-4222-8222-222222222222"
+	require.Error(t, resolveRecipeLogin(&p, o))
+	o.Accounts[0].LoginOwner = ""
+	_, err = CheckRecipes(o)
+	require.Error(t, err)
+}

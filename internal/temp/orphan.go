@@ -191,6 +191,12 @@ func (m *Manager) Restore(name string) (p core.Profile, ok bool, err error) {
 	lock := m.lockFor(name)
 	lock.Lock()
 	defer lock.Unlock()
+	if rec.Cleanup {
+		return core.Profile{}, false, errors.New("recipe cleanup pending")
+	}
+	if err := m.restoreLogin(&rec); err != nil {
+		return core.Profile{}, false, err
+	}
 	if err := m.Registry.AddTemp(rec.Profile, rec.Info); err != nil {
 		return core.Profile{}, false, fmt.Errorf("take back temporary agent %q: %w", name, err)
 	}
@@ -208,7 +214,7 @@ func (m *Manager) RestoreStopped(ctx context.Context) []string {
 	var out []string
 	for _, name := range m.Book.names() {
 		rec, ok := m.Book.get(name)
-		if !ok || rec.Info.OneOff {
+		if !ok || rec.Cleanup || rec.Info.OneOff {
 			continue
 		}
 		if _, _, known := m.Registry.Lookup(name); known {
@@ -222,7 +228,10 @@ func (m *Manager) RestoreStopped(ctx context.Context) []string {
 		}
 		lock := m.lockFor(name)
 		lock.Lock()
-		err := m.Registry.AddTemp(rec.Profile, rec.Info)
+		err := m.restoreLogin(&rec)
+		if err == nil {
+			err = m.Registry.AddTemp(rec.Profile, rec.Info)
+		}
 		lock.Unlock()
 		if err != nil {
 			slog.Warn("a stopped agent the operator launched could not be taken back, so its workdir is reclaimed", "agent", name, "error", err)
@@ -278,4 +287,24 @@ func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 		out = append(out, Left{Name: e.Name(), Running: slices.Contains(live, e.Name())})
 	}
 	return out, nil
+}
+
+func (m *Manager) restoreLogin(rec *Record) error {
+	p := &rec.Profile
+	if !p.RecipeLogin {
+		return nil
+	}
+	if !p.Provisioned || m.ResolveLogin == nil || m.ReleaseLogin == nil || p.Workdir != m.Workdirs.Dir(p.Name) {
+		return errors.New("shared recipe login unavailable")
+	}
+	if err := m.ResolveLogin(p); err != nil {
+		return err
+	}
+	if p.LoginOwner != rec.LoginOwner || p.WorkspaceID != rec.WorkspaceID {
+		return errors.New("recipe login changed since launch")
+	}
+	if m.Check != nil {
+		return m.Check(*p)
+	}
+	return nil
 }
