@@ -606,3 +606,9 @@ func TestAnAgentWhoseHomeIsHiddenFindsItsFoldersThere(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(cmd, "'/srv/docs="), "a task-agent's home is hidden too, and its folders shown there")
 	assert.Contains(t, task.mounts.shown, "one-1")
 }
+
+func TestAHeldFolderRefusalIsMarkedUnavailable(t *testing.T) {
+	tm := NewTagMounts(fixed(mountConfig()))
+	require.NoError(t, tm.claim("a", "/home/a", tm.Of([]string{"data-rw"})))
+	assert.ErrorIs(t, tm.claim("b", "/home/b", tm.Of([]string{"data-rw"})), core.ErrUnavailable)
+}

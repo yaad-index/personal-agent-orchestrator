@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -770,4 +771,64 @@ func TestInvalidOneOffOwnerPausesWithReason(t *testing.T) {
 	require.Contains(t, last(got).Text, "not a valid subject")
 	require.Contains(t, warning, "not a valid subject")
 	require.NotContains(t, warning, `tag ""`)
+}
+
+func TestAHeldResourceNeverFailsATaskAndIsRetriedWithGrowingBackoff(t *testing.T) {
+	fleet := &fakeFleet{}
+	held := fmt.Errorf("%w: folder /srv/data is held read-write by agent %q", core.ErrUnavailable, "other")
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	c := &countingOneOffs{fakeOneOffs: o}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	d.OneOffs = c
+	tk := create(t, s, access.Operator, "r")
+
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
+	// Far more tries than MaxAttempts: the task is never failed nor counted.
+	for n := 1; n <= MaxAttempts+4; n++ {
+		passUntil(t, d, func() bool { return c.count() == n && !d.inFlight(d.spawning, tk.ID) })
+		got := get(t, s, tk.ID)
+		assert.Equal(t, Open, got.Status)
+		assert.Zero(t, got.Attempts)
+		assert.Contains(t, last(got).Text, "cannot start yet")
+		for range 3 {
+			d.Pass(context.Background())
+		}
+		assert.Equal(t, n, c.count(), "not tried again before the wait is over")
+		clockMu.Lock()
+		clock = clock.Add(unavailableWait(n) + time.Second)
+		clockMu.Unlock()
+	}
+	assert.Equal(t, 10*time.Second, unavailableWait(1))
+	assert.Equal(t, 20*time.Second, unavailableWait(2))
+	assert.Equal(t, unavailableCeiling, unavailableWait(50), "the wait stops growing at the ceiling")
+
+	o.mu.Lock()
+	o.spawnErr = nil
+	o.mu.Unlock()
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	assert.Equal(t, Assigned, get(t, s, tk.ID).Status, "dispatched once the folder is free")
+}
+
+func TestAYoungerTaskDoesNotTakeWhatAnOlderOneWaitsOutFor(t *testing.T) {
+	fleet := &fakeFleet{}
+	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	c := &countingOneOffs{fakeOneOffs: o}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	d.OneOffs = c
+	older := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, older.ID) })
+	younger := create(t, s, access.Operator, "r")
+	o.mu.Lock()
+	o.spawnErr = nil
+	o.mu.Unlock()
+	for range 5 {
+		d.Pass(context.Background())
+	}
+	time.Sleep(50 * time.Millisecond)
+	assert.Empty(t, get(t, s, younger.ID).Assignee, "the older task is first in line while it waits")
+	assert.Contains(t, last(get(t, s, younger.ID)).Text, older.ID)
+	assert.Equal(t, 1, c.count())
 }

@@ -370,6 +370,10 @@ var (
 	// ErrNoMatch is returned when a target matches no registered agent the
 	// requester may reach: the two are told in the same words (ADR-0012 point 4).
 	ErrNoMatch = errors.New("target matches no agent you may reach")
+	// ErrUnavailable marks a refusal that is nobody's fault and clears on its
+	// own, such as a folder another agent holds read-write for now: a task that
+	// meets it waits and is tried again, it does not fail (#851).
+	ErrUnavailable = errors.New("not available yet")
 )
 
 // Tools says which of the backend's own built-in tools an agent is given

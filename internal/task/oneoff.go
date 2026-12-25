@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -66,6 +67,31 @@ const (
 	retryRemoval = 5 * time.Minute
 	retrySpawn   = 5 * time.Minute
 )
+
+// A task that cannot start only because what it needs is unavailable, a folder
+// held read-write by another agent, waits and is tried again, never failed
+// (#851): first after unavailableBase, then twice as long each time, up to
+// unavailableCeiling, and with no end to the waiting.
+const (
+	unavailableBase    = 10 * time.Second
+	unavailableCeiling = 5 * time.Minute
+)
+
+// unavailableWait is how long the n'th (from 1) retry of a task waits.
+func unavailableWait(n int) time.Duration {
+	w := unavailableBase
+	for i := 1; i < n && w < unavailableCeiling; i++ {
+		w *= 2
+	}
+	return min(w, unavailableCeiling)
+}
+
+// unavailableFor reports whether task id waits on a resource that is held.
+func (d *Dispatcher) unavailableFor(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.unavailable[id] > 0
+}
 
 // pickRecipe chooses the recipe to start a one-off from for t, or says why
 // there is none (ADR-0107, amending ADR-0068 point 6): why for the task's log,
@@ -236,6 +262,18 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 	}()
 	secret := att.Secret
 	worker, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, att.Checkout, tags)
+	if err != nil && errors.Is(err, core.ErrUnavailable) {
+		// Not a failure and not an attempt: the task waits, longer each time,
+		// until what it needs is free.
+		d.mu.Lock()
+		d.unavailable[id]++
+		n := d.unavailable[id]
+		d.unavailableRecipe[id] = recipe
+		d.spawnAt[id] = d.Svc.now().Add(unavailableWait(n))
+		d.mu.Unlock()
+		d.wait(id, fmt.Sprintf("a one-off from recipe %s cannot start yet: %v (retry %d, in %s)", recipe, err, n, unavailableWait(n)))
+		return
+	}
 	if err != nil {
 		why := fmt.Sprintf("a one-off from recipe %s could not be started: %v", recipe, err)
 		if n, failed := d.attemptFailed(ctx, id, "", why); !failed {
@@ -249,6 +287,8 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 	name := worker.Name
 	d.mu.Lock()
 	delete(d.spawnAt, id)
+	delete(d.unavailable, id)
+	delete(d.unavailableRecipe, id)
 	delete(d.told, id)
 	d.mu.Unlock()
 	d.Svc.mu.Lock()
