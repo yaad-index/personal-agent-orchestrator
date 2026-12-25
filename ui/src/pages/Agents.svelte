@@ -109,17 +109,24 @@
   onMount(() => {
     load();
     // Refresh only the agent list. Keep the launch form and tag edits intact.
+    let nextRefresh = Date.now() + 30000;
+    let refreshing = false;
     const timer = setInterval(async () => {
       now = Date.now();
       if (document.hidden || busy || tagging || !loaded) return;
+      if (refreshing || (now < nextRefresh && !agents.some(a => a.starting || a.session_pending))) return;
+      refreshing = true;
+      nextRefresh = now + 30000;
       const previous = agents;
       try {
         const info = await node();
         if (agents === previous && !busy && !tagging) agents = info.agents;
       } catch (err) {
         onLost(err);
+      } finally {
+        refreshing = false;
       }
-    }, 30000);
+    }, 1000);
     if (launchFrom) {
       harvest(launchFrom)
         .then((h) => (preset = h))
@@ -154,7 +161,7 @@
   const act = (a: Agent, action: "start" | "stop" | "restart") =>
     run(a.name + action, async () => {
       await agentAction(a.name, action);
-      return `${a.name} ${action === "stop" ? "stopped" : action === "start" ? "started" : "restarted"}.`;
+      return action === "start" ? "" : `${a.name} ${action === "stop" ? "stopped" : "restarted"}.`;
     });
 
   // What becomes of an ended agent's work: kept as a harvest, or, ended
@@ -285,7 +292,7 @@
               </div>
               <div class="flex max-w-full flex-wrap items-center gap-1">
                 <span class={["d-badge d-badge-sm h-auto min-h-5 max-w-full py-0.5",a.flag === "active" ? "d-badge-success" : a.flag === "stopped" ? "d-badge-ghost" : "d-badge-warning"]}>
-                  {a.flag}
+                  {a.hook_review ? "Waiting for hook approval" : a.session_pending ? "Running · waiting for readiness" : a.starting || busy === a.name + "start" ? "Starting…" : a.flag}
                 </span>
                 {#if a.last_activity}
                   <time class="text-xs opacity-70" datetime={a.last_activity} title={new Date(a.last_activity).toLocaleString()}>Last activity {ago(a.last_activity)}</time>
@@ -307,6 +314,12 @@
                 <summary class="d-collapse-title min-h-0 py-2 text-sm font-medium">Working directory</summary>
                 <div class="d-collapse-content"><code class="wrap-any block select-all text-xs">{a.workdir}</code></div>
               </details>
+            {/if}
+            {#if a.start_error}
+              <div role="alert" class="text-sm text-error">{a.start_error}</div>
+            {/if}
+            {#if a.session_pending}
+              <div class="text-sm">Inspect the session with <code>pao attach {a.name}</code> if it needs input.</div>
             {/if}
             {#if a.login_issue}
               <details class="d-collapse d-collapse-arrow bg-warning/10">
@@ -358,7 +371,14 @@
             <div class="flex flex-wrap items-center gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>
               {#if !a.one_off}
-                {#if running(a)}
+                {#if a.starting || a.session_pending || busy === a.name + "start"}
+                  {#if a.session_pending}
+                    <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "stop")}>Stop</button>
+                    {#if !a.starting}
+                      <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "start")}>Check readiness</button>
+                    {/if}
+                  {/if}
+                {:else if running(a)}
                   <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "restart")}>Restart</button>
                   <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "stop")}>Stop</button>
                 {:else}

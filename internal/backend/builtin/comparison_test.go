@@ -29,7 +29,7 @@ var claudeNotes = map[string]string{
 var codexNotes = map[string]string{
 	"Sign in":                    "Sign in separately per home or [choose the service login](codex.md#share-your-native-login) for individual agents on the same account.",
 	"Use an existing project":    "Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project.",
-	"Run unattended":             "For configured agents, review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review.",
+	"Run unattended":             "Confined agents use only the managed pao gate. Unconfined agents need native hook review.",
 	"Edit and test":              "Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Confined commands use the agent's egress proxy.",
 	"Schedule an existing agent": "[Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows.",
 	"Start a temporary agent":    "[Read-only reviewers](codex.md#read-only-recipes) use a shared ChatGPT login and a managed gate in a confined workspace.",

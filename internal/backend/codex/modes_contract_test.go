@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 )
 
 type modeTrial struct {
+	policyDir                string
 	proxyEnv, proxyFiles     []string
 	memoryFact, memoryFolder string
 	shared                   bool
@@ -57,6 +59,15 @@ func (m *modeTrial) forward(t *testing.T, server *httptest.Server, p core.Profil
 	m.mcp = confine.Forward{Addr: server.Listener.Addr().String(), Socket: sock}
 }
 
+func (m *modeTrial) policyMounted(want backend.SystemPolicy) bool {
+	raw, err := os.ReadFile(filepath.Join(m.policyDir, "pid"))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(string(raw))
+	return err == nil && confine.PolicyMounted(pid, filepath.Join(m.policyDir, "policy", filepath.Base(want.Path)), want.Path, want.Data)
+}
+
 func (m *modeTrial) wrap(t *testing.T, p core.Profile, pao string, start backend.Start) string {
 	t.Helper()
 	cmd := start.Command
@@ -65,6 +76,14 @@ func (m *modeTrial) wrap(t *testing.T, p core.Profile, pao string, start backend
 	}
 	rw, ro := Adapter{}.SessionBinds(p, m.home)
 	spec := confine.Spec{Socket: m.socket, Mask: []string{m.home}, Keep: append(rw, p.Workdir), ReadOnly: append(append(ro, pao), m.settings...), Forwards: []confine.Forward{m.mcp}}
+	if m.policyDir != "" {
+		require.NotNil(t, start.Policy)
+		spec.PidFile = filepath.Join(m.policyDir, "pid")
+		dir := filepath.Join(m.policyDir, "policy")
+		require.NoError(t, os.Mkdir(dir, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(start.Policy.Path)), start.Policy.Data, 0600))
+		spec.Policy = &confine.Place{From: dir, At: filepath.Dir(start.Policy.Path)}
+	}
 	if m.assigned {
 		require.NotNil(t, start.Project)
 		dir := t.TempDir()

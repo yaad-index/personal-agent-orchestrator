@@ -265,6 +265,12 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 	if policy && !p.Provisioned {
 		return "", nil, errors.New("agent settings: system policy requires a provisioned project")
 	}
+	if start.Policy != nil {
+		if policy || p.Provisioned || p.Unconfined || e.off {
+			return "", nil, errors.New("agent settings: configured policy requires a confined configured session")
+		}
+		policy = true
+	}
 	auto := e.mode != nil && e.mode(p.Name).Confined()
 	e.mu.Lock()
 	delete(e.confined, p.Name)
@@ -381,6 +387,12 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 	if err := e.privateHome(&spec, p, task, ms); err != nil {
 		_ = e.drv.Close(p.Name)
 		return "", nil, fmt.Errorf("private home: %w", err)
+	}
+	if start.Policy != nil {
+		if err := placePolicy(&spec, start.Policy); err != nil {
+			_ = e.drv.Close(p.Name)
+			return "", nil, fmt.Errorf("agent policy: %w", err)
+		}
 	}
 	if start.Project != nil && (p.Provisioned || (auto && p.AssignedHome)) {
 		placed, err := e.placeSettings(&spec, p, start.Project, ms)
@@ -742,18 +754,12 @@ func (e *Plane) placeSettings(spec *confine.Spec, p core.Profile, settings *back
 		}
 	}
 	if policy := settings.Policy; policy != nil {
-		parent := filepath.Dir(policy.Path)
-		if !p.Provisioned || filepath.Dir(parent) != "/etc" || filepath.Clean(policy.Path) != policy.Path || len(policy.Data) == 0 {
-			return false, errors.New("invalid backend system policy")
+		if !p.Provisioned {
+			return false, errors.New("project policy requires a provisioned project")
 		}
-		source := filepath.Join(filepath.Dir(spec.Socket), "policy")
-		if err := os.Mkdir(source, 0700); err != nil {
+		if err := placePolicy(spec, policy); err != nil {
 			return false, err
 		}
-		if err := os.WriteFile(filepath.Join(source, filepath.Base(policy.Path)), policy.Data, 0600); err != nil {
-			return false, err
-		}
-		spec.Policy = &confine.Place{From: source, At: parent}
 	}
 	spec.Places = append(spec.Places, confine.Place{From: from, At: at})
 	if p.Provisioned && len(settings.RecipeMasks) > 0 {
@@ -973,6 +979,22 @@ func under(dir, p string) bool { return p == dir || strictlyUnder(dir, p) }
 // strictlyUnder reports whether p is below dir.
 func strictlyUnder(dir, p string) bool {
 	return strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
+}
+
+func placePolicy(spec *confine.Spec, policy *backend.SystemPolicy) error {
+	parent := filepath.Dir(policy.Path)
+	if filepath.Dir(parent) != "/etc" || filepath.Clean(policy.Path) != policy.Path || len(policy.Data) == 0 {
+		return errors.New("invalid backend system policy")
+	}
+	source := filepath.Join(filepath.Dir(spec.Socket), "policy")
+	if err := os.Mkdir(source, 0700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(source, filepath.Base(policy.Path)), policy.Data, 0600); err != nil {
+		return err
+	}
+	spec.Policy = &confine.Place{From: source, At: parent}
+	return nil
 }
 
 // ShellAccess is available only behind the node's private network namespace.

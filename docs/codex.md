@@ -46,7 +46,7 @@ to auto or skip.
 
 If you specify a working directory yourself, create it first and use
 its real absolute path. Review the project and parent directories.
-Codex trusts the project and can load settings, instructions, hooks,
+Codex trusts the project and can load settings, instructions,
 skills and MCP servers.
 A build can execute code in the project, including changes just made
 by the agent. Keep secrets out of the project.
@@ -161,7 +161,7 @@ without `login_owner`.
 
 Check the configuration and restart pao. Start each agent in its own
 assigned home. If the login is missing, follow the printed command once
-as the service user. Review each agent's hook separately. Pao preserves
+as the service user. Pao preserves
 an existing private login and refuses to replace it with a link.
 
 To withdraw access, remove `share_login` in the agent editor and save.
@@ -228,28 +228,24 @@ sign in again. Keep the directory private (0700) and `auth.json` private
 (0600). Processes running as the same Linux user can read credentials.
 Never copy the login file between agents or paste it into chat.
 
-## 5. Review the hook and verify the agent
+## 5. Start and verify the agent
 
-Start again in one terminal. While startup waits, attach in a second
-terminal on the same node.
+Run `pao agent start research` or choose **Start** on the Agents page.
+The browser returns immediately and shows when a session is running
+but waiting for readiness. If startup times out, inspect the session
+with `pao attach research`. Choose **Check readiness** to retry with the
+same session or **Stop** to end it.
 
-```sh
-# Terminal 1
-pao agent start research
-```
+For a confined agent, pao installs its generated `PreToolUse` gate as
+the only hook source in the session's private mount namespace. No hook
+review is needed. Pao checks the live policy against the expected command,
+workspace permissions and timeout before delivery and on adoption.
+It refuses to cover an existing `/etc/codex`. Restart older sessions to
+apply the policy. Project and user hooks do not run in this mode.
 
-```sh
-# Terminal 2
-pao attach research
-```
-
-Inspect the generated pao `PreToolUse` hook before accepting it in
-Codex. Skipping review leaves the agent unready. At startup and after
-a daemon restart, pao checks that the hook file still matches the gate
-command, workspace permissions and timeout for this agent. If the file
-is missing or changed, inspect the surviving pane before restarting the
-agent and reviewing the regenerated hook. Detach with **Ctrl-b**
-then **d**. The agent keeps running.
+For an explicitly unconfined agent, attach in a second terminal and
+review the hook in Codex before accepting it. Detach with **Ctrl-b**
+then **d**. Review changed hooks again on the next launch.
 
 ```sh
 pao agents --all
@@ -348,8 +344,8 @@ a checkout or changing access.
 | Login fails after signing in | Compare the service user and login path with **Sign-in help**. Stop the agent, sign in again there and start it. |
 | Codex reached a usage limit | Inspect completed work before retrying. Check `pao budget` for the [account pause](budget.md). A previous balance can still be visible when Codex omits the latest figures. |
 | Codex could not finish the turn | Pao sends a notice to the agent’s stderr destinations when the live transcript records a terminal error. If authorization failed, check sign-in. Inspect the pane and any changes already made before retrying. Pao omits the provider’s error text and does not replay the interrupted input. |
-| Delivery fails a readiness check or pao leaves the pane running without adopting it | Inspect the pane and hook review. If you opened a second conversation in the same session, check completed work before running `pao agent restart research`. This archives the active transcripts and starts a fresh conversation. |
-| Startup times out | Attach to the pane. Check the hook review, model access and service PATH. After a template change, stop and start the agent and review the changed hook. |
+| Delivery fails a readiness check or pao leaves the pane running without adopting it | Inspect the pane and gate policy. If you opened a second conversation in the same session, check completed work before running `pao agent restart research`. This archives the active transcripts and starts a fresh conversation. |
+| Startup times out | Attach to the pane. Check the gate policy, model access and service PATH. Restart after a template change. |
 | The agent runs but cannot edit | Check the workspace option, real path, effective mode, model support for `apply_patch` and pao rules. |
 | The UI shows **stale link** after a daemon restart | Try a harmless granted tool. If it still fails, inspect the pane before restarting the agent. A restart starts a new conversation. Check completed actions before retrying. |
 

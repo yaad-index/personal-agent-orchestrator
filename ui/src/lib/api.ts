@@ -56,6 +56,10 @@ export interface Agent {
   tags: string[];
   backend: string;
   state: string;
+  starting?: boolean;
+  session_pending?: boolean;
+  hook_review?: boolean;
+  start_error?: string;
   flag: "active" | "idle" | "unused" | "stopped";
   last_activity?: string;
   temporary: boolean;
@@ -437,7 +441,7 @@ export const dismissNotice = (key: string, rev: number) => call<void>("POST", "/
 export const recipe = (name: string) => call<RecipeDetail>("GET", `/v1/recipes/${encodeURIComponent(name)}`);
 export const tags = () => call<Tag[]>("GET", "/v1/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart") =>
-  call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}`);
+  call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}${action === "start" ? "?wait=false" : ""}`);
 // An empty channel leaves it to pao, which picks the node's only channel.
 // spawn starts a temporary agent; an empty user is the node's owner, whom the
 // operator acts for (ADR-0078). A seed, a harvest's id, makes its working
