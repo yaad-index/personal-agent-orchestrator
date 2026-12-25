@@ -616,17 +616,17 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	node.layer = layer
 	// A host that refuses a secret pao put in is told to the operator, an
 	// account's expired login among them (ADR-0111 point 6).
-	tellOperators := func(text string) {
-		if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+	notifyOperator := func(text string) {
+		if err := tellOperators(ctx, layer, text); err != nil {
 			slog.Warn("could not tell the operator", "error", err)
 		}
 	}
-	egressPl.WatchRefusals(nb.Loader, cfg.Orchestrator, tellOperators)
+	egressPl.WatchRefusals(nb.Loader, cfg.Orchestrator, notifyOperator)
 	// An agent's skills are delivered as it starts and kept current while it
 	// runs (ADR-0070 points 4 to 7).
 	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, held: egressPl.HeldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
-			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+			if err := tellOperators(ctx, layer, text); err != nil {
 				slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)
 			}
 		},
@@ -635,7 +635,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if !ok || state != core.Running {
 				return fmt.Errorf("agent %q is not running", agent)
 			}
-			for _, r := range router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: "pao", Text: notifyLabel() + " " + text}) {
+			for _, r := range router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: core.Pao, Text: notifyLabel() + " " + text}) {
 				if r.Err != nil {
 					return r.Err
 				}
@@ -737,7 +737,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		},
 		Log: compactLog(ctx, layer, output.views, level),
 		Tell: func(agent, text string) {
-			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+			if err := tellOperators(ctx, layer, text); err != nil {
 				slog.Warn("could not tell the operator a compaction did not complete", "agent", agent, "error", err)
 			}
 		},
@@ -899,7 +899,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
-	go egress.WatchLoginExpiries(budgetCtx, nb.Loader, cfg.Orchestrator, tellOperators, time.Now)
+	go egress.WatchLoginExpiries(budgetCtx, nb.Loader, cfg.Orchestrator, notifyOperator, time.Now)
 	book := nb.newBudget(budgetCtx, cfg, layer, opts.BudgetReader)
 	output.budgetReader = nb.workspaceReader(cfg.Orchestrator, book)
 	gateMux.Handle("POST "+budget.ReportPath, budget.ReportHandler(book, agentAccount(reg)))
@@ -919,7 +919,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	runOfTasks := tasks.RunOf
 	runOf.Store(&runOfTasks)
 	warnOperators := func(text string) {
-		if _, err := layer.NotifyOperators(budgetCtx, core.Message{Sender: "pao", Text: text}); err != nil {
+		if err := tellOperators(budgetCtx, layer, text); err != nil {
 			slog.Warn("could not warn the operator", "error", err)
 		}
 	}
@@ -1015,10 +1015,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 					_ = reg.SetState(agent, core.Stopped)
 				}
 			}
-			tellOperators(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
+			notifyOperator(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
 		},
 		memory:   memoryIn(orch),
-		remember: egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: tellOperators}.Lost}))
+		remember: egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: notifyOperator}.Lost}))
 	// A reload puts a new configuration in effect whole or not at all
 	// (ADR-0120). What reads the configuration at each use sees it at once;
 	// what is made from it once is made again here, and the operator is told
@@ -1048,7 +1048,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		slog.Info("reloaded", "applied", got.Applied)
 		if len(got.Applied) > 0 {
-			tellOperators(reloadReport(got))
+			notifyOperator(reloadReport(got))
 		}
 		return got, nil
 	}
@@ -1064,7 +1064,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 					return
 				case <-hup:
 					if _, err := reload(); err != nil {
-						tellOperators(err.Error())
+						notifyOperator(err.Error())
 					}
 				}
 			}
@@ -1087,7 +1087,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		table = builtin.Table()
 	}
 	shared := egress.SharedLogins{
-		Term: term, Tasks: tasks, Tell: tellOperators,
+		Term: term, Tasks: tasks, Tell: notifyOperator,
 		WithLaunchLock: life.router.WithLaunchLock,
 		StopSession:    life.stopSharedSession,
 		Label:          func(p core.Profile) string { return sessionLabel(p) },
@@ -1198,7 +1198,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}()
 	}
 	if text := found.notice(cfg.Orchestrator.TmuxSocket); text != "" {
-		if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Kind: core.MessageSystemEvent, Text: text}); err != nil {
+		if err := tellOperators(ctx, layer, text); err != nil {
 			slog.Warn("could not tell the operator what was found running", "error", err)
 		}
 	}
@@ -1285,11 +1285,11 @@ func surface(layer *comm.Layer, router *route.Router) temp.Surface {
 	return func(ctx context.Context, who access.Subject, text string) {
 		switch who.Kind {
 		case access.KindOperator:
-			if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+			if err := tellOperators(ctx, layer, text); err != nil {
 				slog.Warn("could not report a harvest to the operator", "error", err)
 			}
 		case access.KindAgent:
-			if _, err := router.Route(ctx, core.Target{Kind: core.ByName, Value: who.Name}, core.Message{Sender: "pao", Kind: core.MessageSystemEvent, Text: text}); err != nil {
+			if _, err := router.Route(ctx, core.Target{Kind: core.ByName, Value: who.Name}, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text}); err != nil {
 				slog.Warn("could not report a harvest to the requesting agent", "agent", who.Name, "error", err)
 			}
 		}
@@ -1409,7 +1409,7 @@ func (f *followers) Follow(p core.Profile) {
 				// A failed turn is a notice for this agent's stderr, never
 				// a reply from the agent or a reason to resend the task.
 				text := fmt.Sprintf("Agent %q: %s", p.Name, e.Text)
-				if _, err := f.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: "pao", Text: text}); err != nil {
+				if _, err := f.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: core.Pao, Text: text}); err != nil {
 					slog.Warn("could not report a failed turn", "agent", p.Name, "error", err)
 				}
 				return

@@ -27,7 +27,7 @@ var _ gate.Notifier = gateNotifier{}
 // Announce sends the question. The handle is the stored message's id, set even
 // when a channel failed, so the copies that were shown can still be closed.
 func (n gateNotifier) Announce(ctx context.Context, q gate.Question) (string, error) {
-	m, err := n.layer.NotifyAgent(ctx, q.Agent, core.Message{Sender: "pao", Text: q.Text, Actions: q.Actions})
+	m, err := n.layer.NotifyAgent(ctx, q.Agent, core.Message{Sender: core.Pao, Text: q.Text, Actions: q.Actions})
 	return m.ID, err
 }
 

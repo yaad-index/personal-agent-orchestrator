@@ -10,7 +10,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -32,20 +31,12 @@ func (nb nodeBackends) accountReader(a config.Account) (budget.Reader, error) {
 // its end, is told to each operator privately (ADR-0035 point 3), never to a
 // group: it is the operator's to act on. A read that fails and clears within
 // the rechecks is logged only.
-// operatorNotifier is all the budget may tell anyone through: each operator,
-// privately. Taking no more than this, it cannot reach a group by mistake.
-type operatorNotifier interface {
-	NotifyOperators(ctx context.Context, m core.Message) (core.Message, error)
-}
-
-var _ operatorNotifier = (*comm.Layer)(nil)
-
 func (nb nodeBackends) newBudget(ctx context.Context, cfg *config.Config, layer operatorNotifier, reader func(config.Account) (budget.Reader, error)) *budget.Book {
 	if reader == nil {
 		reader = nb.accountReader
 	}
 	tell := func(text string) {
-		if _, err := layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); err != nil {
+		if err := tellOperators(ctx, layer, text); err != nil {
 			slog.Warn("could not tell the operator of a budget fault", "error", err)
 		}
 	}

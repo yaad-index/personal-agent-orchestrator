@@ -24,13 +24,11 @@ var _ local.TriggersAPI = triggersAPI{}
 // point 6).
 func remindOwner(layer *comm.Layer, label func() string) func(ctx context.Context, owner access.Subject, text string) error {
 	return func(ctx context.Context, owner access.Subject, text string) error {
-		m := core.Message{Sender: "pao", Text: label() + " " + text}
-		var err error
-		if owner.Kind == access.KindAgent {
-			_, err = layer.NotifyAgent(ctx, owner.Name, m)
-		} else {
-			_, err = layer.NotifyOperators(ctx, m)
+		text = label() + " " + text
+		if owner.Kind != access.KindAgent {
+			return tellOperators(ctx, layer, text)
 		}
+		_, err := layer.NotifyAgent(ctx, owner.Name, core.Message{Sender: core.Pao, Text: text})
 		return err
 	}
 }

@@ -334,13 +334,12 @@ func (c *streamControl) putBack(w *view, unsent []core.Message, dropped int) {
 // the one channel pao reaches them on (ADR-0081), which is a group only where
 // they chose one.
 func (c *streamControl) notice(ctx context.Context, agent, text string) error {
-	m := core.Message{Sender: "pao", Text: text}
+	m := core.Message{Sender: core.Pao, Text: text}
 	if ch, ok := c.layer.Bound(agent); ok {
 		_, err := c.layer.NotifyOperatorsOn(ctx, ch, m)
 		return err
 	}
-	_, err := c.layer.NotifyOperators(ctx, m)
-	return err
+	return tellOperators(ctx, c.layer, text)
 }
 
 // Backtrack re-renders the last entries of the agent's transcript that are visible
