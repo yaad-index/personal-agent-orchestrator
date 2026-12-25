@@ -4,6 +4,14 @@
 
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.25.2](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.25.1...pao-v0.25.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **codex:** pass confined proxy settings and tagged placeholders to shell commands ([#862](https://github.com/yaad-index/personal-agent-orchestrator/issues/862)) ([4e086d6](https://github.com/yaad-index/personal-agent-orchestrator/commit/4e086d685445fffb93a8f4bded006feb5b71d386))
+* **daemon:** derive an agent's transcript read-path from its home ([#845](https://github.com/yaad-index/personal-agent-orchestrator/issues/845)) ([80fd0a5](https://github.com/yaad-index/personal-agent-orchestrator/commit/80fd0a5c21773bb9a5e56e6b7df62c67b462f10c))
+
 ## [0.25.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.25.0...pao-v0.25.1) (2026-12-25)
 
 
