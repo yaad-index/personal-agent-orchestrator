@@ -1130,7 +1130,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	// Sessions it could not take back are surfaced to be ended or collected,
 	// never left running with nothing to manage them.
-	mgr.Leave(found.unknown)
+	mgr.Leave(found.why)
 	for _, agent := range found.stale {
 		reg.MarkStale(agent)
 	}

@@ -234,14 +234,14 @@ func TestASessionARestartCouldNotTakeBackIsListedAndEnded(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	ss := &sessions{live: map[string]bool{"stray": true, "boss": true}}
 	e.m.Sessions = ss.list
-	e.m.Leave([]string{"stray", "boss"})
+	e.m.Leave(map[string]string{"stray": ReasonNoRecord, "boss": ReasonNotVerified})
 
 	left, err := e.m.Left(context.Background())
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []Left{
 		{Name: "stray", Running: true, Reason: ReasonNoRecord},
-		{Name: "boss", Running: true, Reason: ReasonProfileChanged},
-	}, left, "a known agent's old session is listed as one of a changed profile")
+		{Name: "boss", Running: true, Reason: ReasonNotVerified},
+	}, left, "a known agent's old session is listed with the reason it was left")
 
 	res, err := e.m.Kill(context.Background(), KillRequest{Name: "stray", Requester: access.Operator})
 	require.NoError(t, err)
@@ -269,9 +269,24 @@ func TestASessionARestartCouldNotTakeBackIsListedAndEnded(t *testing.T) {
 func TestARunningAgentIsNotListedAsLeft(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Sessions = liveSessions("boss")
-	e.m.Leave([]string{"boss"})
+	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
 	require.NoError(t, e.reg.SetState("boss", core.Running))
 	left, err := e.m.Left(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, left)
+}
+
+// A leftover is not acted on once its agent runs again, even when the list was
+// not refreshed in between: the session then is a new one, not the one left.
+func TestAStaleLeftoverIsNotKilledAfterTheAgentRuns(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	ss := &sessions{live: map[string]bool{"boss": true}}
+	e.m.Sessions = ss.list
+	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
+	require.NoError(t, e.reg.SetState("boss", core.Running))
+
+	_, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.NotContains(t, e.ev.all(), "kill:boss")
+	assert.NotContains(t, e.ev.all(), "stop-follow:boss")
 }

@@ -421,7 +421,7 @@
             <li class="flex flex-wrap items-center gap-2">
               <span class="wrap-any font-medium">{l.name}</span>
               <span class={["d-badge d-badge-sm", l.running ? "d-badge-warning" : "d-badge-ghost"]}>{l.running ? "still running" : "stopped"}</span>
-              {#if l.reason}<span class="d-badge d-badge-sm d-badge-outline">{l.reason === "profile-changed" ? "profile changed since it started" : "no record"}</span>{/if}
+              {#if l.reason}<span class="d-badge d-badge-sm d-badge-outline">{l.reason === "not-verified" ? "could not be verified as the current session" : "no record"}</span>{/if}
               <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={!!busy} onclick={() => endLeft(l)}>{busy === l.name + "kill" ? "Ending…" : "End and harvest"}</button>
               <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => endLeft(l, false)}>{busy === l.name + "drop" ? "Ending…" : "End without collect"}</button>
             </li>

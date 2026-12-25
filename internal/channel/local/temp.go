@@ -92,7 +92,7 @@ type SpawnRequestJSON struct {
 type LeftJSON struct {
 	Name    string `json:"name"`
 	Running bool   `json:"running"`
-	// Reason is "no-record" or "profile-changed" for a session still running,
+	// Reason is "no-record" or "not-verified" for a session still running,
 	// empty for a workdir whose session is gone.
 	Reason string `json:"reason,omitempty"`
 }

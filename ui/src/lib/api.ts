@@ -473,7 +473,7 @@ export interface Left {
   running: boolean;
   // Why a running session was not taken back: pao has no record of it, or the
   // agent's profile changed since it began.
-  reason?: "no-record" | "profile-changed";
+  reason?: "no-record" | "not-verified";
 }
 export const leftAgents = () => call<Left[]>("GET", "/v1/temp/left");
 

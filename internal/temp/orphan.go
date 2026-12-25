@@ -136,24 +136,49 @@ func (m *Manager) killOrphan(ctx context.Context, name string, noCollect bool) (
 }
 
 // Leave records the sessions found running at start that pao could not take
-// back: ones it has no record of, and ones of an agent whose profile changed
-// since they began. Each is listed by Left, to be ended or ended and collected,
+// back, each with the reason it was not (ReasonNoRecord, ReasonNotVerified).
+// Each is listed by Left, to be ended or ended and collected,
 // so none stays running with nothing to manage it.
-func (m *Manager) Leave(names []string) {
+func (m *Manager) Leave(left map[string]string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.unadopted == nil {
-		m.unadopted = map[string]bool{}
+		m.unadopted = map[string]string{}
 	}
-	for _, n := range names {
-		m.unadopted[n] = true
+	for n, reason := range left {
+		m.unadopted[n] = reason
 	}
 }
 
 func (m *Manager) isUnadopted(name string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	_, ok := m.unadopted[name]
+	return ok
+}
+
+func (m *Manager) leftReason(name string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.unadopted[name]
+}
+
+// leftSession reports whether name is a configured agent whose old session is
+// still left by a restart, checked when it is acted on. A leftover is dropped
+// once the agent runs again, as the session then is a new one, not the one left.
+func (m *Manager) leftSession(name string) (core.Profile, bool) {
+	if !m.isUnadopted(name) {
+		return core.Profile{}, false
+	}
+	p, state, known := m.Registry.Lookup(name)
+	if !known {
+		return core.Profile{}, false
+	}
+	if state == core.Running {
+		m.adopted(name)
+		return core.Profile{}, false
+	}
+	return p, true
 }
 
 // adopted forgets a left session once it has been ended.
@@ -337,7 +362,7 @@ type Left struct {
 	Name    string
 	Running bool
 	// Reason says why the session was not taken back: ReasonNoRecord, or
-	// ReasonProfileChanged. Empty for a workdir whose session is gone.
+	// ReasonNotVerified. Empty for a workdir whose session is gone.
 	Reason string
 }
 
@@ -345,9 +370,10 @@ type Left struct {
 const (
 	// ReasonNoRecord is a session of an agent pao has no record of.
 	ReasonNoRecord = "no-record"
-	// ReasonProfileChanged is a session of an agent whose profile changed since
-	// the session began, so it cannot be taken back as it was.
-	ReasonProfileChanged = "profile-changed"
+	// ReasonNotVerified is a session of a configured agent that could not be
+	// confirmed as the agent's current one (its profile may have changed, or its
+	// transcript or readiness could not be checked), so it was not taken back.
+	ReasonNotVerified = "not-verified"
 )
 
 // Left lists the temporary agents a restart left behind, by name, for the
@@ -392,15 +418,14 @@ func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 			m.adopted(n)
 			continue
 		}
-		reason := ReasonNoRecord
-		_, state, known := m.Registry.Lookup(n)
-		if known {
-			if state == core.Running {
-				// started again since: it is taken, not left
-				m.adopted(n)
-				continue
-			}
-			reason = ReasonProfileChanged
+		reason := m.leftReason(n)
+		if _, state, known := m.Registry.Lookup(n); known && state == core.Running {
+			// started again since: it is taken, not left
+			m.adopted(n)
+			continue
+		}
+		if reason == "" {
+			reason = ReasonNoRecord
 		}
 		if i := slices.IndexFunc(out, func(l Left) bool { return l.Name == n }); i >= 0 {
 			out[i].Reason = reason
