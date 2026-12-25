@@ -14,6 +14,10 @@ export const retryable = (s: TaskStatus) => s === "failed" || s === "canceled";
 // canceled, or is stuck. A paused task has its own Resume.
 export const problem = (s: TaskStatus) => s === "failed" || s === "canceled" || s === "blocked";
 
+// needsAttention adds a run whose assignee has gone quiet; it drops out once
+// the assignee is active again, as the server stops reporting it stalled.
+export const needsAttention = (t: { status: TaskStatus; stalled?: boolean }) => problem(t.status) || (!!t.stalled && !terminal(t.status));
+
 // list splits a comma- or newline-separated field into its entries.
 export const list = (v: string) =>
   v

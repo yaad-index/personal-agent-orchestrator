@@ -14,6 +14,8 @@ import (
 type TaskJSON struct {
 	task.Task
 	Folder string `json:"folder"`
+	// Stalled says the agent working it has gone quiet.
+	Stalled bool `json:"stalled,omitempty"`
 }
 
 // NewTaskJSON is a request to create a task.

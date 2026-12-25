@@ -698,7 +698,7 @@ func (s *Service) resume(who access.Subject, id string) (Task, error) {
 	if t.Status != Paused {
 		return Task{}, fmt.Errorf("%w: task %s is %s, not paused", ErrBadRequest, t.ID, t.Status)
 	}
-	if t.Assignee != "" && !t.Removed {
+	if t.OneOff && t.Assignee != "" && !t.Removed {
 		return Task{}, fmt.Errorf("%w: task %s's one-off %s is still being stopped; try again shortly", ErrBadRequest, t.ID, t.Assignee)
 	}
 	if tag, missing := s.Unauthorized(t); missing {
@@ -744,7 +744,7 @@ func (s *Service) retry(who access.Subject, id string) (Task, error) {
 	if t.Status != Failed && t.Status != Canceled {
 		return Task{}, fmt.Errorf("%w: task %s is %s, not failed or canceled", ErrBadRequest, t.ID, t.Status)
 	}
-	if t.Assignee != "" && !t.Removed {
+	if t.OneOff && t.Assignee != "" && !t.Removed {
 		return Task{}, fmt.Errorf("%w: task %s's one-off %s is still being stopped; try again shortly", ErrBadRequest, t.ID, t.Assignee)
 	}
 	if tag, missing := s.Unauthorized(t); missing {

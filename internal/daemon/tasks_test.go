@@ -869,3 +869,19 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 	assert.NotContains(t, env, "PAO_SECRET_OTHER_API", "nor any secret its tags do not give it")
 	require.Eventually(t, func() bool { _, err := os.Stat(path); return err == nil }, 10*time.Second, 50*time.Millisecond, "the file arrives once its run is recorded")
 }
+
+type stallFake map[string]bool
+
+func (f stallFake) Stalled(agent string) bool { return f[agent] }
+
+func TestATaskIsServedStalledOnlyWhileItsAssigneeIsWorkingItAndQuiet(t *testing.T) {
+	quiet := stallFake{"bee": true}
+	a := taskAPI{live: quiet}
+	run := task.Task{Status: task.Running, Assignee: "bee"}
+	assert.True(t, a.view(run, task.FolderOpen).Stalled)
+	quiet["bee"] = false
+	assert.False(t, a.view(run, task.FolderOpen).Stalled, "clears when activity resumes")
+	quiet["bee"] = true
+	assert.False(t, a.view(task.Task{Status: task.Failed, Assignee: "bee"}, task.FolderArchive).Stalled)
+	assert.False(t, taskAPI{}.view(run, task.FolderOpen).Stalled)
+}

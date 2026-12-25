@@ -510,6 +510,8 @@ export interface Task {
   assignee?: string;
   one_off?: boolean;
   removed?: boolean;
+  // its assignee has gone quiet
+  stalled?: boolean;
   // it holds text the operator has not accepted: its runs go to the gate
   unaccepted?: boolean;
   created: string;

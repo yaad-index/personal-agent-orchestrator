@@ -501,3 +501,30 @@ func TestAFailedOrCanceledTaskIsRetriedToOpenByTheOperatorAndRunsAgain(t *testin
 	d.Pass(ctx)
 	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "handed out again")
 }
+
+func TestAConfiguredAgentsFailedOrCanceledTaskIsRetriedThoughItsAssigneeStaysRecorded(t *testing.T) {
+	for _, end := range []string{"failed", "canceled"} {
+		t.Run(end, func(t *testing.T) {
+			fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+			d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
+			ctx := context.Background()
+			tk := create(t, s, access.Operator, "r")
+			d.Pass(ctx)
+			require.Equal(t, "bee", get(t, s, tk.ID).Assignee)
+			var err error
+			if end == "failed" {
+				_, err = s.Report(ctx, access.Agent("bee"), tk.ID, Report{Status: Failed})
+			} else {
+				_, err = s.Cancel(ctx, access.Operator, tk.ID, "stop")
+			}
+			require.NoError(t, err)
+			d.Pass(ctx)
+			require.Equal(t, "bee", get(t, s, tk.ID).Assignee, "a configured assignee stays recorded")
+
+			got, err := s.Retry(ctx, access.Operator, tk.ID)
+			require.NoError(t, err)
+			assert.Equal(t, Open, got.Status)
+			assert.Empty(t, got.Assignee)
+		})
+	}
+}

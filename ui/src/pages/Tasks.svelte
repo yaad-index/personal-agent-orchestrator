@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, retryTask, bundles, fences, type Task, type Trigger } from "../lib/api";
-  import { terminal, warns, problem, retryable, statusText } from "../lib/tasks";
+  import { terminal, warns, problem, needsAttention, retryable, statusText } from "../lib/tasks";
   import { whenText } from "../lib/triggers";
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
@@ -34,8 +34,8 @@
   const drafts = $derived((all ?? []).filter((t) => t.status === "draft").sort(newest));
   // an abnormal end is kept out of the finished pile: failed, canceled and
   // stuck tasks are listed on their own, with a count in the tab
-  const attention = $derived((all ?? []).filter((t) => problem(t.status)).sort(newest));
-  const ended = $derived((all ?? []).filter((t) => terminal(t.status) && !problem(t.status)).sort(newest));
+  const attention = $derived((all ?? []).filter((t) => needsAttention(t)).sort(newest));
+  const ended = $derived((all ?? []).filter((t) => terminal(t.status) && !needsAttention(t)).sort(newest));
   const asking = $derived(open.filter(needs));
   const going = $derived(open.filter((t) => !needs(t)));
   // every trigger only the operator starts, a template or a reminder
@@ -163,7 +163,7 @@
 
   {#if all !== null && attention.length && tab !== "attention"}
     <div class="d-alert d-alert-error d-alert-soft" role="alert">
-      <span>{attention.length === 1 ? "1 task failed, was canceled or is stuck." : `${attention.length} tasks failed, were canceled or are stuck.`}</span>
+      <span>{attention.length === 1 ? "1 task failed, was canceled, is stuck or has gone quiet." : `${attention.length} tasks failed, were canceled, are stuck or have gone quiet.`}</span>
       <button class="d-btn d-btn-xs d-btn-error" onclick={() => (tab = "attention")}>Review</button>
     </div>
   {/if}
@@ -182,7 +182,7 @@
       <p class="text-sm opacity-70">No open tasks.</p>
     {/if}
   {:else if tab === "attention"}
-    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled or are stuck. Retry puts a failed or canceled task back to open to be handed out again; a stuck one is answered on its page, with a note or by taking it back.</p>
+    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled, are stuck or have gone quiet. Retry puts a failed or canceled task back to open to be handed out again; a stuck one is answered on its page, with a note or by taking it back.</p>
     {#if attention.length === 0}
       <p class="text-sm opacity-70">Nothing needs attention.</p>
     {:else}

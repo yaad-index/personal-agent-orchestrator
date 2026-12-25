@@ -32,7 +32,21 @@ import (
 
 // taskAPI is the task service as the local channel serves it. The channel's
 // bearer token identifies the operator, so every call is made as the operator.
-type taskAPI struct{ svc *task.Service }
+type taskAPI struct {
+	svc *task.Service
+	// live, when set, says whether a task's assignee has gone quiet.
+	live task.Liveness
+}
+
+// view is a task as the channel serves it, marked stalled while its assignee
+// is working it and has gone quiet.
+func (a taskAPI) view(t task.Task, folder string) local.TaskJSON {
+	j := local.TaskJSON{Task: t, Folder: folder}
+	if a.live != nil && t.Assignee != "" && (t.Status == task.Assigned || t.Status == task.Running) {
+		j.Stalled = a.live.Stalled(t.Assignee)
+	}
+	return j
+}
 
 var _ local.TasksAPI = taskAPI{}
 
@@ -48,7 +62,7 @@ func (a taskAPI) List(ctx context.Context) ([]local.TaskJSON, error) {
 	es, err := a.svc.List(ctx, access.Operator)
 	var out []local.TaskJSON
 	for _, e := range es {
-		out = append(out, local.TaskJSON{Task: e.Task, Folder: e.Folder})
+		out = append(out, a.view(e.Task, e.Folder))
 	}
 	return out, err
 }
@@ -58,7 +72,7 @@ func (a taskAPI) Get(ctx context.Context, id string) (local.TaskJSON, error) {
 	if err != nil {
 		return local.TaskJSON{}, err
 	}
-	return local.TaskJSON{Task: e.Task, Folder: e.Folder}, nil
+	return a.view(e.Task, e.Folder), nil
 }
 
 func (a taskAPI) Cancel(ctx context.Context, id, reason string) (local.TaskJSON, error) {
@@ -347,17 +361,21 @@ func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent strin
 	return res.Harvest.ID, false, nil
 }
 
-// taskLiveness says a temporary assignee has gone quiet when its status flag
-// is idle. A configured agent carries no such flag yet, so it is never called
-// quiet.
+// taskLiveness says an assignee, temporary or configured, has gone quiet when
+// its status flag is idle.
 type taskLiveness struct {
 	reg        *registry.Registry
 	thresholds func() registry.Thresholds
 }
 
 func (l taskLiveness) Stalled(agent string) bool {
-	v, ok := l.reg.TempOf(agent)
-	return ok && v.Flag(time.Now(), thresholdsOf(l.thresholds)) == registry.FlagIdle
+	now, th := time.Now(), thresholdsOf(l.thresholds)
+	for _, v := range l.reg.All() {
+		if v.Profile.Name == agent {
+			return v.Flag(now, th) == registry.FlagIdle
+		}
+	}
+	return false
 }
 
 // taskResponsiveness says whether a task's one-off waits on the operator or
