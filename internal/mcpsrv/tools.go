@@ -44,6 +44,9 @@ type KillInfo struct {
 	Files       int    `json:"files" jsonschema:"how many files were harvested"`
 	Bytes       int64  `json:"bytes" jsonschema:"how many bytes were harvested"`
 	Summary     string `json:"summary" jsonschema:"a readable report of what was harvested"`
+	// WorkdirRetained is true when the agent was ended without a harvest and its
+	// directory left in place on purpose.
+	WorkdirRetained bool `json:"workdir_retained,omitempty" jsonschema:"true if the agent was ended without a harvest and its working directory was left in place"`
 }
 
 // FileInfo is one harvested file.
@@ -146,7 +149,7 @@ type Operations interface {
 	// the recipe's lineage; empty starts it fresh (ADR-0089).
 	Spawn(ctx context.Context, who access.Subject, recipe, name, channel string, tags []string, seed string) (string, error)
 	// Kill tears a temporary agent down, harvesting first.
-	Kill(ctx context.Context, who access.Subject, name string) (KillInfo, error)
+	Kill(ctx context.Context, who access.Subject, name string, endOnly bool) (KillInfo, error)
 	// Harvests lists the harvests who may read.
 	Harvests(who access.Subject) ([]HarvestInfo, error)
 	// Harvest returns one harvest, with its files, if who may read it.
@@ -256,14 +259,15 @@ func withName(name string, err error) error {
 }
 
 type killInput struct {
-	Name string `json:"name" jsonschema:"the temporary agent to kill"`
+	Name    string `json:"name" jsonschema:"the temporary agent to kill"`
+	EndOnly bool   `json:"end_only,omitempty" jsonschema:"end a configured agent's left session without harvesting it; its working directory stays in place. Refused for a temporary agent."`
 }
 
 func (s *Server) killAgent(ctx context.Context, req *mcp.CallToolRequest, in killInput) (*mcp.CallToolResult, KillInfo, error) {
 	if in.Name == "" {
 		return nil, KillInfo{}, errors.New("a name is required")
 	}
-	res, err := s.ops.Kill(ctx, subject(req), in.Name)
+	res, err := s.ops.Kill(ctx, subject(req), in.Name, in.EndOnly)
 	return nil, res, err
 }
 

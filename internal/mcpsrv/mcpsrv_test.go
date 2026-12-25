@@ -65,7 +65,11 @@ func (f fakeOps) Spawn(_ context.Context, who access.Subject, recipe, name, chan
 	f.rec("spawn", who, args...)
 	return f.spawnName, f.spawnErr
 }
-func (f fakeOps) Kill(_ context.Context, who access.Subject, name string) (KillInfo, error) {
+func (f fakeOps) Kill(_ context.Context, who access.Subject, name string, endOnly bool) (KillInfo, error) {
+	if endOnly {
+		f.rec("kill", who, name, "end_only")
+		return f.kill, f.killErr
+	}
 	f.rec("kill", who, name)
 	return f.kill, f.killErr
 }
@@ -395,12 +399,14 @@ func TestSpawnAndKillRunAsTheResolvedSubject(t *testing.T) {
 	k := structured[KillInfo](t, ag, "kill_agent", map[string]any{"name": "tmp-a"})
 	assert.Equal(t, "tmp-a-1", k.HarvestID)
 	assert.Equal(t, "harvested 2", k.Summary)
+	_ = structured[KillInfo](t, ag, "kill_agent", map[string]any{"name": "cfg", "end_only": true})
 	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"recipe": "r"})
 	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"recipe": "r", "seed": "latest"})
 
 	assert.Equal(t, []opCall{
 		{"spawn", access.Operator, []string{"r", "tmp-a", "local"}},
 		{"kill", access.Agent("boss"), []string{"tmp-a"}},
+		{"kill", access.Agent("boss"), []string{"cfg", "end_only"}},
 		{"spawn", access.Agent("boss"), []string{"r", "", ""}},
 		{"spawn", access.Agent("boss"), []string{"r", "", "", "seed=latest"}},
 	}, calls, "each call reaches the operation as the subject its connection resolved to: the surface decides nothing, the operation does")
