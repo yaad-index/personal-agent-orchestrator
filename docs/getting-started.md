@@ -154,6 +154,22 @@ pao channel default chat notes
 
 What alice writes to the bot now goes to `notes`, and its answers come back there. pao's own messages there start with `[pao]: `. pao asks its questions about her agents on her one channel, which is this one until she picks another. In the UI, the **Conversations** page shows each channel and the agent that answers it.
 
+## The configuration folder
+
+Everything the operator decides lives in one folder of text files, so it can sit in git and be handed to an agent. Runtime state (`state_dir`: messages, tokens, harvests, budget figures) is separate, and deleting it loses history, not the node.
+
+```
+pao.yaml                  node settings                                [you; pao rewrites only accounts:]
+access.yaml               grants beyond ownership                      [pao]
+people/<name>/
+  index.yaml              operator flag, one handle per provider, base channel, tags, skills   [you or pao]
+  channels.yaml           this person's channels                       [pao or you]
+  routes.yaml             streams, standing bindings, default agents   [pao]
+  trusted.yaml            remembered "always" answers                  [pao]
+```
+
+A file pao writes starts with a comment saying so; edit it by hand and run `pao reload`, and a file that does not load is named and the last good configuration stays. A handle (a provider and an id) belongs to one person; a folder where two people share one is refused. A node that starts with the older state files (`identity.db`, `managed.yaml`, `grants.json`, `bindings.json`, `streams.json`, `channel-defaults.json`, `policy.json`) is imported into this layout once; the originals are left untouched, so a downgrade still reads them. Pending invitations are kept in `invites.db` in the state directory.
+
 ## Next
 
 - Add another Claude Code agent to this node, or sign it in with an account login token: [claude-code.md](claude-code.md).
