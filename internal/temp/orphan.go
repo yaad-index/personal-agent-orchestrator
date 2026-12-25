@@ -200,7 +200,7 @@ func (m *Manager) killLeftSession(ctx context.Context, req KillRequest, p core.P
 		map[string]string{"agent": p.Name}); err != nil {
 		return KillResult{}, err
 	}
-	if !req.NoCollect {
+	if !req.NoCollect && !req.EndOnly {
 		return KillResult{}, ErrCollectUnavailable
 	}
 	live, err := m.sessionLives(ctx, p.Name)

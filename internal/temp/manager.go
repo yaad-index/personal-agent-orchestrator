@@ -230,6 +230,11 @@ type KillRequest struct {
 	// removed and nothing of it is kept (ADR-0092). Only the operator may ask
 	// it, as only the operator may delete a harvest.
 	NoCollect bool
+	// EndOnly ends the session a restart could not take back of a configured
+	// agent, and nothing more: no harvest, and no directory removed. It is not
+	// NoCollect, which deletes a temporary workdir: a temporary agent, running
+	// or left, is refused before anything is stopped or removed.
+	EndOnly bool
 }
 
 // KillResult is what a kill produced.
@@ -719,6 +724,16 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	defer lock.Unlock()
 
 	view, ok := m.Registry.TempOf(req.Name)
+	if req.EndOnly {
+		if ok {
+			return KillResult{}, fmt.Errorf("%w: %q is a temporary agent; ending it without a harvest is the operator's", ErrBadRequest, req.Name)
+		}
+		p, left := m.leftSession(req.Name)
+		if !left {
+			return KillResult{}, ErrNotFound
+		}
+		return m.killLeftSession(ctx, req, p)
+	}
 	if !ok {
 		// A configured agent whose session a restart could not take back is
 		// ended by whoever may kill it, its owner included.

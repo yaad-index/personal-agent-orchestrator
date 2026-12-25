@@ -161,4 +161,14 @@ func TestAnMCPKillCanEndALeftConfiguredSessionWithoutAHarvest(t *testing.T) {
 	_, err = ops.Kill(ctx, agent, "tmp-a", true)
 	require.Error(t, err, "ending a temporary agent without a harvest stays the operator's")
 	assert.DirExists(t, dir)
+
+	// The operator is held to the same: end-only never reaches a temporary
+	// agent, whose session and workdir stay intact.
+	plane.killed = nil
+	_, err = ops.Kill(ctx, access.Operator, "tmp-a", true)
+	require.ErrorIs(t, err, temp.ErrBadRequest)
+	assert.Empty(t, plane.killed)
+	assert.DirExists(t, dir)
+	_, ok := ops.reg.TempOf("tmp-a")
+	assert.True(t, ok)
 }

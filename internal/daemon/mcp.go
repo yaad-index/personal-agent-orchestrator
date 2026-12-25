@@ -74,7 +74,7 @@ func (o mcpOps) Spawn(ctx context.Context, who access.Subject, rec, name, channe
 }
 
 func (o mcpOps) Kill(ctx context.Context, who access.Subject, name string, endOnly bool) (mcpsrv.KillInfo, error) {
-	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who, NoCollect: endOnly})
+	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who, EndOnly: endOnly})
 	if err != nil {
 		return mcpsrv.KillInfo{}, err
 	}
