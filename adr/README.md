@@ -111,6 +111,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 ## Withdrawn
 
 - [0124 — Serialize temporary Codex workers per subscription](0124-serialized-codex-workers.md) (#624)
+- [0129 — Tasks run from an external manager through a pluggable TaskSource, internal store switchable off](0129-tasks-run-from-an-external-manager-through-a-tasksource.md) (#795)
 
 ## Superseded
 
