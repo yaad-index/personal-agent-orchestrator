@@ -287,13 +287,16 @@ func TestOneSpawnAtATimePerTask(t *testing.T) {
 
 func TestAOneOffWhoseTaskWentElsewhereIsKilled(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
-	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	base := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, base)
+	d.OneOffs = o
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
+	require.Eventually(t, func() bool { return len(o.order()) == 1 }, 5*time.Second, 5*time.Millisecond)
 	_, err := s.Cancel(context.Background(), access.Operator, tk.ID, "")
 	require.NoError(t, err)
-	close(o.block)
+	close(o.release)
 	require.Eventually(t, func() bool { _, k := o.snapshot(); return len(k) == 1 }, 5*time.Second, 10*time.Millisecond)
 	_, killed := o.snapshot()
 	assert.Equal(t, []string{"operator writer-a"}, killed)
@@ -778,45 +781,33 @@ func TestInvalidOneOffOwnerPausesWithReason(t *testing.T) {
 	require.NotContains(t, warning, `tag ""`)
 }
 
-func TestAHeldResourceNeverFailsATaskAndIsRetriedWithGrowingBackoff(t *testing.T) {
+func TestAHeldResourceNeverFailsATaskAndIsRetriedEveryPass(t *testing.T) {
 	fleet := &fakeFleet{}
 	held := fmt.Errorf("%w: folder /srv/data is held read-write by agent %q", core.ErrUnavailable, "other")
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
+	s.Now = func() time.Time { return at.Add(time.Minute) }
 	tk := create(t, s, access.Operator, "r")
 
-	var clockMu sync.Mutex
-	clock := at.Add(time.Minute)
-	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
-	// Far more tries than MaxAttempts: the task is never failed nor counted.
+	// Far more tries than MaxAttempts, one per pass and no wait between them:
+	// the task is never failed nor counted.
 	for n := 1; n <= MaxAttempts+4; n++ {
-		passUntil(t, d, func() bool { return c.count() == n && !d.inFlight(d.spawning, tk.ID) })
+		passUntil(t, d, func() bool { return c.count() >= n })
 		got := get(t, s, tk.ID)
 		assert.Equal(t, Open, got.Status)
 		assert.Zero(t, got.Attempts)
-		assert.Contains(t, last(got).Text, "cannot start yet")
-		for range 3 {
-			d.Pass(context.Background())
-		}
-		assert.Equal(t, n, c.count(), "not tried again before the wait is over")
-		clockMu.Lock()
-		clock = clock.Add(unavailableWait(n) + time.Second)
-		clockMu.Unlock()
 	}
-	assert.Equal(t, 10*time.Second, unavailableWait(1))
-	assert.Equal(t, 20*time.Second, unavailableWait(2))
-	assert.Equal(t, unavailableCeiling, unavailableWait(50), "the wait stops growing at the ceiling")
 
 	o.mu.Lock()
 	o.spawnErr = nil
 	o.mu.Unlock()
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	assert.Equal(t, Assigned, get(t, s, tk.ID).Status, "dispatched once the folder is free")
+	assert.Equal(t, Assigned, get(t, s, tk.ID).Status, "dispatched on the first pass after the folder is free")
 }
 
-func TestAYoungerTaskDoesNotTakeWhatAnOlderOneWaitsOutFor(t *testing.T) {
+func TestAnOlderTaskIsRetriedBeforeAYoungerOneEveryPass(t *testing.T) {
 	fleet := &fakeFleet{}
 	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
 	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
@@ -827,85 +818,175 @@ func TestAYoungerTaskDoesNotTakeWhatAnOlderOneWaitsOutFor(t *testing.T) {
 	clock := at.Add(time.Minute)
 	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
 	older := create(t, s, access.Operator, "r")
-	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, older.ID) })
+	passUntil(t, d, func() bool { return c.count() >= 1 })
 	clockMu.Lock()
 	clock = clock.Add(time.Second)
 	clockMu.Unlock()
 	younger := create(t, s, access.Operator, "r")
-	o.mu.Lock()
-	o.spawnErr = nil
-	o.mu.Unlock()
-	for range 5 {
-		d.Pass(context.Background())
-	}
-	time.Sleep(50 * time.Millisecond)
-	assert.Empty(t, get(t, s, younger.ID).Assignee, "the older task is first in line while it waits")
-	assert.Contains(t, last(get(t, s, younger.ID)).Text, older.ID)
-	assert.Equal(t, 1, c.count())
-}
-
-// The older task keeps its place through its retry and while that retry is in
-// flight: a younger task cannot start until the older claim resolves.
-func TestAnOlderTaskKeepsItsPlaceThroughItsRetry(t *testing.T) {
-	fleet := &fakeFleet{}
-	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
-	c := &countingOneOffs{fakeOneOffs: o}
-	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
-	d.OneOffs = c
-	var clockMu sync.Mutex
-	clock := at.Add(time.Minute)
-	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
-	older := create(t, s, access.Operator, "r")
-	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, older.ID) })
-	clockMu.Lock()
-	clock = clock.Add(time.Second)
-	clockMu.Unlock()
-	younger := create(t, s, access.Operator, "r")
-
-	// Past the deadline, the older retry is blocked in flight.
-	gate := make(chan struct{})
-	c.mu.Lock()
-	c.gate = gate
-	c.mu.Unlock()
-	clockMu.Lock()
-	clock = clock.Add(unavailableWait(1) + time.Second)
-	clockMu.Unlock()
-	passUntil(t, d, func() bool { return c.count() == 2 && d.inFlight(d.spawning, older.ID) })
-	for range 5 {
-		d.Pass(context.Background())
-	}
-	time.Sleep(50 * time.Millisecond)
-	assert.Equal(t, 2, c.count(), "the younger task does not spawn while the older claim is unresolved")
+	passUntil(t, d, func() bool { return c.count() >= 4 })
 	assert.Empty(t, get(t, s, younger.ID).Assignee)
+	// Let the starts under way end: no pass runs while they do.
+	require.Eventually(t, func() bool {
+		return !d.inFlight(d.spawning, older.ID) && !d.inFlight(d.spawning, younger.ID)
+	}, 5*time.Second, 5*time.Millisecond)
 
-	// The claim resolves, and the older task takes the folder first.
+	// The folder frees: the oldest waiter claims it on the next pass.
 	o.mu.Lock()
 	o.spawnErr = nil
 	o.mu.Unlock()
-	close(gate)
 	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" })
 	assert.Equal(t, "writer-a", get(t, s, older.ID).Assignee, "the older task took the first claim")
 }
 
-func TestAGenuineSpawnErrorEndsTheWaitOnAHeldResource(t *testing.T) {
+func TestAGenuineSpawnErrorStillCountsAsAnAttempt(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: fmt.Errorf("%w: folder held", core.ErrUnavailable)}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("boom")}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
+	tk := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, tk.ID) })
+	assert.Equal(t, 1, get(t, s, tk.ID).Attempts, "a genuine failure counts")
+}
+
+// TestARefusedStartDoesNotWakeTheRunLoop pins that a start refused because a
+// resource is held does not kick the loop: with a long interval and no other
+// kick, the task is tried once, not over and over (#864).
+func TestARefusedStartDoesNotWakeTheRunLoop(t *testing.T) {
+	fleet := &fakeFleet{}
+	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	c := &countingOneOffs{fakeOneOffs: o}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	d.OneOffs = c
+	create(t, s, access.Operator, "r")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); d.Run(ctx, time.Hour) }()
+	require.Eventually(t, func() bool { return c.count() >= 1 }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
+	// One try from the first pass, and at most one more from the create's
+	// own kick; never a spin.
+	assert.LessOrEqual(t, c.count(), 2)
+
+	// An external kick still brings a retry.
+	before := c.count()
+	d.Kick()
+	require.Eventually(t, func() bool { return c.count() > before }, 5*time.Second, 5*time.Millisecond)
+	cancel()
+	<-done
+}
+
+// orderedOneOffs records the order spawns begin and holds the first until
+// released, standing in for two recipes that claim the same exclusive folder.
+type orderedOneOffs struct {
+	*fakeOneOffs
+	mu      sync.Mutex
+	began   []string
+	release chan struct{}
+}
+
+func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
+	o.mu.Lock()
+	o.began = append(o.began, recipe)
+	first := len(o.began) == 1
+	o.mu.Unlock()
+	if first {
+		<-o.release
+	}
+	return o.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, tags)
+}
+
+func (o *orderedOneOffs) order() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.began)
+}
+
+func TestTwoRecipesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing.T) {
+	fleet := &fakeFleet{}
+	base := &fakeOneOffs{recipes: []Recipe{
+		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
+		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+	}}
+	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	d.OneOffs = o
 	var clockMu sync.Mutex
 	clock := at.Add(time.Minute)
 	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
-	older := create(t, s, access.Operator, "r")
-	passUntil(t, d, func() bool { return c.count() == 1 && !d.inFlight(d.spawning, older.ID) })
-	require.NotEmpty(t, d.waitingRecipe(older.ID))
-	o.mu.Lock()
-	o.spawnErr = errors.New("boom")
-	o.mu.Unlock()
+	older := create(t, s, access.Operator, "ra")
 	clockMu.Lock()
-	clock = clock.Add(unavailableWait(1) + time.Second)
+	clock = clock.Add(time.Second)
 	clockMu.Unlock()
-	passUntil(t, d, func() bool { return c.count() == 2 && !d.inFlight(d.spawning, older.ID) })
-	assert.Empty(t, d.waitingRecipe(older.ID), "a genuine failure no longer reserves the recipe")
+	younger := create(t, s, access.Operator, "rb")
+
+	passUntil(t, d, func() bool { return len(o.order()) >= 1 })
+	// The younger task's start, of another recipe, does not begin while the
+	// older one's is under way: they would race for the same folder.
+	for range 5 {
+		d.Pass(context.Background())
+		time.Sleep(20 * time.Millisecond)
+	}
+	assert.Equal(t, []string{"alpha"}, o.order())
+
+	close(o.release)
+	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" && get(t, s, younger.ID).Assignee != "" })
+	assert.Equal(t, []string{"alpha", "beta"}, o.order())
+}
+
+func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
+	fleet := &fakeFleet{}
+	base := &fakeOneOffs{recipes: []Recipe{
+		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
+		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+	}}
+	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	d.OneOffs = o
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
+	older := create(t, s, access.Operator, "ra")
+	clockMu.Lock()
+	clock = clock.Add(time.Second)
+	clockMu.Unlock()
+	younger := create(t, s, access.Operator, "rb")
+
+	passUntil(t, d, func() bool { return len(o.order()) >= 1 })
+	d.Pass(context.Background())
+	_, err := s.Cancel(context.Background(), access.Operator, younger.ID, "")
+	require.NoError(t, err)
+	close(o.release)
+	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" })
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, []string{"alpha"}, o.order(), "the canceled task's start never began")
+	assert.False(t, d.inFlight(d.spawning, younger.ID))
+}
+
+func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
+	fleet := &fakeFleet{}
+	base := &fakeOneOffs{recipes: []Recipe{
+		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
+		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+	}}
+	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	d.OneOffs = o
+	// No folder is shared between the two recipes.
+	d.FolderClash = func(held, wants []string) (string, bool) { return "", false }
+	var clockMu sync.Mutex
+	clock := at.Add(time.Minute)
+	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
+	create(t, s, access.Operator, "ra")
+	clockMu.Lock()
+	clock = clock.Add(time.Second)
+	clockMu.Unlock()
+	create(t, s, access.Operator, "rb")
+
+	// The first start is held open; the second begins all the same.
+	passUntil(t, d, func() bool { return len(o.order()) >= 2 })
+	assert.ElementsMatch(t, []string{"alpha", "beta"}, o.order())
+	close(o.release)
 }
