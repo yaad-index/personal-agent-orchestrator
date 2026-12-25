@@ -53,6 +53,8 @@ const (
 
 // Launch is what the node gives an adapter to start an agent.
 type Launch struct {
+	// ManagedHooks requests a gate mounted inside a private namespace.
+	ManagedHooks bool
 	// ProxyEnv names the variables supplied by the confined egress proxy.
 	// ProxyFiles are its public trust files. Neither contains secret values.
 	ProxyEnv, ProxyFiles []string
@@ -106,6 +108,8 @@ func ShellQuote(s string) string {
 // Start is how an agent is started: the shell command, and the environment
 // entries (KEY=value) it gets besides those the node gives every agent.
 type Start struct {
+	// Policy is required even if project settings are not placed.
+	Policy  *SystemPolicy
 	Command string
 	Env     []string
 	// Project offers a read-only settings directory for a confined agent.

@@ -331,6 +331,12 @@ trust_level = "trusted"
 	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
 	start := backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}
 
+	if l.ManagedHooks && !p.Provisioned {
+		start.Policy, err = managedPolicy(p, l)
+		if err != nil {
+			return zero, err
+		}
+	}
 	if (p.AssignedHome || p.Provisioned) && l.MCPURL != "" {
 		local := fmt.Sprintf(`[mcp_servers.%s]
 url = %q
@@ -346,7 +352,7 @@ required = true
 			RecipeMasks: []string{".agents"}, Command: base,
 		}
 		if p.Provisioned {
-			start.Project.Policy, err = RecipePolicy(p, l)
+			start.Project.Policy, err = managedPolicy(p, l)
 			if err != nil {
 				return zero, err
 			}

@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
@@ -52,9 +53,9 @@ func gateDefinition(p core.Profile, l backend.Launch) ([]byte, error) {
 	})
 }
 
-// RecipePolicy installs the operator's gate as the only hook source in a
-// confined recipe. The policy belongs to this launch, never the host.
-func RecipePolicy(p core.Profile, l backend.Launch) (*backend.SystemPolicy, error) {
+// managedPolicy installs the operator's gate as the only hook source in a
+// confined session. The policy belongs to this launch, never the host.
+func managedPolicy(p core.Profile, l backend.Launch) (*backend.SystemPolicy, error) {
 	g, err := launchGate(p, l)
 	if err != nil {
 		return nil, err
@@ -76,10 +77,15 @@ timeout = %d
 `, command, g.timeout))}, nil
 }
 
-func recipeGateReady(p core.Profile, l backend.Launch) bool {
+func managedGateReady(p core.Profile, l backend.Launch) bool {
 	if l.PolicyMounted == nil {
 		return false
 	}
-	policy, err := RecipePolicy(p, l)
+	policy, err := managedPolicy(p, l)
 	return err == nil && l.PolicyMounted(*policy)
+}
+
+// AwaitingHookReview only labels a native prompt. It never authorizes a hook.
+func (Adapter) AwaitingHookReview(pane string) bool {
+	return strings.Contains(pane, "Hooks need review") && strings.Contains(pane, "Review hooks")
 }

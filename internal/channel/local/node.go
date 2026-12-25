@@ -21,6 +21,11 @@ type NodeAgentJSON struct {
 	Name       string   `json:"name"`
 	Tags       []string `json:"tags"`
 	Backend    string   `json:"backend"`
+	// Starting is separate from State: only a ready agent can receive input.
+	Starting       bool   `json:"starting,omitempty"`
+	StartError     string `json:"start_error,omitempty"`
+	HookReview     bool   `json:"hook_review,omitempty"`
+	SessionPending bool   `json:"session_pending,omitempty"`
 	// State is "running" or "stopped".
 	State        string    `json:"state"`
 	Flag         string    `json:"flag"`

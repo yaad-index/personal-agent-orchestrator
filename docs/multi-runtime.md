@@ -13,7 +13,7 @@ below leaves existing Claude Code logins, recipes and gate rules in place.
 |---|---|---|
 | Sign in | Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in). | Sign in separately per home or [choose the service login](codex.md#share-your-native-login) for individual agents on the same account. |
 | Use an existing project | Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders). | Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project. Each agent needs a separate workdir. |
-| Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | For configured agents, review the generated gate hook in the pane before unattended use and again if it changes. Auto and skip cannot accept that review. |
+| Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | Confined agents use only the managed pao gate. Unconfined agents need native hook review. |
 | Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Confined commands use the agent's egress proxy. |
 | Schedule an existing agent | Use an account with enough budget headroom. | [Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows. |
 | Start a temporary agent | [Recipes](agents.md#recipes) support manual launches and scheduled one-offs, including checkout attachments and harvests. | [Read-only reviewers](codex.md#read-only-recipes) use a shared ChatGPT login and a managed gate in a confined workspace. |
@@ -160,7 +160,7 @@ over `AGENTS.md` in the same directory.
 
 The default profile has no shell for opening the listed files. To let
 a configured agent read them without granting workspace writes, use
-this startup block on Linux and review the changed hook after restart.
+this startup block on Linux and restart the agent.
 
 ```yaml
 startup:
@@ -221,7 +221,7 @@ workdir for a different user. Pao refuses symlinks and hard links in
 place of the claim file. [Issue #723](https://github.com/yaad-index/personal-agent-orchestrator/issues/723) tracks migration of older claims.
 
 Before pasting each message, pao rechecks the Codex session files,
-including the reviewed hook and the expected command. If the check
+including the generated hook and the expected command. If the check
 fails, pao refuses delivery and leaves the pane running. A message
 queued during compaction is checked when the queue drains. If it
 fails then, pao logs a warning and discards that message. Inspect the
@@ -232,7 +232,7 @@ Pao checks the paths before binding the transcript and when adopting
 a session after a daemon restart. A failed readiness check leaves an
 existing tmux session running without adoption. Stop that session
 before changing the workdir. Update the [transcript path](agents.md#running-a-configured-codex-agent)
-for the new directory, then sign in there if needed and review the hook.
+for the new directory, then sign in there if needed.
 
 If you specify a model, put `--model MODEL` before the sandbox option.
 API profiles can also append the sandbox option to their existing
@@ -241,8 +241,7 @@ that provides the native `apply_patch` tool in your installed Codex CLI.
 A model without that tool cannot edit through this path. Pao does not
 switch models or enable a shell as a fallback.
 
-Stop and restart the agent after changing the template. Attach and
-review the changed hook before sending work. The hook passes each
+Stop and restart the agent after changing the template. The hook passes each
 native `apply_patch` action to pao with the full patch in `command`.
 One action can create, modify or delete multiple files. Use the
 `apply_patch` tool name for gate rules. Rules for `Write`, `Edit` and
@@ -272,7 +271,7 @@ startup:
 
 Let pao assign the home. If you specify a directory yourself, use its
 real absolute path and keep it separate from private Codex state.
-Restart the agent and review the changed hook. Keep the existing
+Restart the agent. Keep the existing
 provider and model selection.
 The adapter translates these two options into a custom Codex permissions
 profile. It allows workspace writes and minimal system reads, including
@@ -451,9 +450,9 @@ stop all agents using that login before signing in again. Use `codex logout`
 with the same private `CODEX_HOME` to remove that login.
 
 For either mode, run `pao agent start research` once credentials are ready.
-During the first Codex start, run `pao attach research` in another terminal.
-Review the generated pao hook before accepting it. Detach with Ctrl-b then
-d. Check `pao agents --all` for two running agents. Open each chat in its
+Confined Codex agents start with a managed hook. For unconfined sessions,
+[review the hook in the pane](codex.md#5-start-and-verify-the-agent).
+Check `pao agents --all` for two running agents. Open each chat in its
 own terminal.
 
 ```sh
@@ -481,7 +480,7 @@ with available headroom **before first launch**. For example, add
 workspace in `pao.yaml`. An unnamed login can chat but has no budget
 headroom. Pinning an existing unnamed login requires a fresh workdir.
 
-After sign-in and hook review, use an ordinary [trigger](tasks.md#triggers).
+After sign-in and startup, use an ordinary [trigger](tasks.md#triggers).
 For this example, enable
 [workspace patches](#allow-patches-in-a-configured-workspace) and check
 the gate rules for the intended edits. Keep the `research` tag unique
@@ -537,8 +536,7 @@ another run.
 Both use tmux and pao's gate. [Permission modes](permissions.md) govern
 pao decisions. The default Codex profile uses native on-request approval.
 Enabling patches or shell commands sets native approval to `never` so
-Codex refuses requests to expand the sandbox. Auto and skip
-cannot accept a new or changed hook. Check tool enforcement with the
+Codex refuses requests to expand the sandbox. Confined sessions use only the managed pao gate. Check tool enforcement with the
 installed version before granting unattended access.
 
 On Linux, when the npm launcher is under the node user's home, pao
@@ -556,7 +554,7 @@ platform binaries, install the standalone native CLI on the node PATH.
   explicit empty list replaces them for Codex alone. If those exclusions
   are mandatory, use an adapter that can enforce them.
 - **Startup timeout**. Inspect the pane with `pao attach research`. Check
-  hook review and model. For subscriptions check login status in the private home and access to `chatgpt.com` and `auth.openai.com`. For API profiles check the key and tag. A session whose trust cannot
+  the gate policy and model. For subscriptions check login status in the private home and access to `chatgpt.com` and `auth.openai.com`. For API profiles check the key and tag. A session whose trust cannot
   be verified is left running without adoption. Inspect it before
   restarting with `pao agent restart research`, which starts a new session.
 - **Missing output**. Check the node log, ownership and transcript path.

@@ -669,6 +669,11 @@ class TestWork(unittest.TestCase):
 	socket := contractSocket()
 	driver := tmux.New(tmux.WithSocket(socket))
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
+	if modes != nil && modes.mode.Confined() {
+		modes.policyDir = t.TempDir()
+		l.ManagedHooks = true
+		l.PolicyMounted = modes.policyMounted
+	}
 	ready := func(p core.Profile) bool { return a.Ready(p, l) }
 	plane := control.New(driver, control.WithReady(ready), control.WithCommand(func(p core.Profile) (string, []string, error) {
 		s, err := a.Command(p, l)
@@ -693,7 +698,12 @@ class TestWork(unittest.TestCase):
 			t.Log(strings.ReplaceAll(pane, providerKey, "[redacted]"))
 		}
 	}()
-	launchReviewed(t, ctx, plane, driver, p, l)
+	if l.ManagedHooks {
+		require.NoError(t, plane.Launch(ctx, p))
+		require.True(t, a.Ready(p, l))
+	} else {
+		launchReviewed(t, ctx, plane, driver, p, l)
+	}
 	require.Eventually(t, func() bool {
 		pane, _ := driver.Capture(ctx, p.Name)
 		// Native sessions may defer MCP initialization until the first prompt.
@@ -1181,6 +1191,7 @@ func launchReviewed(t *testing.T, ctx context.Context, plane *control.Plane, dri
 	pane, err := driver.Capture(ctx, p.Name)
 	require.NoError(t, err)
 	require.Contains(t, pane, "1 hook is new or changed")
+	require.True(t, a.AwaitingHookReview(pane))
 	require.Contains(t, pane, "2. Trust all and continue")
 	// Codex can paint the fixture prompt before it accepts keys. Move only
 	// from the first item and confirm only after observing the second.

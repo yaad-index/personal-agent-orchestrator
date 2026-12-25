@@ -453,22 +453,42 @@ func TestRecipeGateRequiresExactLivePolicy(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	p.Provisioned = true
 	l.Hook = "pao hook --agent=\"reviewer\""
-	require.False(t, recipeGateReady(p, l))
-	policy, err := RecipePolicy(p, l)
+	require.False(t, managedGateReady(p, l))
+	policy, err := managedPolicy(p, l)
 	require.NoError(t, err)
 	require.Contains(t, string(policy.Data), `command = "pao hook --agent=\"reviewer\" || exit 2"`)
 	require.Contains(t, string(policy.Data), "allow_managed_hooks_only = true")
 	l.PolicyMounted = func(want backend.SystemPolicy) bool {
 		return want.Path == policy.Path && string(want.Data) == string(policy.Data)
 	}
-	require.True(t, recipeGateReady(p, l))
+	require.True(t, managedGateReady(p, l))
 	l.HookTimeout += time.Second
-	require.False(t, recipeGateReady(p, l))
+	require.False(t, managedGateReady(p, l))
 	l.HookTimeout -= time.Second
 	l.Hook = ""
-	require.False(t, recipeGateReady(p, l))
+	require.False(t, managedGateReady(p, l))
 	l.Hook = "other hook"
-	require.False(t, recipeGateReady(p, l))
+	require.False(t, managedGateReady(p, l))
+}
+
+func TestConfiguredGateNeedsTheLivePolicyOrNativeReview(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	l.ManagedHooks = true
+	a := Adapter{}
+	s, err := a.Command(p, l)
+	require.NoError(t, err)
+	require.NotNil(t, s.Policy)
+	require.Nil(t, s.Project)
+	require.False(t, a.Ready(p, l))
+	l.PolicyMounted = func(want backend.SystemPolicy) bool {
+		return want.Path == s.Policy.Path && string(want.Data) == string(s.Policy.Data)
+	}
+	require.True(t, a.Ready(p, l))
+	l.HookTimeout += time.Second
+	require.False(t, a.Ready(p, l))
+	l.HookTimeout -= time.Second
+	l.ManagedHooks = false
+	require.False(t, a.Ready(p, l))
 }
 
 func TestShellProxyPolicy(t *testing.T) {

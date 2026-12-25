@@ -202,3 +202,34 @@ func TestRestartSessionForOneOff(t *testing.T) {
 	require.NoError(t, l.restartSession(t.Context(), "task-1"))
 	assert.Equal(t, []string{"kill task-1", "stop following task-1", "launch task-1"}, probe.events)
 }
+
+func TestBrowserStartReportsPendingAndKeepsTimedOutSessionStoppable(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"stuck": stuckAgent}, func(_, _ string, c *config.Config) {
+		c.Profiles[0].Startup.ReadyTimeout = 2 * time.Second
+	})
+	ctx := t.Context()
+	start := func() {
+		req, err := http.NewRequestWithContext(ctx, "POST", n.url+"/v1/agents/stuck/start?wait=false", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = res.Body.Close()
+		require.Equal(t, http.StatusAccepted, res.StatusCode)
+	}
+	start()
+	require.Eventually(t, func() bool {
+		info, err := n.client.Node(ctx)
+		return err == nil && info.Agents[0].Starting && info.Agents[0].SessionPending
+	}, time.Second, 20*time.Millisecond)
+	start()
+	require.Eventually(t, func() bool {
+		info, err := n.client.Node(ctx)
+		return err == nil && !info.Agents[0].Starting && info.Agents[0].SessionPending && strings.Contains(info.Agents[0].StartError, "not ready")
+	}, 4*time.Second, 30*time.Millisecond)
+	require.NoError(t, n.client.AgentAction(ctx, "stuck", "stop"))
+	info, err := n.client.Node(ctx)
+	require.NoError(t, err)
+	assert.False(t, info.Agents[0].SessionPending)
+	assert.Empty(t, info.Agents[0].StartError)
+}

@@ -982,3 +982,22 @@ func TestPrivateHomeRespectsNestedPaths(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, e.Stop(p.Name)) })
 	require.NotContains(t, cmd, "agent-caches")
 }
+
+func TestConfiguredPolicyWithoutProjectSettings(t *testing.T) {
+	e, _ := autoPlane(t)
+	p := core.Profile{Name: "careful", Workdir: t.TempDir()}
+	start := backend.Start{Command: "interactive", Policy: &backend.SystemPolicy{Path: "/etc/fixture/requirements.toml", Data: []byte("managed")}}
+	p.Unconfined = true
+	_, _, err := e.WrapStart(p, start)
+	require.Error(t, err)
+	p.Unconfined = false
+	cmd, _, err := e.WrapStart(p, start)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, e.Stop(p.Name)) })
+	dir := filepath.Join(e.drv.Dir, p.Name)
+	require.Contains(t, cmd, filepath.Join(dir, nsPidFile))
+	require.Contains(t, cmd, "/etc/fixture")
+	got, err := os.ReadFile(filepath.Join(dir, "policy", "requirements.toml"))
+	require.NoError(t, err)
+	require.Equal(t, start.Policy.Data, got)
+}

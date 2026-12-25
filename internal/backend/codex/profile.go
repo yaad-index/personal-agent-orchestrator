@@ -197,13 +197,14 @@ func checkLoginFile(home string) error {
 	return nil
 }
 
-// Ready requires the live managed policy for a recipe. Configured agents
-// still require the operator's native hook review.
+// Managed sessions require the exact live policy. Outside confinement
+// only the operator can review the hook in the native client.
 func (a Adapter) Ready(p core.Profile, l backend.Launch) bool {
-	if p.Provisioned && !recipeGateReady(p, l) {
+	managed := p.Provisioned || l.ManagedHooks
+	if managed && !managedGateReady(p, l) {
 		return false
 	}
-	if !a.reviewed(p) || !memoryMatches(p, l) {
+	if !a.reviewed(p, managed) || !memoryMatches(p, l) {
 		return false
 	}
 	want, err := gateDefinition(p, l)
@@ -254,16 +255,16 @@ func openSetting(path string) (*os.File, error) {
 // Reviewed checks profile state for the external live-test client. The
 // daemon also checks the exact launch definition in Ready.
 func (a Adapter) Reviewed(p core.Profile) bool {
-	return !p.Provisioned && a.reviewed(p)
+	return !p.Provisioned && a.reviewed(p, false)
 }
 
-func (a Adapter) reviewed(p core.Profile) bool {
+func (a Adapter) reviewed(p core.Profile, managed bool) bool {
 	if a.checkSession(p) != nil {
 		return false
 	}
 	home := filepath.Join(p.Transcript.Path, "live")
 	config, err := readSetting(filepath.Join(home, "config.toml"))
-	if err != nil || (!p.Provisioned && len(hookState(home, config)) == 0) || !toolSettingsMatch(config, p) {
+	if err != nil || (!managed && len(hookState(home, config)) == 0) || !toolSettingsMatch(config, p) {
 		return false
 	}
 	// A daemon restart must not adopt a session under changed write access

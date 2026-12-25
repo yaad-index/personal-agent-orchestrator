@@ -32,6 +32,16 @@ func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
 	var do func(context.Context, string) error
 	switch r.PathValue("action") {
 	case "start":
+		if r.URL.Query().Get("wait") == "false" {
+			if a, ok := s.lifecycle.(interface{ StartAsync(string) error }); ok {
+				if err := a.StartAsync(r.PathValue("name")); err != nil {
+					writeError(w, tempStatus(err), err.Error())
+					return
+				}
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+		}
 		do = s.lifecycle.Start
 	case "stop":
 		do = s.lifecycle.Stop

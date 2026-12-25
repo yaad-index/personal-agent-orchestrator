@@ -417,6 +417,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return false
 		}
 		l := launch().For(p)
+		l.ManagedHooks = !opts.Unsandboxed && !p.Unconfined
 		ms, memory, known := egressPl.HeldMounts(p.Name)
 		if !known {
 			o := orch()
@@ -430,7 +431,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if egress.MemoryLaunch(&l, p, ms, memory) != nil {
 			return false
 		}
-		if p.Provisioned {
+		if p.Provisioned || l.ManagedHooks {
 			l.PolicyMounted = egressPl.PolicyCheck(p.Name)
 		}
 		return drivers.Ready(p.WithToolDefaults(defaultTools()), l)
@@ -463,6 +464,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			// included, where its profile does not give its own (#179).
 			p = p.WithToolDefaults(defaultTools())
 			l := launch().For(p)
+			l.ManagedHooks = !opts.Unsandboxed && !p.Unconfined
 			if u := mcpURL.Load(); u != nil {
 				l.MCPURL = *u
 			}
@@ -845,7 +847,16 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if socket == "" {
 		socket = config.DefaultTmuxSocket
 	}
-	lifeOps := &lifecycleAPI{auth: auth, life: life, socket: socket}
+	starts := &startTracker{ctx: ctx, entries: make(map[string]*startResult)}
+	starts.hookReview = func(ctx context.Context, driver, name string) bool {
+		review, ok := drivers[driver].(interface{ AwaitingHookReview(string) bool })
+		if !ok {
+			return false
+		}
+		pane, err := term.Capture(ctx, name)
+		return err == nil && review.AwaitingHookReview(pane)
+	}
+	lifeOps := &lifecycleAPI{starts: starts, auth: auth, life: life, socket: socket}
 	ops := &mcpOps{reg: reg, thresholds: mgr.Thresholds, recipes: mgr.Recipes, mgr: mgr, store: harvests, layer: layer, auth: auth, resolve: router.Resolve}
 	resolver := mcpsrv.Chain{
 		mcpsrv.NewOperatorResolver(token),
@@ -1078,7 +1089,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
 		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
-		local.WithNode(nb.nodeInfo(cfg.Orchestrator.Node, reg, modes, defaultTools, mgr.Thresholds))}, localOpts...)...)
+		local.WithNode(lifeOps.withStarts(nb.nodeInfo(cfg.Orchestrator.Node, reg, modes, defaultTools, mgr.Thresholds)))}, localOpts...)...)
 	if err != nil {
 		return err
 	}
