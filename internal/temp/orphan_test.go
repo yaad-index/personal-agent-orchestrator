@@ -180,7 +180,7 @@ func TestTheTemporaryAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T)
 	e.spawn(t, "alive")
 	left, err := e.m.Left(context.Background())
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []Left{{Name: "gone"}, {Name: "busy", Running: true, Reason: ReasonNoRecord}}, left, "not a known agent's")
+	assert.ElementsMatch(t, []Left{{Name: "gone", Collectable: true}, {Name: "busy", Running: true, Reason: ReasonNoRecord, Collectable: true}}, left, "not a known agent's")
 }
 
 // The operator may end an agent a restart left without collecting it: its
@@ -289,4 +289,31 @@ func TestAStaleLeftoverIsNotKilledAfterTheAgentRuns(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.NotContains(t, e.ev.all(), "kill:boss")
 	assert.NotContains(t, e.ev.all(), "stop-follow:boss")
+}
+
+// The directory a configured agent's old session worked in cannot be
+// established, so ending it with a harvest is refused, and the session is left
+// as it was; the current profile's directory is never harvested in its place.
+func TestALeftConfiguredSessionIsNotHarvestedFromTheCurrentWorkdir(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	ss := &sessions{live: map[string]bool{"boss": true}}
+	e.m.Sessions = ss.list
+	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
+
+	left, err := e.m.Left(context.Background())
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	assert.False(t, left[0].Collectable)
+
+	_, err = e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrCollectUnavailable)
+	assert.NotContains(t, e.ev.all(), "kill:boss", "the session is not touched")
+	list, err := e.store.List(access.Operator)
+	require.NoError(t, err)
+	assert.Empty(t, list, "nothing is harvested")
+
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator, NoCollect: true})
+	require.NoError(t, err)
+	assert.True(t, res.NotCollected)
+	assert.True(t, res.WorkdirKept)
 }

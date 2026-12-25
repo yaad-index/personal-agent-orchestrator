@@ -474,6 +474,8 @@ export interface Left {
   // Why a running session was not taken back: pao has no record of it, or the
   // agent's profile changed since it began.
   reason?: "no-record" | "not-verified";
+  // Whether ending it can first harvest its work.
+  collectable: boolean;
 }
 export const leftAgents = () => call<Left[]>("GET", "/v1/temp/left");
 

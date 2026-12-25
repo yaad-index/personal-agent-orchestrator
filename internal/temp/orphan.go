@@ -190,13 +190,18 @@ func (m *Manager) adopted(name string) {
 
 // killLeftSession ends the session of a configured agent a restart could not
 // take back, as its profile changed since it began. The agent stays registered
-// and stopped, so the current profile starts afresh. Collecting copies its
-// workdir as a harvest and keeps it: the workdir is the agent's own, not one
-// pao made for it. Whoever may kill the agent may end it.
+// and stopped, so the current profile starts afresh, and its workdir, the
+// agent's own, is always kept. The directory the old session worked in cannot
+// be established (the current profile may name another), so it is not
+// collected: asking for a harvest is refused before the session is touched.
+// Whoever may kill the agent may end it.
 func (m *Manager) killLeftSession(ctx context.Context, req KillRequest, p core.Profile) (KillResult, error) {
 	if err := m.authorize(ctx, req.Requester, access.Kill, access.AgentResource(p.Name, p.Tags),
 		map[string]string{"agent": p.Name}); err != nil {
 		return KillResult{}, err
+	}
+	if !req.NoCollect {
+		return KillResult{}, ErrCollectUnavailable
 	}
 	live, err := m.sessionLives(ctx, p.Name)
 	if err != nil {
@@ -213,16 +218,7 @@ func (m *Manager) killLeftSession(ctx context.Context, req KillRequest, p core.P
 	if m.Follow != nil {
 		m.Follow.Stop(p.Name)
 	}
-	res := KillResult{NotCollected: req.NoCollect, WorkdirKept: true}
-	if !req.NoCollect && p.Workdir != "" {
-		manifest, err := m.Harvests.Harvest(ctx, p.Name, "", harvest.Origin{}, p.Tags, p.Workdir, req.Requester)
-		if err != nil {
-			return KillResult{}, fmt.Errorf("its session is ended, but collecting %q failed (its workdir is kept): %w", p.Name, err)
-		}
-		res.Harvest = manifest
-	} else if !req.NoCollect {
-		res.NotCollected = true
-	}
+	res := KillResult{NotCollected: true, WorkdirKept: true}
 	if m.Surface != nil && !req.NoReport {
 		m.Surface(ctx, req.Requester, m.report(p.Name, res))
 	}
@@ -364,7 +360,17 @@ type Left struct {
 	// Reason says why the session was not taken back: ReasonNoRecord, or
 	// ReasonNotVerified. Empty for a workdir whose session is gone.
 	Reason string
+	// Collectable says whether ending it can first harvest its work: only a
+	// workdir pao made for it can be, as the directory a configured agent's
+	// session began in is not known once its profile has changed.
+	Collectable bool
 }
+
+// ErrCollectUnavailable refuses to end, with a harvest, the session of a
+// configured agent a restart left: the directory it works in cannot be
+// established, and the current profile's may be another one. End it without
+// collecting instead.
+var ErrCollectUnavailable = errors.New("collecting is unavailable for a session left by a restart whose working directory cannot be established; end it without collecting")
 
 // Why a session was left, as the operator reads it.
 const (
@@ -398,7 +404,7 @@ func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 			continue
 		}
 		running := slices.Contains(live, e.Name())
-		l := Left{Name: e.Name(), Running: running}
+		l := Left{Name: e.Name(), Running: running, Collectable: true}
 		if running {
 			l.Reason = ReasonNoRecord
 		}

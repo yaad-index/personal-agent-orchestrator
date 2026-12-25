@@ -95,6 +95,8 @@ type LeftJSON struct {
 	// Reason is "no-record" or "not-verified" for a session still running,
 	// empty for a workdir whose session is gone.
 	Reason string `json:"reason,omitempty"`
+	// Collectable is whether ending it can first harvest its work.
+	Collectable bool `json:"collectable"`
 }
 
 // SpawnJSON is the answer to a spawn.
