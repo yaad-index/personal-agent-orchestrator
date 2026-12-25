@@ -698,7 +698,7 @@ func (s *Service) resume(who access.Subject, id string) (Task, error) {
 	if t.Status != Paused {
 		return Task{}, fmt.Errorf("%w: task %s is %s, not paused", ErrBadRequest, t.ID, t.Status)
 	}
-	if t.Assignee != "" && !t.Removed {
+	if t.OneOff && t.Assignee != "" && !t.Removed {
 		return Task{}, fmt.Errorf("%w: task %s's one-off %s is still being stopped; try again shortly", ErrBadRequest, t.ID, t.Assignee)
 	}
 	if tag, missing := s.Unauthorized(t); missing {
@@ -708,6 +708,53 @@ func (s *Service) resume(who access.Subject, id string) (Task, error) {
 	// A run that was paused is dispatched afresh, as if never handed out.
 	t.Assignee, t.OneOff, t.Removed, t.Transcript = "", false, false, ""
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "resumed"})
+	if err := s.Store.Put(FolderOpen, t); err != nil {
+		return Task{}, err
+	}
+	s.changed()
+	return t, nil
+}
+
+// Retry puts a task that ended abnormally, failed or canceled, back to open,
+// the operator's act alone, so it is dispatched afresh without being made by
+// hand again. It is checked as a new task is: its owner must hold every tag it
+// carries.
+func (s *Service) Retry(ctx context.Context, who access.Subject, id string) (Task, error) {
+	t, err := s.retry(who, id)
+	if err != nil {
+		return Task{}, err
+	}
+	s.notify(ctx, t, who.String(), fmt.Sprintf("%s: retried by %s, to be dispatched again.", head(t), who.String()))
+	return t, nil
+}
+
+func (s *Service) retry(who access.Subject, id string) (Task, error) {
+	if who.Kind != access.KindOperator {
+		return Task{}, fmt.Errorf("%w: only the operator retries a task", ErrDenied)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, _, err := s.Store.Get(id)
+	if err != nil {
+		return Task{}, s.storeError(who, err)
+	}
+	if !s.visible(who, t) {
+		return Task{}, ErrNotFound
+	}
+	if t.Status != Failed && t.Status != Canceled {
+		return Task{}, fmt.Errorf("%w: task %s is %s, not failed or canceled", ErrBadRequest, t.ID, t.Status)
+	}
+	if t.OneOff && t.Assignee != "" && !t.Removed {
+		return Task{}, fmt.Errorf("%w: task %s's one-off %s is still being stopped; try again shortly", ErrBadRequest, t.ID, t.Assignee)
+	}
+	if tag, missing := s.Unauthorized(t); missing {
+		return Task{}, fmt.Errorf("%w: its owner %s still does not hold tag %q; grant it first", ErrBadRequest, t.Owner, tag)
+	}
+	was := t.Status
+	t.Status = Open
+	// A retried run is dispatched afresh, with its attempts counted anew.
+	t.Assignee, t.OneOff, t.Removed, t.Released, t.Transcript, t.Attempts = "", false, false, false, "", 0
+	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "retried after it was " + string(was)})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err
 	}

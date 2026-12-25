@@ -651,6 +651,24 @@ func TestTheOperatorResumesOnlyAPausedTask(t *testing.T) {
 	assert.ErrorContains(t, err, "404")
 }
 
+func TestTheOperatorRetriesACanceledTask(t *testing.T) {
+	n := startNode(t, map[string]string{"a": ""})
+	ctx := context.Background()
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	require.NoError(t, err)
+	_, err = n.client.RetryTask(ctx, created.ID)
+	assert.ErrorContains(t, err, "400")
+	assert.ErrorContains(t, err, "not failed or canceled")
+	_, err = n.client.CancelTask(ctx, created.ID, "by mistake")
+	require.NoError(t, err)
+	got, err := n.client.RetryTask(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", string(got.Status))
+	assert.Equal(t, "open", got.Folder)
+	_, err = n.client.RetryTask(ctx, "t-20991231-000000-000000")
+	assert.ErrorContains(t, err, "404")
+}
+
 type noticeFleet struct {
 	running map[string]bool
 	fail    error
@@ -850,4 +868,20 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 	assert.Contains(t, env, "PAO_SECRET_REPORT_API="+path+"\n", "the one-off's tags give it the secret, so it starts naming its path")
 	assert.NotContains(t, env, "PAO_SECRET_OTHER_API", "nor any secret its tags do not give it")
 	require.Eventually(t, func() bool { _, err := os.Stat(path); return err == nil }, 10*time.Second, 50*time.Millisecond, "the file arrives once its run is recorded")
+}
+
+type stallFake map[string]bool
+
+func (f stallFake) Stalled(agent string) bool { return f[agent] }
+
+func TestATaskIsServedStalledOnlyWhileItsAssigneeIsWorkingItAndQuiet(t *testing.T) {
+	quiet := stallFake{"bee": true}
+	a := taskAPI{live: quiet}
+	run := task.Task{Status: task.Running, Assignee: "bee"}
+	assert.True(t, a.view(run, task.FolderOpen).Stalled)
+	quiet["bee"] = false
+	assert.False(t, a.view(run, task.FolderOpen).Stalled, "clears when activity resumes")
+	quiet["bee"] = true
+	assert.False(t, a.view(task.Task{Status: task.Failed, Assignee: "bee"}, task.FolderArchive).Stalled)
+	assert.False(t, taskAPI{}.view(run, task.FolderOpen).Stalled)
 }

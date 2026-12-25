@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, bundles, fences, type Task, type Trigger } from "../lib/api";
-  import { terminal, warns, statusText } from "../lib/tasks";
+  import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, retryTask, bundles, fences, type Task, type Trigger } from "../lib/api";
+  import { terminal, warns, problem, needsAttention, retryable, statusText } from "../lib/tasks";
   import { whenText } from "../lib/triggers";
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
@@ -17,7 +17,7 @@
   // a payload for each by-hand start, by trigger name
   let payloads = $state<Record<string, string>>({});
   // the tab shown
-  let tab = $state<"tasks" | "drafts" | "schedules" | "ended">("tasks");
+  let tab = $state<"tasks" | "drafts" | "schedules" | "ended" | "attention">("tasks");
   // the chips' deny and ask marks; the page works without them
   let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
   onMount(() => {
@@ -32,7 +32,10 @@
   // until it is promoted (ADR-0115 point 6)
   const open = $derived((all ?? []).filter((t) => !terminal(t.status) && t.status !== "draft").sort(newest));
   const drafts = $derived((all ?? []).filter((t) => t.status === "draft").sort(newest));
-  const ended = $derived((all ?? []).filter((t) => terminal(t.status)).sort(newest));
+  // an abnormal end is kept out of the finished pile: failed, canceled and
+  // stuck tasks are listed on their own, with a count in the tab
+  const attention = $derived((all ?? []).filter((t) => needsAttention(t)).sort(newest));
+  const ended = $derived((all ?? []).filter((t) => terminal(t.status) && !needsAttention(t)).sort(newest));
   const asking = $derived(open.filter(needs));
   const going = $derived(open.filter((t) => !needs(t)));
   // every trigger only the operator starts, a template or a reminder
@@ -89,6 +92,12 @@
       return `Promoted ${t.title}: it will be handed out.`;
     });
 
+  const retry = (t: Task) =>
+    run("retry" + t.id, async () => {
+      await retryTask(t.id);
+      return `Retrying ${t.title}: it is open and will be handed out again.`;
+    });
+
   const resume = (t: Trigger) =>
     run("resume" + t.name, async () => {
       await resumeTrigger(t.name);
@@ -139,6 +148,9 @@
       </div>
     </div>
     <div role="tablist" class="d-tabs d-tabs-box d-tabs-sm">
+      {#if attention.length}
+        <button role="tab" class={["d-tab text-error", tab === "attention" && "d-tab-active"]} aria-selected={tab === "attention"} onclick={() => (tab = "attention")}>Needs attention <span class="d-badge d-badge-error d-badge-sm ms-1">{attention.length}</span></button>
+      {/if}
       <button role="tab" class={["d-tab", tab === "tasks" && "d-tab-active"]} aria-selected={tab === "tasks"} onclick={() => (tab = "tasks")}>Open <span class="ms-1 opacity-60">{open.length}</span></button>
       <button role="tab" class={["d-tab", tab === "drafts" && "d-tab-active"]} aria-selected={tab === "drafts"} onclick={() => (tab = "drafts")}>Drafts <span class="ms-1 opacity-60">{drafts.length}</span></button>
       <button role="tab" class={["d-tab", tab === "schedules" && "d-tab-active"]} aria-selected={tab === "schedules"} onclick={() => (tab = "schedules")}>Schedules <span class="ms-1 opacity-60">{(starters ?? []).length}</span></button>
@@ -148,6 +160,13 @@
 
   {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
   {#if notice}<div class="d-alert d-alert-success d-alert-soft" role="status">{notice}{#if made}{" "}<a class="d-link" href={href(made)}>Open the task</a>{/if}</div>{/if}
+
+  {#if all !== null && attention.length && tab !== "attention"}
+    <div class="d-alert d-alert-error d-alert-soft" role="alert">
+      <span>{attention.length === 1 ? "1 task failed, was canceled, is stuck or has gone quiet." : `${attention.length} tasks failed, were canceled, are stuck or have gone quiet.`}</span>
+      <button class="d-btn d-btn-xs d-btn-error" onclick={() => (tab = "attention")}>Review</button>
+    </div>
+  {/if}
 
   {#if all === null || starters === null}
     {#if !error}<div class="flex justify-center py-12"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>{/if}
@@ -161,6 +180,26 @@
       <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{#each going as t (t.id)}{@render taskCard(t)}{/each}</ul>
     {:else if !asking.length}
       <p class="text-sm opacity-70">No open tasks.</p>
+    {/if}
+  {:else if tab === "attention"}
+    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled, are stuck or have gone quiet. Retry puts a failed or canceled task back to open to be handed out again; a stuck one is answered on its page, with a note or by taking it back.</p>
+    {#if attention.length === 0}
+      <p class="text-sm opacity-70">Nothing needs attention.</p>
+    {:else}
+      <ul class="flex flex-col gap-1.5">
+        {#each attention as t (t.id)}
+          <li class="flex flex-wrap items-center gap-2 rounded-box border border-error/40 bg-base-100 px-3 py-2 text-sm">
+            <span class="d-badge d-badge-sm d-badge-error">{statusText(t.status, t.assignee)}</span>
+            <a class="wrap-any min-w-0 font-medium hover:underline" href={href(t.id)}>{t.title}</a>
+            {@render chips(t.tags)}
+            <span class="text-xs opacity-60">{when(t.updated)}</span>
+            <span class="ms-auto flex gap-1">
+              <a class="d-btn d-btn-xs d-btn-ghost" href={href(t.id)}>Open</a>
+              {#if retryable(t.status)}<button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => retry(t)}>{busy === "retry" + t.id ? "Retrying…" : "Retry"}</button>{/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
     {/if}
   {:else if tab === "drafts"}
     <p class="max-w-3xl text-sm opacity-70">Ideas kept for later. No agent picks a draft up until you promote it, and promoting checks it as a new task.</p>

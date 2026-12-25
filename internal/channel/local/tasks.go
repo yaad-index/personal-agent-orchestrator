@@ -14,6 +14,8 @@ import (
 type TaskJSON struct {
 	task.Task
 	Folder string `json:"folder"`
+	// Stalled says the agent working it has gone quiet.
+	Stalled bool `json:"stalled,omitempty"`
 }
 
 // NewTaskJSON is a request to create a task.
@@ -48,6 +50,8 @@ type TasksAPI interface {
 	Cancel(ctx context.Context, id, reason string) (TaskJSON, error)
 	// Resume makes a paused task open again, once its owner holds its tags.
 	Resume(ctx context.Context, id string) (TaskJSON, error)
+	// Retry puts a failed or canceled task back to open to be dispatched again.
+	Retry(ctx context.Context, id string) (TaskJSON, error)
 	// Comment adds the operator's comment to a task and delivers it to its
 	// assignee (ADR-0072 point 2).
 	Comment(ctx context.Context, id, text string) (TaskJSON, error)
@@ -91,6 +95,7 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/tasks/{id}", s.auth(s.getTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/cancel", s.auth(s.cancelTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/resume", s.auth(s.resumeTask))
+	mux.HandleFunc("POST /v1/tasks/{id}/retry", s.auth(s.retryTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/comment", s.auth(s.commentTask))
 	mux.HandleFunc("PATCH /v1/tasks/{id}", s.auth(s.editTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/release", s.auth(s.releaseTask))
@@ -161,6 +166,10 @@ func (s *Server) resumeTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) retryTask(w http.ResponseWriter, r *http.Request) {
+	s.taskReply(w)(s.tasks.Retry(r.Context(), r.PathValue("id")))
 }
 
 // CancelTaskJSON is a request to cancel a task.
@@ -253,6 +262,13 @@ func (c *Client) Tasks(ctx context.Context) ([]TaskJSON, error) {
 func (c *Client) ResumeTask(ctx context.Context, id string) (TaskJSON, error) {
 	var out TaskJSON
 	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/resume", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// RetryTask puts a failed or canceled task back to open, as the operator.
+func (c *Client) RetryTask(ctx context.Context, id string) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/retry", nil, http.StatusOK, &out)
 	return out, err
 }
 
