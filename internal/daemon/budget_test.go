@@ -82,7 +82,7 @@ func TestTheNodeReadsItsAccountsAndTellsTheOperatorOfAFault(t *testing.T) {
 	assert.Contains(t, got.Text, "running work is not stopped")
 	sub = budgetOf(t, n, "sub")
 	assert.Equal(t, "fault", sub.State)
-	assert.False(t, sub.Headroom)
+	assert.True(t, sub.Headroom)
 	assert.Nil(t, sub.Week, "a fault shows no figure")
 
 	r.fail(nil)
@@ -99,7 +99,7 @@ func TestAnAccountWithNoReaderInThisBuildIsAFaultAtStart(t *testing.T) {
 	sub := budgetOf(t, n, "sub")
 	assert.Equal(t, "fault", sub.State)
 	assert.Equal(t, `no reader "elsewhere" in this build`, sub.Fault)
-	assert.False(t, sub.Headroom)
+	assert.True(t, sub.Headroom)
 }
 
 type operatorInbox struct{ got chan core.Message }
@@ -234,7 +234,7 @@ func TestASubscriptionsFigureIsTakenFromItsAgentsReports(t *testing.T) {
 	sub := budgetOf(t, n, "sub")
 	assert.Equal(t, "unknown", sub.State)
 	assert.Equal(t, "no figure reported yet", sub.Unknown)
-	assert.True(t, sub.Headroom, "one dispatch may go ahead to fetch a figure")
+	assert.True(t, sub.Headroom, "dispatch proceeds before the first figure")
 
 	ctx := context.Background()
 	resets := time.Now().Add(3 * time.Hour).Truncate(time.Second).UTC()
@@ -406,7 +406,7 @@ func TestWeeklyWorkspaceBudget(t *testing.T) {
 	require.Equal(t, budget.Unknown, book.Status("work").State)
 	require.Contains(t, book.Status("work").Unknown, "unsupported")
 	five := core.BudgetRule{Windows: []string{core.WindowFiveHour}}
-	require.False(t, book.Admit("work", five).Allowed)
+	require.True(t, book.Admit("work", five).Allowed)
 	parse(weekly)
 	book = open()
 	row := budgetJSON(book)()[0]
@@ -436,7 +436,7 @@ func TestWeeklyWorkspaceBudget(t *testing.T) {
 	book = open()
 	parse(weekly)
 	require.Zero(t, book.Status("work").ReadAt)
-	require.False(t, book.Admit("work", core.BudgetRule{}).Allowed)
+	require.True(t, book.Admit("work", core.BudgetRule{}).Allowed)
 }
 
 func TestWorkspaceWindowMismatch(t *testing.T) {
@@ -465,6 +465,10 @@ func TestWorkspaceWindowMismatch(t *testing.T) {
 	book = open()
 	require.Contains(t, book.Status("work").Unknown, "unsupported")
 	require.Zero(t, book.Status("work").ReadAt)
+	for range 2 {
+		require.True(t, budgetJSON(book)()[0].Headroom)
+		require.Equal(t, core.BudgetAdmission{Allowed: true}, book.Admit("work", rule))
+	}
 	now = now.Add(time.Minute)
 	report("first", now, full)
 	good := now
@@ -481,14 +485,14 @@ func TestWorkspaceWindowMismatch(t *testing.T) {
 	require.Contains(t, row.Unknown, "unsupported")
 	require.True(t, row.ReadAt.Equal(good))
 	require.Equal(t, 85.0, row.FiveHour.Left)
-	require.True(t, book.Admit("work", rule).Bootstrap)
+	require.Equal(t, core.BudgetAdmission{Allowed: true}, book.Admit("work", rule))
 	book = open()
-	require.False(t, book.Admit("work", rule).Allowed)
+	require.True(t, book.Admit("work", rule).Allowed)
 	now = now.Add(time.Second)
 	report("second", now, full)
 	require.Equal(t, budget.Readable, open().Status("work").State)
 	require.True(t, book.Headroom("work", rule))
-	// Let the previous probe reservation lapse before testing the hold.
+	// A later spent reading still holds work.
 	now = now.Add(2 * time.Hour)
 	report("first", now, strings.Replace(full, "15", "100", 1))
 	now = now.Add(time.Second)
@@ -496,7 +500,7 @@ func TestWorkspaceWindowMismatch(t *testing.T) {
 	book = open()
 	require.False(t, book.Headroom("work", rule))
 	now = now.Add(time.Hour)
-	require.True(t, book.Admit("work", rule).Bootstrap)
+	require.Equal(t, core.BudgetAdmission{Allowed: true}, book.Admit("work", rule))
 }
 
 func TestWorkspaceTerminalUsageLimit(t *testing.T) {

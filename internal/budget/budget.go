@@ -2,9 +2,8 @@
 // own limit and remaining, from the provider, never estimated by pao. An
 // account is unmetered, readable, unknown, or at fault. A metered account's
 // figure is either read by a reader, or reported by the account's own agents
-// (ADR-0110). A figure that cannot be read is a fault, never a guess and never
-// unlimited. A reported figure that is merely not known yet, or has grown
-// stale, is unknown: one dispatch per stale limit goes ahead to fetch one.
+// (ADR-0110). Unreadable budgets stay visible but do not by themselves
+// prevent dispatch. Stale reports still use bounded probes.
 package budget
 
 import (
@@ -50,7 +49,7 @@ type Status struct {
 	WeeklyOnly bool
 	Account    string
 	State      State
-	// Figure and ReadAt are set when State is Readable.
+	// Figure and ReadAt retain the last real reading, if any.
 	Figure Figure
 	ReadAt time.Time
 	// Fault says why the figure cannot be read, when State is Fault.
@@ -288,6 +287,7 @@ func (b *Book) record(name string, f Figure, err error) {
 	next := Status{Account: name, Since: prev.Since}
 	if err != nil {
 		next.State, next.Fault = Fault, err.Error()
+		next.Figure, next.ReadAt = prev.Figure, prev.ReadAt
 		if transient != nil {
 			next.RetryAt = b.nextRead[name]
 		}
@@ -414,7 +414,7 @@ func (b *Book) aged(s Status) Status {
 	if !b.now().After(expires) {
 		return s
 	}
-	return Status{Account: s.Account, State: Fault, Since: expires, RetryAt: s.RetryAt,
+	return Status{Account: s.Account, State: Fault, Figure: s.Figure, ReadAt: s.ReadAt, Since: expires, RetryAt: s.RetryAt,
 		Fault: fmt.Sprintf("the last good figure, read %s, is older than %s, and reads still fail: %s", s.ReadAt.Format(time.RFC3339), b.maxStale, s.Retrying)}
 }
 
@@ -458,13 +458,9 @@ func (b *Book) All() []Status {
 	return out
 }
 
-// Headroom reports whether work may be dispatched to an agent drawing on the
-// account, judged by the agent's own rule: an unmetered account always, a
-// readable one when every window the rule weighs keeps more than its floor, an
-// account at fault never (ADR-0035, ADR-0036 point 3).
-// An account whose figure is unknown has headroom
-// while its bootstrap is free: one dispatch per stale limit (ADR-0110 point 6),
-// which the dispatch takes with Admit.
+// Headroom checks the agent's rule without taking a stale figure's probe.
+// A configured account with no usable reading can dispatch unless a known
+// limit still applies. Missing accounts cannot dispatch.
 func (b *Book) Headroom(account string, rule core.BudgetRule) bool {
 	return b.admission(account, rule, false).Allowed
 }
@@ -507,13 +503,21 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 	switch s.State {
 	case Unmetered:
 		return judgedHeadroom
-	case Readable, Unknown:
+	case Readable, Unknown, Fault:
+		if _, configured := b.statuses[s.Account]; !configured {
+			return judgedNone
+		}
 		at := b.now()
 		// A terminal usage limit carries no reliable retry interval. Wait
 		// one probe interval for a newer figure before trying again.
 		if !s.limitedAt.IsZero() && at.Sub(s.limitedAt) < b.maxStale {
 			return judgedNone
 		}
+		// Zero-valued windows before the first read are not measurements.
+		if s.ReadAt.IsZero() {
+			return judgedHeadroom
+		}
+		unreadable := s.State == Fault || !s.unsupportedAt.IsZero()
 		needsProbe := s.State == Unknown
 		if s.WeeklyOnly && len(rule.Windows) > 0 && rule.Weighs(core.WindowFiveHour) {
 			return judgedNone
@@ -525,16 +529,16 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 			// A stale balance cannot promise headroom, but a reported
 			// reset in the future still holds a spent window. Without a
 			// reset, stale reports use the bounded probe (ADR-0110).
-			if s.State == Unknown && win.Resets.IsZero() && (s.ReadAt.IsZero() || at.Sub(s.ReadAt) > b.maxStale) {
+			if s.State != Readable && win.Resets.IsZero() && at.Sub(s.ReadAt) > b.maxStale {
 				continue
 			}
-			if b.Reports(s.Account) && !win.Resets.IsZero() && !at.Before(win.Resets) {
+			if (b.Reports(s.Account) || unreadable) && !win.Resets.IsZero() && !at.Before(win.Resets) {
 				needsProbe = true
 				continue
 			}
 			return judgedNone
 		}
-		if needsProbe {
+		if needsProbe && !unreadable {
 			return judgedUnknown
 		}
 		return judgedHeadroom

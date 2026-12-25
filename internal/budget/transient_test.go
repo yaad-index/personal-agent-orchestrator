@@ -95,7 +95,7 @@ func TestAKeptFigureOlderThanTheLimitIsAFaultTheMomentItIs(t *testing.T) {
 	assert.Equal(t, Fault, s.State, "a figure older than the limit is no longer the budget")
 	assert.Equal(t, "the last good figure, read 2026-11-21T19:00:00Z, is older than 15m0s, and reads still fail: usage endpoint answered HTTP 503", s.Fault)
 	assert.Equal(t, c.Now().Add(-time.Second), s.Since, "a fault since the moment the figure expired")
-	assert.False(t, b.Headroom("sub", core.BudgetRule{}), "and grants no headroom, read or no read")
+	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
 	assert.Empty(t, n.faults, "told at the next poll")
 
 	reads := r.reads
