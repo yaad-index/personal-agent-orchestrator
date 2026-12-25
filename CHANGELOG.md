@@ -4,6 +4,21 @@
 
 - Configured Codex agents can opt into native memory with `--enable memories`. Existing agents keep memory disabled. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.24.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.23.0...pao-v0.24.0) (2026-12-25)
+
+
+### Features
+
+* **codex:** prepare confined recipe settings and verify the live gate ([#833](https://github.com/yaad-index/personal-agent-orchestrator/issues/833)) ([f52ed44](https://github.com/yaad-index/personal-agent-orchestrator/commit/f52ed44ec1d542d47cbfa1cb137a8dd7b9e266a5))
+* each Claude Code agent keeps its state in a home of its own ([#799](https://github.com/yaad-index/personal-agent-orchestrator/issues/799) S5) ([#823](https://github.com/yaad-index/personal-agent-orchestrator/issues/823)) ([2659717](https://github.com/yaad-index/personal-agent-orchestrator/commit/2659717317c3aa599130827081e137e146e6abbf))
+* **temp:** run read-only Codex reviewers with the owner’s shared login ([#834](https://github.com/yaad-index/personal-agent-orchestrator/issues/834)) ([4b92fe3](https://github.com/yaad-index/personal-agent-orchestrator/commit/4b92fe346bdbe248f612ece87082d9e8cf26b662))
+* **ui:** show activity and last activity time on agent cards ([#819](https://github.com/yaad-index/personal-agent-orchestrator/issues/819)) ([2e4724e](https://github.com/yaad-index/personal-agent-orchestrator/commit/2e4724e9b1f0327cb4a4ea40ed6912be1a729a54))
+
+
+### Bug Fixes
+
+* **egress:** back confined agent homes with private disk storage ([#836](https://github.com/yaad-index/personal-agent-orchestrator/issues/836)) ([e38811a](https://github.com/yaad-index/personal-agent-orchestrator/commit/e38811a313d65a925c608152a2c6341496fbf034))
+
 ## [0.23.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.22.0...pao-v0.23.0) (2026-12-24)
 
 
