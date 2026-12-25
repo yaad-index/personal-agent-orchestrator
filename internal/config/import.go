@@ -106,9 +106,10 @@ func (ld Loader) Import(path string, logf func(msg string, args ...any)) (Import
 			return rep, fmt.Errorf("import refused, nothing written: %w", err)
 		}
 	}
-	if err := writeImport(root, want, &rep, logf); err != nil {
-		return rep, err
-	}
+	// The invitations are made whole first, and people/, which says the layout
+	// is adopted, last: a failure anywhere before it leaves a node a retry
+	// finishes, and an invites.db that is there is complete (it is moved into
+	// place whole), so it is kept as it is, not copied again.
 	n, err := invites.ImportLegacy(filepath.Join(o.StateDir, legacyIdentity), filepath.Join(o.StateDir, InvitesDB), time.Now())
 	if err != nil {
 		return rep, fmt.Errorf("copy the pending invitations: %w", err)
@@ -117,8 +118,14 @@ func (ld Loader) Import(path string, logf func(msg string, args ...any)) (Import
 		logf("import: pending invitations copied", "file", filepath.Join(o.StateDir, InvitesDB), "count", n)
 	}
 	rep.Invites = n
+	if err := writeImport(root, want, &rep, logf); err != nil {
+		return rep, err
+	}
 	return rep, nil
 }
+
+// rename moves a staged file into place; a test replaces it to stop an import half way.
+var rename = os.Rename
 
 // writeImport writes the files into a staging directory beside the folder and
 // moves them into place, the people/ directory last and whole, so a node that
@@ -157,7 +164,7 @@ func writeImport(root string, want map[string][]byte, rep *ImportReport, logf fu
 	}
 	peopleDir := filepath.Join(root, PeopleDir)
 	if _, err := os.Stat(peopleDir); errors.Is(err, fs.ErrNotExist) {
-		if err := os.Rename(filepath.Join(stage, PeopleDir), peopleDir); err != nil {
+		if err := rename(filepath.Join(stage, PeopleDir), peopleDir); err != nil {
 			return err
 		}
 		for _, p := range paths {

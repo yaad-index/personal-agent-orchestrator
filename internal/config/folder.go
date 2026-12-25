@@ -399,6 +399,8 @@ func checkRoutes(root string, f folder, o Orchestrator, agents map[string]string
 			switch {
 			case agents[agent] != p.Name:
 				return fmt.Errorf("%s: streams.%s: the agent is %s's, and these routes are %s's", at, agent, orNobody(agents[agent]), p.Name)
+			case st.Level < 0:
+				return fmt.Errorf("%s: streams.%s: level %d is below 0", at, agent, st.Level)
 			case !k.Channels[st.Channel]:
 				return fmt.Errorf("%s: streams.%s: no channel is named %q", at, agent, st.Channel)
 			case owners[st.Channel] != p.Name:

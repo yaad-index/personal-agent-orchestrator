@@ -27,7 +27,6 @@ func ImportLegacy(from, to string, now time.Time) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = old.Close() }()
-	type kv struct{ k, v []byte }
 	var keep []kv
 	if err := old.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucket)
@@ -44,11 +43,33 @@ func ImportLegacy(from, to string, now time.Time) (int, error) {
 	}); err != nil {
 		return 0, err
 	}
-	s, err := Open(to)
-	if err != nil {
+	// The database is built beside its destination and moved into place whole,
+	// so the file at to is always complete: a crash or a failed copy leaves no
+	// half-filled store that a retry would take for finished.
+	stage := to + ".importing"
+	if err := os.Remove(stage); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
-	defer func() { _ = s.Close() }()
+	if err := fillStage(stage, keep); err != nil {
+		_ = os.Remove(stage)
+		return 0, err
+	}
+	if err := os.Rename(stage, to); err != nil {
+		_ = os.Remove(stage)
+		return 0, err
+	}
+	return len(keep), nil
+}
+
+type kv struct{ k, v []byte }
+
+// fillStage makes the store at path and puts the invitations in it, synced and
+// closed.
+func fillStage(path string, keep []kv) error {
+	s, err := Open(path)
+	if err != nil {
+		return err
+	}
 	err = s.db.Update(func(tx *bolt.Tx) error {
 		for _, e := range keep {
 			if err := tx.Bucket(bucket).Put(e.k, e.v); err != nil {
@@ -57,5 +78,8 @@ func ImportLegacy(from, to string, now time.Time) (int, error) {
 		}
 		return nil
 	})
-	return len(keep), err
+	if cerr := s.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }

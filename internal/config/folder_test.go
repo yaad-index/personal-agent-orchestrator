@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/invites"
 )
 
 const paoHead = "# my node\nnode: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
@@ -397,4 +399,57 @@ func TestImportOfANodeWithNothingToImportAdoptsTheLayout(t *testing.T) {
 	assert.True(t, st.IsDir())
 	_, err = NewStore(pao, Loader{}, nil).AddPerson("op", true)
 	require.NoError(t, err)
+}
+
+func TestAFailedFirstImportIsRetriedAndKeepsTheOutstandingInvitations(t *testing.T) {
+	pao, dir := legacyNode(t)
+	// the move of people/ into place fails, after the invitations are copied
+	failing := true
+	rename = func(from, to string) error {
+		if failing && filepath.Base(to) == PeopleDir {
+			return errors.New("disk full")
+		}
+		return os.Rename(from, to)
+	}
+	t.Cleanup(func() { rename = os.Rename })
+	_, err := Loader{}.Import(pao, nil)
+	require.Error(t, err)
+	_, statErr := os.Stat(filepath.Join(dir, PeopleDir))
+	require.ErrorIs(t, statErr, fs.ErrNotExist, "the layout is not adopted")
+
+	invDB := filepath.Join(dir, "state", InvitesDB)
+	list := func() []invites.Invitation {
+		s, err := invites.Open(invDB)
+		require.NoError(t, err)
+		defer func() { _ = s.Close() }()
+		l, err := s.Invitations()
+		require.NoError(t, err)
+		return l
+	}
+	got := list()
+	require.Len(t, got, 1, "the outstanding invitation is whole after the failed run")
+	// it is spent before the retry, and the retry does not bring it back
+	db, err := bolt.Open(invDB, 0o600, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.Update(func(tx *bolt.Tx) error { return tx.Bucket([]byte("invites")).Delete([]byte("live-digest")) }))
+	require.NoError(t, db.Close())
+
+	failing = false
+	rep, err := Loader{}.Import(pao, nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, rep.Written, "the retry finishes the folder")
+	assert.Empty(t, list(), "a spent invitation is not replayed")
+	_, statErr = os.Stat(invDB + ".importing")
+	assert.ErrorIs(t, statErr, fs.ErrNotExist)
+}
+
+func TestAStreamLevelBelowZeroIsRefusedAtTheFolderBoundary(t *testing.T) {
+	pao, dir := legacyNode(t)
+	_, err := Loader{}.Import(pao, nil)
+	require.NoError(t, err)
+	snap := tree(t, dir)
+	_, err = NewStore(pao, Loader{}, nil).SetStream("op", "a", StreamRoute{Channel: "ui", Level: -1})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "below 0")
+	assert.Equal(t, snap, tree(t, dir), "nothing is written")
 }
