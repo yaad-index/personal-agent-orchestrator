@@ -373,7 +373,9 @@ func (c *streamControl) Backtrack(ctx context.Context, agent, viewer string, lev
 		return fmt.Errorf("%w: agent %q has no transcript format this node reads", temp.ErrBadRequest, agent)
 	}
 	if c.resolve != nil {
-		if rp, err := c.resolve(p); err == nil {
+		if rp, err := c.resolve(p); err != nil {
+			slog.Warn("transcript path could not be resolved, reading the stored one", "agent", agent, "error", err)
+		} else {
 			p = rp
 		}
 	}

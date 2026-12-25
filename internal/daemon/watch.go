@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
@@ -42,6 +43,9 @@ type watcher struct {
 	auth  access.Authorizer
 	poll  time.Duration
 	slots chan struct{}
+	// resolve derives the transcript path an agent is read at, as launch does; nil
+	// keeps the stored one.
+	resolve func(core.Profile) (core.Profile, error)
 }
 
 func newWatcher(reg *registry.Registry, poll time.Duration) *watcher {
@@ -89,6 +93,13 @@ func (w *watcher) watch(ctx context.Context, who access.Subject, agent string, l
 	}
 	admitted()
 
+	if w.resolve != nil {
+		if rp, err := w.resolve(p); err != nil {
+			slog.Warn("transcript path could not be resolved, watching the stored one", "agent", agent, "error", err)
+		} else {
+			p = rp
+		}
+	}
 	path := expandPath(p.Transcript.Path)
 	levels := p.EffectiveLevels()
 

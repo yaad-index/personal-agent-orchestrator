@@ -1,14 +1,21 @@
 package daemon
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 func claudeProfile(workdir, path string) core.Profile {
@@ -43,4 +50,83 @@ func TestResolveTranscriptRefusesUnresolvable(t *testing.T) {
 	got, err := nb.resolveTranscript(claudeProfile("", "/explicit/dir"))
 	require.NoError(t, err)
 	assert.Equal(t, "/explicit/dir", got.Transcript.Path)
+}
+
+// The call sites of resolveTranscript each get one case, so dropping any of them
+// fails a test.
+
+func TestLaunchRefusesAnAgentWhoseTranscriptPathCannotBeResolved(t *testing.T) {
+	rt := &nodeRuntime{nb: compiledBackends()}
+	err := rt.Launch(t.Context(), claudeProfile("", ""))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "transcript path cannot be resolved")
+}
+
+func TestAdoptionLeavesAnAgentWhoseTranscriptPathCannotBeResolvedUnknown(t *testing.T) {
+	nb := compiledBackends()
+	follow := &fakeFollow{}
+	found, err := adopter{
+		sessions: func(context.Context) ([]string, error) { return []string{"a"}, nil },
+		follow:   follow,
+		files:    egress.AgentTokenFiles{Dir: t.TempDir()},
+		resolve:  nb.resolveTranscript,
+		running:  func(string) error { return nil },
+	}.adopt(t.Context(), []core.Profile{claudeProfile("", "")})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a"}, found.unknown)
+	assert.Empty(t, found.adopted)
+	assert.Empty(t, follow.started)
+}
+
+func TestBacktrackReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
+	r := newStreamRig(t)
+	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
+	r.write(t, `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"stored answer"}]}}`)
+	derived := filepath.Join(t.TempDir(), "derived.jsonl")
+	require.NoError(t, os.WriteFile(derived, []byte(`{"type":"assistant","uuid":"d1","message":{"role":"assistant","content":[{"type":"text","text":"derived answer"}]}}`+"\n"), 0o600))
+	r.sc.resolve = func(p core.Profile) (core.Profile, error) {
+		p.Transcript.Path = derived
+		return p, nil
+	}
+	require.NoError(t, r.sc.Backtrack(t.Context(), "bee", "alice", 2, 0))
+	got := strings.Join(r.other.texts(), "")
+	assert.Contains(t, got, "derived answer")
+	assert.NotContains(t, got, "stored answer")
+
+	r.sc.resolve = func(p core.Profile) (core.Profile, error) { return p, errors.New("no home") }
+	require.NoError(t, r.sc.Backtrack(t.Context(), "bee", "alice", 2, 0))
+	assert.Contains(t, r.other.texts()[1], "stored answer", "an unresolvable agent falls back to the stored path")
+}
+
+func TestWatchReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	nb := compiledBackends()
+	wd := filepath.Join(home, "homes", "abc")
+	// The stored path is blank, as an agent configured before the fix has it.
+	stored := claudeProfile(wd, "")
+	derived, err := nb.resolveTranscript(stored)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(derived.Transcript.Path, 0o755))
+	reg := registry.New()
+	require.NoError(t, reg.Add(stored))
+	w := newWatcher(reg, time.Millisecond)
+	w.formats = nb.formats
+	w.resolve = nb.resolveTranscript
+
+	line := `{"type":"assistant","uuid":"w1","timestamp":"2026-11-14T10:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"found in the derived place"}]}}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(derived.Transcript.Path, "s.jsonl"), []byte(line), 0o600))
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	got := make(chan watchLine, 4)
+	go func() {
+		_ = w.watch(ctx, access.Operator, "a", 1, 0, func() {}, func(l watchLine) error { got <- l; return nil })
+	}()
+	select {
+	case l := <-got:
+		assert.Contains(t, l.text, "found in the derived place")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch did not read the derived transcript")
+	}
 }

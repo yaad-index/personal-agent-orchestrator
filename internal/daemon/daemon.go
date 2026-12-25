@@ -833,6 +833,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	watch := newWatcher(reg, opts.MirrorPoll)
 	watch.auth = auth
 	watch.formats = formats
+	watch.resolve = nb.resolveTranscript
 	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch, owners: ownersOf(cfg)}
 	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured, userIn(reg))
 	if err != nil {
