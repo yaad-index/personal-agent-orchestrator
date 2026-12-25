@@ -113,12 +113,10 @@ type Dispatcher struct {
 	retryAt  map[string]time.Time
 	// spawnAt is when a task whose one-off failed to start may be tried again.
 	spawnAt map[string]time.Time
-	// unavailable counts, for a task whose one-off could not start only
-	// because a resource it needs is held, the retries so far: its wait
-	// grows with it (#851), and it never counts against the task.
-	unavailable map[string]int
-	// unavailableRecipe is the recipe such a task waits to start a one-off from.
-	unavailableRecipe map[string]string
+	// spawnTail is, for each recipe, the end of the line of one-offs being
+	// started from it: a start waits for the one launched before it, so
+	// tasks claim what they need in the order the pass reached them (#864).
+	spawnTail map[string]chan struct{}
 	// told are the tasks the operator was told no one-off can start for.
 	told map[string]bool
 	// toldHeld are the tasks the operator was told wait on a parked task's
@@ -161,10 +159,14 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 // NewDispatcher returns a dispatcher whose Kick wakes its Run.
 func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
 	return &Dispatcher{Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
-		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, unavailable: map[string]int{}, unavailableRecipe: map[string]string{}, told: map[string]bool{}, toldHeld: map[string]bool{}}
+		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, spawnTail: map[string]chan struct{}{}, told: map[string]bool{}, toldHeld: map[string]bool{}}
 }
 
-// Pass dispatches the open tasks once, the oldest first.
+// Pass dispatches the open tasks once, the oldest first: it walks them in that
+// order and assigns each one that can be assigned now, skipping any that
+// cannot, which is looked at again on the next pass in its place (#864). A task
+// that cannot be assigned yet is never failed and never backed off, so the
+// oldest waiter takes a resource on the first pass after it is free.
 func (d *Dispatcher) Pass(ctx context.Context) {
 	// Read before the tasks, so a one-off that finishes starting meanwhile is
 	// seen either still starting or with its task assigned, never neither.
@@ -235,11 +237,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		}
 		return open[i].ID < open[j].ID
 	})
-	d.forgetUnavailable(open)
 	candidates := d.Fleet.Candidates()
-	// queued are the recipes an older task is waiting out a held resource to
-	// start a one-off from: a younger task does not take it ahead of that one.
-	queued := map[string]string{}
 	for _, t := range open {
 		if ctx.Err() != nil {
 			return
@@ -252,14 +250,6 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				continue
 			}
 			running[t.Trigger] = t.ID
-		}
-		// A task waiting out a held resource keeps its place in line for the
-		// recipe whether it is backing off, starting again or about to: a
-		// younger task does not take the recipe's one-off from under it.
-		if recipe := d.waitingRecipe(t.ID); recipe != "" {
-			if _, ok := queued[recipe]; !ok {
-				queued[recipe] = t.ID
-			}
 		}
 		// The set read before the tasks: a one-off that finished starting
 		// since has its task assigned, which the list read may not show, and
@@ -282,12 +272,6 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				// so a refused spawn is not asked about on every pass.
 				continue
 			}
-			if first, ok := queued[recipe]; recipe != "" && ok && first != t.ID {
-				// An older task waits for what this one would take, held
-				// back for a moment only by its backoff: it goes first.
-				d.wait(t.ID, fmt.Sprintf("task %s is waiting its turn for what a one-off from recipe %s needs, and goes first", first, recipe))
-				continue
-			}
 			if recipe != "" {
 				if d.heldByParked(t, recipe, parked[t.Trigger]) {
 					continue
@@ -299,7 +283,14 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 						d.end(d.spawning, t.ID)
 						continue
 					}
-					d.inflight.Go(func() { d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, note) })
+					prev, done := d.queueSpawn(recipe)
+					d.inflight.Go(func() {
+						defer close(done)
+						if prev != nil {
+							<-prev
+						}
+						d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, note)
+					})
 				}
 				continue
 			}
@@ -316,6 +307,17 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			d.end(d.told, t.ID)
 		}
 	}
+}
+
+// queueSpawn puts a start of a one-off from recipe at the end of the line and
+// returns the end it waits for, if any, and the one it closes when it is over.
+func (d *Dispatcher) queueSpawn(recipe string) (prev, done chan struct{}) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	prev = d.spawnTail[recipe]
+	done = make(chan struct{})
+	d.spawnTail[recipe] = done
+	return prev, done
 }
 
 // holdTrigger marks t as the task of its trigger that holds the trigger's
