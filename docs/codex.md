@@ -361,14 +361,14 @@ for more details.
 
 ## Native memory
 
-Native memory is off by default. To authorize extra model requests for
-one configured agent, add `--enable memories` to its startup command
+A writable memory tag automatically enables native memory for a confined,
+configured agent. Assigning the tag also authorizes background model
+requests. Without a memory tag, native memory is off by default.
+To enable private memory, add `--enable memories` to its startup command
 after the login and model options and before any sandbox options. For
 example, use `codex -c forced_login_method=chatgpt --enable memories`
 with a ChatGPT login. Restart the agent to apply the change. To turn it
 off, remove the option and any memory tag and restart the agent.
-A memory tag alone cannot enable memory. A launch with a memory mount
-and no opt-in is refused.
 
 With memory enabled, the agent has private memory by default, including
 when a schedule sends it work. Sharing a ChatGPT login does not share
@@ -399,8 +399,9 @@ in the live sessions directory across launches for extraction. They
 retain conversation text on disk. Disabling memory archives the sessions
 and database on the next launch and leaves private notes on disk.
 
-Removing the tag unmounts the folder and restarts the agent with its
-previous private memory. A folder change archives the old sessions and
+Removing the tag unmounts the folder and restarts the agent. Memory
+turns off unless `--enable memories` is set, in which case the agent
+resumes using its private memory. A folder change archives the old sessions and
 native SQLite state privately so the new folder will not receive earlier
 turns through extraction. The login stays in the agent profile. Archives
 take disk space and may contain sensitive text.

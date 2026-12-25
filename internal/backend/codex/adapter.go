@@ -136,12 +136,7 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 	if l.Login {
 		return zero, errors.New("codex does not support account login injection")
 	}
-	// Only the profile can authorize background model requests. A tag
-	// chooses storage and cannot enable memory on its own.
-	enabled := strings.Contains(p.Startup.Command, memoryOption)
-	if !enabled && l.Memory != "" {
-		return zero, errors.New("codex memory mounts require --enable memories in the startup command")
-	}
+	enabled := memoryEnabled(p, l)
 	// Render the option in the managed config for both login methods.
 	p.Startup.Command = strings.Replace(p.Startup.Command, memoryOption, "", 1)
 	if err := checkMemoryTarget(p, l); err != nil {
