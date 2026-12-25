@@ -207,6 +207,24 @@ func TestAMenuIsNotAskedWhenAPromptAnswersItOrNoBlockingIsSet(t *testing.T) {
 	assert.Zero(t, a.count(), "without blocking, nothing is asked")
 }
 
+func TestAStableRuledMenuIsNotReadyWithoutAReadyPattern(t *testing.T) {
+	a := &asker{}
+	p, lt := plane(t, a)
+	lt.set("Continue?\n──────\n❯ Yes\n  No\n")
+	prof := menuProfile(100 * time.Millisecond)
+	prof.Startup.ReadyPattern = ""
+	require.Error(t, p.Launch(context.Background(), prof))
+}
+
+func TestABareCursorUnderAQuestionIsAskedWithNoOption(t *testing.T) {
+	a := &asker{}
+	p, lt := plane(t, a)
+	lt.set("Continue?\n❯ \n")
+	require.Error(t, p.Launch(context.Background(), menuProfile(100*time.Millisecond)))
+	require.Equal(t, 1, a.count())
+	assert.False(t, a.asked[0].Parsed)
+}
+
 func TestAMenuThatCannotBeReadIsAskedWithNoOption(t *testing.T) {
 	a := &asker{}
 	p, lt := plane(t, a)

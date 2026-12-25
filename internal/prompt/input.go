@@ -22,10 +22,11 @@ const footerLines = 6
 // placeholder or a footer, is never read, so a harness changing its wording
 // does not change the answer.
 //
-// The line is an input line, not a menu option, when it is bare (a glyph and
-// nothing else), or ruled or boxed off from the lines around it, or no other
-// line in its run starts a word in the column its own label does, as menu
-// options line up under each other. A numbered option never is.
+// The line is not a menu option when no other line in its run starts a word in
+// the column its own label does, as menu options line up under each other
+// (rules and box borders aside), and has no second cursor in its run. A
+// numbered option never is. A bare glyph directly under a line of text, with
+// no rule around it, is a question awaiting an answer, not an idle prompt.
 func AtInput(pane string) bool {
 	lines := strings.Split(strings.ReplaceAll(pane, "\r", ""), "\n")
 	at, label := -1, ""
@@ -49,23 +50,55 @@ func AtInput(pane string) bool {
 			return false
 		}
 	}
-	if strings.TrimFunc(label, isSpace) == "" || ruled(lines, at) {
+	// a menu's options line up under each other, ruled or boxed or not, so
+	// siblings are looked for first; box borders are blanked so they do not
+	// shift the columns being compared
+	flat := make([]string, len(lines))
+	for i, l := range lines {
+		flat[i] = unboxed(l)
+	}
+	col := columnOf(flat[at])
+	for i := at - 1; i >= 0 && !isBreak(flat[i]); i-- {
+		if _, in := inputLine(lines[i]); in || alignedWord(flat[i], col) {
+			return false
+		}
+	}
+	for i := at + 1; i < len(flat) && !isBreak(flat[i]); i++ {
+		if alignedWord(flat[i], col) {
+			return false
+		}
+	}
+	if ruled(lines, at) || strings.TrimFunc(label, isSpace) != "" {
 		return true
 	}
-	// the column the label starts in, against the lines of its run; a second
-	// cursor in the run is a menu too
-	col := columnOf(lines[at])
-	for i := at - 1; i >= 0 && !isBreak(lines[i]); i-- {
-		if _, in := inputLine(lines[i]); in || alignedWord(lines[i], col) {
-			return false
+	// a bare glyph straight under a line of text, with no rule around it, is
+	// a question waiting for an answer, not an idle prompt
+	return at == 0 || isBreak(flat[at-1])
+}
+
+// unboxed blanks the vertical border a box draws at either end of a line, so
+// the columns of boxed and unboxed lines compare alike.
+func unboxed(line string) string {
+	rs := []rune(line)
+	first, last := -1, -1
+	for i, r := range rs {
+		if !isSpace(r) {
+			if first < 0 {
+				first = i
+			}
+			last = i
 		}
 	}
-	for i := at + 1; i < len(lines) && !isBreak(lines[i]); i++ {
-		if alignedWord(lines[i], col) {
-			return false
-		}
+	if first < 0 {
+		return line
 	}
-	return true
+	if rs[first] == '│' {
+		rs[first] = ' '
+	}
+	if last > first && rs[last] == '│' {
+		rs[last] = ' '
+	}
+	return string(rs)
 }
 
 func isSpace(r rune) bool { return unicode.IsSpace(r) || r == '\u00a0' }
