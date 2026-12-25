@@ -57,9 +57,13 @@ type adopter struct {
 	temps interface {
 		Restore(name string) (p core.Profile, ok bool, err error)
 	}
-	tokens  interface{ Restore(agent, token string) }
-	files   egress.AgentTokenFiles
-	follow  interface{ Follow(p core.Profile) }
+	tokens interface{ Restore(agent, token string) }
+	files  egress.AgentTokenFiles
+	follow interface{ Follow(p core.Profile) }
+	// resolve derives the transcript path an agent is followed at; nil keeps
+	// the profile's own. An agent whose path cannot be resolved is left
+	// running, as one pao cannot read.
+	resolve func(core.Profile) (core.Profile, error)
 	running func(agent string) error
 	// egress serves again the network of an agent started confined; nil
 	// serves none.
@@ -91,6 +95,15 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 			}
 			p = tp
 			out.temps = append(out.temps, name)
+		}
+		if a.resolve != nil {
+			rp, err := a.resolve(p)
+			if err != nil {
+				slog.Warn("transcript path could not be resolved, leaving the session running without adoption", "agent", name, "error", err)
+				out.unknown = append(out.unknown, name)
+				continue
+			}
+			p = rp
 		}
 		if a.ready != nil && !a.ready(p) {
 			slog.Warn("session readiness could not be verified, leaving it running without adoption", "agent", name)

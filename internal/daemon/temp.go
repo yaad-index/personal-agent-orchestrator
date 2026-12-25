@@ -32,6 +32,29 @@ func (nb nodeBackends) locate(format string, p core.Profile) (string, bool) {
 	return f(home, p), true
 }
 
+// resolveTranscript returns p with its transcript path derived from the
+// backend and the agent's assigned home and workdir, the place the harness
+// writes, so a stored path that is blank, or that points at a location the
+// harness no longer writes to (the old shared home), never decides where pao
+// reads (#843). A profile with no workdir keeps a stored path the backend's own
+// checks accept. A path that cannot be resolved is an error: the agent is not
+// started or taken back, rather than run with no delivery.
+func (nb nodeBackends) resolveTranscript(p core.Profile) (core.Profile, error) {
+	if p.Workdir != "" {
+		if path, ok := nb.locate(p.Transcript.Format, p); ok {
+			if path == "" {
+				return p, fmt.Errorf("agent %q: the backend cannot resolve where its %q transcript is written", p.Name, p.Transcript.Format)
+			}
+			p.Transcript.Path = path
+			return p, nil
+		}
+	}
+	if p.Transcript.Path == "" {
+		return p, fmt.Errorf("agent %q: its transcript path cannot be resolved: set a workdir so it can be derived from the agent's home", p.Name)
+	}
+	return p, nil
+}
+
 // checkProfile refuses a profile this node has no reader for.
 func (nb nodeBackends) checkProfile(p core.Profile) error {
 	if _, ok := nb.formats[p.Transcript.Format]; !ok {

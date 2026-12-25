@@ -691,8 +691,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	streams := &streamControl{
-		formats: formats,
-		layer:   layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
+		formats: formats, resolve: nb.resolveTranscript,
+		layer: layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
 		owners: func() *owners { o := ownersOf(cfg); return &o }(),
 		send: func(ctx context.Context, agent string, m core.Message) error {
 			_, err := layer.Send(ctx, agent, m)
@@ -1108,6 +1108,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		tokens:   tokens,
 		files:    tokenFiles,
 		follow:   rt.Output(),
+		resolve:  nb.resolveTranscript,
 		running:  reg.Adopt,
 		egress:   egressPl,
 	}.adopt(ctx, cfg.Profiles)

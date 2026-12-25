@@ -67,6 +67,10 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	if err := h.nb.checkProfile(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
+	p, err := h.nb.resolveTranscript(p)
+	if err != nil {
+		return err
+	}
 	if err := checkAssignedHome(p, true); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
@@ -80,7 +84,7 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	if h.skills != nil {
 		h.skills(ctx, p)
 	}
-	err := h.Plane.Launch(ctx, p)
+	err = h.Plane.Launch(ctx, p)
 	if err == nil {
 		h.loginNotices.Delete(p.Name)
 		return nil
