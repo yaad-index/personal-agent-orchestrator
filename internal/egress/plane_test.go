@@ -910,3 +910,63 @@ func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
 func fixed(o config.Orchestrator) func() config.Orchestrator {
 	return func() config.Orchestrator { return o }
 }
+
+func TestPrivateHome(t *testing.T) {
+	bin, ok := egresstest.SandboxBinary(t)
+	if !ok {
+		t.Skip("requires user namespaces")
+	}
+	e, o := testPlane(t)
+	e.self = bin
+	require.NoError(t, os.WriteFile(filepath.Join(e.home, "host-only"), []byte("private"), 0600))
+	work := filepath.Join(e.home, "projects", "repo")
+	require.NoError(t, os.MkdirAll(work, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "main.go"), []byte("package main\nfunc main(){}\n"), 0600))
+	user := "alice"
+	run := func(name string, temporary bool, body string) {
+		t.Helper()
+		p := core.Profile{Name: name, User: user, Workdir: work, Provisioned: temporary}
+		command, env, err := e.wrap(p, `set -eu
+test ! -e "$HOME/host-only"
+test ! -e "$HOME/.profile"
+test -e main.go
+echo fresh > "$HOME/.profile"
+dd if=/dev/zero of="$HOME/large" bs=65536 count=1 2>/dev/null
+`+body, nil)
+		require.NoError(t, err)
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", command)
+		cmd.Dir = work
+		cmd.Env = append(env, "HOME="+e.home, "PATH="+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		require.NoError(t, e.Stop(name))
+		require.NoDirExists(t, filepath.Join(o.StateDir, "egress", name))
+		require.NoFileExists(t, filepath.Join(e.home, "large"))
+	}
+	const build = `go build -o example main.go
+test -d "$HOME/.cache/go-build"
+mkdir -p "$(go env GOMODCACHE)"
+echo own > "$HOME/go/pkg/mod/marker"
+echo own > "$HOME/.cache/marker"`
+	const fresh = `test ! -e "$HOME/.cache/marker"
+test ! -e "$HOME/go/pkg/mod/marker"`
+	run("first", false, build)
+	run("second", false, fresh)
+	user = "bob"
+	run("first", false, fresh)
+	user = "alice"
+	run("first", true, fresh+"\n"+build+"\n"+`chmod 0555 "$HOME/go/pkg/mod"`)
+	run("first", true, fresh)
+	run("first", false, `test -f "$HOME/.cache/marker"
+test -f "$HOME/go/pkg/mod/marker"`)
+}
+
+func TestPrivateHomeRespectsNestedPaths(t *testing.T) {
+	e, _ := testPlane(t)
+	e.self = filepath.Join(e.home, ".cache", "bin", "pao")
+	p := core.Profile{Name: "nested", User: "alice", Workdir: filepath.Join(e.home, "go", "src", "app")}
+	cmd, _, err := e.wrap(p, "true", nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, e.Stop(p.Name)) })
+	require.NotContains(t, cmd, "agent-caches")
+}

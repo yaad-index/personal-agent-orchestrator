@@ -175,13 +175,9 @@ func (t *tagMounts) apply(spec *confine.Spec, home string, ms []config.Mount) er
 	return nil
 }
 
-// showInHidden also shows each of ms in hidden, the home the agent's sandbox
-// hides behind a small empty mount, at the path its tag names under it. A
-// path written from that home, such as ~/<at>, then reaches the folder, and
-// is not written into the empty mount that hides the home, which has no room
-// (#629). A folder whose place there is, holds or lies inside something else
-// the agent sees is shown only in its own home. The caller holds the plane's
-// lock.
+// showInHidden also exposes the tag folder at ~/<at> in the private
+// session home, unless it overlaps an existing mount. The caller holds
+// the plane's lock.
 func (t *tagMounts) showInHidden(spec *confine.Spec, agent, hidden string, ms []config.Mount) {
 	hidden = filepath.Clean(hidden)
 	seen := slices.Concat(spec.Keep, spec.ReadOnly, spec.Hide)

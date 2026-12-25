@@ -6,6 +6,7 @@ package egress
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -377,6 +378,10 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 		return "", nil, err
 	}
 	spec.Socket = eg.Socket
+	if err := e.privateHome(&spec, p, task, ms); err != nil {
+		_ = e.drv.Close(p.Name)
+		return "", nil, fmt.Errorf("private home: %w", err)
+	}
 	if start.Project != nil && (p.Provisioned || (auto && p.AssignedHome)) {
 		placed, err := e.placeSettings(&spec, p, start.Project, ms)
 		if err != nil {
@@ -611,6 +616,41 @@ func (e *Plane) Retag(agent string, tags []string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.mounts.retag(agent, filepath.Join(e.drv.Dir, agent), tags)
+}
+
+// privateHome never persists the root: startup files and mount points must
+// be fresh on each launch. Configured agents keep only tool caches between
+// sessions. Provisioned agents lose everything here when the run ends.
+func (e *Plane) privateHome(s *confine.Spec, p core.Profile, task bool, ms []config.Mount) error {
+	s.Home = filepath.Clean(e.home)
+	if err := os.Mkdir(filepath.Join(filepath.Dir(s.Socket), "home"), 0700); err != nil {
+		return err
+	}
+	if p.Provisioned || task {
+		return nil
+	}
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(p.User+"\x00"+p.Name)))
+	root := filepath.Join(filepath.Dir(e.drv.Dir), "agent-caches", id)
+	reserved := slices.Concat(s.Keep, s.ReadOnly, s.Hide, e.keep, []string{p.Workdir, e.self, filepath.Dir(s.Socket), filepath.Join(e.inbox, p.Name), filepath.Join(e.runSecrets, p.Name)})
+	for _, pl := range s.Places {
+		reserved = append(reserved, pl.At)
+	}
+	for _, m := range ms {
+		reserved = append(reserved, mountPoint(s.Home, m))
+	}
+	for _, name := range []string{".cache", "go"} {
+		target := filepath.Join(s.Home, name)
+		// Never cover a kept path (for example a checkout under ~/go/src).
+		if slices.ContainsFunc(reserved, func(path string) bool { return under(target, path) || under(path, target) }) {
+			continue
+		}
+		source := filepath.Join(root, name)
+		if err := os.MkdirAll(source, 0700); err != nil {
+			return err
+		}
+		s.Places = append(s.Places, confine.Place{From: source, At: target, Write: true})
+	}
+	return nil
 }
 
 // homeView hides pao's home from a sandboxed agent but for what is bound
@@ -852,7 +892,7 @@ func (e *Plane) remove(drop func(agent string, again bool) bool) error {
 		if !drop(ent.Name(), err == nil && ent.IsDir()) {
 			continue
 		}
-		if err := os.RemoveAll(dir); err != nil {
+		if err := proxy.RemoveRun(dir); err != nil {
 			return err
 		}
 	}

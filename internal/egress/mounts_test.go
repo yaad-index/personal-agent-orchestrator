@@ -290,8 +290,18 @@ func restartPlane(t *testing.T, e *Plane, o config.Orchestrator, agents ...strin
 		dir := filepath.Join(e.drv.Dir, a)
 		b, err := os.ReadFile(filepath.Join(dir, heldFile))
 		recorded := err == nil
+		// A real daemon restart leaves the live namespace's home intact.
+		home := filepath.Join(dir, "home")
+		saved := dir + ".saved-home"
+		move := os.Rename(home, saved)
+		if move != nil {
+			require.ErrorIs(t, move, os.ErrNotExist)
+		}
 		require.NoError(t, e.drv.Close(a))
 		require.NoError(t, os.MkdirAll(dir, 0o700))
+		if move == nil {
+			require.NoError(t, os.Rename(saved, home))
+		}
 		require.NoError(t, os.WriteFile(filepath.Join(dir, againMarker), nil, 0o600))
 		if recorded {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, heldFile), b, 0o600))

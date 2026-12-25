@@ -1,6 +1,8 @@
 package egress
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -85,13 +87,19 @@ func TestPlaneLaunch(t *testing.T) {
 				return
 			}
 			proxy := filepath.Join(o.StateDir, "egress", p.Name)
-			want := confine.Spec{
+			want := confine.Spec{Home: e.home,
 				Socket:   filepath.Join(proxy, "proxy.sock"),
 				Mask:     masks,
 				Keep:     []string{p.Workdir, filepath.Join(o.StateDir, "run-secrets", p.Name), filepath.Join(o.StateDir, InboxDir, p.Name), home},
 				ReadOnly: []string{filepath.Join(o.StateDir, SocketsDir), proxy, e.self},
 				Forwards: []confine.Forward{{Addr: "127.0.0.1:7433", Socket: e.mcpSock}},
 				PidFile:  filepath.Join(proxy, nsPidFile),
+			}
+			if !tc.task {
+				id := fmt.Sprintf("%x", sha256.Sum256([]byte("\x00"+p.Name)))
+				for _, dir := range []string{".cache", "go"} {
+					want.Places = append(want.Places, confine.Place{From: filepath.Join(o.StateDir, "agent-caches", id, dir), At: filepath.Join(e.home, dir), Write: true})
+				}
 			}
 			if tc.folder != "" {
 				for _, base := range []string{p.Workdir, e.home} {
