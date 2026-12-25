@@ -94,8 +94,9 @@ func TestBacktrackReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
 	assert.NotContains(t, got, "stored answer")
 
 	r.sc.resolve = func(p core.Profile) (core.Profile, error) { return p, errors.New("no home") }
-	require.NoError(t, r.sc.Backtrack(t.Context(), "bee", "alice", 2, 0))
-	assert.Contains(t, r.other.texts()[1], "stored answer", "an unresolvable agent falls back to the stored path")
+	before := len(r.other.texts())
+	require.Error(t, r.sc.Backtrack(t.Context(), "bee", "alice", 2, 0))
+	assert.Len(t, r.other.texts(), before, "an unresolvable agent is not replayed from the stored path")
 }
 
 func TestWatchReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
@@ -129,4 +130,37 @@ func TestWatchReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watch did not read the derived transcript")
 	}
+}
+
+func TestResolveTranscriptFailsWithoutAHomeAndNeverKeepsTheStalePath(t *testing.T) {
+	nb := compiledBackends()
+	t.Setenv("HOME", "")
+	stale := "/old/shared/.claude/projects/x"
+	got, err := nb.resolveTranscript(claudeProfile("/srv/pao/homes/abc", stale))
+	require.Error(t, err)
+	assert.Equal(t, stale, got.Transcript.Path)
+	assert.Contains(t, err.Error(), "home directory")
+}
+
+func TestResolveTranscriptFailsOnALocatorThatReturnsNoPath(t *testing.T) {
+	nb := nodeBackends{locators: map[string]func(string, core.Profile) string{
+		"claude-code": func(string, core.Profile) string { return "" },
+	}}
+	_, err := nb.resolveTranscript(claudeProfile("/srv/pao/homes/abc", "/old/stale"))
+	require.Error(t, err)
+}
+
+func TestWatchRefusesAnUnresolvableAgentWithoutReadingTheStoredFile(t *testing.T) {
+	dir := t.TempDir()
+	line := `{"type":"assistant","uuid":"w1","timestamp":"2026-11-14T10:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"stale"}]}}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(line), 0o600))
+	reg := registry.New()
+	require.NoError(t, reg.Add(claudeProfile("/srv/pao/homes/abc", dir)))
+	w := newWatcher(reg, time.Millisecond)
+	w.formats = compiledBackends().formats
+	w.resolve = func(p core.Profile) (core.Profile, error) { return p, errors.New("no home") }
+	var seen int
+	err := w.watch(t.Context(), access.Operator, "a", 1, 0, func() {}, func(watchLine) error { seen++; return nil })
+	require.Error(t, err)
+	assert.Zero(t, seen)
 }

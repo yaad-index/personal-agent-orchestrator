@@ -21,15 +21,22 @@ import (
 
 // locate is the recipe.Locator for this node.
 func (nb nodeBackends) locate(format string, p core.Profile) (string, bool) {
+	path, ok, err := nb.locateIn(format, p)
+	return path, ok && err == nil
+}
+
+// locateIn is locate that tells a failed home lookup from a format with no
+// locator: ok is false only when no locator is registered for the format.
+func (nb nodeBackends) locateIn(format string, p core.Profile) (path string, ok bool, err error) {
 	f, ok := nb.locators[format]
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", false
+		return "", true, err
 	}
-	return f(home, p), true
+	return f(home, p), true, nil
 }
 
 // resolveTranscript returns p with its transcript path derived from the
@@ -41,7 +48,10 @@ func (nb nodeBackends) locate(format string, p core.Profile) (string, bool) {
 // started or taken back, rather than run with no delivery.
 func (nb nodeBackends) resolveTranscript(p core.Profile) (core.Profile, error) {
 	if p.Workdir != "" {
-		if path, ok := nb.locate(p.Transcript.Format, p); ok {
+		if path, ok, err := nb.locateIn(p.Transcript.Format, p); ok {
+			if err != nil {
+				return p, fmt.Errorf("agent %q: its transcript path cannot be resolved, the home directory is unknown: %w", p.Name, err)
+			}
 			if path == "" {
 				return p, fmt.Errorf("agent %q: the backend cannot resolve where its %q transcript is written", p.Name, p.Transcript.Format)
 			}

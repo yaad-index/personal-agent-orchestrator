@@ -94,11 +94,12 @@ func (w *watcher) watch(ctx context.Context, who access.Subject, agent string, l
 	admitted()
 
 	if w.resolve != nil {
-		if rp, err := w.resolve(p); err != nil {
-			slog.Warn("transcript path could not be resolved, watching the stored one", "agent", agent, "error", err)
-		} else {
-			p = rp
+		rp, err := w.resolve(p)
+		if err != nil {
+			slog.Warn("transcript path could not be resolved, not watching", "agent", agent, "error", err)
+			return fmt.Errorf("%w: agent %q: %v", temp.ErrNotFound, agent, err)
 		}
+		p = rp
 	}
 	path := expandPath(p.Transcript.Path)
 	levels := p.EffectiveLevels()
