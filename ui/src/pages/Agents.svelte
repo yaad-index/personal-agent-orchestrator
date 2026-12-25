@@ -170,7 +170,7 @@
     collect ? "What it made is kept as a harvest first, then its working directory is removed." : "Its working directory is removed and nothing it made is kept. This can't be undone.";
 
   function ended(name: string, res: KillResult) {
-    if (res.not_collected) return `${name} ended without collecting. Nothing it made was kept${res.workdir_kept ? "; its working directory could not be removed, so it was kept" : ""}.`;
+    if (res.not_collected) return `${name} ended without collecting. Nothing it made was kept${res.workdir_retained ? "; its working directory was left in place" : res.workdir_kept ? "; its working directory could not be removed, so it was kept" : ""}.`;
     return `${name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
   }
 

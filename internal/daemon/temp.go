@@ -219,7 +219,7 @@ func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (local.K
 	if err != nil {
 		return local.KillJSON{}, translate(err)
 	}
-	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
+	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected, WorkdirRetained: res.WorkdirRetained}, nil
 }
 
 // Collect harvests a stopped agent the operator launched on this node,

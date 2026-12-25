@@ -315,5 +315,33 @@ func TestALeftConfiguredSessionIsNotHarvestedFromTheCurrentWorkdir(t *testing.T)
 	res, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator, NoCollect: true})
 	require.NoError(t, err)
 	assert.True(t, res.NotCollected)
-	assert.True(t, res.WorkdirKept)
+	assert.True(t, res.WorkdirRetained, "its directory is left on purpose")
+	assert.False(t, res.WorkdirKept, "and was not a failed removal")
+}
+
+// An authorized owner, past access and the gate, ends a configured agent's
+// left session without collecting, though that end is the operator's alone for
+// a temporary workdir. The directory is left in place, and the report says so
+// rather than naming a removal failure or a path.
+func TestAnOwnerEndsALeftConfiguredSessionWithoutCollecting(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e.m.Auth = allowAgents{}
+	ss := &sessions{live: map[string]bool{"boss": true}}
+	e.m.Sessions = ss.list
+	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
+
+	_, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Agent("boss")})
+	require.ErrorIs(t, err, ErrCollectUnavailable)
+
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Agent("boss"), NoCollect: true})
+	require.NoError(t, err)
+	assert.True(t, res.NotCollected)
+	assert.True(t, res.WorkdirRetained)
+	assert.False(t, res.WorkdirKept)
+	assert.Contains(t, e.ev.all(), "kill:boss")
+
+	require.NotNil(t, e.reports)
+	got := (*e.reports)[len(*e.reports)-1].text
+	assert.Contains(t, got, "left in place")
+	assert.NotContains(t, got, "kept at")
 }

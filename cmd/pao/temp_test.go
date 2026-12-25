@@ -112,6 +112,13 @@ func TestKillWithoutCollectingSaysNothingWasKept(t *testing.T) {
 	out.Reset()
 	require.NoError(t, KillCmd{NodeFlags: s.flags(t), Name: "a", NoCollect: true}.run(&out))
 	assert.Equal(t, "ended without collecting: nothing it made was kept\nthe workdir could not be removed, so it was kept\n", out.String())
+
+	s = newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, local.KillJSON{NotCollected: true, WorkdirRetained: true})
+	})
+	out.Reset()
+	require.NoError(t, KillCmd{NodeFlags: s.flags(t), Name: "a", NoCollect: true}.run(&out))
+	assert.Equal(t, "ended without collecting: nothing it made was kept\nits working directory was left in place\n", out.String())
 }
 
 func TestAgentsListsNameFlagStateRecipeChannel(t *testing.T) {

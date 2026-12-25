@@ -218,7 +218,7 @@ func (m *Manager) killLeftSession(ctx context.Context, req KillRequest, p core.P
 	if m.Follow != nil {
 		m.Follow.Stop(p.Name)
 	}
-	res := KillResult{NotCollected: true, WorkdirKept: true}
+	res := KillResult{NotCollected: true, WorkdirRetained: true}
 	if m.Surface != nil && !req.NoReport {
 		m.Surface(ctx, req.Requester, m.report(p.Name, res))
 	}

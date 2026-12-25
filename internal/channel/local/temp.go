@@ -54,6 +54,9 @@ type KillJSON struct {
 	// NotCollected is an end without a harvest, as asked (ADR-0092): Harvest
 	// is then empty.
 	NotCollected bool `json:"not_collected,omitempty"`
+	// WorkdirRetained is a working directory left in place on purpose, as a
+	// configured agent's is: not a failed removal.
+	WorkdirRetained bool `json:"workdir_retained,omitempty"`
 }
 
 // SpawnRequestJSON asks for a temporary agent.

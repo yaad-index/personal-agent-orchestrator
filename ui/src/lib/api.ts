@@ -413,6 +413,8 @@ export interface KillResult {
   workdir_kept: boolean;
   // not_collected is an end without a harvest, as asked (ADR-0092).
   not_collected?: boolean;
+  // workdir_retained is a directory left in place on purpose, not a failed removal.
+  workdir_retained?: boolean;
 }
 
 export const questions = () => call<Question[]>("GET", "/v1/questions");

@@ -241,6 +241,10 @@ type KillResult struct {
 	// NotCollected is true when the agent was ended without a harvest, as
 	// asked: Harvest is then empty.
 	NotCollected bool
+	// WorkdirRetained is true when the agent's working directory was left in
+	// place on purpose, as it is the agent's own and not pao's to remove: not a
+	// failed removal, and not at a path pao can name.
+	WorkdirRetained bool
 }
 
 // Status is one temporary agent as the operator sees it.
@@ -710,9 +714,6 @@ func (m *Manager) Collect(ctx context.Context, name string, requester access.Sub
 // The one exception is the operator's end without collecting (ADR-0092), which
 // skips step 2 and removes the workdir with nothing kept.
 func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error) {
-	if req.NoCollect && req.Requester.Kind != access.KindOperator {
-		return KillResult{}, fmt.Errorf("%w: only the operator may end an agent without collecting what it made", ErrDenied)
-	}
 	lock := m.lockFor(req.Name)
 	lock.Lock()
 	defer lock.Unlock()
@@ -723,6 +724,9 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 		// ended by whoever may kill it, its owner included.
 		if p, left := m.leftSession(req.Name); left {
 			return m.killLeftSession(ctx, req, p)
+		}
+		if req.NoCollect && req.Requester.Kind != access.KindOperator {
+			return KillResult{}, errNoCollectOperator()
 		}
 		// A temporary agent a restart left running is pao's to end, for the
 		// operator alone: its tags went with the process that spawned it, so
@@ -738,6 +742,9 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 			m.Surface(ctx, req.Requester, m.report(req.Name, res))
 		}
 		return res, nil
+	}
+	if req.NoCollect && req.Requester.Kind != access.KindOperator {
+		return KillResult{}, errNoCollectOperator()
 	}
 	if err := m.authorize(ctx, req.Requester, access.Kill, access.AgentResource(view.Profile.Name, view.Profile.Tags),
 		map[string]string{"agent": view.Profile.Name}); err != nil {
@@ -788,10 +795,18 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	return res, nil
 }
 
+// errNoCollectOperator refuses an end without collecting to anyone but the
+// operator, where it removes a workdir pao made (ADR-0092).
+func errNoCollectOperator() error {
+	return fmt.Errorf("%w: only the operator may end an agent without collecting what it made", ErrDenied)
+}
+
 // report is what the requester of a kill is told of it.
 func (m *Manager) report(name string, res KillResult) string {
 	text := res.Summary()
-	if res.WorkdirKept {
+	if res.WorkdirRetained {
+		text += "\nits working directory was left in place"
+	} else if res.WorkdirKept {
 		text += "\nthe workdir was kept at " + m.Workdirs.Dir(name)
 	}
 	return text

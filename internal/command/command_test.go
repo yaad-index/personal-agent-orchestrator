@@ -560,6 +560,10 @@ func TestKillWithoutCollecting(t *testing.T) {
 	assert.Equal(t, "scout is ended without collecting; nothing it made was kept\nthe workdir could not be removed, so it was kept",
 		Run(context.Background(), ops, operator, "/pao kill scout --no-collect").Reply)
 
+	ops = &fakeOps{killed: Killed{NotCollected: true, WorkdirRetained: true}}
+	assert.Equal(t, "scout is ended without collecting; nothing it made was kept\nits working directory was left in place",
+		Run(context.Background(), ops, operator, "/pao kill scout --no-collect").Reply)
+
 	for _, text := range []string{"/pao kill scout --collect", "/pao kill scout --no-collect x", "/pao kill"} {
 		ops := &fakeOps{}
 		res := Run(context.Background(), ops, operator, text)
