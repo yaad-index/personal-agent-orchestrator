@@ -742,7 +742,7 @@ class TestWork(unittest.TestCase):
 		require.Equal(t, int32(8), calls.Load())
 		if modes != nil {
 			modes.check(t, p, results)
-			checkHostWarnings(t, ctx, driver, p.Name)
+			checkStartupWarnings(t, ctx, driver, p.Name)
 			if modes.memoryFact != "" {
 				require.True(t, memorySeen.Load())
 				db, err := filepath.Glob(filepath.Join(p.Transcript.Path, "live", "memory-state", "state_*.sqlite"))
@@ -1173,11 +1173,12 @@ func contractAgents(token string) (string, bool) {
 }
 
 // The CLI can collapse startup diagnostics behind a warning counter.
-func checkHostWarnings(t *testing.T, ctx context.Context, driver *tmux.Driver, name string) {
+func checkStartupWarnings(t *testing.T, ctx context.Context, driver *tmux.Driver, name string) {
 	t.Helper()
 	pane, err := driver.Capture(ctx, name)
 	require.NoError(t, err)
 	require.NotContains(t, pane, "Code Mode is unavailable")
+	require.NotContains(t, pane, "requires embedded mode")
 	if !strings.Contains(pane, "f2 to view") {
 		return
 	}
@@ -1190,6 +1191,7 @@ func checkHostWarnings(t *testing.T, ctx context.Context, driver *tmux.Driver, n
 			return err == nil && strings.Contains(pane, header)
 		}, 2*time.Second, 100*time.Millisecond)
 		require.NotContains(t, pane, "Code Mode is unavailable")
+		require.NotContains(t, pane, "requires embedded mode")
 		require.NotContains(t, pane, "codex-code-mode-host")
 		if strings.Contains(pane, header+fmt.Sprint(i)+" ·") {
 			return

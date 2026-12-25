@@ -322,7 +322,7 @@ trust_level = "trusted"
 	// Keep the gate and credential checks identical with either source of
 	// MCP settings. The bearer itself is supplied only at execution time.
 	preflight := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}"`, prepare, backend.EnvAgentToken, backend.EnvMCPURL)
-	base := preflight + " &&\nexec " + launch + " --strict-config --no-alt-screen"
+	base := preflight + " &&\nexec " + launch + " --no-daemon --strict-config --no-alt-screen"
 	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
 	start := backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}
 
