@@ -192,7 +192,7 @@ func translate(err error) error {
 		return nil
 	case errors.Is(err, temp.ErrNotFound), errors.Is(err, temp.ErrNoRecipe), errors.Is(err, harvest.ErrNotFound):
 		return translated{local.ErrNotFound, err}
-	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource):
+	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, temp.ErrCollectUnavailable), errors.Is(err, workdir.ErrBadSource):
 		return translated{local.ErrBadRequest, err}
 	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists), errors.Is(err, temp.ErrSessionLives):
 		return translated{local.ErrConflict, err}
@@ -219,7 +219,7 @@ func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (local.K
 	if err != nil {
 		return local.KillJSON{}, translate(err)
 	}
-	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
+	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected, WorkdirRetained: res.WorkdirRetained}, nil
 }
 
 // Collect harvests a stopped agent the operator launched on this node,
@@ -239,7 +239,7 @@ func (a tempAPI) Left(ctx context.Context) ([]local.LeftJSON, error) {
 	}
 	out := make([]local.LeftJSON, 0, len(left))
 	for _, l := range left {
-		out = append(out, local.LeftJSON{Name: l.Name, Running: l.Running})
+		out = append(out, local.LeftJSON{Name: l.Name, Running: l.Running, Reason: l.Reason, Collectable: l.Collectable})
 	}
 	return out, nil
 }

@@ -73,10 +73,16 @@ func (o mcpOps) Spawn(ctx context.Context, who access.Subject, rec, name, channe
 	return p.Name, err
 }
 
-func (o mcpOps) Kill(ctx context.Context, who access.Subject, name string) (mcpsrv.KillInfo, error) {
-	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who})
+func (o mcpOps) Kill(ctx context.Context, who access.Subject, name string, endOnly bool) (mcpsrv.KillInfo, error) {
+	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who, EndOnly: endOnly})
 	if err != nil {
 		return mcpsrv.KillInfo{}, err
+	}
+	if res.WorkdirRetained {
+		return mcpsrv.KillInfo{
+			WorkdirRetained: true,
+			Summary:         "the session was ended without a harvest; the working directory was left in place",
+		}, nil
 	}
 	m := res.Harvest
 	summary := m.Summary()

@@ -101,13 +101,22 @@ func (m *Manager) killOrphan(ctx context.Context, name string, noCollect bool) (
 	if err != nil {
 		return KillResult{}, err
 	}
-	if !orphan {
+	// A session found at start that pao could not take back is its to end,
+	// workdir or not (ADR-0051 point 2).
+	left := live && m.isUnadopted(name)
+	if !orphan && !left {
 		return KillResult{}, ErrNotFound
 	}
 	if live {
 		if err := m.Plane.Kill(ctx, core.Profile{Name: name}); err != nil {
 			return KillResult{}, fmt.Errorf("stop %q: %w", name, err)
 		}
+		m.adopted(name)
+	}
+	if !orphan {
+		// Nothing of pao's own to collect: the session worked in no workdir
+		// pao made.
+		return KillResult{NotCollected: true}, nil
 	}
 	if noCollect {
 		res := KillResult{NotCollected: true}
@@ -124,6 +133,96 @@ func (m *Manager) killOrphan(ctx context.Context, name string, noCollect bool) (
 		return KillResult{}, err
 	}
 	return KillResult{Harvest: manifest, WorkdirKept: !done}, nil
+}
+
+// Leave records the sessions found running at start that pao could not take
+// back, each with the reason it was not (ReasonNoRecord, ReasonNotVerified).
+// Each is listed by Left, to be ended or ended and collected,
+// so none stays running with nothing to manage it.
+func (m *Manager) Leave(left map[string]string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.unadopted == nil {
+		m.unadopted = map[string]string{}
+	}
+	for n, reason := range left {
+		m.unadopted[n] = reason
+	}
+}
+
+func (m *Manager) isUnadopted(name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.unadopted[name]
+	return ok
+}
+
+func (m *Manager) leftReason(name string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.unadopted[name]
+}
+
+// leftSession reports whether name is a configured agent whose old session is
+// still left by a restart, checked when it is acted on. A leftover is dropped
+// once the agent runs again, as the session then is a new one, not the one left.
+func (m *Manager) leftSession(name string) (core.Profile, bool) {
+	if !m.isUnadopted(name) {
+		return core.Profile{}, false
+	}
+	p, state, known := m.Registry.Lookup(name)
+	if !known {
+		return core.Profile{}, false
+	}
+	if state == core.Running {
+		m.adopted(name)
+		return core.Profile{}, false
+	}
+	return p, true
+}
+
+// adopted forgets a left session once it has been ended.
+func (m *Manager) adopted(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.unadopted, name)
+}
+
+// killLeftSession ends the session of a configured agent a restart could not
+// take back, as its profile changed since it began. The agent stays registered
+// and stopped, so the current profile starts afresh, and its workdir, the
+// agent's own, is always kept. The directory the old session worked in cannot
+// be established (the current profile may name another), so it is not
+// collected: asking for a harvest is refused before the session is touched.
+// Whoever may kill the agent may end it.
+func (m *Manager) killLeftSession(ctx context.Context, req KillRequest, p core.Profile) (KillResult, error) {
+	if err := m.authorize(ctx, req.Requester, access.Kill, access.AgentResource(p.Name, p.Tags),
+		map[string]string{"agent": p.Name}); err != nil {
+		return KillResult{}, err
+	}
+	if !req.NoCollect && !req.EndOnly {
+		return KillResult{}, ErrCollectUnavailable
+	}
+	live, err := m.sessionLives(ctx, p.Name)
+	if err != nil {
+		return KillResult{}, err
+	}
+	if !live {
+		m.adopted(p.Name)
+		return KillResult{}, ErrNotFound
+	}
+	if err := m.Plane.Kill(ctx, p); err != nil {
+		return KillResult{}, fmt.Errorf("stop %q: %w", p.Name, err)
+	}
+	m.adopted(p.Name)
+	if m.Follow != nil {
+		m.Follow.Stop(p.Name)
+	}
+	res := KillResult{NotCollected: true, WorkdirRetained: true}
+	if m.Surface != nil && !req.NoReport {
+		m.Surface(ctx, req.Requester, m.report(p.Name, res))
+	}
+	return res, nil
 }
 
 // ReclaimOrphans reclaims, at start, every temporary agent's workdir that no
@@ -258,16 +357,36 @@ func (m *Manager) Rebind() {
 type Left struct {
 	Name    string
 	Running bool
+	// Reason says why the session was not taken back: ReasonNoRecord, or
+	// ReasonNotVerified. Empty for a workdir whose session is gone.
+	Reason string
+	// Collectable says whether ending it can first harvest its work: only a
+	// workdir pao made for it can be, as the directory a configured agent's
+	// session began in is not known once its profile has changed.
+	Collectable bool
 }
+
+// ErrCollectUnavailable refuses to end, with a harvest, the session of a
+// configured agent a restart left: the directory it works in cannot be
+// established, and the current profile's may be another one. End it without
+// collecting instead.
+var ErrCollectUnavailable = errors.New("collecting is unavailable for a session left by a restart whose working directory cannot be established; end it without collecting")
+
+// Why a session was left, as the operator reads it.
+const (
+	// ReasonNoRecord is a session of an agent pao has no record of.
+	ReasonNoRecord = "no-record"
+	// ReasonNotVerified is a session of a configured agent that could not be
+	// confirmed as the agent's current one (its profile may have changed, or its
+	// transcript or readiness could not be checked), so it was not taken back.
+	ReasonNotVerified = "not-verified"
+)
 
 // Left lists the temporary agents a restart left behind, by name, for the
 // operator to end (ADR-0084).
 func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 	entries, err := os.ReadDir(m.Workdirs.Root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	var live []string
@@ -284,7 +403,41 @@ func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 		if _, _, known := m.Registry.Lookup(e.Name()); known {
 			continue
 		}
-		out = append(out, Left{Name: e.Name(), Running: slices.Contains(live, e.Name())})
+		running := slices.Contains(live, e.Name())
+		l := Left{Name: e.Name(), Running: running, Collectable: true}
+		if running {
+			l.Reason = ReasonNoRecord
+		}
+		out = append(out, l)
+	}
+	// Sessions found at start that were not taken back, with no workdir of
+	// pao's to list them by.
+	m.mu.Lock()
+	var left []string
+	for n := range m.unadopted {
+		left = append(left, n)
+	}
+	m.mu.Unlock()
+	slices.Sort(left)
+	for _, n := range left {
+		if !slices.Contains(live, n) {
+			m.adopted(n)
+			continue
+		}
+		reason := m.leftReason(n)
+		if _, state, known := m.Registry.Lookup(n); known && state == core.Running {
+			// started again since: it is taken, not left
+			m.adopted(n)
+			continue
+		}
+		if reason == "" {
+			reason = ReasonNoRecord
+		}
+		if i := slices.IndexFunc(out, func(l Left) bool { return l.Name == n }); i >= 0 {
+			out[i].Reason = reason
+			continue
+		}
+		out = append(out, Left{Name: n, Running: true, Reason: reason})
 	}
 	return out, nil
 }

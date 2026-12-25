@@ -578,7 +578,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return fmt.Errorf("check session for %q: %w", p.Name, err)
 		}
 		if was != "" && was != label(p) {
-			return fmt.Errorf("agent %q has a session from a different profile, stop it before starting this one", p.Name)
+			return fmt.Errorf("agent %q has a session from a different profile: end it under \"Left by a restart\" on the Agents page (or stop it), then start it again", p.Name)
 		}
 		return nil
 	}
@@ -1128,6 +1128,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err != nil {
 		return fmt.Errorf("take back running agents: %w", err)
 	}
+	// Sessions it could not take back are surfaced to be ended or collected,
+	// never left running with nothing to manage them.
+	mgr.Leave(found.why)
 	for _, agent := range found.stale {
 		reg.MarkStale(agent)
 	}
@@ -1211,7 +1214,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 		}()
 	}
-	if text := found.notice(cfg.Orchestrator.TmuxSocket); text != "" {
+	if text := found.notice(); text != "" {
 		if err := tellOperators(ctx, layer, text); err != nil {
 			slog.Warn("could not tell the operator what was found running", "error", err)
 		}

@@ -413,6 +413,8 @@ export interface KillResult {
   workdir_kept: boolean;
   // not_collected is an end without a harvest, as asked (ADR-0092).
   not_collected?: boolean;
+  // workdir_retained is a directory left in place on purpose, not a failed removal.
+  workdir_retained?: boolean;
 }
 
 export const questions = () => call<Question[]>("GET", "/v1/questions");
@@ -471,6 +473,11 @@ export const collect = (name: string) => call<Harvest>("POST", `/v1/temp/${encod
 export interface Left {
   name: string;
   running: boolean;
+  // Why a running session was not taken back: pao has no record of it, or the
+  // agent's profile changed since it began.
+  reason?: "no-record" | "not-verified";
+  // Whether ending it can first harvest its work.
+  collectable: boolean;
 }
 export const leftAgents = () => call<Left[]>("GET", "/v1/temp/left");
 

@@ -170,7 +170,7 @@
     collect ? "What it made is kept as a harvest first, then its working directory is removed." : "Its working directory is removed and nothing it made is kept. This can't be undone.";
 
   function ended(name: string, res: KillResult) {
-    if (res.not_collected) return `${name} ended without collecting. Nothing it made was kept${res.workdir_kept ? "; its working directory could not be removed, so it was kept" : ""}.`;
+    if (res.not_collected) return `${name} ended without collecting. Nothing it made was kept${res.workdir_retained ? "; its working directory was left in place" : res.workdir_kept ? "; its working directory could not be removed, so it was kept" : ""}.`;
     return `${name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
   }
 
@@ -192,11 +192,19 @@
       return `${a.name} collected as harvest ${h.id}${h.complete ? "" : " (incomplete)"}. It is still here, stopped.`;
     });
 
+  // A session left by a restart: a workdir pao made is harvested then removed
+  // as for any temporary agent. Any other, a configured agent's, keeps its
+  // working directory, and cannot be collected, as the directory its old
+  // session worked in is not known.
   function endLeft(l: Left, collect = true) {
-    if (!confirm(`End ${l.name}${collect ? "" : " without collecting"}?${l.running ? " Its session is stopped." : ""} ${fate(collect)}`)) return;
+    const what = !l.collectable
+      ? "Its working directory is kept; nothing is collected or removed."
+      : fate(collect);
+    if (!confirm(`End ${l.name}${collect ? "" : " without collecting"}?${l.running ? " Its session is stopped." : ""} ${what}`)) return;
     run(l.name + (collect ? "kill" : "drop"), async () => {
       const res = await kill(l.name, collect);
       seedKey++;
+      if (!l.collectable) return `${l.name} ended. Nothing was collected, and its working directory was kept.`;
       return ended(l.name, res);
     });
   }
@@ -415,14 +423,17 @@
     <div class="d-card d-card-border bg-base-100">
       <div class="d-card-body gap-2 p-4">
         <h2 class="text-sm font-semibold">Left by a restart</h2>
-        <p class="text-sm opacity-70">Temporary agents from before pao last started. pao has no record of them, so they take no messages, and their names can't be started again until they are ended.</p>
+        <p class="text-sm opacity-70">Sessions from before pao last started that pao could not take back. They take no messages, and their names can't be started again until they are ended. Ending one stops its session; a temporary agent's work can be collected first as a harvest, while a configured agent's working directory is always kept.</p>
         <ul class="flex flex-col gap-1">
           {#each left as l (l.name)}
             <li class="flex flex-wrap items-center gap-2">
               <span class="wrap-any font-medium">{l.name}</span>
               <span class={["d-badge d-badge-sm", l.running ? "d-badge-warning" : "d-badge-ghost"]}>{l.running ? "still running" : "stopped"}</span>
-              <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={!!busy} onclick={() => endLeft(l)}>{busy === l.name + "kill" ? "Ending…" : "End and harvest"}</button>
-              <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => endLeft(l, false)}>{busy === l.name + "drop" ? "Ending…" : "End without collect"}</button>
+              {#if l.reason}<span class="d-badge d-badge-sm d-badge-outline">{l.reason === "not-verified" ? "could not be verified as the current session" : "no record"}</span>{/if}
+              {#if l.collectable}
+                <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={!!busy} onclick={() => endLeft(l)}>{busy === l.name + "kill" ? "Ending…" : "End and harvest"}</button>
+              {/if}
+              <button class={["d-btn d-btn-xs d-btn-ghost text-error", !l.collectable && "ms-auto"]} disabled={!!busy} onclick={() => endLeft(l, false)}>{busy === l.name + "drop" ? "Ending…" : l.collectable ? "End without collect" : "End"}</button>
             </li>
           {/each}
         </ul>

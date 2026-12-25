@@ -54,6 +54,9 @@ type KillJSON struct {
 	// NotCollected is an end without a harvest, as asked (ADR-0092): Harvest
 	// is then empty.
 	NotCollected bool `json:"not_collected,omitempty"`
+	// WorkdirRetained is a working directory left in place on purpose, as a
+	// configured agent's is: not a failed removal.
+	WorkdirRetained bool `json:"workdir_retained,omitempty"`
 }
 
 // SpawnRequestJSON asks for a temporary agent.
@@ -85,9 +88,18 @@ type SpawnRequestJSON struct {
 // LeftJSON is a temporary agent a restart left behind (ADR-0084): pao has no
 // record of it, but its workdir is there, and its session may still run. The
 // operator's kill ends it and harvests its workdir.
+//
+// It is also a session of any agent that a restart could not take back: one
+// pao has no record of, or one of an agent whose profile changed since the
+// session began. Reason says which.
 type LeftJSON struct {
 	Name    string `json:"name"`
 	Running bool   `json:"running"`
+	// Reason is "no-record" or "not-verified" for a session still running,
+	// empty for a workdir whose session is gone.
+	Reason string `json:"reason,omitempty"`
+	// Collectable is whether ending it can first harvest its work.
+	Collectable bool `json:"collectable"`
 }
 
 // SpawnJSON is the answer to a spawn.

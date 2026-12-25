@@ -110,6 +110,9 @@ type Killed struct {
 	WorkdirKept bool
 	// NotCollected is an end without a harvest, as asked (ADR-0092).
 	NotCollected bool
+	// WorkdirRetained is a working directory left in place on purpose, not a
+	// failed removal.
+	WorkdirRetained bool
 }
 
 // Binding is one standing binding as the commands show it: a destination, by
@@ -562,7 +565,9 @@ func runKill(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (R
 	}
 	if k.NotCollected {
 		reply := args[0] + " is ended without collecting; nothing it made was kept"
-		if k.WorkdirKept {
+		if k.WorkdirRetained {
+			reply += "\nits working directory was left in place"
+		} else if k.WorkdirKept {
 			reply += "\nthe workdir could not be removed, so it was kept"
 		}
 		return Result{Reply: reply}, true

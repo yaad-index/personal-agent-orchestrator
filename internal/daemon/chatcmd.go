@@ -215,7 +215,7 @@ func (c chatCommands) Kill(ctx context.Context, name string, noCollect bool) (co
 	if err != nil {
 		return command.Killed{}, err
 	}
-	out := command.Killed{Harvest: k.Harvest.ID, WorkdirKept: k.WorkdirKept, NotCollected: k.NotCollected}
+	out := command.Killed{Harvest: k.Harvest.ID, WorkdirKept: k.WorkdirKept, NotCollected: k.NotCollected, WorkdirRetained: k.WorkdirRetained}
 	if !k.NotCollected {
 		out.Report = k.Harvest.Summary()
 	}

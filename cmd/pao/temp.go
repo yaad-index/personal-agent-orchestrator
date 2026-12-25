@@ -89,7 +89,9 @@ func (c KillCmd) run(w io.Writer) error {
 	}
 	if res.NotCollected {
 		_, err = fmt.Fprintln(w, "ended without collecting: nothing it made was kept")
-		if err == nil && res.WorkdirKept {
+		if err == nil && res.WorkdirRetained {
+			_, err = fmt.Fprintln(w, "its working directory was left in place")
+		} else if err == nil && res.WorkdirKept {
 			_, err = fmt.Fprintln(w, "the workdir could not be removed, so it was kept")
 		}
 		return err

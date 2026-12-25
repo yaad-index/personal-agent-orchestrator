@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -56,7 +58,7 @@ func TestMCPOperationsAreMadeAsTheCallerNotAsTheOperator(t *testing.T) {
 	ctx := context.Background()
 	agent := access.Agent("boss")
 
-	_, err := ops.Kill(ctx, agent, "tmp-a")
+	_, err := ops.Kill(ctx, agent, "tmp-a", false)
 	require.ErrorIs(t, err, temp.ErrNotFound, "an agent's kill is refused by the seam, and looks like no such agent")
 	assert.Empty(t, plane.killed)
 	assert.DirExists(t, dir)
@@ -65,7 +67,7 @@ func TestMCPOperationsAreMadeAsTheCallerNotAsTheOperator(t *testing.T) {
 	require.ErrorIs(t, err, temp.ErrNotFound)
 
 	// The operator's kill makes a harvest; the agent cannot see or read it.
-	res, err := ops.Kill(ctx, access.Operator, "tmp-a")
+	res, err := ops.Kill(ctx, access.Operator, "tmp-a", false)
 	require.NoError(t, err)
 	assert.True(t, res.Complete)
 	list, err := ops.Harvests(agent)
@@ -113,4 +115,60 @@ workdir:
 	_, err := ops.Spawn(context.Background(), access.Operator, "w", "", "", nil, "latest")
 	require.ErrorIs(t, err, temp.ErrBadRequest)
 	assert.ErrorContains(t, err, "no instructions file")
+}
+
+type allowAllAgents struct{}
+
+func (allowAllAgents) Allow(s access.Subject, _ access.Action, _ access.Resource) bool {
+	return s.Kind != 0
+}
+
+type approveAll struct{}
+
+func (approveAll) Denied(string, json.RawMessage) (string, bool) { return "", false }
+
+func (approveAll) Decide(context.Context, gate.Request) gate.Decision {
+	return gate.Decision{Allow: true, Via: "operator", Reason: "ok"}
+}
+
+// An agent's owner ends a configured agent's left session through the agent
+// tool's request shape: the end-only option stops the session and keeps the
+// directory, and without it the end is refused. A temporary agent's end
+// without a harvest stays the operator's.
+func TestAnMCPKillCanEndALeftConfiguredSessionWithoutAHarvest(t *testing.T) {
+	ops, plane, _, dir := opsOverAManager(t)
+	ctx := context.Background()
+	work := t.TempDir()
+	require.NoError(t, ops.reg.Add(core.Profile{Name: "cfg", Workdir: work}))
+	require.NoError(t, ops.reg.SetState("cfg", core.Stopped))
+	ops.mgr.Auth = allowAllAgents{}
+	ops.mgr.Gate = approveAll{}
+	ops.mgr.Sessions = func(context.Context) ([]string, error) { return []string{"cfg"}, nil }
+	ops.mgr.Leave(map[string]string{"cfg": temp.ReasonNotVerified})
+	agent := access.Agent("cfg")
+
+	_, err := ops.Kill(ctx, agent, "cfg", false)
+	require.ErrorIs(t, err, temp.ErrCollectUnavailable)
+	assert.Empty(t, plane.killed)
+
+	res, err := ops.Kill(ctx, agent, "cfg", true)
+	require.NoError(t, err)
+	assert.True(t, res.WorkdirRetained)
+	assert.Empty(t, res.HarvestID)
+	assert.Equal(t, []string{"cfg"}, plane.killed)
+	assert.DirExists(t, work)
+
+	_, err = ops.Kill(ctx, agent, "tmp-a", true)
+	require.Error(t, err, "ending a temporary agent without a harvest stays the operator's")
+	assert.DirExists(t, dir)
+
+	// The operator is held to the same: end-only never reaches a temporary
+	// agent, whose session and workdir stay intact.
+	plane.killed = nil
+	_, err = ops.Kill(ctx, access.Operator, "tmp-a", true)
+	require.ErrorIs(t, err, temp.ErrBadRequest)
+	assert.Empty(t, plane.killed)
+	assert.DirExists(t, dir)
+	_, ok := ops.reg.TempOf("tmp-a")
+	assert.True(t, ok)
 }

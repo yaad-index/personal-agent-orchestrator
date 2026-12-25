@@ -10,6 +10,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
 // sessionLabel distinguishes successive agents with the same name. Only
@@ -37,6 +38,8 @@ type adoption struct {
 	tokenless []string
 	// unknown are sessions of agents pao has no record of, left running.
 	unknown []string
+	// why says, for each unknown session, why it was not taken back.
+	why map[string]string
 	// cutOff are adopted agents started confined whose network could not be
 	// served again: they reach nothing until they are restarted.
 	cutOff []string
@@ -90,7 +93,7 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 				slog.Warn("a temporary agent could not be taken back, so its session is left running", "agent", name, "error", err)
 			}
 			if !ok {
-				out.unknown = append(out.unknown, name)
+				out.leave(name, temp.ReasonNoRecord)
 				continue
 			}
 			p = tp
@@ -100,14 +103,14 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 			rp, err := a.resolve(p)
 			if err != nil {
 				slog.Warn("transcript path could not be resolved, leaving the session running without adoption", "agent", name, "error", err)
-				out.unknown = append(out.unknown, name)
+				out.leave(name, temp.ReasonNotVerified)
 				continue
 			}
 			p = rp
 		}
 		if a.ready != nil && !a.ready(p) {
 			slog.Warn("session readiness could not be verified, leaving it running without adoption", "agent", name)
-			out.unknown = append(out.unknown, name)
+			out.leave(name, temp.ReasonNotVerified)
 			continue
 		}
 		if tok, err := a.files.Read(name); err == nil {
@@ -157,7 +160,7 @@ func (o adoption) keep() map[string]bool {
 
 // notice is what the operator is told about the start, or "" when nothing was
 // taken back or found.
-func (o adoption) notice(socket string) string {
+func (o adoption) notice() string {
 	var parts []string
 	if len(o.stale) > 0 {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its link to pao's tools was held by the old process, so a harness that does not open a new one reaches none of them until it is restarted: %s. Each is marked stale in pao agents --all until it is restarted or reaches pao again.", strings.Join(o.stale, ", ")))
@@ -169,7 +172,7 @@ func (o adoption) notice(socket string) string {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its network could not be served again, so it reaches nothing, its model included, until it is restarted: %s.", strings.Join(o.cutOff, ", ")))
 	}
 	if len(o.unknown) > 0 {
-		parts = append(parts, fmt.Sprintf("Running sessions pao has no record of, left as they are (a temporary agent from an older pao, or one that could not be taken back, is one): %s. End a temporary agent's with pao kill <name>, which also harvests and removes its workdir; any other with: tmux -L %s kill-session -t <pao-name>", strings.Join(o.unknown, ", "), socket))
+		parts = append(parts, fmt.Sprintf("Running sessions pao could not take back, left running but listed under \"Left by a restart\" on the Agents page, where each can be ended (a temporary agent from an older pao, one that could not be taken back, or a configured agent whose session could not be verified as current is one): %s. A temporary agent is ended with pao kill <name>, which harvests it; a configured agent with pao kill --no-collect <name>, which keeps its working directory in place.", strings.Join(o.unknown, ", ")))
 	}
 	return strings.Join(parts, "\n")
 }
@@ -187,4 +190,13 @@ func (o adoption) log() {
 	if len(o.unknown) > 0 {
 		slog.Warn("running sessions pao has no record of, left running", "agents", o.unknown)
 	}
+}
+
+// leave records a session left running, with why it was not taken back.
+func (o *adoption) leave(name, reason string) {
+	o.unknown = append(o.unknown, name)
+	if o.why == nil {
+		o.why = map[string]string{}
+	}
+	o.why[name] = reason
 }
