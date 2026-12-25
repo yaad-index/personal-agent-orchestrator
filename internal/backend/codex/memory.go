@@ -58,6 +58,9 @@ func checkMemoryTarget(p core.Profile, l backend.Launch) error {
 	if l.Memory == "" && l.MemorySource == "" {
 		return nil
 	}
+	if p.Provisioned {
+		return errors.New("codex read-only recipes do not support memory mounts")
+	}
 	rel, err := filepath.Rel(p.Workdir, l.Memory)
 	if p.Unconfined || err != nil || !filepath.IsLocal(rel) || rel == "." || filepath.Clean(l.Memory) != l.Memory || !filepath.IsAbs(l.MemorySource) || strings.ContainsAny(l.Memory, "\n\r\x00") {
 		return errors.New("codex memory requires a writable tag mount inside the agent workdir")
@@ -113,13 +116,19 @@ func checkMemoryTree(root string) error {
 	})
 }
 
+// A memory mount enables native memory for its lifetime (ADR-0116).
+// The explicit option also enables private memory without a mount.
+func memoryEnabled(p core.Profile, l backend.Launch) bool {
+	return l.Memory != "" || strings.Contains(p.Startup.Command, memoryOption)
+}
+
 func memoryMatches(p core.Profile, l backend.Launch) bool {
 	dir := p.Transcript.Path
 	m, err := readMemoryIndex(dir)
 	if err != nil || checkMemoryTarget(p, l) != nil {
 		return false
 	}
-	enabled := strings.Contains(p.Startup.Command, memoryOption)
+	enabled := memoryEnabled(p, l)
 	if enabled != (m.Scope != "") || enabled && m.Scope != memoryScope(p, l) {
 		return false
 	}

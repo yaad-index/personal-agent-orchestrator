@@ -120,7 +120,7 @@ func TestRejectUnsafeMemory(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestMemoryRequiresOptIn(t *testing.T) {
+func TestMemoryEnabledByProfileOrMount(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	p.Mode = core.ModeAuto
 	launch := func(want string) {
@@ -144,6 +144,27 @@ func TestMemoryRequiresOptIn(t *testing.T) {
 	launch("false")
 	l.Memory = filepath.Join(p.Workdir, "project", "notes")
 	l.MemorySource = t.TempDir()
+	require.False(t, memoryMatches(p, l))
+	launch("true")
+	target, err := os.Readlink(filepath.Join(p.Transcript.Path, "live", "memories"))
+	require.NoError(t, err)
+	require.Equal(t, l.Memory, target)
+	launch("true")
+	l.Memory, l.MemorySource = "", ""
+	require.False(t, memoryMatches(p, l))
+	launch("false")
+}
+
+func TestMemoryMountRequiresConfinedConfiguredAgent(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	l.Memory = filepath.Join(p.Workdir, "project", ".MEMORY")
+	l.MemorySource = t.TempDir()
+	l.MCPURL = "http://localhost/mcp"
+	p.Provisioned = true
 	_, err := (Adapter{}).Command(p, l)
-	require.ErrorContains(t, err, "--enable memories")
+	require.ErrorContains(t, err, "read-only recipes")
+	p.Provisioned = false
+	p.Unconfined = true
+	_, err = (Adapter{}).Command(p, l)
+	require.ErrorContains(t, err, "writable tag mount")
 }
