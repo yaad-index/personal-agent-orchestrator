@@ -593,7 +593,9 @@ class TestWork(unittest.TestCase):
 		if modes != nil && shell {
 			modes.configure(t, g, p)
 		}
-		handler := (&gate.Server{Gate: g, Agents: contractAgents}).Handler()
+		handler := (&gate.Server{Gate: g, Agents: func(token string) (string, bool) {
+			return p.Name, token == agentToken
+		}}).Handler()
 		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if reporting || trial != nil || exclusionTrial {
 				handler.ServeHTTP(w, r)
@@ -614,7 +616,7 @@ class TestWork(unittest.TestCase):
 		go func() { _ = srv.Serve(ln) }()
 		stopGate = func() { _ = srv.Close() }
 		t.Cleanup(stopGate)
-		env = append(env, "PAO_AGENT_TOKEN=tok-"+p.Name, "PAO_GATE_SOCKET="+sock)
+		env = append(env, "PAO_GATE_SOCKET="+sock)
 	}
 	// Keep background plugin clones off the network and out of TempDir cleanup.
 	env = append(env, "GIT_ALLOW_PROTOCOL=file")
@@ -740,6 +742,7 @@ class TestWork(unittest.TestCase):
 		require.Equal(t, int32(8), calls.Load())
 		if modes != nil {
 			modes.check(t, p, results)
+			checkHostWarnings(t, ctx, driver, p.Name)
 			if modes.memoryFact != "" {
 				require.True(t, memorySeen.Load())
 				db, err := filepath.Glob(filepath.Join(p.Transcript.Path, "live", "memory-state", "state_*.sqlite"))
@@ -1167,4 +1170,30 @@ with sqlite3.connect(sys.argv[1]) as c:
 func contractAgents(token string) (string, bool) {
 	name, ok := strings.CutPrefix(token, "tok-")
 	return name, ok && name != ""
+}
+
+// The CLI can collapse startup diagnostics behind a warning counter.
+func checkHostWarnings(t *testing.T, ctx context.Context, driver *tmux.Driver, name string) {
+	t.Helper()
+	pane, err := driver.Capture(ctx, name)
+	require.NoError(t, err)
+	require.NotContains(t, pane, "Code Mode is unavailable")
+	if !strings.Contains(pane, "f2 to view") {
+		return
+	}
+	key := "F2"
+	for i := 1; ; i++ {
+		require.NoError(t, driver.SendKeys(ctx, name, key))
+		header := fmt.Sprintf("Warnings · %d of ", i)
+		require.Eventually(t, func() bool {
+			pane, err = driver.Capture(ctx, name)
+			return err == nil && strings.Contains(pane, header)
+		}, 2*time.Second, 100*time.Millisecond)
+		require.NotContains(t, pane, "Code Mode is unavailable")
+		require.NotContains(t, pane, "codex-code-mode-host")
+		if strings.Contains(pane, header+fmt.Sprint(i)+" ·") {
+			return
+		}
+		key = "Right"
+	}
 }

@@ -5,7 +5,6 @@ package codex
 import (
 	"crypto/rand"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -29,7 +28,7 @@ func TestConfiguredMemory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			_, _, native := npmFixture(t, home)
-			require.NoError(t, exec.Command("cp", bin, native).Run())
+			copyCodexPair(t, bin, native)
 			m := &modeTrial{mode: core.ModeAuto, assigned: true, home: home, memoryFact: fact, memoryFolder: root}
 			if name == "private" {
 				m.memoryFolder = ""

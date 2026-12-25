@@ -295,6 +295,7 @@ approval_policy = %q
 web_search = "disabled"
 %s
 [features]
+code_mode_host = true
 shell_tool = %t
 %s
 [projects.%q]
@@ -447,6 +448,9 @@ func homeExecutable(home string) (string, error) {
 		return "", nil
 	}
 	real, err := filepath.EvalSymlinks(path)
+	if err == nil && filepath.Base(real) == "codex" && inHome(home, real) {
+		return withCodeHost(real)
+	}
 	if err != nil || !strings.HasSuffix(real, "/@openai/codex/bin/codex.js") ||
 		(!inHome(home, path) && !inHome(home, real)) {
 		return "", nil
@@ -469,6 +473,20 @@ func homeExecutable(home string) (string, error) {
 	}[runtime.GOARCH]
 	if target == "" || !strings.HasSuffix(binary, target) {
 		return "", errors.New("unexpected Codex npm platform executable; install the native Linux CLI")
+	}
+	return withCodeHost(binary)
+}
+
+// Use only the companion shipped beside this CLI. A PATH lookup could
+// select a different release, and a symlink could expose another home file.
+func codeHost(binary string) string {
+	return filepath.Join(filepath.Dir(binary), "codex-code-mode-host")
+}
+
+func withCodeHost(binary string) (string, error) {
+	fi, err := os.Lstat(codeHost(binary))
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0111 == 0 {
+		return "", fmt.Errorf("install the complete Codex package: expected an executable codex-code-mode-host beside %s", binary)
 	}
 	return binary, nil
 }

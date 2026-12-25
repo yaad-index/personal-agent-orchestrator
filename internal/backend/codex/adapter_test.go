@@ -278,6 +278,7 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	path := filepath.Join(home, "config.toml")
 	cfg, err := os.ReadFile(path)
 	require.NoError(t, err)
+	require.Contains(t, string(cfg), "code_mode_host = true")
 	require.Contains(t, string(cfg), `":minimal" = "read"`)
 	require.Contains(t, string(cfg), `"`+p.Workdir+`" = "write"`)
 	require.Contains(t, string(cfg), `"`+exe+`" = "read"`)
