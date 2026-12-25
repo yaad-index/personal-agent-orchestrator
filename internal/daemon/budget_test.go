@@ -124,6 +124,7 @@ func TestAnAccountWithNoReaderInThisBuildIsToldToTheOperatorAtStart(t *testing.T
 	require.Len(t, inbox.got, 1)
 	m := <-inbox.got
 	assert.Equal(t, "pao", m.Sender)
+	assert.Equal(t, core.MessageSystemEvent, m.Kind)
 	assert.Contains(t, m.Text, `account "sub" cannot be read (no reader "elsewhere" in this build)`)
 	assert.Contains(t, m.Text, "running work is not stopped")
 }

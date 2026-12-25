@@ -93,13 +93,13 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 			return h.nb.Drivers().LaunchError(p, err)
 		}
 		text := fmt.Sprintf("Agent %q is stopped. Its configured login needs attention. Check Sign-in help on the Agents page before retrying.", p.Name)
-		if _, nerr := h.layer.NotifyOperators(ctx, core.Message{Sender: "pao", Text: text}); nerr != nil {
+		if nerr := tellOperators(ctx, h.layer, text); nerr != nil {
 			h.loginNotices.Delete(p.Name)
 			slog.Warn("could not tell the operator about a login problem", "agent", p.Name, "error", nerr)
 		}
 	} else if re, ok := control.AsReadinessError(err); ok {
 		text := fmt.Sprintf("agent %q is not ready after %s. Its terminal pane:\n%s", p.Name, re.Timeout, re.Pane())
-		if _, nerr := h.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: "pao", Text: text}); nerr != nil {
+		if _, nerr := h.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: core.Pao, Text: text}); nerr != nil {
 			slog.Error("could not show the operator the pane", "agent", p.Name, "error", nerr)
 		}
 	}

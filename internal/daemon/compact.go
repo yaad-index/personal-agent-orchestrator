@@ -105,7 +105,7 @@ func (e compactEnv) Notice(ctx context.Context, agent, text string) error {
 	if !ok || state != core.Running {
 		return fmt.Errorf("agent %q is not running", agent)
 	}
-	for _, r := range e.router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: "pao", Text: e.label() + " " + text}) {
+	for _, r := range e.router.Deliver(ctx, []core.Profile{p}, core.Message{Sender: core.Pao, Text: e.label() + " " + text}) {
 		if r.Err != nil {
 			return r.Err
 		}

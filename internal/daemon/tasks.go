@@ -406,9 +406,7 @@ type taskNoticeTo interface {
 // and otherwise to the operators, as for an operator owner, so a notice is
 // never lost to a stopped agent. What cannot be delivered is logged, never
 // written to the task, so a failed notice is not itself a change.
-func notifyOwner(to taskNoticeTo, operators interface {
-	NotifyOperators(ctx context.Context, m core.Message) (core.Message, error)
-}, notice func() string) func(ctx context.Context, owner, body string) {
+func notifyOwner(to taskNoticeTo, operators operatorNotifier, notice func() string) func(ctx context.Context, owner, body string) {
 	return func(ctx context.Context, owner, body string) {
 		label := notice()
 		text := label + " " + body
@@ -424,7 +422,7 @@ func notifyOwner(to taskNoticeTo, operators interface {
 			}
 			text = fmt.Sprintf("%s For %s, %s: %s", label, owner, why, body)
 		}
-		if _, err := operators.NotifyOperators(ctx, core.Message{Sender: task.Pao, Text: text}); err != nil {
+		if err := tellOperators(ctx, operators, text); err != nil {
 			slog.Warn("could not deliver a task notice", "owner", owner, "error", err)
 		}
 	}
