@@ -172,7 +172,7 @@ func (o adoption) notice() string {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its network could not be served again, so it reaches nothing, its model included, until it is restarted: %s.", strings.Join(o.cutOff, ", ")))
 	}
 	if len(o.unknown) > 0 {
-		parts = append(parts, fmt.Sprintf("Running sessions pao could not take back, left running but listed under \"Left by a restart\" on the Agents page, where each can be ended or ended and collected (a temporary agent from an older pao, one that could not be taken back, or one whose profile changed is one): %s. pao kill <name> ends one too.", strings.Join(o.unknown, ", ")))
+		parts = append(parts, fmt.Sprintf("Running sessions pao could not take back, left running but listed under \"Left by a restart\" on the Agents page, where each can be ended or ended and collected (a temporary agent from an older pao, one that could not be taken back, or one that could not be verified as current is one): %s. pao kill <name> ends one too.", strings.Join(o.unknown, ", ")))
 	}
 	return strings.Join(parts, "\n")
 }

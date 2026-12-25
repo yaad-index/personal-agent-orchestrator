@@ -84,7 +84,7 @@ func TestASessionPaoHasNoRecordOfIsReportedAndLeftRunning(t *testing.T) {
 	assert.NoError(t, err, "left running, never killed")
 	assert.NoFileExists(t, stale, "a token of no agent pao took back is let go")
 	notices := strings.Join(noticesAfterStop(t, n), "\n")
-	assert.Contains(t, notices, "no record of")
+	assert.Contains(t, notices, "could not take back")
 	assert.Contains(t, notices, ": ghost.", "the operator is told which session")
 }
 
