@@ -138,15 +138,15 @@ func TestAdoptionTakesBackOnlyConfiguredAgentsWithALiveSession(t *testing.T) {
 	assert.Equal(t, fakeTokens{"a": tok}, tokens, "a token is restored only from the agent's own file")
 	assert.Equal(t, map[string]bool{"a": true}, found.keep())
 
-	notice := found.notice("sock")
+	notice := found.notice()
 	assert.Contains(t, notice, "link to pao's tools was held by the old process")
 	assert.Contains(t, notice, "until it is restarted: a, b.")
 	assert.Contains(t, notice, "without its token")
 	assert.Contains(t, notice, ": b.")
-	assert.Contains(t, notice, "no record of")
+	assert.Contains(t, notice, "could not take back")
 	assert.Contains(t, notice, ": ghost.")
-	assert.Contains(t, notice, "tmux -L sock kill-session")
-	assert.Empty(t, adoption{}.notice("sock"), "a start that found nothing running tells no one")
+	assert.Contains(t, notice, "Left by a restart")
+	assert.Empty(t, adoption{}.notice(), "a start that found nothing running tells no one")
 }
 
 func TestATokenFileThatHoldsNoTokenIsNotRestored(t *testing.T) {

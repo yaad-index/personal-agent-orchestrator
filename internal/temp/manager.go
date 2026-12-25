@@ -174,6 +174,9 @@ type Manager struct {
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+	// unadopted are the sessions found running at start that pao could not take
+	// back (see Leave). Guarded by mu.
+	unadopted map[string]bool
 }
 
 // SpawnRequest asks for a temporary agent.
@@ -716,6 +719,11 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 
 	view, ok := m.Registry.TempOf(req.Name)
 	if !ok {
+		// A configured agent whose session a restart could not take back is
+		// ended by whoever may kill it, its owner included.
+		if p, _, known := m.Registry.Lookup(req.Name); known && m.isUnadopted(req.Name) {
+			return m.killLeftSession(ctx, req, p)
+		}
 		// A temporary agent a restart left running is pao's to end, for the
 		// operator alone: its tags went with the process that spawned it, so
 		// no grant can name it (ADR-0084).

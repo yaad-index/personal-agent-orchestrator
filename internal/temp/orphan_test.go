@@ -180,7 +180,7 @@ func TestTheTemporaryAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T)
 	e.spawn(t, "alive")
 	left, err := e.m.Left(context.Background())
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []Left{{Name: "gone"}, {Name: "busy", Running: true}}, left, "not a known agent's")
+	assert.ElementsMatch(t, []Left{{Name: "gone"}, {Name: "busy", Running: true, Reason: ReasonNoRecord}}, left, "not a known agent's")
 }
 
 // The operator may end an agent a restart left without collecting it: its
@@ -226,4 +226,52 @@ func TestRefusedSpawnPreservesPriorWorkdir(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, list)
 	require.Empty(t, e.ev.all())
+}
+
+// A session found at start that pao could not take back is listed, whether or
+// not it has a workdir of pao's, and the operator ends it from the list.
+func TestASessionARestartCouldNotTakeBackIsListedAndEnded(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	ss := &sessions{live: map[string]bool{"stray": true, "boss": true}}
+	e.m.Sessions = ss.list
+	e.m.Leave([]string{"stray", "boss"})
+
+	left, err := e.m.Left(context.Background())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []Left{
+		{Name: "stray", Running: true, Reason: ReasonNoRecord},
+		{Name: "boss", Running: true, Reason: ReasonProfileChanged},
+	}, left, "a known agent's old session is listed as one of a changed profile")
+
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "stray", Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Contains(t, e.ev.all(), "kill:stray")
+	assert.True(t, res.NotCollected, "it had no workdir of pao's to collect")
+	ss.live["stray"] = false
+
+	_, err = e.m.Kill(context.Background(), KillRequest{Name: "stray", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrNotFound, "ended, it is no longer one pao may end")
+
+	_, err = e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator, NoCollect: true})
+	require.NoError(t, err)
+	assert.Contains(t, e.ev.all(), "kill:boss")
+	_, _, ok := e.reg.Lookup("boss")
+	assert.True(t, ok, "the agent stays registered, to start again with its current profile")
+	ss.live["boss"] = false
+
+	left, err = e.m.Left(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, left)
+}
+
+// A left session of a registered agent that has been started again is the
+// agent's own, not a leftover.
+func TestARunningAgentIsNotListedAsLeft(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.m.Sessions = liveSessions("boss")
+	e.m.Leave([]string{"boss"})
+	require.NoError(t, e.reg.SetState("boss", core.Running))
+	left, err := e.m.Left(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, left)
 }

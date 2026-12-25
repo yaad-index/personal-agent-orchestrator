@@ -471,6 +471,9 @@ export const collect = (name: string) => call<Harvest>("POST", `/v1/temp/${encod
 export interface Left {
   name: string;
   running: boolean;
+  // Why a running session was not taken back: pao has no record of it, or the
+  // agent's profile changed since it began.
+  reason?: "no-record" | "profile-changed";
 }
 export const leftAgents = () => call<Left[]>("GET", "/v1/temp/left");
 

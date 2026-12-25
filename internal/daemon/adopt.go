@@ -157,7 +157,7 @@ func (o adoption) keep() map[string]bool {
 
 // notice is what the operator is told about the start, or "" when nothing was
 // taken back or found.
-func (o adoption) notice(socket string) string {
+func (o adoption) notice() string {
 	var parts []string
 	if len(o.stale) > 0 {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its link to pao's tools was held by the old process, so a harness that does not open a new one reaches none of them until it is restarted: %s. Each is marked stale in pao agents --all until it is restarted or reaches pao again.", strings.Join(o.stale, ", ")))
@@ -169,7 +169,7 @@ func (o adoption) notice(socket string) string {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its network could not be served again, so it reaches nothing, its model included, until it is restarted: %s.", strings.Join(o.cutOff, ", ")))
 	}
 	if len(o.unknown) > 0 {
-		parts = append(parts, fmt.Sprintf("Running sessions pao has no record of, left as they are (a temporary agent from an older pao, or one that could not be taken back, is one): %s. End a temporary agent's with pao kill <name>, which also harvests and removes its workdir; any other with: tmux -L %s kill-session -t <pao-name>", strings.Join(o.unknown, ", "), socket))
+		parts = append(parts, fmt.Sprintf("Running sessions pao could not take back, left running but listed under \"Left by a restart\" on the Agents page, where each can be ended or ended and collected (a temporary agent from an older pao, one that could not be taken back, or one whose profile changed is one): %s. pao kill <name> ends one too.", strings.Join(o.unknown, ", ")))
 	}
 	return strings.Join(parts, "\n")
 }

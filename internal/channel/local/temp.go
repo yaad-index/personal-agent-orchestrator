@@ -85,9 +85,16 @@ type SpawnRequestJSON struct {
 // LeftJSON is a temporary agent a restart left behind (ADR-0084): pao has no
 // record of it, but its workdir is there, and its session may still run. The
 // operator's kill ends it and harvests its workdir.
+//
+// It is also a session of any agent that a restart could not take back: one
+// pao has no record of, or one of an agent whose profile changed since the
+// session began. Reason says which.
 type LeftJSON struct {
 	Name    string `json:"name"`
 	Running bool   `json:"running"`
+	// Reason is "no-record" or "profile-changed" for a session still running,
+	// empty for a workdir whose session is gone.
+	Reason string `json:"reason,omitempty"`
 }
 
 // SpawnJSON is the answer to a spawn.

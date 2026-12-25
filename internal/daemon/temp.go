@@ -239,7 +239,7 @@ func (a tempAPI) Left(ctx context.Context) ([]local.LeftJSON, error) {
 	}
 	out := make([]local.LeftJSON, 0, len(left))
 	for _, l := range left {
-		out = append(out, local.LeftJSON{Name: l.Name, Running: l.Running})
+		out = append(out, local.LeftJSON{Name: l.Name, Running: l.Running, Reason: l.Reason})
 	}
 	return out, nil
 }
