@@ -44,7 +44,7 @@ func (nb nodeBackends) newBudget(ctx context.Context, cfg *config.Config, layer 
 		budget.WithRecheck(cfg.Orchestrator.Budget.Recheck), budget.WithNotifyAfter(cfg.Orchestrator.Budget.NotifyAfter),
 		budget.WithFigures(filepath.Join(cfg.Orchestrator.StateDir, budgetFiguresFile)), budget.WithNotices(
 			func(s budget.Status) {
-				tell(fmt.Sprintf("budget: account %q cannot be read (%s). Budget-gated work waits for a new reading; running work is not stopped.", s.Account, s.Fault))
+				tell(fmt.Sprintf("budget: account %q cannot be read (%s). The fault alone does not block dispatch, and running work is not stopped.", s.Account, s.Fault))
 			},
 			func(s budget.Status) {
 				if s.WeeklyOnly {

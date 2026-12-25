@@ -59,8 +59,8 @@ func TestARefusalThatClearsWithinTheRechecksIsToldToNoOne(t *testing.T) {
 	r.set(Figure{}, errors.New("usage endpoint refused the login's token (HTTP 401)"))
 	c.add(5 * time.Minute)
 	b.Poll(ctx)
-	assert.Equal(t, Fault, b.Status("sub").State, "the account is at fault at once: no headroom")
-	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
+	assert.Equal(t, Fault, b.Status("sub").State, "the account is at fault at once")
+	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
 
 	assert.Equal(t, []time.Duration{time.Minute, time.Minute, time.Minute}, pollEvery(ctx, b, c, r, 30*time.Second, 3), "read again each minute")
 	r.set(fig(70, 50), nil)

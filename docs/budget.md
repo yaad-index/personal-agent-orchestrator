@@ -30,7 +30,7 @@ budget:
 - `metered` must be set on every account. `false` declares the account unmetered: its agents always have headroom, and it is never read.
 - A metered account names its `reader`. A reader that reads a credentials file also needs `credentials`, the path of that file; a relative path is resolved against the config file's directory. The `claude-subscription` reader reads nothing: its agents report the figure (see [What is read](#what-is-read)), so it needs no `credentials`, and one given is not read.
 - `budget.poll` is how often each account with a reader that reads is read. The default is 5m. No reader in this build reads: `poll`, `recheck` and `notify_after` apply only to such a reader.
-- `budget.max_stale` is how old the last good figure may grow before it no longer counts. For a figure the account's agents report, it is how long the figure is known after the last report, and how often a dispatch may go ahead with the figure unknown. For a read figure, it is how long the last one is kept while reads fail for a reason that passes, before the account is at fault. The default is 15m, and it is never less than `budget.poll`.
+- `budget.max_stale` is how old the last good figure may grow before it no longer counts. For a figure the account's agents report, it is how long the figure is known after the last report, and how often a dispatch may probe a stale figure. For a read figure, it is how long the last one is kept while reads fail for a reason that passes, before the account is at fault. The default is 15m, and it is never less than `budget.poll`.
 - `budget.recheck` is how soon a failed read is tried again, until the operator is told. The default is 1m, or `budget.poll` if that is shorter, and it is never more than `budget.poll`.
 - `budget.notify_after` is how many reads in a row must fail before the operator is told. The default is 5; 1 tells at the first failed read.
 
@@ -82,8 +82,9 @@ reader”. Check which windows the account reports and select the matching
 reader. A compatible figure clears the warning. Missing or malformed
 data and reports for other buckets leave the account unchanged.
 
-The last complete figure remains visible across restart. A mismatch
-cannot turn its positive balance into permission for repeated dispatches.
+The last complete figure remains visible across restart. Before the first
+reading or while the reader reports unsupported windows, dispatch proceeds
+without a reservation. Empty windows do not mean the account is spent.
 An exhausted window still holds work until its reset or a new compatible
 figure. With no reset time, it holds work until that figure grows stale.
 
@@ -99,7 +100,7 @@ compatible reading arrives. An exhausted window with a later reset
 still holds work. The pause survives restart. Check the interrupted
 task before retrying it.
 
-Without a fresh compatible figure the account is unknown. A budget-gated task
+When a compatible reading goes stale, a budget-gated task
 can use at most one dispatch per account per `budget.max_stale` to obtain
 a new figure, subject to the reset times below. History reads cannot renew
 a figure. Changing the workspace ID discards the saved figure and the
@@ -113,7 +114,7 @@ pao calls no usage endpoint for it. Each agent is started with pao's status line
 - **Before any figure:** an agent sends none until its first model call has answered. An account none of whose agents has sent one is **unknown**, not at fault.
 - **Stale:** a figure no agent has refreshed for `budget.max_stale` is unknown from then on. `pao budget` still shows it, as the last one.
 - **A window at or below its floor** holds work until its reported reset or a newer figure shows headroom. This applies to every window the rule weighs, even if the balance has become stale. A stale report without a reset time allows the normal bounded retry.
-- **Unknown** accounts can admit one budget-gated dispatch per `budget.max_stale` when no weighed window is still holding work. Its agent's calls send a figure, and from then on the figure decides. If the account is really spent, the figure that comes back says so and holds work. The task's own log says it was assigned with the account's figure unknown, and so does the node's.
+- **Stale or reset readings** allow one budget-gated dispatch per `budget.max_stale` when no weighed window is still holding work. Its agent's calls send a figure, and from then on the figure decides. If the account is really spent, the figure that comes back says so and holds work. The task's own log says it was assigned with the account's figure unknown, and so does the node's.
 - **Across a restart:** the last figure, and when it was sent, are kept in `budget-figures.json` in the state directory. A restart neither forgets a known figure nor makes a stale one fresh.
 
 For example, suppose a Codex agent exhausts its five-hour window at
@@ -123,8 +124,8 @@ waits until 13:00. At reset, one dispatch can request a new figure if the
 retry interval permits and no other weighed window holds the task.
 Pao never assumes a full allowance at reset.
 
-For both reported meters, pao saves the time of the last dispatch with an
-unknown figure in the same private file, even before the first reading.
+For both reported meters, pao saves the last probe time in the same private
+file. Before the first reading, dispatches need no probe reservation.
 `pao budget` shows that time while waiting for a figure. Restarting the
 node preserves the retry interval. A fresh report can restore headroom
 immediately. A canceled or failed start still uses its reservation.
@@ -175,15 +176,15 @@ A metered account whose figure cannot be read is at fault. For a `claude-subscri
 
 An account whose reader is not in this build is at fault from the start. Work already running on an account at fault keeps running.
 
-The rest of this section is about a reader that reads, of which this build has none. For such a reader, a fault is a refused token, a window missing from the answer, or an answer that isn't the expected one. The account has no headroom from the first failed read until it reads again.
+The rest of this section is about a reader that reads, of which this build has none. For such a reader, a fault is a refused token, a window missing from the answer, or an answer that isn't the expected one. The fault alone does not block dispatch. A previously measured limit still applies until its reset or, without a reset time, until it goes stale.
 
 A failed read is logged and tried again after `budget.recheck`. Each operator is told privately, never in a group, only once `budget.notify_after` reads in a row have failed: with the defaults, about four minutes after the first. They are told once, not at every read after that, and told again when the account reads again. A failure that clears before then is in the log only. After the operator is told, the account is read at `budget.poll` again.
 
-A failure that passes is not a fault at first: a rate limit (HTTP 429), a server error (5xx), or no connection. The last good figure is kept, and headroom is judged on it. `pao budget` shows the failure and when the account is read again. Such a failure is rechecked like any other, never sooner than a `Retry-After` the endpoint gives. Once the rechecks are spent, reads back off: each wait doubles from `budget.poll` up to 30 minutes, and is still never shorter than a `Retry-After`. No one is told while the kept figure is no older than `budget.max_stale`. The moment it is older, the account is at fault and grants no headroom, whether or not a read has been tried since. The operator is told at the next poll, however few reads were tried, since reads have failed for the whole of `budget.max_stale`; a `Retry-After` longer than that is still honoured before the next read. With no good figure at all, the account is at fault.
+A failure that passes is not a fault at first: a rate limit (HTTP 429), a server error (5xx), or no connection. The last good figure is kept, and headroom is judged on it. `pao budget` shows the failure and when the account is read again. Such a failure is rechecked like any other, never sooner than a `Retry-After` the endpoint gives. Once the rechecks are spent, reads back off: each wait doubles from `budget.poll` up to 30 minutes, and is still never shorter than a `Retry-After`. No one is told while the kept figure is no older than `budget.max_stale`. The moment it is older, the account is at fault, whether or not a read has been tried since. The operator is told at the next poll, however few reads were tried, since reads have failed for the whole of `budget.max_stale`; a `Retry-After` longer than that is still honoured before the next read. With no good figure at all, the account is at fault.
 
-The same rule covers an agent whose profile names no account, or an account the node does not have: it has no headroom. That is never treated as unmetered.
+An agent whose profile names no account or an account the node does not have still has no headroom. Only configured accounts can dispatch with an unreadable budget.
 
-An unreadable account blocks budget-gated tasks. An operator can choose a [budget-exempt priority](tasks.md#priority) for a task. This also bypasses a readable limit. Remove `budget.override_for` before upgrading. Saved account overrides have no effect.
+An operator can choose a [budget-exempt priority](tasks.md#priority) for a task. This bypasses a readable limit. Remove `budget.override_for` before upgrading. Saved account overrides have no effect.
 
 ## Seeing it
 

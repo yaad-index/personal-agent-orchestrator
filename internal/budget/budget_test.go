@@ -68,7 +68,7 @@ func TestAMeteredAccountIsAtFaultUntilItsFirstRead(t *testing.T) {
 	b, n := book(t, map[string]*fakeReader{"sub": r}, metered("sub"))
 	assert.Equal(t, Fault, b.Status("sub").State)
 	assert.Equal(t, "not read yet", b.Status("sub").Fault)
-	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
+	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
 	b.Poll(context.Background())
 	assert.Equal(t, Readable, b.Status("sub").State)
 	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
@@ -87,9 +87,9 @@ func TestAFailedReadIsAFaultToldOnceAndClearedByTheNextGoodRead(t *testing.T) {
 	s := b.Status("sub")
 	assert.Equal(t, Fault, s.State)
 	assert.Equal(t, "endpoint down", s.Fault)
-	assert.False(t, b.Headroom("sub", core.BudgetRule{}), "a fault is never headroom")
+	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
 	assert.Equal(t, []string{"sub: endpoint down"}, n.faults, "told once, not every poll")
-	assert.Equal(t, Figure{}, s.Figure, "no stale figure is kept to judge by")
+	assert.Equal(t, fig(50, 50), s.Figure, "the last measurement survives the fault")
 
 	r.set(fig(40, 30), nil)
 	b.Poll(ctx)
@@ -107,6 +107,7 @@ func TestAFirstReadThatFailsIsTold(t *testing.T) {
 func TestAnAccountWhoseReaderCannotBeBuiltIsAtFaultAndToldWhenRun(t *testing.T) {
 	b, n := book(t, nil, metered("sub"))
 	assert.Equal(t, "no reader for sub", b.Status("sub").Fault)
+	assert.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("sub", core.BudgetRule{}))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	b.Run(ctx, time.Hour)
@@ -155,4 +156,14 @@ func TestAllListsEveryAccountByName(t *testing.T) {
 		names = append(names, s.Account)
 	}
 	assert.Equal(t, "a,b", strings.Join(names, ","))
+}
+
+func TestReaderFaultDoesNotEraseMeasuredLimit(t *testing.T) {
+	r := &fakeReader{f: fig(0, 80)}
+	b, _ := book(t, map[string]*fakeReader{"sub": r}, metered("sub"))
+	b.Poll(context.Background())
+	r.set(Figure{}, errors.New("reader unavailable"))
+	b.Poll(context.Background())
+	assert.False(t, b.Admit("sub", core.BudgetRule{}).Allowed)
+	assert.True(t, b.Headroom("sub", core.BudgetRule{Windows: []string{core.WindowFiveHour}}))
 }

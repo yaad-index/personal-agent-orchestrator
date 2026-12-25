@@ -112,7 +112,7 @@ func limitedStatus(s Status, at time.Time) Status {
 }
 
 // ReportUnsupportedWindows records an incompatible account-wide observation.
-// It cannot grant headroom or erase an earlier hold on a spent window.
+// Dispatch proceeds unless an earlier limit still holds work.
 func (b *Book) ReportUnsupportedWindows(account, workspace string, at time.Time) {
 	if workspace == "" || b.reported[account].workspace != workspace || at.IsZero() {
 		return
@@ -189,7 +189,7 @@ func (b *Book) reportNoLimits(account string) {
 		b.mu.Unlock()
 		return
 	}
-	next := Status{Account: account, WeeklyOnly: b.reported[account].weeklyOnly, State: Fault, Fault: noLimits, Since: b.now()}
+	next := Status{Account: account, WeeklyOnly: b.reported[account].weeklyOnly, State: Fault, Figure: prev.Figure, ReadAt: prev.ReadAt, Fault: noLimits, Since: b.now()}
 	b.statuses[account] = next
 	b.told[account] = true
 	b.mu.Unlock()
@@ -256,7 +256,7 @@ type keptWindow struct {
 
 // loadFigures reads the kept figures of the accounts whose agents report
 // them. One for an account that no longer does is dropped. A file that
-// cannot be read leaves every such account unknown, which bootstraps.
+// cannot be read leaves every such account unknown, with no measured limit to enforce.
 func (b *Book) loadFigures() {
 	if b.figureFile == "" {
 		return

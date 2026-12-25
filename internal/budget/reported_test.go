@@ -41,35 +41,45 @@ func reported(week, five float64) Report {
 	return Report{Figure: &f, Called: true}
 }
 
-// An account its agents report starts unknown, not at fault. It has headroom
-// for one dispatch, which takes it; the next waits for a figure or for the
-// stale limit to pass (ADR-0110 point 6).
-func TestAnUnknownFigureLetsOneDispatchAheadPerStaleLimit(t *testing.T) {
-	c := &clock{now: t0}
-	b, n := reportedBook(t, "", c)
-	s := b.Status("sub")
-	assert.Equal(t, Unknown, s.State)
-	assert.Equal(t, "no figure reported yet", s.Unknown)
-	assert.True(t, b.Reports("sub"))
-	assert.False(t, b.Reports("read"))
-
+func TestNeverReportedAccountNeedsNoReservation(t *testing.T) {
+	b, _ := reportedBook(t, "", &clock{now: t0})
 	rule := core.BudgetRule{Floor: 99}
-	assert.True(t, b.Headroom("sub", rule), "the bootstrap is free: headroom under any rule")
-	assert.True(t, b.Headroom("sub", rule), "asking takes nothing")
-	assert.True(t, b.Admit("sub", rule).Bootstrap)
-	assert.Equal(t, t0, b.Status("sub").Bootstrap)
-	assert.False(t, b.Headroom("sub", rule), "taken: the next waits")
-	assert.False(t, b.Admit("sub", rule).Bootstrap)
-
-	c.add(15*time.Minute - time.Second)
-	assert.False(t, b.Headroom("sub", core.BudgetRule{}))
-	c.add(time.Second)
-	assert.True(t, b.Headroom("sub", core.BudgetRule{}), "one per stale limit")
-	assert.Empty(t, n.faults, "unknown is no fault")
+	for range 3 {
+		require.True(t, b.Headroom("sub", rule))
+		require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("sub", rule))
+	}
+	require.Zero(t, b.Status("sub").Bootstrap)
+	require.NoError(t, b.Report("sub", reported(0, 0)))
+	require.False(t, b.Headroom("sub", rule))
+	require.False(t, b.Admit("sub", rule).Allowed)
 }
 
-// A reported figure gates as a read one does, by each agent's rule; an
-// account whose figure is known takes no bootstrap.
+func TestUnsupportedReaderFailsOpenAcrossRestart(t *testing.T) {
+	c := &clock{now: t0}
+	path := filepath.Join(t.TempDir(), "figures")
+	a := metered("work")
+	a.WorkspaceID = "one"
+	open := func() *Book {
+		return New([]config.Account{a}, func(config.Account) (Reader, error) { return nil, ErrReported }, WithClock(c.Now), WithFigures(path))
+	}
+	b := open()
+	b.ReportUnsupportedWindows("work", "one", c.Now())
+	rule := core.BudgetRule{Floor: 10}
+	b = open()
+	require.Contains(t, b.Status("work").Unknown, "unsupported")
+	require.Zero(t, b.Status("work").ReadAt)
+	for range 3 {
+		require.True(t, b.Headroom("work", rule))
+		require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("work", rule))
+	}
+	c.add(time.Second)
+	b.ReportWorkspace("work", "one", fig(10, 80), c.Now())
+	require.False(t, b.Admit("work", rule).Allowed)
+	c.add(time.Second)
+	b.ReportUnsupportedWindows("work", "one", c.Now())
+	require.False(t, open().Headroom("work", rule))
+}
+
 func TestAReportedFigureGatesByTheAgentsRule(t *testing.T) {
 	c := &clock{now: t0}
 	b, _ := reportedBook(t, "", c)
@@ -161,7 +171,7 @@ func TestCallsWithNoLimitsAreAFault(t *testing.T) {
 	assert.Equal(t, Fault, s.State)
 	assert.Equal(t, noLimits, s.Fault)
 	assert.Equal(t, []string{"sub: " + noLimits}, n.faults)
-	assert.False(t, b.Headroom("sub", core.BudgetRule{}), "a fault takes no bootstrap")
+	assert.True(t, b.Headroom("sub", core.BudgetRule{}))
 	assert.False(t, b.Admit("sub", core.BudgetRule{}).Bootstrap)
 	require.NoError(t, b.Report("sub", Report{Called: true}))
 	assert.Len(t, n.faults, 1, "told once")
@@ -303,7 +313,7 @@ func TestWorkspaceObservationLifetime(t *testing.T) {
 	require.Equal(t, Unknown, b.Status("work").State)
 }
 
-func TestUnknownAllowanceReservationSurvivesRestart(t *testing.T) {
+func TestStaleAllowanceReservationSurvivesRestart(t *testing.T) {
 	c := &clock{now: t0}
 	path := filepath.Join(t.TempDir(), "figures.json")
 	open := func(workspace string) *Book {
@@ -313,6 +323,10 @@ func TestUnknownAllowanceReservationSurvivesRestart(t *testing.T) {
 	}
 	b := open("one")
 	rule := core.BudgetRule{}
+	b.ReportWorkspace("work", "one", fig(80, 40), c.Now())
+	b.ReportWorkspace("other", "two", fig(80, 40), c.Now())
+	c.add(2 * time.Hour)
+	probeAt := c.Now()
 	results := make(chan core.BudgetAdmission, 16)
 	for range cap(results) {
 		go func() { results <- b.Admit("work", rule) }()
@@ -333,8 +347,8 @@ func TestUnknownAllowanceReservationSurvivesRestart(t *testing.T) {
 	b = open("one")
 	s := b.Status("work")
 	require.Equal(t, Unknown, s.State)
-	require.True(t, s.ReadAt.IsZero())
-	require.True(t, t0.Equal(s.Bootstrap))
+	require.True(t, t0.Equal(s.ReadAt))
+	require.True(t, probeAt.Equal(s.Bootstrap))
 	require.False(t, b.Admit("work", rule).Allowed)
 	require.True(t, b.Admit("other", rule).Allowed)
 	c.add(time.Second)
@@ -347,7 +361,7 @@ func TestUnknownAllowanceReservationSurvivesRestart(t *testing.T) {
 	require.True(t, c.Now().Equal(b.Status("work").Bootstrap))
 	b = open("three")
 	require.True(t, b.Status("work").Bootstrap.IsZero())
-	require.True(t, b.Admit("work", rule).Bootstrap)
+	require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("work", rule))
 	require.False(t, b.Admit("other", rule).Allowed)
 }
 
@@ -356,6 +370,8 @@ func TestBootstrapSaveFailureHoldsDispatchUntilStorageRecovers(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	path := filepath.Join(dir, "figures.json")
 	b := restarted(t, path, c)
+	require.NoError(t, b.Report("sub", reported(80, 40)))
+	c.add(time.Hour)
 	rule := core.BudgetRule{}
 	require.True(t, b.Headroom("sub", rule))
 	require.False(t, b.Admit("sub", rule).Allowed)
