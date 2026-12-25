@@ -15,6 +15,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 )
 
 const stuckAgent = `sh -c "echo please log in to continue; exec cat"`
@@ -172,4 +173,32 @@ func TestATasksOneOffHasEndOnly(t *testing.T) {
 		assert.NoError(t, refuseOneOff("t1", launched, verb), "an agent the operator launched is "+verb)
 		assert.NoError(t, refuseOneOff("bee", registry.AgentView{}, verb), "a configured one too")
 	}
+}
+
+type restartProbe struct {
+	core.SessionControl
+	events []string
+}
+
+func (*restartProbe) Alive(context.Context, string) bool { return true }
+func (s *restartProbe) Kill(_ context.Context, p core.Profile) error {
+	s.events = append(s.events, "kill "+p.Name)
+	return nil
+}
+func (s *restartProbe) Stop(name string) { s.events = append(s.events, "stop following "+name) }
+func (s *restartProbe) Launch(_ context.Context, p core.Profile) error {
+	s.events = append(s.events, "launch "+p.Name)
+	return nil
+}
+
+func TestRestartSessionForOneOff(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "task-1"}, registry.TempInfo{OneOff: true}))
+	require.NoError(t, reg.SetState("task-1", core.Running))
+	probe := &restartProbe{}
+	l := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
+	require.ErrorIs(t, l.Restart(t.Context(), "task-1"), errTemporaryAgent)
+	require.Empty(t, probe.events)
+	require.NoError(t, l.restartSession(t.Context(), "task-1"))
+	assert.Equal(t, []string{"kill task-1", "stop following task-1", "launch task-1"}, probe.events)
 }

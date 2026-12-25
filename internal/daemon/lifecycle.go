@@ -99,9 +99,13 @@ func (l lifecycle) restart(ctx context.Context, p core.Profile) error {
 	if err := l.stop(ctx, p); err != nil {
 		return fmt.Errorf("restarting %q: stopping it failed, so it was not started again: %w", p.Name, err)
 	}
-	// stop installs any pending profile. Start from that profile so the
-	// confinement plane places the folders granted by the current tags.
-	if err := l.Start(ctx, p.Name); err != nil {
+	// Stop installs any pending profile. Internal session restarts also
+	// support one-offs, so only public commands check refuseOneOff.
+	current, _, err := l.find(p.Name)
+	if err == nil {
+		_, err = l.router.Ensure(ctx, current)
+	}
+	if err != nil {
 		return fmt.Errorf("restarting %q: it was stopped, then starting it again failed: %w", p.Name, err)
 	}
 	return nil
