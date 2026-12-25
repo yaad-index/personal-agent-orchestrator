@@ -17,6 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -54,6 +57,27 @@ while IFS= read -r line; do
   printf '{"type":"assistant","uuid":"a%s","message":{"role":"assistant","content":[{"type":"text","text":"echo: %s"}]}}\n' "$n" "$line" >> "$TRANSCRIPT"
 done
 `
+
+// storedPathBackend is the claude-code adapter for a test node whose fake agent
+// writes the transcript at the path its profile stores; a profile with none has it
+// derived from the agent's home, as the backend does.
+type storedPathBackend struct{ claudecode.Adapter }
+
+func (storedPathBackend) TranscriptDir(home string, p core.Profile) string {
+	if p.Transcript.Path != "" {
+		return p.Transcript.Path
+	}
+	return claudecode.TranscriptDir(home, p)
+}
+
+func testBackends() backend.Table {
+	t := backend.Table{}
+	for k, v := range backends.Table() {
+		t[k] = v
+	}
+	t[claudecode.Name] = storedPathBackend{}
+	return t
+}
 
 type node struct {
 	dir        string
@@ -199,7 +223,7 @@ func (n *node) runAt(t *testing.T, addr string) {
 		if o.Self != "" {
 			o.Unsandboxed = false
 		}
-		done <- Run(ctx, n.cfg, n.token, o)
+		done <- run(ctx, n.cfg, n.token, o, testBackends())
 	}()
 
 	// Stream from the start: the test goes on once the server has taken the

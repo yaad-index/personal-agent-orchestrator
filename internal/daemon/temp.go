@@ -21,15 +21,48 @@ import (
 
 // locate is the recipe.Locator for this node.
 func (nb nodeBackends) locate(format string, p core.Profile) (string, bool) {
+	path, ok, err := nb.locateIn(format, p)
+	return path, ok && err == nil
+}
+
+// locateIn is locate that tells a failed home lookup from a format with no
+// locator: ok is false only when no locator is registered for the format.
+func (nb nodeBackends) locateIn(format string, p core.Profile) (path string, ok bool, err error) {
 	f, ok := nb.locators[format]
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", false
+		return "", true, err
 	}
-	return f(home, p), true
+	return f(home, p), true, nil
+}
+
+// resolveTranscript returns p with its transcript path derived from the
+// backend and the agent's assigned home and workdir, the place the harness
+// writes, so a stored path that is blank, or that points at a location the
+// harness no longer writes to (the old shared home), never decides where pao
+// reads (#843). A profile with no workdir keeps a stored path the backend's own
+// checks accept. A path that cannot be resolved is an error: the agent is not
+// started or taken back, rather than run with no delivery.
+func (nb nodeBackends) resolveTranscript(p core.Profile) (core.Profile, error) {
+	if p.Workdir != "" {
+		if path, ok, err := nb.locateIn(p.Transcript.Format, p); ok {
+			if err != nil {
+				return p, fmt.Errorf("agent %q: its transcript path cannot be resolved, the home directory is unknown: %w", p.Name, err)
+			}
+			if path == "" {
+				return p, fmt.Errorf("agent %q: the backend cannot resolve where its %q transcript is written", p.Name, p.Transcript.Format)
+			}
+			p.Transcript.Path = path
+			return p, nil
+		}
+	}
+	if p.Transcript.Path == "" {
+		return p, fmt.Errorf("agent %q: its transcript path cannot be resolved: set a workdir so it can be derived from the agent's home", p.Name)
+	}
+	return p, nil
 }
 
 // checkProfile refuses a profile this node has no reader for.

@@ -88,7 +88,7 @@ Choose **New agent** and select that template. Leave the working directory blank
 
 If you supply a workdir for patches or shell commands, create it before launch. Use its real absolute path without symlinks. Keep it separate from `$HOME/.pao.codex` and its contents. The home directory itself contains that private state, so choose a project subdirectory instead.
 
-Pao derives the transcript directory from the working directory and binds it to the agent name. Omit `transcript.path` to use that location.
+Pao derives the transcript directory from the working directory and binds it to the agent name. Omit `transcript.path` to use that location. When an agent has a `workdir`, pao derives the location from the agent's own home and workdir every time it launches the agent or takes it back after a restart, so a stored path that is blank, or that points at the old shared `~/.claude` home, never decides where replies are read from. An agent whose transcript location cannot be resolved (no `workdir` and no usable `transcript.path`) is not started or taken back; the error says so.
 
 For the API template supply `OPENAI_API_KEY` to the agent. For [secret injection](tasks.md), set `inject.hosts` to `[api.openai.com]` and `inject.env` to `OPENAI_API_KEY`, and match the agent's tags. Allow egress to that host.
 

@@ -51,7 +51,7 @@ func TestRuntimeLaunchAndAdoption(t *testing.T) {
 		output:   probe,
 		skills:   func(_ context.Context, p core.Profile) { probe.events = append(probe.events, "skills "+p.Name) },
 	}
-	p := core.Profile{Name: "a", Backend: "test", Startup: core.Startup{ReadyPattern: "ready", ReadyTimeout: time.Second}}
+	p := core.Profile{Name: "a", Backend: "test", Workdir: "/work/a", Startup: core.Startup{ReadyPattern: "ready", ReadyTimeout: time.Second}}
 	p.Transcript.Format = "claude-code"
 	require.ErrorContains(t, rt.Launch(ctx, p), "unknown transcript format")
 	require.Empty(t, probe.events)

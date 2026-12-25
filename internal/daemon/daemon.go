@@ -691,8 +691,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	streams := &streamControl{
-		formats: formats,
-		layer:   layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
+		formats: formats, resolve: nb.resolveTranscript,
+		layer: layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
 		owners: func() *owners { o := ownersOf(cfg); return &o }(),
 		send: func(ctx context.Context, agent string, m core.Message) error {
 			_, err := layer.Send(ctx, agent, m)
@@ -833,6 +833,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	watch := newWatcher(reg, opts.MirrorPoll)
 	watch.auth = auth
 	watch.formats = formats
+	watch.resolve = nb.resolveTranscript
 	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch, owners: ownersOf(cfg)}
 	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured, userIn(reg))
 	if err != nil {
@@ -1108,6 +1109,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		tokens:   tokens,
 		files:    tokenFiles,
 		follow:   rt.Output(),
+		resolve:  nb.resolveTranscript,
 		running:  reg.Adopt,
 		egress:   egressPl,
 	}.adopt(ctx, cfg.Profiles)

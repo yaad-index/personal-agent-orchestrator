@@ -160,6 +160,8 @@ func (b bindings) Unbind(agent string) {
 // rendered, and carries a viewer's pause, resume and backtrack.
 type streamControl struct {
 	formats transcriptReaders
+	// resolve derives the transcript path an agent is read at; nil keeps the stored one.
+	resolve func(core.Profile) (core.Profile, error)
 	layer   *comm.Layer
 	reg     *registry.Registry
 	views   *views
@@ -368,6 +370,14 @@ func (c *streamControl) Backtrack(ctx context.Context, agent, viewer string, lev
 	rd, ok := c.formats.lookup(p.Transcript.Format)
 	if !ok {
 		return fmt.Errorf("%w: agent %q has no transcript format this node reads", temp.ErrBadRequest, agent)
+	}
+	if c.resolve != nil {
+		rp, err := c.resolve(p)
+		if err != nil {
+			slog.Warn("transcript path could not be resolved, not replaying", "agent", agent, "error", err)
+			return fmt.Errorf("%w: agent %q: %v", temp.ErrNotFound, agent, err)
+		}
+		p = rp
 	}
 	all, err := mirror.Replay(expandPath(p.Transcript.Path), rd)
 	if err != nil {

@@ -188,11 +188,23 @@ func (ld Loader) LoadTemplates(dir string) (Templates, error) {
 // transcript and no workdir unchanged. Use a single alphanumeric path
 // component so backends that fold punctuation keep distinct transcripts.
 func (ld Loader) resolveHome(o Orchestrator, p *core.Profile) error {
-	if p.Transcript.Path != "" {
-		return nil
-	}
 	tr, ok := ld.Drivers()[p.Backend].(backend.Transcripter)
 	if !ok || tr.TranscriptFormat() != p.Transcript.Format {
+		return nil
+	}
+	if p.Transcript.Path != "" {
+		// A stored path under the user's shared Claude Code home is where the
+		// harness no longer writes: derive the agent's own path in its place when
+		// it has a clean absolute workdir. Otherwise keep it, so the backend's
+		// check refuses it rather than pao reading the shared home.
+		if p.Workdir == "" || !filepath.IsAbs(p.Workdir) || filepath.Clean(p.Workdir) != p.Workdir {
+			return nil
+		}
+		home, err := os.UserHomeDir()
+		if err != nil || !underSharedHome(home, p.Transcript.Path) {
+			return nil
+		}
+		p.Transcript.Path = tr.TranscriptDir(home, *p)
 		return nil
 	}
 	if p.Workdir == "" {
@@ -212,6 +224,13 @@ func (ld Loader) resolveHome(o Orchestrator, p *core.Profile) error {
 	}
 	p.Transcript.Path = tr.TranscriptDir(home, *p)
 	return nil
+}
+
+// underSharedHome reports whether path is inside the user's own Claude Code
+// projects directory.
+func underSharedHome(home, path string) bool {
+	rel, err := filepath.Rel(filepath.Join(home, ".claude", "projects"), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ParseAgent reads an agent's file and resolves it over its template, checked

@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -282,4 +283,30 @@ transcript:
 	tmpl.Startup.Command = "codex"
 	require.ErrorContains(t, CheckBackend(tmpl, o), "workspace_id")
 	require.ErrorContains(t, CheckBackend(core.Profile{Backend: "claude-code", Account: "work"}, o), "workspace_id")
+}
+
+// An agent file whose stored transcript path is under the user's shared Claude
+// Code home is given its own derived path before the backend check, and is
+// still refused when no clean absolute workdir allows deriving one.
+func TestAStoredPathInTheSharedHomeIsDerivedAtParse(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	templates := Templates{"cc": {Backend: "claude-code", Startup: core.Startup{Command: "run", ReadyPattern: "ready", ReadyTimeout: 60e9}, Transcript: core.Transcript{Format: "claude-code"}}}
+	shared := filepath.Join(home, ".claude", "projects", "-srv-wd")
+	parse := func(workdir string) (core.Profile, error) {
+		body := "name: a\nprofile: cc\nuser: alice\ntags: [alice]\ntranscript:\n  path: " + shared + "\n"
+		if workdir != "" {
+			body += "workdir: " + workdir + "\n"
+		}
+		return ParseAgent([]byte(body), templates, Orchestrator{})
+	}
+	p, err := parse("/srv/wd")
+	require.NoError(t, err)
+	assert.NotEqual(t, shared, p.Transcript.Path)
+	assert.Equal(t, claudecode.TranscriptDir(home, p), p.Transcript.Path)
+
+	_, err = parse("")
+	require.ErrorContains(t, err, "user's own Claude Code home")
+	_, err = parse("srv/relative")
+	require.Error(t, err)
 }
