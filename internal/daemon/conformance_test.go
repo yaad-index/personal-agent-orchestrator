@@ -685,3 +685,61 @@ func writeCodexFixture(t *testing.T, dir, cli string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "codex"), []byte(cli), 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "codex-code-mode-host"), []byte("#!/bin/sh\nexit 1\n"), 0700))
 }
+
+// A saved profile takes effect during restart, after the old session stops.
+// Exercise the actual namespace and writer claim, not just the registry view.
+func TestRestartAppliesSavedMountTags(t *testing.T) {
+	confine, ok := confining(t)
+	if !ok {
+		t.Skip("requires user namespaces")
+	}
+	home, project, bin := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("OPENAI_API_KEY", "synthetic")
+	require.NoError(t, os.WriteFile(filepath.Join(project, "marker"), nil, 0600))
+	probe := `if test -f mounted/marker; then
+  echo "$PAO_AGENT" >> mounted/visits
+fi
+`
+	writeCodexFixture(t, bin, strings.Replace(rolloutCLI, `cd "$CODEX_HOME"`, probe+`cd "$CODEX_HOME"`, 1))
+	n := startNodeWith(t, map[string]string{"seed": ""}, func(dir, _ string, cfg *config.Config) {
+		o := &cfg.Orchestrator
+		o.ProfilesDir = filepath.Join(dir, "profiles")
+		o.AgentsDir = filepath.Join(dir, "agents")
+		require.NoError(t, os.MkdirAll(o.ProfilesDir, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(o.ProfilesDir, "cx.yaml"), []byte(`backend: codex
+inherit: [instructions, mcp, settings, skills]
+startup:
+  command: codex --sandbox workspace-write --enable shell_tool
+  ready_pattern: READY>
+  ready_timeout: 4s
+transcript:
+  format: codex
+`), 0600))
+		o.Tags = map[string]config.Bundle{"home-rw": {Mounts: []config.TagMount{{Folder: project, Mode: config.MountReadWrite, At: "mounted"}}}}
+	}, confine)
+	ctx := t.Context()
+	plain := "name: north\nuser: alice\nprofile: cx\ntags: [team, alice]\nmode: auto\n"
+	tagged := strings.Replace(plain, "[team, alice]", "[team, alice, home-rw]", 1)
+	_, err := n.client.CreateProfile(ctx, plain)
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "north", "start"))
+	visits := filepath.Join(project, "visits")
+	require.NoFileExists(t, visits)
+	_, err = n.client.SaveProfile(ctx, "north.yaml", tagged)
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "north", "restart"))
+	got, err := os.ReadFile(visits)
+	require.NoError(t, err)
+	require.Equal(t, "north\n", string(got))
+	_, err = n.client.SaveProfile(ctx, "north.yaml", plain)
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "north", "restart"))
+	_, err = n.client.CreateProfile(ctx, strings.Replace(tagged, "north", "south", 1))
+	require.NoError(t, err)
+	require.NoError(t, n.client.AgentAction(ctx, "south", "start"))
+	got, err = os.ReadFile(visits)
+	require.NoError(t, err)
+	require.Equal(t, "north\nsouth\n", string(got))
+}
