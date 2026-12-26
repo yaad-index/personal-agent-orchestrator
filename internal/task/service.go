@@ -418,6 +418,7 @@ func (s *Service) report(ctx context.Context, who access.Subject, id string, r R
 	}
 	// Only a successful report can bind a turn. A later report, even
 	// a repeated running status, supersedes the earlier one.
+	t.Interrupted = false
 	if t.Status == Running {
 		t.ReportTurn = r.Turn
 	}
@@ -864,6 +865,7 @@ func (s *Service) NoteInterruption(agent, key string) error {
 	if match == nil {
 		return nil
 	}
+	match.Interrupted = true
 	match.add(LogEntry{At: s.now(), By: Pao, Kind: EntryLog, Text: "The turn that reported on this task ended in error. Check completed work before retrying."})
 	if err := s.Store.Put(FolderOpen, *match); err != nil {
 		return err

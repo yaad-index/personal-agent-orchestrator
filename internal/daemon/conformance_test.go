@@ -478,7 +478,7 @@ func checkReportedFailure(t *testing.T, offline bool) {
 	}
 	require.Eventually(t, func() bool {
 		got, _, err := store.Get(id)
-		return err == nil && got.Status == task.Running && len(got.Log) == len(before.Log)+1 && strings.Contains(got.Log[len(before.Log)].Text, "ended in error")
+		return err == nil && got.Status == task.Running && got.Interrupted && len(got.Log) == len(before.Log)+1 && strings.Contains(got.Log[len(before.Log)].Text, "ended in error")
 	}, 5*time.Second, 50*time.Millisecond)
 }
 

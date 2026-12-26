@@ -219,7 +219,11 @@ func (c TasksListCmd) run(w io.Writer) error {
 		if assignee == "" {
 			assignee = "-"
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Folder, t.Status, strings.Join(t.Tags, ","), assignee, t.Title); err != nil {
+		status := string(t.Status)
+		if t.Interrupted {
+			status += " (interrupted)"
+		}
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Folder, status, strings.Join(t.Tags, ","), assignee, t.Title); err != nil {
 			return err
 		}
 	}
@@ -259,6 +263,9 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 	line("id", t.ID)
 	line("title", t.Title)
 	line("status", string(t.Status))
+	if t.Interrupted {
+		line("turn", "interrupted; check completed work before retrying")
+	}
 	line("folder", t.Folder)
 	line("tags", strings.Join(t.Tags, ", "))
 	line("owner", t.Owner)

@@ -173,3 +173,24 @@ func TestTasksCreateSendsADraftWithOnlyADescription(t *testing.T) {
 	err := TasksCreateCmd{NodeFlags: s.flags(t), Description: "An idea."}.run(&out)
 	assert.ErrorContains(t, err, "--title, --done and --tag are required, but on a --draft")
 }
+
+func TestTasksShowInterruptedTurn(t *testing.T) {
+	job := sampleTask
+	job.Status = task.Running
+	job.Interrupted = true
+	job.ReportTurn = "private-key"
+	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/tasks" {
+			writeJSON(w, 200, []local.TaskJSON{job})
+			return
+		}
+		writeJSON(w, 200, job)
+	})
+	var out bytes.Buffer
+	require.NoError(t, TasksListCmd{NodeFlags: s.flags(t)}.run(&out))
+	assert.Contains(t, out.String(), "running (interrupted)")
+	out.Reset()
+	require.NoError(t, TasksShowCmd{NodeFlags: s.flags(t), ID: job.ID}.run(&out))
+	assert.Contains(t, out.String(), "interrupted; check completed work")
+	assert.NotContains(t, out.String(), job.ReportTurn)
+}

@@ -453,7 +453,9 @@ func (d *Dispatcher) assigneeGone(ctx context.Context, t Task) bool {
 func (d *Dispatcher) attemptFailed(ctx context.Context, id, gone, why string) (int, bool) {
 	d.Svc.mu.Lock()
 	t, _, err := d.Svc.Store.Get(id)
-	if err != nil || t.stopped() || t.Assignee != gone {
+	// An interrupted turn may have committed edits. Recheck under the lock
+	// in case the notice arrived while probing liveness.
+	if err != nil || t.stopped() || t.Interrupted || t.Assignee != gone {
 		d.Svc.mu.Unlock()
 		return 0, false
 	}

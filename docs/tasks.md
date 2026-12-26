@@ -23,6 +23,24 @@ Agents create, read and report on tasks over pao's MCP tools: `create_task`, `li
 
 In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; one no agent or recipe here carries is marked, since nothing would run it. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
 
+## Recovering an interrupted turn
+
+`pao tasks list` shows `running (interrupted)` when a terminal error matches
+exactly one current running report from the same assignee, session and turn.
+`pao tasks show <id>` shows the warning and history. The task API keeps
+`status` at `running` and adds `interrupted: true`. The flag survives a
+restart, comments and log truncation. An unrelated chat failure or an
+ambiguous match cannot set it. A missing warning does not prove success.
+
+Inspect the pane, files and external effects before asking the assignee
+to continue. Restore access if needed. Ask it to verify completed steps
+and report on the same task ID. A new accepted report clears the flag.
+When a flagged one-off disappears or stops responding, pao holds the task
+without spending a retry or sending the brief again. If the agent cannot
+continue, record what remains in the task description before explicitly
+releasing it for another run, or cancel it. A release can repeat effects
+if the brief still asks for work already completed.
+
 ## Commenting on, editing and releasing a task
 
 Whoever may cancel a task may also comment on it, edit it or release it while it is not over: its owner, you, and an agent with a task-admin tag for a task in its view (ADR-0072).
@@ -260,9 +278,9 @@ pao triggers remove weekly-report
 - pao checks schedules about once a minute, so a firing may come a minute or two late. Exact-time work belongs to the system's own scheduler. A trigger whose times were missed while pao was down fires once at start, for the latest of them.
 - Every firing makes its task, even while an earlier task of the same trigger is not over; nothing is refused. A trigger's tasks run one at a time, in the order they were made (a higher priority first, as for every task): the next is dispatched once the one before it is done, failed or canceled. A task waiting its turn stays open, and its log says which task it waits for.
 - A task whose one-off asks you a question (an approval, or a menu on its screen put to you) gives up its turn at once, so the trigger's next task goes on. The one-off is kept, waiting in the call that asked: your answer reaches it, and the task carries on beside the next one, without taking the turn back. Its log says it gave the turn up. The question still times out after `gate.ask_timeout`, as every question does. If the one-off holds a read-write folder, from its tags, that the next task's one-off would also need, and one of them may hold it only alone, the next task waits for it and you are told once.
-- A task whose one-off stops answering is given back: with no question of its waiting on you, no call of its running, and nothing written by it or sent to it for `tasks.unresponsive_after` (10 minutes by default; at least 1 minute), the one-off is removed and the task is dispatched afresh. A long command is a call running, so it is never taken as silence. Time spent waiting on your answer is not silence either: the interval starts afresh once the question is answered, denied or times out. After pao restarts, a one-off it takes back is read up from its transcript first, so a call it started before the restart still counts as running. Agents you configured are never given back this way.
+- Unless [interrupted](#recovering-an-interrupted-turn), a task whose one-off stops answering is given back: with no question of its waiting on you, no call of its running, and nothing written by it or sent to it for `tasks.unresponsive_after` (10 minutes by default; at least 1 minute), the one-off is removed and the task is dispatched afresh. A long command is a call running, so it is never taken as silence. Time spent waiting on your answer is not silence either: the interval starts afresh once the question is answered, denied or times out. After pao restarts, a one-off it takes back is read up from its transcript first, so a call it started before the restart still counts as running. Agents you configured are never given back this way.
 - A task never fails only because nothing can run it yet. While a folder it needs is held read-write by another agent, no agent carrying its tags is ready, or the account of a recipe that carries its tags has no budget headroom, the task stays open, its log says what it waits for, and pao keeps trying, with no limit on the tries and no backoff. Each pass walks the open tasks oldest first (a higher priority first) and dispatches each one that can go now, skipping the ones that cannot; a skipped task is looked at again on the next pass in its place. So a waiting task is never pushed out by a growing timer, and the oldest one takes a folder on the first pass after it is free. One-off starts that could hold the same read-write folder begin in that order, one after another; a start with no folder in common begins at once, and a task canceled while it waits its turn is never started. Only a real failure fails a task: its one-off starting and erroring, or failing to come up.
-- A task whose one-off cannot be started for any other reason, or is not ready in time, is tried again after five minutes; one whose one-off goes away or stops answering while it holds the task is released and dispatched afresh. Each counts as an attempt: after three, the task fails, its owner is told why, and the trigger's next task goes on.
+- A task whose one-off cannot be started for any other reason, or is not ready in time, is tried again after five minutes; one whose one-off goes away or stops answering while it holds the task is released and dispatched afresh unless flagged as interrupted. Each counts as an attempt: after three, the task fails, its owner is told why, and the trigger's next task goes on.
 - The owner must hold every tag of the task when the trigger is set, and again each time it fires. If the owner has lost one, the trigger is paused, it makes no task, and the operator is told. `pao triggers resume` makes it active again once the tag is held; the times it missed while paused are not fired.
 - A payload given when firing is put in the task's description, as text to read. It changes nothing else about the task.
 - Removing a trigger leaves the tasks it made as they are.
