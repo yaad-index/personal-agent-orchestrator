@@ -474,7 +474,7 @@ func TestKillStopsThenHarvestsThenDestroysThenUnregisters(t *testing.T) {
 	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a", "kill:tmp-a", "stop-follow:tmp-a", "unbind:tmp-a"}, e.ev.all())
 	assert.Equal(t, "operator", res.Harvest.Requester)
 	assert.Equal(t, []string(nil), res.Harvest.Tags)
-	assert.Equal(t, "researcher", res.Harvest.Recipe, "the harvest records the profile the agent was spawned from")
+	assert.Equal(t, "researcher", res.Harvest.Profile, "the harvest records the profile the agent was spawned from")
 }
 
 func TestKillReportsTheHarvestToWhoeverAsked(t *testing.T) {

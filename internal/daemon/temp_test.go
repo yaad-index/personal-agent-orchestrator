@@ -408,12 +408,12 @@ func nodeAgent(t *testing.T, n *node, name string) (local.NodeAgentJSON, bool) {
 // A launch seeded from the latest harvest of its profile continues it, through
 // the operator's own surface: the harvest is listed for the profile, becomes
 // the new agent's working directory, and the agent is told so (ADR-0089).
-func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
+func TestASeededLaunchContinuesTheLatestHarvestOfItsProfile(t *testing.T) {
 	writer := strings.Replace(goodRecipe("writer"), "backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1)
 	n := startTempNode(t, map[string]string{"writer": writer, "fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 
-	_, err := n.client.Spawn(ctx, "writer", "tmp-a", "")
+	_, err := n.client.Spawn(ctx, "writer", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	_, err = n.client.Post(ctx, "human", "one", "name", "tmp-a")
 	require.NoError(t, err)
@@ -427,12 +427,12 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, hs, 1)
 	assert.Equal(t, res.Harvest.ID, hs[0].ID)
-	assert.Equal(t, "writer", hs[0].Recipe)
+	assert.Equal(t, "writer", hs[0].Profile)
 	none, err := n.client.Lineage(ctx, "fake")
 	require.NoError(t, err)
 	assert.Empty(t, none)
 
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "writer", Name: "tmp-b", Seed: "latest"})
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "writer", Name: "tmp-b", Tags: []string{"team"}, Seed: "latest"})
 	require.NoError(t, err)
 	wd := filepath.Join(n.stateDir, "temp", "tmp-b")
 	b, err := os.ReadFile(filepath.Join(wd, "notes.md"))
@@ -452,6 +452,9 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
 	require.NoError(t, err)
 	_ = n.next(t) // the harvest report
 	assert.Equal(t, res.Harvest.ID, second.Harvest.Seed)
+	assert.Equal(t, "writer", second.Harvest.Profile)
+	assert.Equal(t, "tmp-b", second.Harvest.Agent)
+	assert.Equal(t, []string{"team"}, second.Harvest.Tags)
 	got, err := n.client.Harvest(ctx, second.Harvest.ID)
 	require.NoError(t, err)
 	assert.Equal(t, res.Harvest.ID, got.Seed)

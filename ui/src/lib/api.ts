@@ -702,11 +702,13 @@ export interface Harvest {
   id: string;
   agent: string;
   // the profile the agent was spawned from; absent where it is not known
-  recipe?: string;
+  profile?: string;
+  recipe?: string; // historical provenance
   // the harvest its working directory was made from; fresh, made from its
-  // launchProfile's source; neither, not recorded
+  // profile's source; neither, not recorded
   seed?: string;
   fresh?: boolean;
+  checkout?: string;
   // the operator's name for it
   label?: string;
   tags: string[];

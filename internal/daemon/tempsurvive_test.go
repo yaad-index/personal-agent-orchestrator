@@ -54,7 +54,7 @@ func TestARestartedPaoTakesBackATemporaryAgentAsItWas(t *testing.T) {
 	k, err := n.client.Kill(ctx, "test", false)
 	require.NoError(t, err)
 	assert.True(t, k.Harvest.Complete)
-	assert.Equal(t, "fake", k.Harvest.Recipe)
+	assert.Equal(t, "fake", k.Harvest.Profile)
 	assert.Contains(t, k.Harvest.Tags, "extra")
 	assert.False(t, tmuxHasSession(t, n, "test"))
 	assert.NotContains(t, readRecords(t, n), "test", "its record goes with it")

@@ -257,7 +257,7 @@ func TestSpawnPassesExtraTags(t *testing.T) {
 }
 
 func TestSpawnPassesTheSeedAndALineageIsListedByRecipe(t *testing.T) {
-	f := &fakeTemp{spawnName: "tmp-a", harvests: []harvest.Manifest{{ID: "w-1", Recipe: "writer"}}}
+	f := &fakeTemp{spawnName: "tmp-a", harvests: []harvest.Manifest{{ID: "w-1", Profile: "writer"}}}
 	c, _ := tempServer(t, f)
 	_, err := c.SpawnAs(context.Background(), SpawnRequestJSON{Profile: "writer", Seed: "latest"})
 	require.NoError(t, err)

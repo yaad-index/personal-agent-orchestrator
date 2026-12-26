@@ -33,13 +33,13 @@ func seedNote(m harvest.Manifest, profile string) string {
 // so the agent is never misled about its working directory (ADR-0096 point
 // 3). A harvest of the launch's own profile needs no word.
 func seedOrigin(m harvest.Manifest, profile string) string {
-	switch m.Recipe {
+	switch m.Profile {
 	case profile:
 		return ""
 	case "":
 		return ", a run that records no profile"
 	default:
-		return fmt.Sprintf(", a run of profile %s, not of %s", m.Recipe, profile)
+		return fmt.Sprintf(", a run of profile %s, not of %s", m.Profile, profile)
 	}
 }
 
@@ -92,6 +92,9 @@ func (m *Manager) seedFor(req SpawnRequest, rec launch.Definition) (harvest.Mani
 	if req.Seed == "" {
 		return harvest.Manifest{}, false, nil
 	}
+	if req.OneOff {
+		return harvest.Manifest{}, false, fmt.Errorf("%w: task one-offs must start fresh", ErrBadRequest)
+	}
 	if rec.Instructions == "" {
 		return harvest.Manifest{}, false, fmt.Errorf("%w: profile %q's agents have no instructions file, so a seeded agent could not be told what its working directory continues", ErrBadRequest, rec.Name)
 	}
@@ -113,7 +116,7 @@ func (m *Manager) seedFor(req SpawnRequest, rec launch.Definition) (harvest.Mani
 	}
 	// The operator may seed from any harvest it may read; an agent only from
 	// its profile's lineage (ADR-0096 point 4).
-	if req.Requester.Kind != access.KindOperator && h.Recipe != rec.Name && (h.Recipe != "" || !harvest.GeneratedFrom(h.Agent, rec.Name)) {
+	if req.Requester.Kind != access.KindOperator && !h.InLineage(rec.Name) {
 		return harvest.Manifest{}, false, fmt.Errorf("%w: harvest %s is not of profile %q's lineage", ErrBadRequest, h.ID, rec.Name)
 	}
 	if !h.Complete {

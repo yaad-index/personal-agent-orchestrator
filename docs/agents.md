@@ -242,8 +242,12 @@ Choose `workdir.files` with relative paths, or `workdir.git` with a URL and opti
 
 ### Continuing a harvest
 
+Use `pao harvests list --profile researcher` to inspect the lineage. Run `pao spawn researcher --tag reports --seed latest` to continue its newest complete, readable local harvest. Use a harvest ID in place of `latest` to pin a specific run. Only files carry over. The selected profile supplies the runtime, and the launch tags replace all prior tags.
+
+Historical manifests keep their original provenance. A migrated profile identifies their lineage even if the old name differs. A legacy recipe name alone does not grant access through a profile of the same name. An operator can still specify a readable, complete harvest by ID.
+
 A launch from a profile can continue a harvest of it, instead of starting from the profile's source (ADR-0089). The harvest becomes the new agent's working directory, as the last run left it, `.git` included, and pao writes a block into the agent's instructions file saying which harvest it continues, of which agent, and from when.
-- **Choosing it:** `pao spawn <profile> --seed <harvest>`, or `--seed latest` for the newest complete harvest of the profile; `/pao spawn <profile> [name] --seed <harvest|latest>` in chat; `seed` on the `spawn_agent` tool. On the Agents page and a profile's page, **Starts from** lists the profile's harvests, newest first, with the latest complete one chosen and a fresh directory one choice away. Without a seed, a launch starts fresh, as before.
+- **Choosing it:** `pao spawn <profile> --tag <tag> --seed <harvest>`, or `--seed latest` for the newest complete harvest of the profile; `/pao spawn <profile> [name] --seed <harvest|latest>` in chat; `seed` on the `spawn_agent` tool. On the Agents page and a profile's page, **Starts from** lists the profile's harvests, newest first, with the latest complete one chosen and a fresh directory one choice away. Without a seed, a launch starts fresh, as before.
 - **Which harvests:** those of agents spawned from the profile. A harvest records its profile; one from before it did counts when its agent's name was generated from the profile (`<profile>-` and six hex digits). `pao harvests list --profile <name>` lists them.
 - **Any harvest, for the operator:** the operator may seed a launch from any harvest it may read, of another profile or of none (ADR-0096). **Launch from this** on a harvest's page opens the Agents page's launch form with that harvest chosen; you pick the profile, the name and the channel. The profile decides how the agent runs, its tags and its account; the harvest gives only the files. Those files come with whatever they hold, a `.env` or a token a run left included, so choosing a profile for another profile's harvest is choosing what may read them. The note in the agent's instructions file says which profile the harvest was a run of, or that it records none.
 - **What's refused:** a harvest only in part; one the launcher may not read, which is not found; and, for an agent's launch, one not of its profile's lineage. So is a seed for a profile whose template has no `instructions` file, since the agent couldn't be told.
@@ -272,7 +276,7 @@ workdir:
 ```
 
 The working directory's top then holds only the agent's own files, the instructions file pao writes among them, apart from the repository's own. A checkout needs one. A `dir` must be a clean path inside the working directory, and none of its parts may be hidden (`.pao`, `.git`, `.claude`).
-- **Choosing it:** `pao spawn <profile> --checkout pull/7/head`, or `checkout` in the spawn request. On a task it is an attachment: `pao tasks create --checkout pull/7/head`, `attachments.checkout` in the API, or `checkout` on `create_task`.
+- **Choosing it:** `pao spawn <profile> --checkout pull/7/head`, or `checkout` in the spawn request. On a task it is an attachment: `pao tasks create --profile <profile> --tag <tag> --checkout pull/7/head`, `attachments.checkout` in the API, or `checkout` on `create_task`.
 - **A task with a checkout** runs only on a one-off started for it, never on a running agent, since a running agent's working directory isn't at that ref. Only a profile with a git source can start one. Where none can, the task waits and its log says why.
 - **What's refused:**
   - a checkout that isn't a plain ref: one that starts with `-`, or holds `:`, `+`, `..`, `^`, `~`, `*` or a space;

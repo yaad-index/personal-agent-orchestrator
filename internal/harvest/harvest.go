@@ -64,17 +64,17 @@ type Skip struct {
 type Manifest struct {
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
-	// Recipe is the recipe the agent was spawned from, empty where it is not
-	// known: a harvest from before harvests recorded it, or one a restart left
-	// (ADR-0089).
+	// Profile is the launch profile. Migration may also set it on older runs.
+	Profile string `json:"profile,omitempty"`
+	// Recipe preserves the original provenance of historical manifests.
 	Recipe string `json:"recipe,omitempty"`
 	// Seed is the harvest the agent's working directory was made from, and
-	// Fresh says it was made fresh, from its recipe's source. With neither,
+	// Fresh says it was made fresh, from its profile's source. With neither,
 	// what it was made from was not recorded.
 	Seed  string `json:"seed,omitempty"`
 	Fresh bool   `json:"fresh,omitempty"`
 	// Checkout is the ref a fresh workdir checked out in place of its
-	// recipe's, as a review checks out a pull request's head; empty for none.
+	// profile's, as a review checks out a pull request's head; empty for none.
 	Checkout string   `json:"checkout,omitempty"`
 	Tags     []string `json:"tags"`
 	// Label is the operator's name for the harvest, empty for none. Its id
@@ -178,21 +178,21 @@ func New(root string, a access.Authorizer, opts ...Option) *Store {
 }
 
 // Origin is what an agent's workdir was made from: the harvest Seed, or, when
-// Fresh, its recipe's source. Neither is not known.
+// Fresh, its profile's source. Neither is not known.
 type Origin struct {
 	Seed  string
 	Fresh bool
 	// Checkout is the ref a fresh workdir checked out; empty for its
-	// recipe's own.
+	// profile's own.
 	Checkout string
 }
 
 // Harvest copies the files under workdir into a new harvest of agent, spawned
-// from recipe with its workdir made from origin, and returns its manifest. The copy is staged and renamed into place, so a
+// from profile with its workdir made from origin, and returns its manifest. The copy is staged and renamed into place, so a
 // harvest that fails or is interrupted is never listed. Symbolic links and
 // special files are not followed or copied. The directory is best read once
 // the agent has stopped writing.
-func (s *Store) Harvest(ctx context.Context, agent, recipe string, origin Origin, tags []string, workdir string, requester access.Subject) (Manifest, error) {
+func (s *Store) Harvest(ctx context.Context, agent, profile string, origin Origin, tags []string, workdir string, requester access.Subject) (Manifest, error) {
 	if !idPattern.MatchString(agent) {
 		return Manifest{}, fmt.Errorf("harvest: bad agent name %q", agent)
 	}
@@ -205,7 +205,7 @@ func (s *Store) Harvest(ctx context.Context, agent, recipe string, origin Origin
 		return Manifest{}, err
 	}
 	m := Manifest{
-		ID: id, Agent: agent, Recipe: recipe, Seed: origin.Seed, Fresh: origin.Fresh && origin.Seed == "", Checkout: origin.Checkout, Tags: slices.Clone(tags), Requester: requesterName(requester),
+		ID: id, Agent: agent, Profile: profile, Seed: origin.Seed, Fresh: origin.Fresh && origin.Seed == "", Checkout: origin.Checkout, Tags: slices.Clone(tags), Requester: requesterName(requester),
 		Time: now, Complete: true, Files: []File{},
 	}
 
@@ -423,17 +423,25 @@ func (s *Store) List(who access.Subject) ([]Manifest, error) {
 	return out, nil
 }
 
-// Lineage returns the harvests of agents spawned from recipe that who may
-// read, newest first (ADR-0089): those that record the recipe, and those from
+// InLineage gives an indexed profile precedence over historical provenance.
+// Only runs predating recorded origins use the generated-name rule (ADR-0089).
+// An old recipe name alone cannot establish a profile mapping.
+func (m Manifest) InLineage(profile string) bool {
+	return profile != "" && (m.Profile == profile ||
+		(m.Profile == "" && m.Recipe == "" && GeneratedFrom(m.Agent, profile)))
+}
+
+// Lineage returns the harvests of agents spawned from profile that who may
+// read, newest first (ADR-0089): those that record the profile, and those from
 // before harvests recorded one whose agent has a name generated from it.
-func (s *Store) Lineage(who access.Subject, recipe string) ([]Manifest, error) {
+func (s *Store) Lineage(who access.Subject, profile string) ([]Manifest, error) {
 	all, err := s.List(who)
 	if err != nil {
 		return nil, err
 	}
 	var out []Manifest
 	for _, m := range all {
-		if m.Recipe == recipe || (m.Recipe == "" && GeneratedFrom(m.Agent, recipe)) {
+		if m.InLineage(profile) {
 			out = append(out, m)
 		}
 	}
@@ -441,9 +449,9 @@ func (s *Store) Lineage(who access.Subject, recipe string) ([]Manifest, error) {
 }
 
 // GeneratedFrom reports whether agent is a name pao generates for an agent
-// spawned from recipe: the recipe's name, a dash and six hex digits.
-func GeneratedFrom(agent, recipe string) bool {
-	rest, ok := strings.CutPrefix(agent, recipe+"-")
+// spawned from profile: the profile's name, a dash and six hex digits.
+func GeneratedFrom(agent, profile string) bool {
+	rest, ok := strings.CutPrefix(agent, profile+"-")
 	return ok && generatedSuffix.MatchString(rest)
 }
 

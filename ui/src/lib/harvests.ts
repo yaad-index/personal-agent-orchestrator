@@ -29,7 +29,7 @@ const newestFirst = (a: Harvest, b: Harvest) => b.time.localeCompare(a.time) || 
 export function byLaunchProfile(list: Harvest[], flat = false): LaunchProfileGroup[] {
   const groups = new Map<string, Harvest[]>();
   for (const h of list) {
-    const r = h.recipe ?? "";
+    const r = h.profile ?? "";
     groups.set(r, [...(groups.get(r) ?? []), h]);
   }
   const out: LaunchProfileGroup[] = [];

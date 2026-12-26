@@ -136,7 +136,7 @@ func TestAWorkdirOfARecordedAgentWhoseSessionIsGoneIsHarvestedWithItsTags(t *tes
 	hs, err := e.store.List(access.Operator)
 	require.NoError(t, err)
 	require.Len(t, hs, 1)
-	assert.Equal(t, "researcher", hs[0].Recipe, "its record's profile")
+	assert.Equal(t, "researcher", hs[0].Profile, "its record's profile")
 	assert.Contains(t, hs[0].Tags, "extra", "and its tags, so it is read as its kill's would be")
 	_, ok := reload(t, e.m.Book).get("tmp-a")
 	assert.False(t, ok, "its record is dropped")

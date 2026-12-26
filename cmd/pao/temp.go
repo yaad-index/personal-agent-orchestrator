@@ -39,7 +39,7 @@ type SpawnCmd struct {
 	Tag      []string `help:"A tag for the agent; repeatable. Each must be a tag the operator's grants reach."`
 	User     string   `help:"The person on the node the agent belongs to. Default: the node's owner."`
 	TakeOver bool     `help:"Take the channel from the agent that answers there, until this one ends, when it is put back. Without it, a channel that has an agent refuses the spawn." name:"take-over"`
-	Seed     string   `help:"Make its working directory from a harvest of the profile's (see 'pao harvests'), or 'latest' for the newest one, in place of the profile's source. Default: a fresh one."`
+	Seed     string   `help:"Continue a complete local harvest by ID, or use 'latest' for the newest readable complete harvest of this profile. Omit for a fresh launch."`
 	Checkout string   `help:"Check out this ref of the profile's repository in place of its own: a pull request's head (pull/<n>/head), a branch, a tag or a commit."`
 	Mode     string   `enum:",ask,auto,skip,plan" default:"" help:"Its permission mode: ask, auto, skip or plan (ADR-0094, ADR-0104). Default: none, which is ask unless a tag it carries sets one."`
 }
@@ -256,8 +256,19 @@ func (c HarvestsShowCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "%s\nrequested by %s at %s\n", m.Summary(), m.Requester, m.Time.Format(time.RFC3339))
-	return err
+	if _, err = fmt.Fprintf(w, "%s\nrequested by %s at %s\n", m.Summary(), m.Requester, m.Time.Format(time.RFC3339)); err != nil {
+		return err
+	}
+	for _, field := range []struct{ name, value string }{
+		{"profile", m.Profile}, {"seed", m.Seed}, {"checkout", m.Checkout},
+	} {
+		if field.value != "" {
+			if _, err := fmt.Fprintln(w, field.name, field.value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // HarvestsCatCmd prints one harvested file to standard output.

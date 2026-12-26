@@ -64,7 +64,7 @@ type SpawnRequestJSON struct {
 	Profile string `json:"profile"`
 	Name    string `json:"name"`
 	Channel string `json:"channel"`
-	// Tags are tags for the agent besides its profile's.
+	// Tags are the full tag set for this launch, including when seeded.
 	Tags []string `json:"tags,omitempty"`
 	// User is the person the agent belongs to; empty is the node's owner,
 	// whom the operator acts for (ADR-0078).

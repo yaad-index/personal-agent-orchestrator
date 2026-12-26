@@ -409,25 +409,25 @@ func TestSummary(t *testing.T) {
 	assert.NotContains(t, got, "INCOMPLETE")
 }
 
-// A recipe's lineage is the harvests of agents spawned from it, newest first:
-// those that record the recipe, and older ones, which record none, whose
+// A profile's lineage is the harvests of agents spawned from it, newest first:
+// those that record the profile, and older ones, which record none, whose
 // agent has a name generated from it (ADR-0089). Only those who may read.
-func TestALineageIsTheHarvestsOfOneRecipeTheReaderMayRead(t *testing.T) {
+func TestALineageIsTheHarvestsOfOneProfileTheReaderMayRead(t *testing.T) {
 	wd := workdir(t)
 	write(t, wd, "f", "x", 0o600)
 	clock := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	s, _ := newStore(t, tagReader{agent: "reader", scope: "team"}, WithClock(func() time.Time { clock = clock.Add(time.Minute); return clock }))
-	of := func(agent, recipe string, tags ...string) Manifest {
+	of := func(agent, profile string, tags ...string) Manifest {
 		t.Helper()
-		m, err := s.Harvest(context.Background(), agent, recipe, Origin{}, tags, wd, access.Operator)
+		m, err := s.Harvest(context.Background(), agent, profile, Origin{}, tags, wd, access.Operator)
 		require.NoError(t, err)
 		return m
 	}
 	old := of("writer-0a1b2c", "", "team")
 	named := of("scribe", "writer", "team")
-	of("scribe-old", "", "team")          // no recipe recorded, and no generated name
-	of("writer-0a1b2c", "editor", "team") // another recipe's, though the name looks like writer's
-	of("writer-x-0a1b2c", "", "team")     // a name generated from recipe writer-x
+	of("scribe-old", "", "team")          // no profile recorded, and no generated name
+	of("writer-0a1b2c", "editor", "team") // another profile's, though the name looks like writer's
+	of("writer-x-0a1b2c", "", "team")     // a name generated from profile writer-x
 	of("writerz-0a1b2c", "", "team")
 	hidden := of("writer-ffffff", "writer", "other")
 	latest := of("writer-123abc", "writer", "team")
@@ -442,7 +442,7 @@ func TestALineageIsTheHarvestsOfOneRecipeTheReaderMayRead(t *testing.T) {
 	got, err := s.Lineage(access.Agent("reader"), "writer")
 	require.NoError(t, err)
 	assert.Equal(t, []string{latest.ID, named.ID, old.ID}, ids(got))
-	assert.Equal(t, "writer", got[0].Recipe, "the recipe is recorded")
+	assert.Equal(t, "writer", got[0].Profile, "the profile is recorded")
 
 	got, err = s.Lineage(access.Operator, "writer")
 	require.NoError(t, err)
@@ -453,13 +453,13 @@ func TestALineageIsTheHarvestsOfOneRecipeTheReaderMayRead(t *testing.T) {
 	assert.Empty(t, got)
 }
 
-func TestAGeneratedNameIsTheRecipeADashAndSixHexDigits(t *testing.T) {
+func TestAGeneratedNameIsTheProfileADashAndSixHexDigits(t *testing.T) {
 	assert.True(t, GeneratedFrom("writer-0a1b2c", "writer"))
 	assert.True(t, GeneratedFrom("a-b-0a1b2c", "a-b"))
 	for _, name := range []string{"writer", "writer-", "writer-0a1b2", "writer-0a1b2c3", "writer-0A1B2C", "writer-0a1b2g", "writerx-0a1b2c", "a-b-0a1b2c"} {
 		assert.False(t, GeneratedFrom(name, "writer"), name)
 	}
-	assert.False(t, GeneratedFrom("a-b-0a1b2c", "a"), "recipe a's names have only six hex digits after the dash")
+	assert.False(t, GeneratedFrom("a-b-0a1b2c", "a"), "profile a's names have only six hex digits after the dash")
 }
 
 // A harvest is restored into an empty directory as it was taken: every file,
@@ -658,4 +658,35 @@ func TestRetainAgainKeepsTheFirstCopyReadable(t *testing.T) {
 	got, err := s.ReadTranscript(access.Operator, m.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "first\n", string(got))
+}
+
+func TestHarvestProfileAndHistoricalLineage(t *testing.T) {
+	s, root := newStore(t, nil)
+	m, err := s.Harvest(t.Context(), "writer-123abc", "writer", Origin{Seed: "parent"}, []string{"reports"}, workdir(t), access.Operator)
+	require.NoError(t, err)
+	path := filepath.Join(root, m.ID, "manifest.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"profile"`)
+	assert.NotContains(t, string(data), `"recipe"`)
+
+	// A historical name and even a matching generated name cannot override
+	// an explicit origin. Migration can assign a different profile.
+	m.Profile, m.Recipe = "", "writer"
+	require.NoError(t, writeManifest(path, m))
+	ms, err := s.Lineage(access.Operator, "writer")
+	require.NoError(t, err)
+	assert.Empty(t, ms)
+	old, err := s.Get(access.Operator, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "writer", old.Recipe)
+	old.Profile = "editor"
+	require.NoError(t, writeManifest(path, old))
+	ms, err = s.Lineage(access.Operator, "editor")
+	require.NoError(t, err)
+	require.Len(t, ms, 1)
+	assert.Equal(t, "parent", ms[0].Seed)
+	assert.Equal(t, m.Agent, ms[0].Agent)
+	assert.False(t, ms[0].InLineage("writer"))
+	assert.True(t, ms[0].InLineage("editor"))
 }

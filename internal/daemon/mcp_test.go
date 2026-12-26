@@ -143,11 +143,13 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentOverMCP(t *testing.T) {
 	list := mcpCall[struct {
 		Harvests []struct {
 			ID        string `json:"id"`
+			Profile   string `json:"profile"`
 			Requester string `json:"requester"`
 		} `json:"harvests"`
 	}](t, cs, "list_harvests", nil)
 	require.Len(t, list.Harvests, 1)
 	assert.Equal(t, killed.HarvestID, list.Harvests[0].ID)
+	assert.Equal(t, "fake", list.Harvests[0].Profile)
 	assert.Equal(t, "operator", list.Harvests[0].Requester, "a kill over MCP with the operator's token is the operator's")
 
 	read := mcpCall[struct {

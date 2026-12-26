@@ -143,13 +143,13 @@
       </div>
       <p class="wrap-any font-mono text-xs opacity-60">{h.id}</p>
       <p class="text-sm opacity-80">
-        From {h.agent}{h.recipe ? `, of ${h.recipe}` : ""} · {when(h.time)} · ended by {h.requester}
+        From {h.agent}{h.profile ? `, of ${h.profile}` : ""}{#if h.recipe} (legacy origin {h.recipe}){/if} · {when(h.time)} · ended by {h.requester}
       </p>
       <p class="text-sm opacity-80">
         {#if h.seed}
           Made on top of <a class="d-link" href={"#/harvests/" + encodeURIComponent(h.seed)}>{h.seed}</a>.
         {:else if h.fresh}
-          Made fresh, from its profile's source.
+          Made fresh, from its profile's source.{#if h.checkout} Checked out <code>{h.checkout}</code>.{/if}
         {:else if remote}
           What it was made on top of is not known here: another node holds it.
         {:else}
