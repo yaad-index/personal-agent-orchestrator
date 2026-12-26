@@ -102,7 +102,7 @@ func TestCollectHarvestsAStoppedAgentAndLeavesItAsItIs(t *testing.T) {
 	got, err := e.store.Read(access.Operator, m.ID, "result.txt")
 	require.NoError(t, err)
 	assert.Equal(t, "the answer", string(got))
-	assert.Equal(t, "researcher", m.Recipe)
+	assert.Equal(t, "researcher", m.Profile)
 	assert.FileExists(t, filepath.Join(p.Workdir, "result.txt"), "its home is not removed")
 	_, ok := e.reg.TempOf("tmp-a")
 	assert.True(t, ok, "it is not ended")

@@ -43,7 +43,7 @@
   function label(h: Harvest): string {
     const when = new Date(h.time).toLocaleString();
     const files = `${h.files.length} file${h.files.length === 1 ? "" : "s"}`;
-    const of = h !== foreign ? "" : h.recipe ? `, a run of ${h.recipe}` : ", a run of no profile";
+    const of = h !== foreign ? "" : h.profile ? `, a run of ${h.profile}` : ", a run of no profile";
     return `what ${h.label || h.agent} left${of}, ${when}, ${files}${h.complete ? "" : " (only in part, so not offered)"}`;
   }
 </script>

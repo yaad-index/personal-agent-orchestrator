@@ -233,8 +233,8 @@ func TestSpawnSendsTakeOver(t *testing.T) {
 func TestSpawnSendsTheSeed(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
 	var out bytes.Buffer
-	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r", Seed: "latest"}.run(&out))
-	assert.JSONEq(t, `{"profile":"r","name":"","channel":"","seed":"latest"}`, s.body)
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r", Tag: []string{"reports"}, Seed: "latest"}.run(&out))
+	assert.JSONEq(t, `{"profile":"r","name":"","channel":"","tags":["reports"],"seed":"latest"}`, s.body)
 }
 
 func TestSpawnSendsTheMode(t *testing.T) {
@@ -253,7 +253,7 @@ func TestSpawnSendsTheCheckout(t *testing.T) {
 
 func TestHarvestsListOfALaunchProfileAsksForItsLineage(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, []harvest.Manifest{{ID: "w-1", Agent: "w", Recipe: "writer", Complete: true}})
+		writeJSON(w, 200, []harvest.Manifest{{ID: "w-1", Agent: "w", Profile: "writer", Complete: true}})
 	})
 	var out bytes.Buffer
 	f := s.flags(t)

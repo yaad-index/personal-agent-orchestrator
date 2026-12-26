@@ -57,7 +57,7 @@ func harvestOf(t *testing.T, e *env, agent, profile string, files map[string]str
 // source, and its instructions file says what it continues (ADR-0089).
 func TestASeededLaunchContinuesTheHarvestItIsSeededFrom(t *testing.T) {
 	e := seedEnv(t)
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "writer", Name: "w1", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "writer", Name: "w1", Tags: []string{"previous"}, Requester: access.Operator})
 	require.NoError(t, err)
 	w1 := e.prov.Dir("w1")
 	assert.Equal(t, "hello", readFile(t, filepath.Join(w1, "README.md")), "a fresh launch has its profile's source")
@@ -70,10 +70,12 @@ func TestASeededLaunchContinuesTheHarvestItIsSeededFrom(t *testing.T) {
 	seedFile(t, w1, "CLAUDE.md", "# My own notes\n", 0o600)
 	killed, err := e.m.Kill(context.Background(), KillRequest{Name: "w1", Requester: access.Operator})
 	require.NoError(t, err)
-	assert.Equal(t, "writer", killed.Harvest.Recipe)
+	assert.Equal(t, "writer", killed.Harvest.Profile)
 
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "writer", Name: "w2", Seed: SeedLatest, Requester: access.Operator})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "writer", Name: "w2", Tags: []string{"current"}, Seed: SeedLatest, Requester: access.Operator})
 	require.NoError(t, err)
+	assert.Equal(t, []string{"current"}, p.Tags)
+	assert.Equal(t, "writer", p.TemplateName)
 	assert.Equal(t, "edited by the run", readFile(t, filepath.Join(p.Workdir, "README.md")), "the harvest, not the profile's source")
 	assert.Equal(t, "what I found", readFile(t, filepath.Join(p.Workdir, "notes/day1.md")))
 	assert.Equal(t, "ref: refs/heads/work", readFile(t, filepath.Join(p.Workdir, ".git/HEAD")), ".git included")
@@ -224,4 +226,41 @@ func TestAnAgentSeedsOnlyFromAHarvestItMayReadAndTheGateSeesIt(t *testing.T) {
 	assert.Equal(t, "readable", readFile(t, filepath.Join(p.Workdir, "f")))
 	require.Len(t, e.gate.got, 1)
 	assert.JSONEq(t, `{"profile":"writer","agent":"a","seed":"`+h.ID+`"}`, string(e.gate.got[0].Input))
+}
+
+func TestOneOffCannotBeSeeded(t *testing.T) {
+	e := seedEnv(t)
+	h := harvestOf(t, e, "w", "writer", map[string]string{"notes": "private"})
+	_, err := e.m.Spawn(t.Context(), SpawnRequest{Profile: "writer", Tags: []string{"reports"}, Name: "job", OneOff: true, Seed: h.ID, Requester: access.Operator})
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, "must start fresh")
+	assert.NoDirExists(t, e.prov.Dir("job"))
+}
+
+func TestAReadableLegacyHarvestCanSeedByIDWithoutGrantingLineage(t *testing.T) {
+	root := t.TempDir()
+	e := seedEnv(t, func(e *env) {
+		e.store = harvest.New(root, allowAgents{})
+		e.gate.allow = true
+	})
+	e.m.Auth = allowAgents{}
+	e.m.Carries = carrying("boss", "research")
+	old := harvestOf(t, e, "writer-123abc", "", map[string]string{"notes": "historical"})
+	old.Recipe = "legacy"
+	data, err := json.Marshal(old)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, old.ID, "manifest.json"), data, 0o600))
+
+	req := SpawnRequest{Profile: "writer", Name: "next", Tags: []string{"research"}, Seed: SeedLatest, Requester: access.Operator}
+	_, err = e.m.Spawn(t.Context(), req)
+	require.ErrorIs(t, err, ErrBadRequest)
+	req.Seed, req.Requester = old.ID, access.Agent("boss")
+	_, err = e.m.Spawn(t.Context(), req)
+	require.ErrorContains(t, err, "lineage")
+	req.Requester = access.Operator
+	p, err := e.m.Spawn(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "historical", readFile(t, filepath.Join(p.Workdir, "notes")))
+	assert.Equal(t, []string{"research"}, p.Tags)
+	assert.Equal(t, "writer", p.TemplateName)
 }

@@ -35,7 +35,7 @@
 
   const groups = $derived(
     byLaunchProfile(
-      (list ?? []).filter((h) => matches(filter, [h.id, h.agent, h.recipe, h.label, h.seed, h.requester, ...(h.tags ?? [])])),
+      (list ?? []).filter((h) => matches(filter, [h.id, h.agent, h.profile, h.label, h.seed, h.requester, ...(h.tags ?? [])])),
       filtering,
     ),
   );
@@ -71,7 +71,7 @@
 
   <label class="d-input w-full max-w-xl">
     <span class="opacity-60" aria-hidden="true">⌕</span>
-    <input type="search" class="grow" aria-label="Filter by agent, launchProfile, tag, label or id" placeholder="Filter by agent, launchProfile, tag, label or id" bind:value={filter} />
+    <input type="search" class="grow" aria-label="Filter by agent, profile, tag, label or id" placeholder="Filter by agent, profile, tag, label or id" bind:value={filter} />
   </label>
 
   {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}

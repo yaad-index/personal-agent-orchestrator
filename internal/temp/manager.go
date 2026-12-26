@@ -522,7 +522,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		// The harvest is the workdir, as the run it was taken from left it,
 		// in place of the profile's source (ADR-0089).
 		dir, err = m.Workdirs.Seed(name, func(d string) error {
-			_, err := m.Harvests.Restore(req.Requester, seed.ID, d)
+			seed, err = m.Harvests.Restore(req.Requester, seed.ID, d)
 			return err
 		})
 	} else {

@@ -97,7 +97,7 @@ func (o mcpOps) Kill(ctx context.Context, who access.Subject, name string, endOn
 
 func harvestInfo(m harvest.Manifest, withFiles bool) mcpsrv.HarvestInfo {
 	h := mcpsrv.HarvestInfo{
-		ID: m.ID, Agent: m.Agent, Tags: m.Tags, Requester: m.Requester,
+		ID: m.ID, Agent: m.Agent, Profile: m.Profile, Seed: m.Seed, Checkout: m.Checkout, Tags: m.Tags, Requester: m.Requester,
 		Time: m.Time.Format(time.RFC3339), Complete: m.Complete, Bytes: m.Bytes,
 	}
 	if h.Tags == nil {

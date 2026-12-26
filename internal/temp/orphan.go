@@ -72,7 +72,7 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 	// with no record left its tags with the process that spawned it, so its
 	// harvest is the operator's alone to read.
 	rec, _ := m.Book.get(name)
-	manifest, err := m.Harvests.Harvest(ctx, name, rec.Info.Profile, harvest.Origin{Seed: rec.Info.Seed, Fresh: rec.Info.Fresh}, rec.Profile.Tags, dir, access.Operator)
+	manifest, err := m.Harvests.Harvest(ctx, name, rec.Info.Profile, harvest.Origin{Seed: rec.Info.Seed, Fresh: rec.Info.Fresh, Checkout: rec.Info.Checkout}, rec.Profile.Tags, dir, access.Operator)
 	if err != nil {
 		return harvest.Manifest{}, false, fmt.Errorf("harvest the workdir %s left by a restart (it is kept): %w", dir, err)
 	}
