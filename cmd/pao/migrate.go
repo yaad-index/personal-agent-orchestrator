@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -40,7 +41,9 @@ func (c ConfigMigrateRecipesCmd) run(w io.Writer) error {
 	}
 	rep, err := migrate.Run(migrate.Options{Config: c.Path, RecipesDir: c.RecipesDir, Names: names, Assign: assign, Apply: c.Apply})
 	if rep != nil {
-		printReport(w, rep, c.Apply)
+		if perr := printReport(w, rep, c.Apply); perr != nil {
+			return errors.Join(err, perr)
+		}
 	}
 	return err
 }
@@ -57,31 +60,34 @@ func pairs(in []string, flag string) (map[string]string, error) {
 	return out, nil
 }
 
-func printReport(w io.Writer, r *migrate.Report, apply bool) {
+func printReport(w io.Writer, r *migrate.Report, apply bool) error {
+	var b strings.Builder
 	for _, c := range r.Conversions {
-		fmt.Fprintf(w, "recipe %s -> profile %s (%s)\n", c.Recipe, c.Profile, c.Action)
+		fmt.Fprintf(&b, "recipe %s -> profile %s (%s)\n", c.Recipe, c.Profile, c.Action)
 	}
 	for _, x := range r.Rewrites {
 		switch {
 		case x.Profile != "":
-			fmt.Fprintf(w, "%s %s -> profile %s\n", x.Kind, x.ID, x.Profile)
+			fmt.Fprintf(&b, "%s %s -> profile %s\n", x.Kind, x.ID, x.Profile)
 		default:
-			fmt.Fprintf(w, "%s %s needs a profile (%s)\n", x.Kind, x.ID, strings.Join(x.Candidates, ", "))
+			fmt.Fprintf(&b, "%s %s needs a profile (%s)\n", x.Kind, x.ID, strings.Join(x.Candidates, ", "))
 		}
 	}
-	fmt.Fprintf(w, "harvests: %d attributed to a profile, %d with no known origin left unattributed\n", r.Harvests.Attributed, r.Harvests.Unattributed)
+	fmt.Fprintf(&b, "harvests: %d attributed to a profile, %d with no known origin left unattributed\n", r.Harvests.Attributed, r.Harvests.Unattributed)
 	for _, n := range r.Notes {
-		fmt.Fprintln(w, "note: "+n)
+		fmt.Fprintln(&b, "note: "+n)
 	}
 	for _, p := range r.Problems {
-		fmt.Fprintln(w, "problem: "+p)
+		fmt.Fprintln(&b, "problem: "+p)
 	}
 	switch {
 	case r.Applied:
-		fmt.Fprintf(w, "migrated; the originals and the conversion map are kept in %s (undo with --rollback %s)\n", r.Backup, r.Backup)
+		fmt.Fprintf(&b, "migrated; the originals and the conversion map are kept in %s (undo with --rollback %s)\n", r.Backup, r.Backup)
 	case len(r.Problems) > 0:
-		fmt.Fprintf(w, "%d problem(s): nothing was written\n", len(r.Problems))
+		fmt.Fprintf(&b, "%d problem(s): nothing was written\n", len(r.Problems))
 	case !apply:
-		fmt.Fprintln(w, "planned only: run again with --apply to write it")
+		fmt.Fprintln(&b, "planned only: run again with --apply to write it")
 	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }

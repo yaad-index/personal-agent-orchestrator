@@ -93,9 +93,8 @@ type plan struct {
 	rep    *Report
 	cfg    *config.Config
 	recDir string
-	// profile files to create, and the staged contents of what is rewritten
+	// profile files to create
 	creates []fileWrite
-	rewrite []fileWrite
 	// the trigger and task writes, which go through their stores
 	triggers []trigger.Trigger
 	tasks    []task.Entry
@@ -228,7 +227,7 @@ func validName(s string) bool {
 		return false
 	}
 	for _, c := range s {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
 			return false
 		}
 	}
