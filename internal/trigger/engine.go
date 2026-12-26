@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -105,36 +106,42 @@ func (e *Engine) Pass(ctx context.Context) {
 		if !due {
 			continue
 		}
-		if _, err := e.fire(ctx, t.Name, SignalTime, "", at); err != nil && !errors.Is(err, ErrUnauthorized) && !errors.Is(err, ErrPaused) {
+		if _, err := e.fire(ctx, t.Name, SignalTime, FireInput{}, at); err != nil && !errors.Is(err, ErrUnauthorized) && !errors.Is(err, ErrPaused) {
 			slog.Warn("triggers: a firing failed", "trigger", t.Name, "error", err)
 		}
 	}
 }
 
+// FireInput supplies data for one firing. An empty title uses the template title.
+type FireInput struct {
+	Title   string `json:"title,omitempty"`
+	Payload string `json:"payload,omitempty"`
+}
+
 // Fire fires a trigger by a manual signal, the operator's (ADR-0060 point 2),
 // and returns the task it created.
-func (e *Engine) Fire(ctx context.Context, name, payload string) (task.Task, error) {
-	return e.fire(ctx, name, SignalManual, payload, time.Time{})
+func (e *Engine) Fire(ctx context.Context, name string, in FireInput) (task.Task, error) {
+	return e.fire(ctx, name, SignalManual, in, time.Time{})
 }
 
 // fire fires one trigger. scheduled is the time a time signal was due for, so
 // it is not considered again; zero for a manual signal. A firing that creates
 // no task says why in the trigger's log.
-func (e *Engine) fire(ctx context.Context, name, kind, payload string, scheduled time.Time) (task.Task, error) {
+func (e *Engine) fire(ctx context.Context, name, kind string, in FireInput, scheduled time.Time) (task.Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t, err := e.Store.Get(name)
 	if err != nil {
 		return task.Task{}, err
 	}
-	return e.fireLocked(ctx, t, firing{kind: kind, payload: payload, scheduled: scheduled})
+	return e.fireLocked(ctx, t, firing{kind: kind, payload: in.Payload, title: in.Title, scheduled: scheduled})
 }
 
 // FireCall fires a call trigger by an HTTP call that carries its key (ADR-0060
 // point 2). A key fires its own trigger and nothing else; a name that is no
 // call trigger and a key that is not its key are the same refusal, so a caller
 // learns nothing of which triggers there are.
-func (e *Engine) FireCall(ctx context.Context, name, key, payload string) (task.Task, error) {
+func (e *Engine) FireCall(ctx context.Context, name, key string, in FireInput) (task.Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t, err := e.Store.Get(name)
@@ -147,13 +154,14 @@ func (e *Engine) FireCall(ctx context.Context, name, key, payload string) (task.
 	if !keyMatches(hash, key) || hash == noKey {
 		return task.Task{}, ErrBadKey
 	}
-	return e.fireLocked(ctx, t, firing{kind: SignalCall, payload: payload})
+	return e.fireLocked(ctx, t, firing{kind: SignalCall, payload: in.Payload, title: in.Title})
 }
 
 // firing is one signal a trigger is fired by.
 type firing struct {
 	kind    string
 	payload string
+	title   string
 	// scheduled is the time a time signal was due for; zero for any other.
 	scheduled time.Time
 	// maker is the agent whose asking fired it, and how is how the gate let
@@ -190,7 +198,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		return task.Task{}, ErrUnauthorized
 	}
 	n := task.New{
-		Title: t.Task.Title, Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
+		Title: cmp.Or(f.title, t.Task.Title), Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
 		Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk, Priority: t.Task.Priority,
 		// A task is as accepted as the trigger that fired it (ADR-0073 point 5).
 		Maker: f.maker, Unaccepted: t.Unaccepted,

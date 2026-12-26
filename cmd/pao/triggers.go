@@ -198,6 +198,7 @@ func (c TriggersRemoveCmd) run(w io.Writer) error {
 type TriggersFireCmd struct {
 	NodeFlags
 	Name    string `arg:"" help:"The trigger's name."`
+	Title   string `help:"Override the task title for this firing only."`
 	Payload string `help:"Text the task is given to read, as data."`
 }
 
@@ -211,7 +212,7 @@ func (c TriggersFireCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	t, err := cl.FireTrigger(ctx, c.Name, c.Payload)
+	t, err := cl.FireTrigger(ctx, c.Name, trigger.FireInput{Title: c.Title, Payload: c.Payload})
 	if err != nil {
 		return err
 	}

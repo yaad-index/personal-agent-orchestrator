@@ -19,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
 // Only the CLI is simulated. The fixture writes the reviewed-hook marker
@@ -329,7 +330,7 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(dir, "auth.json")))
 	_, err = n.client.SetTrigger(t.Context(), manualTrigger("check", "team"))
 	require.NoError(t, err)
-	_, err = n.client.FireTrigger(t.Context(), "check", "")
+	_, err = n.client.FireTrigger(t.Context(), "check", trigger.FireInput{})
 	require.NoError(t, err)
 	checkNotice()
 	require.False(t, tmuxHasSession(t, n, "research"))

@@ -87,7 +87,7 @@ func TestATriggerARuleAllowedIsUnacceptedAndSoIsEveryTaskItFires(t *testing.T) {
 	assert.Contains(t, (*warned)[0], "pao triggers accept sweep")
 	assert.Contains(t, (*warned)[0], "Write it.")
 
-	made, err := e.Fire(context.Background(), "sweep", "")
+	made, err := e.Fire(context.Background(), "sweep", FireInput{})
 	require.NoError(t, err)
 	assert.True(t, made.Unaccepted, "a task is as accepted as its trigger")
 	ft.finish(made.ID)
@@ -96,7 +96,7 @@ func TestATriggerARuleAllowedIsUnacceptedAndSoIsEveryTaskItFires(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, acc.Unaccepted)
 	assert.Equal(t, "agent:clerk", acc.Maker, "accepting keeps who made it")
-	made, err = e.Fire(context.Background(), "sweep", "")
+	made, err = e.Fire(context.Background(), "sweep", FireInput{})
 	require.NoError(t, err)
 	assert.False(t, made.Unaccepted)
 

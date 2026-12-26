@@ -20,7 +20,7 @@ func TestATriggerGivesItsTasksTheirPriority(t *testing.T) {
 	high.Task.Priority = "high"
 	_, _, err := e.Set(access.Operator, high)
 	require.NoError(t, err)
-	made, err := e.Fire(context.Background(), "nightly", "")
+	made, err := e.Fire(context.Background(), "nightly", FireInput{})
 	require.NoError(t, err)
 	assert.Equal(t, "high", made.Priority)
 

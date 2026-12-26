@@ -62,14 +62,14 @@ func (a triggersAPI) RotateKey(_ context.Context, name string) (string, error) {
 	return a.e.RotateKey(name)
 }
 
-func (a triggersAPI) Call(ctx context.Context, name, key, payload string) (task.Task, error) {
-	return a.e.FireCall(ctx, name, key, payload)
+func (a triggersAPI) Call(ctx context.Context, name, key string, in trigger.FireInput) (task.Task, error) {
+	return a.e.FireCall(ctx, name, key, in)
 }
 
 func (a triggersAPI) Remove(_ context.Context, name string) error { return a.e.Remove(name) }
 
-func (a triggersAPI) Fire(ctx context.Context, name, payload string) (task.Task, error) {
-	return a.e.Fire(ctx, name, payload)
+func (a triggersAPI) Fire(ctx context.Context, name string, in trigger.FireInput) (task.Task, error) {
+	return a.e.Fire(ctx, name, in)
 }
 
 func (a triggersAPI) Resume(_ context.Context, name string) (trigger.Trigger, error) {
