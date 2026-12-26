@@ -106,7 +106,7 @@ type node struct {
 // testTags are the tags the tests give agents and tasks, registered empty. The
 // owner tag alice is left out: it is listed as defined nowhere.
 var testTags = []string{"team", "temp", "night", "extra", "review", "old", "opus", "vault", "reports", "research",
-	"reviewer", "ops", "fast", "slow", "solo", "home", "books", "writing", "data", "plain", "secret", "mail", "docs", "elsewhere", "m1", "m2"}
+	"reviewer", "ops", "fast", "slow", "solo", "home", "books", "writing", "data", "plain", "secret", "mail", "docs", "elsewhere", "m1", "m2", "admin"}
 
 // startNode runs a daemon over real tmux with one agent per name.
 func startNode(t *testing.T, agents map[string]string) *node {
