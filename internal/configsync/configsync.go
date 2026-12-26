@@ -139,7 +139,7 @@ func (f Folder) validate(ctx context.Context, top, rel, commit string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer os.RemoveAll(tmp) //nolint:errcheck // best effort cleanup of a scratch directory
 	wt := filepath.Join(tmp, "tree")
 	if _, err := f.git(ctx, top, "worktree", "add", "--detach", wt, commit); err != nil {
 		return err
