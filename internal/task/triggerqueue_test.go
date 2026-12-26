@@ -274,3 +274,67 @@ func TestAReleasedTaskHoldsItsTriggersTurnUntilItsOneOffIsRemoved(t *testing.T) 
 	assert.Len(t, spawned, 1, "no one-off starts for the next while the released one's is still there")
 	assert.Equal(t, Open, get(t, s, second.ID).Status)
 }
+
+func TestInterruptedOneOffWaitsForReconciliation(t *testing.T) {
+	ctx := t.Context()
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, gone: true}
+	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
+	job := fired(t, s, "review", 0)
+	passUntil(t, d, func() bool { return get(t, s, job.ID).Assignee == "writer-a" })
+	_, err := s.Report(ctx, access.Agent("writer-a"), job.ID, Report{Status: Running, Turn: "turn"})
+	require.NoError(t, err)
+	// A notice can arrive after the dispatcher read its snapshot.
+	d.Gone = func(context.Context, string) bool {
+		require.NoError(t, s.NoteInterruption("writer-a", "turn"))
+		return true
+	}
+	d.Pass(ctx)
+	d.Gone = nil
+	a := newAnswering()
+	a.stop("writer-a")
+	d.Responsive = a
+	d.Pass(ctx)
+	d.Wait()
+	got := get(t, s, job.ID)
+	require.True(t, got.Interrupted)
+	require.Equal(t, Running, got.Status)
+	require.Equal(t, "writer-a", got.Assignee)
+	require.Zero(t, got.Attempts)
+	_, killed := o.snapshot()
+	require.Empty(t, killed)
+	released, err := s.Release(ctx, access.Operator, job.ID, "checked previous changes")
+	require.NoError(t, err)
+	require.False(t, released.Interrupted)
+	passUntil(t, d, func() bool { return get(t, s, job.ID).Assignee == "writer-b" })
+	require.NoError(t, s.NoteInterruption("writer-a", "turn"))
+	require.False(t, get(t, s, job.ID).Interrupted)
+}
+
+func TestInterruptedScheduleSurvivesRestart(t *testing.T) {
+	ctx := t.Context()
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	budget := headroomOf{"sub": true}
+	d, s := dispatcher(t, opGrants("r"), fleet, budget)
+	first := fired(t, s, "review", 0)
+	second := fired(t, s, "review", 1)
+	d.Pass(ctx)
+	_, err := s.Report(ctx, access.Agent("bee"), first.ID, Report{Status: Running, Turn: "current"})
+	require.NoError(t, err)
+	require.NoError(t, s.NoteInterruption("bee", "current"))
+	_, err = s.Comment(ctx, access.Operator, first.ID, "inspect the previous edit")
+	require.NoError(t, err)
+	s.Store = &Store{Root: s.Store.Root}
+	d = NewDispatcher(s, fleet, budget)
+	d.Pass(ctx)
+	d.Pass(ctx)
+	got := get(t, s, first.ID)
+	require.True(t, got.Interrupted)
+	require.Equal(t, Running, got.Status)
+	require.Equal(t, Open, get(t, s, second.ID).Status)
+	require.Len(t, fleet.sent("bee"), 1)
+	finish(t, s, first)
+	require.False(t, get(t, s, first.ID).Interrupted)
+	d.Pass(ctx)
+	require.Equal(t, Assigned, get(t, s, second.ID).Status)
+	require.Len(t, fleet.sent("bee"), 2)
+}

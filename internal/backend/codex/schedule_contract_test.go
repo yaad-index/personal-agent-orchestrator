@@ -115,6 +115,13 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 			noted, _, err := s.Service.Store.Get(a.id)
 			require.NoError(t, err)
 			require.Equal(t, task.Running, noted.Status)
+			require.True(t, noted.Interrupted)
+			replacement.Pass(ctx)
+			replacement.Pass(ctx)
+			require.Equal(t, round, s.deliveries)
+			stored, _, err := s.Service.Store.Get(a.id)
+			require.NoError(t, err)
+			require.Equal(t, noted, stored)
 			require.Len(t, noted.Log, len(job.Log)+1)
 			require.Contains(t, noted.Log[len(job.Log)].Text, "ended in error")
 		} else {

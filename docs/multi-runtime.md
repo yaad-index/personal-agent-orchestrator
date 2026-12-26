@@ -509,8 +509,8 @@ attachments, which require a one-off. A schedule grants no extra
 permissions to a configured agent. Actions that still need approval
 can interrupt unattended work.
 
-If a Codex turn fails after reporting `running`, the task can still show
-`running` even though the agent has stopped working on it. Check the
+If a Codex turn fails after reporting `running`, check `pao tasks list`
+for [`running (interrupted)`](tasks.md#recovering-an-interrupted-turn). Inspect the
 task log with `pao tasks show TASK_ID`. Pao adds an interruption warning
 when exactly one running task matches the assignee, thread and failed
 turn from its latest report. Missing metadata, a later log entry or an
