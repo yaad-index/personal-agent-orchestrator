@@ -145,10 +145,10 @@ func createOn(t *testing.T, s *Service, profile string, tags ...string) Task {
 	return tk
 }
 
-func TestOnlyTheNamedProfileCanRunATask(t *testing.T) {
+func TestOnlyTheNamedProfileCanStartAOneOff(t *testing.T) {
 	for _, name := range []string{"missing", "spent", "writer"} {
 		t.Run(name, func(t *testing.T) {
-			fleet := &fakeFleet{candidates: []Candidate{{Name: "other", Profile: "other", Tags: []string{"r"}, Running: true, Account: "sub"}}}
+			fleet := &fakeFleet{}
 			o := &fakeOneOffs{profiles: []Profile{{Name: "other", Account: "sub"}, {Name: "spent", Account: "spent"}, {Name: "writer", Account: "sub"}}}
 			d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 			tk := createOn(t, s, name, "r")
@@ -166,6 +166,33 @@ func TestOnlyTheNamedProfileCanRunATask(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A running agent is matched by its tags alone (#914): the profile it was
+// launched from does not decide whether it may take a task.
+func TestARunningAgentIsMatchedByTagsNotByProfile(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "other-a", Profile: "other", Tags: []string{"r"}, Running: true, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "other", Account: "sub"}, {Name: "writer", Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	tk := createOn(t, s, "writer", "r")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	assert.Equal(t, "other-a", get(t, s, tk.ID).Assignee)
+	spawned, _ := o.snapshot()
+	assert.Empty(t, spawned, "no one-off is started when a running agent carries the tags")
+}
+
+// A task that wants agents of one profile asks for the tag a launch from it
+// carries, which is the profile's name.
+func TestATaskSelectsAProfilesAgentsByItsNameTag(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{
+		{Name: "other-a", Profile: "other", Tags: []string{"r", "other"}, Running: true, Account: "sub"},
+		{Name: "writer-b", Profile: "writer", Tags: []string{"r", "writer"}, Running: true, Account: "sub"},
+	}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "other", Account: "sub"}, {Name: "writer", Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r", "writer"), fleet, headroomOf{"sub": true}, o)
+	tk := createOn(t, s, "writer", "r", "writer")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	assert.Equal(t, "writer-b", get(t, s, tk.ID).Assignee)
 }
 
 func TestAFailedSpawnIsNotedAndTheTaskStaysOpen(t *testing.T) {

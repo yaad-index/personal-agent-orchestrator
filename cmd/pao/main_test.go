@@ -385,3 +385,29 @@ func TestMigrateProfilesCommandPlansAndReportsWithoutWriting(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dir, "profiles", "weekly.yaml"))
 	require.Error(t, ConfigMigrateProfilesCmd{Path: cfg, Name: []string{"nonsense"}}.run(&out))
 }
+
+func TestMigrateWorkflowsCommandPlansAndReportsWithoutWriting(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	require.NoError(t, os.WriteFile(cfg, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "reviewer.yaml"), []byte(`backend: claude-code
+model: sonnet
+startup:
+  command: "run-agent --model {model} --allow {tools}"
+  ready_pattern: "READY>"
+  ready_timeout: 30s
+transcript:
+  format: harness-jsonl
+workdir:
+  files:
+    README.md: hi
+tools: [Read, Grep]
+`), 0o600))
+	var out strings.Builder
+	require.NoError(t, ConfigMigrateWorkflowsCmd{Path: cfg}.run(&out))
+	assert.Contains(t, out.String(), "profile reviewer -> profile claude-code-sonnet (create), tag reviewer, launch_tools Grep")
+	assert.Contains(t, out.String(), "planned only")
+	assert.NoFileExists(t, filepath.Join(dir, "profiles", "claude-code-sonnet.yaml"))
+	require.Error(t, ConfigMigrateWorkflowsCmd{Path: cfg, Name: []string{"nonsense"}}.run(&out))
+}

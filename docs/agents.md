@@ -213,32 +213,54 @@ A backend that can't turn its tools off refuses a profile that asks it to, wheth
 
 ## Launch profiles
 
-Place a trusted YAML file directly in `profiles_dir`. Its filename without `.yaml` is the profile name. The same profile can serve multiple sets of grants. Choose a separate profile when the instructions, source files or startup differ.
+Place a trusted YAML file directly in `profiles_dir`. Its filename without `.yaml` is the profile name. A profile is a provider, a model and an account: how to start that backend, and nothing about the work. The work is carried by tags and skills (#914). One profile serves every set of grants.
 
 ```yaml
-# profiles/researcher.yaml
-description: Summarize reports
+# profiles/claude-opus.yaml
 backend: claude-code
 model: opus
+account: personal
 instructions: CLAUDE.md
 startup:
-  command: claude --model {model}
+  command: claude --model {model} --allowed-tools {tools}
   ready_pattern: 'for shortcuts'
   ready_timeout: 60s
 transcript:
   format: claude-code
+launch_tools: [Bash, Read]
 workdir:
   files:
-    CLAUDE.md: Read the supplied reports and cite sources.
+    CLAUDE.md: ""
 ```
 
-Run `pao spawn researcher --tag reports --tag archive`. Chat accepts `/pao spawn researcher --tag reports`. The local API accepts `{"profile":"researcher","tags":["reports"]}` at `POST /v1/temp`. The `spawn_agent` tool accepts the same fields. Browse available names with `list_profiles` or `GET /v1/launch-profiles`.
+A former workflow is a tag, with a skill for its instructions:
 
-Only the requested tags are carried. Each must be within the caller's authority. Ownership is recorded separately. A profile cannot supply tags, select another profile or accept runtime overrides from a task. Add `account`, `share_login`, `inherit`, `levels`, `budget`, `message_prefix` and `compact_policy` directly to the profile when needed. Shared login retains the backend and account restrictions described in [the Codex guide](codex.md).
+```yaml
+# pao.yaml
+skills: /srv/skills
+tags:
+  researcher:
+    launch_tools: [Grep, Glob]
+    skills: [researcher]
+```
 
-Startup placeholders `{name}`, `{workdir}`, `{model}` and `{tools}` expand as shell-quoted arguments. Use `launch_tools` for the comma-separated tool list (a sequence in `tools` also sets it). The `tools.keep` and `tools.disable` forms control the backend's built-in tools. A `transcript.path` uses the same substitutions without shell quoting. Omit it for backend discovery.
+```yaml
+# /srv/skills/index.yaml
+skills:
+  - name: researcher
+    file: researcher.md
+    description: Summarize supplied reports and cite sources; read before any report task.
+```
 
-Choose `workdir.files` with relative paths, or `workdir.git` with a URL and optional ref and directory. Without a source, each launch gets an empty private directory.
+Run `pao spawn claude-opus --tag researcher --tag reports --tag archive`. Chat accepts `/pao spawn claude-opus --tag researcher`. The local API accepts `{"profile":"claude-opus","tags":["researcher"]}` at `POST /v1/temp`. The `spawn_agent` tool accepts the same fields. Browse available names with `list_profiles` or `GET /v1/launch-profiles`.
+
+Each requested tag must be in the node's tags registry and within the caller's authority. The agent also carries a tag of the profile's name, here `claude-opus`, so a task can select a model by tag; see [launch tools and sandbox](tags.md#launch-tools-and-sandbox). A running agent is routed a task by its tags, never by its profile: the profile only picks what a one-off starts. Ownership is recorded separately. A profile cannot select another profile or accept runtime overrides from a task. Add `account`, `share_login`, `inherit`, `levels`, `budget`, `message_prefix` and `compact_policy` directly to the profile when needed. Shared login retains the backend and account restrictions described in [the Codex guide](codex.md).
+
+Startup placeholders `{name}`, `{workdir}`, `{model}` and `{tools}` expand as shell-quoted arguments. Use `launch_tools` for the comma-separated tool list (a sequence in `tools` also sets it); the tags of a launch add to it. The `tools.keep` and `tools.disable` forms control the backend's built-in tools. A `transcript.path` uses the same substitutions without shell quoting. Omit it for backend discovery.
+
+Choose `workdir.files` with relative paths, or `workdir.git` with a URL and optional ref and directory. Without a source, each launch gets an empty private directory. Give a different source its own profile.
+
+**Moving a former-workflow profile.** `pao config migrate-workflows <config>` plans, and with `--apply` does, the reduction of each profile that carries instructions text, tools beyond `Bash` and `Read`, or a sandbox mode: its instructions become a skill, its extra tools and sandbox a tag, and the profile a basic one shared with every other of the same backend, model and account. Triggers and tasks still to run are pointed at the basic profile with the tag added. See the [command](cli.md#reducing-profiles-to-provider-model-pairs). Mounts were never on a profile: they stay on tags.
 
 ### Continuing a harvest
 

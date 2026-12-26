@@ -28,6 +28,7 @@ refresh and pao does not poll the provider.
 | `pao run <config>` | Run the node. |
 | `pao config check <config>` | Check the configuration, every template, agent and profile, and every channel's options, as a start would. |
 | `pao config migrate-profiles <config> [--apply] [--name source=profile] [--assign trigger/<name>=<profile>] [--rollback <backup>]` | Convert sources to profiles and cut over ([Migrating legacy launches](#migrating-legacy-launches)). Plans only without `--apply`. |
+| `pao config migrate-workflows <config> [--apply] [--name profile=basic] [--rollback <backup>]` | Reduce profiles that carry a workflow to provider-model pairs, moving what they carried to tags and skills ([Reducing profiles](#reducing-profiles-to-provider-model-pairs)). Plans only without `--apply`. |
 | `pao config sync <config> [--branch b] [--no-reload]` | For a configuration folder that is a git working tree: fetch, validate the new tip in a scratch checkout, fast-forward the folder to it, and reload the node ([running](running.md#a-configuration-folder-in-git)). |
 | `pao config rollback <ref> <config>` | Validate an older commit, tag or branch, move the folder to it (detached) and reload. |
 | `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
@@ -100,6 +101,22 @@ pao config migrate-profiles pao.yaml --name weekly=claude-weekly --assign trigge
 - With nothing wrong, `--apply` keeps the originals and the conversion map in `<state_dir>/migration/sources-<time>/`, writes the profiles and rewrites, removes the retired directory setting from the config and moves the sources directory into the backup. Any failure puts the originals back. `--rollback <that directory>` undoes a completed migration.
 
 After the cutover a leftover directory setting, or a trigger that still names a source, is refused with a message that names this command.
+
+## Reducing profiles to provider-model pairs
+
+`pao config migrate-workflows` maps each profile that carries a workflow to a basic profile plus a tag and a skill (#914). Stop the node after active runs have finished. Preview, resolve a collision with `--name`, then repeat with `--apply`.
+
+```sh
+pao config migrate-workflows pao.yaml
+pao config migrate-workflows pao.yaml --name reviewer=codex-reviews --apply
+```
+
+- A profile is a workflow profile when it has instructions text in its workdir files, `launch_tools` beyond `Bash` and `Read`, or a sandbox mode in its startup command. Others are left as they are.
+- The basic profile keeps the backend, model, account, startup (without the sandbox options), transcript, `share_login`, workdir source and the rest, and grants `Bash` and `Read`. It is named `<backend>-<model>-<account>`, or by `--name`. Profiles that reduce to the same settings share one. A profile of that name that sets something else is a collision: it is reported and never overwritten.
+- The instructions text becomes a skill of the profile's name, written to the skills source and its index. The profile keeps an empty instructions file, which the skills are delivered into.
+- The extra tools and the sandbox mode become a tag of the profile's name (with `-workflow` added when that is the name of a profile that remains), added to `tags:` in the config with its comments kept. A tag that exists and is defined otherwise is a problem.
+- A trigger, and each task still to run, that named the profile names the basic profile and carries the tag. Tags are checked against the registry. A task being run stops the migration until it finishes.
+- `--apply` keeps the originals and the map from each old profile to its basic profile, tag and skill in `<state_dir>/migration/`; `--rollback <that directory>` undoes it.
 
 ## Chat commands
 
