@@ -92,7 +92,7 @@ func (m *Manager) seedFor(req SpawnRequest, rec launch.Definition) (harvest.Mani
 	if req.Seed == "" {
 		return harvest.Manifest{}, false, nil
 	}
-	if rec.Profile.Instructions == "" {
+	if rec.Instructions == "" {
 		return harvest.Manifest{}, false, fmt.Errorf("%w: profile %q's agents have no instructions file, so a seeded agent could not be told what its working directory continues", ErrBadRequest, rec.Name)
 	}
 	if req.Seed == SeedLatest {
