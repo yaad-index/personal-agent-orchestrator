@@ -873,7 +873,7 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 
 type stallFake map[string]bool
 
-func (f stallFake) Stalled(agent string) bool { return f[agent] }
+func (f stallFake) Stalled(agent string) (time.Time, bool) { return time.Time{}, f[agent] }
 
 func TestATaskIsServedStalledOnlyWhileItsAssigneeIsWorkingItAndQuiet(t *testing.T) {
 	quiet := stallFake{"bee": true}

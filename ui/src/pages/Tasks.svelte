@@ -136,6 +136,7 @@
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
         {@render chips(t.tags)}
+        {#if t.dismissed && !terminal(t.status)}<span class="d-badge d-badge-sm d-badge-ghost">Dismissed</span>{/if}
         {@render retryButton(t)}
         {#if t.unaccepted}<a class="d-badge d-badge-sm d-badge-warning" href={href(t.id)} title="An agent wrote part of it: every action asks you until you accept it">not accepted</a>
         {:else if t.still_ask}<span class="d-badge d-badge-sm d-badge-ghost" title="Asks you before every action">asks first</span>{/if}

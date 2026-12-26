@@ -282,7 +282,7 @@ func (s *Service) release(ctx context.Context, who access.Subject, id, reason st
 	if reason != "" {
 		text += ": " + reason
 	}
-	t.Status = Open
+	t.setStatus(Open)
 	if t.OneOff {
 		// The one-off keeps the task until dispatch has removed it, so the
 		// task is not handed out while it may still be working.

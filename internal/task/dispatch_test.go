@@ -593,3 +593,40 @@ func TestTheOperatorDismissesTasksNeedingAttentionWithoutChangingTheirState(t *t
 		})
 	}
 }
+
+type idleSince struct{ last time.Time }
+
+func (i idleSince) Stalled(string) (time.Time, bool) { return i.last, true }
+
+func TestDismissalOnlyAcknowledgesTheCurrentProblem(t *testing.T) {
+	_, s := dispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true})
+	ctx := context.Background()
+	for _, status := range []Status{Blocked, Running} {
+		t.Run(string(status), func(t *testing.T) {
+			item := create(t, s, access.Operator, "r")
+			item.Status, item.Assignee = status, "bee"
+			require.NoError(t, s.Store.Put(FolderOpen, item))
+			live := idleSince{time.Now()}
+			_, err := s.Dismiss(ctx, access.Operator, item.ID, live)
+			require.NoError(t, err)
+			saved := get(t, s, item.ID)
+			if status == Running {
+				same, stalled := saved.WithLiveness(live)
+				require.True(t, stalled && same.Dismissed)
+				active, _ := saved.WithLiveness(quiet{})
+				assert.False(t, active.Dismissed)
+				live.last = live.last.Add(time.Minute)
+				again, stalled := saved.WithLiveness(live)
+				assert.True(t, stalled)
+				assert.False(t, again.Dismissed)
+				_, err = s.Dismiss(ctx, access.Operator, item.ID, live)
+				require.NoError(t, err)
+			}
+			_, err = s.Report(ctx, access.Agent("bee"), item.ID, Report{Status: Failed})
+			require.NoError(t, err)
+			failed := get(t, s, item.ID)
+			assert.Equal(t, Failed, failed.Status)
+			assert.False(t, failed.Dismissed, "a new failure needs attention")
+		})
+	}
+}

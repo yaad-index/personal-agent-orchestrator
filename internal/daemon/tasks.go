@@ -42,7 +42,7 @@ type taskAPI struct {
 // is working it and has gone quiet.
 func (a taskAPI) view(t task.Task, folder string) local.TaskJSON {
 	j := local.TaskJSON{Task: t, Folder: folder}
-	j.Stalled = t.Stalled(a.live)
+	j.Task, j.Stalled = t.WithLiveness(a.live)
 	return j
 }
 
@@ -449,14 +449,14 @@ type taskLiveness struct {
 	thresholds func() registry.Thresholds
 }
 
-func (l taskLiveness) Stalled(agent string) bool {
+func (l taskLiveness) Stalled(agent string) (time.Time, bool) {
 	now, th := time.Now(), thresholdsOf(l.thresholds)
 	for _, v := range l.reg.All() {
 		if v.Profile.Name == agent {
-			return v.Flag(now, th) == registry.FlagIdle
+			return v.LastActivity, v.Flag(now, th) == registry.FlagIdle
 		}
 	}
-	return false
+	return time.Time{}, false
 }
 
 // taskResponsiveness says whether a task's one-off waits on the operator or

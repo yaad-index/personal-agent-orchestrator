@@ -135,9 +135,9 @@ type Task struct {
 	// 5): none of its runs is under standing authorization until the operator
 	// accepts it (ADR-0072 point 6).
 	Unaccepted bool `yaml:"unaccepted,omitempty" json:"unaccepted,omitempty"`
-	// Dismissed says the operator acknowledged the task, so it no longer
-	// shows as needing attention. Retry clears it.
-	Dismissed bool `yaml:"dismissed,omitempty" json:"dismissed,omitempty"`
+	// Dismissed acknowledges the current status or a single period of inactivity.
+	DismissedActivity time.Time `yaml:"dismissed_activity,omitempty" json:"-"`
+	Dismissed         bool      `yaml:"dismissed,omitempty" json:"dismissed,omitempty"`
 	// Created and Updated are when it was made and last changed.
 	Created time.Time `yaml:"created" json:"created"`
 	Updated time.Time `yaml:"updated" json:"updated"`

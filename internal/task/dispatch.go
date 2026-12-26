@@ -683,7 +683,8 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, budgetNote string) b
 		d.Svc.mu.Unlock()
 		return false
 	}
-	t.Assignee, t.Status = agent, Assigned
+	t.Assignee = agent
+	t.setStatus(Assigned)
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: "assigned to " + agent + budgetNote})
 	err = d.Svc.Store.Put(FolderOpen, t)
 	d.Svc.mu.Unlock()
@@ -763,7 +764,8 @@ func (d *Dispatcher) releaseGone(ctx context.Context, before Task) bool {
 		return false
 	}
 	why := fmt.Sprintf("agent %s exited while assigned to the task. Released for dispatch", t.Assignee)
-	t.Assignee, t.Status = "", Open
+	t.Assignee = ""
+	t.setStatus(Open)
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Open, Text: why})
 	err = d.Svc.Store.Put(FolderOpen, t)
 	d.Svc.mu.Unlock()
@@ -784,7 +786,8 @@ func (d *Dispatcher) unassign(id, agent string, why error) {
 	if err != nil || t.Assignee != agent || t.Status != Assigned {
 		return
 	}
-	t.Assignee, t.Status = "", Open
+	t.Assignee = ""
+	t.setStatus(Open)
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Open, Text: fmt.Sprintf("%s could not be told of it: %v", agent, why)})
 	if err := d.Svc.Store.Put(FolderOpen, t); err != nil {
 		slog.Warn("dispatch: could not take a task back", "task", id, "error", err)
