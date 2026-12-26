@@ -771,7 +771,7 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	ctx := t.Context()
 	no := false
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
-		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "temp")
+		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "temp", "fake")
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0700))
 		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
