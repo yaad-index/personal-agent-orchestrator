@@ -23,6 +23,20 @@ Agents create, read and report on tasks over pao's MCP tools: `create_task`, `li
 
 In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; one no agent or recipe here carries is marked, since nothing would run it. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
 
+## When an agent exits
+
+On each dispatch pass (normally every five seconds), pao checks the
+assignee's original tmux pane. If the session or agent process is gone,
+pao records the exit, tells the task owner and returns a configured
+agent's task to open for the next pass. A stopped agent can start fresh.
+If another window keeps the old session alive, pao leaves it alone and
+skips that agent until the session ends or the agent is restarted.
+
+Silence, an ambiguous pane and a failed probe do not establish an exit.
+A task-owned one-off still follows the usual cleanup and attempt limits.
+A task already flagged as interrupted waits for reconciliation to avoid
+repeating completed edits.
+
 ## Recovering an interrupted turn
 
 `pao tasks list` shows `running (interrupted)` when a terminal error matches

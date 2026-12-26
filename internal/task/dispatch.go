@@ -81,8 +81,7 @@ type Dispatcher struct {
 	// FolderClash, when set, names a read-write folder an agent carrying held
 	// holds that one carrying wants could not also hold (ADR-0112).
 	FolderClash func(held, wants []string) (folder string, clash bool)
-	// Gone, when set, says a one-off assignee's session is known to be gone:
-	// its task is released, or failed once it has used up its attempts.
+	// Gone reports confirmed loss of the assignee, never silence or a probe error.
 	Gone func(ctx context.Context, agent string) bool
 	// Injected, when set, gives the variable an agent holds a secret's
 	// placeholder in and the hosts its value is put in at (ADR-0109), for
@@ -190,10 +189,14 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		switch {
 		case t.Assignee != "" && !t.stopped():
 			if d.assigneeGone(ctx, t) {
-				// Released, or failed, it keeps its trigger's turn for this
-				// pass while what is left of its one-off is removed.
+				// Keep the trigger's turn for this pass. A released task
+				// competes in normal queue order on the next pass.
 				holdTrigger(running, t)
-				d.startRemoval(ctx, t.ID)
+				if t.OneOff {
+					d.startRemoval(ctx, t.ID)
+				} else {
+					busy[t.Assignee] = true
+				}
 				continue
 			}
 			if d.assigneeUnresponsive(ctx, t) {
@@ -745,6 +748,31 @@ func (d *Dispatcher) pickedUp(ctx context.Context, t Task) {
 		return
 	}
 	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: picked up by agent %s.", head(t), t.Assignee))
+}
+
+// releaseGone returns a regular assignment to the queue without delivering
+// a stop message, which would start the agent again. The liveness probe ran
+// without the service lock, so a newer report or assignment takes precedence.
+func (d *Dispatcher) releaseGone(ctx context.Context, before Task) bool {
+	d.Svc.mu.Lock()
+	t, folder, err := d.Svc.Store.Get(before.ID)
+	if err != nil || folder != FolderOpen || t.OneOff || t.stopped() || t.Interrupted ||
+		t.Assignee != before.Assignee || t.Status != before.Status || t.ReportTurn != before.ReportTurn ||
+		!t.Updated.Equal(before.Updated) || len(t.Log)+t.Dropped != len(before.Log)+before.Dropped {
+		d.Svc.mu.Unlock()
+		return false
+	}
+	why := fmt.Sprintf("agent %s exited while assigned to the task. Released for dispatch", t.Assignee)
+	t.Assignee, t.Status = "", Open
+	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Open, Text: why})
+	err = d.Svc.Store.Put(FolderOpen, t)
+	d.Svc.mu.Unlock()
+	if err != nil {
+		slog.Warn("dispatch: could not release a dead agent's task", "task", t.ID, "error", err)
+		return false
+	}
+	d.Svc.notify(ctx, t, Pao, head(t)+": "+why)
+	return true
 }
 
 // unassign takes a task back from agent, if it is still assigned to it and the

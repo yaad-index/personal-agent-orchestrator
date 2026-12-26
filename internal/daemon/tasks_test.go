@@ -18,6 +18,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
@@ -884,4 +885,39 @@ func TestATaskIsServedStalledOnlyWhileItsAssigneeIsWorkingItAndQuiet(t *testing.
 	quiet["bee"] = true
 	assert.False(t, a.view(task.Task{Status: task.Failed, Assignee: "bee"}, task.FolderArchive).Stalled)
 	assert.False(t, taskAPI{}.view(run, task.FolderOpen).Stalled)
+}
+
+func TestTaskSessionExitStopsFollowingAndAllowsFreshLaunch(t *testing.T) {
+	ctx := t.Context()
+	reg := registry.New()
+	p := core.Profile{Name: "worker", Startup: core.Startup{Command: "start", ReadyPattern: "ready", ReadyTimeout: time.Second}}
+	require.NoError(t, reg.Add(p))
+	require.NoError(t, reg.SetState(p.Name, core.Running))
+	probe := &runtimeProbe{paneTerm: paneTerm{pane: "ready"}}
+	stopped := 0
+	node := &nodeRuntime{Plane: control.New(probe, control.WithOnStop(func(string) { stopped++ }))}
+	router := route.New(reg, node.Plane, node.Plane)
+	life := lifecycle{reg: reg, router: router, follow: probe, plane: node}
+	checks := 0
+	sessions := taskSessions{life: life, release: node.ReleaseIfGone, remnants: map[string]bool{}, exited: func(context.Context, string) bool { checks++; return checks != 2 }}
+	// A replacement appeared before the launch lock was taken.
+	require.False(t, sessions.gone(ctx, p.Name))
+	require.Empty(t, probe.events)
+	require.Zero(t, stopped)
+	require.True(t, sessions.gone(ctx, p.Name))
+	require.Equal(t, 1, stopped)
+	require.Equal(t, []string{"detach worker"}, probe.events)
+	require.False(t, sessions.unavailable(ctx, p.Name))
+	started, err := router.Ensure(ctx, p)
+	require.NoError(t, err)
+	require.True(t, started)
+	require.True(t, probe.live)
+	// Loss of the pane alone must leave the rest of the session intact.
+	require.True(t, sessions.gone(ctx, p.Name))
+	require.True(t, probe.live)
+	require.True(t, sessions.unavailable(ctx, p.Name))
+	require.Equal(t, 1, stopped)
+	probe.live = false
+	require.False(t, sessions.unavailable(ctx, p.Name))
+	require.Equal(t, 2, stopped)
 }

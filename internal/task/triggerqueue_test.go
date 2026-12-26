@@ -220,16 +220,56 @@ func TestATaskWhoseOneOffsKeepGoingAwayFailsAndTheNextGoesOn(t *testing.T) {
 	assert.Len(t, killed, 3, "each one-off that went away is removed")
 }
 
-func TestAConfiguredAssigneeIsNeverTakenAsGone(t *testing.T) {
+func TestConfiguredAgentExitReleasesTaskOnDispatchPass(t *testing.T) {
+	ctx := t.Context()
 	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
-	d.Gone = func(context.Context, string) bool { return true }
-	tk := fired(t, s, "review", 0)
-	d.Pass(context.Background())
-	d.Pass(context.Background())
-	got := get(t, s, tk.ID)
-	assert.Equal(t, Assigned, got.Status)
-	assert.Zero(t, got.Attempts)
+	first := fired(t, s, "review", 0)
+	second := fired(t, s, "review", 1)
+	d.Pass(ctx)
+	running, err := s.Report(ctx, access.Agent("bee"), first.ID, Report{Status: Running, Turn: "current"})
+	require.NoError(t, err)
+	d.Gone = func(context.Context, string) bool { return false }
+	d.Pass(ctx)
+	require.Equal(t, running, get(t, s, first.ID))
+	d.Gone = func(_ context.Context, name string) bool { return name == "bee" }
+	d.Pass(ctx)
+	got := get(t, s, first.ID)
+	require.Equal(t, Open, got.Status)
+	require.Empty(t, got.Assignee)
+	require.Empty(t, got.ReportTurn)
+	require.Zero(t, got.Attempts)
+	require.Contains(t, last(got).Text, "agent bee exited")
+	require.Equal(t, Pao, last(got).By)
+	require.Len(t, fleet.sent("bee"), 1)
+	fleet.candidates[0].Name = "next"
+	d.Pass(ctx)
+	require.Equal(t, "next", get(t, s, first.ID).Assignee)
+	require.Empty(t, get(t, s, second.ID).Assignee)
+}
+
+func TestAgentExitCannotOverrideAReportDuringProbe(t *testing.T) {
+	for _, status := range []Status{Done, Running} {
+		t.Run(string(status), func(t *testing.T) {
+			fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+			d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
+			job := fired(t, s, "review", 0)
+			d.Pass(t.Context())
+			d.Gone = func(ctx context.Context, name string) bool {
+				_, err := s.Report(ctx, access.Agent(name), job.ID, Report{Status: status, Turn: "last"})
+				require.NoError(t, err)
+				return true
+			}
+			d.Pass(t.Context())
+			require.Equal(t, status, get(t, s, job.ID).Status)
+			if status == Running {
+				require.NoError(t, s.NoteInterruption("bee", "last"))
+				d.Gone = func(context.Context, string) bool { return true }
+				d.Pass(t.Context())
+				require.True(t, get(t, s, job.ID).Interrupted)
+			}
+		})
+	}
 }
 
 func TestAStartingOneOffHoldsItsTriggersTurnAgainstAHigherPriority(t *testing.T) {
@@ -337,4 +377,24 @@ func TestInterruptedScheduleSurvivesRestart(t *testing.T) {
 	d.Pass(ctx)
 	require.Equal(t, Assigned, get(t, s, second.ID).Status)
 	require.Len(t, fleet.sent("bee"), 2)
+}
+
+func TestDispatchTickerDetectsExitWithoutDelivery(t *testing.T) {
+	fleet := &fakeFleet{}
+	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{})
+	job := assignedTask(t, s, "worker")
+	checks := 0
+	d.Gone = func(context.Context, string) bool {
+		checks++
+		return checks > 1
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	d.Start(ctx, 10*time.Millisecond)
+	defer d.Wait()
+	defer cancel()
+	require.Eventually(t, func() bool {
+		got, _, err := s.Store.Get(job.ID)
+		return err == nil && got.Status == Open && got.Assignee == ""
+	}, 3*time.Second, 10*time.Millisecond)
+	require.Empty(t, fleet.sent("worker"))
 }

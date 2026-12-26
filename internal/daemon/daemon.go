@@ -921,7 +921,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	output.budgetReader = nb.workspaceReader(cfg.Orchestrator, book)
 	gateMux.Handle("POST "+budget.ReportPath, budget.ReportHandler(book, agentAccount(reg)))
 	// Set before any surface serves, so no create can race the hook.
-	fleet := taskFleet{reg: reg, turns: layer}
+	sessions := &taskSessions{life: life, exited: term.AgentGone, release: node.ReleaseIfGone, remnants: map[string]bool{}}
+	fleet := taskFleet{reg: reg, turns: layer, unavailable: func(name string) bool { return sessions.unavailable(ctx, name) }}
 	dispatcher := task.NewDispatcher(tasks, fleet, book)
 	// A one-off spawn or removal under way when the node stops is ended with
 	// the dispatch context and waited for, so none writes a task after Run
@@ -962,7 +963,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
 	dispatcher.Responsive = taskResponsiveness{asking: askingAgents(pending, prompts), reg: reg, after: cmp.Or(cfg.Orchestrator.Tasks.UnresponsiveAfter, config.DefaultUnresponsiveAfter), now: time.Now}
 	dispatcher.FolderClash = cfg.Orchestrator.FolderClash
-	dispatcher.Gone = rt.Gone
+	dispatcher.Gone = sessions.gone
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
