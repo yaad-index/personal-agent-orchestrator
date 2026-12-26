@@ -349,18 +349,18 @@ func oneOffName(recipe string) (string, error) {
 	return recipe + "-" + hex.EncodeToString(b[:]), nil
 }
 
-func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent string) (string, bool, error) {
+func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent, transcript string) (string, bool, error, error) {
 	// The harvest goes in the task's log, so no one else is told of it.
-	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: agent, Requester: owner, NoReport: true})
+	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: agent, Requester: owner, NoReport: true, Transcript: transcript})
 	if errors.Is(err, temp.ErrNotFound) {
 		if _, ok := o.mgr.Registry.TempOf(agent); !ok {
-			return "", true, nil
+			return "", true, nil, nil
 		}
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
-	return res.Harvest.ID, false, nil
+	return res.Harvest.ID, false, res.TranscriptErr, nil
 }
 
 // taskLiveness says an assignee, temporary or configured, has gone quiet when

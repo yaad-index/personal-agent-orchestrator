@@ -811,7 +811,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			return a.ReleaseRecipe(p)
 		},
-		Locate: nb.locate, Check: check, Gate: gt, Follow: rt.Output(),
+		Locate: nb.locate, Transcript: nb.locateTranscript, Check: check, Gate: gt, Follow: rt.Output(),
 		CheckOutput: streams.taskOutput,
 		NodeOwner:   func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),
 		Answer:  defaultsCtl,

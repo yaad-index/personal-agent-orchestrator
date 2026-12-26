@@ -42,7 +42,10 @@ type OneOffs interface {
 	Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.
-	Kill(ctx context.Context, owner access.Subject, agent string) (harvest string, gone bool, err error)
+	// A non-empty transcript is the path of the agent's transcript, kept with
+	// the harvest for audit (#618). kept is why that copy failed, nil when it
+	// was made or not asked for; a failed copy does not fail the kill.
+	Kill(ctx context.Context, owner access.Subject, agent, transcript string) (harvest string, gone bool, kept, err error)
 	// Forget removes a killed agent's transcript and confirms it is gone. A
 	// transcript it cannot find, or cannot remove, is an error.
 	Forget(agent, transcript string) error
@@ -275,9 +278,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owne
 		return
 	}
 	t.Assignee, t.Status, t.OneOff = name, Assigned, true
-	if secret != "" {
-		t.Transcript = worker.Transcript.Path
-	}
+	t.Transcript = worker.Transcript.Path
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from recipe %s%s", name, recipe, budgetNote)})
 	// Startup can outlast the owner's grants. Persist a lost grant and
 	// the assignee together so RunOf never exposes an unauthorized run.
@@ -325,7 +326,7 @@ func (d *Dispatcher) injected(secret string) (string, []string, bool) {
 
 // kill tears down a one-off that never took its task, logging a failure.
 func (d *Dispatcher) kill(ctx context.Context, owner access.Subject, name string) {
-	if _, _, err := d.OneOffs.Kill(ctx, owner, name); err != nil {
+	if _, _, _, err := d.OneOffs.Kill(ctx, owner, name, ""); err != nil {
 		slog.Warn("dispatch: could not kill a one-off that took no task", "agent", name, "error", err)
 	}
 }
@@ -342,7 +343,14 @@ func (d *Dispatcher) remove(ctx context.Context, id string) {
 	if err != nil {
 		return
 	}
-	harvest, gone, err := d.OneOffs.Kill(ctx, owner, t.Assignee)
+	// A run with a secret keeps no transcript: the backend's record holds the
+	// value its tools returned (ADR-0037 point 3). Any other run's is kept with
+	// its harvest, so what it did can be audited after it is gone.
+	keep := ""
+	if t.Attachments.Secret == "" {
+		keep = t.Transcript
+	}
+	harvest, gone, kept, err := d.OneOffs.Kill(ctx, owner, t.Assignee, keep)
 	if err != nil {
 		d.mu.Lock()
 		d.retryAt[id] = d.Svc.now().Add(retryRemoval)
@@ -353,6 +361,12 @@ func (d *Dispatcher) remove(ctx context.Context, id string) {
 	text := fmt.Sprintf("one-off %s removed; its outputs are in harvest %s", t.Assignee, harvest)
 	if gone {
 		text = fmt.Sprintf("one-off %s was already gone", t.Assignee)
+	} else if keep != "" {
+		if kept != nil {
+			text += fmt.Sprintf("; its transcript could NOT be kept for audit: %v", kept)
+		} else {
+			text += "; its transcript is kept with it for audit"
+		}
 	}
 	if t.Attachments.Secret != "" {
 		// The backend's transcript of a run with a secret holds what its tools

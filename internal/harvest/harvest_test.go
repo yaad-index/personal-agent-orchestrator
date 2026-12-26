@@ -615,3 +615,47 @@ func TestAHarvestRecordsTheHarvestItsWorkdirWasMadeFrom(t *testing.T) {
 	assert.Empty(t, got.Changes, "what the run left, unchanged")
 	assert.False(t, got.Curated())
 }
+
+func TestRetainKeepsATranscriptBesideTheFilesForAudit(t *testing.T) {
+	wd := workdir(t)
+	write(t, wd, "out.txt", "result", 0o600)
+	s, root := newStore(t, nil)
+	m := harvest(t, s, "rev-1", nil, wd)
+	tr := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(tr, []byte(`{"role":"assistant"}`+"\n"), 0o600))
+
+	require.NoError(t, s.Retain(m.ID, tr))
+
+	got, err := s.ReadTranscript(access.Operator, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, `{"role":"assistant"}`+"\n", string(got))
+	again, err := s.Get(access.Operator, m.ID)
+	require.NoError(t, err)
+	require.NotNil(t, again.Transcript)
+	assert.Equal(t, int64(len(got)), *again.Transcript)
+	assert.Equal(t, []string{"out.txt"}, paths(again), "the transcript is not one of the files a restore would copy")
+	assert.NoFileExists(t, filepath.Join(root, m.ID, "files", "transcript"))
+}
+
+func TestRetainRefusesWhatIsNotARegularFile(t *testing.T) {
+	s, _ := newStore(t, nil)
+	m := harvest(t, s, "rev-2", nil, workdir(t))
+	assert.Error(t, s.Retain(m.ID, filepath.Join(t.TempDir(), "missing")))
+	assert.Error(t, s.Retain(m.ID, t.TempDir()))
+	_, err := s.ReadTranscript(access.Operator, m.ID)
+	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestRetainAgainKeepsTheFirstCopyReadable(t *testing.T) {
+	s, _ := newStore(t, nil)
+	m := harvest(t, s, "rev-3", nil, workdir(t))
+	tr := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(tr, []byte("first\n"), 0o600))
+	require.NoError(t, s.Retain(m.ID, tr))
+
+	assert.Error(t, s.Retain(m.ID, tr), "a second write is rejected")
+
+	got, err := s.ReadTranscript(access.Operator, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "first\n", string(got))
+}

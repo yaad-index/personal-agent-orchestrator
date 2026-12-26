@@ -27,6 +27,8 @@ type fakeOneOffs struct {
 	killErr   error
 	gone      bool
 	forgot    []string
+	retained  []string
+	keepErr   error // why the copy of a transcript failed
 	forgetErr error
 	block     chan struct{}
 	n         int
@@ -80,14 +82,17 @@ func (f *fakeOneOffs) Forget(agent, transcript string) error {
 	f.forgot = append(f.forgot, agent+" "+transcript)
 	return f.forgetErr
 }
-func (f *fakeOneOffs) Kill(_ context.Context, owner access.Subject, agent string) (string, bool, error) {
+func (f *fakeOneOffs) Kill(_ context.Context, owner access.Subject, agent, transcript string) (string, bool, error, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if transcript != "" {
+		f.retained = append(f.retained, transcript)
+	}
 	if f.killErr != nil {
-		return "", false, f.killErr
+		return "", false, nil, f.killErr
 	}
 	f.killed = append(f.killed, owner.String()+" "+agent)
-	return "h-1", f.gone, nil
+	return "h-1", f.gone, f.keepErr, nil
 }
 func (f *fakeOneOffs) snapshot() ([]string, []string) {
 	f.mu.Lock()
@@ -319,6 +324,21 @@ func TestAOneOffThatCannotBeToldIsKilledAndTheTaskOpenAgain(t *testing.T) {
 	assert.False(t, got.OneOff == true && got.Assignee == "writer-a")
 }
 
+func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
+	fleet := &fakeFleet{}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, keepErr: errors.New("no such file")}
+	g := opGrants("r")
+	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")}
+	d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
+	tk := create(t, s, access.Agent("boss"), "r")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	_, err := s.Report(context.Background(), access.Agent("writer-a"), tk.ID, Report{Status: Done})
+	require.NoError(t, err)
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Removed })
+	got := get(t, s, tk.ID)
+	assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1; its transcript could NOT be kept for audit: no such file", got.Log[len(got.Log)-1].Text)
+}
+
 func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {
 	for _, end := range []string{"done", "canceled"} {
 		fleet := &fakeFleet{}
@@ -339,7 +359,7 @@ func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {
 		_, killed := o.snapshot()
 		assert.Equal(t, []string{"agent:boss writer-a"}, killed, "%s: killed with the owner as requester", end)
 		got := get(t, s, tk.ID)
-		assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1", got.Log[len(got.Log)-1].Text, end)
+		assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1; its transcript is kept with it for audit", got.Log[len(got.Log)-1].Text, end)
 		for range 3 {
 			d.Pass(context.Background())
 		}

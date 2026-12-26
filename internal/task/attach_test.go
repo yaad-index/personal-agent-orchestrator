@@ -234,6 +234,7 @@ func TestASecretOneOffsTranscriptIsRecordedAndRemovedWithIt(t *testing.T) {
 	assert.Equal(t, []string{"writer-a /transcripts/writer-a"}, forgot)
 	got := get(t, s, tk.ID)
 	assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1; its transcript was removed", got.Log[len(got.Log)-1].Text)
+	assert.Empty(t, o.retained, "a run with a secret keeps no transcript")
 	assert.Empty(t, *warned)
 }
 
@@ -255,13 +256,15 @@ func TestAOneOffWithoutASecretKeepsItsTranscript(t *testing.T) {
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	assert.Empty(t, get(t, s, tk.ID).Transcript, "recorded only for a run with a secret")
+	assert.Equal(t, "/transcripts/writer-a", get(t, s, tk.ID).Transcript, "recorded for every one-off, to be kept with its harvest")
 	_, err := s.Report(context.Background(), access.Agent("writer-a"), tk.ID, Report{Status: Done})
 	require.NoError(t, err)
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Removed })
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	assert.Empty(t, o.forgot)
+	assert.Equal(t, []string{"/transcripts/writer-a"}, o.retained, "its transcript goes with the kill, to be kept with the harvest")
+	assert.Contains(t, get(t, s, tk.ID).Log[len(get(t, s, tk.ID).Log)-1].Text, "its transcript is kept with it for audit")
 }
 
 func TestATaskWithACheckoutRunsOnlyOnAOneOffFromARecipeThatChecksOut(t *testing.T) {
