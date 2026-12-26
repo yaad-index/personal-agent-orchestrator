@@ -149,6 +149,11 @@ type Manager struct {
 	// transcript format it has no reader for). It runs before provisioning
 	// and again before registration. It must not depend on files being present.
 	Check func(core.Profile) error
+	// Transcript resolves the transcript path a kill is given to the one file
+	// of the session it holds, as the backend lays it out: a directory of
+	// sessions is searched with the backend's own locator. Nil takes the path
+	// as the file.
+	Transcript func(p core.Profile, path string) (string, error)
 	// Follow stops transcript followers; Surface reports a kill to its
 	// requester. Both may be nil.
 	Follow  Follower
@@ -256,6 +261,9 @@ type KillResult struct {
 	// place on purpose, as it is the agent's own and not pao's to remove: not a
 	// failed removal, and not at a path pao can name.
 	WorkdirRetained bool
+	// TranscriptErr is why the transcript asked to be kept was not; nil when it
+	// was kept or none was asked for.
+	TranscriptErr error
 }
 
 // Status is one temporary agent as the operator sees it.
@@ -803,7 +811,15 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 		}
 		res.Harvest, res.WorkdirKept = manifest, !manifest.Complete
 		if req.Transcript != "" {
-			if err := m.Harvests.Retain(manifest.ID, req.Transcript); err != nil {
+			src, err := req.Transcript, error(nil)
+			if m.Transcript != nil {
+				src, err = m.Transcript(view.Profile, req.Transcript)
+			}
+			if err == nil {
+				err = m.Harvests.Retain(manifest.ID, src)
+			}
+			if err != nil {
+				res.TranscriptErr = err
 				slog.Warn("the transcript of an ended agent could not be kept with its harvest", "agent", req.Name, "harvest", manifest.ID, "error", err)
 			} else if kept, gerr := m.Harvests.Get(access.Operator, manifest.ID); gerr == nil {
 				res.Harvest = kept

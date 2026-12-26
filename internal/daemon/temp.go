@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
@@ -23,6 +24,14 @@ import (
 func (nb nodeBackends) locate(format string, p core.Profile) (string, bool) {
 	path, ok, err := nb.locateIn(format, p)
 	return path, ok && err == nil
+}
+
+// locateTranscript resolves path, as an agent's profile gives it, to the one
+// file of its session: the backend's own locator for a directory of sessions
+// (ADR-0122 point 4), the newest file for a flat directory, or path itself.
+func (nb nodeBackends) locateTranscript(p core.Profile, path string) (string, error) {
+	rd, _ := nb.formats.lookup(p.Transcript.Format)
+	return mirror.LocateFor(path, rd)
 }
 
 // locateIn is locate that tells a failed home lookup from a format with no

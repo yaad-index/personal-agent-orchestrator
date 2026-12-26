@@ -22,6 +22,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
@@ -1412,4 +1413,43 @@ func TestSpawnRechecksAfterProvisioning(t *testing.T) {
 	require.NoDirExists(t, e.prov.Dir("test"))
 	require.Empty(t, e.reg.Temps())
 	require.Empty(t, e.ev.all())
+}
+
+func TestKillKeepsTheTranscriptWhetherItIsAFileOrADirectoryOfSessions(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "direct.jsonl")
+	require.NoError(t, os.WriteFile(file, []byte("direct\n"), 0o600))
+	sessions := filepath.Join(dir, "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(sessions, "session.jsonl"), []byte("located\n"), 0o600))
+
+	for name, tc := range map[string]struct{ path, want string }{
+		"a file":                  {file, "direct\n"},
+		"a directory of sessions": {sessions, "located\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"researcher": recipeYAML})
+			e.spawn(t, "tmp-a")
+			e.m.Transcript = func(_ core.Profile, path string) (string, error) { return mirror.LocateFor(path, nil) }
+			res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator, Transcript: tc.path})
+			require.NoError(t, err)
+			require.NoError(t, res.TranscriptErr)
+			got, err := e.store.ReadTranscript(access.Operator, res.Harvest.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
+		})
+	}
+}
+
+func TestKillSaysWhenTheTranscriptCouldNotBeKept(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e.spawn(t, "tmp-a")
+	e.m.Transcript = func(_ core.Profile, path string) (string, error) { return mirror.LocateFor(path, nil) }
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator, Transcript: filepath.Join(t.TempDir(), "missing")})
+	require.NoError(t, err, "a transcript that is not kept does not stop the kill")
+	require.Error(t, res.TranscriptErr)
+	_, err = e.store.ReadTranscript(access.Operator, res.Harvest.ID)
+	assert.ErrorIs(t, err, harvest.ErrNotFound)
+	_, ok := e.reg.TempOf("tmp-a")
+	assert.False(t, ok)
 }
