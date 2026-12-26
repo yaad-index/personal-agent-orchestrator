@@ -85,7 +85,7 @@ func unmarked(line string) string {
 	for i < len(rs) && isSpace(rs[i]) {
 		i++
 	}
-	for _, g := range append([]string{"▶", "➜"}, inputGlyphs...) {
+	for _, g := range append([]string{"▶", "➜", ">"}, inputGlyphs...) {
 		if gr := []rune(g); i+len(gr) < len(rs) && string(rs[i:i+len(gr)]) == g && isSpace(rs[i+len(gr)]) {
 			i += len(gr)
 			break

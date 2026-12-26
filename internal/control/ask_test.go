@@ -220,6 +220,7 @@ func TestAStableMarkedMenuIsNotReadyWithoutAReadyPattern(t *testing.T) {
 	for name, pane := range map[string]string{
 		"marked":   "Continue?\n──────\n❯ ● Yes\n  ○ No\n",
 		"unmarked": "Continue?\n──────\n❯ ● Yes\n    No\n",
+		"boxed":    "Continue?\n╭─────────╮\n│ > ● Yes │\n│   ○ No  │\n╰─────────╯\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := &asker{}
