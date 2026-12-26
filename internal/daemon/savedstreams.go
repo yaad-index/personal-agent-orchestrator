@@ -95,6 +95,9 @@ func (s *savedStreams) all() map[string]savedStream {
 // notOwners says why the agent's output may not follow channel, or nil if it
 // may: the agent is of the channel's owner's user.
 func (c *streamControl) notOwners(agent, channel string) error {
+	if v, ok := c.reg.TempOf(agent); ok && v.Info.OneOff {
+		return c.taskOutput(v.Profile.User, channel)
+	}
 	if c.owners == nil {
 		return nil
 	}

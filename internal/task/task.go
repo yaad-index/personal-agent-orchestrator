@@ -108,6 +108,8 @@ type Task struct {
 	StillAsk bool `yaml:"still_ask,omitempty" json:"still_ask,omitempty"`
 	// Status is where it is in its life.
 	Status Status `yaml:"status" json:"status"`
+	// OutputChannel selects a dedicated one-off's initial output only.
+	OutputChannel string `yaml:"output_channel,omitempty" json:"output_channel,omitempty"`
 	// Assignee is the agent working it, once dispatched.
 	Assignee string `yaml:"assignee,omitempty" json:"assignee,omitempty"`
 	// OneOff says the assignee is a temporary agent pao spawned for this task,

@@ -132,7 +132,7 @@ pao gives an open task to an agent that:
 - holds no other task;
 - has budget headroom by its own profile's rule, or the task's priority is one the budget does not hold back (see [Priority](#priority)).
 
-With no such agent, pao starts a one-off for it (ADR-0068, ADR-0107). A recipe is the one-off's whole profile: its instructions and working directory are what the one-off does. So a recipe is a candidate only if:
+With no such agent, or when the operator [chooses an output channel](#choosing-a-tasks-output-channel), pao starts a one-off for it (ADR-0068, ADR-0107). A recipe is the one-off's whole profile: its instructions and working directory are what the one-off does. So a recipe is a candidate only if:
 - it already carries every one of the task's tags;
 - the task's owner holds every one of the recipe's tags;
 - the one-off would reach the task's attached tools;
@@ -150,6 +150,36 @@ The recipe chosen is the first in that order whose account has headroom. A recip
 - every recipe that carries its tags is excluded, each reason named: the owner does not hold a recipe's tag, no recipe reaches an attached tool, none carries a tag of the attached secret, or none can check out the task's ref.
 
 Before it is given to any agent, a task's tags are checked again against what its owner holds now: an agent that owns a task must still carry each tag and be granted it. The operator holds every tag, so the operator's tasks are never paused this way. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
+
+## Choosing a task's output channel
+
+To start a dedicated one-off on a channel you own, use the channel name
+from your node configuration.
+
+```
+pao tasks create --title "Weekly report" --description "Write it." --done "Posted." --tag reports --channel updates
+pao tasks show <id>
+pao stream <assignee> --channel review
+pao stream <assignee> --channel local
+```
+
+The operator can also set `"output_channel": "updates"` in
+`POST /v1/tasks`. This choice requires a matching recipe so the task
+cannot redirect other conversations on a shared agent. Without it,
+dispatch works as usual and a new one-off starts on `local`.
+
+Use the assignee name from `pao tasks show` to move future output while
+the task runs. This works for an existing one-off too. The equivalent
+request is `PUT /v1/stream/<assignee>` with `{"channel":"review"}`.
+The channel's input agent stays in place. Reader permissions still apply,
+and a log channel cannot be selected. To return to local output, choose
+`local` explicitly. Clearing a stream removes its restriction to one channel.
+
+The launch choice stays with the task for future runs. A live redirect
+belongs to that worker and takes precedence when pao adopts it after a
+restart. If the launch channel is missing or no longer permitted at
+adoption, the worker starts back on `local` before any valid saved
+redirect is applied.
 
 ## Priority
 

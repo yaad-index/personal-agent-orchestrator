@@ -72,6 +72,11 @@ func checkStream(by command.By, o owners, sc *streamControl, agent, channel stri
 	if !ok {
 		return nil // the stream control answers that it has no such agent
 	}
+	if v, ok := sc.reg.TempOf(agent); ok && v.Info.OneOff {
+		if err := sc.taskOutput(p.User, channel); err != nil {
+			return translated{local.ErrBadRequest, err}
+		}
+	}
 	return ownAgent(agent, p.User, "channel "+channel, owner)
 }
 

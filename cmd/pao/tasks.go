@@ -271,6 +271,7 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 	line("owner", t.Owner)
 	line("made by", t.Maker)
 	line("assignee", t.Assignee)
+	line("launch to", t.OutputChannel)
 	line("parent", t.Parent)
 	line("how", t.How)
 	line("tools", strings.Join(t.Attachments.Tools, ", "))
@@ -315,6 +316,7 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 
 // TasksCreateCmd creates a task as the operator.
 type TasksCreateCmd struct {
+	Channel string `help:"Send a dedicated one-off's output to this channel at launch."`
 	NodeFlags
 	Title       string   `help:"A short one-line name; required but on a draft, whose title is otherwise its description's first line."`
 	Description string   `required:"" help:"What to do."`
@@ -347,7 +349,7 @@ func (c TasksCreateCmd) run(w io.Writer) error {
 	t, err := cl.CreateTask(ctx, local.NewTaskJSON{
 		Title: c.Title, Description: c.Description, Done: c.Done, Tags: c.Tag, How: c.How, Parent: c.Parent,
 		Attachments: task.Attachments{Tools: c.Tool, Scripts: c.Script, Secret: c.Secret, Checkout: c.Checkout}, StillAsk: c.StillAsk,
-		Priority: c.Priority, Draft: c.Draft,
+		Priority: c.Priority, Draft: c.Draft, OutputChannel: c.Channel,
 	})
 	if err != nil {
 		return err

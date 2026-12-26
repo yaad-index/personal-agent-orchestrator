@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
@@ -471,4 +472,38 @@ func waitForBindingChange(t *testing.T, old *view) {
 		old.delivery.RUnlock()
 		return false
 	}, time.Second, time.Millisecond)
+}
+
+func TestTaskOutputStreamRedirect(t *testing.T) {
+	r := newStreamRig(t)
+	o := owners{node: "owner", channels: []config.Channel{{Name: "chat", Owner: "owner"}}}
+	r.sc.owners = &o
+	require.Error(t, r.sc.taskOutput("other", "chat"))
+	require.Error(t, r.sc.taskOutput("owner", "missing"))
+	require.NoError(t, r.sc.taskOutput("owner", "chat"))
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "worker", User: "owner"}, registry.TempInfo{OneOff: true, Channel: "local"}))
+	api := streamAPI{auth: access.OperatorOnly{}, streams: r.sc, owners: o}
+	require.NoError(t, r.layer.Bind("worker", "local"))
+	send := func(text string) {
+		_, err := r.layer.Send(t.Context(), "worker", core.Message{Sender: "worker", Kind: core.MessageContent, Text: text})
+		require.NoError(t, err)
+	}
+	send("first")
+	require.NoError(t, api.SetStream(t.Context(), "worker", "chat", 1))
+	send("second")
+	require.NoError(t, r.layer.Bind("worker", "local"))
+	r.sc.restore()
+	send("third")
+	require.Equal(t, []string{"first"}, r.local.texts())
+	require.Equal(t, []string{"second", "third"}, r.other.texts())
+	require.NoError(t, r.layer.Bind("worker", "local"))
+	o.channels[0].Owner = "other"
+	r.sc.restore()
+	require.Empty(t, r.sc.saved.all())
+	require.Error(t, api.SetStream(t.Context(), "worker", "chat", 1))
+	o.channels[0].Owner = "owner"
+	r.sc.logs = func() map[string]string { return map[string]string{"chat": "logger"} }
+	require.Error(t, api.SetStream(t.Context(), "worker", "chat", 1))
+	send("fourth")
+	require.Equal(t, []string{"first", "fourth"}, r.local.texts())
 }

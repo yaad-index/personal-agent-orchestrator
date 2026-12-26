@@ -134,6 +134,8 @@ type Manager struct {
 	// for, so the user of every agent the operator spawns unless the spawn
 	// names another (ADR-0078). Nil, or empty, is no owner set.
 	NodeOwner func() string
+	// CheckOutput verifies a task's output destination at launch and adoption.
+	CheckOutput func(user, channel string) error
 	// Person reports whether name is a person on the node, one an agent may
 	// belong to. Nil knows no one.
 	Person func(name string) bool
@@ -441,6 +443,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	user, err := m.userFor(req)
 	if err != nil {
 		return core.Profile{}, err
+	}
+	if req.OneOff && channel != "local" && m.CheckOutput != nil {
+		if err := m.CheckOutput(user, channel); err != nil {
+			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+		}
 	}
 	answers, err := m.answers(req, channel, user)
 	if err != nil {

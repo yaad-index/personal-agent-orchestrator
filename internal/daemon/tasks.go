@@ -51,7 +51,7 @@ func (a taskAPI) view(t task.Task, folder string) local.TaskJSON {
 var _ local.TasksAPI = taskAPI{}
 
 func (a taskAPI) Create(ctx context.Context, n local.NewTaskJSON) (local.TaskJSON, error) {
-	t, err := a.svc.Create(ctx, access.Operator, task.New{Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
+	t, err := a.svc.Create(ctx, access.Operator, task.New{OutputChannel: n.OutputChannel, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
 	if err != nil {
 		return local.TaskJSON{}, err
 	}
@@ -210,8 +210,11 @@ func (o taskOneOffs) Recipes() []task.Recipe {
 	return out
 }
 
-func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (profile core.Profile, err error) {
-	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: "local", OneOff: true, Tags: tags, Checkout: checkout}
+func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (profile core.Profile, err error) {
+	if channel == "" {
+		channel = "local"
+	}
+	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: channel, OneOff: true, Tags: tags, Checkout: checkout}
 	// The agent's name is chosen first, so its egress and its secret are in
 	// place before it starts: its environment is made once, at launch.
 	name, err := oneOffName(recipe)
@@ -234,8 +237,7 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, se
 			}
 		}()
 	}
-	// A task's one-off speaks on the local channel, the operator's own, whatever
-	// other channels the node has.
+	// A task's channel binds output only, leaving its input agent alone.
 	p, err := o.mgr.Spawn(ctx, req)
 	if err != nil {
 		if p.Name != "" {

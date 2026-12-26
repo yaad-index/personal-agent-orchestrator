@@ -694,6 +694,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	streams := &streamControl{
+		logs:    logChannels,
 		formats: formats, resolve: nb.resolveTranscript,
 		layer: layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
 		owners: func() *owners { o := ownersOf(cfg); return &o }(),
@@ -811,7 +812,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return a.ReleaseRecipe(p)
 		},
 		Locate: nb.locate, Check: check, Gate: gt, Follow: rt.Output(),
-		NodeOwner: func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),
+		CheckOutput: streams.taskOutput,
+		NodeOwner:   func() string { return cfg.Orchestrator.Owner }, Person: isPerson(ids),
 		Answer:  defaultsCtl,
 		Surface: surface(layer, router),
 		// A one-off's exec runs end before its workdir is harvested, each
@@ -866,7 +868,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return rt.Alive(ctx, agent)
 		}},
 	}
-	tasks := &task.Service{Store: &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
+	tasks := &task.Service{
+		CheckOutput: func(ch string) error { return streams.taskOutput(cfg.Orchestrator.Owner, ch) },
+		Store:       &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
 		HasSecret: taskHasSecret(orch), SecretTags: taskSecretTags(orch), TaskAdmin: taskAdminIn(orch),
 		Priorities: taskPriorities(orch)}
 	output.tasks = tasks
