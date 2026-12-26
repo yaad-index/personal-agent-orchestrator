@@ -2,6 +2,8 @@
 
 pao serves its management UI at `/ui` on the same address as its API, `listen` in `pao.yaml`, which is on localhost by default: `http://127.0.0.1:7744/ui/` unless you changed it. Sign in with the node's operator token, the one in the variable `token_env` names. The sign-in lasts 12 hours, or until you sign out or pao restarts.
 
+The docs are in the binary too, at `/docs` on the same address (`http://127.0.0.1:7744/docs/`): the pages of the version that is running, readable with no sign-in and no network beyond the node. A link from a page to a file outside the docs, such as an ADR, is shown as its text.
+
 The top bar holds what you do day to day: **Agents**, **People**, **Conversations**, **Tasks**, **Approvals** (with the number of questions waiting) and **Live**. Everything else, the pages that show pao's own records as stored, is under **Advanced**, where each is described in a line (ADR-0076). On a phone the bar folds into a menu. The sun and moon button switches between the light and dark themes; without a choice, the page follows the system's, and the choice is remembered in that browser only.
 
 A condition you must know of shows as a banner above every page, saying what failed and why, until you dismiss it: it never expires on its own. Several stack, and **Dismiss** clears only that one. A dismissed banner stays hidden while its condition holds as it did; it shows again when the reason changes, or when the condition clears and comes back. **Dismiss** hides the banner as you saw it: if its reason changed in the meantime, it is not dismissed, and the page shows what it says now. A condition that clears takes its banner away, dismissed or not. The banners are:

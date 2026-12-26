@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/docs"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
@@ -38,6 +39,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/docsite"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
@@ -1023,6 +1025,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.LaunchProfiles, restartCheck))}))
 	uiSessions := webui.NewSessions()
+	docsSite, err := docsite.New(docs.Pages)
+	if err != nil {
+		return err
+	}
+	docsHandler := docsSite.Handler()
 	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), local.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), local.WithTags(nb.tagsOf(reg, orch, grantStore)), local.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	localOpts = append(localOpts, local.WithRestart(func() {
@@ -1121,6 +1128,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
 		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
+		// The docs embedded in the binary, at /docs: the pages of the running version.
+		local.WithMount(docsite.Prefix, docsHandler),
 		local.WithNode(lifeOps.withStarts(nb.nodeInfo(cfg.Orchestrator.Node, reg, modes, defaultTools, mgr.Thresholds)))}, localOpts...)...)
 	if err != nil {
 		return err
