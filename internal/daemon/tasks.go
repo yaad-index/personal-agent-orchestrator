@@ -131,9 +131,75 @@ func entry(t task.Task, err error) (local.TaskJSON, error) {
 	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
+// taskSessions runs only on the dispatch loop. A sibling window can keep
+// the session alive after the agent exits. Leave it for the operator and
+// exclude that name until the session disappears or the agent restarts.
+type taskSessions struct {
+	life     lifecycle
+	exited   func(context.Context, string) bool
+	release  func(context.Context, string) bool
+	remnants map[string]bool
+}
+
+func (s *taskSessions) unavailable(ctx context.Context, name string) bool {
+	if !s.remnants[name] {
+		return false
+	}
+	if _, state, ok := s.life.reg.Lookup(name); ok && state != core.Running {
+		if !s.life.plane.Gone(ctx, name) {
+			return true
+		}
+		// Finish deferred cleanup under the same lock as a fresh launch.
+		if !s.gone(ctx, name) || s.remnants[name] {
+			return true
+		}
+	}
+	delete(s.remnants, name)
+	return false
+}
+
+func (s *taskSessions) gone(ctx context.Context, name string) bool {
+	if !s.exited(ctx, name) {
+		return false
+	}
+	// A task-owned one-off has its own removal and harvest path.
+	if v, ok := s.life.reg.TempOf(name); ok && v.Info.OneOff {
+		return true
+	}
+	// A launch may have replaced the agent during the first probe.
+	gone := false
+	err := s.life.router.WithLaunchLock(name, func() error {
+		if !s.exited(ctx, name) {
+			return nil
+		}
+		gone = true
+		p, state, ok := s.life.reg.Lookup(name)
+		if !ok {
+			return nil
+		}
+		if state == core.Running || s.remnants[name] {
+			if s.release(ctx, name) {
+				delete(s.remnants, name)
+			} else {
+				s.remnants[name] = true
+			}
+		}
+		if state == core.Running {
+			return s.life.stopped(p)
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Warn("could not update an exited agent", "agent", name, "error", err)
+	}
+	return gone
+}
+
 // taskFleet is the node's agents as dispatch sees them: this node's agents.
 type taskFleet struct {
-	reg *registry.Registry
+	// unavailable excludes surviving sessions whose original pane has exited.
+	unavailable func(string) bool
+	reg         *registry.Registry
 	// turns delivers pao's message about a task, starting the agent's turn
 	// for the task's owner (ADR-0088).
 	turns taskTurns
@@ -148,6 +214,9 @@ func (f taskFleet) Candidates() []task.Candidate {
 	var out []task.Candidate
 	for _, a := range f.reg.All() {
 		p := a.Profile
+		if f.unavailable != nil && f.unavailable(p.Name) {
+			continue
+		}
 		out = append(out, task.Candidate{Name: p.Name, Tags: p.Tags, Account: p.Account, Budget: p.Budget, Running: a.State == core.Running})
 	}
 	return out

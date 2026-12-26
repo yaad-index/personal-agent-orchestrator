@@ -428,14 +428,14 @@ func (d *Dispatcher) note(id, text string) {
 	}
 }
 
-// assigneeGone heals a task whose one-off went away while it held it: the
-// task is released to be dispatched afresh, as a release takes it back
-// (ADR-0072 point 4), or failed once it has used up its attempts. Either way
-// dispatch then removes what is left of the one-off, and the task no longer
-// holds its trigger's turn. It reports whether t was healed.
+// assigneeGone releases a confirmed lost assignment. Only a task-owned
+// one-off needs teardown and counts against the spawn attempt limit.
 func (d *Dispatcher) assigneeGone(ctx context.Context, t Task) bool {
-	if !t.OneOff || d.Gone == nil || !d.Gone(ctx, t.Assignee) {
+	if d.Gone == nil || !d.Gone(ctx, t.Assignee) {
 		return false
+	}
+	if !t.OneOff {
+		return d.releaseGone(ctx, t)
 	}
 	why := fmt.Sprintf("its one-off %s went away while it held the task", t.Assignee)
 	n, failed := d.attemptFailed(ctx, t.ID, t.Assignee, why)

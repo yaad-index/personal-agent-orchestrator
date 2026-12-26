@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -263,6 +264,36 @@ func exact(agent string) string { return "=" + SessionName(agent) }
 
 const paneIdentity = "#{window_id}.#{pane_id}:#{pane_pid}"
 
+// AgentGone distinguishes a dead agent from an idle pane and from a probe
+// that could not identify the agent. A sibling window can outlive the agent.
+func (d *Driver) AgentGone(ctx context.Context, agent string) bool {
+	_, err := d.agentPane(ctx, agent)
+	if ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, errPaneGone) {
+		return true
+	}
+	re, ok := errors.AsType[*runError](err)
+	if !ok {
+		return false
+	}
+	// list-panes can report a missing session as a missing window.
+	if strings.Contains(re.stderr, "can't find window") {
+		_, err = d.run(ctx, nil, "has-session", "-t", exact(agent))
+		re, ok = errors.AsType[*runError](err)
+		if !ok || ctx.Err() != nil {
+			return false
+		}
+	}
+	return strings.Contains(re.stderr, "can't find session") ||
+		strings.Contains(re.stderr, "no server running") ||
+		(strings.Contains(re.stderr, "error connecting to") && strings.Contains(re.stderr, "No such file or directory"))
+}
+
+var errPaneGone = errors.New("original tmux pane exited")
+var validPaneIdentity = regexp.MustCompile(`^@[0-9]+\.%[0-9]+:[0-9]+$`)
+
 type agentPane struct{ target, pid, label string }
 
 // Resolve the agent by its launch identity. Keep the explicit window and pane
@@ -276,14 +307,22 @@ func (d *Driver) agentPane(ctx context.Context, agent string) (agentPane, error)
 		return agentPane{}, err
 	}
 	rows := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	gone := false
 	for _, row := range rows {
 		fields := strings.SplitN(row, " ", 4)
-		if len(fields) != 4 || fields[1] != "0" {
-			continue
+		if len(fields) != 4 || (fields[1] != "0" && fields[1] != "1") {
+			return agentPane{}, fmt.Errorf("invalid tmux pane information for agent %q", agent)
 		}
 		identity, recorded := fields[0], fields[2]
 		legacy := recorded == "" && len(rows) == 1
-		if !legacy && recorded != identity {
+		if !legacy && recorded == "" {
+			continue
+		}
+		if !validPaneIdentity.MatchString(identity) || (!legacy && !validPaneIdentity.MatchString(recorded)) {
+			return agentPane{}, fmt.Errorf("invalid tmux pane identity for agent %q", agent)
+		}
+		if fields[1] == "1" || (!legacy && recorded != identity) {
+			gone = true
 			continue
 		}
 		target, pid, ok := strings.Cut(identity, ":")
@@ -291,6 +330,9 @@ func (d *Driver) agentPane(ctx context.Context, agent string) (agentPane, error)
 			continue
 		}
 		return agentPane{target: exact(agent) + ":" + target, pid: pid, label: fields[3]}, nil
+	}
+	if gone {
+		return agentPane{}, fmt.Errorf("cannot identify the original tmux pane for agent %q: %w", agent, errPaneGone)
 	}
 	return agentPane{}, fmt.Errorf("cannot identify the original tmux pane for agent %q", agent)
 }

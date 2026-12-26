@@ -251,6 +251,7 @@ func TestAgentPaneSurvivesFocusAndDriverChanges(t *testing.T) {
 	}
 	_, err = d.run(ctx, nil, "kill-pane", "-t", original.target)
 	require.NoError(t, err)
+	require.True(t, restarted.AgentGone(ctx, "a"))
 	require.Error(t, restarted.Paste(ctx, "a", "wrong"))
 	require.Error(t, restarted.SendKeys(ctx, "a", "Enter"))
 	_, err = restarted.Capture(ctx, "a")
@@ -287,6 +288,7 @@ func TestRespawnCannotReplaceAgent(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.run(ctx, nil, "respawn-pane", "-k", "-t", p.target, "cat")
 	require.NoError(t, err)
+	require.True(t, d.AgentGone(ctx, "a"))
 	require.Error(t, d.Paste(ctx, "a", "wrong"))
 	_, err = d.SessionLabel(ctx, "a")
 	require.Error(t, err)
@@ -300,6 +302,7 @@ func TestLegacySessionRequiresSinglePane(t *testing.T) {
 	waitFor(t, d, "old", "legacy")
 	_, err = d.run(ctx, nil, "new-window", "-t", exact("old")+":", "cat")
 	require.NoError(t, err)
+	require.False(t, d.AgentGone(ctx, "old"))
 	require.Error(t, d.Paste(ctx, "old", "ambiguous"))
 	_, err = d.SessionLabel(ctx, "old")
 	require.Error(t, err)
@@ -416,4 +419,24 @@ func descendant(pid, comm string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func TestAgentGoneRequiresConfirmedExit(t *testing.T) {
+	d, ctx := newDriver(t), t.Context()
+	require.NoError(t, d.NewSession(ctx, "idle", "", "cat", nil))
+	require.False(t, d.AgentGone(ctx, "idle"))
+	require.True(t, d.AgentGone(ctx, "missing"))
+	require.False(t, New(WithBinary("missing-test-terminal")).AgentGone(ctx, "idle"))
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.False(t, d.AgentGone(cancelled, "idle"))
+	_, err := d.run(ctx, nil, "set-option", "-w", "-t", exact("idle")+":", "remain-on-exit", "on")
+	require.NoError(t, err)
+	require.NoError(t, d.SendKeys(ctx, "idle", "C-d"))
+	require.Eventually(t, func() bool { return d.AgentGone(ctx, "idle") }, 3*time.Second, 20*time.Millisecond)
+	exists, err := d.HasSession(ctx, "idle")
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.NoError(t, d.KillSession(ctx, "idle"))
+	require.Eventually(t, func() bool { return d.AgentGone(ctx, "idle") }, 3*time.Second, 20*time.Millisecond)
 }

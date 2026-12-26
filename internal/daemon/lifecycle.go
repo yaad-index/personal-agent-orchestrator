@@ -127,6 +127,11 @@ func (l lifecycle) stop(ctx context.Context, p core.Profile) error {
 	if err := l.plane.Kill(ctx, p); err != nil {
 		return err
 	}
+	return l.stopped(p)
+}
+
+// stopped updates the node after an explicit stop or a confirmed exit.
+func (l lifecycle) stopped(p core.Profile) error {
 	if err := l.reg.SetState(p.Name, core.Stopped); err != nil {
 		return err
 	}
