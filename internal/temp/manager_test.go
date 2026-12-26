@@ -1458,7 +1458,7 @@ func TestKillSaysWhenTheTranscriptCouldNotBeKept(t *testing.T) {
 // absent from the node configuration's tags registry is refused by name,
 // before any agent is made.
 func TestSpawnRefusesATagTheRegistryDoesNotDefine(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, nil)
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Undefined = func(tags []string) (string, bool) {
 		for _, tag := range tags {
 			if tag != "reports" {
