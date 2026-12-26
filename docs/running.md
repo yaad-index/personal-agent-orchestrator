@@ -91,3 +91,9 @@ For sessions started before PAO recorded pane IDs, keep just the agent
 pane open across all windows so PAO can identify it.
 
 > **This is an operator's debugging tool.** Typing into the pane is acting as the agent's terminal user: what you type reaches the agent the way a person at its keyboard would, not as a chat message or `pao message`, so it carries no sender and goes around their attribution. The gate still decides every tool call the agent then makes, since its hook runs whoever wrote the prompt. Use `--read-only` to look without that risk.
+
+## A configuration folder in git
+
+If the folder holding `pao.yaml` is a git working tree (clone the repository you maintain there), `pao config sync pao.yaml` fetches it, checks the new tip as `pao config check` would in a scratch checkout, fast-forwards the folder and asks the node to reload. A tip that does not validate is reported and the folder stays as it was. Sync refuses a folder with uncommitted tracked changes (commit pao's own writes first) and one that cannot fast-forward. Files git does not track are not in the checked copy, so the configuration must validate without them. `--no-reload` moves the folder only.
+
+`pao config rollback <ref> pao.yaml` moves the folder to an older commit, tag or branch the same way and prints the commit it left. The folder is then detached at that commit; `pao config sync --branch main pao.yaml` returns to the branch. Rolling back automatically after a failed validation is not built.

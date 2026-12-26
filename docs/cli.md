@@ -27,6 +27,8 @@ refresh and pao does not poll the provider.
 | `pao version` | Print the build version. |
 | `pao run <config>` | Run the node. |
 | `pao config check <config>` | Check the configuration, every template, agent and recipe, and every channel's options, as a start would. |
+| `pao config sync <config> [--branch b] [--no-reload]` | For a configuration folder that is a git working tree: fetch, validate the new tip in a scratch checkout, fast-forward the folder to it, and reload the node ([running](running.md#a-configuration-folder-in-git)). |
+| `pao config rollback <ref> <config>` | Validate an older commit, tag or branch, move the folder to it (detached) and reload. |
 | `pao recipes list <config>` | List the recipes to spawn from. |
 | `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
 
