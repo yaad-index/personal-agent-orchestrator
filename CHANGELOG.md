@@ -4,6 +4,22 @@
 
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.29.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.28.0...pao-v0.29.0) (2026-12-26)
+
+
+### Features
+
+* **config:** validate launch tags against the tags registry ([#904](https://github.com/yaad-index/personal-agent-orchestrator/issues/904)) ([8cf623a](https://github.com/yaad-index/personal-agent-orchestrator/commit/8cf623aca8936c7071d0f78c7fa675c7e0899432))
+* **harvest:** record profiles and resume launches from readable seeds ([#908](https://github.com/yaad-index/personal-agent-orchestrator/issues/908)) ([bb53e3b](https://github.com/yaad-index/personal-agent-orchestrator/commit/bb53e3bb57ed852ec71003888042fd16642e5e3b))
+* **launch:** start agents from a profile and explicit tags ([#905](https://github.com/yaad-index/personal-agent-orchestrator/issues/905)) ([cae1784](https://github.com/yaad-index/personal-agent-orchestrator/commit/cae1784f7aa35603d2e51be84d6fed1120577fed))
+* **migrate:** convert recipes to profiles and cut over (ADR 0136) ([#910](https://github.com/yaad-index/personal-agent-orchestrator/issues/910)) ([777704b](https://github.com/yaad-index/personal-agent-orchestrator/commit/777704be2fa3eef51a32dffbe27349ea016a8a70))
+* **ui:** launch with profile settings, registered tags and harvests ([#911](https://github.com/yaad-index/personal-agent-orchestrator/issues/911)) ([1b52393](https://github.com/yaad-index/personal-agent-orchestrator/commit/1b523931ef6d4dc938e4eec57a4fe0fbcae7c2e1))
+
+
+### Bug Fixes
+
+* **tasks:** let operators dismiss every item in Needs attention ([#895](https://github.com/yaad-index/personal-agent-orchestrator/issues/895)) ([ec1b109](https://github.com/yaad-index/personal-agent-orchestrator/commit/ec1b109bc6e89f926d919a968b68112fcffae7d7))
+
 ## [0.28.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.27.1...pao-v0.28.0) (2026-12-26)
 
 
