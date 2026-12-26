@@ -63,7 +63,7 @@ pao spawn codex-astra --tag reports --seed "$harvest_id"
 
 Copy the complete readable local harvest, including `.git`, into the new private directory in place of fresh files or a clone. Keep the continuation note in the profile's instructions file and the existing refusal when no such file is configured. The selected profile and requested tags determine the new run. The seed supplies files only. Task one-offs still start fresh.
 
-Keep the readership and lineage limits of 0089 and 0096. The operator may choose any readable complete harvest, including one with no recorded origin. An agent may seed only from its own permitted lineage. `--seed latest` selects the newest eligible complete harvest for the profile. Use `pao harvests list --profile <name>` to inspect that history.
+Keep the readership and lineage limits of 0089 and 0096. The operator may choose any readable complete harvest, including one with no recorded origin. An agent may seed only from its own permitted lineage. `--seed latest` selects the newest complete harvest in the selected profile’s lineage that the launcher may read. To seed from another profile or an unattributed harvest, the operator must specify the harvest ID. Use `pao harvests list --profile <name>` to inspect that history.
 
 ### Migration
 
