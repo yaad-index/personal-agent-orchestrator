@@ -178,6 +178,16 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 	if adjust != nil {
 		adjust(dir, scriptPath, cfg)
 	}
+	// The registry alone defines a tag (ADR-0136): the tags the test agents
+	// and tasks use are in it, empty unless a test gave one a bundle.
+	if cfg.Orchestrator.Tags == nil {
+		cfg.Orchestrator.Tags = map[string]config.Bundle{}
+	}
+	for _, tag := range []string{"team", "temp", "alice", "night", "extra", "review", "old"} {
+		if _, ok := cfg.Orchestrator.Tags[tag]; !ok {
+			cfg.Orchestrator.Tags[tag] = config.Bundle{}
+		}
+	}
 
 	n := &node{
 		dir: dir, sock: sock, scriptPath: scriptPath,
