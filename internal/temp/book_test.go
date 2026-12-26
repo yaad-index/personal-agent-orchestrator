@@ -270,3 +270,10 @@ func TestTaskOutputRecheckedOnAdoption(t *testing.T) {
 	e.m.Rebind()
 	require.Equal(t, "local", e.channels.bound["tmp-a"])
 }
+
+func TestRetiredLaunchRecordNeedsHarvestBeforeCutover(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "temps.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"old":{"profile":{"Provisioned":true},"info":{}}}`), 0o600))
+	_, err := LoadBook(path)
+	require.ErrorContains(t, err, "finish and harvest")
+}

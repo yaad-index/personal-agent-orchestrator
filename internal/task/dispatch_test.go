@@ -118,7 +118,7 @@ func TestADispatchWithTheFigureUnknownSaysSoAndTakesTheBootstrap(t *testing.T) {
 
 	profileRule := core.BudgetRule{Floor: 3}
 	h = unknownFigure{headroomOf{}, map[string]bool{"sub": true}, map[string]core.BudgetRule{}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"q", "temp"}, Account: "sub", Budget: profileRule}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub", Budget: profileRule}}}
 	d, s = oneOffDispatcher(t, opGrants("q"), &fakeFleet{}, h, o)
 	tk := create(t, s, access.Operator, "q")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
@@ -446,7 +446,7 @@ func TestAdmissionRechecksBudgetBeforeAssignmentAndSpawn(t *testing.T) {
 	for _, oneOff := range []bool{false, true} {
 		b := &changingBudget{headroomOf{"sub": true}, true}
 		f := &fakeFleet{}
-		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"code"}, Account: "sub"}}}
+		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 		if !oneOff {
 			f.candidates = []Candidate{{Profile: "writer", Name: "agent", Tags: []string{"code"}, Account: "sub", Running: true}}
 		}

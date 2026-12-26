@@ -22,7 +22,7 @@ import (
 // agent reached a tool only by a grant before. Turning that on must never
 // change who reaches what unseen (point 14), so a node converts once: each
 // agent's tool-tag grant becomes the tag on the agent, and every tag an agent
-// or profile already carries that would now confer tools is listed and refused
+// previously carried that would now confer tools is listed and refused
 // until the operator confirms or renames it. The marker file records that the
 // conversion was done; carrying confers only on a node that has it.
 
@@ -36,8 +36,8 @@ type Conferral struct {
 	// Convert are the agents' tool-tag grants that become tags on them, by
 	// agent: the agent keeps exactly the tools the grant gave it.
 	Convert map[string][]string
-	// Collisions are tags an agent or profile carries that would newly confer a
-	// bundle's tools, as "<agent-or-profile>:<tag>".
+	// Collisions are tags an agent carries that would newly confer a
+	// bundle's tools, as "<agent>:<tag>".
 	Collisions []string
 	// Refused are grants that cannot be converted, each with why.
 	Refused []string
@@ -61,7 +61,7 @@ func (c Conferral) Problems() []string {
 }
 
 // PlanConferral finds what turning conferral on would change for cfg, given
-// the grants stored in the state directory and the profiles in its profiles
+// the grants stored in the state directory and the agents in its agents
 // directory.
 func PlanConferral(cfg *Config) (Conferral, error) {
 	o := cfg.Orchestrator

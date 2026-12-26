@@ -50,6 +50,13 @@ func LoadBook(path string) (*Book, error) {
 	if err := json.Unmarshal(data, &b.m); err != nil {
 		return nil, fmt.Errorf("temporary agents: %s: %w", path, err)
 	}
+	// Retired records cannot be adopted safely. The old runtime owns
+	// their private state and must finish harvesting before cutover.
+	for name, rec := range b.m {
+		if rec.Profile.Provisioned && rec.Info.Profile == "" {
+			return nil, fmt.Errorf("temporary agent %q uses a retired launch format: finish and harvest it with the previous version before upgrading", name)
+		}
+	}
 	if b.m == nil {
 		b.m = map[string]Record{}
 	}

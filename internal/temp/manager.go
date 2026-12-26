@@ -198,10 +198,7 @@ type SpawnRequest struct {
 	// Channel names the channel its stream is bound to. Empty means the only
 	// registered channel, and is an error when there are several.
 	Channel string
-	// Tags are tags for the agent besides its profile's. The agent carries both.
-	// Each one the profile does not carry must be in the requester's own tag
-	// scopes: a tag widens who reaches the agent, so a requester may only add one
-	// it holds.
+	// Tags are the complete requested set. The launcher must hold each tag.
 	Tags []string
 	// User names the person the agent belongs to. Only the operator names
 	// one; empty is found from who launches it: the node's owner for the
@@ -388,7 +385,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if slices.Contains(core.ReservedNames, name) || slices.Contains(core.CommandWords, name) {
 		return core.Profile{}, fmt.Errorf("%w: agent name %q is reserved", ErrBadRequest, name)
 	}
-	extra, err := requestedTags(req.Tags)
+	carried, err := requestedTags(req.Tags)
 	if err != nil {
 		return core.Profile{}, err
 	}
@@ -404,7 +401,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		return core.Profile{}, fmt.Errorf("%w: only the operator launches an agent in %s mode", ErrBadRequest, req.Mode)
 	}
 	if req.Requester.Kind != access.KindOperator && m.Loosens != nil {
-		if t, ok := m.Loosens(extra); ok {
+		if t, ok := m.Loosens(carried); ok {
 			return core.Profile{}, fmt.Errorf("%w: tag %q carries auto or skip mode, which only the operator gives an agent", ErrBadRequest, t)
 		}
 	}
@@ -429,13 +426,12 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		return core.Profile{}, err
 	}
 	// Check exactly the tags the caller requested.
-	carried := extra
 	if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, carried); missing {
 		return core.Profile{}, ErrNotFound
 	}
 	detail := map[string]string{"profile": rec.Name, "agent": name}
-	if len(extra) > 0 {
-		detail["tags"] = strings.Join(extra, ",")
+	if len(carried) > 0 {
+		detail["tags"] = strings.Join(carried, ",")
 	}
 	if seeded {
 		detail["seed"] = seed.ID
@@ -482,7 +478,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
-	prof.Tags = extra
+	prof.Tags = carried
 	if req.Mode != "" {
 		prof.Mode = req.Mode
 	}

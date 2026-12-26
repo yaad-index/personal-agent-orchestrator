@@ -719,7 +719,6 @@ func TestAOneOffIsChosenByItsLaunchProfilesOwnAccountAndBudget(t *testing.T) {
 	o := taskOneOffs{mgr: &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return launch.LoadDir(dir) }}}
 	got := o.LaunchProfiles()
 	require.Len(t, got, 1)
-	assert.Empty(t, got[0].Tags)
 	assert.Equal(t, "own", got[0].Account, "the selected account")
 	assert.InDelta(t, 12.0, got[0].Budget.Floor, 0)
 }
@@ -825,7 +824,6 @@ func TestDispatchOffersTheLaunchProfilesThatLoadWhenAnotherFileIsBroken(t *testi
 	got := one.LaunchProfiles()
 	require.Len(t, got, 1, "a task a healthy profile can run is not held back by a broken one")
 	assert.Equal(t, "ok", got[0].Name)
-	assert.Empty(t, got[0].Tags)
 }
 
 // TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt pins that a one-off,

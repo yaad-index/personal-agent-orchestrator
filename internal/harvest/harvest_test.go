@@ -2,6 +2,7 @@ package harvest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -689,4 +690,17 @@ func TestHarvestProfileAndHistoricalLineage(t *testing.T) {
 	assert.Equal(t, m.Agent, ms[0].Agent)
 	assert.False(t, ms[0].InLineage("writer"))
 	assert.True(t, ms[0].InLineage("editor"))
+}
+
+func TestHistoricalOriginIsReadWithoutReintroducingTheOldAPIField(t *testing.T) {
+	var m Manifest
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"h","recipe":"old","agent":"writer-123abc"}`), &m))
+	assert.Equal(t, "old", m.LegacyOrigin)
+	assert.False(t, m.InLineage("writer"))
+	data, err := json.Marshal(m)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), `"recipe"`)
+	var restored Manifest
+	require.NoError(t, json.Unmarshal(data, &restored))
+	assert.Equal(t, m, restored)
 }

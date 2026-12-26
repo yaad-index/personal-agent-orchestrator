@@ -949,9 +949,9 @@ func carrying(agent string, tags ...string) func(string) []string {
 	}
 }
 
-// TestOneHeldLaunchProfileTagNeverStandsInForTheOthers pins ADR-0068 point 3 against
+// TestOneHeldLaunchTagNeverStandsInForTheOthers pins ADR-0068 point 3 against
 // a profile of two tags: holding one of them once let the whole profile through.
-func TestOneHeldLaunchProfileTagNeverStandsInForTheOthers(t *testing.T) {
+func TestOneHeldLaunchTagNeverStandsInForTheOthers(t *testing.T) {
 	boss := access.Agent("boss")
 	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research")}}

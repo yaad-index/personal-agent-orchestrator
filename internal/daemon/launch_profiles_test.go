@@ -61,11 +61,9 @@ func launchProfileFiles(t *testing.T, files map[string]string) (string, *temp.Ma
 	return dir, &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return launch.LoadDir(dir) }}
 }
 
-func TestALaunchProfileShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
+func TestLaunchProfileShowsRuntimeAndWorkdirSettings(t *testing.T) {
 	dir, m := launchProfileFiles(t, map[string]string{"researcher.yaml": researcher, "scribe.yaml": scribe})
-	o := config.Orchestrator{ProfilesDir: dir, Tags: map[string]config.Bundle{
-		"books": {Tools: []string{"neodb__search"}, Skills: []string{"shelve"}},
-	}}
+	o := config.Orchestrator{ProfilesDir: dir}
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "r-2", Backend: "claude-code"}, registry.TempInfo{Profile: "researcher"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "r-1", Backend: "claude-code"}, registry.TempInfo{Profile: "researcher"}))

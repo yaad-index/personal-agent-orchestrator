@@ -12,7 +12,7 @@ import (
 
 func TestAPausedRunStopsItsOneOffAndAResumeDispatchesItAfresh(t *testing.T) {
 	ctx := context.Background()
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	g := opGrants("r")
 	d, s := oneOffDispatcher(t, g, &fakeFleet{}, headroomOf{"sub": true}, o)
 	var warned []string
@@ -62,7 +62,7 @@ func TestAPausedRunStopsItsOneOffAndAResumeDispatchesItAfresh(t *testing.T) {
 func TestOnlyARunningOneOffsRunIsPaused(t *testing.T) {
 	ctx := context.Background()
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r", "configured", "nowhere"), fleet, headroomOf{"sub": true}, o)
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }
@@ -118,7 +118,7 @@ func TestATaskTakenBackFromItsOneOffHasNoRunToPause(t *testing.T) {
 func TestRunOfIsTheTaskAOneOffWasStartedForWhileItRuns(t *testing.T) {
 	ctx := context.Background()
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r", "configured"), fleet, headroomOf{"sub": true}, o)
 	onAgent := create(t, s, access.Operator, "configured")
 	run := create(t, s, access.Operator, "r")
@@ -173,7 +173,7 @@ func TestRunOfFindsTheRunWhateverTheArchiveHolds(t *testing.T) {
 // pauses nothing.
 func TestAOneOffsRunIsPausedForAGivenReason(t *testing.T) {
 	ctx := context.Background()
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }

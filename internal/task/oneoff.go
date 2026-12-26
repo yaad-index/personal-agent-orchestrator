@@ -18,7 +18,6 @@ import (
 // Profile is a profile a one-off agent could be spawned from for a task.
 type Profile struct {
 	Name    string
-	Tags    []string
 	Account string
 	Budget  core.BudgetRule
 	// Checkouts says it can check out a task's ref: its working directory is
@@ -37,8 +36,7 @@ type OneOffs interface {
 	// while the worker still confers none. A secret, when named, is
 	// materialized for that agent's run alone; a checkout is the ref its
 	// working directory checks out. An empty output channel selects local.
-	// The agent carries the profile's tags and tags (ADR-0068 point 6), which
-	// the profile already carries (ADR-0107).
+	// Only the explicitly requested task tags are passed to the launch.
 	Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.

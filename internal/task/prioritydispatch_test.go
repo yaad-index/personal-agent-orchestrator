@@ -62,7 +62,7 @@ func TestAnExemptPriorityIsDispatchedWithoutHeadroomAndSaysSo(t *testing.T) {
 	assert.Equal(t, "waiting: no agent that could run it has budget headroom", last(get(t, s, gated.ID)).Text)
 	assert.Equal(t, "assigned to wasp", last(get(t, s, plain.ID)).Text, "with real headroom, nothing to say")
 
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"q", "temp"}, Account: "spent"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "spent"}}}
 	d, s = oneOffDispatcher(t, opGrants("q"), &fakeFleet{}, headroomOf{}, o)
 	tk, err := s.Create(ctx, access.Operator, withPriority(newTask("q"), "high"))
 	require.NoError(t, err)

@@ -90,7 +90,7 @@ func TestTwoTriggersQueueApart(t *testing.T) {
 
 func TestATriggersTaskWhoseOneOffIsStartingHoldsItsTurn(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, block: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	first := fired(t, s, "review", 0)
 	second := fired(t, s, "review", 1)
@@ -110,7 +110,7 @@ func TestATriggersTaskWhoseOneOffIsStartingHoldsItsTurn(t *testing.T) {
 
 func TestAOneOffThatNeverStartsFailsItsTaskAfterMaxAttemptsAndTheNextGoesOn(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New(`agent "writer-a" not ready after 1m0s`)}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, spawnErr: errors.New(`agent "writer-a" not ready after 1m0s`)}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -171,7 +171,7 @@ func (g *goneSet) Gone(_ context.Context, name string) bool {
 
 func TestATaskWhoseOneOffWentAwayIsReleasedAndDispatchedAfresh(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, gone: true}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, gone: true}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	g := &goneSet{gone: map[string]bool{}}
 	d.Gone = g.Gone
@@ -200,7 +200,7 @@ func TestATaskWhoseOneOffWentAwayIsReleasedAndDispatchedAfresh(t *testing.T) {
 
 func TestATaskWhoseOneOffsKeepGoingAwayFailsAndTheNextGoesOn(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, gone: true}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, gone: true}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	g := &goneSet{gone: map[string]bool{}}
 	d.Gone = g.Gone
@@ -274,7 +274,7 @@ func TestAgentExitCannotOverrideAReportDuringProbe(t *testing.T) {
 
 func TestAStartingOneOffHoldsItsTriggersTurnAgainstAHigherPriority(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, block: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	first := fired(t, s, "review", 0)
 	d.Pass(context.Background())
@@ -295,7 +295,7 @@ func TestAStartingOneOffHoldsItsTriggersTurnAgainstAHigherPriority(t *testing.T)
 
 func TestAReleasedTaskHoldsItsTriggersTurnUntilItsOneOffIsRemoved(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	first := fired(t, s, "review", 0)
 	second := fired(t, s, "review", 1)
@@ -317,7 +317,7 @@ func TestAReleasedTaskHoldsItsTriggersTurnUntilItsOneOffIsRemoved(t *testing.T) 
 
 func TestInterruptedOneOffWaitsForReconciliation(t *testing.T) {
 	ctx := t.Context()
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, gone: true}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, gone: true}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	job := fired(t, s, "review", 0)
 	passUntil(t, d, func() bool { return get(t, s, job.ID).Assignee == "writer-a" })

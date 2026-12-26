@@ -56,7 +56,7 @@ func TestADraftIsNeverDispatched(t *testing.T) {
 		"only a one-off could run it": nil,
 	} {
 		fleet := &fakeFleet{candidates: agents}
-		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}, {Name: "any", Account: "sub"}}}
+		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}, {Name: "any", Account: "sub"}}}
 		d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{}, o)
 		ctx := context.Background()
 		whole := newTask("r")

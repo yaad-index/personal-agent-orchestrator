@@ -284,7 +284,7 @@ func (o taskOneOffs) LaunchProfiles() []task.Profile {
 	var out []task.Profile
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)
-		out = append(out, task.Profile{Name: n, Tags: r.Tags, Account: r.Account, Budget: r.Budget, Checkouts: r.Fresh.Git != nil && r.Fresh.Git.Dir != ""})
+		out = append(out, task.Profile{Name: n, Account: r.Account, Budget: r.Budget, Checkouts: r.Fresh.Git != nil && r.Fresh.Git.Dir != ""})
 	}
 	return out
 }

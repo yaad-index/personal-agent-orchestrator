@@ -50,7 +50,7 @@ func logHas(tk Task, text string) int {
 }
 
 func TestATaskWhoseOneOffAsksTheOperatorGivesUpItsTriggersTurn(t *testing.T) {
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	d.Responsive = a
@@ -106,7 +106,7 @@ func TestAConfiguredAssigneeAskingTheOperatorKeepsItsTriggersTurn(t *testing.T) 
 }
 
 func TestATaskOfNoTriggerIsNotParked(t *testing.T) {
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	a.ask("writer-a", true)
@@ -118,7 +118,7 @@ func TestATaskOfNoTriggerIsNotParked(t *testing.T) {
 }
 
 func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, gone: true}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, gone: true}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	d.Responsive = a
@@ -151,7 +151,7 @@ func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
 }
 
 func TestAOneOffWaitingOnTheOperatorIsNotUnresponsiveHere(t *testing.T) {
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	d.Responsive = a
@@ -166,7 +166,7 @@ func TestAOneOffWaitingOnTheOperatorIsNotUnresponsiveHere(t *testing.T) {
 }
 
 func TestAParkedOneOffsFolderHoldsTheTurnAndTheOperatorIsToldOnce(t *testing.T) {
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r", "notes"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	d.Responsive = a

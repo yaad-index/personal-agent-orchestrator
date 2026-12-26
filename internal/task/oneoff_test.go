@@ -108,7 +108,7 @@ func passUntil(t *testing.T, d *Dispatcher, cond func() bool) {
 
 func TestWithNoAgentFreeAOneOffIsSpawnedForTheOwnerAndAssigned(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r", "temp"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
@@ -127,7 +127,7 @@ func TestWithNoAgentFreeAOneOffIsSpawnedForTheOwnerAndAssigned(t *testing.T) {
 
 func TestAnExistingAgentIsPreferredToAOneOff(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -170,7 +170,7 @@ func TestOnlyTheNamedProfileCanRunATask(t *testing.T) {
 
 func TestAFailedSpawnIsNotedAndTheTaskStaysOpen(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("request denied: operator said no")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, spawnErr: errors.New("request denied: operator said no")}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool {
@@ -184,7 +184,7 @@ func TestAFailedSpawnIsNotedAndTheTaskStaysOpen(t *testing.T) {
 
 func TestOneSpawnAtATimePerTask(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, block: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	for range 5 {
@@ -198,7 +198,7 @@ func TestOneSpawnAtATimePerTask(t *testing.T) {
 
 func TestAOneOffWhoseTaskWentElsewhereIsKilled(t *testing.T) {
 	fleet := &fakeFleet{}
-	base := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	base := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, base)
 	d.OneOffs = o
@@ -216,7 +216,7 @@ func TestAOneOffWhoseTaskWentElsewhereIsKilled(t *testing.T) {
 
 func TestAOneOffThatCannotBeToldIsKilledAndTheTaskOpenAgain(t *testing.T) {
 	fleet := &fakeFleet{fail: map[string]error{"writer-a": errors.New("not ready")}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -229,7 +229,7 @@ func TestAOneOffThatCannotBeToldIsKilledAndTheTaskOpenAgain(t *testing.T) {
 
 func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, keepErr: errors.New("no such file")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, keepErr: errors.New("no such file")}
 	g := opGrants("r")
 	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")}
 	d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
@@ -245,7 +245,7 @@ func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
 func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {
 	for _, end := range []string{"done", "canceled"} {
 		fleet := &fakeFleet{}
-		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 		g := opGrants("r")
 		g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")}
 		d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
@@ -289,7 +289,7 @@ func TestAConfiguredAssigneeIsNeverKilled(t *testing.T) {
 
 func TestARefusedKillIsNotedAndNotRetriedAtOnce(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
@@ -317,7 +317,7 @@ func TestARefusedKillIsNotedAndNotRetriedAtOnce(t *testing.T) {
 
 func TestAOneOffAlreadyGoneIsNotedSo(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
@@ -376,7 +376,7 @@ func TestACanceledTasksAssigneeIsToldToStop(t *testing.T) {
 
 func TestRemoveKillsOnlyAFinishedOneOff(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	running := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -417,7 +417,7 @@ func TestAQuietAssigneeIsNotNotedTwiceAcrossItsOwnReports(t *testing.T) {
 
 func TestWhileAOneOffStartsTheTaskWaitsForIt(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, block: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -434,7 +434,7 @@ func TestWhileAOneOffStartsTheTaskWaitsForIt(t *testing.T) {
 
 func TestAFailedSpawnIsNotTriedAgainBeforeTheWaitIsOver(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("request denied")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, spawnErr: errors.New("request denied")}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	var attempts int
@@ -506,7 +506,7 @@ func TestOneOffAuthorizationAtHandoff(t *testing.T) {
 			owner, lost := tc.owner, tc.lost
 			g := grants{"operator": {tagGrant("operator", "work")}, "agent:boss": {tagGrant("agent:boss", "work"), tagGrant("agent:boss", "extra")}}
 			fleet := &fakeFleet{}
-			o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"work", "extra"}, Account: "sub"}}, block: make(chan struct{})}
+			o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, block: make(chan struct{})}
 			d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
 			s.Carries = func(agent string) []string {
 				if agent == "boss" {
@@ -598,7 +598,7 @@ func TestInvalidOneOffOwnerPausesWithReason(t *testing.T) {
 func TestAHeldResourceNeverFailsATaskAndIsRetriedEveryPass(t *testing.T) {
 	fleet := &fakeFleet{}
 	held := fmt.Errorf("%w: folder /srv/data is held read-write by agent %q", core.ErrUnavailable, "other")
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, spawnErr: held}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -624,7 +624,7 @@ func TestAHeldResourceNeverFailsATaskAndIsRetriedEveryPass(t *testing.T) {
 func TestAnOlderTaskIsRetriedBeforeAYoungerOneEveryPass(t *testing.T) {
 	fleet := &fakeFleet{}
 	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, spawnErr: held}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -654,7 +654,7 @@ func TestAnOlderTaskIsRetriedBeforeAYoungerOneEveryPass(t *testing.T) {
 
 func TestAGenuineSpawnErrorStillCountsAsAnAttempt(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("boom")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, spawnErr: errors.New("boom")}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -669,7 +669,7 @@ func TestAGenuineSpawnErrorStillCountsAsAnAttempt(t *testing.T) {
 func TestARefusedStartDoesNotWakeTheRunLoop(t *testing.T) {
 	fleet := &fakeFleet{}
 	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, spawnErr: held}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -721,8 +721,8 @@ func (o *orderedOneOffs) order() []string {
 func TestTwoLaunchProfilesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing.T) {
 	fleet := &fakeFleet{}
 	base := &fakeOneOffs{profiles: []Profile{
-		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
-		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+		{Name: "alpha", Account: "sub"},
+		{Name: "beta", Account: "sub"},
 	}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
@@ -753,8 +753,8 @@ func TestTwoLaunchProfilesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing
 func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
 	fleet := &fakeFleet{}
 	base := &fakeOneOffs{profiles: []Profile{
-		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
-		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+		{Name: "alpha", Account: "sub"},
+		{Name: "beta", Account: "sub"},
 	}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
@@ -782,8 +782,8 @@ func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
 func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
 	fleet := &fakeFleet{}
 	base := &fakeOneOffs{profiles: []Profile{
-		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
-		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
+		{Name: "alpha", Account: "sub"},
+		{Name: "beta", Account: "sub"},
 	}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
@@ -808,7 +808,7 @@ func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
 
 func TestTaskOutputChannelRequiresDedicatedWorker(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "shared", Tags: []string{"r"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	n := newTask("r")
 	n.OutputChannel = "updates"
@@ -834,7 +834,7 @@ func TestTaskOutputChannelRequiresDedicatedWorker(t *testing.T) {
 }
 
 func TestMountWaitIgnoresFreshWorkerNames(t *testing.T) {
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	job := create(t, s, access.Operator, "r")
 	start := len(job.Log)

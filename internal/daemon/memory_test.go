@@ -139,8 +139,7 @@ func TestASpawnsExtraTagsMayNotGiveASecondMemoryFolder(t *testing.T) {
 	assert.False(t, ok, "nothing of it is left")
 }
 
-// A task whose one-off would carry two memory folders, its profile's and its
-// owner's, waits, its log saying why (ADR-0116 point 4).
+// A task requesting tags with conflicting memory folders waits with a reason.
 func TestATaskWhoseOneOffWouldHoldTwoMemoryFoldersWaits(t *testing.T) {
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {

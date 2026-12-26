@@ -815,7 +815,7 @@ func TestProvisionedMasks(t *testing.T) {
 	}
 }
 
-func TestLaunchProfilePolicyRequiresConfinedSettings(t *testing.T) {
+func TestTempPolicyIsolation(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
 		configured bool
@@ -848,7 +848,7 @@ func TestLaunchProfilePolicyRequiresConfinedSettings(t *testing.T) {
 	}
 }
 
-func TestLaunchProfilePolicyKeepsManualModeAndTagMounts(t *testing.T) {
+func TestTempPolicyModeAndMounts(t *testing.T) {
 	for _, mode := range []core.Mode{core.ModeAsk, core.ModePlan} {
 		for _, kind := range []string{"manual", "task", "no-mounts"} {
 			t.Run(string(mode)+"/"+kind, func(t *testing.T) {
