@@ -4,6 +4,27 @@
 
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.26.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.25.3...pao-v0.26.0) (2026-12-26)
+
+
+### Features
+
+* **config:** sync git-sourced config, validate on sync, manual rollback ([#570](https://github.com/yaad-index/personal-agent-orchestrator/issues/570)) ([#878](https://github.com/yaad-index/personal-agent-orchestrator/issues/878)) ([b4edf31](https://github.com/yaad-index/personal-agent-orchestrator/commit/b4edf31e28aed9c2c6d0ac12e00f62246fe96ca9))
+* **task:** keep a one-off's transcript with its harvest for audit ([#877](https://github.com/yaad-index/personal-agent-orchestrator/issues/877)) ([8b91ef9](https://github.com/yaad-index/personal-agent-orchestrator/commit/8b91ef93783bcabf84b8ea4c33273d390bd43cc9))
+* **tasks:** choose a dedicated worker output channel at launch ([#876](https://github.com/yaad-index/personal-agent-orchestrator/issues/876)) ([39ffaa9](https://github.com/yaad-index/personal-agent-orchestrator/commit/39ffaa9a1d3b91c9caabb76d6dd330450b4df729))
+* **ui:** surface failed, canceled and stuck tasks and let them be retried ([#872](https://github.com/yaad-index/personal-agent-orchestrator/issues/872)) ([bfa5603](https://github.com/yaad-index/personal-agent-orchestrator/commit/bfa56032a5553d519cf65e0707ad85a5abaa1b74))
+
+
+### Bug Fixes
+
+* **budget:** allow dispatch when a configured reader cannot report usage ([#870](https://github.com/yaad-index/personal-agent-orchestrator/issues/870)) ([ab2cc0f](https://github.com/yaad-index/personal-agent-orchestrator/commit/ab2cc0f6e1247eb933b98e07bd2bec977869e6dd))
+* **codex:** manage the confined gate and show pending browser starts ([#854](https://github.com/yaad-index/personal-agent-orchestrator/issues/854)) ([27199e0](https://github.com/yaad-index/personal-agent-orchestrator/commit/27199e05c3009b9a9ac6dcaa151790da686c56a7))
+* **codex:** reject unsupported disposable memory mounts before launch ([#874](https://github.com/yaad-index/personal-agent-orchestrator/issues/874)) ([569fb95](https://github.com/yaad-index/personal-agent-orchestrator/commit/569fb95e9023eaa70521b9b5eb0b5e6e4d1cb1e6))
+* **daemon:** surface every session a restart could not take back ([#871](https://github.com/yaad-index/personal-agent-orchestrator/issues/871)) ([bb3841e](https://github.com/yaad-index/personal-agent-orchestrator/commit/bb3841e767d8e1d33b2f487683d5cfd9ebb83235))
+* **task:** detect exited assignees on the dispatch timer ([#882](https://github.com/yaad-index/personal-agent-orchestrator/issues/882)) ([35cb9f4](https://github.com/yaad-index/personal-agent-orchestrator/commit/35cb9f4dbfce14dd1dd92b62072f2be470fe6775))
+* **task:** log a held mount once across worker retries ([#881](https://github.com/yaad-index/personal-agent-orchestrator/issues/881)) ([148e5f1](https://github.com/yaad-index/personal-agent-orchestrator/commit/148e5f15366e6c010423414f80162c1142583d7e))
+* **tasks:** surface interrupted turns and hold automatic retries ([#875](https://github.com/yaad-index/personal-agent-orchestrator/issues/875)) ([13917b9](https://github.com/yaad-index/personal-agent-orchestrator/commit/13917b9c68c272b76b563169443ed912f2b02057))
+
 ## [0.25.3](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.25.2...pao-v0.25.3) (2026-12-25)
 
 
