@@ -31,6 +31,8 @@ func TestAtInputIsNotAMenuOrAQuote(t *testing.T) {
 		"bare under text":  "Continue?\n❯ \n",
 		"ruled menu":       "Continue?\n──────\n❯ Yes\n  No\n",
 		"boxed menu":       "╭─────────╮\n│ › Yes   │\n│   No    │\n╰─────────╯\n",
+		"marked menu":      "Continue?\n──────\n❯ ● Yes\n  ○ No\n",
+		"marked, padded":   "Continue?\n──────\n❯ ● Yes\n    No\n",
 		"quoted shell":     "$ echo hi\n> not a prompt\n",
 		"input then more":  "❯ old\nline1\nline2\nline3\nline4\nline5\nline6\nline7\n",
 	} {

@@ -216,6 +216,22 @@ func TestAStableRuledMenuIsNotReadyWithoutAReadyPattern(t *testing.T) {
 	require.Error(t, p.Launch(context.Background(), prof))
 }
 
+func TestAStableMarkedMenuIsNotReadyWithoutAReadyPattern(t *testing.T) {
+	for name, pane := range map[string]string{
+		"marked":   "Continue?\n──────\n❯ ● Yes\n  ○ No\n",
+		"unmarked": "Continue?\n──────\n❯ ● Yes\n    No\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := &asker{}
+			p, lt := plane(t, a)
+			lt.set(pane)
+			prof := menuProfile(100 * time.Millisecond)
+			prof.Startup.ReadyPattern = ""
+			require.Error(t, p.Launch(context.Background(), prof))
+		})
+	}
+}
+
 func TestABareCursorUnderAQuestionIsAskedWithNoOption(t *testing.T) {
 	a := &asker{}
 	p, lt := plane(t, a)

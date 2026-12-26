@@ -55,7 +55,7 @@ func AtInput(pane string) bool {
 	// shift the columns being compared
 	flat := make([]string, len(lines))
 	for i, l := range lines {
-		flat[i] = unboxed(l)
+		flat[i] = unmarked(unboxed(l))
 	}
 	col := columnOf(flat[at])
 	for i := at - 1; i >= 0 && !isBreak(flat[i]); i-- {
@@ -74,6 +74,35 @@ func AtInput(pane string) bool {
 	// a bare glyph straight under a line of text, with no rule around it, is
 	// a question waiting for an answer, not an idle prompt
 	return at == 0 || isBreak(flat[at-1])
+}
+
+// unmarked blanks the option mark (a bullet or a tick) that starts a line's
+// label, after any cursor glyph, so a marked option and an unmarked one, padded
+// to the same column, compare alike.
+func unmarked(line string) string {
+	rs := []rune(line)
+	i := 0
+	for i < len(rs) && isSpace(rs[i]) {
+		i++
+	}
+	for _, g := range append([]string{"▶", "➜"}, inputGlyphs...) {
+		if gr := []rune(g); i+len(gr) < len(rs) && string(rs[i:i+len(gr)]) == g && isSpace(rs[i+len(gr)]) {
+			i += len(gr)
+			break
+		}
+	}
+	for i < len(rs) && isSpace(rs[i]) {
+		i++
+	}
+	for _, mk := range marks {
+		if mr := []rune(mk); i+len(mr) < len(rs) && string(rs[i:i+len(mr)]) == mk && isSpace(rs[i+len(mr)]) {
+			for j := range mr {
+				rs[i+j] = ' '
+			}
+			break
+		}
+	}
+	return string(rs)
 }
 
 // unboxed blanks the vertical border a box draws at either end of a line, so
