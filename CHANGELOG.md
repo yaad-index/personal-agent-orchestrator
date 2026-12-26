@@ -4,6 +4,14 @@
 
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.27.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.26.0...pao-v0.27.0) (2026-12-26)
+
+
+### Features
+
+* **control:** recognize readiness by the input prompt's shape, not banner text ([#863](https://github.com/yaad-index/personal-agent-orchestrator/issues/863)) ([359db35](https://github.com/yaad-index/personal-agent-orchestrator/commit/359db355c556660c63e03135d9bf61136f15bf0e))
+* **trigger:** allow a task title per firing ([#884](https://github.com/yaad-index/personal-agent-orchestrator/issues/884)) ([8d3315d](https://github.com/yaad-index/personal-agent-orchestrator/commit/8d3315d0c7e78d800bbd746b798d7668f3772a92))
+
 ## [0.26.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.25.3...pao-v0.26.0) (2026-12-26)
 
 
