@@ -43,8 +43,9 @@ transcript:
 func TestATemplateCarriesNothingOfAnyOneAgent(t *testing.T) {
 	for field, line := range map[string]string{
 		"name": "name: a", "tags": "tags: [x]", "workdir": "workdir: /w", "user": "user: alice",
-		"transcript.path": "transcript:\n  format: claude-code\n  path: /p", "log_channel": "log_channel: l",
-		"message_prefix": "message_prefix: name", "levels": "levels:\n  tool_call: 1", "budget": "budget:\n  floor: 5",
+
+		"log_channel": "log_channel: l",
+
 		"mode": "mode: auto",
 	} {
 		_, err := ParseTemplate([]byte("backend: claude-code\n" + line + "\n"))

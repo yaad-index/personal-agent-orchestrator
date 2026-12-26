@@ -14,7 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
@@ -48,9 +48,9 @@ func opsOverAManager(t *testing.T) (mcpOps, *stubPlane, *harvest.Store, string) 
 	plane := &stubPlane{}
 	mgr := &temp.Manager{
 		Registry: reg, Plane: plane, Channels: stubChannels{}, Workdirs: wd, Harvests: store,
-		Recipes: func() (*recipe.Set, error) { return recipe.LoadDir(filepath.Join(root, "recipes")) },
+		LaunchProfiles: func() (*launch.Set, error) { return launch.LoadDir(filepath.Join(root, "profiles")) },
 	}
-	return mcpOps{reg: reg, mgr: mgr, store: store, recipes: mgr.Recipes}, plane, store, dir
+	return mcpOps{reg: reg, mgr: mgr, store: store, profiles: mgr.LaunchProfiles}, plane, store, dir
 }
 
 func TestMCPOperationsAreMadeAsTheCallerNotAsTheOperator(t *testing.T) {
@@ -94,20 +94,18 @@ func TestMCPOperationsAreMadeAsTheCallerNotAsTheOperator(t *testing.T) {
 }
 
 // The MCP surface's spawn carries the seed to the manager, which refuses it
-// for a recipe whose agents could not be told what they continue.
+// for a profile whose agents could not be told what they continue.
 func TestAnMCPSpawnCarriesItsSeed(t *testing.T) {
 	ops, _, _, dir := opsOverAManager(t)
-	rdir := filepath.Join(filepath.Dir(filepath.Dir(dir)), "recipes")
+	rdir := filepath.Join(filepath.Dir(filepath.Dir(dir)), "profiles")
 	require.NoError(t, os.MkdirAll(rdir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(rdir, "w.yaml"), []byte(`name: w
-profile:
-  backend: claude-code
-  startup:
-    command: "run"
-    ready_pattern: "READY>"
-    ready_timeout: 1s
-  transcript:
-    format: claude-code
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "w.yaml"), []byte(`backend: claude-code
+startup:
+  command: "run"
+  ready_pattern: "READY>"
+  ready_timeout: 1s
+transcript:
+  format: claude-code
 workdir:
   files:
     README.md: hello

@@ -56,11 +56,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func TestSpawnPrintsTheName(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
 	var out bytes.Buffer
-	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Name: "tmp-a", Channel: "local"}.run(&out))
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r", Name: "tmp-a", Channel: "local"}.run(&out))
 	assert.Equal(t, "tmp-a\n", out.String())
 	assert.Equal(t, "POST /v1/temp", s.path)
 	assert.Equal(t, "Bearer tok", s.auth)
-	assert.JSONEq(t, `{"recipe":"r","name":"tmp-a","channel":"local"}`, s.body)
+	assert.JSONEq(t, `{"profile":"r","name":"tmp-a","channel":"local"}`, s.body)
 }
 
 func TestSpawnThatIsNotReadyStillPrintsTheNameAndFails(t *testing.T) {
@@ -68,7 +68,7 @@ func TestSpawnThatIsNotReadyStillPrintsTheNameAndFails(t *testing.T) {
 		writeJSON(w, 502, map[string]string{"error": "not ready", "name": "tmp-a"})
 	})
 	var out bytes.Buffer
-	err := SpawnCmd{NodeFlags: s.flags(t), Recipe: "r"}.run(&out)
+	err := SpawnCmd{NodeFlags: s.flags(t), Profile: "r"}.run(&out)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "not ready")
 	assert.Equal(t, "tmp-a\n", out.String(), "the name is how the operator finds it to inspect or kill")
@@ -76,10 +76,10 @@ func TestSpawnThatIsNotReadyStillPrintsTheNameAndFails(t *testing.T) {
 
 func TestSpawnFailureWithoutAnAgentPrintsNothing(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 404, map[string]string{"error": "no recipe"})
+		writeJSON(w, 404, map[string]string{"error": "no profile"})
 	})
 	var out bytes.Buffer
-	require.Error(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r"}.run(&out))
+	require.Error(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r"}.run(&out))
 	assert.Empty(t, out.String())
 }
 
@@ -121,9 +121,9 @@ func TestKillWithoutCollectingSaysNothingWasKept(t *testing.T) {
 	assert.Equal(t, "ended without collecting: nothing it made was kept\nits working directory was left in place\n", out.String())
 }
 
-func TestAgentsListsNameFlagStateRecipeChannel(t *testing.T) {
+func TestAgentsListsNameFlagStateLaunchProfileChannel(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, []local.AgentJSON{{Name: "a", Recipe: "r", Channel: "local", State: "running", Flag: "idle", Created: time.Now()}})
+		writeJSON(w, 200, []local.AgentJSON{{Name: "a", Profile: "r", Channel: "local", State: "running", Flag: "idle", Created: time.Now()}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, AgentsCmd{NodeFlags: s.flags(t)}.run(&out))
@@ -135,7 +135,7 @@ func TestAgentsMarksAnAgentStaleAndWithAllListsTheConfiguredAgents(t *testing.T)
 	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/temp":
-			writeJSON(w, 200, []local.AgentJSON{{Name: "t", Recipe: "r", Channel: "local", State: "running", Flag: "idle", Stale: true}})
+			writeJSON(w, 200, []local.AgentJSON{{Name: "t", Profile: "r", Channel: "local", State: "running", Flag: "idle", Stale: true}})
 		case "/v1/node":
 			writeJSON(w, 200, local.NodeJSON{Agents: []local.NodeAgentJSON{
 				{Name: "boss", State: "running", Stale: true},
@@ -199,7 +199,7 @@ func TestNodeCommandsNeedTheToken(t *testing.T) {
 	f := NodeFlags{URL: "http://127.0.0.1:1", TokenEnv: "PAO_TEST_TOKEN"}
 	var out bytes.Buffer
 	for name, err := range map[string]error{
-		"spawn":   SpawnCmd{NodeFlags: f, Recipe: "r"}.run(&out),
+		"spawn":   SpawnCmd{NodeFlags: f, Profile: "r"}.run(&out),
 		"kill":    KillCmd{NodeFlags: f, Name: "a"}.run(&out),
 		"agents":  AgentsCmd{NodeFlags: f}.run(&out),
 		"harvest": HarvestsListCmd{NodeFlags: f}.run(&out),
@@ -219,45 +219,45 @@ func TestKillEscapesTheNameInThePath(t *testing.T) {
 func TestSpawnSendsEachTag(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
 	var out bytes.Buffer
-	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Tag: []string{"night", "late"}}.run(&out))
-	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"","tags":["night","late"]}`, s.body)
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r", Tag: []string{"night", "late"}}.run(&out))
+	assert.JSONEq(t, `{"profile":"r","name":"","channel":"","tags":["night","late"]}`, s.body)
 }
 
 func TestSpawnSendsTakeOver(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
 	var out bytes.Buffer
-	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Channel: "chat", TakeOver: true}.run(&out))
-	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"chat","take_over":true}`, s.body)
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r", Channel: "chat", TakeOver: true}.run(&out))
+	assert.JSONEq(t, `{"profile":"r","name":"","channel":"chat","take_over":true}`, s.body)
 }
 
 func TestSpawnSendsTheSeed(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
 	var out bytes.Buffer
-	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Seed: "latest"}.run(&out))
-	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"","seed":"latest"}`, s.body)
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r", Seed: "latest"}.run(&out))
+	assert.JSONEq(t, `{"profile":"r","name":"","channel":"","seed":"latest"}`, s.body)
 }
 
 func TestSpawnSendsTheMode(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
 	var out bytes.Buffer
-	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Mode: "auto"}.run(&out))
-	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"","mode":"auto"}`, s.body)
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r", Mode: "auto"}.run(&out))
+	assert.JSONEq(t, `{"profile":"r","name":"","channel":"","mode":"auto"}`, s.body)
 }
 
 func TestSpawnSendsTheCheckout(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, local.SpawnJSON{Name: "tmp-a"}) })
 	var out bytes.Buffer
-	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Recipe: "r", Checkout: "pull/7/head"}.run(&out))
-	assert.JSONEq(t, `{"recipe":"r","name":"","channel":"","checkout":"pull/7/head"}`, s.body)
+	require.NoError(t, SpawnCmd{NodeFlags: s.flags(t), Profile: "r", Checkout: "pull/7/head"}.run(&out))
+	assert.JSONEq(t, `{"profile":"r","name":"","channel":"","checkout":"pull/7/head"}`, s.body)
 }
 
-func TestHarvestsListOfARecipeAsksForItsLineage(t *testing.T) {
+func TestHarvestsListOfALaunchProfileAsksForItsLineage(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, []harvest.Manifest{{ID: "w-1", Agent: "w", Recipe: "writer", Complete: true}})
 	})
 	var out bytes.Buffer
 	f := s.flags(t)
-	require.NoError(t, HarvestsListCmd{NodeFlags: f, Recipe: "writer"}.run(&out))
-	assert.Equal(t, "GET /v1/recipes/writer/harvests", s.path)
+	require.NoError(t, HarvestsListCmd{NodeFlags: f, Profile: "writer"}.run(&out))
+	assert.Equal(t, "GET /v1/launch-profiles/writer/harvests", s.path)
 	assert.Contains(t, out.String(), "w-1")
 }

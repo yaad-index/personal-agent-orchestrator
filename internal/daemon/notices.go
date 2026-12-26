@@ -10,23 +10,23 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
 // The keys of the notices the daemon raises. A key ending in ":" is a prefix,
 // completed by what the notice is about.
 const (
-	noticeRecipes      = "recipes"
-	noticeRecipe       = "recipe:"
-	noticeTemplates    = "templates"
-	noticeSkillsSource = "skills-source"
-	noticeAgentSkills  = "agent-skills:"
-	noticeConfig       = "config"
-	noticeEgress       = "egress"
-	noticeUnconfined   = "unconfined:"
-	noticeAgentToken   = "agent-token:"
+	noticeLaunchProfiles = "profiles"
+	noticeRecipe         = "profile:"
+	noticeTemplates      = "templates"
+	noticeSkillsSource   = "skills-source"
+	noticeAgentSkills    = "agent-skills:"
+	noticeConfig         = "config"
+	noticeEgress         = "egress"
+	noticeUnconfined     = "unconfined:"
+	noticeAgentToken     = "agent-token:"
 )
 
 // noticesAPI serves the operator's notices. Reading them first runs probe,
@@ -92,16 +92,16 @@ func atMostEvery(every time.Duration, now func() time.Time, f func()) func() {
 	}
 }
 
-// noteRecipes raises a notice for each recipe file a load of the recipes left
+// noteLaunchProfiles raises a notice for each profile file a load of the profiles left
 // out, keyed by its path under dir, and clears those for files that load now.
-// When the recipes could not be read at all, that is the notice, and what is
+// When the profiles could not be read at all, that is the notice, and what is
 // known of each file is kept.
-func noteRecipes(s *notice.Store, dir string, set *recipe.Set, err error) {
+func noteLaunchProfiles(s *notice.Store, dir string, set *launch.Set, err error) {
 	if err != nil {
-		s.Raise(noticeRecipes, fmt.Sprintf("The recipes could not be read, so no temporary agent or task one-off can be spawned: %v", err))
+		s.Raise(noticeLaunchProfiles, fmt.Sprintf("The profiles could not be read, so no temporary agent or task one-off can be spawned: %v", err))
 		return
 	}
-	s.Clear(noticeRecipes)
+	s.Clear(noticeLaunchProfiles)
 	current := map[string]string{}
 	for _, f := range set.Failed() {
 		file := f.Path
@@ -109,21 +109,21 @@ func noteRecipes(s *notice.Store, dir string, set *recipe.Set, err error) {
 			file = rel
 		}
 		why := strings.TrimPrefix(f.Err.Error(), f.Path+": ")
-		current[noticeRecipe+file] = fmt.Sprintf("Recipe file %s is left out, so nothing spawns from it and a task only it could serve waits: %s", file, why)
+		current[noticeRecipe+file] = fmt.Sprintf("Profile file %s is left out, so nothing spawns from it and a task only it could serve waits: %s", file, why)
 	}
 	s.Sync(noticeRecipe, current)
 }
 
-// noticeProbe looks again for the conditions found by looking: the recipes
-// load (through recipes, which notes what it finds), the templates load, the
+// noticeProbe looks again for the conditions found by looking: the profiles
+// load (through profiles, which notes what it finds), the templates load, the
 // node's skills source reads, and the configuration on disk would start pao
-// again, each by the configuration in effect at that look. A nil recipes or
+// again, each by the configuration in effect at that look. A nil profiles or
 // restartCheck, and an unset directory, is not looked at.
-func (nb nodeBackends) noticeProbe(s *notice.Store, orch orchestrator, recipes func() (*recipe.Set, error), restartCheck func() error) func() {
+func (nb nodeBackends) noticeProbe(s *notice.Store, orch orchestrator, profiles func() (*launch.Set, error), restartCheck func() error) func() {
 	return func() {
 		o := orch()
-		if recipes != nil {
-			_, _ = recipes()
+		if profiles != nil {
+			_, _ = profiles()
 		}
 		if o.ProfilesDir != "" {
 			if _, err := nb.LoadTemplates(o.ProfilesDir); err != nil {
@@ -135,7 +135,7 @@ func (nb nodeBackends) noticeProbe(s *notice.Store, orch orchestrator, recipes f
 		if o.Skills == "" {
 			s.Clear(noticeSkillsSource)
 		} else if _, err := skills.Load(o.Skills); err != nil {
-			s.Raise(noticeSkillsSource, fmt.Sprintf("The node's skills source does not read, so no agent's skills from it are delivered or kept current, and a recipe whose tags carry skills is left out: %v", err))
+			s.Raise(noticeSkillsSource, fmt.Sprintf("The node's skills source does not read, so no agent's skills from it are delivered or kept current, and a profile whose tags carry skills is left out: %v", err))
 		} else {
 			s.Clear(noticeSkillsSource)
 		}

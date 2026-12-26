@@ -23,6 +23,12 @@ var CommandWords = []string{"agent", "agents", "allow", "always", "bind", "bindi
 // Only the fields the built milestones consume are present; later milestones
 // add the per-backend specifics ADR-0011 lists (transcript, hooks, startup).
 type Profile struct {
+	Description  string        `yaml:"description,omitempty" json:",omitempty"`
+	Model        string        `yaml:"model,omitempty" json:",omitempty"`
+	LaunchTools  []string      `yaml:"launch_tools,omitempty" json:"-"`
+	Fresh        WorkdirSource `yaml:"workdir_source,omitempty" json:"-"`
+	ShareLogin   bool          `yaml:"share_login,omitempty" json:"-"`
+	TemplateName string        `yaml:"-" json:",omitempty"`
 	// Name addresses exactly one agent. Names are unique within a node.
 	Name string `yaml:"name"`
 	// Tags address a capability or role; every agent carrying the tag matches.
@@ -489,4 +495,16 @@ type StartPrompt struct {
 	// Tries is how many times the keys may be sent while the question stays
 	// shown; zero means once.
 	Tries int `yaml:"tries"`
+}
+
+// WorkdirSource describes the contents of a new private working directory.
+type WorkdirSource struct {
+	Git   *GitSource        `yaml:"git,omitempty"`
+	Files map[string]string `yaml:"files,omitempty"`
+}
+
+type GitSource struct {
+	URL string `yaml:"url"`
+	Ref string `yaml:"ref,omitempty"`
+	Dir string `yaml:"dir,omitempty"`
 }

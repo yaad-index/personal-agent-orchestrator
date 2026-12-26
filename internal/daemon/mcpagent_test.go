@@ -106,7 +106,7 @@ func TestAnAgentsTokenIsTheAgentNotTheOperator(t *testing.T) {
 
 	for tool, args := range map[string]map[string]any{
 		"send_message": {"name": "tmp-b", "text": "hi"},
-		"spawn_agent":  {"recipe": "fake"},
+		"spawn_agent":  {"profile": "fake"},
 		"kill_agent":   {"name": "tmp-b"},
 		"read_harvest": {"id": "x"},
 	} {
@@ -232,7 +232,7 @@ func TestATokenEndsWithItsAgentsSession(t *testing.T) {
 	assert.Equal(t, http.StatusOK, mcpStatus(t, n.url, tokB), "another agent's token is untouched")
 
 	// The name respawned is a new session with a new token; the old one stays dead.
-	_, err = n.client.Spawn(context.Background(), "fake", "tmp-a", "")
+	_, err = n.client.Spawn(context.Background(), "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	fresh := agentToken(t, n, "tmp-a")
 	assert.NotEqual(t, tokA, fresh)
@@ -325,19 +325,19 @@ func TestAnAgentsMCPSessionsEndWithItsSession(t *testing.T) {
 // tags it may give a task.
 func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"),
 			[]byte(`[{"tool":"pao.route","effect":"allow"},{"tool":"pao.create_task","effect":"allow"},{"tool":"pao.spawn","effect":"allow"}]`), 0o600))
 	}, withAgentsAllowed)
-	_, err := n.client.Spawn(context.Background(), "fake", "tmp-a", "")
+	_, err := n.client.Spawn(context.Background(), "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	a := mcpSession(t, n, agentToken(t, n, "tmp-a"))
 	create := func(tags ...string) *mcp.CallToolResult {
 		res, err := a.CallTool(context.Background(), &mcp.CallToolParams{Name: mcpsrv.ToolCreateTask, Arguments: map[string]any{
-			"title": "Report", "description": "Write it.", "done": "Written.", "tags": tags}})
+			"profile": "fake", "title": "Report", "description": "Write it.", "done": "Written.", "tags": tags}})
 		require.NoError(t, err)
 		return res
 	}
@@ -345,7 +345,7 @@ func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
 	assert.True(t, create("team").IsError, "granted team, but tmp-a does not carry it")
 	assert.True(t, create("temp", "team").IsError, "one carried tag never stands in for another")
 	res := create("temp")
-	require.False(t, res.IsError, "tmp-a carries temp, its recipe's tag")
+	require.False(t, res.IsError, "tmp-a carries temp, its profile's tag")
 	list, err := n.client.Tasks(context.Background())
 	require.NoError(t, err)
 	require.Len(t, list, 1)
@@ -357,7 +357,7 @@ func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
 	spawn := func(name string, tags ...string) *mcp.CallToolResult {
 		done := make(chan *mcp.CallToolResult, 1)
 		go func() {
-			res, err := a.CallTool(context.Background(), &mcp.CallToolParams{Name: "spawn_agent", Arguments: map[string]any{"recipe": "fake", "name": name, "tags": tags}})
+			res, err := a.CallTool(context.Background(), &mcp.CallToolParams{Name: "spawn_agent", Arguments: map[string]any{"profile": "fake", "name": name, "tags": tags}})
 			assert.NoError(t, err)
 			done <- res
 		}()
@@ -376,7 +376,7 @@ func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
 		}
 	}
 	assert.True(t, spawn("tmp-c", "team").IsError, "nor launch an agent with a tag it does not carry")
-	require.False(t, spawn("tmp-d").IsError, "it launches with the recipe's temp, which it carries")
+	require.False(t, spawn("tmp-d", "temp").IsError, "it launches with the profile's temp, which it carries")
 	_, ok := agentByName(t, n, "tmp-c")
 	assert.False(t, ok)
 }

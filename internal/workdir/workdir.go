@@ -23,7 +23,7 @@ import (
 )
 
 // Limits on pushed files. They bound what one spawn request can write; a
-// recipe that needs more clones a repository instead.
+// profile that needs more clones a repository instead.
 const (
 	MaxFiles = 1000
 	MaxBytes = 16 << 20
@@ -49,7 +49,7 @@ type Git struct {
 	Ref string
 	// Checkout is a ref to fetch and check out, detached, in place of Ref:
 	// any ref the remote serves, such as a pull request's head
-	// (pull/<n>/head), or a commit. It is a launch's, not the recipe's, and
+	// (pull/<n>/head), or a commit. It is a launch's, not the profile's, and
 	// needs a Dir.
 	Checkout string
 	// Dir is the directory inside the workdir the repository goes in; empty
@@ -109,7 +109,7 @@ type Provisioner struct {
 	// Root holds one directory per agent. It is created if missing.
 	Root string
 	// AllowLocal permits cloning from the local file system (file:// URLs and
-	// plain paths). Off by default: a recipe from another author must not be
+	// plain paths). Off by default: a profile from another author must not be
 	// able to copy a repository off this machine into an agent's reach.
 	AllowLocal bool
 	// CloneTimeout bounds a clone; DefaultCloneTimeout if zero.
@@ -192,7 +192,7 @@ func (p *Provisioner) Remove(name string) error {
 // Validate reports whether src could be provisioned, without touching the file
 // system: the source is exactly one kind, a git location cannot be read as an
 // option, and pushed files are clean relative paths within the limits. A
-// recipe uses it to refuse a bad source when it is loaded, not when it spawns.
+// profile uses it to refuse a bad source when it is loaded, not when it spawns.
 func Validate(src Source) error {
 	switch {
 	case src.Git != nil && src.Files != nil:
@@ -215,7 +215,7 @@ func Validate(src Source) error {
 			// A checkout is routinely another's change, a pull request's:
 			// it never lands over the working directory's own files.
 			if src.Git.Dir == "" {
-				return fmt.Errorf("%w: a checkout needs the recipe's git dir, the directory inside the working directory it goes in", ErrBadSource)
+				return fmt.Errorf("%w: a checkout needs the profile's git dir, the directory inside the working directory it goes in", ErrBadSource)
 			}
 		}
 		if err := checkDir(src.Git.Dir); err != nil {

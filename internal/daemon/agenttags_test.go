@@ -79,7 +79,7 @@ func TestARunningConfiguredAgentsTagsChangeWithoutARestartAndOutlastOne(t *testi
 	assert.Equal(t, []string{"team", "alice", "night"}, listedTags(t, n, "b"), "a refused change changes nothing")
 
 	// A run that needs a tag its agent loses is paused, and taken back.
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Night", Description: "At night.", Done: "Done.", Tags: []string{"night"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "echo", Title: "Night", Description: "At night.", Done: "Done.", Tags: []string{"night"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
@@ -111,10 +111,10 @@ func TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall(t *testing.T)
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
 			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"ha"}, Risk: gate.RiskRead}},
@@ -138,7 +138,7 @@ func TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall(t *testing.T)
 
 	tags, err := n.client.ChangeAgentTags(ctx, "tmp-a", local.TagChangeJSON{Add: []string{"ha"}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"temp", "alice", "ha"}, tags)
+	assert.Equal(t, []string{"ha"}, tags)
 	select {
 	case <-changed:
 	case <-time.After(10 * time.Second):

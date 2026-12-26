@@ -29,25 +29,22 @@ func (s *loginStarter) Ensure(_ context.Context, p core.Profile) (bool, error) {
 	return err == nil, err
 }
 
-func TestSharedRecipeLifecycle(t *testing.T) {
+func TestSharedLaunchProfileLifecycle(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	require.NoError(t, os.Mkdir(filepath.Join(home, ".codex"), 0700))
 	login := filepath.Join(home, ".codex", "auth.json")
 	require.NoError(t, os.WriteFile(login, []byte("{}"), 0600))
-	e := newEnv(t, map[string]string{"researcher": `name: researcher
-account: work
+	e := newEnv(t, map[string]string{"researcher": `account: work
 share_login: true
-tags: [research]
-profile:
-  backend: codex
-  inherit: [instructions, mcp, skills, settings]
-  startup:
-    command: codex -c forced_login_method=chatgpt
-    ready_pattern: 'for shortcuts'
-    ready_timeout: 120s
-  transcript:
-    format: codex
+backend: codex
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
 workdir:
   files:
     notes.md: hello
@@ -73,7 +70,7 @@ workdir:
 		{Requester: access.Agent("boss")},
 		{Requester: access.Operator, Seed: "latest"},
 	} {
-		req.Name, req.Recipe = "bad", "researcher"
+		req.Name, req.Profile = "bad", "researcher"
 		_, err := m.Spawn(ctx, req)
 		require.Error(t, err)
 		require.NoDirExists(t, m.Workdirs.Dir("bad"))
@@ -101,7 +98,7 @@ workdir:
 		require.FileExists(t, login)
 	}
 	starter.fail = true
-	_, err = m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "left", Requester: access.Operator})
+	_, err = m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "left", Requester: access.Operator})
 	require.ErrorContains(t, err, "terminal failed")
 	require.NoDirExists(t, left.Transcript.Path)
 	starter.fail = false
@@ -116,7 +113,7 @@ workdir:
 	_, ok, err := m.Restore("left")
 	require.Error(t, err)
 	require.False(t, ok)
-	_, err = m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "left", Requester: access.Operator})
+	_, err = m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "left", Requester: access.Operator})
 	require.ErrorContains(t, err, "cleanup pending")
 	m.ReleaseLogin = a.ReleaseRecipe
 	m.ReclaimOrphans(ctx)

@@ -52,10 +52,10 @@ func TestTheNodesDefaultToolsReachEveryAgentThatDoesNotGiveItsOwn(t *testing.T) 
 				cfg.Profiles[i].Tools = core.Tools{Disable: &none}
 			}
 		}
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 	})
 	ctx := context.Background()
 	for _, name := range []string{"a", "b"} {
@@ -69,7 +69,7 @@ func TestTheNodesDefaultToolsReachEveryAgentThatDoesNotGiveItsOwn(t *testing.T) 
 	assert.Equal(t, interactive, deniedIn(t, filepath.Join(n.stateDir, "temp", "tmp-a", "t.jsonl.args")), "a temporary agent takes the default too")
 }
 
-func TestTheNodeShowsWhatEachAgentAndRecipeHasOfItsBuiltinTools(t *testing.T) {
+func TestTheNodeShowsWhatEachAgentAndLaunchProfileHasOfItsBuiltinTools(t *testing.T) {
 	interactive := []string{"AskUserQuestion", "Bash(rm *)"}
 	keep := []string{"Read"}
 	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
@@ -79,10 +79,10 @@ func TestTheNodeShowsWhatEachAgentAndRecipeHasOfItsBuiltinTools(t *testing.T) {
 				cfg.Profiles[i].Tools = core.Tools{Keep: &keep}
 			}
 		}
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 	})
 
 	a, ok := nodeAgent(t, n, "a")
@@ -105,10 +105,10 @@ func TestTheNodeShowsWhatEachAgentAndRecipeHasOfItsBuiltinTools(t *testing.T) {
 	assert.Equal(t, []string{"ToolSearch"}, b.BuiltinTools.Kept, "kept on for pao's own tools")
 	assert.Empty(t, b.BuiltinTools.Limited)
 
-	recipes, err := n.client.Recipes(context.Background())
+	profiles, err := n.client.LaunchProfiles(context.Background())
 	require.NoError(t, err)
-	require.Len(t, recipes, 1)
-	require.NotNil(t, recipes[0].BuiltinTools, "the launch form shows what an agent spawned from it would have")
-	assert.Equal(t, "default", recipes[0].BuiltinTools.From)
-	assert.Equal(t, []string{"AskUserQuestion"}, recipes[0].BuiltinTools.Off)
+	require.Len(t, profiles, 1)
+	require.NotNil(t, profiles[0].BuiltinTools, "the launch form shows what an agent spawned from it would have")
+	assert.Equal(t, "default", profiles[0].BuiltinTools.From)
+	assert.Equal(t, []string{"AskUserQuestion"}, profiles[0].BuiltinTools.Off)
 }

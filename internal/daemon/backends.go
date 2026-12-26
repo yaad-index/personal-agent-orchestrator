@@ -19,7 +19,7 @@ type templateLister interface {
 
 // backendsOf lists the backends in use for the Node page, read afresh: each
 // with the templates that run it, the agents on it with the account each
-// draws on, and the recipes that spawn onto it. A template that would not
+// draws on, and the profiles that spawn onto it. A template that would not
 // load is left out: the Profiles page shows it with why.
 func backendsOf(reg *registry.Registry, files templateLister, m *temp.Manager) func() ([]local.BackendJSON, error) {
 	return func() ([]local.BackendJSON, error) {
@@ -27,7 +27,7 @@ func backendsOf(reg *registry.Registry, files templateLister, m *temp.Manager) f
 		get := func(name string) *local.BackendJSON {
 			b, ok := by[name]
 			if !ok {
-				b = &local.BackendJSON{Name: name, Templates: []local.BackendTemplateJSON{}, Agents: []local.BackendAgentJSON{}, Recipes: []string{}}
+				b = &local.BackendJSON{Name: name, Templates: []local.BackendTemplateJSON{}, Agents: []local.BackendAgentJSON{}, LaunchProfiles: []string{}}
 				by[name] = b
 			}
 			return b
@@ -50,20 +50,20 @@ func backendsOf(reg *registry.Registry, files templateLister, m *temp.Manager) f
 		for _, a := range reg.All() {
 			v := local.BackendAgentJSON{Name: a.Profile.Name, Account: a.Profile.Account, State: a.State.String()}
 			if a.Temp != nil {
-				v.Temporary, v.Recipe = true, a.Temp.Info.Recipe
+				v.Temporary, v.Profile = true, a.Temp.Info.Profile
 			} else {
 				v.Template = templateOf[a.Profile.Name]
 			}
 			get(a.Profile.Backend).Agents = append(get(a.Profile.Backend).Agents, v)
 		}
-		if m != nil && m.Recipes != nil {
-			set, err := m.Recipes()
+		if m != nil && m.LaunchProfiles != nil {
+			set, err := m.LaunchProfiles()
 			if err != nil {
-				slog.Warn("backends: the recipes could not be read, so the backends they spawn onto are not shown", "error", err)
+				slog.Warn("backends: the profiles could not be read, so the backends they spawn onto are not shown", "error", err)
 			} else {
 				for _, n := range set.Names() {
 					r, _ := set.Get(n)
-					get(r.Profile.Backend).Recipes = append(get(r.Profile.Backend).Recipes, n)
+					get(r.Backend).LaunchProfiles = append(get(r.Backend).LaunchProfiles, n)
 				}
 			}
 		}

@@ -91,6 +91,7 @@ type TasksEditCmd struct {
 	Description *string  `help:"The new description."`
 	Done        *string  `help:"The new definition of done."`
 	How         *string  `help:"The new how."`
+	Profile     *string  `help:"Runtime profile name for this task."`
 	Tag         []string `help:"A draft's tag, the tags given replacing its own. Repeat for more."`
 }
 
@@ -101,7 +102,7 @@ func (c TasksEditCmd) run(w io.Writer) error {
 	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
-		e := local.EditTaskJSON{Title: c.Title, Description: c.Description, Done: c.Done, How: c.How}
+		e := local.EditTaskJSON{Profile: c.Profile, Title: c.Title, Description: c.Description, Done: c.Done, How: c.How}
 		if len(c.Tag) > 0 {
 			e.Tags = &c.Tag
 		}
@@ -292,6 +293,7 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 		line("turn", "interrupted; check completed work before retrying")
 	}
 	line("folder", t.Folder)
+	line("profile", t.Profile)
 	line("tags", strings.Join(t.Tags, ", "))
 	line("owner", t.Owner)
 	line("made by", t.Maker)
@@ -346,13 +348,14 @@ type TasksCreateCmd struct {
 	Title       string   `help:"A short one-line name; required but on a draft, whose title is otherwise its description's first line."`
 	Description string   `required:"" help:"What to do."`
 	Done        string   `help:"The definition of done; required but on a draft."`
+	Profile     string   `help:"Runtime profile name for this task."`
 	Tag         []string `help:"A tag of the agents that may run it; required but on a draft. Repeat for more."`
 	How         string   `help:"The skill, tool or template it is done with."`
 	Parent      string   `help:"The task this one is created from."`
 	Tool        []string `help:"A tool it uses. Repeat for more."`
 	Script      []string `help:"A script it runs. Repeat for more."`
 	Secret      string   `help:"The name of a secret the run needs, never its value."`
-	Checkout    string   `help:"A ref of the recipe's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit. The task then runs only on an agent started for it."`
+	Checkout    string   `help:"A ref of the profile's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit. The task then runs only on an agent started for it."`
 	StillAsk    bool     `help:"Ask before its calls even where it would run unattended."`
 	Priority    string   `help:"One of the node's priorities; the node's default when left out."`
 	Draft       bool     `help:"Record it as a draft, never dispatched until it is promoted (pao tasks promote)."`
@@ -372,7 +375,7 @@ func (c TasksCreateCmd) run(w io.Writer) error {
 	ctx, cancel := opCtx()
 	defer cancel()
 	t, err := cl.CreateTask(ctx, local.NewTaskJSON{
-		Title: c.Title, Description: c.Description, Done: c.Done, Tags: c.Tag, How: c.How, Parent: c.Parent,
+		Title: c.Title, Description: c.Description, Done: c.Done, Profile: c.Profile, Tags: c.Tag, How: c.How, Parent: c.Parent,
 		Attachments: task.Attachments{Tools: c.Tool, Scripts: c.Script, Secret: c.Secret, Checkout: c.Checkout}, StillAsk: c.StillAsk,
 		Priority: c.Priority, Draft: c.Draft, OutputChannel: c.Channel,
 	})

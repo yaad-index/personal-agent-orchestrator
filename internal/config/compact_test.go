@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"path/filepath"
 	"testing"
 
@@ -28,9 +27,7 @@ func TestATemplateSaysHowItsBackendIsCompacted(t *testing.T) {
 	assert.ErrorContains(t, err, `reads a "claude-code" transcript, but transcript.format is "harness-jsonl"`)
 
 	_, err = ParseTemplate([]byte(compactable + "compact_policy:\n  ok: 50\n  must: 80\n"))
-	require.Error(t, err, "a policy is the agent's, not the template's")
-	assert.True(t, errors.Is(err, ErrLegacyProfile))
-	assert.Contains(t, err.Error(), "compact_policy")
+	require.NoError(t, err)
 }
 
 func TestAnAgentsCompactPolicyIsItsOwnAndNeedsACompactableTemplate(t *testing.T) {

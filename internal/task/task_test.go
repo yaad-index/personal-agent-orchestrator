@@ -65,7 +65,7 @@ func (g grants) carried(agent string) []string {
 }
 
 func newTask(tags ...string) New {
-	return New{Title: "Weekly report", Description: "Write the weekly report.", Done: "The report is posted.", Tags: tags}
+	return New{Profile: "writer", Title: "Weekly report", Description: "Write the weekly report.", Done: "The report is posted.", Tags: tags}
 }
 
 func TestATaskIsCreatedOpenOwnedByItsCreatorAndKeptAsAFile(t *testing.T) {
@@ -87,7 +87,7 @@ func TestATaskIsCreatedOpenOwnedByItsCreatorAndKeptAsAFile(t *testing.T) {
 	assert.Equal(t, "bee", fg.asked[0].Agent)
 	var detail map[string]string
 	require.NoError(t, json.Unmarshal(fg.asked[0].Input, &detail))
-	assert.Equal(t, map[string]string{"title": "Weekly report", "tags": "reports"}, detail)
+	assert.Equal(t, map[string]string{"profile": "writer", "title": "Weekly report", "tags": "reports"}, detail)
 
 	path := filepath.Join(s.Store.Root, FolderOpen, got.ID+".yaml")
 	b, err := os.ReadFile(path)

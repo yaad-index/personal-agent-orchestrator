@@ -44,10 +44,10 @@ func (r toolReach) Reaches(agent, tool string) bool {
 // none does.
 func TestASecretTaskRoutesByItsTagsLikeAnyTask(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "a-plain", Tags: []string{"r"}, Account: "sub", Running: true},
-		{Name: "b-vault", Tags: []string{"r", "vault"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "a-plain", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "b-vault", Tags: []string{"r", "vault"}, Account: "sub", Running: true},
 	}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r", "vault"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r", "vault"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r", "vault"), fleet, headroomOf{"sub": true}, o)
 	d.Injected = func(string) (string, []string, bool) { return "ACME_TOKEN", []string{"api.acme.example"}, true }
 	s.SecretTags = func(string) []string { return []string{"vault"} }
@@ -63,19 +63,19 @@ func TestASecretTaskRoutesByItsTagsLikeAnyTask(t *testing.T) {
 	assert.Empty(t, spawned, "no one-off for a task a running agent can take")
 
 	// The secret's tags change after the task was made: no running agent
-	// carries one now, so a one-off from a recipe that does takes the next.
+	// carries one now, so a one-off from a profile that does takes the next.
 	s.SecretTags = func(string) []string { return []string{"other"} }
-	o.recipes = []Recipe{{Name: "writer", Tags: []string{"r", "vault", "other"}, Account: "sub"}}
+	o.profiles = []Profile{{Name: "writer", Tags: []string{"r", "vault", "other"}, Account: "sub"}}
 	next, err := s.Create(context.Background(), access.Operator, func() New { n := newTask("r", "vault", "other"); n.Attachments.Secret = "report-api"; return n }())
 	require.NoError(t, err)
-	fleet.candidates = append(fleet.candidates, Candidate{Name: "c-free", Tags: []string{"r", "vault"}, Account: "sub", Running: true})
+	fleet.candidates = append(fleet.candidates, Candidate{Profile: "writer", Name: "c-free", Tags: []string{"r", "vault"}, Account: "sub", Running: true})
 	passUntil(t, d, func() bool { return get(t, s, next.ID).Assignee != "" })
 	assert.Equal(t, "writer-a", get(t, s, next.ID).Assignee)
 }
 
 func TestABriefNamesTheFileOfASecretThatNamesNoHosts(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.SecretPath = func(agent, secret string) (string, error) { return "/run-secrets/" + agent + "/" + secret, nil }
 	s.SecretTags = func(string) []string { return []string{"r"} }
@@ -90,7 +90,7 @@ func TestABriefNamesTheFileOfASecretThatNamesNoHosts(t *testing.T) {
 
 func TestAOneOffsBriefNamesThePlaceholderOfAnInjectedSecret(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	s.SecretTags = func(string) []string { return []string{"r"} }
 	d.Injected = func(secret string) (string, []string, bool) {
@@ -108,9 +108,9 @@ func TestAOneOffsBriefNamesThePlaceholderOfAnInjectedSecret(t *testing.T) {
 }
 
 // TestASecretTaskNoAgentCarriesTheSecretsTagOfWaits: with no agent carrying
-// one of the secret's tags and no recipe, the task waits as any task does.
+// one of the secret's tags and no profile, the task waits as any task does.
 func TestASecretTaskNoAgentCarriesTheSecretsTagOfWaits(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	n := newTask("r")
 	n.Attachments.Secret = "report-api"
@@ -131,8 +131,8 @@ func TestASecretTaskNoAgentCarriesTheSecretsTagOfWaits(t *testing.T) {
 
 func TestAnAttachedProxiedToolNarrowsTheAgentsAndGrantsNothing(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "a-without", Tags: []string{"r"}, Account: "sub", Running: true},
-		{Name: "b-with", Tags: []string{"r"}, Account: "sub"},
+		{Profile: "writer", Name: "a-without", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "b-with", Tags: []string{"r"}, Account: "sub"},
 	}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	d.Tools = toolReach{"search__query": {"b-with"}}
@@ -145,8 +145,8 @@ func TestAnAttachedProxiedToolNarrowsTheAgentsAndGrantsNothing(t *testing.T) {
 }
 
 func TestAProxiedToolNoAgentReachesKeepsTheTaskWaitingAndOffOneOffs(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.Tools = toolReach{"search__query": nil}
 	n := newTask("r")
@@ -156,14 +156,14 @@ func TestAProxiedToolNoAgentReachesKeepsTheTaskWaitingAndOffOneOffs(t *testing.T
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "every recipe that carries its tags is excluded: none reaches the attached tool search__query")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "its tags do not reach the attached tool search__query")
 	spawned, _ := o.snapshot()
 	assert.Empty(t, spawned)
 }
 
 func TestAOneOffIsStartedForAProxiedToolItsTasksTagsCarry(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.Tools = toolReach{"search__query": {"#r"}}
 	n := newTask("r")
@@ -177,15 +177,16 @@ func TestAOneOffIsStartedForAProxiedToolItsTasksTagsCarry(t *testing.T) {
 	assert.Len(t, spawned, 1, "the one-off carries r, which carries the tool (ADR-0065 point 8)")
 }
 
-// TestAOneOffReachesAToolItsRecipesTagCarries pins ADR-0068 point 6: a one-off
-// carries its recipe's tags as well as its task's, so a recipe whose own tag
+// TestAOneOffReachesAToolItsLaunchProfilesTagCarries pins ADR-0068 point 6: a one-off
+// carries its profile's tags as well as its task's, so a profile whose own tag
 // carries the attached tool may start it, once it carries the task's too
 // (ADR-0107).
-func TestAOneOffReachesAToolItsRecipesTagCarries(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-plain", Tags: []string{"r"}, Account: "sub"}, {Name: "b-search", Tags: []string{"r", "search"}, Account: "sub"}}}
+func TestAOneOffReachesAToolItsLaunchProfilesTagCarries(t *testing.T) {
+	o := &fakeOneOffs{profiles: []Profile{{Name: "a-plain", Tags: []string{"r"}, Account: "sub"}, {Name: "b-search", Tags: []string{"r", "search"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r", "search"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	d.Tools = toolReach{"search__query": {"#search"}}
-	n := newTask("r")
+	n := newTask("r", "search")
+	n.Profile = "b-search"
 	n.Attachments.Tools = []string{"search__query"}
 	tk, err := s.Create(context.Background(), access.Operator, n)
 	require.NoError(t, err)
@@ -222,7 +223,7 @@ func secretOneOff(t *testing.T, o *fakeOneOffs) (*Dispatcher, *Service, Task, *[
 }
 
 func TestASecretOneOffsTranscriptIsRecordedAndRemovedWithIt(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s, tk, warned := secretOneOff(t, o)
 	assert.Equal(t, "/transcripts/writer-a", tk.Transcript, "where its backend keeps the transcript is in the task")
 	_, err := s.Report(context.Background(), access.Agent("writer-a"), tk.ID, Report{Status: Done})
@@ -239,7 +240,7 @@ func TestASecretOneOffsTranscriptIsRecordedAndRemovedWithIt(t *testing.T) {
 }
 
 func TestATranscriptThatCannotBeRemovedIsLoggedAndToldToTheOperator(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, forgetErr: errors.New("no transcript at /x")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, forgetErr: errors.New("no transcript at /x")}
 	d, s, tk, warned := secretOneOff(t, o)
 	_, err := s.Cancel(context.Background(), access.Operator, tk.ID, "")
 	require.NoError(t, err)
@@ -252,7 +253,7 @@ func TestATranscriptThatCannotBeRemovedIsLoggedAndToldToTheOperator(t *testing.T
 
 func TestAOneOffWithoutASecretKeepsItsTranscript(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
@@ -267,27 +268,28 @@ func TestAOneOffWithoutASecretKeepsItsTranscript(t *testing.T) {
 	assert.Contains(t, get(t, s, tk.ID).Log[len(get(t, s, tk.ID).Log)-1].Text, "its transcript is kept with it for audit")
 }
 
-func TestATaskWithACheckoutRunsOnlyOnAOneOffFromARecipeThatChecksOut(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{recipes: []Recipe{
+func TestATaskWithACheckoutRunsOnlyOnAOneOffFromALaunchProfileThatChecksOut(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{profiles: []Profile{
 		{Name: "aaa-files", Tags: []string{"r"}, Account: "sub"},
 		{Name: "reviewer", Tags: []string{"r"}, Account: "sub", Checkouts: true},
 	}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	n := newTask("r")
+	n.Profile = "reviewer"
 	n.Attachments.Checkout = "pull/7/head"
 	tk, err := s.Create(context.Background(), access.Operator, n)
 	require.NoError(t, err)
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	assert.Equal(t, "reviewer-a", get(t, s, tk.ID).Assignee, "the free running agent is passed over, and so is the recipe with no git source")
+	assert.Equal(t, "reviewer-a", get(t, s, tk.ID).Assignee, "the free running agent is passed over, and so is the profile with no git source")
 	spawned, _ := o.snapshot()
 	assert.Equal(t, []string{"operator reviewer -> reviewer-a at pull/7/head"}, spawned)
 	assert.Empty(t, fleet.sent("bee"))
 }
 
-func TestATaskWithACheckoutWaitsWhereNoRecipeChecksOut(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+func TestATaskWithACheckoutWaitsWhereNoLaunchProfileChecksOut(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	n := newTask("r")
 	n.Attachments.Checkout = "pull/7/head"
@@ -299,7 +301,7 @@ func TestATaskWithACheckoutWaitsWhereNoRecipeChecksOut(t *testing.T) {
 	spawned, _ := o.snapshot()
 	assert.Empty(t, spawned)
 	require.NotEmpty(t, got.Log)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "it checks out pull/7/head, so it runs only on an agent started for it; every recipe that carries its tags is excluded: none can check out pull/7/head: none has a git source with a dir")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "it checks out pull/7/head, so it runs only on an agent started for it; the selected profile has no git source with a dir")
 }
 
 func TestATaskChecksOutOnlyARef(t *testing.T) {
@@ -318,7 +320,7 @@ func TestATaskChecksOutOnlyARef(t *testing.T) {
 // it started waits for its next start, and a stopped one starts with it.
 func TestARunningAgentThatLacksASecretsPlaceholderIsNotGivenItsTask(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "a-late", Tags: []string{"r", "vault"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "a-late", Tags: []string{"r", "vault"}, Account: "sub", Running: true},
 	}}
 	d, s := oneOffDispatcher(t, opGrants("r", "vault"), fleet, headroomOf{"sub": true}, &fakeOneOffs{})
 	d.Injected = func(string) (string, []string, bool) { return "ACME_TOKEN", []string{"api.acme.example"}, true }
@@ -333,9 +335,9 @@ func TestARunningAgentThatLacksASecretsPlaceholderIsNotGivenItsTask(t *testing.T
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
 	assert.Empty(t, got.Assignee, "a-late carries vault but started before it did")
-	assert.Equal(t, "waiting: every agent that could run it came to carry a tag of its secret report-api after it started, so none holds its placeholder: it runs on one once that one starts again; no recipe to start a one-off from", got.Log[len(got.Log)-1].Text)
+	assert.Equal(t, "waiting: every agent that could run it came to carry a tag of its secret report-api after it started, so none holds its placeholder: it runs on one once that one starts again; the selected profile is unavailable", got.Log[len(got.Log)-1].Text)
 
-	fleet.candidates = append(fleet.candidates, Candidate{Name: "b-stopped", Tags: []string{"r", "vault"}, Account: "sub"})
+	fleet.candidates = append(fleet.candidates, Candidate{Profile: "writer", Name: "b-stopped", Tags: []string{"r", "vault"}, Account: "sub"})
 	d.Pass(context.Background())
 	assert.Equal(t, "b-stopped", get(t, s, tk.ID).Assignee, "a stopped agent is given its placeholder as it starts")
 }
@@ -343,7 +345,7 @@ func TestARunningAgentThatLacksASecretsPlaceholderIsNotGivenItsTask(t *testing.T
 // TestAHeldPlaceholderLetsARunningAgentTakeTheTask pins the other side: the
 // running agent whose process holds the placeholder takes the task.
 func TestAHeldPlaceholderLetsARunningAgentTakeTheTask(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "a", Tags: []string{"r", "vault"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "a", Tags: []string{"r", "vault"}, Account: "sub", Running: true}}}
 	d, s := oneOffDispatcher(t, opGrants("r", "vault"), fleet, headroomOf{"sub": true}, &fakeOneOffs{})
 	d.Injected = func(string) (string, []string, bool) { return "ACME_TOKEN", []string{"api.acme.example"}, true }
 	d.Holds = func(agent, secret string) bool { return agent == "a" && secret == "report-api" }

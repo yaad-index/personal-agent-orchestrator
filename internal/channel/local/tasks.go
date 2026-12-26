@@ -25,6 +25,7 @@ type NewTaskJSON struct {
 	Description   string           `json:"description"`
 	Done          string           `json:"done"`
 	How           string           `json:"how,omitempty"`
+	Profile       string           `json:"profile,omitempty"`
 	Tags          []string         `json:"tags"`
 	Parent        string           `json:"parent,omitempty"`
 	Attachments   task.Attachments `json:"attachments,omitzero"`
@@ -83,7 +84,8 @@ type EditTaskJSON struct {
 	Done        *string `json:"done,omitempty"`
 	How         *string `json:"how,omitempty"`
 	// Tags are a draft's new tags (ADR-0115 point 2).
-	Tags *[]string `json:"tags,omitempty"`
+	Profile *string   `json:"profile,omitempty"`
+	Tags    *[]string `json:"tags,omitempty"`
 }
 
 // WithTasks serves the task routes.

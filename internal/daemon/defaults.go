@@ -195,7 +195,7 @@ func (a defaultsAPI) MayAnswer(channel, user string, takeOver bool) (bool, error
 // channel over.
 func (a defaultsAPI) taken(channel string, takeOver bool) error {
 	if cur, ok := a.Get(channel); ok && !takeOver {
-		return fmt.Errorf("channel %q already has agent %q: launch with take over (pao spawn --take-over, /pao spawn <recipe> [name] --take-over in chat, or Take over in the form) to have the new agent answer there until it ends, when %q gets the channel back", channel, cur, cur)
+		return fmt.Errorf("channel %q already has agent %q: launch with take over (pao spawn --take-over, /pao spawn <profile> [name] --take-over in chat, or Take over in the form) to have the new agent answer there until it ends, when %q gets the channel back", channel, cur, cur)
 	}
 	return nil
 }

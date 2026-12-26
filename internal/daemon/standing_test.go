@@ -163,7 +163,7 @@ func TestARunsCallIsUnaskedAndStaysSoWhenTheOperatorLosesAGrant(t *testing.T) {
 	ctx := context.Background()
 	gs := grantsOf{"operator": {{Subject: access.Operator, Kind: access.ResourceAgent, Tag: "ha"}}}
 	svc := &task.Service{Store: &task.Store{Root: t.TempDir()}, Auth: access.Matrix{Grants: gs}}
-	tk, err := svc.Create(ctx, access.Operator, task.New{Title: "Lights", Description: "Turn the lights off at night.", Done: "They are off.", Tags: []string{"ha"}})
+	tk, err := svc.Create(ctx, access.Operator, task.New{Profile: "writer", Title: "Lights", Description: "Turn the lights off at night.", Done: "They are off.", Tags: []string{"ha"}})
 	require.NoError(t, err)
 	tk.Status, tk.Assignee, tk.OneOff = task.Running, "writer-a", true // as dispatch leaves a one-off's run
 	require.NoError(t, svc.Store.Put(task.FolderOpen, tk))
@@ -191,10 +191,10 @@ func TestARunsCallIsUnaskedAndStaysSoWhenTheOperatorLosesAGrant(t *testing.T) {
 
 func TestTheNodeRunsAnOptedInRunsDeclaredCallUnasked(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.UnattendedTags = []string{"ha"}
 		require.NoError(t, os.MkdirAll(cfg.Orchestrator.StateDir, 0o700))
 		gs, err := grants.Open(filepath.Join(cfg.Orchestrator.StateDir, grantsFile))

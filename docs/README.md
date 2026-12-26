@@ -12,7 +12,7 @@ These pages are how to set up, run and use a pao node, written from what the cod
 
 ## Setting up a node
 
-- [Agents, templates and recipes](agents.md): configured agents, the templates they run on, and the recipes temporary agents are spawned from.
+- [Agents and launch profiles](agents.md): configured agents, the templates they run on, and the profiles temporary agents are spawned from.
 - [Tags](tags.md): what a tag carries (tools, skills, folders, danger groups), who may put one on an agent, and the MCP servers tools come from.
 - [Permissions and confinement](permissions.md): permission modes, danger levels and groups, an agent's own files, its ssh and folders, and what confinement hides.
 - [Channels and people](channels.md): providers, channels and their owners, media and voice, and the file pao manages.
@@ -45,7 +45,7 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 
 | What | Page | Issue |
 |---|---|---|
-| Delegated Codex recipes beyond operator-owned read-only reviews | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
+| Delegated Codex profiles beyond operator-owned read-only reviews | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
 | Native Codex memory across disposable workers | [backend comparison](multi-runtime.md#compare-workflows) | [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661) |
 | An agent taken back after a restart reaching pao's tools again without its own restart | [running](running.md) | [#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554) |
 | Each agent confined under a uid of its own | [permissions](permissions.md) | [#514](https://github.com/yaad-index/personal-agent-orchestrator/issues/514) |

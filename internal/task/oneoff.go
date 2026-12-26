@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"sort"
+
 	"strings"
 	"time"
 
@@ -15,8 +15,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// Recipe is a recipe a one-off agent could be spawned from for a task.
-type Recipe struct {
+// Profile is a profile a one-off agent could be spawned from for a task.
+type Profile struct {
 	Name    string
 	Tags    []string
 	Account string
@@ -31,15 +31,15 @@ type Recipe struct {
 // access matrix and the gate judge them as they would the owner's own spawn or
 // kill (ADR-0006 points 2 and 3).
 type OneOffs interface {
-	Recipes() []Recipe
-	// Spawn starts an agent from recipe and returns its resolved profile once
+	LaunchProfiles() []Profile
+	// Spawn starts an agent from profile and returns its resolved profile once
 	// ready. The dispatcher needs the actual tags before assignment,
 	// while the worker still confers none. A secret, when named, is
 	// materialized for that agent's run alone; a checkout is the ref its
 	// working directory checks out. An empty output channel selects local.
-	// The agent carries the recipe's tags and tags (ADR-0068 point 6), which
-	// the recipe already carries (ADR-0107).
-	Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error)
+	// The agent carries the profile's tags and tags (ADR-0068 point 6), which
+	// the profile already carries (ADR-0107).
+	Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.
 	// A non-empty transcript is the path of the agent's transcript, kept with
@@ -72,99 +72,35 @@ const (
 	retrySpawn   = 5 * time.Minute
 )
 
-// pickRecipe chooses the recipe to start a one-off from for t, or says why
-// there is none (ADR-0107, amending ADR-0068 point 6): why for the task's log,
-// which its owner reads, and detail for the operator alone, since which
-// recipes exist is not an agent's to learn. A recipe is a candidate only if it
-// already carries every one of t's tags, since its instructions and working
-// directory are what the one-off does, and adding t's tags does not change
-// them. A candidate must also be one whose every tag t's owner holds, that
-// reaches t's attached tools, and that carries one of the tags of t's attached
-// secret, if the secret lists any. Candidates are ranked by the fewest tags t
-// does not ask for, then by name; the first with budget headroom is chosen.
-func (d *Dispatcher) pickRecipe(t Task) (recipe, why, detail string) {
+// Only the explicitly selected profile can supply this task's runtime.
+func (d *Dispatcher) selectedProfile(t Task) (name, why, detail string) {
 	owner, err := access.ParseSubject(t.Owner)
 	if err != nil {
 		return "", "its owner is not a subject", ""
 	}
 	holder := access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}
-	type fit struct {
-		Recipe
-		extra int
+	if _, missing := holder.Unheld(owner, access.Spawn, t.Tags); missing {
+		return "", "its owner cannot spawn with these tags", ""
 	}
-	var fits []fit
-	var unheld []string
-	var noTool, noSecret string
-	matched, noGit := false, false
-	for _, r := range d.OneOffs.Recipes() {
-		if !carries(r.Tags, t.Tags) {
+	if tool := d.unreached(t.Tags, t); tool != "" {
+		return "", "its tags do not reach the attached tool " + tool, ""
+	}
+	if !d.carriesSecret(t.Tags, t) {
+		return "", "its tags do not reach the attached secret " + t.Attachments.Secret, ""
+	}
+	for _, p := range d.OneOffs.LaunchProfiles() {
+		if p.Name != t.Profile {
 			continue
 		}
-		matched = true
-		if t.Attachments.Checkout != "" && !r.Checkouts {
-			noGit = true
-			continue
+		if t.Attachments.Checkout != "" && !p.Checkouts {
+			return "", "the selected profile has no git source with a dir", ""
 		}
-		if tag, missing := holder.Unheld(owner, access.Spawn, r.Tags); missing {
-			unheld = append(unheld, fmt.Sprintf("%s (%s)", r.Name, tag))
-			continue
+		if !d.headroom(t, p.Account, p.Budget) {
+			return "", "the selected profile has no budget headroom", ""
 		}
-		if tool := d.unreached(r.Tags, t); tool != "" {
-			noTool = tool
-			continue
-		}
-		if !d.carriesSecret(r.Tags, t) {
-			noSecret = t.Attachments.Secret
-			continue
-		}
-		f := fit{Recipe: r}
-		for _, tag := range r.Tags {
-			if !slices.Contains(t.Tags, tag) {
-				f.extra++
-			}
-		}
-		fits = append(fits, f)
+		return p.Name, "", ""
 	}
-	sort.Slice(fits, func(i, j int) bool {
-		a, b := fits[i], fits[j]
-		if a.extra != b.extra {
-			return a.extra < b.extra
-		}
-		return a.Name < b.Name
-	})
-	for _, f := range fits {
-		if d.headroom(t, f.Account, f.Budget) {
-			return f.Name, "", ""
-		}
-	}
-	if len(fits) > 0 {
-		return "", "a recipe that carries its tags has no budget headroom", ""
-	}
-	if !matched {
-		if len(d.OneOffs.Recipes()) == 0 {
-			return "", "no recipe to start a one-off from", ""
-		}
-		return "", "no recipe carries every one of its tags", ""
-	}
-	// Every recipe that carries its tags is excluded: each reason is named,
-	// so the operator knows which to fix.
-	var excluded []string
-	if len(unheld) > 0 {
-		excluded = append(excluded, "its owner does not hold every tag of any of them")
-	}
-	if noTool != "" {
-		excluded = append(excluded, "none reaches the attached tool "+noTool)
-	}
-	if noSecret != "" {
-		excluded = append(excluded, "none carries a tag of the attached secret "+noSecret)
-	}
-	if noGit {
-		excluded = append(excluded, "none can check out "+t.Attachments.Checkout+": none has a git source with a dir")
-	}
-	if len(unheld) > 0 {
-		detail = " (" + strings.Join(unheld, ", ") + ")"
-	}
-	return "", "every recipe that carries its tags is excluded: " + strings.Join(excluded, "; "), detail
+	return "", "the selected profile is unavailable", ""
 }
 
 // carriesSecret reports whether an agent carrying tags may resolve t's
@@ -231,10 +167,10 @@ func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 	return set[id]
 }
 
-// spawnFor starts a one-off agent from recipe for the task and assigns the task
+// spawnFor starts a one-off agent from profile for the task and assigns the task
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
-func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owner access.Subject, budgetNote string) {
+func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, owner access.Subject, budgetNote string) {
 	id := job.ID
 	// A refused start (a resource held) must not wake the loop: it would retry
 	// at once, and spin for as long as the resource stays held. The task is
@@ -247,7 +183,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owne
 		}
 	}()
 	secret := job.Attachments.Secret
-	worker, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, job.Attachments.Checkout, job.OutputChannel, job.Tags)
+	worker, err := d.OneOffs.Spawn(ctx, owner, profile, secret, job.Attachments.Checkout, job.OutputChannel, job.Tags)
 	if err != nil && errors.Is(err, core.ErrUnavailable) {
 		// Not a failure, not an attempt and no backoff: the task stays open and
 		// is tried again on the next pass, in its place in line (#864).
@@ -257,11 +193,11 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owne
 		if held, ok := errors.AsType[*core.MountHeld](err); ok {
 			err = held
 		}
-		d.wait(id, fmt.Sprintf("a one-off from recipe %s cannot start yet: %v", recipe, err))
+		d.wait(id, fmt.Sprintf("a one-off from profile %s cannot start yet: %v", profile, err))
 		return
 	}
 	if err != nil {
-		why := fmt.Sprintf("a one-off from recipe %s could not be started: %v", recipe, err)
+		why := fmt.Sprintf("a one-off from profile %s could not be started: %v", profile, err)
 		if n, failed := d.attemptFailed(ctx, id, "", why); !failed {
 			d.mu.Lock()
 			d.spawnAt[id] = d.Svc.now().Add(retrySpawn)
@@ -286,7 +222,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owne
 	t.Assignee, t.OneOff = name, true
 	t.setStatus(Assigned)
 	t.Transcript = worker.Transcript.Path
-	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from recipe %s%s", name, recipe, budgetNote)})
+	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from profile %s%s", name, profile, budgetNote)})
 	// Startup can outlast the owner's grants. Persist a lost grant and
 	// the assignee together so RunOf never exposes an unauthorized run.
 	tag, missing := d.unheldOneOff(t, worker.Tags)
@@ -314,10 +250,10 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owne
 	d.pickedUp(ctx, t)
 }
 
-// recipeBudget is the account recipe's one-offs draw on, and their rule.
-func (d *Dispatcher) recipeBudget(recipe string) (string, core.BudgetRule) {
-	for _, r := range d.OneOffs.Recipes() {
-		if r.Name == recipe {
+// profileBudget is the account profile's one-offs draw on, and their rule.
+func (d *Dispatcher) profileBudget(profile string) (string, core.BudgetRule) {
+	for _, r := range d.OneOffs.LaunchProfiles() {
+		if r.Name == profile {
 			return r.Account, r.Budget
 		}
 	}

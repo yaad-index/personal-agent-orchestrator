@@ -7,11 +7,11 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
-// SeedLatest seeds a launch from the latest harvest of its recipe's lineage
+// SeedLatest seeds a launch from the latest harvest of its profile's lineage
 // that its launcher may read (ADR-0089).
 const SeedLatest = "latest"
 
@@ -19,27 +19,27 @@ const SeedLatest = "latest"
 // tells it what its working directory continues (ADR-0089).
 var seedBlock = skills.Delims{Begin: "<!-- pao:seed:begin -->", End: "<!-- pao:seed:end -->"}
 
-// seedNote is the managed block that tells an agent launched from recipe,
+// seedNote is the managed block that tells an agent launched from profile,
 // seeded from m, what its working directory continues.
-func seedNote(m harvest.Manifest, recipe string) string {
+func seedNote(m harvest.Manifest, profile string) string {
 	return seedBlock.Begin + "\n" +
 		"<!-- Written by pao when this agent was launched. Edits inside this block are replaced. -->\n\n" +
 		fmt.Sprintf("Your working directory continues harvest %s of agent %s, from %s%s: %s Build on it.\n",
-			m.ID, m.Agent, m.Time.UTC().Format(time.RFC3339), seedOrigin(m, recipe), seedContents(m)) +
+			m.ID, m.Agent, m.Time.UTC().Format(time.RFC3339), seedOrigin(m, profile), seedContents(m)) +
 		"\n" + seedBlock.End + "\n"
 }
 
-// seedOrigin says where a harvest of another recipe, or of none, came from,
+// seedOrigin says where a harvest of another profile, or of none, came from,
 // so the agent is never misled about its working directory (ADR-0096 point
-// 3). A harvest of the launch's own recipe needs no word.
-func seedOrigin(m harvest.Manifest, recipe string) string {
+// 3). A harvest of the launch's own profile needs no word.
+func seedOrigin(m harvest.Manifest, profile string) string {
 	switch m.Recipe {
-	case recipe:
+	case profile:
 		return ""
 	case "":
-		return ", a run that records no recipe"
+		return ", a run that records no profile"
 	default:
-		return fmt.Sprintf(", a run of recipe %s, not of %s", m.Recipe, recipe)
+		return fmt.Sprintf(", a run of profile %s, not of %s", m.Recipe, profile)
 	}
 }
 
@@ -88,12 +88,12 @@ func list(paths []string) string {
 // able to read, or it is not found. The operator's may be any harvest; an
 // agent's must be of rec's lineage (ADR-0096). A seeded agent
 // must have an instructions file, where it is told what it continues.
-func (m *Manager) seedFor(req SpawnRequest, rec recipe.Recipe) (harvest.Manifest, bool, error) {
+func (m *Manager) seedFor(req SpawnRequest, rec launch.Definition) (harvest.Manifest, bool, error) {
 	if req.Seed == "" {
 		return harvest.Manifest{}, false, nil
 	}
-	if rec.Profile.Instructions == "" {
-		return harvest.Manifest{}, false, fmt.Errorf("%w: recipe %q's agents have no instructions file, so a seeded agent could not be told what its working directory continues", ErrBadRequest, rec.Name)
+	if rec.Instructions == "" {
+		return harvest.Manifest{}, false, fmt.Errorf("%w: profile %q's agents have no instructions file, so a seeded agent could not be told what its working directory continues", ErrBadRequest, rec.Name)
 	}
 	if req.Seed == SeedLatest {
 		lineage, err := m.Harvests.Lineage(req.Requester, rec.Name)
@@ -105,16 +105,16 @@ func (m *Manager) seedFor(req SpawnRequest, rec recipe.Recipe) (harvest.Manifest
 				return h, true, nil
 			}
 		}
-		return harvest.Manifest{}, false, fmt.Errorf("%w: recipe %q has no complete harvest you may read to seed from", ErrBadRequest, rec.Name)
+		return harvest.Manifest{}, false, fmt.Errorf("%w: profile %q has no complete harvest you may read to seed from", ErrBadRequest, rec.Name)
 	}
 	h, err := m.Harvests.Get(req.Requester, req.Seed)
 	if err != nil {
 		return harvest.Manifest{}, false, err
 	}
 	// The operator may seed from any harvest it may read; an agent only from
-	// its recipe's lineage (ADR-0096 point 4).
+	// its profile's lineage (ADR-0096 point 4).
 	if req.Requester.Kind != access.KindOperator && h.Recipe != rec.Name && (h.Recipe != "" || !harvest.GeneratedFrom(h.Agent, rec.Name)) {
-		return harvest.Manifest{}, false, fmt.Errorf("%w: harvest %s is not of recipe %q's lineage", ErrBadRequest, h.ID, rec.Name)
+		return harvest.Manifest{}, false, fmt.Errorf("%w: harvest %s is not of profile %q's lineage", ErrBadRequest, h.ID, rec.Name)
 	}
 	if !h.Complete {
 		return harvest.Manifest{}, false, fmt.Errorf("%w: harvest %s is incomplete, so it does not hold the whole working directory it was taken from", ErrBadRequest, h.ID)

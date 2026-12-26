@@ -20,22 +20,19 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 )
 
-// tempRecipe is a recipe whose agent is the fake backend, writing its
+// tempRecipe is a profile whose agent is the fake backend, writing its
 // transcript into the workdir it is spawned in.
 func tempRecipe(script, name, ready, format string) string {
-	return fmt.Sprintf(`name: %s
+	return fmt.Sprintf(`# %s
 description: a fake agent
-tags: [temp]
-profile:
-  backend: claude-code
-  startup:
-    command: "env TRANSCRIPT={workdir}/t.jsonl sh %s"
-    ready_pattern: %q
-    ready_timeout: 700ms
-  transcript:
-    format: %s
+backend: claude-code
+startup:
+  command: "env TRANSCRIPT={workdir}/t.jsonl sh %s"
+  ready_pattern: %q
+  ready_timeout: 700ms
 transcript:
   path: "{workdir}/t.jsonl"
+  format: %s
 workdir:
   files:
     README.md: hello
@@ -43,16 +40,16 @@ tools: [Read]
 `, name, script, ready, format)
 }
 
-func startTempNode(t *testing.T, recipes map[string]string, thresholds config.Temp, optFns ...func(*Options)) *node {
+func startTempNode(t *testing.T, profiles map[string]string, thresholds config.Temp, optFns ...func(*Options)) *node {
 	t.Helper()
 	return startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		for name, body := range recipes {
+		for name, body := range profiles {
 			body = strings.ReplaceAll(body, "@@SCRIPT@@", script)
 			require.NoError(t, os.WriteFile(filepath.Join(rdir, name+".yaml"), []byte(body), 0o600))
 		}
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Temp = thresholds
 	}, optFns...)
 }
@@ -81,7 +78,7 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 
-	name, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
+	name, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	assert.Equal(t, "tmp-a", name)
 
@@ -90,14 +87,14 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 	assert.Empty(t, info.Workdir)
 	a, ok := agentByName(t, n, "tmp-a")
 	require.True(t, ok)
-	assert.Equal(t, "fake", a.Recipe)
+	assert.Equal(t, "fake", a.Profile)
 	assert.Equal(t, "local", a.Channel)
 	assert.Equal(t, "running", a.State, "it was launched through the control plane at spawn")
 	assert.Equal(t, "active", a.Flag)
 	workdir := filepath.Join(n.stateDir, "temp", "tmp-a")
 	assert.FileExists(t, filepath.Join(workdir, "README.md"))
 
-	// It is an ordinary routable agent: a message to it by name, and by its recipe's tag.
+	// It is an ordinary routable agent: a message to it by name, and by its profile's tag.
 	rep, err := n.client.Post(ctx, "human", "hello temp", "name", "tmp-a")
 	require.NoError(t, err)
 	assert.Empty(t, rep.Results[0].Error)
@@ -139,7 +136,7 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 	m, err := n.client.Harvest(ctx, res.Harvest.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "tmp-a", m.Agent)
-	assert.Equal(t, []string{"temp", "alice"}, m.Tags)
+	assert.Equal(t, []string{"temp"}, m.Tags)
 	hs, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	require.Len(t, hs, 1)
@@ -152,7 +149,7 @@ func TestAKilledNameIsSpawnedAgainAndFollowedAfresh(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	_, err = n.client.Post(ctx, "human", "one", "name", "tmp-a")
 	require.NoError(t, err)
@@ -161,7 +158,7 @@ func TestAKilledNameIsSpawnedAgainAndFollowedAfresh(t *testing.T) {
 	require.NoError(t, err)
 	_ = n.next(t) // the harvest report
 
-	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	_, err = n.client.Post(ctx, "human", "two", "name", "tmp-a")
 	require.NoError(t, err)
@@ -172,7 +169,7 @@ func TestAKilledNameIsSpawnedAgainAndFollowedAfresh(t *testing.T) {
 func TestOutputCountsAsActivityForTheIdleFlag(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{UnusedAfter: time.Hour, IdleAfter: time.Second})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	_, err = n.client.Post(ctx, "human", "hi", "name", "tmp-a")
 	require.NoError(t, err)
@@ -235,9 +232,9 @@ func TestSpawnAndKillErrorsHaveTheRightStatus(t *testing.T) {
 	_, err = n.client.Spawn(ctx, "fake", "boss", "")
 	status(err, "409")
 
-	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
-	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	status(err, "409")
 
 	_, err = n.client.Kill(ctx, "boss", false)
@@ -313,20 +310,20 @@ func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 			tags = a.Tags
 		}
 	}
-	assert.Equal(t, []string{"temp", "team", "alice"}, tags)
+	assert.Equal(t, []string{"team"}, tags)
 
 	// Over MCP, the same.
 	op := mcpSession(t, n, token)
-	_ = mcpCall[struct{ Name string }](t, op, "spawn_agent", map[string]any{"recipe": "fake", "name": "tmp-m", "tags": []string{"team"}})
+	_ = mcpCall[struct{ Name string }](t, op, "spawn_agent", map[string]any{"profile": "fake", "name": "tmp-m", "tags": []string{"temp", "team"}})
 	var mtags []string
 	for _, a := range mcpCall[struct{ Agents []mcpsrv.AgentInfo }](t, op, "list_agents", nil).Agents {
 		if a.Name == "tmp-m" {
 			mtags = a.Tags
 		}
 	}
-	assert.Equal(t, []string{"temp", "team", "alice"}, mtags)
+	assert.Equal(t, []string{"temp", "team"}, mtags)
 
-	// The tag is real reach: without its recipe's tag, the operator still
+	// The tag is real reach: without its profile's tag, the operator still
 	// reaches the agent by the one it added.
 	_, err = n.client.RemoveGrant(ctx, opTemp)
 	require.NoError(t, err)
@@ -334,51 +331,51 @@ func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestASpawnWhoseRecipeNamesAnAccountTheNodeLacksIsRefused(t *testing.T) {
+func TestASpawnWhoseLaunchProfileNamesAnAccountTheNodeLacksIsRefused(t *testing.T) {
 	withAccount := func(name, account string) string {
-		return strings.Replace(goodRecipe(name), "  backend: claude-code\n", "  backend: claude-code\n  account: "+account+"\n", 1)
+		return strings.Replace(goodRecipe(name), "backend: claude-code\n", "backend: claude-code\naccount: "+account+"\n", 1)
 	}
 	no := false
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		for name, account := range map[string]string{"known": "local", "unknown": "elsewhere"} {
 			body := strings.ReplaceAll(withAccount(name, account), "@@SCRIPT@@", script)
 			require.NoError(t, os.WriteFile(filepath.Join(rdir, name+".yaml"), []byte(body), 0o600))
 		}
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	})
 	ctx := context.Background()
 
 	_, err := n.client.Spawn(ctx, "unknown", "tmp-u", "")
 	require.Error(t, err)
-	assert.True(t, strings.HasPrefix(err.Error(), "400"), "got %q", err)
+	assert.True(t, strings.HasPrefix(err.Error(), "404"), "got %q", err)
 	assert.Contains(t, err.Error(), `account "elsewhere" is not a configured account`)
 	assert.NoDirExists(t, filepath.Join(n.stateDir, "temp", "tmp-u"), "nothing was left behind")
 	_, ok := agentByName(t, n, "tmp-u")
 	assert.False(t, ok)
 
-	// The same recipe naming an account the node has spawns.
+	// The same profile naming an account the node has spawns.
 	_, err = n.client.Spawn(ctx, "known", "tmp-k", "")
 	require.NoError(t, err)
 	_, ok = agentByName(t, n, "tmp-k")
 	assert.True(t, ok)
 }
 
-func TestARecipeItsBackendCannotRunFailsTheLoad(t *testing.T) {
+func TestALaunchProfileItsBackendCannotRunFailsTheLoad(t *testing.T) {
 	dir := t.TempDir()
-	recipe := "name: r\ntags: [r]\nprofile:\n  backend: other\n  inherit: [instructions, mcp, skills, settings, memory]\n" +
-		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(recipe), 0o600))
-	o := config.Orchestrator{RecipesDir: dir}
-	set, err := compiledBackends().loadRecipes(o)
-	require.NoError(t, err, "a recipe its backend can run loads")
+	profile := "backend: other\ninherit: [instructions, mcp, skills, settings, memory]\n" +
+		"startup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(profile), 0o600))
+	o := config.Orchestrator{ProfilesDir: dir}
+	set, err := compiledBackends().loadLaunchProfiles(o)
+	require.NoError(t, err, "a profile its backend can run loads")
 	assert.Equal(t, []string{"r"}, set.Names())
 
 	o.ProfileDefaults.Tools.Disable = &[]string{"AskUserQuestion"}
 	err = loadErr(t, o)
-	require.Error(t, err, "the node's default tools apply to a recipe before any agent spawns from it")
+	require.Error(t, err, "the node's default tools apply to a profile before any agent spawns from it")
 	assert.Contains(t, err.Error(), "r.yaml")
 	assert.Contains(t, err.Error(), "cannot turn its tools off")
 }
@@ -408,11 +405,11 @@ func nodeAgent(t *testing.T, n *node, name string) (local.NodeAgentJSON, bool) {
 	return local.NodeAgentJSON{}, false
 }
 
-// A launch seeded from the latest harvest of its recipe continues it, through
-// the operator's own surface: the harvest is listed for the recipe, becomes
+// A launch seeded from the latest harvest of its profile continues it, through
+// the operator's own surface: the harvest is listed for the profile, becomes
 // the new agent's working directory, and the agent is told so (ADR-0089).
 func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
-	writer := strings.Replace(goodRecipe("writer"), "  backend: claude-code\n", "  backend: claude-code\n  instructions: CLAUDE.md\n", 1)
+	writer := strings.Replace(goodRecipe("writer"), "backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1)
 	n := startTempNode(t, map[string]string{"writer": writer, "fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 
@@ -435,7 +432,7 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none)
 
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "writer", Name: "tmp-b", Seed: "latest"})
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "writer", Name: "tmp-b", Seed: "latest"})
 	require.NoError(t, err)
 	wd := filepath.Join(n.stateDir, "temp", "tmp-b")
 	b, err := os.ReadFile(filepath.Join(wd, "notes.md"))
@@ -460,9 +457,9 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsRecipe(t *testing.T) {
 	assert.Equal(t, res.Harvest.ID, got.Seed)
 	assert.Empty(t, got.Changes)
 
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "fake", Name: "tmp-c", Seed: "latest"})
-	assert.ErrorContains(t, err, "400", "a recipe with no harvest, and no instructions file, is refused")
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "writer", Name: "tmp-c", Seed: "writer-20261209t120000z-abcdef"})
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "fake", Name: "tmp-c", Seed: "latest"})
+	assert.ErrorContains(t, err, "400", "a profile with no harvest, and no instructions file, is refused")
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "writer", Name: "tmp-c", Seed: "writer-20261209t120000z-abcdef"})
 	assert.ErrorContains(t, err, "404")
 }
 
@@ -472,7 +469,7 @@ func TestTheOperatorEndsATemporaryAgentWithoutCollecting(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
 
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	workdir := filepath.Join(n.stateDir, "temp", "tmp-a")
 	require.NoError(t, os.WriteFile(filepath.Join(workdir, "looked-up.txt"), []byte("x"), 0o600))
@@ -491,26 +488,26 @@ func TestTheOperatorEndsATemporaryAgentWithoutCollecting(t *testing.T) {
 	assert.Equal(t, "ended without collecting: nothing it made was kept", n.next(t).Text)
 }
 
-// loadErr loads the node's recipes and returns why files were left out, nil
+// loadErr loads the node's profiles and returns why files were left out, nil
 // when none was.
 func loadErr(t *testing.T, o config.Orchestrator) error {
 	t.Helper()
-	set, err := compiledBackends().loadRecipes(o)
+	set, err := compiledBackends().loadLaunchProfiles(o)
 	require.NoError(t, err)
 	return set.Err()
 }
 
-func TestARecipeTheNodeCannotRunIsLeftOutAndTheOthersStillLoad(t *testing.T) {
+func TestALaunchProfileTheNodeCannotRunIsLeftOutAndTheOthersStillLoad(t *testing.T) {
 	dir := t.TempDir()
-	good := "name: %s\nprofile:\n  backend: claude-code\n" +
-		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
+	good := "# %s\nbackend: claude-code\n" +
+		"startup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ok.yaml"), []byte(fmt.Sprintf(good, "ok")), 0o600))
 	bad := strings.Replace(fmt.Sprintf(good, "bad"), "backend: claude-code", "backend: nope", 1)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(bad), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "torn.yaml"), []byte("name: torn\nprofile: {}\n"), 0o600))
-	o := config.Orchestrator{RecipesDir: dir}
+	o := config.Orchestrator{ProfilesDir: dir}
 
-	set, err := compiledBackends().loadRecipes(o)
+	set, err := compiledBackends().loadLaunchProfiles(o)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ok"}, set.Names(), "neither a file that does not parse nor one the node cannot run hides the others")
 	var left []string
@@ -519,27 +516,27 @@ func TestARecipeTheNodeCannotRunIsLeftOutAndTheOthersStillLoad(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"bad.yaml", "torn.yaml"}, left)
 
-	_, err = CheckRecipes(o)
+	_, err = CheckLaunchProfiles(o)
 	require.Error(t, err, "config check still fails on a file left out")
 	assert.Contains(t, err.Error(), "bad.yaml")
 	assert.Contains(t, err.Error(), "torn.yaml")
 }
 
-func TestDocumentedReviewerRecipe(t *testing.T) {
+func TestDocumentedReviewerProfile(t *testing.T) {
 	b, err := os.ReadFile("../../docs/codex.md")
 	require.NoError(t, err)
-	_, example, ok := strings.Cut(string(b), "name: nava-reviewer\n")
+	_, example, ok := strings.Cut(string(b), "# profiles/reviewer.yaml\n")
 	require.True(t, ok)
 	example, _, ok = strings.Cut(example, "```")
 	require.True(t, ok)
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "nava-reviewer.yaml"), []byte("name: nava-reviewer\n"+example), 0600))
-	o := config.Orchestrator{RecipesDir: dir, Accounts: []config.Account{{Name: "personal", LoginOwner: "alice", WorkspaceID: "11111111-1111-4111-8111-111111111111"}}}
-	_, err = CheckRecipes(o)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "reviewer.yaml"), []byte(""+example), 0600))
+	o := config.Orchestrator{ProfilesDir: dir, Accounts: []config.Account{{Name: "personal", LoginOwner: "alice", WorkspaceID: "11111111-1111-4111-8111-111111111111"}}}
+	_, err = CheckLaunchProfiles(o)
 	require.NoError(t, err)
-	set, err := compiledBackends().loadRecipes(o)
+	set, err := compiledBackends().loadLaunchProfiles(o)
 	require.NoError(t, err)
-	r, ok := set.Get("nava-reviewer")
+	r, ok := set.Get("reviewer")
 	require.True(t, ok)
 	t.Setenv("HOME", t.TempDir())
 	p, err := r.Instantiate("r1", t.TempDir(), compiledBackends().locate)
@@ -552,6 +549,6 @@ func TestDocumentedReviewerRecipe(t *testing.T) {
 	o.Accounts[0].WorkspaceID = "22222222-2222-4222-8222-222222222222"
 	require.Error(t, resolveRecipeLogin(&p, o))
 	o.Accounts[0].LoginOwner = ""
-	_, err = CheckRecipes(o)
+	_, err = CheckLaunchProfiles(o)
 	require.Error(t, err)
 }

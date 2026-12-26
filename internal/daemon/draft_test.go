@@ -17,7 +17,7 @@ import (
 func TestTheOperatorDraftsAndPromotesATaskOnTheNode(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	made, err := n.client.CreateTask(ctx, local.NewTaskJSON{Description: "Look into the flaky backup.", Draft: true})
+	made, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Description: "Look into the flaky backup.", Draft: true})
 	require.NoError(t, err)
 	assert.Equal(t, task.Draft, made.Status)
 	assert.Equal(t, "Look into the flaky backup.", made.Title)

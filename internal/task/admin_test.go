@@ -238,7 +238,7 @@ func TestATaskMayCarryOnlyTagsTheRegistryDefines(t *testing.T) {
 }
 
 func TestADispatchHoldsATaskWhoseTagTheRegistryNoLongerDefines(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	tk := create(t, s, access.Operator, "r")
 	s.Undefined = func(tags []string) (string, bool) { return "r", true }

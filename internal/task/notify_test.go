@@ -38,7 +38,7 @@ func bossGrants() grants {
 }
 
 func TestAPickupTellsTheOwnerOnceAndTheRunningAfterItNothing(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, bossGrants(), fleet, headroomOf{"sub": true})
 	n := &notices{}
 	s.Notify = n.notify
@@ -66,7 +66,7 @@ func TestAPickupTellsTheOwnerOnceAndTheRunningAfterItNothing(t *testing.T) {
 }
 
 func TestACommentReachesTheOwnerQuotedAsData(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, bossGrants(), fleet, headroomOf{"sub": true})
 	n := &notices{}
 	ctx := context.Background()
@@ -95,7 +95,7 @@ func TestQuotedIsCappedAtTheEntryLimitOnARuneBoundary(t *testing.T) {
 
 func TestNoOneIsToldOfTheirOwnChange(t *testing.T) {
 	// boss runs its own task: its reports tell no one.
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "boss", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "boss", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, bossGrants(), fleet, headroomOf{"sub": true})
 	n := &notices{}
 	ctx := context.Background()
@@ -123,7 +123,7 @@ func TestNoOneIsToldOfTheirOwnChange(t *testing.T) {
 }
 
 func TestAFailedHandoffTellsNoOneAndTheRetryThatWorksTellsOnce(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}, fail: map[string]error{"bee": errors.New("not ready")}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}, fail: map[string]error{"bee": errors.New("not ready")}}
 	d, s := dispatcher(t, bossGrants(), fleet, headroomOf{"sub": true})
 	n := &notices{}
 	s.Notify = n.notify
@@ -141,7 +141,7 @@ func TestAFailedHandoffTellsNoOneAndTheRetryThatWorksTellsOnce(t *testing.T) {
 
 func TestAOneOffPickupTellsTheOwnerOnlyOnceItWasTold(t *testing.T) {
 	fleet := &fakeFleet{fail: map[string]error{"writer-a": errors.New("not ready")}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, bossGrants(), fleet, headroomOf{"sub": true}, o)
 	n := &notices{}
 	s.Notify = n.notify
@@ -159,7 +159,7 @@ func TestAOneOffPickupTellsTheOwnerOnlyOnceItWasTold(t *testing.T) {
 }
 
 func TestAPauseTellsTheOwnerAndTheOperatorOnceEach(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	g := bossGrants()
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
 	n := &notices{}

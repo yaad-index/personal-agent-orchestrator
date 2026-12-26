@@ -9,8 +9,8 @@
   import TemplateView from "./pages/TemplateView.svelte";
   import Tags from "./pages/Tags.svelte";
   import Skills from "./pages/Skills.svelte";
-  import Recipes from "./pages/Recipes.svelte";
-  import RecipeView from "./pages/RecipeView.svelte";
+  import LaunchProfiles from "./pages/LaunchProfiles.svelte";
+  import LaunchProfileView from "./pages/LaunchProfileView.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
   import TagDialog from "./components/TagDialog.svelte";
@@ -254,10 +254,10 @@
       <Tags onLost={lost} />
     {:else if page === "skills"}
       <Skills onLost={lost} />
-    {:else if page === "recipes"}
-      <Recipes onLost={lost} />
-    {:else if page.startsWith("recipes/")}
-      {#key page}<RecipeView name={decodeURIComponent(page.slice("recipes/".length))} onLost={lost} />{/key}
+    {:else if page === "launch-profiles"}
+      <LaunchProfiles onLost={lost} />
+    {:else if page.startsWith("launch-profiles/")}
+      {#key page}<LaunchProfileView name={decodeURIComponent(page.slice("launch-profiles/".length))} onLost={lost} />{/key}
     {:else if page === "profiles"}
       <Profiles onLost={lost} />
     {:else if page === "profiles/new"}

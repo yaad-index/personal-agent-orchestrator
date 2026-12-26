@@ -7,7 +7,7 @@ This page takes a new node from nothing to an agent that answers you, first from
 - **Linux**, with **tmux**: pao runs each agent in a session of its own tmux server.
 - Install each agent's CLI on the node user's PATH. This walkthrough uses Claude Code with a sign-in or [login token](credentials.md). For Codex, follow the [ChatGPT subscription setup](codex.md) or the [API key setup](multi-runtime.md#use-an-api-key).
 - **Unprivileged user namespaces**, for agents to run at all, but for a configured agent you set unconfined. Every agent runs sandboxed, and the sandbox needs them. Without them pao still starts, but it starts only a configured agent whose own file sets `unconfined: true` ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)).
-- **git**, if a recipe clones its working directory from a repository.
+- **git**, if a profile clones its working directory from a repository.
 
 Run pao as a user of its own. Every agent runs as that user, so whatever that user can reach outside an agent's sandbox, an agent set unconfined can reach too.
 
@@ -73,7 +73,7 @@ Check the whole configuration before you run it:
 pao config check pao.yaml
 ```
 
-It loads everything a start would, and every recipe as a spawn would, and says what it would refuse.
+It loads everything a start would, and every profile as a spawn would, and says what it would refuse.
 
 ## Running it
 
@@ -175,5 +175,5 @@ A file pao writes starts with a comment saying so; edit it by hand and run `pao 
 - Add another Claude Code agent to this node, or sign it in with an account login token: [claude-code.md](claude-code.md).
 - Give the agent tools: an MCP server's tools reach an agent through a tag it carries ([tags.md](tags.md)).
 - Decide what it may do unasked: its permission mode and the danger groups ([permissions.md](permissions.md)).
-- Start temporary agents from recipes, and give pao tasks and triggers ([agents.md](agents.md#recipes), [tasks.md](tasks.md)).
+- Start temporary agents from profiles, and give pao tasks and triggers ([agents.md](agents.md#launch-profiles), [tasks.md](tasks.md)).
 - Watch what each account has left ([budget.md](budget.md)).

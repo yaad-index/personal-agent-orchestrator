@@ -1,24 +1,24 @@
 <script lang="ts">
-  // SeedPicker chooses what a launch from a recipe starts from (ADR-0089): the
+  // SeedPicker chooses what a launch from a profile starts from (ADR-0089): the
   // harvests of agents spawned from it, newest first, the latest complete one
-  // chosen, or a fresh directory from the recipe. A preset harvest, from
-  // "Launch from this" on a harvest, is offered and chosen whatever its recipe
-  // (ADR-0096). It shows nothing for a recipe with no harvests and no preset,
+  // chosen, or a fresh directory from the profile. A preset harvest, from
+  // "Launch from this" on a harvest, is offered and chosen whatever its profile
+  // (ADR-0096). It shows nothing for a profile with no harvests and no preset,
   // whose launch starts fresh.
   import { lineage, type Harvest } from "../lib/api";
 
   let {
-    recipe,
+    launchProfile,
     preset = null,
     seed = $bindable(""),
     id,
     plain = false,
-  }: { recipe: string; preset?: Harvest | null; seed?: string; id: string; plain?: boolean } = $props();
+  }: { launchProfile: string; preset?: Harvest | null; seed?: string; id: string; plain?: boolean } = $props();
 
   let list: Harvest[] = $state([]);
 
   $effect(() => {
-    const r = recipe;
+    const r = launchProfile;
     const p = preset;
     list = [];
     seed = p?.complete ? p.id : "";
@@ -36,21 +36,21 @@
     };
   });
 
-  // foreign is the preset when it is not of the recipe's lineage, offered first
+  // foreign is the preset when it is not of the profile's lineage, offered first
   const foreign = $derived(preset && !list.some((h) => h.id === preset.id) ? preset : null);
   const options = $derived(foreign ? [foreign, ...list] : list);
 
   function label(h: Harvest): string {
     const when = new Date(h.time).toLocaleString();
     const files = `${h.files.length} file${h.files.length === 1 ? "" : "s"}`;
-    const of = h !== foreign ? "" : h.recipe ? `, a run of ${h.recipe}` : ", a run of no recipe";
+    const of = h !== foreign ? "" : h.recipe ? `, a run of ${h.recipe}` : ", a run of no profile";
     return `what ${h.label || h.agent} left${of}, ${when}, ${files}${h.complete ? "" : " (only in part, so not offered)"}`;
   }
 </script>
 
 {#snippet choices()}
   {#each options as h (h.id)}<option value={h.id} disabled={!h.complete}>{label(h)}</option>{/each}
-  <option value="">a fresh directory from the recipe</option>
+  <option value="">a fresh directory from the profile</option>
 {/snippet}
 
 {#if options.length}
@@ -63,7 +63,7 @@
       <span class="d-fieldset-legend">Starts from</span>
       <select {id} class="d-select w-full min-w-0" bind:value={seed}>{@render choices()}</select>
       <span class="text-xs whitespace-normal opacity-70">
-        A harvest becomes its working directory as that agent left it, and it is told so.{#if foreign && seed === foreign.id}{" "}This one is not of {recipe}'s runs: the agent runs as {recipe} says, and gets that harvest's files, with whatever they hold.{/if}
+        A harvest becomes its working directory as that agent left it, and it is told so.{#if foreign && seed === foreign.id}{" "}This one is not of {launchProfile}'s runs: the agent runs as {launchProfile} says, and gets that harvest's files, with whatever they hold.{/if}
       </span>
     </label>
   {/if}

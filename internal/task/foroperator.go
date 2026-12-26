@@ -49,7 +49,7 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	}
 	t := Task{
 		ID: id, Title: n.title(), Description: n.Description, Done: n.Done, How: n.How,
-		Tags: n.Tags, Owner: access.Operator.String(), Maker: who.String(), Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk,
+		Profile: n.Profile, Tags: n.Tags, Owner: access.Operator.String(), Maker: who.String(), Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk,
 		Status: n.status(), Created: at, Updated: at, Priority: n.Priority,
 	}
 	// A priority the agent names is checked against what it may give: an
@@ -60,7 +60,7 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	} else if err := s.mayCarry(who, t.Priority, false); err != nil {
 		return Task{}, err
 	}
-	if err := t.Validate(); err != nil {
+	if err := s.ValidateSubmission(t); err != nil {
 		return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
 	if err := s.checkDefined(t.Tags); err != nil {
@@ -81,7 +81,7 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	// Whoever answers the gate sees the whole of the task, and whose it will be.
 	detail := map[string]any{
 		"owner": t.Owner, "title": t.Title, "description": t.Description, "done": t.Done, "how": t.How,
-		"tags": t.Tags, "parent": t.Parent, "tools": t.Attachments.Tools, "scripts": t.Attachments.Scripts, "still_ask": t.StillAsk, "priority": t.Priority,
+		"profile": t.Profile, "tags": t.Tags, "parent": t.Parent, "tools": t.Attachments.Tools, "scripts": t.Attachments.Scripts, "still_ask": t.StillAsk, "priority": t.Priority,
 	}
 	if n.Draft {
 		detail["draft"] = true

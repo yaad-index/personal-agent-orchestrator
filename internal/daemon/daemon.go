@@ -44,12 +44,12 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/hostexec"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
+	launchcfg "github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
@@ -289,7 +289,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err != nil {
 		return err
 	}
-	if err := nb.seedOperator(grantStore, ranBefore, cfg.Profiles, cfg.Orchestrator.RecipesDir); err != nil {
+	if err := nb.seedOperator(grantStore, ranBefore, cfg.Profiles); err != nil {
 		return err
 	}
 	// runOf finds the task a one-off works, once the tasks exist.
@@ -793,22 +793,22 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
 		Sessions: rt.Sessions,
 		Harvests: harvests, Auth: auth, Carries: carried,
-		Recipes: func() (*recipe.Set, error) {
+		LaunchProfiles: func() (*launchcfg.Set, error) {
 			o := orch()
-			set, err := nb.loadRecipes(o)
-			noteRecipes(notices, o.RecipesDir, set, err)
+			set, err := nb.loadLaunchProfiles(o)
+			noteLaunchProfiles(notices, o.ProfilesDir, set, err)
 			return set, err
 		},
 		ResolveLogin: func(p *core.Profile) error {
 			if _, ok := drivers[p.Backend].(backend.RecipeLogin); !ok {
-				return fmt.Errorf("backend %q does not support recipe login", p.Backend)
+				return fmt.Errorf("backend %q does not support profile login", p.Backend)
 			}
 			return resolveRecipeLogin(p, orch())
 		},
 		ReleaseLogin: func(p core.Profile) error {
 			a, ok := drivers[p.Backend].(backend.RecipeLogin)
 			if !ok {
-				return fmt.Errorf("backend %q cannot release recipe login", p.Backend)
+				return fmt.Errorf("backend %q cannot release profile login", p.Backend)
 			}
 			return a.ReleaseRecipe(p)
 		},
@@ -860,7 +860,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err == nil && review.AwaitingHookReview(pane)
 	}
 	lifeOps := &lifecycleAPI{starts: starts, auth: auth, life: life, socket: socket}
-	ops := &mcpOps{reg: reg, thresholds: mgr.Thresholds, recipes: mgr.Recipes, mgr: mgr, store: harvests, layer: layer, auth: auth, resolve: router.Resolve}
+	ops := &mcpOps{reg: reg, thresholds: mgr.Thresholds, profiles: mgr.LaunchProfiles, mgr: mgr, store: harvests, layer: layer, auth: auth, resolve: router.Resolve}
 	resolver := mcpsrv.Chain{
 		mcpsrv.NewOperatorResolver(token),
 		mcpsrv.AgentResolver{Tokens: tokens, Alive: func(agent string) bool {
@@ -870,6 +870,30 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}},
 	}
 	tasks := &task.Service{
+		CheckProfile: func(name, checkout string, owner access.Subject) error {
+			set, err := mgr.LaunchProfiles()
+			if err != nil {
+				return err
+			}
+			p, ok := set.Get(name)
+			if !ok && checkout == "" && set.ConfiguredOnly(name) {
+				for _, agent := range reg.All() {
+					if agent.Temp == nil && agent.Profile.TemplateName == name {
+						return nil
+					}
+				}
+			}
+			if !ok {
+				return fmt.Errorf("unknown or unavailable profile %q", name)
+			}
+			if p.ShareLogin && owner.Kind != access.KindOperator {
+				return errors.New("shared login requires an operator launch")
+			}
+			if checkout != "" && (p.Fresh.Git == nil || p.Fresh.Git.Dir == "") {
+				return fmt.Errorf("profile %q requires a git source with a directory for checkout", name)
+			}
+			return nil
+		},
 		CheckOutput: func(ch string) error { return streams.taskOutput(cfg.Orchestrator.Owner, ch) },
 		Store:       &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
 		HasSecret: taskHasSecret(orch), SecretTags: taskSecretTags(orch), TaskAdmin: taskAdminIn(orch),
@@ -997,9 +1021,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if channelConfig != nil {
 		restartCheck = channelConfig.RestartCheck
 	}
-	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.Recipes, restartCheck))}))
+	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.LaunchProfiles, restartCheck))}))
 	uiSessions := webui.NewSessions()
-	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithRecipes(nb.recipesOf(mgr, defaultTools)), local.WithRecipeFailures(recipeFailuresOf(cfg.Orchestrator.RecipesDir, mgr)), local.WithTags(nb.tagsOf(reg, mgr, grantStore)), local.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), local.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), local.WithTags(nb.tagsOf(reg, mgr, grantStore)), local.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	localOpts = append(localOpts, local.WithRestart(func() {
 		select {
@@ -1015,7 +1039,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if profiles != nil {
 		files = profiles
 	}
-	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithRecipe(recipeOf(orch, reg, mgr)))
+	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithLaunchProfile(launchProfileOf(orch, reg, mgr)))
 	modes := modeView(reg, orch, egressPl.ConfinedNow)
 	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modes}))

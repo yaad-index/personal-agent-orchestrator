@@ -35,13 +35,13 @@ func reload(t *testing.T, b *Book) *Book {
 func TestASpawnedAgentIsKeptOnRecordUntilItIsKilled(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	b := withBook(t, e)
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
 	require.NoError(t, err)
 
 	rec, ok := reload(t, b).get("tmp-a")
 	require.True(t, ok, "on record in its file")
 	assert.Equal(t, p, rec.Profile, "the profile as it was built")
-	assert.Equal(t, "researcher", rec.Info.Recipe)
+	assert.Equal(t, "researcher", rec.Info.Profile)
 	assert.Equal(t, "local", rec.Info.Channel)
 	assert.Equal(t, "operator", rec.Info.Launcher)
 	assert.Equal(t, *e.now, rec.Info.Created)
@@ -59,7 +59,7 @@ func TestASpawnThatFailsToLaunchLeavesNoRecord(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	b := withBook(t, e)
 	e.starter.fail = errors.New("no such binary")
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 	_, ok := reload(t, b).get("tmp-a")
 	assert.False(t, ok)
@@ -70,7 +70,7 @@ func TestASpawnWhoseRecordCannotBeKeptIsRefusedAndUndone(t *testing.T) {
 	b := withBook(t, e)
 	// a directory where the file goes: nothing can be written there
 	require.NoError(t, os.MkdirAll(b.path, 0o700))
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err, "an agent a restart would lose is not started")
 	assert.NotContains(t, e.ev.all(), "start:tmp-a")
 	_, ok := e.reg.TempOf("tmp-a")
@@ -94,7 +94,7 @@ func TestRetagKeepsTheTagsARestartTakesBack(t *testing.T) {
 func TestRestoreRegistersTheRecordedAgentAsItWas(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	b := withBook(t, e)
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
 	require.NoError(t, err)
 	before, _ := e.reg.TempOf("tmp-a")
 
@@ -108,7 +108,7 @@ func TestRestoreRegistersTheRecordedAgentAsItWas(t *testing.T) {
 	assert.Equal(t, p, got)
 	v, ok := e.reg.TempOf("tmp-a")
 	require.True(t, ok)
-	assert.Equal(t, before.Info, v.Info, "recipe, channel, launcher and created as they were")
+	assert.Equal(t, before.Info, v.Info, "profile, channel, launcher and created as they were")
 	assert.Equal(t, p.Tags, v.Profile.Tags)
 	assert.Equal(t, core.Stopped, v.State, "for the caller to mark running once it follows it")
 
@@ -125,7 +125,7 @@ func TestRestoreRegistersTheRecordedAgentAsItWas(t *testing.T) {
 func TestAWorkdirOfARecordedAgentWhoseSessionIsGoneIsHarvestedWithItsTags(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	b := withBook(t, e)
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
 	require.NoError(t, err)
 	e.m.Registry, e.m.Book = registry.New(), reload(t, b)
 	e.m.Sessions = liveSessions()
@@ -136,7 +136,7 @@ func TestAWorkdirOfARecordedAgentWhoseSessionIsGoneIsHarvestedWithItsTags(t *tes
 	hs, err := e.store.List(access.Operator)
 	require.NoError(t, err)
 	require.Len(t, hs, 1)
-	assert.Equal(t, "researcher", hs[0].Recipe, "its record's recipe")
+	assert.Equal(t, "researcher", hs[0].Recipe, "its record's profile")
 	assert.Contains(t, hs[0].Tags, "extra", "and its tags, so it is read as its kill's would be")
 	_, ok := reload(t, e.m.Book).get("tmp-a")
 	assert.False(t, ok, "its record is dropped")
@@ -145,7 +145,7 @@ func TestAWorkdirOfARecordedAgentWhoseSessionIsGoneIsHarvestedWithItsTags(t *tes
 func TestTheOperatorsKillOfARecordedAgentLeftByARestartDropsItsRecord(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	b := withBook(t, e)
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
 	require.NoError(t, err)
 	// the next start could not take it back: its session runs, pao holds no
 	// agent of its name
@@ -194,7 +194,7 @@ func TestASeededAgentsRecordKeepsItsSeed(t *testing.T) {
 	e := seedEnv(t)
 	b := withBook(t, e)
 	h := harvestOf(t, e, "writer-a1b2c3", "writer", map[string]string{"notes.md": "run"})
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "writer", Name: "w1", Seed: h.ID, Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "writer", Name: "w1", Seed: h.ID, Requester: access.Operator})
 	require.NoError(t, err)
 	rec, ok := reload(t, b).get("w1")
 	require.True(t, ok)
@@ -206,7 +206,7 @@ func TestAnAgentIsReportedGoneOnceItsRecordIsDroppedAndNotBefore(t *testing.T) {
 	withBook(t, e)
 	var gone []string
 	e.m.Gone = func(agent string) { gone = append(gone, agent) }
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.NoError(t, err)
 	assert.True(t, e.m.Recorded("tmp-a"))
 	assert.Empty(t, gone, "a living agent is not gone")
@@ -225,7 +225,7 @@ func TestAnAgentWhoseRecordCannotBeDroppedIsNotReportedGone(t *testing.T) {
 	b := withBook(t, e)
 	var gone []string
 	e.m.Gone = func(agent string) { gone = append(gone, agent) }
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.NoError(t, err)
 	dir := filepath.Dir(b.path)
 	require.NoError(t, os.Chmod(dir, 0o500))
@@ -250,7 +250,7 @@ func TestTaskOutputRecheckedOnAdoption(t *testing.T) {
 		}
 		return nil
 	}
-	req := SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator, OneOff: true, Channel: "chat"}
+	req := SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator, OneOff: true, Channel: "chat"}
 	_, err := e.m.Spawn(t.Context(), req)
 	require.ErrorIs(t, err, ErrBadRequest)
 	require.Empty(t, e.reg.Temps())

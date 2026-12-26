@@ -17,7 +17,7 @@ import (
 
 func manualTrigger(name string, tags ...string) trigger.Trigger {
 	return trigger.Trigger{Name: name, Signal: trigger.Signal{Kind: trigger.SignalManual},
-		Task: trigger.Spec{Title: "Check the queue", Description: "Look at it.", Done: "Looked.", Tags: tags}}
+		Task: trigger.Spec{Profile: "writer", Title: "Check the queue", Description: "Look at it.", Done: "Looked.", Tags: tags}}
 }
 
 func TestTheOperatorMakesAndFiresATriggerWhichMakesAnOrdinaryTask(t *testing.T) {

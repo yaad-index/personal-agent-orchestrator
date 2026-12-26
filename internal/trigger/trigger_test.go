@@ -77,6 +77,7 @@ func (f *fakeTasks) Create(_ context.Context, who access.Subject, n task.New) (t
 	return t, nil
 }
 
+func (*fakeTasks) ValidateLaunch(string, string, string) error { return nil }
 func (f *fakeTasks) Unauthorized(t task.Task) (string, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -112,7 +113,7 @@ func engine(t *testing.T) (*Engine, *fakeTasks, *clockAt, *[]string) {
 }
 
 func report(name string, sig Signal) Trigger {
-	return Trigger{Name: name, Signal: sig, Task: Spec{Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"reports"}}}
+	return Trigger{Name: name, Signal: sig, Task: Spec{Profile: "writer", Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"reports"}}}
 }
 
 func TestAScheduleIsDueOnceForTheLatestTimeItMissed(t *testing.T) {
@@ -506,7 +507,7 @@ func TestATriggerThatStillAsksFiresTasksThatStillAsk(t *testing.T) {
 	require.Len(t, ft.made, 1)
 	assert.True(t, ft.made[0].StillAsk)
 
-	reminder := Trigger{Name: "x", Signal: Signal{Kind: SignalManual}, State: Active, Owner: "operator", Notify: "hi", Task: Spec{StillAsk: true}}
+	reminder := Trigger{Name: "x", Signal: Signal{Kind: SignalManual}, State: Active, Owner: "operator", Notify: "hi", Task: Spec{Profile: "writer", StillAsk: true}}
 	assert.ErrorContains(t, reminder.Validate(), "a task or a notify, not both", "still_ask is part of a task")
 }
 

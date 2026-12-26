@@ -108,7 +108,7 @@ func agentRoots(reg *registry.Registry, inboxes string) func(string) []string {
 // from, and each person's skills source.
 func paoPlaces(o config.Orchestrator, configPath string, ids *identity.Store) func() []string {
 	return func() []string {
-		out := []string{o.StateDir, o.ProfilesDir, o.AgentsDir, o.RecipesDir, o.Skills, o.ManagedPath()}
+		out := []string{o.StateDir, o.ProfilesDir, o.AgentsDir, o.Skills, o.ManagedPath()}
 		if configPath != "" {
 			out = append(out, filepath.Dir(configPath))
 		}

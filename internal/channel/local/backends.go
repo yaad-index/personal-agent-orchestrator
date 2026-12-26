@@ -6,12 +6,12 @@ import (
 )
 
 // BackendJSON is one backend in use on the node: the templates that run it,
-// the agents running on it and the recipes that spawn onto it.
+// the agents running on it and the launchProfiles that spawn onto it.
 type BackendJSON struct {
-	Name      string                `json:"name"`
-	Templates []BackendTemplateJSON `json:"templates"`
-	Agents    []BackendAgentJSON    `json:"agents"`
-	Recipes   []string              `json:"recipes"`
+	Name           string                `json:"name"`
+	Templates      []BackendTemplateJSON `json:"templates"`
+	Agents         []BackendAgentJSON    `json:"agents"`
+	LaunchProfiles []string              `json:"launchProfiles"`
 }
 
 // BackendTemplateJSON is a template of a backend, with its default account.
@@ -20,13 +20,13 @@ type BackendTemplateJSON struct {
 	Account string `json:"account,omitempty"`
 }
 
-// BackendAgentJSON lists an agent with its backend settings and optional recipe.
+// BackendAgentJSON lists an agent with its backend settings and optional profile.
 type BackendAgentJSON struct {
 	Name      string `json:"name"`
 	Template  string `json:"template,omitempty"`
 	Account   string `json:"account,omitempty"`
 	Temporary bool   `json:"temporary"`
-	Recipe    string `json:"recipe,omitempty"`
+	Profile   string `json:"profile,omitempty"`
 	State     string `json:"state"`
 }
 

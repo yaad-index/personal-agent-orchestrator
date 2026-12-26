@@ -41,6 +41,8 @@ type Gate interface {
 // the access matrix decides who may create a task for which tags and who may
 // see one, and the gate judges an agent's request (ADR-0016 point 4).
 type Service struct {
+	// CheckProfile checks the current runtime configuration at submission and dispatch.
+	CheckProfile func(name, checkout string, owner access.Subject) error
 	// CheckOutput validates an operator-selected launch channel.
 	CheckOutput func(channel string) error
 	Store       *Store
@@ -95,6 +97,7 @@ type New struct {
 	Description   string
 	Done          string
 	How           string
+	Profile       string
 	Tags          []string
 	Parent        string
 	// Trigger names the trigger whose firing makes the task (ADR-0060).
@@ -133,7 +136,7 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	t := Task{
 		ID: id, Title: n.title(), Description: n.Description, Done: n.Done, How: n.How,
-		Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
+		Profile: n.Profile, Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
 		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, Status: n.status(), Created: at, Updated: at,
 		Priority: n.Priority, OutputChannel: n.OutputChannel,
 	}
@@ -153,7 +156,7 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	} else if err := s.mayCarry(who, t.Priority, t.Unaccepted); err != nil {
 		return Task{}, err
 	}
-	if err := t.Validate(); err != nil {
+	if err := s.ValidateSubmission(t); err != nil {
 		return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
 	if err := s.checkDefined(t.Tags); err != nil {
@@ -175,7 +178,7 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 			return Task{}, fmt.Errorf("%w: parent %s", ErrNotFound, t.Parent)
 		}
 	}
-	detail := map[string]string{"title": t.Title, "tags": strings.Join(t.Tags, ",")}
+	detail := map[string]string{"profile": t.Profile, "title": t.Title, "tags": strings.Join(t.Tags, ",")}
 	if n.OutputChannel != "" {
 		detail["output_channel"] = n.OutputChannel
 	}
@@ -966,4 +969,31 @@ func (s *Service) NoteInterruption(agent, key string) error {
 	}
 	s.changed()
 	return nil
+}
+
+// ValidateSubmission leaves incomplete drafts editable and checks the selected
+// runtime before a task enters the queue. Stored history remains readable.
+func (s *Service) ValidateSubmission(t Task) error {
+	if err := t.Validate(); err != nil {
+		return err
+	}
+	if t.Status == Draft {
+		return nil
+	}
+	return s.ValidateLaunch(t.Profile, t.Attachments.Checkout, t.Owner)
+}
+
+// ValidateLaunch checks a task or trigger against current node settings.
+func (s *Service) ValidateLaunch(profile, checkout, owner string) error {
+	if strings.TrimSpace(profile) == "" {
+		return errors.New("profile is required")
+	}
+	if s.CheckProfile == nil {
+		return nil
+	}
+	who, err := access.ParseSubject(owner)
+	if err != nil {
+		return err
+	}
+	return s.CheckProfile(profile, checkout, who)
 }

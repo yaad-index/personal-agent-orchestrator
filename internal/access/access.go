@@ -46,8 +46,8 @@ type Action string
 const (
 	// List shows that an agent exists (name, tags, state).
 	List Action = "list"
-	// ListRecipes shows which recipes a temporary agent can be spawned from.
-	ListRecipes Action = "list_recipes"
+	// ListLaunchProfiles shows which profiles a temporary agent can be spawned from.
+	ListLaunchProfiles Action = "list_profiles"
 	// Route delivers a message to an agent (ADR-0003, ADR-0012 point 4).
 	Route Action = "route"
 	// Spawn starts a temporary agent (ADR-0006 point 2).
@@ -212,8 +212,23 @@ type Matrix struct {
 }
 
 // Allow implements Authorizer.
-func (m Matrix) Allow(s Subject, _ Action, r Resource) bool {
+func (m Matrix) Allow(s Subject, act Action, r Resource) bool {
 	if _, err := ParseSubject(s.String()); err != nil {
+		return false
+	}
+	// Profiles have no tags. Listing their public summaries requires a
+	// grant to launch by tag. Spawn checks each requested tag separately.
+	if act == ListLaunchProfiles && r.Kind == ResourceAgent && r.Name == "" && len(r.Tags) == 0 {
+		if s.Kind == KindOperator {
+			return true
+		}
+		if m.Grants != nil {
+			for _, g := range m.Grants.Of(s) {
+				if g.Kind == ResourceAgent && g.Tag != "" {
+					return true
+				}
+			}
+		}
 		return false
 	}
 	if s.Kind == KindAgent && r.Kind == ResourceTool && m.Carries != nil {

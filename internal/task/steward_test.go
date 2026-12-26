@@ -322,7 +322,7 @@ func TestOnlyATaskWithAnAssigneeThatIsNotPausedIsReleased(t *testing.T) {
 func TestAReleasedOneOffsTaskIsDispatchedAfreshOnlyOnceTheOneOffIsRemoved(t *testing.T) {
 	ctx := context.Background()
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee == "writer-a" })
@@ -366,7 +366,7 @@ func TestAReleasedOneOffsTaskIsDispatchedAfreshOnlyOnceTheOneOffIsRemoved(t *tes
 
 func TestACanceledReleasedTaskStillHasItsOneOffRemoved(t *testing.T) {
 	ctx := context.Background()
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee == "writer-a" })

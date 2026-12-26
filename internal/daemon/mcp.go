@@ -9,15 +9,15 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
 // mcpOps is the node's operations as the MCP server sees them: the registry
-// and the recipes, read as they are when a tool is called.
+// and the profiles, read as they are when a tool is called.
 //
 // Spawning, killing and reading harvests go to the same Manager and harvest
 // store as the operator HTTP surface, as the subject the connection resolved
@@ -25,7 +25,7 @@ import (
 type mcpOps struct {
 	reg        *registry.Registry
 	thresholds func() registry.Thresholds
-	recipes    func() (*recipe.Set, error)
+	profiles   func() (*launch.Set, error)
 	mgr        *temp.Manager
 	store      *harvest.Store
 	layer      *comm.Layer
@@ -46,7 +46,7 @@ func (o mcpOps) Agents() []mcpsrv.AgentInfo {
 		}
 		if a.Temp != nil {
 			info.Temporary = true
-			info.Recipe = a.Temp.Info.Recipe
+			info.Profile = a.Temp.Info.Profile
 			info.Channel = a.Temp.Info.Channel
 			info.Flag = string(a.Temp.Flag(now, thresholdsOf(o.thresholds)))
 		}
@@ -55,21 +55,21 @@ func (o mcpOps) Agents() []mcpsrv.AgentInfo {
 	return out
 }
 
-func (o mcpOps) Recipes() ([]mcpsrv.RecipeInfo, error) {
-	set, err := o.recipes()
+func (o mcpOps) LaunchProfiles() ([]mcpsrv.LaunchProfileInfo, error) {
+	set, err := o.profiles()
 	if err != nil {
 		return nil, err
 	}
-	var out []mcpsrv.RecipeInfo
+	var out []mcpsrv.LaunchProfileInfo
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)
-		out = append(out, mcpsrv.RecipeInfo{Name: n, Description: r.Description, Tags: r.Tags})
+		out = append(out, mcpsrv.LaunchProfileInfo{Name: n, Description: r.Description})
 	}
 	return out, nil
 }
 
 func (o mcpOps) Spawn(ctx context.Context, who access.Subject, rec, name, channel string, tags []string, seed string) (string, error) {
-	p, err := o.mgr.Spawn(ctx, temp.SpawnRequest{Recipe: rec, Name: name, Channel: channel, Tags: tags, Seed: seed, Requester: who})
+	p, err := o.mgr.Spawn(ctx, temp.SpawnRequest{Profile: rec, Name: name, Channel: channel, Tags: tags, Seed: seed, Requester: who})
 	return p.Name, err
 }
 

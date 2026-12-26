@@ -12,7 +12,7 @@ import (
 
 func TestAPausedRunStopsItsOneOffAndAResumeDispatchesItAfresh(t *testing.T) {
 	ctx := context.Background()
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	g := opGrants("r")
 	d, s := oneOffDispatcher(t, g, &fakeFleet{}, headroomOf{"sub": true}, o)
 	var warned []string
@@ -61,8 +61,8 @@ func TestAPausedRunStopsItsOneOffAndAResumeDispatchesItAfresh(t *testing.T) {
 
 func TestOnlyARunningOneOffsRunIsPaused(t *testing.T) {
 	ctx := context.Background()
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r", "configured", "nowhere"), fleet, headroomOf{"sub": true}, o)
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }
@@ -74,7 +74,7 @@ func TestOnlyARunningOneOffsRunIsPaused(t *testing.T) {
 	})
 	_, err := s.Report(ctx, access.Agent("writer-a"), done.ID, Report{Status: Done})
 	require.NoError(t, err)
-	// Made after the passes, so it is still open: any recipe could start a
+	// Made after the passes, so it is still open: any profile could start a
 	// one-off for it (ADR-0068 point 6).
 	open := create(t, s, access.Operator, "nowhere")
 
@@ -117,8 +117,8 @@ func TestATaskTakenBackFromItsOneOffHasNoRunToPause(t *testing.T) {
 
 func TestRunOfIsTheTaskAOneOffWasStartedForWhileItRuns(t *testing.T) {
 	ctx := context.Background()
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r", "configured"), fleet, headroomOf{"sub": true}, o)
 	onAgent := create(t, s, access.Operator, "configured")
 	run := create(t, s, access.Operator, "r")
@@ -173,7 +173,7 @@ func TestRunOfFindsTheRunWhateverTheArchiveHolds(t *testing.T) {
 // pauses nothing.
 func TestAOneOffsRunIsPausedForAGivenReason(t *testing.T) {
 	ctx := context.Background()
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }

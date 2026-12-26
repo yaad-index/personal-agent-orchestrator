@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var allActions = []Action{List, ListRecipes, Route, Spawn, Kill, ReadHarvest, Watch, Lifecycle}
+var allActions = []Action{List, ListLaunchProfiles, Route, Spawn, Kill, ReadHarvest, Watch, Lifecycle}
 
 func TestOperatorOnlyAllowsTheOperatorAndNoOneElse(t *testing.T) {
 	var a Authorizer = OperatorOnly{}
@@ -71,7 +71,7 @@ func TestACellNeedsANamedResourceAndAKindMatches(t *testing.T) {
 		{Subject: Agent("a"), Kind: ResourceAgent, Name: "b"},
 		{Subject: Agent("a"), Kind: "tool", Tag: "team"},
 	}}
-	assert.False(t, m.Allow(Agent("a"), ListRecipes, AgentResource("", []string{"team"})), "a cell does not cover an unnamed resource, and a tool scope is not an agent scope")
+	assert.False(t, m.Allow(Agent("a"), ListLaunchProfiles, AgentResource("", []string{"team"})), "a cell does not cover an unnamed resource, and a tool scope is not an agent scope")
 	assert.False(t, m.Allow(Agent("a"), Route, Resource{Kind: "tool", Name: "b"}), "an agent cell is not a tool cell")
 }
 

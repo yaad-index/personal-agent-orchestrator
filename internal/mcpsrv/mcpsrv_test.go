@@ -20,9 +20,9 @@ import (
 
 // fakeOps records who each operation was called as, and what with.
 type fakeOps struct {
-	agents  []AgentInfo
-	recipes []RecipeInfo
-	err     error
+	agents   []AgentInfo
+	profiles []LaunchProfileInfo
+	err      error
 
 	spawnName string
 	spawnErr  error
@@ -51,11 +51,11 @@ func (f fakeOps) rec(op string, who access.Subject, args ...string) {
 }
 
 func (f fakeOps) Agents() []AgentInfo { return f.agents }
-func (f fakeOps) Recipes() ([]RecipeInfo, error) {
-	return f.recipes, f.err
+func (f fakeOps) LaunchProfiles() ([]LaunchProfileInfo, error) {
+	return f.profiles, f.err
 }
-func (f fakeOps) Spawn(_ context.Context, who access.Subject, recipe, name, channel string, tags []string, seed string) (string, error) {
-	args := []string{recipe, name, channel}
+func (f fakeOps) Spawn(_ context.Context, who access.Subject, profile, name, channel string, tags []string, seed string) (string, error) {
+	args := []string{profile, name, channel}
 	if len(tags) > 0 {
 		args = append(args, "tags="+strings.Join(tags, ","))
 	}
@@ -101,9 +101,9 @@ func (f fakeOps) HarvestFile(who access.Subject, id, path string) ([]byte, error
 var sampleOps = fakeOps{
 	agents: []AgentInfo{
 		{Name: "boss", Tags: []string{"lead"}, Backend: "harness", State: "running"},
-		{Name: "tmp-a", Tags: []string{"temp", "research"}, Backend: "harness", State: "stopped", Temporary: true, Recipe: "r", Channel: "local", Flag: "idle"},
+		{Name: "tmp-a", Tags: []string{"temp", "research"}, Backend: "harness", State: "stopped", Temporary: true, Profile: "r", Channel: "local", Flag: "idle"},
 	},
-	recipes: []RecipeInfo{{Name: "researcher", Description: "reads and reports"}},
+	profiles: []LaunchProfileInfo{{Name: "researcher", Description: "reads and reports"}},
 }
 
 // staticResolver maps tokens to subjects.
@@ -161,8 +161,8 @@ func call[Out any](t *testing.T, cs *mcp.ClientSession, tool string) Out {
 type agentsOut struct {
 	Agents []AgentInfo `json:"agents"`
 }
-type recipesOut struct {
-	Recipes []RecipeInfo `json:"recipes"`
+type profilesOut struct {
+	LaunchProfiles []LaunchProfileInfo `json:"profiles"`
 }
 
 func names(as []AgentInfo) []string {
@@ -189,7 +189,7 @@ func TestTheServerOffersItsTools(t *testing.T) {
 		}
 		assert.NotEmpty(t, tool.Description)
 	}
-	assert.ElementsMatch(t, []string{"list_agents", "list_recipes", "spawn_agent", "kill_agent", "list_harvests", "read_harvest", "send_message"}, got)
+	assert.ElementsMatch(t, []string{"list_agents", "list_profiles", "spawn_agent", "kill_agent", "list_harvests", "read_harvest", "send_message"}, got)
 }
 
 func TestTheOperatorSeesEverything(t *testing.T) {
@@ -204,8 +204,8 @@ func TestTheOperatorSeesEverything(t *testing.T) {
 	assert.Equal(t, "local", tmp.Channel)
 	assert.Equal(t, []string{"temp", "research"}, tmp.Tags)
 
-	recipes := call[recipesOut](t, cs, "list_recipes")
-	assert.Equal(t, sampleOps.recipes, recipes.Recipes)
+	profiles := call[profilesOut](t, cs, "list_profiles")
+	assert.Equal(t, sampleOps.profiles, profiles.LaunchProfiles)
 }
 
 func TestARequestWithoutAKnownTokenNeverReachesAnyTool(t *testing.T) {
@@ -240,10 +240,10 @@ func TestAnAgentSeesNothingByDefault(t *testing.T) {
 	cs := connect(t, url, "agent-tok")
 
 	assert.Empty(t, call[agentsOut](t, cs, "list_agents").Agents, "the default seam denies every agent, so none is listed: the same as a node with no agents")
-	assert.Empty(t, call[recipesOut](t, cs, "list_recipes").Recipes)
+	assert.Empty(t, call[profilesOut](t, cs, "list_profiles").LaunchProfiles)
 }
 
-// scopedReader lets one agent see agents carrying a tag, and the recipes.
+// scopedReader lets one agent see agents carrying a tag, and the profiles.
 type scopedReader struct{ agent, tag string }
 
 func (r scopedReader) Allow(s access.Subject, a access.Action, res access.Resource) bool {
@@ -254,7 +254,7 @@ func (r scopedReader) Allow(s access.Subject, a access.Action, res access.Resour
 		return false
 	}
 	switch a {
-	case access.ListRecipes:
+	case access.ListLaunchProfiles:
 		return true
 	case access.List:
 		for _, tg := range res.Tags {
@@ -272,11 +272,11 @@ func TestAnAgentSeesExactlyWhatTheSeamAllowsIt(t *testing.T) {
 
 	boss := connect(t, url, "a")
 	assert.Equal(t, []string{"tmp-a"}, names(call[agentsOut](t, boss, "list_agents").Agents), "only the agent carrying the tag it may see")
-	assert.Len(t, call[recipesOut](t, boss, "list_recipes").Recipes, 1)
+	assert.Len(t, call[profilesOut](t, boss, "list_profiles").LaunchProfiles, 1)
 
 	other := connect(t, url, "b")
 	assert.Empty(t, call[agentsOut](t, other, "list_agents").Agents)
-	assert.Empty(t, call[recipesOut](t, other, "list_recipes").Recipes)
+	assert.Empty(t, call[profilesOut](t, other, "list_profiles").LaunchProfiles)
 }
 
 func TestOneConnectionIsNeverTreatedAsAnotherSubject(t *testing.T) {
@@ -301,20 +301,20 @@ func TestAResolverThatReturnsNobodyIsRefused(t *testing.T) {
 
 func TestAToolErrorIsReportedToTheCaller(t *testing.T) {
 	ops := sampleOps
-	ops.err = errors.New("recipes unreadable")
+	ops.err = errors.New("profiles unreadable")
 	cs := connect(t, serve(t, ops, NewOperatorResolver("tok")), "tok")
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_recipes"})
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_profiles"})
 	require.NoError(t, err)
 	assert.True(t, res.IsError)
 }
 
-func TestAnAgentThatLacksAnAuthorizerForRecipesGetsNoRecipeError(t *testing.T) {
+func TestAnAgentThatLacksAnAuthorizerForLaunchProfilesGetsNoLaunchProfileError(t *testing.T) {
 	ops := sampleOps
-	ops.err = errors.New("recipes unreadable")
+	ops.err = errors.New("profiles unreadable")
 	cs := connect(t, serve(t, ops, staticResolver{"a": access.Agent("boss")}), "a")
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_recipes"})
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_profiles"})
 	require.NoError(t, err)
-	assert.False(t, res.IsError, "a denied caller is not told the recipes could not be read: the denial comes first")
+	assert.False(t, res.IsError, "a denied caller is not told the profiles could not be read: the denial comes first")
 }
 
 func TestAnUnknownToolIsAProtocolError(t *testing.T) {
@@ -394,14 +394,14 @@ func TestSpawnAndKillRunAsTheResolvedSubject(t *testing.T) {
 	url := serve(t, ops, Chain{NewOperatorResolver("op"), staticResolver{"agent-tok": access.Agent("boss")}})
 	op, ag := connect(t, url, "op"), connect(t, url, "agent-tok")
 
-	out := structured[spawnOutput](t, op, "spawn_agent", map[string]any{"recipe": "r", "name": "tmp-a", "channel": "local"})
+	out := structured[spawnOutput](t, op, "spawn_agent", map[string]any{"profile": "r", "name": "tmp-a", "channel": "local"})
 	assert.Equal(t, "tmp-a", out.Name)
 	k := structured[KillInfo](t, ag, "kill_agent", map[string]any{"name": "tmp-a"})
 	assert.Equal(t, "tmp-a-1", k.HarvestID)
 	assert.Equal(t, "harvested 2", k.Summary)
 	_ = structured[KillInfo](t, ag, "kill_agent", map[string]any{"name": "cfg", "end_only": true})
-	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"recipe": "r"})
-	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"recipe": "r", "seed": "latest"})
+	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"profile": "r"})
+	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"profile": "r", "seed": "latest"})
 
 	assert.Equal(t, []opCall{
 		{"spawn", access.Operator, []string{"r", "tmp-a", "local"}},
@@ -416,7 +416,7 @@ func TestARefusedSpawnOrKillIsAToolErrorThatSaysWhatTheOperationSaid(t *testing.
 	ops := fakeOps{spawnErr: errors.New("request denied: no thanks"), killErr: errors.New("no such temporary agent")}
 	cs := connect(t, serve(t, ops, NewOperatorResolver("tok")), "tok")
 
-	failed, text := toolText(t, cs, "spawn_agent", map[string]any{"recipe": "r"})
+	failed, text := toolText(t, cs, "spawn_agent", map[string]any{"profile": "r"})
 	assert.True(t, failed)
 	assert.Contains(t, text, "no thanks", "a refusal by the gate reaches the caller with its reason")
 	failed, text = toolText(t, cs, "kill_agent", map[string]any{"name": "x"})
@@ -427,7 +427,7 @@ func TestARefusedSpawnOrKillIsAToolErrorThatSaysWhatTheOperationSaid(t *testing.
 func TestAnAgentThatIsNotReadyIsStillNamed(t *testing.T) {
 	ops := fakeOps{spawnName: "tmp-a", spawnErr: errors.New("not ready")}
 	cs := connect(t, serve(t, ops, NewOperatorResolver("tok")), "tok")
-	failed, text := toolText(t, cs, "spawn_agent", map[string]any{"recipe": "r"})
+	failed, text := toolText(t, cs, "spawn_agent", map[string]any{"profile": "r"})
 	assert.True(t, failed)
 	assert.Contains(t, text, `"tmp-a"`, "the name is how the agent is found to be inspected or killed")
 }
@@ -436,7 +436,7 @@ func TestToolsRefuseMissingRequiredArguments(t *testing.T) {
 	var calls []opCall
 	cs := connect(t, serve(t, fakeOps{calls: &calls}, NewOperatorResolver("tok")), "tok")
 	for tool, args := range map[string]map[string]any{
-		"spawn_agent":  {"recipe": ""},
+		"spawn_agent":  {"profile": ""},
 		"kill_agent":   {"name": ""},
 		"read_harvest": {"id": ""},
 	} {
@@ -612,11 +612,11 @@ func (l grantList) Of(s access.Subject) []access.Grant {
 	return out
 }
 
-func TestUnderTheMatrixAnAgentSeesTheRecipesWhoseTagsItMayReach(t *testing.T) {
+func TestUnderTheMatrixAnAgentSeesTheLaunchProfilesWhoseTagsItMayReach(t *testing.T) {
 	ops := sampleOps
-	ops.recipes = []RecipeInfo{
-		{Name: "researcher", Description: "reads", Tags: []string{"research"}},
-		{Name: "deployer", Description: "ships", Tags: []string{"ops"}},
+	ops.profiles = []LaunchProfileInfo{
+		{Name: "researcher", Description: "reads"},
+		{Name: "deployer", Description: "ships"},
 		{Name: "bare", Description: "no tags"},
 	}
 	m := access.Matrix{Grants: grantList{
@@ -626,16 +626,16 @@ func TestUnderTheMatrixAnAgentSeesTheRecipesWhoseTagsItMayReach(t *testing.T) {
 	}}
 	url := serve(t, ops, staticResolver{"a": access.Agent("boss"), "b": access.Agent("other"), "op": access.Operator}, WithAuthorizer(m))
 
-	assert.Equal(t, []RecipeInfo{ops.recipes[0]}, call[recipesOut](t, connect(t, url, "a"), "list_recipes").Recipes)
-	assert.Empty(t, call[recipesOut](t, connect(t, url, "b"), "list_recipes").Recipes)
-	assert.Len(t, call[recipesOut](t, connect(t, url, "op"), "list_recipes").Recipes, 2, "the operator too sees only the recipes its grants reach; the untagged one is out of everyone's reach")
+	assert.Equal(t, ops.profiles, call[profilesOut](t, connect(t, url, "a"), "list_profiles").LaunchProfiles)
+	assert.Empty(t, call[profilesOut](t, connect(t, url, "b"), "list_profiles").LaunchProfiles)
+	assert.Len(t, call[profilesOut](t, connect(t, url, "op"), "list_profiles").LaunchProfiles, 3)
 
-	ops.err = errors.New("recipes unreadable")
+	ops.err = errors.New("profiles unreadable")
 	url = serve(t, ops, staticResolver{"a": access.Agent("boss"), "op": access.Operator}, WithAuthorizer(m))
-	res, err := connect(t, url, "a").CallTool(context.Background(), &mcp.CallToolParams{Name: "list_recipes"})
+	res, err := connect(t, url, "a").CallTool(context.Background(), &mcp.CallToolParams{Name: "list_profiles"})
 	require.NoError(t, err)
-	assert.False(t, res.IsError, "an agent that reaches some recipes is still not told they could not be read")
-	res, err = connect(t, url, "op").CallTool(context.Background(), &mcp.CallToolParams{Name: "list_recipes"})
+	assert.False(t, res.IsError, "an agent that reaches some profiles is still not told they could not be read")
+	res, err = connect(t, url, "op").CallTool(context.Background(), &mcp.CallToolParams{Name: "list_profiles"})
 	require.NoError(t, err)
 	assert.True(t, res.IsError, "the operator is")
 }
@@ -674,7 +674,7 @@ func TestEveryToolAnAgentCallsIsPaosActionAndJudgedOnPaosSide(t *testing.T) {
 		args map[string]any
 	}{
 		{"list_agents", nil},
-		{"list_recipes", nil},
+		{"list_profiles", nil},
 		{"list_harvests", nil},
 		{"read_harvest", map[string]any{"id": "h1"}},
 		{"send_message", map[string]any{"name": "tmp-a", "text": "hi"}},
@@ -688,7 +688,7 @@ func TestEveryToolAnAgentCallsIsPaosActionAndJudgedOnPaosSide(t *testing.T) {
 		names = append(names, r.Tool)
 		assert.Equal(t, "boss", r.Agent, "the question says whom pao acts for")
 	}
-	assert.Equal(t, []string{ActionList, ActionListRecipes, ActionListHarvests, ActionReadHarvest, ActionRoute}, names, "one question per call")
+	assert.Equal(t, []string{ActionList, ActionListLaunchProfiles, ActionListHarvests, ActionReadHarvest, ActionRoute}, names, "one question per call")
 	assert.JSONEq(t, `{"name":"tmp-a","text":"hi"}`, string((*asked)[4].Input), "with the call's own arguments")
 
 	*asked = nil
@@ -713,7 +713,7 @@ func TestADeniedActionIsNotTakenAndTheAgentIsToldSo(t *testing.T) {
 
 	for tool, args := range map[string]map[string]any{
 		"list_agents":   nil,
-		"list_recipes":  nil,
+		"list_profiles": nil,
 		"list_harvests": nil,
 		"read_harvest":  {"id": "h1"},
 	} {
@@ -736,7 +736,7 @@ func TestTheGateRulesReadPaosReadsAsLowRiskAndLetTheAgentsCallsThrough(t *testin
 	p, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"), GateRules("pao")...)
 	require.NoError(t, err)
 	g := &gate.Gate{Policy: p, AutoAllow: gate.DefaultAutoAllow()}
-	for _, a := range []string{ActionList, ActionListRecipes, ActionListHarvests, ActionReadHarvest} {
+	for _, a := range []string{ActionList, ActionListLaunchProfiles, ActionListHarvests, ActionReadHarvest} {
 		assert.True(t, g.Decide(context.Background(), gate.Request{Agent: "boss", Tool: a, Input: []byte("null")}).Allow, a)
 	}
 	for _, tool := range ToolNames {
@@ -752,7 +752,7 @@ func TestSpawnPassesExtraTags(t *testing.T) {
 	var calls []opCall
 	ops := fakeOps{spawnName: "tmp-a", calls: &calls}
 	cs := connect(t, serve(t, ops, NewOperatorResolver("op")), "op")
-	_ = structured[spawnOutput](t, cs, "spawn_agent", map[string]any{"recipe": "r", "tags": []string{"night", "late"}})
+	_ = structured[spawnOutput](t, cs, "spawn_agent", map[string]any{"profile": "r", "tags": []string{"night", "late"}})
 	assert.Equal(t, []opCall{{"spawn", access.Operator, []string{"r", "", "", "tags=night,late"}}}, calls)
 }
 

@@ -149,7 +149,7 @@
         {#if h.seed}
           Made on top of <a class="d-link" href={"#/harvests/" + encodeURIComponent(h.seed)}>{h.seed}</a>.
         {:else if h.fresh}
-          Made fresh, from its recipe's source.
+          Made fresh, from its profile's source.
         {:else if remote}
           What it was made on top of is not known here: another node holds it.
         {:else}

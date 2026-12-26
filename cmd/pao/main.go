@@ -22,8 +22,7 @@ type CLI struct {
 	Run      RunCmd      `cmd:"" help:"Run the node daemon."`
 	Chat     ChatCmd     `cmd:"" help:"Talk to agents through the node's local channel."`
 	Message  MessageCmd  `cmd:"" help:"Send one message to an agent as the operator, without waiting for its answer."`
-	Recipes  RecipesCmd  `cmd:"" help:"Recipes that temporary agents are spawned from."`
-	Spawn    SpawnCmd    `cmd:"" help:"Start a temporary agent from a recipe."`
+	Spawn    SpawnCmd    `cmd:"" help:"Start a temporary agent from a profile."`
 	Kill     KillCmd     `cmd:"" help:"Tear a temporary agent down, harvesting its outputs first."`
 	Collect  CollectCmd  `cmd:"" help:"Harvest a stopped agent you launched, without ending it."`
 	Agents   AgentsCmd   `cmd:"" help:"List the temporary agents and their status flags; with --all the configured agents too."`

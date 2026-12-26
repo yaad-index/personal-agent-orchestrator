@@ -73,12 +73,13 @@ type createTaskInput struct {
 	Description string   `json:"description" jsonschema:"what to do"`
 	Done        string   `json:"done,omitempty" jsonschema:"the definition of done: what the agent working it reports as met; required but on a draft"`
 	How         string   `json:"how,omitempty" jsonschema:"the skill, tool or template it is done with"`
+	Profile     string   `json:"profile,omitempty" jsonschema:"runtime profile name for this task"`
 	Tags        []string `json:"tags,omitempty" jsonschema:"the tags of the agents that may run it; each must be a tag your own access reaches; required but on a draft"`
 	Parent      string   `json:"parent,omitempty" jsonschema:"the id of the task this one is created from, such as the task a review reviews"`
 	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses; for a task an agent owns they are still bound by the running agent's own access and the gate"`
 	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
 	Secret      string   `json:"secret,omitempty" jsonschema:"the NAME of a secret the run needs, never its value"`
-	Checkout    string   `json:"checkout,omitempty" jsonschema:"a ref of the recipe's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit; the task then runs only on an agent started for it"`
+	Checkout    string   `json:"checkout,omitempty" jsonschema:"a ref of the profile's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit; the task then runs only on an agent started for it"`
 	Priority    string   `json:"priority,omitempty" jsonschema:"one of the node's priorities, which orders the queue; left out, the node's default. A priority exempt from the budget is the operator's alone to give"`
 	Draft       bool     `json:"draft,omitempty" jsonschema:"record it as a draft, never dispatched until it is promoted; a draft needs only a description, and done and tags may be filled in before promotion"`
 }
@@ -88,11 +89,12 @@ type createOperatorTaskInput struct {
 	Description string   `json:"description" jsonschema:"what to do"`
 	Done        string   `json:"done,omitempty" jsonschema:"the definition of done: what the agent working it reports as met; required but on a draft"`
 	How         string   `json:"how,omitempty" jsonschema:"the skill, tool or template it is done with"`
+	Profile     string   `json:"profile,omitempty" jsonschema:"runtime profile name for this task"`
 	Tags        []string `json:"tags,omitempty" jsonschema:"the tags of the agents that may run it; you need not hold them, but none may be a task-admin tag"`
 	Parent      string   `json:"parent,omitempty" jsonschema:"the id of a task you may see that this one is created from"`
 	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses"`
 	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
-	Checkout    string   `json:"checkout,omitempty" jsonschema:"a ref of the recipe's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit; the task then runs only on an agent started for it"`
+	Checkout    string   `json:"checkout,omitempty" jsonschema:"a ref of the profile's repository the one-off's working directory checks out: a pull request's head (pull/<n>/head), a branch, a tag or a commit; the task then runs only on an agent started for it"`
 	StillAsk    bool     `json:"still_ask,omitempty" jsonschema:"keep every call of its run going to the gate, even where it would run unattended"`
 	Priority    string   `json:"priority,omitempty" jsonschema:"one of the node's priorities, which orders the queue; left out, the node's default. A priority exempt from the budget is the operator's alone to give"`
 	Draft       bool     `json:"draft,omitempty" jsonschema:"record it as a draft, never dispatched until it is promoted; a draft needs only a description"`
@@ -137,6 +139,7 @@ type editTaskInput struct {
 	Description *string   `json:"description,omitempty" jsonschema:"the new description, if it changes"`
 	Done        *string   `json:"done,omitempty" jsonschema:"the new definition of done, if it changes"`
 	How         *string   `json:"how,omitempty" jsonschema:"the new how, if it changes"`
+	Profile     *string   `json:"profile,omitempty" jsonschema:"runtime profile name for this task"`
 	Tags        *[]string `json:"tags,omitempty" jsonschema:"a draft's new tags, if they change; a live task's tags are not edited"`
 }
 
@@ -220,7 +223,7 @@ func (s *Server) editTask(ctx context.Context, req *mcp.CallToolRequest, in edit
 	if in.ID == "" {
 		return nil, taskOutput{}, errors.New("an id is required")
 	}
-	t, err := s.tasks.EditTask(ctx, subject(req), in.ID, task.Edit{Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags})
+	t, err := s.tasks.EditTask(ctx, subject(req), in.ID, task.Edit{Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Profile: in.Profile, Tags: in.Tags})
 	if err != nil {
 		return nil, taskOutput{}, taskError(err)
 	}
@@ -275,7 +278,7 @@ func folderOf(t task.Task) string {
 
 func (s *Server) createTask(ctx context.Context, req *mcp.CallToolRequest, in createTaskInput) (*mcp.CallToolResult, taskOutput, error) {
 	t, err := s.tasks.Create(ctx, subject(req), task.New{
-		Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags, Parent: in.Parent,
+		Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Profile: in.Profile, Tags: in.Tags, Parent: in.Parent,
 		Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts, Secret: in.Secret, Checkout: in.Checkout}, Priority: in.Priority, Draft: in.Draft,
 	})
 	if err != nil {
@@ -286,7 +289,7 @@ func (s *Server) createTask(ctx context.Context, req *mcp.CallToolRequest, in cr
 
 func (s *Server) createOperatorTask(ctx context.Context, req *mcp.CallToolRequest, in createOperatorTaskInput) (*mcp.CallToolResult, taskOutput, error) {
 	t, err := s.tasks.CreateForOperator(ctx, subject(req), task.New{
-		Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags, Parent: in.Parent,
+		Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Profile: in.Profile, Tags: in.Tags, Parent: in.Parent,
 		Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts, Checkout: in.Checkout}, StillAsk: in.StillAsk, Priority: in.Priority, Draft: in.Draft,
 	})
 	if err != nil {

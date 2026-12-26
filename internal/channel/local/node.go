@@ -30,7 +30,7 @@ type NodeAgentJSON struct {
 	State        string    `json:"state"`
 	Flag         string    `json:"flag"`
 	LastActivity time.Time `json:"last_activity,omitzero"`
-	// Temporary says the agent was spawned from a recipe (ADR-0006).
+	// Temporary says the agent was spawned from a profile (ADR-0006).
 	Temporary bool `json:"temporary"`
 	// User is the person the agent belongs to.
 	User string `json:"user,omitempty"`
@@ -63,7 +63,7 @@ type NodeAgentJSON struct {
 	BuiltinTools *BuiltinToolsJSON `json:"builtin_tools,omitempty"`
 }
 
-// BuiltinToolsJSON is what an agent, or one spawned from a recipe, has of its
+// BuiltinToolsJSON is what an agent, or one spawned from a profile, has of its
 // backend's built-in tools, and which setting turned the rest off (ADR-0119
 // point 5). It is read-only: the setting is in the template and the node's
 // profile defaults.
@@ -79,7 +79,7 @@ type BuiltinToolsJSON struct {
 	Kept []string `json:"kept"`
 	// Form is "disable", "all" or "keep"; "" when nothing is turned off.
 	Form string `json:"form"`
-	// From is "own" for the template's or recipe's own setting, "default"
+	// From is "own" for the template's or profile's own setting, "default"
 	// for the node's profile_defaults; "" when nothing is turned off.
 	From string `json:"from"`
 	// Version names the backend version pao's list of its tools is from.

@@ -58,10 +58,10 @@ type Attachments struct {
 	// Secret names the secret the run needs, resolved from the orchestrator
 	// config at run. The task holds only this name.
 	Secret string `yaml:"secret,omitempty" json:"secret,omitempty"`
-	// Checkout is a ref of the recipe's repository the run's working
-	// directory checks out in place of the recipe's own: a pull request's head
+	// Checkout is a ref of the profile's repository the run's working
+	// directory checks out in place of the profile's own: a pull request's head
 	// (pull/<n>/head), a branch, a tag or a commit. A task with one runs only
-	// on a one-off started for it, from a recipe with a git source.
+	// on a one-off started for it, from a profile with a git source.
 	Checkout string `yaml:"checkout,omitempty" json:"checkout,omitempty"`
 }
 
@@ -85,7 +85,8 @@ type Task struct {
 	// is open (ADR-0036 point 2).
 	How string `yaml:"how,omitempty" json:"how,omitempty"`
 	// Tags decide which agents may run it (ADR-0036 point 3).
-	Tags []string `yaml:"tags" json:"tags"`
+	Profile string   `yaml:"profile,omitempty" json:"profile,omitempty"`
+	Tags    []string `yaml:"tags" json:"tags"`
 	// Owner is the subject the task belongs to, as grants name it: "operator"
 	// or "agent:<name>".
 	Owner string `yaml:"owner" json:"owner"`
@@ -289,7 +290,7 @@ func (t Task) Validate() error {
 		switch {
 		case e.Kind != EntryComment && e.Kind != EntryStatus && e.Kind != EntryLog && e.Kind != EntryEdit:
 			return fmt.Errorf("log[%d]: kind %q is not comment, status, log or edit", i, e.Kind)
-		case e.Kind == EntryEdit && !slices.Contains(EditFields, e.Field) && e.Field != FieldPriority && e.Field != FieldTags:
+		case e.Kind == EntryEdit && !slices.Contains(EditFields, e.Field) && e.Field != FieldPriority && e.Field != FieldTags && e.Field != FieldProfile:
 			return fmt.Errorf("log[%d]: an edit names a field of title, description, done, how, tags or priority, not %q", i, e.Field)
 		case e.Kind != EntryEdit && e.Field != "":
 			return fmt.Errorf("log[%d]: only an edit entry names a field", i)

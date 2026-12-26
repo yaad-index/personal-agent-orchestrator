@@ -46,13 +46,13 @@ func TestASpawnFromAGroupIsAnsweredThereAndToldItsOutcomePrivately(t *testing.T)
 	l.SetCommands(ops)
 	res, err := l.ReceiveFromChannel(context.Background(), inGroup("-5", "op", "/pao spawn helper"))
 	require.NoError(t, err)
-	assert.Contains(t, res.Reply, "spawning an agent from recipe helper")
+	assert.Contains(t, res.Reply, "spawning an agent from profile helper")
 	var got map[string][]string
 	require.Eventually(t, func() bool {
 		got = chat.take()
 		return len(got) > 0
 	}, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, map[string][]string{"op": {"helper-1 is ready, spawned from recipe helper"}}, got, "to the sender privately, not to the group")
+	assert.Equal(t, map[string][]string{"op": {"helper-1 is ready, spawned from profile helper"}}, got, "to the sender privately, not to the group")
 	assert.Equal(t, []string{"spawn helper chat"}, ops.calls)
 	assert.Empty(t, r.routed)
 }
@@ -65,6 +65,6 @@ func TestASpawnFromTheLocalChannelIsToldItsOutcomeThere(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, reply, "spawning")
 	require.Eventually(t, func() bool { return len(local.texts()) > 0 }, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, []string{"helper-1 is ready, spawned from recipe helper"}, local.texts())
+	assert.Equal(t, []string{"helper-1 is ready, spawned from profile helper"}, local.texts())
 	assert.Empty(t, chat.take())
 }

@@ -52,7 +52,7 @@ func (o Orchestrator) CheckSkillsDelivered(p core.Profile) error {
 // source, userSource ("" for none), or else in the global source (ADR-0070
 // points 2 and 3). An index that does not read as valid is an error too:
 // what it holds cannot be checked. It is the check of an agent being saved or
-// a recipe being accepted; a node starting warns instead (see SkillProblems).
+// a profile being accepted; a node starting warns instead (see SkillProblems).
 func (o Orchestrator) CheckSkillNames(p core.Profile, userSource string) error {
 	if problems := o.SkillProblems(p, userSource); len(problems) > 0 {
 		return problems[0]

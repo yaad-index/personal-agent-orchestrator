@@ -16,10 +16,10 @@ A *person* is someone pao knows: a name, the chat accounts bound to them, the ta
 An *agent* is a backend, such as Claude Code, running in a tmux session that pao drives: pao types what is sent to it, follows its transcript for what it says, and stands between it and every tool it calls. There are three kinds ([agents.md](agents.md)):
 
 - A **configured agent** is a file in the agents directory. The operator starts, stops and restarts it, and it keeps its conversation until it is restarted.
-- A **temporary agent** is spawned from a recipe, by the operator, by a chat command or by another agent. It lives until its kill, which keeps what is in its working directory as a *harvest*. A later launch can continue from a harvest.
+- A **temporary agent** is spawned from a profile, by the operator, by a chat command or by another agent. It lives until its kill, which keeps what is in its working directory as a *harvest*. A later launch can continue from a harvest.
 - A **one-off** is a temporary agent pao spawns to work one task, and kills when the task is over.
 
-How an agent runs is its *template*: the backend, its start-up command, its ready pattern and its transcript format. A configured agent names its template. A *recipe* is a template that also says where a spawned agent's working directory comes from (a git clone, or files it is given) and what every agent spawned from it carries.
+A *profile* defines how an agent runs, including startup, readiness, transcript format and an optional source for a fresh working directory. Launchers supply all tags.
 
 Agents outlive a pao restart: pao takes each one back when it starts again ([running.md](running.md)). A restart of the tmux server or the host ends them.
 
@@ -46,7 +46,7 @@ A **tag** is how anything is given to an agent ([tags.md](tags.md)). A tag's bun
 - **danger groups**, which raise the level of what it gives;
 - a **mode**, which an agent carrying the tag can't be looser than.
 
-An agent *carries* tags: a configured agent the ones in its file, a temporary agent its recipe's and its spawn's, a one-off its recipe's and its task's. A tag named after a person is that person's *owner tag* and marks the agent as theirs. `pao agent tags` changes what a running agent carries, from its next call.
+An agent *carries* tags: a configured agent the ones in its file, a temporary agent its spawn's, a one-off its task's. A tag named after a person is that person's *owner tag* and marks the agent as theirs. `pao agent tags` changes what a running agent carries, from its next call.
 
 A **grant** lets a subject, the operator, a person who is not the operator (`person:<name>`) or an agent, reach agents (by name or by a tag they carry) or tools (by a tag, or one of pao's own tools by its name). `pao access grant` and the People page's Access tab set them. An agent may give another agent only tags it holds: it carries the tag and has a grant reaching agents that carry it.
 
@@ -64,7 +64,7 @@ Every tool call an agent makes goes through pao's gate before it runs ([permissi
 
 ## Tasks and triggers
 
-A **task** is a unit of work pao gives to an agent: a description, what done means, and the tags it needs ([tasks.md](tasks.md)). pao gives an open task to a free agent that carries its tags, or else spawns a one-off from a recipe that carries them, and the agent reports on it with `report_task`. Tasks are made with `pao tasks create`, on the Tasks page, or by an agent with `create_task`.
+A **task** is a unit of work pao gives to an agent: a description, what done means, and the tags it needs ([tasks.md](tasks.md)). pao gives an open task to a free agent with the selected profile and required tags, or starts a one-off with that profile and exactly those tags, and the agent reports on it with `report_task`. Tasks are made with `pao tasks create`, on the Tasks page, or by an agent with `create_task`.
 
 A **trigger** makes a task when it fires: on a schedule, by hand, or by a call from another system. A task can run unattended, under its own standing authorization, only where the operator owns it and listed its tags in `unattended_tags`.
 

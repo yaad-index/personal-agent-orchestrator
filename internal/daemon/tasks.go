@@ -49,7 +49,7 @@ func (a taskAPI) view(t task.Task, folder string) local.TaskJSON {
 var _ local.TasksAPI = taskAPI{}
 
 func (a taskAPI) Create(ctx context.Context, n local.NewTaskJSON) (local.TaskJSON, error) {
-	t, err := a.svc.Create(ctx, access.Operator, task.New{OutputChannel: n.OutputChannel, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
+	t, err := a.svc.Create(ctx, access.Operator, task.New{OutputChannel: n.OutputChannel, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Profile: n.Profile, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
 	if err != nil {
 		return local.TaskJSON{}, err
 	}
@@ -114,7 +114,7 @@ func (a taskAPI) Comment(ctx context.Context, id, text string) (local.TaskJSON, 
 }
 
 func (a taskAPI) Edit(ctx context.Context, id string, e local.EditTaskJSON) (local.TaskJSON, error) {
-	return entry(a.svc.EditTask(ctx, access.Operator, id, task.Edit{Title: e.Title, Description: e.Description, Done: e.Done, How: e.How, Tags: e.Tags}))
+	return entry(a.svc.EditTask(ctx, access.Operator, id, task.Edit{Title: e.Title, Description: e.Description, Done: e.Done, How: e.How, Profile: e.Profile, Tags: e.Tags}))
 }
 
 func (a taskAPI) Release(ctx context.Context, id, reason string) (local.TaskJSON, error) {
@@ -227,7 +227,7 @@ func (f taskFleet) Candidates() []task.Candidate {
 		if f.unavailable != nil && f.unavailable(p.Name) {
 			continue
 		}
-		out = append(out, task.Candidate{Name: p.Name, Tags: p.Tags, Account: p.Account, Budget: p.Budget, Running: a.State == core.Running})
+		out = append(out, task.Candidate{Profile: p.TemplateName, Name: p.Name, Tags: p.Tags, Account: p.Account, Budget: p.Budget, Running: a.State == core.Running})
 	}
 	return out
 }
@@ -272,31 +272,31 @@ type taskOneOffs struct {
 	statFn func(string) (fs.FileInfo, error)
 }
 
-func (o taskOneOffs) Recipes() []task.Recipe {
-	set, err := o.mgr.Recipes()
+func (o taskOneOffs) LaunchProfiles() []task.Profile {
+	set, err := o.mgr.LaunchProfiles()
 	if err != nil {
-		slog.Warn("dispatch: recipes could not be read", "error", err)
+		slog.Warn("dispatch: profiles could not be read", "error", err)
 		return nil
 	}
 	for _, f := range set.Failed() {
-		slog.Warn("dispatch: a recipe file is left out", "error", f.Err)
+		slog.Warn("dispatch: a profile file is left out", "error", f.Err)
 	}
-	var out []task.Recipe
+	var out []task.Profile
 	for _, n := range set.Names() {
 		r, _ := set.Get(n)
-		out = append(out, task.Recipe{Name: n, Tags: r.Tags, Account: r.AccountName(), Budget: r.Budget, Checkouts: r.Workdir.Git != nil && r.Workdir.Git.Dir != ""})
+		out = append(out, task.Profile{Name: n, Tags: r.Tags, Account: r.Account, Budget: r.Budget, Checkouts: r.Fresh.Git != nil && r.Fresh.Git.Dir != ""})
 	}
 	return out
 }
 
-func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (profile core.Profile, err error) {
+func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (worker core.Profile, err error) {
 	if channel == "" {
 		channel = "local"
 	}
-	req := temp.SpawnRequest{Recipe: recipe, Requester: owner, Channel: channel, OneOff: true, Tags: tags, Checkout: checkout}
+	req := temp.SpawnRequest{Profile: profile, Requester: owner, Channel: channel, OneOff: true, Tags: tags, Checkout: checkout}
 	// The agent's name is chosen first, so its egress and its secret are in
 	// place before it starts: its environment is made once, at launch.
-	name, err := oneOffName(recipe)
+	name, err := oneOffName(profile)
 	if err != nil {
 		return core.Profile{}, err
 	}
@@ -356,12 +356,12 @@ func (o taskOneOffs) Forget(agent, transcript string) error {
 		}
 	}
 	if slices.Contains(provisioned, clean) {
-		// Private recipe state is removed with its owner record. Never delete
+		// Private profile state is removed with its owner record. Never delete
 		// a replacement session just because it has the same agent name.
 		if _, err := os.Lstat(clean); errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return errors.New("private recipe state still exists")
+		return errors.New("private profile state still exists")
 	}
 	if !slices.Contains(own, clean) && !inWorkdir {
 		return fmt.Errorf("%s is not the agent's own transcript (neither %s nor under its working directory), so it is not removed", clean, strings.Join(own, " nor "))
@@ -418,14 +418,14 @@ func (o taskOneOffs) stat(path string) (fs.FileInfo, error) {
 	return os.Lstat(path)
 }
 
-// oneOffName is a fresh name for an agent from recipe, as the manager would
+// oneOffName is a fresh name for an agent from profile, as the manager would
 // choose.
-func oneOffName(recipe string) (string, error) {
+func oneOffName(profile string) (string, error) {
 	var b [3]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
-	return recipe + "-" + hex.EncodeToString(b[:]), nil
+	return profile + "-" + hex.EncodeToString(b[:]), nil
 }
 
 func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent, transcript string) (string, bool, error, error) {

@@ -40,7 +40,7 @@ func sayTool(t *testing.T, n *node, agent, id, cmd string) {
 
 // launch starts the agent by a message to it, which also starts following its
 // transcript for the channel, and returns once its echo has arrived.
-func launch(t *testing.T, n *node, agent string) {
+func launchTestAgent(t *testing.T, n *node, agent string) {
 	t.Helper()
 	_, err := n.client.Post(context.Background(), "human", "hi", "name", agent)
 	require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestAWatchOfAnAgentWithNoTranscriptYetShowsItsFirstOutput(t *testing.T) {
 func TestAWatchIsNotHeldBackByThePauseOfTheBoundView(t *testing.T) {
 	n := startNode(t, map[string]string{"bee": ""})
 	ctx := context.Background()
-	launch(t, n, "bee")
+	launchTestAgent(t, n, "bee")
 	require.NoError(t, n.client.SetStream(ctx, "bee", "local", 1))
 	require.NoError(t, n.client.View(ctx, "bee", "pause", 0, 0))
 	w := watch(t, n, "bee", 1, 0)
@@ -159,7 +159,7 @@ func TestAWatchIsNotHeldBackByThePauseOfTheBoundView(t *testing.T) {
 
 func TestAWatchGoesToItsRequestAndIsKeptInNoScope(t *testing.T) {
 	n := startNode(t, map[string]string{"bee": ""})
-	launch(t, n, "bee")
+	launchTestAgent(t, n, "bee")
 	w := watch(t, n, "bee", 1, 0)
 	require.Equal(t, "echo: [human]: hi", w.next(t).Text, "the past first")
 	say(t, n, "bee", "for the watcher")

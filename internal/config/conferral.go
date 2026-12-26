@@ -22,7 +22,7 @@ import (
 // agent reached a tool only by a grant before. Turning that on must never
 // change who reaches what unseen (point 14), so a node converts once: each
 // agent's tool-tag grant becomes the tag on the agent, and every tag an agent
-// or recipe already carries that would now confer tools is listed and refused
+// or profile already carries that would now confer tools is listed and refused
 // until the operator confirms or renames it. The marker file records that the
 // conversion was done; carrying confers only on a node that has it.
 
@@ -36,8 +36,8 @@ type Conferral struct {
 	// Convert are the agents' tool-tag grants that become tags on them, by
 	// agent: the agent keeps exactly the tools the grant gave it.
 	Convert map[string][]string
-	// Collisions are tags an agent or recipe carries that would newly confer a
-	// bundle's tools, as "<agent-or-recipe>:<tag>".
+	// Collisions are tags an agent or profile carries that would newly confer a
+	// bundle's tools, as "<agent-or-profile>:<tag>".
 	Collisions []string
 	// Refused are grants that cannot be converted, each with why.
 	Refused []string
@@ -61,7 +61,7 @@ func (c Conferral) Problems() []string {
 }
 
 // PlanConferral finds what turning conferral on would change for cfg, given
-// the grants stored in the state directory and the recipes in its recipes
+// the grants stored in the state directory and the profiles in its profiles
 // directory.
 func PlanConferral(cfg *Config) (Conferral, error) {
 	o := cfg.Orchestrator
@@ -108,46 +108,11 @@ func PlanConferral(cfg *Config) (Conferral, error) {
 			}
 		}
 	}
-	recipes, err := recipeTags(o.RecipesDir)
-	if err != nil {
-		return Conferral{}, err
-	}
-	for _, name := range slices.Sorted(maps.Keys(recipes)) {
-		for _, t := range recipes[name] {
-			if confers(t) {
-				c.Collisions = append(c.Collisions, name+":"+t)
-			}
-		}
-	}
 	for a := range c.Convert {
 		sort.Strings(c.Convert[a])
 	}
 	sort.Strings(c.Refused)
 	return c, nil
-}
-
-// recipeTags are the tags each recipe under dir carries, by recipe name.
-func recipeTags(dir string) (map[string][]string, error) {
-	files, err := RecipeFiles(dir)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]string{}
-	for _, f := range files {
-		var r struct {
-			Name string   `yaml:"name"`
-			Tags []string `yaml:"tags"`
-		}
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		if err := yaml.Unmarshal(b, &r); err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		out[r.Name] = r.Tags
-	}
-	return out, nil
 }
 
 // SetAgentMode sets an agent file's permission mode (ADR-0094 point 6),

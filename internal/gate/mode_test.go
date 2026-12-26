@@ -144,7 +144,7 @@ func TestPaosControlPlaneAndFilesTheAgentDoesNotOwnAreRed(t *testing.T) {
 		g.Owned = &ownedUnder{dirs: map[string]string{"a": "/wd/a"}}
 		g.Standing = coverAll{c: Covered}
 		red := []Request{
-			req("pao.spawn", `{"recipe":"r"}`),
+			req("pao.spawn", `{"profile":"r"}`),
 			req("pao.kill", `{"name":"b"}`),
 			req("pao.create_operator_task", `{"title":"t"}`),
 			req("pao.promote_operator_task", `{"id":"t-20261121-183000-abcdef","owner":"operator"}`),

@@ -98,7 +98,6 @@ func TestLoadRejects(t *testing.T) {
 		want     string
 	}{
 		"unknown key":     {map[string]string{"a.yaml": "name: a\nbackend: claude-code\nnope: 1\n" + startup}, "nope"},
-		"missing name":    {map[string]string{"a.yaml": "backend: claude-code\n" + startup}, "name"},
 		"bad name":        {map[string]string{"a.yaml": "name: Bad Name\nbackend: claude-code\n" + startup}, "name"},
 		"missing backend": {map[string]string{"a.yaml": "name: a\n" + startup}, "backend is required"},
 		"bad tag":         {map[string]string{"a.yaml": "name: a\nbackend: claude-code\ntags: [\"X Y\"]\n" + startup}, "tag"},
@@ -240,22 +239,11 @@ func TestLoadOrchestratorErrors(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestRecipesDirDefaultsAndResolution(t *testing.T) {
-	path := setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup})
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(filepath.Dir(path), "state", "recipes"), cfg.Orchestrator.RecipesDir, "by default under the state dir")
-
-	dir := filepath.Dir(path)
-	write(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: my-recipes\n")
-	cfg, err = Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(dir, "my-recipes"), cfg.Orchestrator.RecipesDir, "a relative recipes_dir is resolved against the config")
-
-	write(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: /srv/recipes\n")
-	cfg, err = Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, "/srv/recipes", cfg.Orchestrator.RecipesDir)
+func TestRemovedLaunchProfileDirectoryIsRejected(t *testing.T) {
+	path := setup(t, nil)
+	write(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: obsolete\n")
+	_, err := Load(path)
+	assert.ErrorContains(t, err, "recipes_dir")
 }
 
 func TestValidateProfileAndDecodeFileAreTheSameRulesAsLoad(t *testing.T) {

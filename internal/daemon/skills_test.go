@@ -92,28 +92,18 @@ func TestANodeStartingWarnsOfAnAgentsMissingSkillsAndDoesNotRefuseIt(t *testing.
 	assert.NotContains(t, out, "agent=c")
 }
 
-func TestARecipeWhoseSkillsAreNotInTheNodesSourceFailsTheLoad(t *testing.T) {
-	dir := t.TempDir()
-	recipe := "name: r\ntags: [books]\nprofile:\n  backend: claude-code\n  instructions: CLAUDE.md\n" +
-		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(recipe), 0o600))
-	o := config.Orchestrator{RecipesDir: dir, Skills: skillDir(t, "shelve"), Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
-	require.NoError(t, loadErr(t, o))
-
-	o.Tags["books"] = config.Bundle{Skills: []string{"shelve", "lights"}}
-	err := loadErr(t, o)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "r.yaml")
-	assert.Contains(t, err.Error(), `skill "lights"`)
-
-	noFile := "name: r\ntags: [books]\nprofile:\n  backend: claude-code\n" +
-		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(noFile), 0o600))
-	assert.ErrorContains(t, loadErr(t, o), "names no instructions file")
+func TestSkillsAreCheckedAgainstLaunchTags(t *testing.T) {
+	o := config.Orchestrator{Skills: skillDir(t, "shelve"), Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
+	p := core.Profile{Tags: []string{"books"}, Instructions: "CLAUDE.md"}
+	require.NoError(t, o.CheckSkillNames(p, ""))
+	o.Tags["books"] = config.Bundle{Skills: []string{"lights"}}
+	assert.ErrorContains(t, o.CheckSkillNames(p, ""), "lights")
+	p.Instructions = ""
+	assert.ErrorContains(t, o.CheckSkillsDelivered(p), "names no instructions file")
 }
 
 func TestASpawnWhoseTagsCarrySkillsNeedsAnInstructionsFile(t *testing.T) {
-	o := config.Orchestrator{Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
+	o := config.Orchestrator{Skills: skillDir(t, "shelve"), Tags: map[string]config.Bundle{"books": {Skills: []string{"shelve"}}}}
 	check := compiledBackends().tempProfileCheck(fixed(o))
 	p := skilled("t", "", "books")
 	p.Backend = "claude-code"

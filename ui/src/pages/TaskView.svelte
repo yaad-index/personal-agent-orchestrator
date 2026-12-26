@@ -4,6 +4,7 @@
   import { editOf, terminal, warns, statusText } from "../lib/tasks";
   import { lacking, showFirst, stillNeeded } from "../lib/forms";
   import TagPicker from "../components/TagPicker.svelte";
+  import ProfilePicker from "../components/ProfilePicker.svelte";
 
   let { id, onLost }: { id: string; onLost: (err: unknown) => void } = $props();
   let t: Task | null = $state(null);
@@ -15,7 +16,7 @@
   let releaseReason = $state("");
   // the text being edited; null when the edit form is closed. It carries tags
   // only when the task is a draft, which needs no definition of done yet.
-  let draft = $state<{ title: string; description: string; done: string; how: string; tags?: string[] } | null>(null);
+  let draft = $state<{ title: string; description: string; done: string; how: string; profile?: string; tags?: string[] } | null>(null);
   // set once the operator tries to save an edit with something missing
   let tried = $state(false);
 
@@ -98,7 +99,7 @@
 
   function openEdit() {
     if (!t) return;
-    draft = { title: t.title, description: t.description, done: t.done, how: t.how ?? "", tags: t.status === "draft" ? [...t.tags] : undefined };
+    draft = { title: t.title, description: t.description, done: t.done, how: t.how ?? "", profile: t.status === "draft" ? t.profile ?? "" : undefined, tags: t.status === "draft" ? [...t.tags] : undefined };
     tried = false;
   }
 
@@ -194,6 +195,7 @@
               <dt class="opacity-70">What to do</dt><dd class="wrap-any whitespace-pre-wrap">{t.description}</dd>
               <dt class="opacity-70">Done when</dt><dd class="wrap-any whitespace-pre-wrap">{t.done || "not set yet"}</dd>
               {#if t.how}<dt class="opacity-70">How</dt><dd class="wrap-any">{t.how}</dd>{/if}
+              <dt class="opacity-70">Profile</dt><dd>{t.profile || "Not selected"}</dd>
               <dt class="opacity-70">Uses</dt><dd>{#if t.tags.length}what {t.tags.join(", ")} allow{t.tags.length === 1 ? "s" : ""}{:else}nothing set yet{/if}</dd>
               <dt class="opacity-70">Who works on it</dt>
               <dd>{t.assignee ?? "no one yet"}{t.one_off ? (t.removed ? " (started for it, now ended)" : " (started just for it)") : ""}</dd>
@@ -262,6 +264,7 @@
                   {@render field("e-how", "How (optional): the skill, tool or template it is done with")}
                   <input class="d-input w-full" id="e-how" bind:value={draft.how} />
                   {#if draft.tags}
+                    <ProfilePicker bind:value={draft.profile} {onLost} />
                     <div class="mt-1"><TagPicker bind:value={draft.tags} id="e-tags" mode="held" legend="What it may use: an agent carrying these can run it" {onLost} /></div>
                   {/if}
                   {#if lacks.length}<p class={["text-sm", tried ? "text-error" : "opacity-70"]} role="status">{stillNeeded(lacks)}</p>{/if}

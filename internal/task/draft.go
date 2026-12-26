@@ -97,7 +97,7 @@ func (s *Service) promote(ctx context.Context, who access.Subject, id, action st
 	// and whose it is.
 	if err := s.approve(ctx, who, action, map[string]any{
 		"id": t.ID, "owner": t.Owner, "title": t.Title, "description": t.Description, "done": t.Done, "how": t.How,
-		"tags": t.Tags, "parent": t.Parent, "tools": t.Attachments.Tools, "scripts": t.Attachments.Scripts, "secret": t.Attachments.Secret,
+		"profile": t.Profile, "tags": t.Tags, "parent": t.Parent, "tools": t.Attachments.Tools, "scripts": t.Attachments.Scripts, "secret": t.Attachments.Secret,
 		"still_ask": t.StillAsk, "priority": t.Priority,
 	}); err != nil {
 		return Task{}, err
@@ -117,7 +117,7 @@ func (s *Service) promote(ctx context.Context, who access.Subject, id, action st
 // priority exempt from the budget only where the operator promotes it
 // (ADR-0113 point 4).
 func (s *Service) promotable(who access.Subject, t Task) error {
-	if err := t.Validate(); err != nil {
+	if err := s.ValidateSubmission(t); err != nil {
 		return fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
 	if err := s.checkDefined(t.Tags); err != nil {

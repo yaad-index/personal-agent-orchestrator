@@ -341,7 +341,7 @@ func TestACheckoutFetchesARefThatIsNoBranchAndChecksItOutDetached(t *testing.T) 
 			continue
 		}
 		assert.Equal(t, sha, strings.TrimSpace(string(head)), ref)
-		assert.FileExists(t, filepath.Join(dir, "pr.txt"), "the checkout, not the recipe's ref")
+		assert.FileExists(t, filepath.Join(dir, "pr.txt"), "the checkout, not the profile's ref")
 		assert.NoFileExists(t, filepath.Join(dir, "b.txt"))
 	}
 }

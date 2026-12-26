@@ -43,7 +43,7 @@ type fakeTemp struct {
 }
 
 func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error) {
-	f.gotSpawn = [3]string{req.Recipe, req.Name, req.Channel}
+	f.gotSpawn = [3]string{req.Profile, req.Name, req.Channel}
 	f.gotTags = req.Tags
 	f.gotUser = req.User
 	f.gotSeed = req.Seed
@@ -65,8 +65,8 @@ func (f *fakeTemp) Left(context.Context) ([]LeftJSON, error) {
 func (f *fakeTemp) Harvests(_ context.Context) ([]harvest.Manifest, error) {
 	return f.harvests, f.err
 }
-func (f *fakeTemp) Lineage(_ context.Context, recipe string) ([]harvest.Manifest, error) {
-	f.gotRecipe = recipe
+func (f *fakeTemp) Lineage(_ context.Context, profile string) ([]harvest.Manifest, error) {
+	f.gotRecipe = profile
 	return f.harvests, f.err
 }
 func (f *fakeTemp) Harvest(_ context.Context, id string) (harvest.Manifest, error) {
@@ -116,9 +116,9 @@ func TestSpawnPassesTheRequestAndReturnsTheName(t *testing.T) {
 	assert.Equal(t, [3]string{"researcher", "tmp-a", "chat"}, f.gotSpawn)
 }
 
-func TestSpawnWithoutARecipeIsABadRequest(t *testing.T) {
+func TestSpawnWithoutALaunchProfileIsABadRequest(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{}, WithTemp(&fakeTemp{}))
-	for _, body := range []string{`{}`, `{"recipe":""}`, `not json`, ``} {
+	for _, body := range []string{`{}`, `{"profile":""}`, `not json`, ``} {
 		resp := do(t, ts, "POST", "/v1/temp", body, "Bearer "+token)
 		_ = resp.Body.Close()
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, body)
@@ -168,7 +168,7 @@ func TestKillAndListAndHarvestRoundTrip(t *testing.T) {
 	when := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	f := &fakeTemp{
 		killRes:  KillJSON{Harvest: harvest.Manifest{ID: "a-1", Agent: "a", Complete: true}, WorkdirKept: true},
-		agents:   []AgentJSON{{Name: "a", Recipe: "r", Channel: "local", State: "running", Flag: "idle", Created: when, LastActivity: when}},
+		agents:   []AgentJSON{{Name: "a", Profile: "r", Channel: "local", State: "running", Flag: "idle", Created: when, LastActivity: when}},
 		harvests: []harvest.Manifest{{ID: "a-1", Agent: "a"}},
 		harvest:  harvest.Manifest{ID: "a-1", Agent: "a", Files: []harvest.File{{Path: "x", Size: 3}}},
 		file:     []byte("raw\x00bytes"),
@@ -259,7 +259,7 @@ func TestSpawnPassesExtraTags(t *testing.T) {
 func TestSpawnPassesTheSeedAndALineageIsListedByRecipe(t *testing.T) {
 	f := &fakeTemp{spawnName: "tmp-a", harvests: []harvest.Manifest{{ID: "w-1", Recipe: "writer"}}}
 	c, _ := tempServer(t, f)
-	_, err := c.SpawnAs(context.Background(), SpawnRequestJSON{Recipe: "writer", Seed: "latest"})
+	_, err := c.SpawnAs(context.Background(), SpawnRequestJSON{Profile: "writer", Seed: "latest"})
 	require.NoError(t, err)
 	assert.Equal(t, "latest", f.gotSeed)
 
@@ -348,7 +348,7 @@ func TestRemoteRequestsDoNotFallBackToLocalOperations(t *testing.T) {
 		method, path, body string
 		status             int
 	}{
-		{"POST", "/v1/temp", `{"recipe":"writer","node":"other"}`, http.StatusBadRequest},
+		{"POST", "/v1/temp", `{"profile":"writer","node":"other"}`, http.StatusBadRequest},
 		{"GET", "/v1/harvests?node=other", "", http.StatusBadRequest},
 		{"GET", "/v1/mesh", "", http.StatusNotFound},
 	} {

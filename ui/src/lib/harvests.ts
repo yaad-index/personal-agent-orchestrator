@@ -1,4 +1,4 @@
-// How the Harvests page orders the store: by recipe, and within a recipe as a
+// How the Harvests page orders the store: by profile, and within a profile as a
 // tree of what each harvest was made on top of.
 
 import type { Harvest } from "./api";
@@ -8,32 +8,32 @@ export interface Node {
   h: Harvest;
   depth: number;
   // parentGone says it names a seed the list does not hold: deleted, or of
-  // another recipe
+  // another launchProfile
   parentGone: boolean;
 }
 
-// RecipeGroup is the harvests of agents spawned from one recipe, as a tree
+// LaunchProfileGroup is the harvests of agents spawned from one launchProfile, as a tree
 // flattened in reading order.
-export interface RecipeGroup {
-  recipe: string;
+export interface LaunchProfileGroup {
+  launchProfile: string;
   rows: Node[];
   bytes: number;
 }
 
 const newestFirst = (a: Harvest, b: Harvest) => b.time.localeCompare(a.time) || a.id.localeCompare(b.id);
 
-// byRecipe groups the harvests by recipe, the harvests of no known recipe
+// byLaunchProfile groups the harvests by profile, the harvests of no known launchProfile
 // last, and orders each group as a tree: a harvest under the one it was made
 // on top of, newest first at each level. With flat, each group is a plain
 // list, newest first.
-export function byRecipe(list: Harvest[], flat = false): RecipeGroup[] {
+export function byLaunchProfile(list: Harvest[], flat = false): LaunchProfileGroup[] {
   const groups = new Map<string, Harvest[]>();
   for (const h of list) {
     const r = h.recipe ?? "";
     groups.set(r, [...(groups.get(r) ?? []), h]);
   }
-  const out: RecipeGroup[] = [];
-  for (const [recipe, hs] of groups) {
+  const out: LaunchProfileGroup[] = [];
+  for (const [launchProfile, hs] of groups) {
     const ids = new Set(hs.map((h) => h.id));
     const children = new Map<string, Harvest[]>();
     const roots: Harvest[] = [];
@@ -52,9 +52,9 @@ export function byRecipe(list: Harvest[], flat = false): RecipeGroup[] {
     for (const h of roots.sort(newestFirst)) walk(h, 0);
     // a cycle no seed can make leaves a harvest unreached; it is listed all the same
     for (const h of hs.sort(newestFirst)) walk(h, 0);
-    out.push({ recipe, rows, bytes: hs.reduce((n, h) => n + h.bytes, 0) });
+    out.push({ launchProfile, rows, bytes: hs.reduce((n, h) => n + h.bytes, 0) });
   }
-  return out.sort((a, b) => Number(!a.recipe) - Number(!b.recipe) || a.recipe.localeCompare(b.recipe));
+  return out.sort((a, b) => Number(!a.launchProfile) - Number(!b.launchProfile) || a.launchProfile.localeCompare(b.launchProfile));
 }
 
 // curated reports whether the operator added or deleted a file since the run.

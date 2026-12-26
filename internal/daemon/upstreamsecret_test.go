@@ -66,10 +66,10 @@ func TestATaskOnTheNodeCannotNameAServersSecret(t *testing.T) {
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{Name: "s", URL: "http://127.0.0.1:1/mcp", Secret: "srv", Tools: map[string]config.UpstreamTool{"q": {}}}}
 	})
 	ctx := context.Background()
-	_, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "srv"}})
+	_, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "srv"}})
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "400")
 	assert.ErrorContains(t, err, `no secret named "srv" is configured`, "to a task, a server's secret does not exist")
-	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "mine"}})
+	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "mine"}})
 	require.NoError(t, err, "a secret that is no server's is a task's as before")
 }

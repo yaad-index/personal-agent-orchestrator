@@ -59,14 +59,14 @@ func TestSetOperatorTriggerPassesWhatTheAgentWritesAndShowsNoKeyHash(t *testing.
 	cs := connect(t, url, "b")
 	out := structured[triggerOutput](t, cs, ToolSetOperatorTrigger, map[string]any{
 		"name": "sweep", "signal": "time", "weekly": "Sun 03:00",
-		"title": "Sweep", "description": "Sweep the archive.", "done": "Swept.", "how": "skill: sweep", "tags": []string{"archive"},
+		"profile": "writer", "title": "Sweep", "description": "Sweep the archive.", "done": "Swept.", "how": "skill: sweep", "tags": []string{"archive"},
 		"tools": []string{"Read"}, "scripts": []string{"s.sh"}, "still_ask": true,
 	})
 	assert.Equal(t, "agent:boss", out.Trigger.Maker)
 	assert.Empty(t, out.Trigger.KeyHash, "a key's hash is pao's alone")
 	assert.Equal(t, []trigger.Trigger{{
 		Name: "sweep", Signal: trigger.Signal{Kind: "time", Weekly: "Sun 03:00"},
-		Task: trigger.Spec{Title: "Sweep", Description: "Sweep the archive.", Done: "Swept.", How: "skill: sweep", Tags: []string{"archive"},
+		Task: trigger.Spec{Profile: "writer", Title: "Sweep", Description: "Sweep the archive.", Done: "Swept.", How: "skill: sweep", Tags: []string{"archive"},
 			Attachments: task.Attachments{Tools: []string{"Read"}, Scripts: []string{"s.sh"}}, StillAsk: true},
 	}}, *ft.set)
 

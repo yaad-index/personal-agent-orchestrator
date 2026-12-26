@@ -15,10 +15,10 @@ import (
 func TestTheOperatorSetsATasksPriority(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	made, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: []string{"team"}, Priority: "high"})
+	made, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: []string{"team"}, Priority: "high"})
 	require.NoError(t, err)
 	assert.Equal(t, "high", made.Priority)
-	plain, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: []string{"team"}})
+	plain, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: []string{"team"}})
 	require.NoError(t, err)
 	assert.Equal(t, "normal", plain.Priority, "the node's default")
 
@@ -27,6 +27,6 @@ func TestTheOperatorSetsATasksPriority(t *testing.T) {
 	assert.Equal(t, "low", got.Priority)
 	_, err = n.client.SetTaskPriority(ctx, plain.ID, "urgent")
 	assert.ErrorContains(t, err, `priority "urgent" is not one of`)
-	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: []string{"team"}, Priority: "urgent"})
+	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: []string{"team"}, Priority: "urgent"})
 	assert.ErrorContains(t, err, `priority "urgent" is not one of`)
 }

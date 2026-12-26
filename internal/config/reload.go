@@ -54,7 +54,6 @@ var orchestratorReach = map[string]Reach{
 	"Managed":         RestartOnly, // the file pao writes its managed settings to
 	"AgentsDir":       RestartOnly, // the profile files the UI edits are opened at start
 	"ProfilesDir":     RestartOnly, // the profile files the UI edits are opened at start
-	"RecipesDir":      RestartOnly, // where recipes are looked for is fixed at start
 	"StateDir":        RestartOnly, // every store pao keeps is opened in it at start
 	"Owner":           RestartOnly, // the owner's identity record is made at start
 	"Listen":          RestartOnly, // the listening socket the MCP sessions are on
