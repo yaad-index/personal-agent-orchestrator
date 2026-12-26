@@ -4,8 +4,8 @@
 
 Both backends support configured agents with a persistent workspace,
 chat, scheduled tasks and an attachable tmux pane. If each task needs
-a fresh checkout, use a recipe. Adding the Codex template
-below leaves existing Claude Code logins, recipes and gate rules in place.
+a fresh checkout, use a profile. Adding the Codex template
+below leaves existing Claude Code logins, profiles and gate rules in place.
 
 <!-- BEGIN generated harness comparison -->
 
@@ -16,9 +16,9 @@ below leaves existing Claude Code logins, recipes and gate rules in place.
 | Run unattended | Pao supplies the gate hook. Its rules and the agent's mode govern each call. | Confined agents use only the managed pao gate. Unconfined agents need native hook review. |
 | Edit and test | Authorize the file tools and shell commands the job needs. | Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Confined commands use the agent's egress proxy. |
 | Schedule an existing agent | Use an account with enough budget headroom. | [Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows. |
-| Start a temporary agent | [Recipes](agents.md#recipes) support manual launches and scheduled one-offs, including checkout attachments and harvests. | [Read-only reviewers](codex.md#read-only-recipes) use a shared ChatGPT login and a managed gate in a confined workspace. |
+| Start a temporary agent | [Profiles](agents.md#launch-profiles) support manual launches and scheduled one-offs, including checkout attachments and harvests. | [Read-only reviewers](codex.md#read-only-launch-profiles) use a shared ChatGPT login and a managed gate in a confined workspace. |
 | Grant tools and skills | Tags grant tools and list skills in the agent's instructions. | Tags also apply. Allow [skill file reads](#read-tag-skills-in-a-configured-workspace) for the skills listed in `AGENTS.md`. |
-| Carry memory between tasks | A [memory folder](permissions.md#a-memory-folder) can persist native auto-memory across disposable agents. | A writable memory tag enables [native memory](codex.md#native-memory) automatically for configured agents. Use `--enable memories` for private memory. Extraction can require an idle restart. Disposable Codex recipes cannot hand off memory. |
+| Carry memory between tasks | A [memory folder](permissions.md#a-memory-folder) can persist native auto-memory across disposable agents. | A writable memory tag enables [native memory](codex.md#native-memory) automatically for configured agents. Use `--enable memories` for private memory. Extraction can require an idle restart. Disposable Codex profiles cannot hand off memory. |
 | Isolate settings | All inheritance categories can be excluded. Cannot inherit `mcp`. | Must inherit `instructions`, `mcp`, `skills`, `settings`. Review these sources before launch. |
 | Restrict built-in tools | Use `tools.keep: [Read]` or `tools.disable: [Write]`. Even `tools.disable: all` retains `ToolSearch`. Move any custom `--tools` startup option into [template settings](agents.md#turning-an-agents-own-tools-off). | Use `tools.keep: [apply_patch]` or `tools.disable: [view_image]`. PAO rejects `tools.disable: all`. See [tool exclusions](#exclude-codex-tools). The default profile is read-only. Web search stays disabled. |
 | Compact context | Use the [compaction policy](agents.md#compacting-an-agent) with `reader: claude-code` and `/compact`. | Use the [compaction policy](agents.md#compacting-an-agent) with `reader: codex` and `/compact`. |
@@ -485,8 +485,7 @@ For this example, enable
 [workspace patches](#allow-patches-in-a-configured-workspace) and check
 the gate rules for the intended edits. Keep the `research` tag unique
 to this agent if you need it to receive every run. The dispatcher
-chooses by tags and available budget, so another agent or recipe with
-the same tags could otherwise receive the task.
+checks the selected profile, tags and available budget.
 
 ```yaml
 # research-summary.yaml
@@ -495,6 +494,7 @@ signal:
   kind: time
   daily: "07:30"
 task:
+  profile: codex
   title: Summarize the research notes
   description: Read notes.md and update summary.md with the outstanding questions.
   done: The summary matches the current notes.

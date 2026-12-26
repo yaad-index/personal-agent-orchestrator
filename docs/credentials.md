@@ -33,7 +33,7 @@ A secret an MCP server or an account names as its credential is that one's alone
 
 ## Accounts
 
-An *account* is what an agent's backend draws on, such as a subscription. It is named under `accounts:`, a template or an agent names the one it draws on, and a recipe that names none never starts a one-off. pao knows how much of each account is left and holds work back from one at its floor. [budget.md](budget.md) covers accounts, what is read and how a fault is overridden.
+An *account* is what an agent's backend draws on, such as a subscription. It is named under `accounts:`, a template or an agent names the one it draws on, and a profile that names none never starts a one-off. pao knows how much of each account is left and holds work back from one at its floor. [budget.md](budget.md) covers accounts, what is read and how a fault is overridden.
 
 ## What an unconfined agent can reach
 

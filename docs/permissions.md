@@ -88,7 +88,7 @@ tags:
     mode: plan
 ```
 
-A template or a recipe can't set a mode. When the agent's own mode and its tags' modes differ, the most restrictive one wins: plan, then ask, then auto, then skip. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto or skip mode: a launcher other than the operator that spawns an agent with one, its recipe's tags included, is refused.
+A profile can't set a mode. When the agent's own mode and its tags' modes differ, the most restrictive one wins: plan, then ask, then auto, then skip. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto or skip mode: a launcher other than the operator that spawns an agent with one, is refused.
 
 The operator sets an agent's own mode while it runs, temporary agents included, and it applies from the agent's next call. A question already pending stays as it was put.
 
@@ -99,7 +99,7 @@ The operator sets an agent's own mode while it runs, temporary agents included, 
 
 A configured agent's file is rewritten with its comments kept, so a restart keeps the mode. A temporary agent's record is kept the same way, so a restart takes it back in the mode it was set to.
 
-A temporary agent can be launched in a mode: **Mode** on the launch form of the **Agents** page or a recipe's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto or skip mode; an agent launching another may give ask or plan.
+A temporary agent can be launched in a mode: **Mode** on the launch form of the **Agents** page or a profile's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto or skip mode; an agent launching another may give ask or plan.
 
 Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops. An edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
 
@@ -129,7 +129,7 @@ An agent runs outside the sandbox when its own file says so:
 unconfined: true
 ```
 
-Only the agent's own file can set it, never a template or a recipe. A temporary agent or a task's one-off is never unconfined: one set so is refused. An agent set unconfined sees the node user's whole filesystem, pao's home, `~/.ssh` and pao's state included. Its https goes through an open proxy of its own, which only fills its placeholders ([tasks.md](tasks.md)). In auto or skip mode it is asked as in ask mode. It cannot carry a tag with mounts: drop `unconfined` or the tag. If its backend shuts out a category it does not inherit, such as skills, only inside a sandbox, `pao config check` and its start refuse it. Each such agent has a standing notice: "Agent X runs outside the sandbox, as its file sets unconfined: true".
+Only the agent's own file can set it, never a profile. A temporary agent or a task's one-off is never unconfined: one set so is refused. An agent set unconfined sees the node user's whole filesystem, pao's home, `~/.ssh` and pao's state included. Its https goes through an open proxy of its own, which only fills its placeholders ([tasks.md](tasks.md)). In auto or skip mode it is asked as in ask mode. It cannot carry a tag with mounts: drop `unconfined` or the tag. If its backend shuts out a category it does not inherit, such as skills, only inside a sandbox, `pao config check` and its start refuse it. Each such agent has a standing notice: "Agent X runs outside the sandbox, as its file sets unconfined: true".
 
 There is no setting for every agent at once: each exception is one configured agent, named in its own file.
 
@@ -212,7 +212,7 @@ tags:
 An agent carrying `reviewer` keeps its memory in `reviewer/memory` in its home, which is `/srv/reviewer/memory` on the node, so what it learns outlives each disposable one-off. This is the backend's own auto-memory, relocated: for Claude Code, pao sets `autoMemoryDirectory` (and turns auto-memory on) in the settings it passes the agent, beside its status line and hooks, leaving the operator's own settings as they are. For [configured Codex agents](codex.md#native-memory) pao enables native memory automatically and points it at the same in-session mount. This can trigger additional model requests. Give each backend its own folder because the file formats differ. pao's memory driver is not involved.
 
 - **Read-write only:** memory is read and written, so `memory` on an `ro` mount is refused at load. It must stay inside its mount: an absolute path, a `..`, or a link that leads out of the mount is refused at load.
-- **One memory folder per agent:** a tag names one at most, and an agent takes one at most. Two memory-naming tags on one agent are refused wherever its tags are put together: at load for an agent's own and its template's tags, and for a recipe's; at spawn, with a spawn's extra tags, refused with the reason; at a task's dispatch, where the one-off is refused and the task waits, its log saying why; at `pao agent tags --add`, refused with the reason; and at every start. Carry one of them only.
+- **One memory folder per agent:** a tag names one at most, and an agent takes one at most. Two memory-naming tags on one agent are refused wherever its tags are put together: at load for a configured agent's tags; at spawn, with the requested tags, refused with the reason; at a task's dispatch, where the one-off is refused and the task waits, its log saying why; at `pao agent tags --add`, refused with the reason; and at every start. Carry one of them only.
 - **Sandboxed only, as every mount:** an agent that would run unconfined does not start while it carries a memory tag, as for any tag with mounts.
 - **Writers:** a memory folder follows the mount's write rules: one agent at a time unless the mount is `concurrent`, in which case several agents write one memory folder at once, at the risk that brings.
 - **A memory tag taken away:** the folder is unmounted at once, so the running session would write its memory to a path that is no longer the mount. pao restarts that agent's session, a temporary agent's too, in the working directory it has, and the new session's memory follows the tags it carries now. A task's one-off is not restarted, since a new session would not hold its task: its run is paused, the one-off removed, and you and the task's owner are told; resume the task to dispatch it again.
@@ -226,7 +226,7 @@ What counts as inside is where a file really is: the path is resolved through ev
 - the backend's own settings (`.claude`, anywhere in it), which could change the agent's hooks and so its gate;
 - `.git`, whose hooks run on the next git command;
 - a file with a second hard link, which may be a file outside under another name;
-- pao's own places, where a working directory holds them: its state, its configuration's directory, the profiles, agents and recipes directories, skills sources and secret files. An agent editing its own agent file could raise its own tags. A temporary agent's directory, which is inside pao's state, is its own.
+- pao's own places, where a working directory holds them: its state, its configuration's directory, the profiles and agents directories, skills sources and secret files. An agent editing its own agent file could raise its own tags. A temporary agent's directory, which is inside pao's state, is its own.
 
 A configured agent's working directory is whatever its file names. Give it a directory of its own: the agent owns everything in it.
 

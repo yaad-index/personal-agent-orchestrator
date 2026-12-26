@@ -34,8 +34,8 @@ func launchProfileOf(orch orchestrator, reg *registry.Registry, m *temp.Manager)
 		}
 		v := local.LaunchProfileDetailJSON{
 			Name: r.Name, Description: r.Description, File: file,
-			Backend: r.Profile.Backend, Account: r.Account, Command: r.Profile.Startup.Command,
-			Format: r.Profile.Transcript.Format, Transcript: r.Transcript.Path,
+			Backend: r.Backend, Account: r.Account, Command: r.Startup.Command,
+			Format: r.Transcript.Format, Transcript: r.Transcript.Path,
 			Tools: nonNil(r.LaunchTools), Tags: []local.LaunchProfileTagJSON{}, Agents: []string{},
 			Workdir: local.LaunchProfileWorkdirJSON{Files: []string{}},
 		}

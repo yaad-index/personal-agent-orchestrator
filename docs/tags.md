@@ -30,8 +30,8 @@ tags:
 
 - **An agent reaches a tool by carrying a tag** whose bundle lists it, by the tool's pao-side name `<server>__<tool>`, or `exec` for pao's exec tool. No grant gives an agent a tool; `pao access grant agent:… --tool-tag …` is refused, and says which tag to put on the agent instead. What an agent carries depends on the agent:
   - a configured agent: the tags in its file;
-  - a temporary agent: its recipe's tags and its spawn's extra tags;
-  - a one-off: while it works its task, its recipe's tags and its task's, every one of which the task's owner held when it was started (ADR-0068). Before it has a task, and once the task is no longer its, it carries nothing.
+  - a temporary agent: exactly the tags supplied at spawn;
+  - a one-off: while it works its task, its task's tags, every one of which the task's owner held when it was started (ADR-0068). Before it has a task, and once the task is no longer its, it carries nothing.
 
   A configured agent's tags are read at start, so an edit to its file applies when it is restarted. To change the tags of an agent while it runs, configured or temporary, use `pao agent tags <name> --add <tag> --remove <tag>` (ADR-0068). The change applies from the agent's next call, without a restart:
   - for a configured agent, it is written to the agent's file, held to the same checks as a save from the UI, so a restart keeps it;
@@ -40,9 +40,9 @@ tags:
 
   A person carries tags too, kept on their record and changed the same way: `pao identity tags <user> --add <tag> --remove <tag>`.
 - **Who may put a tag on an agent** is the same for every tag, an owner tag such as `alice` as much as one that carries tools, since a tag on an agent decides which tasks it is given and which grants reach it:
-  - the operator, in an agent file or a recipe;
-  - a spawner, which may give an agent only tags it *holds*, the recipe's as well as the ones it adds, each on its own (ADR-0068). The operator holds every tag. An agent holds a tag only when it both carries the tag and has a grant of its own reaching agents that carry it. Carrying alone never counts, so an agent tagged `alice` cannot start a child tagged `alice` without such a grant. A grant alone never counts either, so an agent gives only tags it has;
-  - a one-off takes its recipe's tags and its task's, each of which the task's owner holds.
+  - the operator, in an agent file or at launch;
+  - a spawner, which may give an agent only tags it *holds*, each on its own (ADR-0068). The operator holds every tag. An agent holds a tag only when it both carries the tag and has a grant of its own reaching agents that carry it. Carrying alone never counts, so an agent tagged `alice` cannot start a child tagged `alice` without such a grant. A grant alone never counts either, so an agent gives only tags it has;
+  - a one-off takes its task's tags, each of which the task's owner holds.
 
   No one else may, and never the agent itself.
 - **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries.
@@ -51,7 +51,7 @@ tags:
 - **A task-admin tag** has `task_admin: true` in its bundle (ADR-0071). An agent carrying it sees the tasks you may see and may cancel them; see [tasks.md](tasks.md#an-agent-that-looks-after-tasks).
 - **The registry alone defines a tag** (ADR-0136). A tag an agent or a trigger names is not defined by naming it: it needs an entry under `tags:`, an empty one (`alice: {}`) where it carries nothing. pao refuses a tag with no entry, naming it (`undefined tag "reprots" in node configuration`), when you spawn an agent, create a task, promote a draft, or make or change a trigger, and again when a trigger fires and when a task is dispatched, so a tag removed since is caught then. A queued task waits with a diagnostic if its tag disappears.
 - **Names:** a tag may not reuse an agent's name.
-- **Upgrading older grants:** If startup reports that a tag would confer new tools, review each affected agent and recipe. Complete the conversion with pao 0.22.0 before upgrading. Keep the resulting `tags-0065` marker in the state directory. A node with nothing to convert creates its own marker.
+- **Upgrading older grants:** If startup reports that a tag would confer new tools, review each affected agent and profile. Complete the conversion with pao 0.22.0 before upgrading. Keep the resulting `tags-0065` marker in the state directory. A node with nothing to convert creates its own marker.
 - **Per-tool tags:** Move each upstream tool’s `tags:` entries into bundles that list the tool.
 
 A tag's groups are danger groups like the node's ([permissions.md](permissions.md#an-agents-permission-mode)), naming the tag's own tools by their pao-side names, and programs. A group binds what it names for every caller, whichever tag gives the tool, and its name is the tag's own: `power` on a tag is a group of its own, and never stands for the node's or pao's `power`. So a tag only ever raises a level.
@@ -283,7 +283,7 @@ instructions: CLAUDE.md
 
 For Codex, use `instructions: AGENTS.md` and [enable gated reads](multi-runtime.md#read-tag-skills-in-a-configured-workspace) to open the listed files.
 
-An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. So is a skill in neither source it looks in, when the agent is saved in the UI, a recipe is loaded for a spawn, or `pao config check` runs. `pao config check` loads every recipe as a spawn would and refuses one that names an account the node doesn't have. It looks only in the node's source, since a person's source is on their record in the running node, so it checks agents with a user only as far as the node's source reading as valid. A node starting doesn't refuse an agent for a missing skill or a broken index: it logs each one and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down.
+An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. So is a skill in neither source it looks in, when the agent is saved in the UI, a profile is loaded for a spawn, or `pao config check` runs. `pao config check` loads every profile as a spawn would and refuses one that names an account the node doesn't have. It looks only in the node's source, since a person's source is on their record in the running node, so it checks agents with a user only as far as the node's source reading as valid. A node starting doesn't refuse an agent for a missing skill or a broken index: it logs each one and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down.
 
 Each time an agent starts, before its backend does, pao delivers its skills into its working directory:
 

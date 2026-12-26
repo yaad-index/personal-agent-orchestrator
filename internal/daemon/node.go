@@ -144,7 +144,7 @@ func (nb nodeBackends) launchProfilesOf(m *temp.Manager, defaults func() core.To
 			if tags == nil {
 				tags = []string{}
 			}
-			out = append(out, local.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Profile.Backend, Tags: tags, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
+			out = append(out, local.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Backend, Tags: tags, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
 		}
 		return out, nil
 	}

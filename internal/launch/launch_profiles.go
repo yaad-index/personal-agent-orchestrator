@@ -193,9 +193,10 @@ func parseWithLoader(path string, loader config.Loader) (Definition, error) {
 // Set is the profiles found under one directory, and the files under it that
 // gave no profile.
 type Set struct {
-	byName map[string]Definition
-	paths  map[string]string
-	failed []Failure
+	configuredOnly map[string]bool
+	byName         map[string]Definition
+	paths          map[string]string
+	failed         []Failure
 }
 
 // Failure is a profile file left out of a set, and why. Err names the file.
@@ -268,7 +269,7 @@ func LoadDir(dir string) (*Set, error) { return LoadDirWithLoader(dir, config.Lo
 
 // LoadDirWithLoader validates profiles with the adapters used to instantiate them.
 func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
-	s := &Set{byName: make(map[string]Definition), paths: make(map[string]string)}
+	s := &Set{configuredOnly: make(map[string]bool), byName: make(map[string]Definition), paths: make(map[string]string)}
 	if dir == "" {
 		return s, nil
 	}
@@ -286,6 +287,7 @@ func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
 		f := filepath.Join(dir, entry.Name())
 		r, err := parseWithLoader(f, loader)
 		if err == backend.ErrConfiguredOnly {
+			s.configuredOnly[strings.TrimSuffix(entry.Name(), ".yaml")] = true
 			continue
 		}
 		if err != nil {
@@ -297,3 +299,6 @@ func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
 	}
 	return s, nil
 }
+
+// ConfiguredOnly reports whether a profile permits existing agents only.
+func (s *Set) ConfiguredOnly(name string) bool { return s.configuredOnly[name] }

@@ -253,22 +253,22 @@ reaches the network only through its own proxy.
 
 `helper` is a **configured** agent: a file you write, started and
 stopped by you, and kept across pao restarts. A **temporary** agent is
-spawned from a **recipe** and ends with its kill, which harvests its
+spawned from a **profile** and ends with its kill, which harvests its
 workdir. A task's one-off is a temporary agent pao spawns to work one
 task.
 
 | Setting | Configured agent | Temporary agent |
 |---|---|---|
-| How to run Claude Code (command, ready pattern, `inherit`, tools) | The template the agent names | The recipe's `profile:` |
-| Name, workdir | The agent file | The name given at spawn, or one made from the recipe's; the workdir comes from the recipe's `workdir:` |
+| How to run Claude Code (command, ready pattern, `inherit`, tools) | The template the agent names | The selected profile |
+| Name, workdir | The agent file | The name given at spawn, or one made from the profile's; the workdir comes from the profile's `workdir:` |
 | Transcript path | The agent file, or the UI fills it in | Worked out from the workdir |
-| Tags, account, budget, compaction policy | The agent file; the account may come from the template | The recipe's top level; a spawn may add tags its launcher holds |
+| Tags, account, budget, compaction policy | The agent file; the account may come from the template | The profile sets account, budget and compaction. The launcher supplies all tags |
 | `user` | The agent file | The node's owner, or a person the operator names, when the operator launches it; the launching agent's user otherwise |
 | Mode | `mode:` in the agent file, or `pao agent mode` | `pao spawn --mode`, or `pao agent mode` while it runs |
 | Sign-in | The node's Claude Code login, or the account's token | The same |
 
-A template and a recipe cannot set a mode. [Agents](agents.md#recipes)
-covers recipes. `pao spawn <recipe>` starts one, and `pao kill <name>`
+A profile cannot set a mode. [Agents](agents.md#launch-profiles)
+covers profiles. `pao spawn <profile>` starts one, and `pao kill <name>`
 ends it and harvests its workdir.
 
 ## If startup or delivery fails

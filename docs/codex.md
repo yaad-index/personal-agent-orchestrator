@@ -9,7 +9,7 @@ This guide uses native ChatGPT login without an API key. Automatic
 directory assignment requires a build with the optional working directory
 field. For older builds that require both paths, use the
 [explicit paths](multi-runtime.md#explicit-paths-for-older-builds).
-Configured agents use the interactive Codex terminal. For a disposable reviewer, see [read-only recipes](#read-only-recipes).
+Configured agents use the interactive Codex terminal. For a disposable reviewer, see [read-only profiles](#read-only-launch-profiles).
 [Compare workflows with Claude Code](multi-runtime.md#compare-workflows).
 For separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
 
@@ -370,9 +370,7 @@ thread during extraction. A replacement with a fresh home can read a
 previous summary but lacks the private database and rollouts needed to
 extract the last conversation. Exiting the worker does not flush it.
 
-PAO rejects a memory tag on a disposable Codex recipe at load, when
-additional tags are checked for a spawn or one-off, and on a live tag
-change. Remove the memory designation from the recipe's effective tags
+PAO rejects memory tags on disposable Codex agents at launch and on live tag changes. Remove the memory designation from the requested tags
 or use a configured agent. Do not share the private home. An
 [explicit save](../adr/0134-explicit-native-memory-handoff.md) is only a
 proposal.

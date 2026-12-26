@@ -876,6 +876,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				return err
 			}
 			p, ok := set.Get(name)
+			if !ok && checkout == "" && set.ConfiguredOnly(name) {
+				for _, agent := range reg.All() {
+					if agent.Temp == nil && agent.Profile.TemplateName == name {
+						return nil
+					}
+				}
+			}
 			if !ok {
 				return fmt.Errorf("unknown or unavailable profile %q", name)
 			}
