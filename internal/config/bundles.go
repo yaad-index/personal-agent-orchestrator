@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -61,6 +62,69 @@ type Bundle struct {
 	// inside its home, in the mode the tag gives (ADR-0112, ADR-0121 point
 	// 5). Every confined agent sees a mounted folder's own path empty.
 	Mounts []TagMount `yaml:"mounts"`
+	// LaunchTools are built-in tools of the backend, added to the launch_tools
+	// of the profile an agent carrying the tag is launched from (#914). They
+	// only add: a tag never takes a tool away.
+	LaunchTools []string `yaml:"launch_tools"`
+	// Sandbox is the backend's sandbox mode for an agent launched carrying the
+	// tag, where its backend has one (#914). When several tags set one, the
+	// least permissive wins. Empty sets none.
+	Sandbox string `yaml:"sandbox"`
+}
+
+// LaunchToolsOf are the built-in tools the tags add to a launch, sorted, each
+// once.
+func (o Orchestrator) LaunchToolsOf(tags []string) []string {
+	seen := map[string]bool{}
+	for _, t := range tags {
+		for _, tool := range o.Tags[t].LaunchTools {
+			seen[tool] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// SandboxOf is the sandbox mode the tags set: the least permissive of the modes
+// they name, in the order modes lists, or "" when none names one.
+func (o Orchestrator) SandboxOf(tags []string, modes []string) string {
+	best := -1
+	for _, t := range tags {
+		if m := o.Tags[t].Sandbox; m != "" {
+			if i := slices.Index(modes, m); best < 0 || (i >= 0 && i < best) {
+				best = i
+			}
+		}
+	}
+	if best < 0 {
+		return ""
+	}
+	return modes[best]
+}
+
+// checkLaunchTags checks what each tag adds to a launch: tools that are
+// non-empty with no comma or line break (they join into a comma-separated
+// list), and a sandbox mode of a backend in this build.
+func (ld Loader) checkLaunchTags(path string, o Orchestrator) error {
+	known := map[string]bool{}
+	for _, d := range ld.Drivers() {
+		if s, ok := d.(backend.Sandboxer); ok {
+			for _, m := range s.SandboxModes() {
+				known[m] = true
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
+		b := o.Tags[name]
+		for i, t := range b.LaunchTools {
+			if t == "" || strings.ContainsAny(t, ",\n\r\x00") {
+				return fmt.Errorf("%s: tags.%s.launch_tools[%d]: tool %q must be non-empty with no comma or line break", path, name, i, t)
+			}
+		}
+		if b.Sandbox != "" && !known[b.Sandbox] {
+			return fmt.Errorf("%s: tags.%s.sandbox: %q is not a sandbox mode of any backend (modes: %s)", path, name, b.Sandbox, strings.Join(slices.Sorted(maps.Keys(known)), ", "))
+		}
+	}
+	return nil
 }
 
 // TagMount is a folder a tag mounts into the agents that carry it.

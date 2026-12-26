@@ -771,7 +771,7 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	ctx := t.Context()
 	no := false
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
-		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "temp")
+		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "temp", "fake")
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0700))
 		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -782,6 +782,9 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	grant := local.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "temp"}
 	_, err := n.client.AddGrant(ctx, grant)
+	require.NoError(t, err)
+	// The one-off also carries the tag of its profile's name.
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "fake"})
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second)
 	id, err := task.NewID(now)

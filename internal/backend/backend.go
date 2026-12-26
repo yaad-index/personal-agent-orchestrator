@@ -168,6 +168,20 @@ type ToolDisabler interface {
 	PaoNeeds() []string
 }
 
+// Sandboxer is an adapter whose startup command carries the backend's own
+// sandbox mode, which a tag may set (#914). A backend without one does not
+// implement it, and a tag's sandbox is refused for a profile on that backend.
+type Sandboxer interface {
+	// SandboxModes are the modes a tag may set, least permissive first.
+	SandboxModes() []string
+	// SandboxIn splits command into the mode its sandbox options set, empty
+	// when it sets none, and the command without them.
+	SandboxIn(command string) (mode, rest string)
+	// WithSandbox returns command with the sandbox options of mode in place of
+	// the ones it carries. A mode outside SandboxModes is an error.
+	WithSandbox(command, mode string) (string, error)
+}
+
 // SwitchSharer is a ToolDisabler whose backend turns some of its tools off
 // only together, by one switch: each group is such a set of tools.
 type SwitchSharer interface {

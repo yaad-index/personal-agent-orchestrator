@@ -473,7 +473,7 @@ func TestKillStopsThenHarvestsThenDestroysThenUnregisters(t *testing.T) {
 	assert.Empty(t, e.channels.bound)
 	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a", "kill:tmp-a", "stop-follow:tmp-a", "unbind:tmp-a"}, e.ev.all())
 	assert.Equal(t, "operator", res.Harvest.Requester)
-	assert.Equal(t, []string(nil), res.Harvest.Tags)
+	assert.Equal(t, []string{"researcher"}, res.Harvest.Tags)
 	assert.Equal(t, "researcher", res.Harvest.Profile, "the harvest records the profile the agent was spawned from")
 }
 
@@ -784,10 +784,10 @@ func TestASpawnCarriesTheLaunchProfilesTagsAndTheExtraOnesEachOnce(t *testing.T)
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research"), agentTag(access.Operator, "night")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night", "research", "night"}, Requester: access.Operator})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"night", "research"}, p.Tags)
+	assert.Equal(t, []string{"night", "research", "researcher"}, p.Tags)
 	v, ok := e.reg.TempOf("a")
 	require.True(t, ok)
-	assert.Equal(t, []string{"night", "research"}, v.Profile.Tags, "the tags the matrix reads the agent by")
+	assert.Equal(t, []string{"night", "research", "researcher"}, v.Profile.Tags, "the tags the matrix reads the agent by")
 }
 
 func TestAnExtraTagMustBeOneTheRequesterHoldsByTag(t *testing.T) {
@@ -817,7 +817,7 @@ func TestAnExtraTagIsAskedOfTheGateWithTheSpawn(t *testing.T) {
 	e.m.Carries = carrying("boss", "research", "night")
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night", "research"}, Requester: boss})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"night", "research"}, p.Tags)
+	assert.Equal(t, []string{"night", "research", "researcher"}, p.Tags)
 	require.Len(t, e.gate.got, 1)
 	assert.JSONEq(t, `{"profile":"researcher","agent":"a","tags":"night,research"}`, string(e.gate.got[0].Input), "the operator is told what the agent will carry")
 }
@@ -827,7 +827,7 @@ func TestTheLaunchProfilesOwnTagNeedsNoMoreThanTheSpawnDoes(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research"}, p.Tags)
+	assert.Equal(t, []string{"research", "researcher"}, p.Tags)
 }
 
 // TestTheOperatorHoldsEveryTagItLaunchesWith pins ADR-0068 point 4: holding
@@ -837,7 +837,7 @@ func TestTheOperatorHoldsEveryTagItLaunchesWith(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator})
 	require.NoError(t, err, "no grant on research or night, and the operator still launches with both")
-	assert.Equal(t, []string{"night"}, p.Tags)
+	assert.Equal(t, []string{"night", "researcher"}, p.Tags)
 }
 
 func TestAMalformedTagIsABadRequest(t *testing.T) {
@@ -908,7 +908,7 @@ func TestCarryingATagNeverLetsAnAgentPutItOnAnother(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "alice")}, Carries: carries}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
 	require.NoError(t, err, "a grant reaching agents tagged alice is holding it")
-	assert.Equal(t, []string{"alice"}, p.Tags)
+	assert.Equal(t, []string{"alice", "researcher"}, p.Tags)
 }
 
 // TestAnAgentLaunchesOnlyWithTagsItCarriesAndIsGranted pins ADR-0068 points 3
@@ -963,7 +963,7 @@ func TestOneHeldLaunchTagNeverStandsInForTheOthers(t *testing.T) {
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research", "night"}, Requester: boss})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night"}, p.Tags)
+	assert.Equal(t, []string{"research", "night", "researcher"}, p.Tags)
 }
 
 // User (ADR-0078) -----------------------------------------------------
@@ -985,7 +985,7 @@ func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *te
 	p, err = spawn("b", "carol")
 	require.NoError(t, err)
 	assert.Equal(t, "carol", p.User, "a person on the node, named")
-	assert.Equal(t, []string(nil), p.Tags, "carol's owner tag, not alice's")
+	assert.Equal(t, []string{"researcher"}, p.Tags, "carol's owner tag, not alice's")
 
 	_, err = spawn("c", "bob")
 	require.ErrorIs(t, err, ErrBadRequest)
@@ -1474,4 +1474,37 @@ func TestSpawnRefusesATagTheRegistryDoesNotDefine(t *testing.T) {
 
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"reports"}, Requester: access.Operator})
 	require.NoError(t, err)
+}
+
+// A launch is given the profile's name as a tag, and what the tags add is
+// asked of the node with it (#914).
+func TestALaunchCarriesTheProfileNameTagAndAsksWhatTheTagsAdd(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	var got []string
+	e.m.Launch = func(_ string, tags []string) launch.Extra {
+		got = tags
+		return launch.Extra{Tools: []string{"Grep"}}
+	}
+	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research")}}
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"research", "researcher"}, p.Tags)
+	assert.Equal(t, []string{"research", "researcher"}, got)
+}
+
+func TestAnUndefinedRequestedTagIsStillRefusedAndTheProfileTagNeedsNoDefinition(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	e.m.Undefined = func(tags []string) (string, bool) {
+		for _, tag := range tags {
+			if tag != "research" {
+				return tag, true
+			}
+		}
+		return "", false
+	}
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"reprots"}, Requester: access.Operator})
+	assert.ErrorContains(t, err, `undefined tag "reprots"`)
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "b", Tags: []string{"research"}, Requester: access.Operator})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"research", "researcher"}, p.Tags, "the profile's own tag is not one the caller named")
 }

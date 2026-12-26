@@ -62,10 +62,31 @@ func (r Definition) Source() workdir.Source {
 // for a transcript format; ok is false for a format it does not know.
 type Locator func(format string, p core.Profile) (path string, ok bool)
 
+// Extra is what the tags of a launch add to the profile it starts from (#914).
+type Extra struct {
+	// Tools are built-in tools added to the profile's launch_tools.
+	Tools []string
+	// Sandbox is the backend's sandbox mode; empty keeps the startup command's.
+	Sandbox string
+}
+
 // Instantiate returns the profile of an agent named name, running in workdir.
 // The result is a complete profile that passes the same checks as one in the
 // profiles directory.
 func (r Definition) Instantiate(name, workdir string, locate Locator) (core.Profile, error) {
+	return r.InstantiateWith(name, workdir, locate, Extra{})
+}
+
+// InstantiateWith is Instantiate with what the launch's tags add: their tools
+// join the profile's launch_tools, each once, and their sandbox mode replaces
+// the one in the startup command, on a backend that has one.
+func (r Definition) InstantiateWith(name, workdir string, locate Locator, extra Extra) (core.Profile, error) {
+	tools := slices.Clone(r.LaunchTools)
+	for _, t := range extra.Tools {
+		if !slices.Contains(tools, t) {
+			tools = append(tools, t)
+		}
+	}
 	p := r.Profile
 	// The profile is shared by every spawn from it: nothing a profile holds by
 	// reference may point back into it.
@@ -92,9 +113,20 @@ func (r Definition) Instantiate(name, workdir string, locate Locator) (core.Prof
 		}
 	}
 
-	cmdVars := map[string]string{"model": shell.Quote(r.Model), "name": shell.Quote(name), "workdir": shell.Quote(workdir), "tools": shell.Quote(strings.Join(r.LaunchTools, ","))}
-	rawVars := map[string]string{"model": r.Model, "name": name, "workdir": workdir, "tools": strings.Join(r.LaunchTools, ",")}
+	cmdVars := map[string]string{"model": shell.Quote(r.Model), "name": shell.Quote(name), "workdir": shell.Quote(workdir), "tools": shell.Quote(strings.Join(tools, ","))}
+	rawVars := map[string]string{"model": r.Model, "name": name, "workdir": workdir, "tools": strings.Join(tools, ",")}
 	p.Startup.Command = substitute(p.Startup.Command, cmdVars)
+	if extra.Sandbox != "" {
+		sb, ok := r.loader.Drivers()[r.Backend].(backend.Sandboxer)
+		if !ok {
+			return core.Profile{}, fmt.Errorf("profile %q: backend %q has no sandbox mode for a tag to set", r.Name, r.Backend)
+		}
+		cmd, err := sb.WithSandbox(p.Startup.Command, extra.Sandbox)
+		if err != nil {
+			return core.Profile{}, fmt.Errorf("profile %q: %w", r.Name, err)
+		}
+		p.Startup.Command = cmd
+	}
 	p.Transcript.Path = substitute(p.Transcript.Path, rawVars)
 	if p.Transcript.Path == "" && locate != nil {
 		if path, ok := locate(p.Transcript.Format, p); ok {

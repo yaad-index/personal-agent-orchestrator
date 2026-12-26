@@ -138,7 +138,7 @@ func TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall(t *testing.T)
 
 	tags, err := n.client.ChangeAgentTags(ctx, "tmp-a", local.TagChangeJSON{Add: []string{"ha"}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ha"}, tags)
+	assert.ElementsMatch(t, []string{"fake", "ha"}, tags)
 	select {
 	case <-changed:
 	case <-time.After(10 * time.Second):

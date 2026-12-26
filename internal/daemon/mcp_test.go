@@ -71,7 +71,7 @@ func TestTheMCPEndpointListsTheNodesAgentsAndLaunchProfilesToTheOperator(t *test
 	assert.Equal(t, "local", tmp.Channel)
 	assert.Equal(t, "running", tmp.State)
 	assert.Equal(t, "active", tmp.Flag)
-	assert.Equal(t, []string{"temp"}, tmp.Tags)
+	assert.Equal(t, []string{"temp", "fake"}, tmp.Tags)
 
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_profiles"})
 	require.NoError(t, err)
@@ -116,7 +116,7 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentOverMCP(t *testing.T) {
 
 	spawned := mcpCall[struct {
 		Name string `json:"name"`
-	}](t, cs, "spawn_agent", map[string]any{"profile": "fake", "name": "tmp-a"})
+	}](t, cs, "spawn_agent", map[string]any{"profile": "fake", "name": "tmp-a", "tags": []string{"temp"}})
 	assert.Equal(t, "tmp-a", spawned.Name)
 	a, ok := agentByName(t, n, "tmp-a")
 	require.True(t, ok, "the agent is the same one the HTTP surface sees")

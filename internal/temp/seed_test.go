@@ -74,7 +74,7 @@ func TestASeededLaunchContinuesTheHarvestItIsSeededFrom(t *testing.T) {
 
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "writer", Name: "w2", Tags: []string{"current"}, Seed: SeedLatest, Requester: access.Operator})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"current"}, p.Tags)
+	assert.Equal(t, []string{"current", "writer"}, p.Tags)
 	assert.Equal(t, "writer", p.TemplateName)
 	assert.Equal(t, "edited by the run", readFile(t, filepath.Join(p.Workdir, "README.md")), "the harvest, not the profile's source")
 	assert.Equal(t, "what I found", readFile(t, filepath.Join(p.Workdir, "notes/day1.md")))
@@ -261,6 +261,6 @@ func TestAReadableLegacyHarvestCanSeedByIDWithoutGrantingLineage(t *testing.T) {
 	p, err := e.m.Spawn(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, "historical", readFile(t, filepath.Join(p.Workdir, "notes")))
-	assert.Equal(t, []string{"research"}, p.Tags)
+	assert.Equal(t, []string{"research", "writer"}, p.Tags)
 	assert.Equal(t, "writer", p.TemplateName)
 }

@@ -78,6 +78,41 @@ const (
 	startupUsage    = "codex [-c forced_login_method=chatgpt] [--model MODEL] [--enable memories] [--sandbox workspace-write [--enable shell_tool] | --sandbox read-only --enable shell_tool]"
 )
 
+// The sandbox modes a tag may set, least permissive first.
+const (
+	SandboxReadOnly       = "read-only"
+	SandboxWorkspaceWrite = "workspace-write"
+)
+
+// SandboxModes implements backend.Sandboxer.
+func (Adapter) SandboxModes() []string { return []string{SandboxReadOnly, SandboxWorkspaceWrite} }
+
+// SandboxIn implements backend.Sandboxer.
+func (Adapter) SandboxIn(command string) (mode, rest string) {
+	switch {
+	case strings.HasSuffix(command, readShellOption):
+		return SandboxReadOnly, strings.TrimSuffix(command, readShellOption)
+	case strings.HasSuffix(command, editOption+shellOption):
+		return SandboxWorkspaceWrite, strings.TrimSuffix(command, editOption+shellOption)
+	case strings.HasSuffix(command, editOption):
+		return SandboxWorkspaceWrite, strings.TrimSuffix(command, editOption)
+	}
+	return "", command
+}
+
+// WithSandbox implements backend.Sandboxer: it replaces the sandbox options at
+// the end of command with the ones of mode.
+func (a Adapter) WithSandbox(command, mode string) (string, error) {
+	_, base := a.SandboxIn(command)
+	switch mode {
+	case SandboxReadOnly:
+		return base + readShellOption, nil
+	case SandboxWorkspaceWrite:
+		return base + editOption + shellOption, nil
+	}
+	return "", fmt.Errorf("codex has no sandbox mode %q (modes: %s, %s)", mode, SandboxReadOnly, SandboxWorkspaceWrite)
+}
+
 func shellEnabled(p core.Profile) bool {
 	return strings.HasSuffix(p.Startup.Command, shellOption)
 }

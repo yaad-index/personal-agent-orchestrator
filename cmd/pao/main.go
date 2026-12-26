@@ -56,7 +56,8 @@ type ConfigCmd struct {
 	Sync     ConfigSyncCmd     `cmd:"" help:"Update a configuration folder that is a git working tree from its remote, validating the new commit first."`
 	Rollback ConfigRollbackCmd `cmd:"" help:"Move a configuration folder that is a git working tree back to an older ref, validating it first."`
 
-	MigrateProfiles ConfigMigrateProfilesCmd `cmd:"" name:"migrate-profiles" help:"Convert legacy launch definitions to profiles and update tasks, triggers and harvests. Preview unless --apply is given."`
+	MigrateProfiles  ConfigMigrateProfilesCmd  `cmd:"" name:"migrate-profiles" help:"Convert legacy launch definitions to profiles and update tasks, triggers and harvests. Preview unless --apply is given."`
+	MigrateWorkflows ConfigMigrateWorkflowsCmd `cmd:"" name:"migrate-workflows" help:"Reduce profiles that carry a workflow to provider-model pairs, moving instructions to skills and tools and sandbox to tags. Preview unless --apply is given."`
 }
 
 // ConfigCheckCmd loads and validates a config without starting anything.

@@ -240,6 +240,26 @@ tags:
   - Only the operator may ask, and only for an agent of this node that you may address and that has used the server. Each of the other cases gets the same answer.
   - The link goes to your private chat with the bot, also when you ask in a group, with no link preview. The group is told nothing unless the link could not be sent to you, and then it is told that without the link. A link anywhere an agent reads can be opened by that agent until it expires.
 
+## Launch tools and sandbox
+
+A profile names a provider, a model and an account, and a tag carries the workflow (#914). Two things a launch used to get from its profile now come from its tags:
+
+```yaml
+# pao.yaml
+tags:
+  review:
+    launch_tools: [Grep, Glob]   # added to the profile's launch_tools
+    sandbox: read-only           # the backend's sandbox mode, where it has one
+    skills: [review]
+```
+
+- `launch_tools` are built-in tools of the backend. A launch's tools are its profile's `launch_tools` and those of every tag it carries, each once. A tag only adds: none takes a tool away. They fill the profile's `{tools}` placeholder, so a profile whose startup command has none gets no tool from a tag.
+- `sandbox` is the backend's own sandbox mode, written into its startup command in place of the one the profile's has. Codex takes `read-only` and `workspace-write`. A launch from a profile on a backend with no sandbox mode is refused when a tag sets one, and so is a mode the backend refuses for a launch: a Codex launch from a profile is always confined and read-only, so `workspace-write` is refused there. Where several tags set one, the least permissive wins.
+
+Both apply only to agents spawned from a profile, and only from their next launch. A configured agent's file sets its own.
+
+Every tag a launch names must be in this registry, as before. A launch also carries a tag of its profile's name, which names the model it runs on, so a task can ask for that model by tag. It needs no entry: a tag the registry lacks is empty and grants nothing. Define one under that name to give every launch of the profile something, and ask for it in a task, which is checked against the registry. The caller must hold it, as for any tag the registry defines. Routing matches a running agent by tags alone, never by its profile.
+
 ## Skills
 
 A tag can carry skills: instruction files written for the tools it carries, which its agents read when the work calls for them (ADR-0070). Skills live in a source, a directory on the node with an `index.yaml` at its root:

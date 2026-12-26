@@ -138,7 +138,7 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 	m, err := n.client.Harvest(ctx, res.Harvest.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "tmp-a", m.Agent)
-	assert.Equal(t, []string{"temp"}, m.Tags)
+	assert.Equal(t, []string{"temp", "fake"}, m.Tags)
 	hs, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	require.Len(t, hs, 1)
@@ -312,7 +312,7 @@ func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 			tags = a.Tags
 		}
 	}
-	assert.Equal(t, []string{"team"}, tags)
+	assert.Equal(t, []string{"team", "fake"}, tags)
 
 	// Over MCP, the same.
 	op := mcpSession(t, n, token)
@@ -323,7 +323,7 @@ func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 			mtags = a.Tags
 		}
 	}
-	assert.Equal(t, []string{"temp", "team"}, mtags)
+	assert.Equal(t, []string{"temp", "team", "fake"}, mtags)
 
 	// The tag is real reach: without its profile's tag, the operator still
 	// reaches the agent by the one it added.
@@ -456,7 +456,7 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsProfile(t *testing.T) {
 	assert.Equal(t, res.Harvest.ID, second.Harvest.Seed)
 	assert.Equal(t, "writer", second.Harvest.Profile)
 	assert.Equal(t, "tmp-b", second.Harvest.Agent)
-	assert.Equal(t, []string{"team"}, second.Harvest.Tags)
+	assert.Equal(t, []string{"team", "writer"}, second.Harvest.Tags)
 	got, err := n.client.Harvest(ctx, second.Harvest.ID)
 	require.NoError(t, err)
 	assert.Equal(t, res.Harvest.ID, got.Seed)
@@ -530,18 +530,18 @@ func TestALaunchProfileTheNodeCannotRunIsLeftOutAndTheOthersStillLoad(t *testing
 func TestDocumentedReviewerProfile(t *testing.T) {
 	b, err := os.ReadFile("../../docs/codex.md")
 	require.NoError(t, err)
-	_, example, ok := strings.Cut(string(b), "# profiles/reviewer.yaml\n")
+	_, example, ok := strings.Cut(string(b), "# profiles/codex-personal.yaml\n")
 	require.True(t, ok)
 	example, _, ok = strings.Cut(example, "```")
 	require.True(t, ok)
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "reviewer.yaml"), []byte(""+example), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "codex-personal.yaml"), []byte(""+example), 0600))
 	o := config.Orchestrator{ProfilesDir: dir, Accounts: []config.Account{{Name: "personal", LoginOwner: "alice", WorkspaceID: "11111111-1111-4111-8111-111111111111"}}}
 	_, err = CheckLaunchProfiles(o)
 	require.NoError(t, err)
 	set, err := compiledBackends().loadLaunchProfiles(o)
 	require.NoError(t, err)
-	r, ok := set.Get("reviewer")
+	r, ok := set.Get("codex-personal")
 	require.True(t, ok)
 	t.Setenv("HOME", t.TempDir())
 	p, err := r.Instantiate("r1", t.TempDir(), compiledBackends().locate)

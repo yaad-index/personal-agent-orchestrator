@@ -577,9 +577,12 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	var free, withHeadroom []Candidate
 	carriers, unheld := 0, 0
 	for _, c := range candidates {
+		// A running agent is matched by tags alone: the task's profile only picks
+		// the model a one-off starts on, and a task that wants an agent of that
+		// profile asks for the tag it carries by that name (#914).
 		// A task's secret goes to an agent that carries one of its tags
 		// (ADR-0109 point 2).
-		if c.Profile != t.Profile || !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
+		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
 			continue
 		}
 		if c.Running && !d.holdsPlaceholder(c.Name, t) {

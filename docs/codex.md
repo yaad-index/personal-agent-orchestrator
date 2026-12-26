@@ -430,11 +430,13 @@ directory, including its settings and history. Read-only here describes
 the Codex workspace permission. PAO tools still follow the grants on
 the agent and its tags. Review those grants before enabling a watcher.
 
-Save this as `profiles/reviewer.yaml`. Substitute your account, tag and
-repository. Keep the checkout in a subdirectory so PAO owns the top level.
+Save this as `profiles/codex-personal.yaml`. Substitute your account,
+repository and model. Keep the checkout in a subdirectory so PAO owns the
+top level. The profile is only a provider, a model and an account; the
+read-only reviewer is a tag and a skill.
 
 ```yaml
-# profiles/reviewer.yaml
+# profiles/codex-personal.yaml
 account: personal
 share_login: true
 backend: codex
@@ -443,7 +445,7 @@ tools:
   disable: []
 instructions: AGENTS.md
 startup:
-  command: codex -c forced_login_method=chatgpt --sandbox read-only --enable shell_tool
+  command: codex -c forced_login_method=chatgpt
   ready_pattern: 'for shortcuts'
   ready_timeout: 120s
 transcript:
@@ -454,14 +456,27 @@ workdir:
     dir: repo
 ```
 
-Run `pao config check pao.yaml` and try `pao spawn reviewer --tag review --checkout pull/123/head`
+```yaml
+# pao.yaml
+tags:
+  review:
+    sandbox: read-only   # adds --sandbox read-only --enable shell_tool
+    skills: [review]     # the reviewer's instructions
+```
+
+Run `pao config check pao.yaml` and try `pao spawn codex-personal --tag review --checkout pull/123/head`
 with an existing PR number. For a watcher, use an operator-owned task with
-profile `reviewer` and a dedicated tag. The dispatcher checks the account
+profile `codex-personal` and the `review` tag. The launch also carries a tag
+named `codex-personal`, which a task can ask for to select this model. The
+dispatcher checks the account
 budget. The effective user must match the account's `login_owner` and the
 account must pin a `workspace_id`. Agent-initiated spawns, harvest seeds,
 workspace writes and native memory are unsupported. The read-only shell
 runs offline. Use ask mode for the first run and review the permission
-rules before granting unattended actions.
+rules before granting unattended actions. A tag's `sandbox` is the only
+way to switch a launch to the shell: a profile without one starts with
+no shell. A Codex launch from a profile is always read-only, so a tag that
+sets `workspace-write` is refused at spawn.
 
 The node requires Linux confinement, a local MCP endpoint and a managed
 hook policy inside the session. PAO covers project settings and skills
