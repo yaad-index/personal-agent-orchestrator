@@ -247,11 +247,11 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 	}
 }
 
-// TestARunningAgentThatGainsASecretsTagWaitsForItsPlaceholder pins that the
+// TestASecretTaskUsesAFreshAgentWhenTheRunningAgentLacksItsPlaceholder pins that the
 // node tells dispatch which placeholders an agent's process holds: a task
 // whose secret is put into calls is not given to a running agent that came to
 // carry the secret's tag after it started, as its process has no placeholder.
-func TestARunningAgentThatGainsASecretsTagWaitsForItsPlaceholder(t *testing.T) {
+func TestASecretTaskUsesAFreshAgentWhenTheRunningAgentLacksItsPlaceholder(t *testing.T) {
 	t.Setenv("PAO_TEST_INJECT_SECRET", injectedValue)
 	no := false
 	var wd string
@@ -277,13 +277,14 @@ func TestARunningAgentThatGainsASecretsTagWaitsForItsPlaceholder(t *testing.T) {
 	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"vault"}})
 	require.NoError(t, err)
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "vault"}, Attachments: task.Attachments{Secret: "acme"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "listen", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "vault"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
-		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "none holds its placeholder")
+		return err == nil && got.Assignee != ""
 	}, 15*time.Second, 50*time.Millisecond)
 	got, err := n.client.Task(ctx, created.ID)
 	require.NoError(t, err)
-	assert.Empty(t, got.Assignee, "b gained vault after it started, so it has no ACME_TOKEN")
+	assert.NotEqual(t, "b", got.Assignee, "the running agent gained vault after startup and lacks its placeholder")
+	assert.True(t, strings.HasPrefix(got.Assignee, "listen-"))
 }

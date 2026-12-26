@@ -335,6 +335,7 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"reports"}}}
 		for i := range cfg.Profiles {
+			cfg.Profiles[i].TemplateName = "fake"
 			cfg.Profiles[i].Account = "local"
 			if cfg.Profiles[i].Name == "a" {
 				cfg.Profiles[i].Tags = append(cfg.Profiles[i].Tags, "reports")
@@ -545,7 +546,7 @@ func TestATranscriptThatIsNotThereIsToldToTheOperator(t *testing.T) {
 		// No transcript path: the node locates it where the harness keeps one,
 		// under the home directory, where the fake agent never writes.
 		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
-		body = strings.Replace(body, "transcript:\n  path: \"{workdir}/t.jsonl\"\n", "", 1)
+		body = strings.Replace(body, "transcript:\n  path: \"{workdir}/t.jsonl\"\n", "transcript:\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
