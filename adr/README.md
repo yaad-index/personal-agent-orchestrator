@@ -108,6 +108,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0132 — Budget exceptions follow task priority and harvest files stay fixed](0132-budget-and-harvest.md) (#800)
 - [0133 — One configuration folder of text files, people as directories](0133-one-configuration-folder-of-text-files.md) (#801)
 - [0134 — Explicit native memory handoff for disposable agents](0134-explicit-native-memory-handoff.md) (#661)
+- [0135 — A git-sourced configuration folder syncs, validates before it moves, and rolls back by hand](0135-a-git-sourced-configuration-folder-syncs-validates-and-rolls-back.md) (#570)
 
 ## Withdrawn
 
