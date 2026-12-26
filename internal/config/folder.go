@@ -201,7 +201,7 @@ func decodeStrict(path string, b []byte, into any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	if err := dec.Decode(into); err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("%s: %s", path, strings.TrimSpace(err.Error()))
+		return fmt.Errorf("%s: %s", path, staleHint(strings.TrimSpace(err.Error())))
 	}
 	return nil
 }
