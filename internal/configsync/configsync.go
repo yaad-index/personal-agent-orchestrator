@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -114,11 +115,13 @@ func (f Folder) protect(ctx context.Context, top, commit string) error {
 	if err != nil {
 		return err
 	}
+	files := map[string]bool{}
 	var clash []string
 	for _, p := range strings.Split(tracked, "\x00") {
 		if p == "" {
 			continue
 		}
+		files[p] = true
 		for q := p; q != "." && q != "/" && q != ""; q = filepath.Dir(q) {
 			if held[q] {
 				clash = append(clash, q)
@@ -126,6 +129,17 @@ func (f Folder) protect(ctx context.Context, top, commit string) error {
 			}
 		}
 	}
+	// A tracked file where the folder holds a directory of local files would
+	// replace that directory.
+	for h := range held {
+		for q := filepath.Dir(h); q != "." && q != "/" && q != ""; q = filepath.Dir(q) {
+			if files[q] {
+				clash = append(clash, h)
+				break
+			}
+		}
+	}
+	sort.Strings(clash)
 	if len(clash) > 0 {
 		return fmt.Errorf("commit %s tracks files the folder holds untracked or ignored; move or remove them first (nothing was changed):\n%s", short(commit), strings.Join(clash, "\n"))
 	}
@@ -225,14 +239,17 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 		return Result{}, err
 	}
 	if cur != branch {
-		// Leaving a pin or another branch: only to a branch that is, or can
-		// track, the remote's.
+		// Leaving a pin or another branch: go straight to the validated
+		// target, never through the local branch's older tip, so nothing is
+		// checked out that was not validated and protected.
 		if hasLocal {
-			if _, err := f.git(ctx, top, "switch", branch); err != nil {
+			if _, err := f.git(ctx, top, "switch", "-C", branch, target); err != nil {
 				return Result{}, err
 			}
-		} else if _, err := f.git(ctx, top, "switch", "-c", branch, "--track", remote+"/"+branch); err != nil {
-			return Result{}, err
+		} else {
+			if _, err := f.git(ctx, top, "switch", "-c", branch, "--track", remote+"/"+branch); err != nil {
+				return Result{}, err
+			}
 		}
 	}
 	if _, err := f.git(ctx, top, "merge", "--ff-only", target); err != nil {
