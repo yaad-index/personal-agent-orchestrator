@@ -1453,3 +1453,30 @@ func TestKillSaysWhenTheTranscriptCouldNotBeKept(t *testing.T) {
 	_, ok := e.reg.TempOf("tmp-a")
 	assert.False(t, ok)
 }
+
+// TestSpawnRefusesATagTheRegistryDoesNotDefine pins ADR-0136: a requested tag
+// absent from the node configuration's tags registry is refused by name,
+// before any agent is made.
+func TestSpawnRefusesATagTheRegistryDoesNotDefine(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e.m.Undefined = func(tags []string) (string, bool) {
+		for _, tag := range tags {
+			if tag != "reports" {
+				return tag, true
+			}
+		}
+		return "", false
+	}
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"reprots"}, Requester: access.Operator})
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `undefined tag "reprots" in node configuration`)
+	assert.Empty(t, e.m.List(), "no agent was made")
+
+	// a tag the recipe already carries is still a tag asked for
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `undefined tag "research" in node configuration`)
+
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"reports"}, Requester: access.Operator})
+	require.NoError(t, err)
+}

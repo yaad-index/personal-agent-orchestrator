@@ -29,6 +29,8 @@ type fakeTasks struct {
 	// admin are the task-admin tags, and admins the agents carrying one
 	admin  []string
 	admins []string
+	// undefined are the tags the registry does not define
+	undefined []string
 }
 
 func (f *fakeTasks) IsTaskAdmin(who access.Subject) bool {
@@ -45,6 +47,15 @@ func (f *fakeTasks) MayCarry(who access.Subject, priority string) error {
 		return errors.New("high is the operator's to give")
 	}
 	return nil
+}
+
+func (f *fakeTasks) UndefinedTag(tags []string) (string, bool) {
+	for _, tag := range tags {
+		if slices.Contains(f.undefined, tag) {
+			return tag, true
+		}
+	}
+	return "", false
 }
 
 func (f *fakeTasks) AdminTag(tags []string) (string, bool) {
@@ -578,4 +589,22 @@ func TestTitleAppliesOnlyToTheTaskFired(t *testing.T) {
 			assert.Equal(t, tmpl.Task.Description, second.Description)
 		})
 	}
+}
+
+// TestATriggerNamingAnUndefinedTagIsRefusedAtSetAndAtFiring pins ADR-0136.
+func TestATriggerNamingAnUndefinedTagIsRefusedAtSetAndAtFiring(t *testing.T) {
+	e, ft, _, _ := engine(t)
+	ft.undefined = []string{"reports"}
+	_, _, err := e.Set(access.Operator, report("weekly", Signal{Kind: SignalManual}))
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.ErrorContains(t, err, `undefined tag "reports" in node configuration`)
+
+	ft.undefined = nil
+	_, _, err = e.Set(access.Operator, report("weekly", Signal{Kind: SignalManual}))
+	require.NoError(t, err)
+	ft.undefined = []string{"reports"} // removed since the trigger was saved
+	_, err = e.Fire(context.Background(), "weekly", FireInput{})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.ErrorContains(t, err, `undefined tag "reports"`)
+	assert.Empty(t, ft.made)
 }

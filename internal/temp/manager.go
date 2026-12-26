@@ -109,12 +109,15 @@ type Manager struct {
 	Registry *registry.Registry
 	// Loosens names a tag among tags that carries auto or skip mode, which
 	// only the operator confers (ADR-0094 point 5); nil names none.
-	Loosens  func(tags []string) (string, bool)
-	Plane    Plane
-	Starter  Starter
-	Channels Channels
-	Workdirs *workdir.Provisioner
-	Harvests *harvest.Store
+	Loosens func(tags []string) (string, bool)
+	// Undefined names a tag among tags that the node configuration's tags
+	// registry does not define (ADR-0136). Nil defines every tag.
+	Undefined func(tags []string) (string, bool)
+	Plane     Plane
+	Starter   Starter
+	Channels  Channels
+	Workdirs  *workdir.Provisioner
+	Harvests  *harvest.Store
 	// Recipes returns the installed recipes. It is called on every spawn, so a
 	// set pulled while the node runs is available at once.
 	Recipes func() (*recipe.Set, error)
@@ -388,6 +391,13 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	extra, err := extraTags(rec.Tags, req.Tags)
 	if err != nil {
 		return core.Profile{}, err
+	}
+	// Every tag asked for, the recipe's own among them: extra has dropped
+	// those already carried, which are still requested here.
+	if m.Undefined != nil {
+		if tag, ok := m.Undefined(req.Tags); ok {
+			return core.Profile{}, fmt.Errorf("%w: undefined tag %q in node configuration", ErrBadRequest, tag)
+		}
 	}
 	if err := core.CheckMode(req.Mode); err != nil {
 		return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)

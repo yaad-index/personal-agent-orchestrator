@@ -120,6 +120,9 @@ func (s *Service) promotable(who access.Subject, t Task) error {
 	if err := t.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
+	if err := s.checkDefined(t.Tags); err != nil {
+		return err
+	}
 	if err := s.secretFits(t); err != nil {
 		return err
 	}

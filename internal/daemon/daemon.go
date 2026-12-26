@@ -787,8 +787,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
 	check := nb.tempProfileCheck(orch)
 	mgr := &temp.Manager{
-		Loosens:  loosens(orch),
-		Registry: reg, Plane: rt, Starter: router, Channels: bindings{layer, output.views, saved},
+		Loosens:   loosens(orch),
+		Undefined: func(tags []string) (string, bool) { return orch().UndefinedTag(tags) },
+		Registry:  reg, Plane: rt, Starter: router, Channels: bindings{layer, output.views, saved},
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
 		Sessions: rt.Sessions,
 		Harvests: harvests, Auth: auth, Carries: carried,
@@ -872,6 +873,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		CheckOutput: func(ch string) error { return streams.taskOutput(cfg.Orchestrator.Owner, ch) },
 		Store:       &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}, Auth: auth, Carries: carried, Gate: gt,
 		HasSecret: taskHasSecret(orch), SecretTags: taskSecretTags(orch), TaskAdmin: taskAdminIn(orch),
+		Undefined:  func(tags []string) (string, bool) { return orch().UndefinedTag(tags) },
 		Priorities: taskPriorities(orch)}
 	output.tasks = tasks
 	for _, n := range cfg.Orchestrator.Priorities.Notes() {

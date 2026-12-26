@@ -268,6 +268,13 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			d.pause(ctx, t, tag)
 			continue
 		}
+		// A tag removed from the registry since the task was made can no
+		// longer be held by any agent, so the task waits, naming it
+		// (ADR-0136).
+		if tag, ok := d.Svc.UndefinedTag(t.Tags); ok {
+			d.wait(t.ID, fmt.Sprintf("undefined tag %q in node configuration", tag))
+			continue
+		}
 		agent, why := d.pick(t, candidates, busy)
 		if agent == "" && d.OneOffs != nil {
 			recipe, rwhy, detail := d.pickRecipe(t)

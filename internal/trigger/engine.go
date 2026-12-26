@@ -27,6 +27,9 @@ type Tasks interface {
 	Create(ctx context.Context, who access.Subject, n task.New) (task.Task, error)
 	// Unauthorized reports a tag of t its owner no longer holds, read afresh.
 	Unauthorized(t task.Task) (string, bool)
+	// UndefinedTag returns a tag among tags the node configuration's tags
+	// registry does not define (ADR-0136).
+	UndefinedTag(tags []string) (string, bool)
 	// AdminTag returns a task-admin tag among tags, one a task may not carry.
 	AdminTag(tags []string) (string, bool)
 	// IsTaskAdmin reports whether who is an agent carrying a task-admin tag
@@ -186,6 +189,10 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	if t.Notify != "" {
 		return task.Task{}, e.remind(ctx, t, owner, f, now)
 	}
+	if tag, ok := e.Tasks.UndefinedTag(t.Task.Tags); ok {
+		err := fmt.Errorf("%w: undefined tag %q in node configuration", ErrInvalid, tag)
+		return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
+	}
 	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
 		t.State = Paused
 		msg := fmt.Sprintf("paused at a %s firing: its owner %s no longer holds tag %q", kind, t.Owner, tag)
@@ -328,6 +335,9 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 // checkTags refuses a trigger whose task carries a tag its owner does not hold,
 // read afresh, or a task-admin tag (ADR-0060 point 3, ADR-0071 point 5).
 func (e *Engine) checkTags(t Trigger) error {
+	if tag, ok := e.Tasks.UndefinedTag(t.Task.Tags); ok {
+		return fmt.Errorf("%w: undefined tag %q in node configuration", ErrInvalid, tag)
+	}
 	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
 		return fmt.Errorf("%w: %s does not hold tag %q", ErrForbidden, t.Owner, tag)
 	}

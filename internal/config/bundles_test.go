@@ -120,3 +120,12 @@ func TestATagWithAnExecBlockCarriesTheExecToolAndAnotherMayListIt(t *testing.T) 
 	_, err = loadNode(t, fmt.Sprintf(grantConf, "a"))
 	assert.ErrorContains(t, err, "tags.a", "a tag may not reuse agent a's name")
 }
+
+func TestOnlyTheTagsRegistryDefinesATag(t *testing.T) {
+	o := Orchestrator{Tags: map[string]Bundle{"reports": {}}}
+	_, ok := o.UndefinedTag([]string{"reports"})
+	assert.False(t, ok)
+	tag, ok := o.UndefinedTag([]string{"reports", "reprots"})
+	assert.True(t, ok)
+	assert.Equal(t, "reprots", tag)
+}
