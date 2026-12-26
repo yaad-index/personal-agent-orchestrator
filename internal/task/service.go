@@ -41,8 +41,10 @@ type Gate interface {
 // the access matrix decides who may create a task for which tags and who may
 // see one, and the gate judges an agent's request (ADR-0016 point 4).
 type Service struct {
-	Store *Store
-	Auth  access.Authorizer
+	// CheckOutput validates an operator-selected launch channel.
+	CheckOutput func(channel string) error
+	Store       *Store
+	Auth        access.Authorizer
 	// Carries are the tags an agent carries, read afresh: an agent holds a tag
 	// only when it carries it and is granted it (ADR-0068 point 3). Nil
 	// carries nothing, so no agent holds a tag.
@@ -84,12 +86,13 @@ type Service struct {
 
 // New is what a caller asks to create: everything of a task but what pao sets.
 type New struct {
-	Title       string
-	Description string
-	Done        string
-	How         string
-	Tags        []string
-	Parent      string
+	OutputChannel string
+	Title         string
+	Description   string
+	Done          string
+	How           string
+	Tags          []string
+	Parent        string
 	// Trigger names the trigger whose firing makes the task (ADR-0060).
 	Trigger     string
 	Attachments Attachments
@@ -128,7 +131,15 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		ID: id, Title: n.title(), Description: n.Description, Done: n.Done, How: n.How,
 		Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
 		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, Status: n.status(), Created: at, Updated: at,
-		Priority: n.Priority,
+		Priority: n.Priority, OutputChannel: n.OutputChannel,
+	}
+	if n.OutputChannel != "" {
+		if who.Kind != access.KindOperator || n.Maker != "" || s.CheckOutput == nil {
+			return Task{}, ErrDenied
+		}
+		if err := s.CheckOutput(n.OutputChannel); err != nil {
+			return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+		}
 	}
 	// A priority the creator names is checked against what it may give; one
 	// it leaves out is the operator's configured default, which it takes
@@ -158,6 +169,9 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		}
 	}
 	detail := map[string]string{"title": t.Title, "tags": strings.Join(t.Tags, ",")}
+	if n.OutputChannel != "" {
+		detail["output_channel"] = n.OutputChannel
+	}
 	if n.Draft {
 		detail["draft"] = "true"
 	}

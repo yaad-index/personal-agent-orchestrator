@@ -235,3 +235,38 @@ func TestAnAgentWhoseRecordCannotBeDroppedIsNotReportedGone(t *testing.T) {
 	assert.Empty(t, gone, "it stays on record, and the next start deals with it")
 	assert.True(t, e.m.Recorded("tmp-a"))
 }
+
+func TestTaskOutputRecheckedOnAdoption(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	b := withBook(t, e)
+	a := answering(e)
+	a.held["chat"] = "existing"
+	allowed := false
+	e.m.CheckOutput = func(user, ch string) error {
+		require.Equal(t, e.m.NodeOwner(), user)
+		require.Equal(t, "chat", ch)
+		if !allowed {
+			return errors.New("channel unavailable")
+		}
+		return nil
+	}
+	req := SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator, OneOff: true, Channel: "chat"}
+	_, err := e.m.Spawn(t.Context(), req)
+	require.ErrorIs(t, err, ErrBadRequest)
+	require.Empty(t, e.reg.Temps())
+	allowed = true
+	_, err = e.m.Spawn(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, "existing", a.held["chat"])
+	require.Equal(t, "chat", e.channels.bound["tmp-a"])
+	e.m.Registry, e.m.Book = registry.New(), reload(t, b)
+	_, ok, err := e.m.Restore("tmp-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	clear(e.channels.bound)
+	e.m.Rebind()
+	require.Equal(t, "chat", e.channels.bound["tmp-a"])
+	allowed = false
+	e.m.Rebind()
+	require.Equal(t, "local", e.channels.bound["tmp-a"])
+}

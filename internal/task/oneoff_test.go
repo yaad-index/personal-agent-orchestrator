@@ -34,7 +34,7 @@ type fakeOneOffs struct {
 }
 
 func (f *fakeOneOffs) Recipes() []Recipe { return f.recipes }
-func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
+func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error) {
 	if f.block != nil {
 		<-f.block
 	}
@@ -51,6 +51,9 @@ func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, sec
 	}
 	if checkout != "" {
 		entry += " at " + checkout
+	}
+	if channel != "" {
+		entry += " on " + channel
 	}
 	f.spawned = append(f.spawned, entry)
 	if f.tags == nil {
@@ -537,7 +540,7 @@ type countingOneOffs struct {
 	gate   chan struct{} // when set, a spawn waits for it to be closed
 }
 
-func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
+func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error) {
 	c.mu.Lock()
 	c.spawns++
 	gate := c.gate
@@ -545,7 +548,7 @@ func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recip
 	if gate != nil {
 		<-gate
 	}
-	return c.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, tags)
+	return c.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, channel, tags)
 }
 
 func (c *countingOneOffs) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.spawns }
@@ -887,7 +890,7 @@ type orderedOneOffs struct {
 	release chan struct{}
 }
 
-func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error) {
+func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error) {
 	o.mu.Lock()
 	o.began = append(o.began, recipe)
 	first := len(o.began) == 1
@@ -895,7 +898,7 @@ func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe
 	if first {
 		<-o.release
 	}
-	return o.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, tags)
+	return o.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, channel, tags)
 }
 
 func (o *orderedOneOffs) order() []string {
@@ -989,4 +992,31 @@ func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
 	passUntil(t, d, func() bool { return len(o.order()) >= 2 })
 	assert.ElementsMatch(t, []string{"alpha", "beta"}, o.order())
 	close(o.release)
+}
+
+func TestTaskOutputChannelRequiresDedicatedWorker(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "shared", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	n := newTask("r")
+	n.OutputChannel = "updates"
+	s.CheckOutput = func(ch string) error {
+		if ch != "updates" {
+			return errors.New("unknown channel")
+		}
+		return nil
+	}
+	_, err := s.Create(t.Context(), access.Agent("shared"), n)
+	require.ErrorIs(t, err, ErrDenied)
+	invalid := n
+	invalid.OutputChannel = "unknown"
+	_, err = s.Create(t.Context(), access.Operator, invalid)
+	require.ErrorIs(t, err, ErrBadRequest)
+	job, err := s.Create(t.Context(), access.Operator, n)
+	require.NoError(t, err)
+	require.Equal(t, "updates", get(t, s, job.ID).OutputChannel)
+	passUntil(t, d, func() bool { return get(t, s, job.ID).Assignee == "writer-a" })
+	spawned, _ := o.snapshot()
+	require.Equal(t, []string{"operator writer -> writer-a on updates"}, spawned)
+	require.Empty(t, fleet.sent("shared"))
 }

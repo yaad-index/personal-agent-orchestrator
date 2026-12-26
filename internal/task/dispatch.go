@@ -301,7 +301,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 							d.end(d.spawning, t.ID)
 							return
 						}
-						d.spawnFor(ctx, t.ID, recipe, t.Attachments, t.Tags, owner, note)
+						d.spawnFor(ctx, t, recipe, owner, note)
 					})
 				}
 				continue
@@ -560,6 +560,10 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	owner, err := access.ParseSubject(t.Owner)
 	if err != nil {
 		return "", fmt.Sprintf("its owner %q is not a subject", t.Owner)
+	}
+	if t.OutputChannel != "" {
+		// Never redirect a shared agent's other conversations with a task.
+		return "", "it selects an output channel, so it needs a dedicated one-off"
 	}
 	if t.Attachments.Checkout != "" {
 		// A running agent's working directory is not at the ref, so a task

@@ -342,12 +342,19 @@ func (m *Manager) RestoreStopped(ctx context.Context) []string {
 }
 
 // Rebind binds the output of every temporary agent taken back to the channel
-// it was launched onto, as its spawn did. One whose channel the node no longer
-// has is left unbound, and said so in the log.
+// it was launched onto. Keep a one-off on local output if its channel is
+// no longer available to it. Saved live streams are restored afterwards.
 func (m *Manager) Rebind() {
 	for _, v := range m.Registry.Temps() {
-		if err := m.Channels.Bind(v.Profile.Name, v.Info.Channel); err != nil {
-			slog.Warn("a temporary agent taken back could not be bound to its channel", "agent", v.Profile.Name, "channel", v.Info.Channel, "error", err)
+		channel := v.Info.Channel
+		if v.Info.OneOff && channel != "local" && m.CheckOutput != nil {
+			if err := m.CheckOutput(v.Profile.User, channel); err != nil {
+				slog.Warn("task output returned to local", "agent", v.Profile.Name, "error", err)
+				channel = "local"
+			}
+		}
+		if err := m.Channels.Bind(v.Profile.Name, channel); err != nil {
+			slog.Warn("a temporary agent taken back could not be bound to its channel", "agent", v.Profile.Name, "channel", channel, "error", err)
 		}
 	}
 }

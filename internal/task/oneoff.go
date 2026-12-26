@@ -36,10 +36,10 @@ type OneOffs interface {
 	// ready. The dispatcher needs the actual tags before assignment,
 	// while the worker still confers none. A secret, when named, is
 	// materialized for that agent's run alone; a checkout is the ref its
-	// working directory checks out.
+	// working directory checks out. An empty output channel selects local.
 	// The agent carries the recipe's tags and tags (ADR-0068 point 6), which
 	// the recipe already carries (ADR-0107).
-	Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout string, tags []string) (core.Profile, error)
+	Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.
 	Kill(ctx context.Context, owner access.Subject, agent string) (harvest string, gone bool, err error)
@@ -230,7 +230,8 @@ func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 // spawnFor starts a one-off agent from recipe for the task and assigns the task
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
-func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attachments, tags []string, owner access.Subject, budgetNote string) {
+func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owner access.Subject, budgetNote string) {
+	id := job.ID
 	// A refused start (a resource held) must not wake the loop: it would retry
 	// at once, and spin for as long as the resource stays held. The task is
 	// retried on the next tick or on any other kick (#864).
@@ -241,8 +242,8 @@ func (d *Dispatcher) spawnFor(ctx context.Context, id, recipe string, att Attach
 			d.Kick()
 		}
 	}()
-	secret := att.Secret
-	worker, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, att.Checkout, tags)
+	secret := job.Attachments.Secret
+	worker, err := d.OneOffs.Spawn(ctx, owner, recipe, secret, job.Attachments.Checkout, job.OutputChannel, job.Tags)
 	if err != nil && errors.Is(err, core.ErrUnavailable) {
 		// Not a failure, not an attempt and no backoff: the task stays open and
 		// is tried again on the next pass, in its place in line (#864).

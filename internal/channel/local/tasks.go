@@ -20,14 +20,15 @@ type TaskJSON struct {
 
 // NewTaskJSON is a request to create a task.
 type NewTaskJSON struct {
-	Title       string           `json:"title"`
-	Description string           `json:"description"`
-	Done        string           `json:"done"`
-	How         string           `json:"how,omitempty"`
-	Tags        []string         `json:"tags"`
-	Parent      string           `json:"parent,omitempty"`
-	Attachments task.Attachments `json:"attachments,omitzero"`
-	StillAsk    bool             `json:"still_ask,omitempty"`
+	OutputChannel string           `json:"output_channel,omitempty"`
+	Title         string           `json:"title"`
+	Description   string           `json:"description"`
+	Done          string           `json:"done"`
+	How           string           `json:"how,omitempty"`
+	Tags          []string         `json:"tags"`
+	Parent        string           `json:"parent,omitempty"`
+	Attachments   task.Attachments `json:"attachments,omitzero"`
+	StillAsk      bool             `json:"still_ask,omitempty"`
 	// Priority is one of the node's priorities; empty is its default
 	// (ADR-0113).
 	Priority string `json:"priority,omitempty"`
