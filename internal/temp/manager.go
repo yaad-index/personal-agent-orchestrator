@@ -392,8 +392,10 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
+	// Every tag asked for, the recipe's own among them: extra has dropped
+	// those already carried, which are still requested here.
 	if m.Undefined != nil {
-		if tag, ok := m.Undefined(extra); ok {
+		if tag, ok := m.Undefined(req.Tags); ok {
 			return core.Profile{}, fmt.Errorf("%w: undefined tag %q in node configuration", ErrBadRequest, tag)
 		}
 	}

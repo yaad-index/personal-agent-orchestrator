@@ -1472,6 +1472,11 @@ func TestSpawnRefusesATagTheRegistryDoesNotDefine(t *testing.T) {
 	assert.ErrorContains(t, err, `undefined tag "reprots" in node configuration`)
 	assert.Empty(t, e.m.List(), "no agent was made")
 
+	// a tag the recipe already carries is still a tag asked for
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `undefined tag "research" in node configuration`)
+
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"reports"}, Requester: access.Operator})
 	require.NoError(t, err)
 }
