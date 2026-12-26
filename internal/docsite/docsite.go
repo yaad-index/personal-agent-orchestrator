@@ -23,6 +23,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 )
 
@@ -50,7 +51,10 @@ func New(fsys fs.FS) (*Site, error) {
 	s := &Site{
 		pages: map[string]*page{},
 		// no html.WithUnsafe: raw HTML in a page is dropped, not passed on
-		md: goldmark.New(goldmark.WithExtensions(extension.GFM)),
+		md: goldmark.New(
+			goldmark.WithExtensions(extension.GFM),
+			goldmark.WithParserOptions(parser.WithAutoHeadingID()),
+		),
 	}
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {

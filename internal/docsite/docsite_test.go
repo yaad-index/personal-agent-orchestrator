@@ -3,6 +3,9 @@ package docsite
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -23,7 +26,7 @@ func site(t *testing.T) http.Handler {
 	s, err := New(fstest.MapFS{
 		"README.md":        {Data: []byte("# Index\n\n[a](a.md) [d](design/d.md#x) [out](../SECURITY.md) [web](https://example.com)\n\n<script>alert(1)</script>\n")},
 		"a.md":             {Data: []byte("# Page A\n\n[home](README.md) [up](../README.md) [d](design/d.md)\n")},
-		"design/d.md":      {Data: []byte("# Design\n\n[a](../a.md) [self](#x)\n")},
+		"design/d.md":      {Data: []byte("# Design\n\n[a](../a.md) [self](#x)\n\n## X\n")},
 		"design/notes.txt": {Data: []byte("not a page")},
 	})
 	require.NoError(t, err)
@@ -72,4 +75,52 @@ func TestEmbeddedDocsRender(t *testing.T) {
 		assert.Equal(t, 200, get(h, "/docs/"+p).Code, p)
 	}
 	assert.Contains(t, get(h, "/docs/getting-started").Body.String(), "<h1")
+}
+
+var (
+	idRe   = regexp.MustCompile(`<h[1-6] id="([^"]+)"`)
+	hrefRe = regexp.MustCompile(`<a href="((?:/docs/[^"#]*)?#[^"]*)"`)
+)
+
+func TestHeadingsGetIDs(t *testing.T) {
+	body := get(site(t), "/docs/design/d").Body.String()
+	assert.Contains(t, body, `<h2 id="x">X</h2>`)
+}
+
+// Every anchor link, in the page or to another page, must have a heading
+// with that id on its target.
+func TestEmbeddedAnchorsResolve(t *testing.T) {
+	s, err := New(docs.Pages)
+	require.NoError(t, err)
+	h := s.Handler()
+	ids := map[string]map[string]bool{}
+	bodies := map[string]string{}
+	for p := range s.pages {
+		b := get(h, Prefix+p).Body.String()
+		bodies[p] = b
+		ids[p] = map[string]bool{}
+		for _, m := range idRe.FindAllStringSubmatch(b, -1) {
+			ids[p][m[1]] = true
+		}
+	}
+	checked := 0
+	for p, b := range bodies {
+		for _, m := range hrefRe.FindAllStringSubmatch(b, -1) {
+			link := strings.ReplaceAll(m[1], "&amp;", "&")
+			target, frag, _ := strings.Cut(link, "#")
+			frag, err := url.PathUnescape(frag)
+			require.NoError(t, err)
+			name := p
+			if target != "" {
+				name = strings.TrimPrefix(target, Prefix)
+			}
+			if ids[name] == nil {
+				t.Errorf("%s: link %q targets no page", p, link)
+				continue
+			}
+			checked++
+			assert.True(t, ids[name][frag], "%s: link %q has no heading id on %q", p, link, name)
+		}
+	}
+	assert.NotZero(t, checked)
 }
