@@ -143,7 +143,7 @@
       </div>
       <p class="wrap-any font-mono text-xs opacity-60">{h.id}</p>
       <p class="text-sm opacity-80">
-        From {h.agent}{h.profile ? `, of ${h.profile}` : ""}{#if h.recipe} (legacy origin {h.recipe}){/if} · {when(h.time)} · ended by {h.requester}
+        From {h.agent}{h.profile ? `, of ${h.profile}` : ""}{#if h.legacy_origin} (legacy origin {h.legacy_origin}){/if} · {when(h.time)} · ended by {h.requester}
       </p>
       <p class="text-sm opacity-80">
         {#if h.seed}

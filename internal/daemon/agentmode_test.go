@@ -36,7 +36,7 @@ func TestATempAgentKeepsAChangedModeOverARestart(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"careful": {Mode: core.ModeAsk}}
 	}, confine)

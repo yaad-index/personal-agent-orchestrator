@@ -139,7 +139,7 @@ func TestTheDefaultSeamLetsNoAgentAddressAnyone(t *testing.T) {
 }
 
 func TestTheOperatorOverMCPReachesATemporaryAgentWithTheOperatorsName(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)

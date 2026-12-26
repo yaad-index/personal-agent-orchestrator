@@ -19,7 +19,7 @@ import (
 // its name again is refused with how to end it; the operator's kill ends its
 // session and harvests and removes its workdir; the name then spawns afresh.
 func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "test", "")
 	require.NoError(t, err)
@@ -65,7 +65,7 @@ func TestATemporaryAgentARestartLeftIsEndedByPaoAndItsNameSpawnedAgain(t *testin
 // one-off's workdir is still harvested and removed, as
 // TestATasksOneOffWhoseSessionIsGoneIsStillReclaimed has it.
 func TestAtStartAnAgentWhoseSessionIsGoneIsTakenBackStopped(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	for _, name := range []string{"gone", "busy"} {
 		_, err := n.client.Spawn(ctx, "fake", name, "")

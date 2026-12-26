@@ -150,7 +150,7 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "lab-key", File: keyFile})
 		cfg.Orchestrator.Hosts = map[string]action.Conn{"deploy@10.0.0.7": {Key: "lab-key", KnownHosts: "10.0.0.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"}}

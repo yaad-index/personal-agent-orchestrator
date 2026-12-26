@@ -114,7 +114,7 @@ func TestALostMemoryFolderPausesAOneOffAndRestartsAnyOtherAgent(t *testing.T) {
 // (ADR-0116 point 4).
 func TestALaunchProfileWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
 	o := config.Orchestrator{Tags: memoryTags(), ProfilesDir: t.TempDir()}
-	body := goodRecipe("two") + "tags: [m1, m2]\n"
+	body := goodProfileYAML("two") + "tags: [m1, m2]\n"
 	require.NoError(t, os.WriteFile(filepath.Join(o.ProfilesDir, "two.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", "/bin/true")), 0o600))
 	assert.ErrorContains(t, loadErr(t, o), "tags")
 }
@@ -126,7 +126,7 @@ func TestASpawnsExtraTagsMayNotGiveASecondMemoryFolder(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := goodRecipe("fake")
+		body := goodProfileYAML("fake")
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Tags = memoryTags()
@@ -146,7 +146,7 @@ func TestATaskWhoseOneOffWouldHoldTwoMemoryFoldersWaits(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}

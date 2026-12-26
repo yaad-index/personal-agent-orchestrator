@@ -164,9 +164,9 @@ func TestMemoryMountRequiresConfinedConfiguredAgent(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, memoryMatches(p, l))
 	p.Provisioned = true
-	require.False(t, memoryMatches(p, l), "a matching alias cannot authorize adoption by a recipe")
+	require.False(t, memoryMatches(p, l), "a matching alias cannot authorize adoption by a profile")
 	_, err = (Adapter{}).Command(p, l)
-	require.ErrorContains(t, err, "read-only recipes")
+	require.ErrorContains(t, err, "read-only profiles")
 	p.Provisioned = false
 	p.Unconfined = true
 	_, err = (Adapter{}).Command(p, l)

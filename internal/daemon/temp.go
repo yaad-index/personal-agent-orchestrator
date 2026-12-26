@@ -89,7 +89,7 @@ func (nb nodeBackends) checkProfile(p core.Profile) error {
 func (nb nodeBackends) tempProfileCheck(live orchestrator) func(core.Profile) error {
 	return func(p core.Profile) error {
 		o := live()
-		if err := resolveRecipeLogin(&p, o); err != nil {
+		if err := resolveProvisionedLogin(&p, o); err != nil {
 			return err
 		}
 		if err := nb.checkProfile(p); err != nil {
@@ -122,7 +122,7 @@ func (nb nodeBackends) loadLaunchProfiles(o config.Orchestrator) (*launch.Set, e
 		if err := o.CheckAccount(p.Account); err != nil {
 			return err
 		}
-		if p.RecipeLogin {
+		if p.ProvisionedLogin {
 			a, ok := o.Account(p.Account)
 			if !ok || a.LoginOwner == "" || a.WorkspaceID == "" {
 				return errors.New("share_login requires an account with workspace_id and login_owner")
@@ -319,10 +319,10 @@ func isPerson(ids subjectLister) func(name string) bool {
 	}
 }
 
-// resolveRecipeLogin pins the account for the entire session. A change to
+// resolveProvisionedLogin pins the account for the entire session. A change to
 // either the user or workspace requires a new launch.
-func resolveRecipeLogin(p *core.Profile, o config.Orchestrator) error {
-	if !p.RecipeLogin {
+func resolveProvisionedLogin(p *core.Profile, o config.Orchestrator) error {
+	if !p.ProvisionedLogin {
 		return nil
 	}
 	a, ok := o.Account(p.Account)

@@ -130,7 +130,7 @@ func TestAnAgentTakenBackIsNoLongerStaleOnceItReachesPaoOnANewSession(t *testing
 // A temporary agent taken back is marked stale in the temporary agents' list,
 // apart from its idle or unused flag.
 func TestATemporaryAgentTakenBackIsStaleApartFromItsFlag(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
 	require.NoError(t, err)

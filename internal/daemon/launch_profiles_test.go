@@ -20,6 +20,8 @@ import (
 const researcher = `description: reads and reports
 backend: claude-code
 account: team
+model: small
+instructions: GUIDE.md
 startup:
   command: run --allow {tools} --in {workdir}
   ready_pattern: R
@@ -48,7 +50,7 @@ workdir:
     a.md: a
 `
 
-func recipeFiles(t *testing.T, files map[string]string) (string, *temp.Manager) {
+func launchProfileFiles(t *testing.T, files map[string]string) (string, *temp.Manager) {
 	t.Helper()
 	dir := t.TempDir()
 	for rel, text := range files {
@@ -60,7 +62,7 @@ func recipeFiles(t *testing.T, files map[string]string) (string, *temp.Manager) 
 }
 
 func TestALaunchProfileShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
-	dir, m := recipeFiles(t, map[string]string{"researcher.yaml": researcher, "scribe.yaml": scribe})
+	dir, m := launchProfileFiles(t, map[string]string{"researcher.yaml": researcher, "scribe.yaml": scribe})
 	o := config.Orchestrator{ProfilesDir: dir, Tags: map[string]config.Bundle{
 		"books": {Tools: []string{"neodb__search"}, Skills: []string{"shelve"}},
 	}}
@@ -75,9 +77,8 @@ func TestALaunchProfileShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, local.LaunchProfileDetailJSON{
 		Name: "researcher", Description: "reads and reports", File: "researcher.yaml",
-		Backend: "claude-code", Account: "team", Command: "run --allow {tools} --in {workdir}", Format: "claude-code",
+		Backend: "claude-code", Account: "team", Model: "small", Instructions: "GUIDE.md", Command: "run --allow {tools} --in {workdir}", Format: "claude-code",
 		Tools:   []string{"Read", "Grep"},
-		Tags:    []local.LaunchProfileTagJSON{},
 		Workdir: local.LaunchProfileWorkdirJSON{Git: &local.LaunchProfileGitJSON{URL: "https://xxxxx@example.org/r.git", Ref: "main"}, Files: []string{}},
 		Agents:  []string{"r-1", "r-2"},
 	}, got, "a credential in the clone URL is not shown")
@@ -90,7 +91,6 @@ func TestALaunchProfileShowsWhatItsAgentsRunOnCarryAndStartIn(t *testing.T) {
 	assert.Nil(t, got.Workdir.Git)
 	assert.Equal(t, []string{"a.md", "notes/b.md"}, got.Workdir.Files, "the names pushed, in order; never their contents")
 	assert.Equal(t, []string{}, got.Tools)
-	assert.Equal(t, []local.LaunchProfileTagJSON{}, got.Tags)
 	assert.Equal(t, []string{"s-1"}, got.Agents)
 
 	_, err = get("nope")

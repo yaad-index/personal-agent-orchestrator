@@ -61,7 +61,7 @@ workdir:
 		p.WorkspaceID, p.LoginOwner = workspace, "alice"
 		return a.CheckProfile(*p)
 	}
-	m.ReleaseLogin = a.ReleaseRecipe
+	m.ReleaseLogin = a.ReleaseProvisioned
 	starter := &loginStarter{home: home}
 	m.Starter = starter
 	ctx := t.Context()
@@ -115,7 +115,7 @@ workdir:
 	require.False(t, ok)
 	_, err = m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "left", Requester: access.Operator})
 	require.ErrorContains(t, err, "cleanup pending")
-	m.ReleaseLogin = a.ReleaseRecipe
+	m.ReleaseLogin = a.ReleaseProvisioned
 	m.ReclaimOrphans(ctx)
 	require.False(t, m.Recorded("left"))
 	require.NoDirExists(t, left.Transcript.Path)

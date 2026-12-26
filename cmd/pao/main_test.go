@@ -371,17 +371,17 @@ func TestConfigCheckSaysWhichToolsPaoKeptOn(t *testing.T) {
 	assert.NotContains(t, out, `note: profile "r"`, "a profile's own form replaces the default")
 }
 
-func TestMigrateRecipesCommandPlansAndReportsWithoutWriting(t *testing.T) {
+func TestMigrateProfilesCommandPlansAndReportsWithoutWriting(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "pao.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "recipes"), 0o755))
-	require.NoError(t, os.WriteFile(cfg, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: recipes\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "recipes", "weekly.yaml"), []byte("profile:\n  backend: claude-code\n  startup:\n    command: claude\n    ready_timeout: 60s\n  transcript:\n    format: claude-code\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "sources"), 0o755))
+	require.NoError(t, os.WriteFile(cfg, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: sources\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sources", "weekly.yaml"), []byte("profile:\n  backend: claude-code\n  startup:\n    command: claude\n    ready_timeout: 60s\n  transcript:\n    format: claude-code\n"), 0o600))
 	var out strings.Builder
-	require.NoError(t, ConfigMigrateRecipesCmd{Path: cfg}.run(&out))
-	assert.Contains(t, out.String(), "recipe weekly -> profile weekly (create)")
+	require.NoError(t, ConfigMigrateProfilesCmd{Path: cfg}.run(&out))
+	assert.Contains(t, out.String(), "source weekly -> profile weekly (create)")
 	assert.Contains(t, out.String(), "planned only")
 	assert.NoFileExists(t, filepath.Join(dir, "profiles", "weekly.yaml"))
-	require.Error(t, ConfigMigrateRecipesCmd{Path: cfg, Name: []string{"nonsense"}}.run(&out))
+	require.Error(t, ConfigMigrateProfilesCmd{Path: cfg, Name: []string{"nonsense"}}.run(&out))
 }

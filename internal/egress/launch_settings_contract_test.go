@@ -25,7 +25,7 @@ import (
 
 // Exercise the adapter's project settings in the real PAO namespace without
 // signing in, starting a model turn or contacting a provider.
-func TestNativeRecipeSettings(t *testing.T) {
+func TestNativeLaunchProfileSettings(t *testing.T) {
 	bin := os.Getenv("PAO_TEST_CODEX_BIN")
 	if bin == "" {
 		t.Skip("requires native Codex executable")
@@ -50,7 +50,7 @@ func TestNativeRecipeSettings(t *testing.T) {
 	e.binds = func(p core.Profile) ([]string, []string) { return table.HomeBinds(p, home) }
 	work := filepath.Join(o.StateDir, "work")
 	require.NoError(t, os.Mkdir(work, 0700))
-	p := core.Profile{Name: "worker", Backend: "codex", Workdir: work, Provisioned: true, RecipeLogin: true, Account: "work", User: "alice", LoginOwner: "alice", WorkspaceID: "11111111-1111-4111-8111-111111111111", Inherit: []string{"mcp", "skills", "settings", "instructions"},
+	p := core.Profile{Name: "worker", Backend: "codex", Workdir: work, Provisioned: true, ProvisionedLogin: true, Account: "work", User: "alice", LoginOwner: "alice", WorkspaceID: "11111111-1111-4111-8111-111111111111", Inherit: []string{"mcp", "skills", "settings", "instructions"},
 		Startup: core.Startup{Command: "codex -c forced_login_method=chatgpt --sandbox read-only --enable shell_tool"}, Transcript: core.Transcript{Format: "codex", Path: table.TranscriptDirs()["codex"](home, core.Profile{Workdir: work, Provisioned: true})}}
 	l := backend.Launch{Home: home, MCPServer: "pao", MCPURL: "http://127.0.0.1:7433/mcp", Hook: "false"}
 	require.NoError(t, os.Mkdir(filepath.Join(home, ".codex"), 0700))
@@ -88,7 +88,7 @@ func TestNativeRecipeSettings(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, e.Stop(p.Name)) })
 			check := e.PolicyCheck(p.Name)
 			require.False(t, check(*policy), "staging alone is insufficient")
-			skills, config, hooks := inspectRecipeSettings(t, command, env, work, home, func() {
+			skills, config, hooks := inspectLaunchProfileSettings(t, command, env, work, home, func() {
 				require.Equal(t, tc.masked, check(*policy))
 				changed := *policy
 				changed.Data = append([]byte(nil), policy.Data...)
@@ -169,7 +169,7 @@ func TestNativeRecipeSettings(t *testing.T) {
 	}
 }
 
-func inspectRecipeSettings(t *testing.T, command string, env []string, work, home string, live func()) (skills, config, hooks json.RawMessage) {
+func inspectLaunchProfileSettings(t *testing.T, command string, env []string, work, home string, live func()) (skills, config, hooks json.RawMessage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

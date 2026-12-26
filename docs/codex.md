@@ -475,5 +475,5 @@ login remains. End reviewers before changing their account or workspace.
 If adoption fails, inspect the pane and stop it before reusing its name.
 PAO retries private-state cleanup on restart or before reusing a name.
 If it still fails, check the agent's owner record under
-`~/.pao.codex/recipe-*` before removing any stale state. Never remove the
+`~/.pao.codex/launch-*` before removing any stale state. Never remove the
 service login as part of reviewer cleanup.

@@ -15,7 +15,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-const validRecipe = `description: reads and reports
+const validLaunchYAML = `description: reads and reports
 backend: claude-code
 startup:
   command: "run-agent --name {name} --allow {tools} --dir {workdir}"
@@ -29,7 +29,7 @@ workdir:
 tools: [Read, Grep]
 `
 
-func writeRecipe(t *testing.T, dir, name, content string) string {
+func writeLaunchYAML(t *testing.T, dir, name, content string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	p := filepath.Join(dir, name+".yaml")
@@ -39,7 +39,7 @@ func writeRecipe(t *testing.T, dir, name, content string) string {
 
 func parse(t *testing.T, content string) (Definition, error) {
 	t.Helper()
-	return Parse(writeRecipe(t, t.TempDir(), "researcher", content))
+	return Parse(writeLaunchYAML(t, t.TempDir(), "researcher", content))
 }
 
 func locate(format string, p core.Profile) (string, bool) {
@@ -50,7 +50,7 @@ func locate(format string, p core.Profile) (string, bool) {
 }
 
 func TestParseAValidProfile(t *testing.T) {
-	r, err := parse(t, validRecipe)
+	r, err := parse(t, validLaunchYAML)
 	require.NoError(t, err)
 	assert.Equal(t, "researcher", r.Name)
 	assert.Equal(t, []string{"Read", "Grep"}, r.LaunchTools)
@@ -61,7 +61,7 @@ func TestParseAValidProfile(t *testing.T) {
 }
 
 func TestInstantiateFillsNameWorkdirAndTranscript(t *testing.T) {
-	r, err := parse(t, validRecipe)
+	r, err := parse(t, validLaunchYAML)
 	require.NoError(t, err)
 
 	p, err := r.Instantiate("tmp-a", "/srv/pao/temp/tmp-a", locate)
@@ -78,14 +78,14 @@ func TestInstantiateFillsNameWorkdirAndTranscript(t *testing.T) {
 }
 
 func TestNoSourceProducesAnEmptyDirectory(t *testing.T) {
-	r, err := parse(t, strings.Split(validRecipe, "workdir:")[0])
+	r, err := parse(t, strings.Split(validLaunchYAML, "workdir:")[0])
 	require.NoError(t, err)
 	assert.NotNil(t, r.Source().Files)
 	assert.Empty(t, r.Source().Files)
 }
 
 func TestInstantiateCarriesTheInheritListWithoutSharingIt(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "backend: claude-code\n", "backend: claude-code\ninherit: [settings, memory]\n", 1))
+	r, err := parse(t, strings.Replace(validLaunchYAML, "backend: claude-code\n", "backend: claude-code\ninherit: [settings, memory]\n", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -104,7 +104,7 @@ func sh(t *testing.T, command string) string {
 func TestSubstitutedValuesReachTheShellAsOneLiteralWord(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "pwned")
 	nasty := "it's a dir; touch " + marker + " #"
-	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `printf '%s|%s|%s' {name} {tools} {workdir}`, 1))
+	r, err := parse(t, strings.Replace(validLaunchYAML, `run-agent --name {name} --allow {tools} --dir {workdir}`, `printf '%s|%s|%s' {name} {tools} {workdir}`, 1))
 	require.NoError(t, err)
 	r.LaunchTools = []string{"Bash(git diff:*)", "x'; touch " + marker + "; '"}
 
@@ -117,7 +117,7 @@ func TestSubstitutedValuesReachTheShellAsOneLiteralWord(t *testing.T) {
 }
 
 func TestShellVariablesAreLeftAlone(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `echo ${HOME} ${name} {name}`, 1))
+	r, err := parse(t, strings.Replace(validLaunchYAML, `run-agent --name {name} --allow {tools} --dir {workdir}`, `echo ${HOME} ${name} {name}`, 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -125,7 +125,7 @@ func TestShellVariablesAreLeftAlone(t *testing.T) {
 }
 
 func TestAdjacentPlaceholdersAreAllSubstituted(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `x{name}{workdir}{tools}y`, 1))
+	r, err := parse(t, strings.Replace(validLaunchYAML, `run-agent --name {name} --allow {tools} --dir {workdir}`, `x{name}{workdir}{tools}y`, 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -133,7 +133,7 @@ func TestAdjacentPlaceholdersAreAllSubstituted(t *testing.T) {
 }
 
 func TestSubstitutionIsSinglePass(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `echo {tools} {name}`, 1))
+	r, err := parse(t, strings.Replace(validLaunchYAML, `run-agent --name {name} --allow {tools} --dir {workdir}`, `echo {tools} {name}`, 1))
 	require.NoError(t, err)
 	r.LaunchTools = []string{"{name}"}
 	p, err := r.Instantiate("a", "/w", locate)
@@ -142,7 +142,7 @@ func TestSubstitutionIsSinglePass(t *testing.T) {
 }
 
 func TestTranscriptPathMayUsePlaceholdersUnquoted(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "transcript:\n", "transcript:\n  path: \"{workdir}/out-{name}\"\n", 1))
+	r, err := parse(t, strings.Replace(validLaunchYAML, "transcript:\n", "transcript:\n  path: \"{workdir}/out-{name}\"\n", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w x", nil)
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestTranscriptPathMayUsePlaceholdersUnquoted(t *testing.T) {
 }
 
 func TestNoTranscriptPathAndNoLocatorFailsAtSpawn(t *testing.T) {
-	r, err := parse(t, validRecipe)
+	r, err := parse(t, validLaunchYAML)
 	require.NoError(t, err, "the profile is fine; whether a backend can locate its transcript is known at spawn")
 	_, err = r.Instantiate("a", "/w", nil)
 	require.Error(t, err)
@@ -160,7 +160,7 @@ func TestNoTranscriptPathAndNoLocatorFailsAtSpawn(t *testing.T) {
 }
 
 func TestInstantiateHoldsTheProfileToTheUsualRules(t *testing.T) {
-	r, err := parse(t, validRecipe)
+	r, err := parse(t, validLaunchYAML)
 	require.NoError(t, err)
 	_, err = r.Instantiate("Bad Name", "/w", locate)
 	assert.Error(t, err, "an invalid agent name")
@@ -171,18 +171,18 @@ func TestInstantiateHoldsTheProfileToTheUsualRules(t *testing.T) {
 
 func TestLaunchProfileValidationAtLoad(t *testing.T) {
 	cases := map[string]string{
-		"profile name set":    strings.Replace(validRecipe, "backend: claude-code", "name: fixed\nbackend: claude-code", 1),
-		"profile workdir":     strings.Replace(validRecipe, "backend: claude-code", "workdir: /tmp/x\nbackend: claude-code", 1),
-		"unknown key":         validRecipe + "extra: 1\n",
-		"unknown field":       strings.Replace(validRecipe, "description:", "descr1ption:", 1),
-		"unknown placeholder": strings.Replace(validRecipe, "{workdir}", "{workdri}", 1),
-		"no backend":          strings.Replace(validRecipe, "backend: claude-code\n", "", 1),
-		"two sources":         strings.Replace(validRecipe, "workdir:\n", "workdir:\n  git:\n    url: https://example.com/x.git\n", 1),
-		"bad file path":       strings.Replace(validRecipe, "README.md: hello", "../escape: hello", 1),
-		"dash git url":        strings.Replace(strings.Replace(validRecipe, "  files:\n    README.md: hello\n", "  git:\n    url: --upload-pack=x\n", 1), "x", "x", 1),
-		"empty tool":          strings.Replace(validRecipe, "tools: [Read, Grep]", `tools: ["Read", ""]`, 1),
-		"tool with comma":     strings.Replace(validRecipe, "tools: [Read, Grep]", `tools: ["Read,Grep"]`, 1),
-		"tool with newline":   strings.Replace(validRecipe, "tools: [Read, Grep]", `tools: ["Read\nGrep"]`, 1),
+		"profile name set":    strings.Replace(validLaunchYAML, "backend: claude-code", "name: fixed\nbackend: claude-code", 1),
+		"profile workdir":     strings.Replace(validLaunchYAML, "backend: claude-code", "workdir: /tmp/x\nbackend: claude-code", 1),
+		"unknown key":         validLaunchYAML + "extra: 1\n",
+		"unknown field":       strings.Replace(validLaunchYAML, "description:", "descr1ption:", 1),
+		"unknown placeholder": strings.Replace(validLaunchYAML, "{workdir}", "{workdri}", 1),
+		"no backend":          strings.Replace(validLaunchYAML, "backend: claude-code\n", "", 1),
+		"two sources":         strings.Replace(validLaunchYAML, "workdir:\n", "workdir:\n  git:\n    url: https://example.com/x.git\n", 1),
+		"bad file path":       strings.Replace(validLaunchYAML, "README.md: hello", "../escape: hello", 1),
+		"dash git url":        strings.Replace(strings.Replace(validLaunchYAML, "  files:\n    README.md: hello\n", "  git:\n    url: --upload-pack=x\n", 1), "x", "x", 1),
+		"empty tool":          strings.Replace(validLaunchYAML, "tools: [Read, Grep]", `tools: ["Read", ""]`, 1),
+		"tool with comma":     strings.Replace(validLaunchYAML, "tools: [Read, Grep]", `tools: ["Read,Grep"]`, 1),
+		"tool with newline":   strings.Replace(validLaunchYAML, "tools: [Read, Grep]", `tools: ["Read\nGrep"]`, 1),
 	}
 	for name, content := range cases {
 		_, err := parse(t, content)
@@ -191,12 +191,12 @@ func TestLaunchProfileValidationAtLoad(t *testing.T) {
 }
 
 func TestEmptyFileSetIsAValidWorkdir(t *testing.T) {
-	_, err := parse(t, strings.Replace(validRecipe, "  files:\n    README.md: hello\n", "  files: {}\n", 1))
+	_, err := parse(t, strings.Replace(validLaunchYAML, "  files:\n    README.md: hello\n", "  files: {}\n", 1))
 	require.NoError(t, err)
 }
 
 func TestGitSourceIsParsed(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "  files:\n    README.md: hello\n", "  git:\n    url: https://example.com/x.git\n    ref: v1\n", 1))
+	r, err := parse(t, strings.Replace(validLaunchYAML, "  files:\n    README.md: hello\n", "  git:\n    url: https://example.com/x.git\n    ref: v1\n", 1))
 	require.NoError(t, err)
 	src := r.Source()
 	require.NotNil(t, src.Git)
@@ -213,8 +213,8 @@ func TestLoadDirOnAMissingDirIsEmpty(t *testing.T) {
 
 func TestABadLaunchProfileIsLeftOutAndTheOthersLoad(t *testing.T) {
 	dir := t.TempDir()
-	writeRecipe(t, dir, "researcher", validRecipe)
-	writeRecipe(t, dir, "broken", "name: broken\n")
+	writeLaunchYAML(t, dir, "researcher", validLaunchYAML)
+	writeLaunchYAML(t, dir, "broken", "name: broken\n")
 	s, err := LoadDir(dir)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"researcher"}, s.Names())
@@ -227,7 +227,7 @@ func TestABadLaunchProfileIsLeftOutAndTheOthersLoad(t *testing.T) {
 
 func TestALoadWithNothingLeftOutHasNoError(t *testing.T) {
 	dir := t.TempDir()
-	writeRecipe(t, dir, "researcher", validRecipe)
+	writeLaunchYAML(t, dir, "researcher", validLaunchYAML)
 	s, err := LoadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, s.Failed())
@@ -236,9 +236,9 @@ func TestALoadWithNothingLeftOutHasNoError(t *testing.T) {
 
 func TestDropLeavesOutTheLaunchProfilesACheckRefuses(t *testing.T) {
 	dir := t.TempDir()
-	writeRecipe(t, dir, "researcher", validRecipe)
-	writer := strings.Replace(validRecipe, "name: researcher", "name: writer", 1)
-	writeRecipe(t, dir, "writer", strings.Replace(writer, "tags: [research]", "tags: [write]", 1))
+	writeLaunchYAML(t, dir, "researcher", validLaunchYAML)
+	writer := strings.Replace(validLaunchYAML, "name: researcher", "name: writer", 1)
+	writeLaunchYAML(t, dir, "writer", strings.Replace(writer, "tags: [research]", "tags: [write]", 1))
 	s, err := LoadDir(dir)
 	require.NoError(t, err)
 	s.Drop(func(p core.Profile) error {
@@ -257,8 +257,8 @@ func TestDropLeavesOutTheLaunchProfilesACheckRefuses(t *testing.T) {
 	assert.Equal(t, filepath.Join(dir, "writer.yaml")+": cannot run here", f[0].Err.Error())
 }
 
-func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "description:", "levels:\n  message: 2\ndescription:", 1))
+func TestInstantiateDoesNotShareLevelsWithTheLaunchProfile(t *testing.T) {
+	r, err := parse(t, strings.Replace(validLaunchYAML, "description:", "levels:\n  message: 2\ndescription:", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -272,13 +272,13 @@ func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {
 
 func TestLaunchProfileCannotSupplyTagsOrNestAnotherProfile(t *testing.T) {
 	for _, field := range []string{"tags: [extra]", "profile: other", "name: other"} {
-		_, err := parse(t, validRecipe+field+"\n")
+		_, err := parse(t, validLaunchYAML+field+"\n")
 		require.Error(t, err)
 	}
 }
 
 func TestLaunchSettings(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "format: harness-jsonl", "format: harness-jsonl\n  path: '{workdir}/{name}.jsonl'", 1)+"levels:\n  message: 2\nbudget:\n  floor: 7\nmessage_prefix: channel\naccount: own\n")
+	r, err := parse(t, strings.Replace(validLaunchYAML, "format: harness-jsonl", "format: harness-jsonl\n  path: '{workdir}/{name}.jsonl'", 1)+"levels:\n  message: 2\nbudget:\n  floor: 7\nmessage_prefix: channel\naccount: own\n")
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -290,7 +290,7 @@ func TestLaunchSettings(t *testing.T) {
 	assert.Equal(t, "own", p.Account)
 }
 
-const compactRecipe = `backend: claude-code
+const compactLaunchProfile = `backend: claude-code
 startup:
   command: "run-agent --dir {workdir}"
   ready_pattern: "READY>"
@@ -310,22 +310,22 @@ compact_policy:
 
 func TestALaunchProfileCarriesACompactPolicyForItsSpawns(t *testing.T) {
 	how := "compact:\n    reader: claude-code\n    window: 200000\n    command: /compact"
-	r, err := parse(t, strings.Replace(compactRecipe, "%s", how, 1))
+	r, err := parse(t, strings.Replace(compactLaunchProfile, "%s", how, 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("r-1", "/w", nil)
 	require.NoError(t, err)
 	assert.Equal(t, core.CompactPolicy{OK: 60, Must: 85, Prep: "write your notes"}, p.CompactPolicy)
 	assert.Equal(t, 200000, p.Compact.Window)
 
-	_, err = parse(t, strings.Replace(compactRecipe, "%s", "", 1))
+	_, err = parse(t, strings.Replace(compactLaunchProfile, "%s", "", 1))
 	assert.ErrorContains(t, err, "the template cannot be compacted", "refused when the profile is accepted")
 }
 
 func TestALaunchProfilesInstructionsFileIsInsideItsWorkdir(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1))
+	r, err := parse(t, strings.Replace(validLaunchYAML, "backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1))
 	require.NoError(t, err)
 	assert.Equal(t, "CLAUDE.md", r.Instructions)
-	_, err = parse(t, strings.Replace(validRecipe, "backend: claude-code\n", "backend: claude-code\ninstructions: ../CLAUDE.md\n", 1))
+	_, err = parse(t, strings.Replace(validLaunchYAML, "backend: claude-code\n", "backend: claude-code\ninstructions: ../CLAUDE.md\n", 1))
 	assert.ErrorContains(t, err, "must be a file inside the working directory")
 }
 
@@ -348,7 +348,7 @@ workdir:
 func TestInstantiateDoesNotShareToolLists(t *testing.T) {
 	for _, form := range []string{"keep", "disable"} {
 		t.Run(form, func(t *testing.T) {
-			spec := strings.Replace(validRecipe, "tools: [Read, Grep]\n", "tools:\n  "+form+": [Read]\n", 1)
+			spec := strings.Replace(validLaunchYAML, "tools: [Read, Grep]\n", "tools:\n  "+form+": [Read]\n", 1)
 			r, err := parse(t, spec)
 			require.NoError(t, err)
 			a, err := r.Instantiate("a", "/a", locate)

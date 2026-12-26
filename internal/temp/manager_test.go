@@ -28,7 +28,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
-const recipeYAML = `description: reads and reports
+const launchYAML = `description: reads and reports
 backend: claude-code
 startup:
   command: "run-agent --name {name}"
@@ -231,7 +231,7 @@ func dirs(t *testing.T, dir string) []string {
 // Spawn ---------------------------------------------------------------
 
 func TestSpawnCreatesARegisteredBoundLaunchedAgentInItsOwnWorkdir(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
 
 	assert.Equal(t, "tmp-a", p.Name)
@@ -252,7 +252,7 @@ func TestSpawnCreatesARegisteredBoundLaunchedAgentInItsOwnWorkdir(t *testing.T) 
 }
 
 func TestSpawnGeneratesANameWhenNoneIsGiven(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	a, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
 	require.NoError(t, err)
 	b, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
@@ -265,7 +265,7 @@ func TestSpawnGeneratesANameWhenNoneIsGiven(t *testing.T) {
 }
 
 func TestSpawnOfAnUnknownLaunchProfileCreatesNothing(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "nope", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrNoProfile)
 	assert.Empty(t, dirs(t, e.prov.Root))
@@ -279,7 +279,7 @@ func TestSpawnSeesALaunchProfileInstalledAfterTheNodeStarted(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoProfile)
 
 	rdir := filepath.Join(filepath.Dir(e.prov.Root), "profiles")
-	require.NoError(t, os.WriteFile(filepath.Join(rdir, "researcher.yaml"), []byte(recipeYAML), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "researcher.yaml"), []byte(launchYAML), 0o600))
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
 	require.NoError(t, err)
 }
@@ -300,7 +300,7 @@ func TestSpawnChannelChoice(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.channels.names = c.names })
+			e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.channels.names = c.names })
 			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Channel: c.want, Requester: access.Operator})
 			if c.wantErr {
 				require.ErrorIs(t, err, ErrBadRequest)
@@ -315,7 +315,7 @@ func TestSpawnChannelChoice(t *testing.T) {
 }
 
 func TestSpawnRefusesABadName(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	for _, name := range []string{"Bad", "a/b", "../x", "a b"} {
 		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: name, Requester: access.Operator})
 		require.ErrorIs(t, err, ErrBadRequest, name)
@@ -324,7 +324,7 @@ func TestSpawnRefusesABadName(t *testing.T) {
 }
 
 func TestSpawnOverAConfiguredAgentsNameChangesNothing(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	// boss is the configured agent newEnv adds
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "boss", Requester: access.Operator})
 	require.ErrorIs(t, err, registry.ErrDuplicate)
@@ -337,7 +337,7 @@ func TestSpawnOverAConfiguredAgentsNameChangesNothing(t *testing.T) {
 }
 
 func TestSpawnOverALiveTemporaryAgentLeavesItAlone(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	first := e.spawn(t, "tmp-a")
 	require.NoError(t, os.WriteFile(filepath.Join(first.Workdir, "work.txt"), []byte("mine"), 0o600))
 
@@ -348,7 +348,7 @@ func TestSpawnOverALiveTemporaryAgentLeavesItAlone(t *testing.T) {
 }
 
 func TestSpawnLaunchFailureUndoesEverything(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.starter.fail = errors.New("tmux broke") })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.starter.fail = errors.New("tmux broke") })
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 
@@ -363,7 +363,7 @@ func TestSpawnLaunchFailureUndoesEverything(t *testing.T) {
 
 func TestSpawnThatNeverBecomesReadyKeepsTheAgentForTheOperator(t *testing.T) {
 	notReady := &control.ReadinessError{Agent: "tmp-a", Timeout: time.Second}
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.starter.fail = notReady })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.starter.fail = notReady })
 
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
@@ -378,7 +378,7 @@ func TestSpawnThatNeverBecomesReadyKeepsTheAgentForTheOperator(t *testing.T) {
 }
 
 func TestSpawnWithNoWayToLocateTheTranscriptUndoesTheWorkdir(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Locate = func(string, core.Profile) (string, bool) { return "", false }
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
@@ -388,7 +388,7 @@ func TestSpawnWithNoWayToLocateTheTranscriptUndoesTheWorkdir(t *testing.T) {
 }
 
 func TestAnAgentCannotSpawnByDefault(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.Empty(t, e.gate.got, "the gate is not even asked: access said no first")
@@ -400,7 +400,7 @@ func TestAnAgentCannotSpawnByDefault(t *testing.T) {
 }
 
 func TestAnAgentSpawnPassesAccessThenTheGate(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 
@@ -414,7 +414,7 @@ func TestAnAgentSpawnPassesAccessThenTheGate(t *testing.T) {
 }
 
 func TestAGateDenialStopsAnAgentSpawn(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
@@ -425,7 +425,7 @@ func TestAGateDenialStopsAnAgentSpawn(t *testing.T) {
 }
 
 func TestNoGateMeansNoAgentRequestGoesThrough(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 	e.m.Gate = nil
@@ -435,7 +435,7 @@ func TestNoGateMeansNoAgentRequestGoesThrough(t *testing.T) {
 }
 
 func TestNoGateStillLetsTheOperatorSpawn(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Gate = nil
 	e.spawn(t, "a")
 	assert.Len(t, e.reg.Temps(), 1)
@@ -444,7 +444,7 @@ func TestNoGateStillLetsTheOperatorSpawn(t *testing.T) {
 // Kill ----------------------------------------------------------------
 
 func TestKillStopsThenHarvestsThenDestroysThenUnregisters(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
 	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "result.txt"), []byte("the answer"), 0o600))
 
@@ -478,7 +478,7 @@ func TestKillStopsThenHarvestsThenDestroysThenUnregisters(t *testing.T) {
 }
 
 func TestKillReportsTheHarvestToWhoeverAsked(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "tmp-a")
 	res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
 	require.NoError(t, err)
@@ -490,7 +490,7 @@ func TestKillReportsTheHarvestToWhoeverAsked(t *testing.T) {
 }
 
 func TestKillOfAnUnknownOrConfiguredAgentTouchesNothing(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	// boss is the configured agent newEnv adds
 
 	for _, name := range []string{"missing", "boss", ""} {
@@ -503,7 +503,7 @@ func TestKillOfAnUnknownOrConfiguredAgentTouchesNothing(t *testing.T) {
 }
 
 func TestAFailedStopDestroysNothing(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
 	e.plane.fail = errors.New("tmux says no")
 
@@ -522,7 +522,7 @@ func TestAFailedHarvestKeepsEverythingAndTheKillCanBeRetried(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read anything")
 	}
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
 	locked := filepath.Join(p.Workdir, "locked")
 	require.NoError(t, os.WriteFile(locked, []byte("x"), 0o000))
@@ -547,7 +547,7 @@ func TestAFailedHarvestKeepsEverythingAndTheKillCanBeRetried(t *testing.T) {
 }
 
 func TestAnIncompleteHarvestKeepsTheWorkdirAndSaysWhere(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) {
 		e.store = harvest.New(filepath.Join(filepath.Dir(e.prov.Root), "harvest"), nil, harvest.WithLimits(1, 1<<20))
 	})
 	p := e.spawn(t, "tmp-a")
@@ -571,7 +571,7 @@ func TestAnIncompleteHarvestKeepsTheWorkdirAndSaysWhere(t *testing.T) {
 }
 
 func TestAnAgentKillIsDeniedByDefaultAndLooksLikeNoSuchAgent(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
 
 	_, denied := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Agent("boss")})
@@ -588,7 +588,7 @@ func TestAnAgentKillIsDeniedByDefaultAndLooksLikeNoSuchAgent(t *testing.T) {
 }
 
 func TestAnAgentKillThatAccessAllowsStillNeedsTheGate(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = allowAgents{}
 	p := e.spawn(t, "tmp-a")
 
@@ -606,7 +606,7 @@ func TestAnAgentKillThatAccessAllowsStillNeedsTheGate(t *testing.T) {
 }
 
 func TestAnApprovedAgentKillHarvestsAndTellsTheAgent(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	e.spawn(t, "tmp-a")
 
@@ -621,7 +621,7 @@ func TestAnApprovedAgentKillHarvestsAndTellsTheAgent(t *testing.T) {
 }
 
 func TestTwoKillsOfOneAgentHarvestOnce(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "tmp-a")
 
 	var wg sync.WaitGroup
@@ -656,7 +656,7 @@ func countNil(errs []error) int {
 }
 
 func TestAKilledNameCanBeSpawnedAgain(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "tmp-a")
 	first, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
 	require.NoError(t, err)
@@ -669,7 +669,7 @@ func TestAKilledNameCanBeSpawnedAgain(t *testing.T) {
 // List ----------------------------------------------------------------
 
 func TestListShowsTheFlagAndNeverKills(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "b")
 	e.spawn(t, "a")
 
@@ -696,7 +696,7 @@ func TestListShowsTheFlagAndNeverKills(t *testing.T) {
 }
 
 func TestListUsesConfiguredThresholds(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	th := registry.Thresholds{UnusedAfter: time.Minute, IdleAfter: time.Minute}
 	e.m.Thresholds = func() registry.Thresholds { return th }
 	e.spawn(t, "a")
@@ -707,7 +707,7 @@ func TestListUsesConfiguredThresholds(t *testing.T) {
 }
 
 func TestSpawnRefusesAProfileTheNodeCannotRunBeforeStartingAnything(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Check = func(p core.Profile) error { return errors.New("no reader for " + p.Transcript.Format) }
 
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Operator})
@@ -719,7 +719,7 @@ func TestSpawnRefusesAProfileTheNodeCannotRunBeforeStartingAnything(t *testing.T
 }
 
 func TestAnUnknownLaunchProfileLooksLikeADeniedOneToAnyoneButTheOperator(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = allowAgents{}
 	e.gate.allow = true
 
@@ -735,7 +735,7 @@ func TestAnUnknownLaunchProfileLooksLikeADeniedOneToAnyoneButTheOperator(t *test
 }
 
 func TestSpawnRefusesTheNamesPaoSpeaksAsAndItsCommandWords(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	for _, name := range append(slices.Clone(core.ReservedNames), core.CommandWords...) {
 		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: name, Requester: access.Operator})
 		require.ErrorIs(t, err, ErrBadRequest, name)
@@ -745,7 +745,7 @@ func TestSpawnRefusesTheNamesPaoSpeaksAsAndItsCommandWords(t *testing.T) {
 }
 
 func TestAnUnauthorizedAgentRequestIsStillRefused(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrNotFound)
 	e.spawn(t, "b")
@@ -754,7 +754,7 @@ func TestAnUnauthorizedAgentRequestIsStillRefused(t *testing.T) {
 }
 
 func TestNoReportLeavesTheReportToTheCaller(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "a")
 	res, err := e.m.Kill(context.Background(), KillRequest{Name: "a", Requester: access.Operator, NoReport: true})
 	require.NoError(t, err)
@@ -780,7 +780,7 @@ func agentTag(who access.Subject, tag string) access.Grant {
 }
 
 func TestASpawnCarriesTheLaunchProfilesTagsAndTheExtraOnesEachOnce(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research"), agentTag(access.Operator, "night")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night", "research", "night"}, Requester: access.Operator})
 	require.NoError(t, err)
@@ -798,7 +798,7 @@ func TestAnExtraTagMustBeOneTheRequesterHoldsByTag(t *testing.T) {
 		"another's tag":          {agentTag(boss, "research"), agentTag(access.Agent("other"), "night")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+			e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 			e.m.Auth = access.Matrix{Grants: grants}
 			e.m.Carries = carrying("boss", "research", "night")
 			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night"}, Requester: boss})
@@ -812,7 +812,7 @@ func TestAnExtraTagMustBeOneTheRequesterHoldsByTag(t *testing.T) {
 
 func TestAnExtraTagIsAskedOfTheGateWithTheSpawn(t *testing.T) {
 	boss := access.Agent("boss")
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}}
 	e.m.Carries = carrying("boss", "research", "night")
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night", "research"}, Requester: boss})
@@ -823,7 +823,7 @@ func TestAnExtraTagIsAskedOfTheGateWithTheSpawn(t *testing.T) {
 }
 
 func TestTheLaunchProfilesOwnTagNeedsNoMoreThanTheSpawnDoes(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
 	require.NoError(t, err)
@@ -833,7 +833,7 @@ func TestTheLaunchProfilesOwnTagNeedsNoMoreThanTheSpawnDoes(t *testing.T) {
 // TestTheOperatorHoldsEveryTagItLaunchesWith pins ADR-0068 point 4: holding
 // is about giving, and the operator holds every tag, granted or not.
 func TestTheOperatorHoldsEveryTagItLaunchesWith(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = access.Matrix{Grants: grantsOf{}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator})
 	require.NoError(t, err, "no grant on research or night, and the operator still launches with both")
@@ -842,7 +842,7 @@ func TestTheOperatorHoldsEveryTagItLaunchesWith(t *testing.T) {
 
 func TestAMalformedTagIsABadRequest(t *testing.T) {
 	for _, tag := range []string{"", "two words", "tab\there", "line\n"} {
-		e := newEnv(t, map[string]string{"researcher": recipeYAML})
+		e := newEnv(t, map[string]string{"researcher": launchYAML})
 		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{tag}, Requester: access.Operator})
 		require.ErrorIs(t, err, ErrBadRequest, "%q", tag)
 		assert.Empty(t, e.reg.Temps())
@@ -853,7 +853,7 @@ func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
 	pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"),
 		gate.Rule{Tool: "pao." + string(access.Spawn), Match: `"agent":"forbidden"`, Effect: gate.EffectDeny})
 	require.NoError(t, err)
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	// No asker: the operator is never asked, so a question would fail the test.
 	e.m.Gate = &gate.Gate{Policy: pol}
 
@@ -867,7 +867,7 @@ func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
 }
 
 func TestAKillEndsTheAgentsRunsAfterItStopsAndBeforeTheHarvestTakesTheirOutput(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
 	stopped := false
 	e.plane.atKill = func(core.Profile) { stopped = true }
@@ -898,7 +898,7 @@ func TestCarryingATagNeverLetsAnAgentPutItOnAnother(t *testing.T) {
 		}
 		return nil
 	}
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research")}, Carries: carries}
 	e.m.Carries = carries
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
@@ -928,7 +928,7 @@ func TestAnAgentLaunchesOnlyWithTagsItCarriesAndIsGranted(t *testing.T) {
 		"one held tag for a profile with another": {grantsOf{agentTag(boss, "night")}, []string{"night"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+			e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 			e.m.Auth = access.Matrix{Grants: c.grants}
 			e.m.Carries = carrying("boss", c.carries...)
 			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: append(c.extra, "research"), Requester: boss})
@@ -953,7 +953,7 @@ func carrying(agent string, tags ...string) func(string) []string {
 // a profile of two tags: holding one of them once let the whole profile through.
 func TestOneHeldLaunchProfileTagNeverStandsInForTheOthers(t *testing.T) {
 	boss := access.Agent("boss")
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research")}}
 	e.m.Carries = carrying("boss", "research", "night")
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research", "night"}, Requester: boss})
@@ -969,7 +969,7 @@ func TestOneHeldLaunchProfileTagNeverStandsInForTheOthers(t *testing.T) {
 // User (ADR-0078) -----------------------------------------------------
 
 func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	spawn := func(name, user string) (core.Profile, error) {
 		return e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: name, User: user, Requester: access.Operator})
 	}
@@ -1004,7 +1004,7 @@ func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *te
 }
 
 func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 	e.gate.allow = true
@@ -1079,7 +1079,7 @@ func answering(e *env) *fakeAnswerer {
 }
 
 func TestTheOperatorsLaunchOntoAChatChannelAnswersThereAndKillReleasesIt(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	a := answering(e)
 
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
@@ -1099,7 +1099,7 @@ func TestTheOperatorsLaunchOntoAChatChannelAnswersThereAndKillReleasesIt(t *test
 }
 
 func TestALaunchOntoTheLocalChannelIsOutputOnly(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	a := answering(e)
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "local", Requester: access.Operator})
 	require.NoError(t, err)
@@ -1116,7 +1116,7 @@ func TestALaunchTheChannelRefusesMakesNothing(t *testing.T) {
 		"has an agent":           func(a *fakeAnswerer) { a.held["chat"] = "bee" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, map[string]string{"researcher": recipeYAML})
+			e := newEnv(t, map[string]string{"researcher": launchYAML})
 			a := answering(e)
 			setup(a)
 			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
@@ -1129,7 +1129,7 @@ func TestALaunchTheChannelRefusesMakesNothing(t *testing.T) {
 }
 
 func TestATakeOverIsPassedOn(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	a := answering(e)
 	a.held["chat"] = "bee"
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", TakeOver: true, Requester: access.Operator})
@@ -1139,7 +1139,7 @@ func TestATakeOverIsPassedOn(t *testing.T) {
 }
 
 func TestAnAnswerThatFailsTakesTheLaunchBack(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	a := answering(e)
 	a.answerErr = errors.New("disk full")
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
@@ -1151,7 +1151,7 @@ func TestAnAnswerThatFailsTakesTheLaunchBack(t *testing.T) {
 }
 
 func TestALaunchThatFailsGivesItsChannelBack(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.starter.fail = errors.New("no backend") })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.starter.fail = errors.New("no backend") })
 	a := answering(e)
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
 	require.Error(t, err)
@@ -1166,7 +1166,7 @@ func TestOnlyTheOperatorsOwnLaunchAnswers(t *testing.T) {
 	}
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+			e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 			e.m.Auth = allowAgents{}
 			e.m.Carries = carrying("boss", "research")
 			a := answering(e)
@@ -1184,7 +1184,7 @@ func TestOnlyTheOperatorsOwnLaunchAnswers(t *testing.T) {
 // The operator's end without collecting stops, then removes the workdir with
 // nothing kept, then unregisters (ADR-0092).
 func TestAnEndWithoutCollectingKeepsNothing(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
 	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "result.txt"), []byte("looked up"), 0o600))
 
@@ -1207,7 +1207,7 @@ func TestAnEndWithoutCollectingKeepsNothing(t *testing.T) {
 // Only the operator may end an agent without collecting: an agent access and
 // the gate would let kill it still cannot, and nothing is touched.
 func TestOnlyTheOperatorMayEndWithoutCollecting(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	p := e.spawn(t, "tmp-a")
 
@@ -1227,7 +1227,7 @@ func TestAnEndWithoutCollectingKeepsAWorkdirItCannotRemove(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can remove anything")
 	}
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
 	locked := filepath.Join(p.Workdir, "locked")
 	require.NoError(t, os.Mkdir(locked, 0o700))
@@ -1245,7 +1245,7 @@ func TestAnEndWithoutCollectingKeepsAWorkdirItCannotRemove(t *testing.T) {
 }
 
 func TestOnlyTheOperatorGivesAnAgentATagCarryingAuto(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research", "fast", "slow")
 	e.m.Loosens = func(tags []string) (string, bool) {
@@ -1272,7 +1272,7 @@ func TestOnlyTheOperatorGivesAnAgentATagCarryingAuto(t *testing.T) {
 }
 
 func TestOnlyTheOperatorLaunchesAnAgentInAutoMode(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 	ctx := context.Background()
@@ -1300,7 +1300,7 @@ func TestOnlyTheOperatorLaunchesAnAgentInAutoMode(t *testing.T) {
 // reviewRepo is a repository whose only commit with pr.txt is a pull
 // request's head, on no branch, as a code host serves a fork's; and a profile
 // that clones it.
-func reviewRepo(t *testing.T) (repo, recipeBody string) {
+func reviewRepo(t *testing.T) (repo, profileBody string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
@@ -1322,7 +1322,7 @@ func reviewRepo(t *testing.T) (repo, recipeBody string) {
 	git("update-ref", "refs/pull/7/head", "HEAD")
 	git("checkout", "-q", "main")
 	git("branch", "-q", "-D", "fork")
-	body := strings.Replace(recipeYAML, "name: researcher", "name: reviewer", 1)
+	body := strings.Replace(launchYAML, "name: researcher", "name: reviewer", 1)
 	body = strings.Replace(body, "workdir:\n  files:\n    README.md: hello\n", "workdir:\n  git:\n    url: "+repo+"\n    dir: repo\n", 1)
 	return repo, body
 }
@@ -1330,7 +1330,7 @@ func reviewRepo(t *testing.T) (repo, recipeBody string) {
 func TestALaunchChecksOutARefOfItsLaunchProfilesRepository(t *testing.T) {
 	_, body := reviewRepo(t)
 	nodir := strings.Replace(strings.Replace(body, "    dir: repo\n", "", 1), "name: reviewer", "name: nodir", 1)
-	e := newEnv(t, map[string]string{"reviewer": body, "researcher": recipeYAML, "nodir": nodir}, func(e *env) { e.prov.AllowLocal = true; e.gate.allow = true })
+	e := newEnv(t, map[string]string{"reviewer": body, "researcher": launchYAML, "nodir": nodir}, func(e *env) { e.prov.AllowLocal = true; e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 	ctx := context.Background()
@@ -1376,7 +1376,7 @@ func TestALaunchChecksOutARefOfItsLaunchProfilesRepository(t *testing.T) {
 }
 
 func TestABrokenLaunchProfileFileDoesNotStopASpawnFromAnother(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML, "broken": "name: broken\nprofile: {}\n"})
+	e := newEnv(t, map[string]string{"researcher": launchYAML, "broken": "name: broken\nprofile: {}\n"})
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
 	require.NoError(t, err)
 
@@ -1391,7 +1391,7 @@ func TestABrokenLaunchProfileFileDoesNotStopASpawnFromAnother(t *testing.T) {
 }
 
 func TestSpawnRechecksAfterProvisioning(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	checks := 0
 	e.m.Check = func(p core.Profile) error {
 		checks++
@@ -1423,7 +1423,7 @@ func TestKillKeepsTheTranscriptWhetherItIsAFileOrADirectoryOfSessions(t *testing
 		"a directory of sessions": {sessions, "located\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, map[string]string{"researcher": recipeYAML})
+			e := newEnv(t, map[string]string{"researcher": launchYAML})
 			e.spawn(t, "tmp-a")
 			e.m.Transcript = func(_ core.Profile, path string) (string, error) { return mirror.LocateFor(path, nil) }
 			res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator, Transcript: tc.path})
@@ -1437,7 +1437,7 @@ func TestKillKeepsTheTranscriptWhetherItIsAFileOrADirectoryOfSessions(t *testing
 }
 
 func TestKillSaysWhenTheTranscriptCouldNotBeKept(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "tmp-a")
 	e.m.Transcript = func(_ core.Profile, path string) (string, error) { return mirror.LocateFor(path, nil) }
 	res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator, Transcript: filepath.Join(t.TempDir(), "missing")})
@@ -1453,7 +1453,7 @@ func TestKillSaysWhenTheTranscriptCouldNotBeKept(t *testing.T) {
 // absent from the node configuration's tags registry is refused by name,
 // before any agent is made.
 func TestSpawnRefusesATagTheRegistryDoesNotDefine(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Undefined = func(tags []string) (string, bool) {
 		for _, tag := range tags {
 			if tag != "reports" {

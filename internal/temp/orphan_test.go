@@ -30,7 +30,7 @@ func liveSessions(names ...string) func(context.Context) ([]string, error) {
 }
 
 func TestANameARestartLeftAWorkdirForIsSpawnedAgainAfterItIsHarvested(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Sessions = liveSessions("boss")
 	leftover(t, e, "test")
 
@@ -50,7 +50,7 @@ func TestANameARestartLeftAWorkdirForIsSpawnedAgainAfterItIsHarvested(t *testing
 }
 
 func TestAWorkdirASessionStillRunsInIsNotReclaimed(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Sessions = liveSessions("test")
 	dir := leftover(t, e, "test")
 
@@ -65,7 +65,7 @@ func TestAWorkdirASessionStillRunsInIsNotReclaimed(t *testing.T) {
 }
 
 func TestAKnownAgentsWorkdirIsNeverReclaimed(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "tmp-a")
 	reclaimed, err := e.m.reclaim(context.Background(), "tmp-a")
 	require.NoError(t, err)
@@ -79,7 +79,7 @@ func TestAKnownAgentsWorkdirIsNeverReclaimed(t *testing.T) {
 }
 
 func TestAWorkdirHarvestedOnlyInPartIsKept(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Harvests = harvest.New(filepath.Join(t.TempDir(), "h"), nil, harvest.WithLimits(1, 4))
 	dir := leftover(t, e, "test")
 
@@ -91,7 +91,7 @@ func TestAWorkdirHarvestedOnlyInPartIsKept(t *testing.T) {
 }
 
 func TestAtStartEveryWorkdirNoAgentOrSessionHoldsIsReclaimed(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Sessions = liveSessions("busy")
 	leftover(t, e, "gone")
 	leftover(t, e, "busy")
@@ -109,7 +109,7 @@ func TestAtStartEveryWorkdirNoAgentOrSessionHoldsIsReclaimed(t *testing.T) {
 }
 
 func TestAtStartANodeWithNoWorkdirsHasNothingToReclaim(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.ReclaimOrphans(context.Background())
 	assert.Empty(t, dirs(t, e.prov.Root))
 }
@@ -128,7 +128,7 @@ func (s *sessions) list(context.Context) ([]string, error) {
 }
 
 func TestTheOperatorEndsATemporaryAgentARestartLeftRunningAndItIsHarvested(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	ss := &sessions{live: map[string]bool{"test": true}}
 	e.m.Sessions = ss.list
 	e.plane.atKill = func(p core.Profile) { ss.live[p.Name] = false }
@@ -147,7 +147,7 @@ func TestTheOperatorEndsATemporaryAgentARestartLeftRunningAndItIsHarvested(t *te
 }
 
 func TestOnlyTheOperatorEndsATemporaryAgentARestartLeftAndOnlyOneWithAWorkdir(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	ss := &sessions{live: map[string]bool{"test": true, "stray": true}}
 	e.m.Sessions = ss.list
 	dir := leftover(t, e, "test")
@@ -162,7 +162,7 @@ func TestOnlyTheOperatorEndsATemporaryAgentARestartLeftAndOnlyOneWithAWorkdir(t 
 }
 
 func TestTheOperatorsKillClearsAWorkdirWhoseSessionIsAlreadyGone(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Sessions = liveSessions()
 	dir := leftover(t, e, "test")
 	res, err := e.m.Kill(context.Background(), KillRequest{Name: "test", Requester: access.Operator})
@@ -173,7 +173,7 @@ func TestTheOperatorsKillClearsAWorkdirWhoseSessionIsAlreadyGone(t *testing.T) {
 }
 
 func TestTheTemporaryAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Sessions = liveSessions("busy")
 	leftover(t, e, "gone")
 	leftover(t, e, "busy")
@@ -186,7 +186,7 @@ func TestTheTemporaryAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T)
 // The operator may end an agent a restart left without collecting it: its
 // session is stopped and its workdir removed, with nothing kept (ADR-0092).
 func TestTheOperatorEndsALeftAgentWithoutCollecting(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Sessions = liveSessions("test")
 	dir := leftover(t, e, "test")
 
@@ -207,7 +207,7 @@ func TestTheOperatorEndsALeftAgentWithoutCollecting(t *testing.T) {
 }
 
 func TestRefusedSpawnPreservesPriorWorkdir(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	dir := leftover(t, e, "test")
 	e.m.Check = func(p core.Profile) error {
 		require.Equal(t, "carol", p.User)
@@ -231,7 +231,7 @@ func TestRefusedSpawnPreservesPriorWorkdir(t *testing.T) {
 // A session found at start that pao could not take back is listed, whether or
 // not it has a workdir of pao's, and the operator ends it from the list.
 func TestASessionARestartCouldNotTakeBackIsListedAndEnded(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	ss := &sessions{live: map[string]bool{"stray": true, "boss": true}}
 	e.m.Sessions = ss.list
 	e.m.Leave(map[string]string{"stray": ReasonNoRecord, "boss": ReasonNotVerified})
@@ -267,7 +267,7 @@ func TestASessionARestartCouldNotTakeBackIsListedAndEnded(t *testing.T) {
 // A left session of a registered agent that has been started again is the
 // agent's own, not a leftover.
 func TestARunningAgentIsNotListedAsLeft(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Sessions = liveSessions("boss")
 	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
 	require.NoError(t, e.reg.SetState("boss", core.Running))
@@ -279,7 +279,7 @@ func TestARunningAgentIsNotListedAsLeft(t *testing.T) {
 // A leftover is not acted on once its agent runs again, even when the list was
 // not refreshed in between: the session then is a new one, not the one left.
 func TestAStaleLeftoverIsNotKilledAfterTheAgentRuns(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	ss := &sessions{live: map[string]bool{"boss": true}}
 	e.m.Sessions = ss.list
 	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
@@ -295,7 +295,7 @@ func TestAStaleLeftoverIsNotKilledAfterTheAgentRuns(t *testing.T) {
 // established, so ending it with a harvest is refused, and the session is left
 // as it was; the current profile's directory is never harvested in its place.
 func TestALeftConfiguredSessionIsNotHarvestedFromTheCurrentWorkdir(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	ss := &sessions{live: map[string]bool{"boss": true}}
 	e.m.Sessions = ss.list
 	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
@@ -324,7 +324,7 @@ func TestALeftConfiguredSessionIsNotHarvestedFromTheCurrentWorkdir(t *testing.T)
 // a temporary workdir. The directory is left in place, and the report says so
 // rather than naming a removal failure or a path.
 func TestAnOwnerEndsALeftConfiguredSessionWithoutCollecting(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	ss := &sessions{live: map[string]bool{"boss": true}}
 	e.m.Sessions = ss.list

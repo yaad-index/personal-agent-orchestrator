@@ -75,7 +75,7 @@ func spawnTwo(t *testing.T, n *node) {
 }
 
 func TestEveryAgentIsStartedWithItsOwnTokenAndTheNodesAddressButNotTheOperatorsToken(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	spawnTwo(t, n)
 
 	a, b := agentToken(t, n, "tmp-a"), agentToken(t, n, "tmp-b")
@@ -93,7 +93,7 @@ func TestEveryAgentIsStartedWithItsOwnTokenAndTheNodesAddressButNotTheOperatorsT
 }
 
 func TestAnAgentsTokenIsTheAgentNotTheOperator(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	spawnTwo(t, n)
 	agent := mcpSession(t, n, agentToken(t, n, "tmp-a"))
 
@@ -119,7 +119,7 @@ func TestAnAgentsTokenIsTheAgentNotTheOperator(t *testing.T) {
 }
 
 func TestAnAgentSpeaksAsItselfOnceTheSeamAllowsIt(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{}, withAgentsAllowed)
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{}, withAgentsAllowed)
 	spawnTwo(t, n)
 	a := mcpSession(t, n, agentToken(t, n, "tmp-a"))
 
@@ -146,7 +146,7 @@ func TestAnAgentSpeaksAsItselfOnceTheSeamAllowsIt(t *testing.T) {
 }
 
 func TestAnAgentsKillOfAPeerWaitsForTheOperatorsAnswer(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{}, withAgentsAllowed)
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{}, withAgentsAllowed)
 	spawnTwo(t, n)
 	a := mcpSession(t, n, agentToken(t, n, "tmp-a"))
 
@@ -189,7 +189,7 @@ func TestAnAgentsKillOfAPeerWaitsForTheOperatorsAnswer(t *testing.T) {
 }
 
 func TestADeniedAgentKillKillsNothing(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{}, withAgentsAllowed)
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{}, withAgentsAllowed)
 	spawnTwo(t, n)
 	a := mcpSession(t, n, agentToken(t, n, "tmp-a"))
 
@@ -219,7 +219,7 @@ func TestADeniedAgentKillKillsNothing(t *testing.T) {
 }
 
 func TestATokenEndsWithItsAgentsSession(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	spawnTwo(t, n)
 	tokA := agentToken(t, n, "tmp-a")
 	tokB := agentToken(t, n, "tmp-b")
@@ -241,7 +241,7 @@ func TestATokenEndsWithItsAgentsSession(t *testing.T) {
 }
 
 func TestATokenStopsWorkingWhenItsSessionDiesEvenIfNobodyRevokedIt(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	spawnTwo(t, n)
 	tok := agentToken(t, n, "tmp-a")
 	require.Equal(t, http.StatusOK, mcpStatus(t, n.url, tok))
@@ -252,7 +252,7 @@ func TestATokenStopsWorkingWhenItsSessionDiesEvenIfNobodyRevokedIt(t *testing.T)
 }
 
 func TestTheOperatorsTokenStillWorksAndAnAgentsIsNotTheOperators(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	spawnTwo(t, n)
 	assert.Equal(t, http.StatusOK, mcpStatus(t, n.url, token))
 	assert.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, "PAO_AGENT_TOKEN"))
@@ -327,7 +327,7 @@ func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"),
 			[]byte(`[{"tool":"pao.route","effect":"allow"},{"tool":"pao.create_task","effect":"allow"},{"tool":"pao.spawn","effect":"allow"}]`), 0o600))

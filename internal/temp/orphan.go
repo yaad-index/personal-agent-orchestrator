@@ -451,7 +451,7 @@ func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 
 func (m *Manager) restoreLogin(rec *Record) error {
 	p := &rec.Profile
-	if !p.RecipeLogin {
+	if !p.ProvisionedLogin {
 		return nil
 	}
 	if !p.Provisioned || m.ResolveLogin == nil || m.ReleaseLogin == nil || p.Workdir != m.Workdirs.Dir(p.Name) {

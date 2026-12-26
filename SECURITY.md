@@ -131,7 +131,7 @@ from upstream MCP servers are resources of the same matrix: a subject is offered
 and can call, only the ones a grant reaches, one out of reach is answered as one
 that does not exist, and an agent's call is judged by the gate before pao makes
 it. A tag widens who reaches an agent, so a temporary agent can be given tags
-besides its recipe's at spawn only when the spawner's own tag scopes hold them.
+at spawn only when the spawner holds them.
 The operator is behind
 grants too: a new node's operator reaches no agent until it grants itself in
 (`pao access grant operator --tag <tag>`), though administering the grants, the

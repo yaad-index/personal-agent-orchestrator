@@ -6,19 +6,17 @@ import (
 	"net/url"
 )
 
-// LaunchProfileDetailJSON is one profile as the LaunchProfiles page shows it: the template
-// its agents run on, the tags they carry and what each tag grants, the tool
-// set, where their workdir comes from, and the temporary agents on this node
-// spawned from it now.
+// LaunchProfileDetailJSON describes runtime settings and the fresh workdir source.
 type LaunchProfileDetailJSON struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// File is the profile's file, relative to the launchProfiles directory.
-	File    string `json:"file"`
-	Backend string `json:"backend"`
-	// Account is the account a spawn draws on: the profile's own, or else its
-	// template's.
-	Account string `json:"account,omitempty"`
+	File         string `json:"file"`
+	Backend      string `json:"backend"`
+	Model        string `json:"model,omitempty"`
+	Account      string `json:"account,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+	ShareLogin   bool   `json:"share_login,omitempty"`
 	// Command is the startup command as written, its placeholders unexpanded.
 	Command string `json:"command"`
 	// Format is the transcript format; Transcript is its path as written, ""
@@ -27,19 +25,10 @@ type LaunchProfileDetailJSON struct {
 	Transcript string `json:"transcript,omitempty"`
 	// Tools is the profile's tool set, as the startup command gets it in
 	// {tools}.
-	Tools   []string                 `json:"tools"`
-	Tags    []LaunchProfileTagJSON   `json:"tags"`
+	Tools []string `json:"tools"`
+
 	Workdir LaunchProfileWorkdirJSON `json:"workdir"`
 	Agents  []string                 `json:"agents"`
-}
-
-// LaunchProfileTagJSON is a tag a profile's agents carry, with the tools and skills
-// its bundle gives. Bundle is false when no bundle is configured for it.
-type LaunchProfileTagJSON struct {
-	Name   string   `json:"name"`
-	Bundle bool     `json:"bundle"`
-	Tools  []string `json:"tools"`
-	Skills []string `json:"skills"`
 }
 
 // LaunchProfileWorkdirJSON is where a spawned agent's workdir comes from: a git
@@ -59,7 +48,7 @@ type LaunchProfileGitJSON struct {
 	Dir string `json:"dir,omitempty"`
 }
 
-// WithRecipe serves one profile at GET /v1/launch-profiles/{name}. get returns an
+// WithLaunchProfile serves one profile at GET /v1/launch-profiles/{name}. get returns an
 // error wrapping ErrNotFound for a profile the node does not have.
 func WithLaunchProfile(get func(name string) (LaunchProfileDetailJSON, error)) Option {
 	return func(s *Server) { s.launchProfile = get }

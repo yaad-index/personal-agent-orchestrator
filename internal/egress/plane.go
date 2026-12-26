@@ -257,7 +257,7 @@ func (e *Plane) Register(agent string) error {
 // is sandboxed behind its own proxy with a default-deny view of pao's home
 // (ADR-0130 point 3), but a configured agent whose own file sets unconfined,
 // which runs behind an open egress that only its https reaches, and is asked
-// as in ask mode in auto or skip mode. A recipe requiring settings refuses an
+// as in ask mode in auto or skip mode. A profile requiring settings refuses an
 // unconfined start. Where the node cannot sandbox, no other agent starts.
 func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string, error) {
 	command, env := start.Command, start.Env
@@ -718,7 +718,7 @@ func (e *Plane) PolicyCheck(agent string) func(backend.SystemPolicy) bool {
 }
 
 // Stage only in the new run directory. Keep an operator's project settings
-// in use, but cover settings from a recipe source for the entire session
+// in use, but cover settings from a profile source for the entire session
 // (ADR-0033). Registered tasks can be confined without homeView.
 func (e *Plane) placeSettings(spec *confine.Spec, p core.Profile, settings *backend.ProjectSettings, ms []config.Mount) (bool, error) {
 	dir := settings.Dir
@@ -762,14 +762,14 @@ func (e *Plane) placeSettings(spec *confine.Spec, p core.Profile, settings *back
 		}
 	}
 	spec.Places = append(spec.Places, confine.Place{From: from, At: at})
-	if p.Provisioned && len(settings.RecipeMasks) > 0 {
+	if p.Provisioned && len(settings.ProvisionedMasks) > 0 {
 		empty := filepath.Join(filepath.Dir(spec.Socket), "empty-settings")
 		if err := os.Mkdir(empty, 0700); err != nil {
 			return false, err
 		}
-		for i, name := range settings.RecipeMasks {
-			if !strings.HasPrefix(name, ".") || name == ".git" || name == dir || slices.Contains(settings.RecipeMasks[:i], name) {
-				return false, errors.New("invalid recipe settings mask")
+		for i, name := range settings.ProvisionedMasks {
+			if !strings.HasPrefix(name, ".") || name == ".git" || name == dir || slices.Contains(settings.ProvisionedMasks[:i], name) {
+				return false, errors.New("invalid profile settings mask")
 			}
 			target, err := settingsTarget(p.Workdir, name, ms)
 			if err != nil {
@@ -951,7 +951,7 @@ func linkShown(agent string, shown []backend.Shown) {
 	}
 }
 
-// InjectionCheck returns the credential conflict check for profiles and recipes.
+// InjectionCheck returns the credential conflict check for profiles.
 func InjectionCheck(loader config.Loader, o config.Orchestrator) func(core.Profile) error {
 	return func(p core.Profile) error {
 		rules := injectRules(o.Secrets)

@@ -22,9 +22,9 @@ export function rows(known: Tag[], mode: TagMode, kept: string[], added: string[
   const out: TagRow[] = [];
   const listed = new Set<string>();
   for (const t of known) {
-    if (mode === "held" && !t.held) continue;
+    if (mode === "held" && (!t.held || !t.registered)) continue;
     listed.add(t.name);
-    out.push({ name: t.name, note: mode === "held" && !t.carried ? "nothing here runs it" : "", warn: mode === "held" && !t.carried });
+    out.push({ name: t.name, note: "", warn: false });
   }
   for (const name of [...kept, ...added]) {
     if (listed.has(name)) continue;
@@ -33,6 +33,7 @@ export function rows(known: Tag[], mode: TagMode, kept: string[], added: string[
     let note = "";
     if (added.includes(name)) note = "new";
     else if (!t) note = "not known here";
+    else if (mode === "held" && !t.registered) note = "unregistered";
     else if (mode === "held" && !t.held) note = "you no longer hold it";
     out.push({ name, note, warn: note !== "" && note !== "new" });
   }

@@ -54,7 +54,7 @@ func memoryScope(p core.Profile, l backend.Launch) string {
 // extraction from the current thread before the private home goes away.
 func (Adapter) CheckMemoryMount(p core.Profile) error {
 	if p.Provisioned {
-		return errors.New("codex read-only recipes do not support memory mounts")
+		return errors.New("codex read-only profiles do not support memory mounts")
 	}
 	return nil
 }

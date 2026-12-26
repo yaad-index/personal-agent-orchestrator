@@ -234,7 +234,7 @@ func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -283,7 +283,7 @@ func TestATaskWhoseOwnerHoldsNoneOfItsTagsIsPausedAndNoOneOffIsSpawned(t *testin
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -329,7 +329,7 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -430,7 +430,7 @@ func TestASecretIsWipedWhenItsOneOffFailsToStart(t *testing.T) {
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		// A transcript format the node has no reader for: the spawn is refused
 		// after the secret was put in place.
-		body := strings.Replace(tempRecipe("@@SCRIPT@@", "broken", "READY>", "no-such-format"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(tempProfileYAML("@@SCRIPT@@", "broken", "READY>", "no-such-format"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -476,7 +476,7 @@ func TestAOneOffThatNeverBecomesReadyIsKilledWithNoReport(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(tempRecipe("@@SCRIPT@@", "stuck", "NEVER-READY>", "claude-code"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(tempProfileYAML("@@SCRIPT@@", "stuck", "NEVER-READY>", "claude-code"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "stuck.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
@@ -545,7 +545,7 @@ func TestATranscriptThatIsNotThereIsToldToTheOperator(t *testing.T) {
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		// No transcript path: the node locates it where the harness keeps one,
 		// under the home directory, where the fake agent never writes.
-		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		body = strings.Replace(body, "transcript:\n  path: \"{workdir}/t.jsonl\"\n", "transcript:\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
@@ -713,7 +713,7 @@ func TestATaskNoticeGoesIntoARunningOwnersSessionElseToTheOperators(t *testing.T
 
 func TestAOneOffIsChosenByItsLaunchProfilesOwnAccountAndBudget(t *testing.T) {
 	dir := t.TempDir()
-	body := goodRecipe("fake") + "account: own\nbudget:\n  floor: 12\n"
+	body := goodProfileYAML("fake") + "account: own\nbudget:\n  floor: 12\n"
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", "/bin/true")), 0o600))
 	o := taskOneOffs{mgr: &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return launch.LoadDir(dir) }}}
@@ -733,7 +733,7 @@ func TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		files := strings.Replace(goodRecipe("files"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		files := strings.Replace(goodProfileYAML("files"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		git := strings.Replace(strings.Replace(files, "name: files", "name: rev", 1), "workdir:\n  files:\n    README.md: hello\n", "workdir:\n  git:\n    url: https://127.0.0.1:1/x.git\n    dir: repo\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "files.yaml"), []byte(strings.ReplaceAll(files, "@@SCRIPT@@", script)), 0o600))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "rev.yaml"), []byte(strings.ReplaceAll(git, "@@SCRIPT@@", script)), 0o600))
@@ -775,7 +775,7 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "temp")
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0700))
-		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		// Only the profile has headroom, so boss cannot take its own task.
@@ -839,7 +839,7 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}

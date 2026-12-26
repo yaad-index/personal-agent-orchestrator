@@ -487,7 +487,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		prof.Mode = req.Mode
 	}
 	prof.User = user
-	if prof.RecipeLogin {
+	if prof.ProvisionedLogin {
 		if err := m.ResolveLogin(&prof); err != nil {
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 		}
@@ -512,7 +512,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			return core.Profile{}, fmt.Errorf("cleanup pending for %q", name)
 		}
 	}
-	if prof.RecipeLogin {
+	if prof.ProvisionedLogin {
 		if _, err := os.Lstat(prof.Transcript.Path); !errors.Is(err, os.ErrNotExist) {
 			return core.Profile{}, fmt.Errorf("private state for %q already exists or is inaccessible", name)
 		}
@@ -685,12 +685,12 @@ func (m *Manager) pickChannel(want string) (string, error) {
 	}
 }
 
-func generateName(recipeName string) (string, error) {
+func generateName(profileName string) (string, error) {
 	var b [3]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
-	return recipeName + "-" + hex.EncodeToString(b[:]), nil
+	return profileName + "-" + hex.EncodeToString(b[:]), nil
 }
 
 // Collect harvests a stopped agent the operator launched without ending it
@@ -907,7 +907,7 @@ func requestedTags(asked []string) ([]string, error) {
 // dropped is only logged: it names an agent with no session, so the next start
 // harvests what is left of it, or drops it when nothing is (ADR-0093).
 func (m *Manager) forget(name string) {
-	if rec, ok := m.Book.get(name); ok && rec.Profile.RecipeLogin {
+	if rec, ok := m.Book.get(name); ok && rec.Profile.ProvisionedLogin {
 		if !rec.Cleanup {
 			rec.Cleanup = true
 			if err := m.Book.put(rec); err != nil {

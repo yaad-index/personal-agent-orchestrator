@@ -19,7 +19,7 @@ var (
 )
 
 func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")

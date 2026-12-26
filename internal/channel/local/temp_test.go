@@ -30,16 +30,16 @@ type fakeTemp struct {
 	file      []byte
 	err       error
 
-	gotSpawn     [3]string
-	gotSeed      string
-	gotRecipe    string
-	gotTags      []string
-	gotUser      string
-	gotKill      string
-	gotNoCollect bool
-	gotCollect   string
-	gotID        string
-	gotPath      string
+	gotSpawn         [3]string
+	gotSeed          string
+	gotLaunchProfile string
+	gotTags          []string
+	gotUser          string
+	gotKill          string
+	gotNoCollect     bool
+	gotCollect       string
+	gotID            string
+	gotPath          string
 }
 
 func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error) {
@@ -66,7 +66,7 @@ func (f *fakeTemp) Harvests(_ context.Context) ([]harvest.Manifest, error) {
 	return f.harvests, f.err
 }
 func (f *fakeTemp) Lineage(_ context.Context, profile string) ([]harvest.Manifest, error) {
-	f.gotRecipe = profile
+	f.gotLaunchProfile = profile
 	return f.harvests, f.err
 }
 func (f *fakeTemp) Harvest(_ context.Context, id string) (harvest.Manifest, error) {
@@ -256,7 +256,7 @@ func TestSpawnPassesExtraTags(t *testing.T) {
 	assert.Empty(t, f.gotTags, "none unless given")
 }
 
-func TestSpawnPassesTheSeedAndALineageIsListedByRecipe(t *testing.T) {
+func TestSpawnPassesTheSeedAndALineageIsListedByLaunchProfile(t *testing.T) {
 	f := &fakeTemp{spawnName: "tmp-a", harvests: []harvest.Manifest{{ID: "w-1", Profile: "writer"}}}
 	c, _ := tempServer(t, f)
 	_, err := c.SpawnAs(context.Background(), SpawnRequestJSON{Profile: "writer", Seed: "latest"})
@@ -265,13 +265,13 @@ func TestSpawnPassesTheSeedAndALineageIsListedByRecipe(t *testing.T) {
 
 	hs, err := c.Lineage(context.Background(), "writer")
 	require.NoError(t, err)
-	assert.Equal(t, "writer", f.gotRecipe)
+	assert.Equal(t, "writer", f.gotLaunchProfile)
 	assert.Equal(t, f.harvests, hs)
 
 	f.harvests, f.err = nil, nil
 	hs, err = c.Lineage(context.Background(), "a b")
 	require.NoError(t, err)
-	assert.Equal(t, "a b", f.gotRecipe, "the name is escaped on the way")
+	assert.Equal(t, "a b", f.gotLaunchProfile, "the name is escaped on the way")
 	assert.NotNil(t, hs)
 	assert.Empty(t, hs)
 }

@@ -141,11 +141,11 @@ func TestServiceLoginMatchesSessionBinds(t *testing.T) {
 	}
 }
 
-func TestRecipeLoginLifecycle(t *testing.T) {
+func TestProvisionedLoginLifecycle(t *testing.T) {
 	home := t.TempDir()
 	a := Adapter{}
 	p, l := fixture(t, home)
-	p.Provisioned, p.RecipeLogin = true, true
+	p.Provisioned, p.ProvisionedLogin = true, true
 	p.Startup.Command = "codex" + chatLogin
 	p.User, p.LoginOwner, p.Account, p.WorkspaceID = "alice", "alice", "work", "11111111-1111-4111-8111-111111111111"
 	dir := filepath.Join(home, ".codex")
@@ -175,9 +175,9 @@ func TestRecipeLoginLifecycle(t *testing.T) {
 		require.False(t, a.Ready(p, l))
 		other := p
 		other.User = "bob"
-		require.Error(t, a.ReleaseRecipe(other))
+		require.Error(t, a.ReleaseProvisioned(other))
 		require.Error(t, a.CheckProfile(other))
-		require.NoError(t, a.ReleaseRecipe(p))
+		require.NoError(t, a.ReleaseProvisioned(p))
 		require.NoDirExists(t, p.Transcript.Path)
 		require.FileExists(t, target)
 	}

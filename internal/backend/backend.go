@@ -134,11 +134,11 @@ type ProjectSettings struct {
 	Policy *SystemPolicy
 	Dir    string
 	Files  map[string][]byte
-	// RecipeMasks names other top-level dot directories this adapter
+	// ProvisionedMasks names other top-level dot directories this adapter
 	// loads from a checkout. Only provisioned agents see them empty
 	// and read-only. Configured projects retain their own files.
-	RecipeMasks []string
-	Command     string
+	ProvisionedMasks []string
+	Command          string
 }
 
 // Adapter is one backend compiled into the build.
@@ -442,9 +442,9 @@ func (t Table) Check(p core.Profile) error {
 		return err
 	}
 	a, ok := t[p.Backend]
-	if p.RecipeLogin {
-		if _, supported := a.(RecipeLogin); !p.Provisioned || !supported {
-			return fmt.Errorf("backend %q does not support recipe login", p.Backend)
+	if p.ProvisionedLogin {
+		if _, supported := a.(ProvisionedLogin); !p.Provisioned || !supported {
+			return fmt.Errorf("backend %q does not support profile login", p.Backend)
 		}
 	}
 	if p.WorkspaceID != "" {

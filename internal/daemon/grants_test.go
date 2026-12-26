@@ -31,7 +31,7 @@ func agentNames(l listed) []string {
 }
 
 func TestAGrantMadeAtRuntimeBoundsWhatAnAgentReachesAndARevocationTakesItBack(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	spawnTwo(t, n)
 	ctx := context.Background()
 	a := mcpSession(t, n, agentToken(t, n, "tmp-a"))

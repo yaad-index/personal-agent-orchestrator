@@ -43,7 +43,7 @@ func TestATrustQuestionIsAnsweredForAConfiguredAgentAndForATemporaryOneWithItsSe
 	n := startNodeWith(t, map[string]string{"bee": "sh " + script}, func(dir, _ string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "cloned.yaml"), []byte(tempRecipe(script, "cloned", "READY>", "claude-code")), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "cloned.yaml"), []byte(tempProfileYAML(script, "cloned", "READY>", "claude-code")), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 	}, func(o *Options) { o.PromptSettle = 30 * time.Millisecond })
 	ctx := context.Background()

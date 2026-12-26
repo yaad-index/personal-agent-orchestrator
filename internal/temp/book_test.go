@@ -33,7 +33,7 @@ func reload(t *testing.T, b *Book) *Book {
 }
 
 func TestASpawnedAgentIsKeptOnRecordUntilItIsKilled(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
 	require.NoError(t, err)
@@ -56,7 +56,7 @@ func TestASpawnedAgentIsKeptOnRecordUntilItIsKilled(t *testing.T) {
 }
 
 func TestASpawnThatFailsToLaunchLeavesNoRecord(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	e.starter.fail = errors.New("no such binary")
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
@@ -66,7 +66,7 @@ func TestASpawnThatFailsToLaunchLeavesNoRecord(t *testing.T) {
 }
 
 func TestASpawnWhoseRecordCannotBeKeptIsRefusedAndUndone(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	// a directory where the file goes: nothing can be written there
 	require.NoError(t, os.MkdirAll(b.path, 0o700))
@@ -80,7 +80,7 @@ func TestASpawnWhoseRecordCannotBeKeptIsRefusedAndUndone(t *testing.T) {
 }
 
 func TestRetagKeepsTheTagsARestartTakesBack(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	e.spawn(t, "tmp-a")
 	require.NoError(t, e.m.Retag("tmp-a", []string{"alice", "later"}))
@@ -92,7 +92,7 @@ func TestRetagKeepsTheTagsARestartTakesBack(t *testing.T) {
 }
 
 func TestRestoreRegistersTheRecordedAgentAsItWas(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestRestoreRegistersTheRecordedAgentAsItWas(t *testing.T) {
 }
 
 func TestAWorkdirOfARecordedAgentWhoseSessionIsGoneIsHarvestedWithItsTags(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
 	require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestAWorkdirOfARecordedAgentWhoseSessionIsGoneIsHarvestedWithItsTags(t *tes
 }
 
 func TestTheOperatorsKillOfARecordedAgentLeftByARestartDropsItsRecord(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Tags: []string{"extra"}, Requester: access.Operator})
 	require.NoError(t, err)
@@ -163,7 +163,7 @@ func TestTheOperatorsKillOfARecordedAgentLeftByARestartDropsItsRecord(t *testing
 }
 
 func TestARecordWithNothingLeftIsDroppedAtStart(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "gone"}}))
 	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "live"}}))
@@ -202,7 +202,7 @@ func TestASeededAgentsRecordKeepsItsSeed(t *testing.T) {
 }
 
 func TestAnAgentIsReportedGoneOnceItsRecordIsDroppedAndNotBefore(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	withBook(t, e)
 	var gone []string
 	e.m.Gone = func(agent string) { gone = append(gone, agent) }
@@ -221,7 +221,7 @@ func TestAnAgentWhoseRecordCannotBeDroppedIsNotReportedGone(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can write anything")
 	}
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	var gone []string
 	e.m.Gone = func(agent string) { gone = append(gone, agent) }
@@ -237,7 +237,7 @@ func TestAnAgentWhoseRecordCannotBeDroppedIsNotReportedGone(t *testing.T) {
 }
 
 func TestTaskOutputRecheckedOnAdoption(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	a := answering(e)
 	a.held["chat"] = "existing"

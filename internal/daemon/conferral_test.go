@@ -115,7 +115,7 @@ func TestAOneOffReachesWhatItsLaunchProfilesAndTasksTagsCarry(t *testing.T) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		for _, name := range []string{"bare", "fake"} {
-			body := strings.Replace(goodRecipe(name), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+			body := strings.Replace(goodProfileYAML(name), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 			require.NoError(t, os.WriteFile(filepath.Join(rdir, name+".yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		}
 		cfg.Orchestrator.ProfilesDir = rdir

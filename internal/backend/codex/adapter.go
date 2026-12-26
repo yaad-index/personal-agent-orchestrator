@@ -53,7 +53,7 @@ func (Adapter) Isolates() []backend.Category { return []backend.Category{backend
 func (Adapter) TranscriptDir(home string, p core.Profile) string {
 	dir := transcriptDir(home, p.Workdir)
 	if p.Provisioned {
-		return filepath.Join(filepath.Dir(dir), "recipe-"+filepath.Base(dir))
+		return filepath.Join(filepath.Dir(dir), "launch-"+filepath.Base(dir))
 	}
 	return dir
 }
@@ -130,7 +130,7 @@ func (a Adapter) LaunchError(p core.Profile, cause error) error {
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
 	var zero backend.Start
 	if p.Provisioned && l.MCPURL == "" {
-		return zero, errors.New("recipe requires a confined MCP project")
+		return zero, errors.New("profile requires a confined MCP project")
 	}
 	if !startup.MatchString(p.Startup.Command) {
 		return zero, errors.New("expected " + startupUsage)
@@ -216,7 +216,7 @@ base_url = %q
 env_key = "OPENAI_API_KEY"
 wire_api = "responses"`, endpoint)
 	}
-	// Recipes require the managed settings and policy mounts before the
+	// Temporary agents require the managed settings and policy mounts before the
 	// terminal starts. Configured agents use an operator-owned workdir.
 	sandbox, approval := `sandbox_mode = "read-only"`, "on-request"
 	mcpApproval := ""
@@ -344,7 +344,7 @@ required = true
 		// Codex also discovers project skills outside its config directory.
 		start.Project = &backend.ProjectSettings{
 			Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)},
-			RecipeMasks: []string{".agents"}, Command: base,
+			ProvisionedMasks: []string{".agents"}, Command: base,
 		}
 		if p.Provisioned {
 			start.Project.Policy, err = managedPolicy(p, l)

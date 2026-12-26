@@ -47,26 +47,26 @@ func (s *Store) Get(name string) (Trigger, error) {
 	if err := json.Unmarshal(b, &t); err != nil {
 		return Trigger{}, fmt.Errorf("trigger %q: %w", name, err)
 	}
-	if r := staleRecipe(b); r != "" {
-		return Trigger{}, fmt.Errorf("trigger %q: names recipe %q: %s", name, r, config.RecipesRemoved)
+	if r := staleSource(b); r != "" {
+		return Trigger{}, fmt.Errorf("trigger %q: names source %q: %s", name, r, config.LegacyLaunchRemoved)
 	}
 	return t, nil
 }
 
-// staleRecipe is the recipe a stored trigger still names, at its top level or
-// in its task, or empty. Recipes were removed (ADR 0136), so such a trigger is
-// refused with a diagnostic rather than loaded with its recipe dropped.
-func staleRecipe(b []byte) string {
+// staleSource is the source a stored trigger still names, at its top level or
+// in its task, or empty. Sources were removed (ADR 0136), so such a trigger is
+// refused with a diagnostic rather than loaded with its source dropped.
+func staleSource(b []byte) string {
 	var probe struct {
-		Recipe string `json:"recipe"`
+		Source string `json:"recipe"`
 		Task   struct {
-			Recipe string `json:"recipe"`
+			Source string `json:"recipe"`
 		} `json:"task"`
 	}
 	if json.Unmarshal(b, &probe) != nil {
 		return ""
 	}
-	return cmp.Or(probe.Task.Recipe, probe.Recipe)
+	return cmp.Or(probe.Task.Source, probe.Source)
 }
 
 // List reads every trigger, by name. A file that cannot be read is reported in

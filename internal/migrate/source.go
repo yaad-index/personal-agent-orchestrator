@@ -1,5 +1,5 @@
-// Package migrate converts a node from recipes to profiles (ADR 0136): it
-// turns each recipe into a profile, rewrites what named a recipe or matched
+// Package migrate converts a node from sources to profiles (ADR 0136): it
+// turns each source into a profile, rewrites what named a source or matched
 // one by tags, indexes the harvests by profile, and switches once, keeping a
 // backup the node can be rolled back from.
 package migrate
@@ -21,8 +21,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// recipe is one recipe file as the node read it before ADR 0136.
-type recipe struct {
+// source is one source file as the node read it before ADR 0136.
+type source struct {
 	Name        string       `yaml:"name"`
 	Description string       `yaml:"description"`
 	Profile     core.Profile `yaml:"profile"`
@@ -45,9 +45,9 @@ type recipe struct {
 	file string
 }
 
-// recipeFiles are the recipe files under dir as the node loaded them: *.yaml
+// sourceFiles are the source files under dir as the node loaded them: *.yaml
 // in it and in each directory in it not starting with a dot, sorted.
-func recipeFiles(dir string) ([]string, error) {
+func sourceFiles(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -72,17 +72,17 @@ func recipeFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
-// readRecipe reads one recipe file. A recipe is named by its file.
-func readRecipe(path string) (recipe, error) {
+// readSource reads one source file. A source is named by its file.
+func readSource(path string) (source, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return recipe{}, err
+		return source{}, err
 	}
-	var r recipe
+	var r source
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	if err := dec.Decode(&r); err != nil {
-		return recipe{}, fmt.Errorf("%s: %s", path, strings.TrimSpace(err.Error()))
+		return source{}, fmt.Errorf("%s: %s", path, strings.TrimSpace(err.Error()))
 	}
 	r.file = path
 	want := strings.TrimSuffix(filepath.Base(path), ".yaml")
@@ -90,15 +90,15 @@ func readRecipe(path string) (recipe, error) {
 		r.Name = want
 	}
 	if r.Name != want {
-		return recipe{}, fmt.Errorf("%s: name %q is not the file's name %q", path, r.Name, want)
+		return source{}, fmt.Errorf("%s: name %q is not the file's name %q", path, r.Name, want)
 	}
 	return r, nil
 }
 
-// profile is the recipe's effective settings as a profile: the runtime and the
-// workdir settings, with the recipe's account over the template's. Nothing
-// about the recipe's tags comes with it, as the profile carries none.
-func (r recipe) profile() core.Profile {
+// profile is the source's effective settings as a profile: the runtime and the
+// workdir settings, with the source's account over the template's. Nothing
+// about the source's tags comes with it, as the profile carries none.
+func (r source) profile() core.Profile {
 	p := r.Profile
 	p.Name, p.Tags = "", nil
 	p.Description = r.Description
@@ -245,11 +245,11 @@ func sameSettings(path string, want map[string]any) (bool, error) {
 	return reflect.DeepEqual(m, want), nil
 }
 
-// covers reports whether the recipe's tags include every one of tags, as a
-// recipe was a candidate for a task before ADR 0136 (ADR 0107).
-func covers(recipeTags, tags []string) bool {
+// covers reports whether the source's tags include every one of tags, as a
+// source was a candidate for a task before ADR 0136 (ADR 0107).
+func covers(sourceTags, tags []string) bool {
 	for _, t := range tags {
-		if !slices.Contains(recipeTags, t) {
+		if !slices.Contains(sourceTags, t) {
 			return false
 		}
 	}

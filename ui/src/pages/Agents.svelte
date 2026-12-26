@@ -12,7 +12,7 @@
 
   // seed is a harvest to launch from, as "Launch from this" on a harvest asks
   // (ADR-0096): the form opens with it chosen
-  let { seed: launchFrom = "", onLost }: { seed?: string; onLost: (err: unknown) => void } = $props();
+  let { profile = "", seed: launchFrom = "", onLost }: { profile?: string; seed?: string; onLost: (err: unknown) => void } = $props();
   let preset = $state.raw<Harvest | null>(null);
   let agents: Agent[] = $state([]);
   const rank = { unused: 0, idle: 1, active: 2, stopped: 3 };
@@ -36,6 +36,7 @@
   let caveated: Record<string, string[]> = $state({});
   let launchProfileList: LaunchProfile[] = $state([]);
   let launchProfile = $state("");
+  let waitingForSeed = $state(false);
   const chosen = $derived(launchProfileList.find((r) => r.name === launchProfile));
   // the channel a started agent's output goes to; asked only when the node
   // has more than one, as pao then needs it named
@@ -43,6 +44,7 @@
   let channel = $state("local");
   // the people a started agent may belong to; asked only when there are
   // several, and left alone it is the node's owner's
+  const canSeed = $derived(!!chosen?.instructions && !chosen.share_login);
   let launchTags = $state<string[]>([]);
   let owners: string[] = $state([]);
   let owner = $state("");
@@ -97,7 +99,7 @@
       launchProfileList = r;
       channelNames = cs.map((c) => c.name);
       if (!channelNames.includes(channel) && channelNames.length) channel = channelNames[0];
-      if (!launchProfile && r.length) launchProfile = r[0].name;
+      if (!launchProfile && profile && r.some((p) => p.name === profile)) launchProfile = profile;
       loadAnswering();
     } catch (err) {
       onLost(err);
@@ -129,8 +131,14 @@
       }
     }, 1000);
     if (launchFrom) {
+      waitingForSeed = true;
       harvest(launchFrom)
-        .then((h) => (preset = h))
+        .then((h) => {
+          if (!h.complete) throw new Error("The harvest is incomplete.");
+          preset = h;
+          waitingForSeed = false;
+          if (!launchProfile && h.profile) launchProfile = h.profile;
+        })
         .catch((err) => {
           onLost(err);
           error = `Could not load harvest ${launchFrom} to launch from: ${err instanceof Error ? err.message : err}`;
@@ -251,14 +259,16 @@
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
+    if (!chosen || waitingForSeed || (preset && !canSeed)) return;
     if (loosens(mode) && !confirm(looseWarning(name.trim() || `the ${launchProfile} agent`, mode))) return;
     run("spawn", async () => {
-      const continued = seed;
-      const s = await spawn(launchProfile, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed, mode, launchTags);
+      const continued = canSeed ? seed : "";
+      const s = await spawn(launchProfile, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, continued, mode, launchTags);
       name = "";
       const inMode = mode ? ` It runs in ${mode} mode.` : "";
       mode = "";
       preset = null;
+      launchTags = [];
       seedKey++;
       const where = target && target !== "local" ? ` It answers in ${target}.` : "";
       takeOver = false;
@@ -442,7 +452,7 @@
     </div>
   {/if}
 
-  <details class="d-collapse d-collapse-arrow d-card-border bg-base-100" open={!!launchFrom}>
+  <details class="d-collapse d-collapse-arrow d-card-border bg-base-100" open={!!launchFrom || !!profile}>
     <summary class="d-collapse-title text-sm font-semibold">Start a temporary agent</summary>
     <div class="d-collapse-content flex flex-col gap-3">
       {#if launchProfileList.length === 0}
@@ -450,8 +460,9 @@
       {:else}
         <form class="grid gap-3 sm:grid-cols-2" onsubmit={submit}>
           <label class="d-fieldset p-0">
-            <span class="d-fieldset-legend">Kind of agent</span>
+            <span class="d-fieldset-legend">Runtime profile</span>
             <select class="d-select w-full" bind:value={launchProfile}>
+              <option value="">Select a profile</option>
               {#each launchProfileList as r (r.name)}<option value={r.name}>{r.name}{r.description ? ` — ${r.description}` : ""}</option>{/each}
             </select>
           </label>
@@ -484,9 +495,21 @@
               </select>
             </label>
           {/if}
+          {#if chosen}
+            <div class="sm:col-span-2 text-sm">
+              <strong>{chosen.backend}</strong> · {chosen.model || "default model"} · {chosen.account || "no named account"}
+              {#if chosen.share_login} · shared login{/if}
+              <a class="d-link ml-2" href={"#/launch-profiles/" + encodeURIComponent(chosen.name)}>View settings</a>
+              <p class="opacity-70">Choose the full set of tags for this run. A harvest supplies files only.</p>
+            </div>
+          {/if}
           {#if chosen?.builtin_tools}<div class="sm:col-span-2"><BuiltinToolsLine tools={chosen.builtin_tools} own="the profile" /></div>{/if}
           <TagPicker bind:value={launchTags} mode="held" legend="Launch tags" {onLost} />
-          {#key seedKey}<SeedPicker {launchProfile} {preset} bind:seed id="ag-seed" />{/key}
+          {#if canSeed && !waitingForSeed}
+            {#key seedKey}<SeedPicker {launchProfile} {preset} bind:seed id="ag-seed" />{/key}
+          {:else if preset || (chosen && !canSeed)}
+            <p class="text-sm">{preset ? "To continue this harvest, select a profile with an instructions file and no shared login." : "This profile always starts fresh."}</p>
+          {/if}
           <label class="d-fieldset p-0">
             <span class="d-fieldset-legend">Mode</span>
             <select class="d-select w-full" bind:value={mode}>
@@ -499,7 +522,7 @@
             <input class="d-input w-full" bind:value={name} placeholder="made from the kind's name" />
           </label>
           <div class="flex items-end">
-            <button class="d-btn d-btn-primary" type="submit" disabled={!!busy || !launchProfile}>{busy === "spawn" ? "Starting…" : "Start"}</button>
+            <button class="d-btn d-btn-primary" type="submit" disabled={!!busy || !chosen || waitingForSeed || (!!preset && !canSeed)}>{busy === "spawn" ? "Starting…" : "Start"}</button>
           </div>
         </form>
       {/if}

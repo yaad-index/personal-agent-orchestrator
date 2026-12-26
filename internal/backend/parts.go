@@ -425,7 +425,7 @@ func (t Table) FailedTurn(p core.Profile, rd core.TranscriptReader, source strin
 	return ""
 }
 
-// RecipeLogin owns the private backend state created for a shared-login recipe.
-type RecipeLogin interface {
-	ReleaseRecipe(core.Profile) error
+// ProvisionedLogin owns the private backend state created for a shared-login profile.
+type ProvisionedLogin interface {
+	ReleaseProvisioned(core.Profile) error
 }

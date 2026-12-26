@@ -36,7 +36,7 @@ func mcpSession(t *testing.T, n *node, tok string) *mcp.ClientSession {
 }
 
 func TestTheMCPEndpointListsTheNodesAgentsAndLaunchProfilesToTheOperator(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestTheMCPEndpointListsTheNodesAgentsAndLaunchProfilesToTheOperator(t *test
 }
 
 func TestTheMCPEndpointRefusesAnyoneWithoutTheOperatorToken(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	for _, auth := range []string{"", "Bearer wrong", token} {
 		req, err := http.NewRequest("POST", n.url+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 		require.NoError(t, err)
@@ -111,7 +111,7 @@ func mcpCall[Out any](t *testing.T, cs *mcp.ClientSession, tool string, args map
 }
 
 func TestTheOperatorSpawnsAndKillsATemporaryAgentOverMCP(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	cs := mcpSession(t, n, token)
 
 	spawned := mcpCall[struct {
@@ -166,7 +166,7 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentOverMCP(t *testing.T) {
 }
 
 func TestMCPRefusalsCarryTheOperationsOwnWords(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	cs := mcpSession(t, n, token)
 
 	for tool, args := range map[string]map[string]any{

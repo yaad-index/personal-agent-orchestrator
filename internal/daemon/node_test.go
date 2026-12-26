@@ -43,7 +43,7 @@ func TestTheLaunchProfilesAreListedForTheOperator(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempProfileYAML(script, "fake", "READY>", "claude-code")), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 	})
 	rs, err := n.client.LaunchProfiles(context.Background())
@@ -51,7 +51,7 @@ func TestTheLaunchProfilesAreListedForTheOperator(t *testing.T) {
 	require.Len(t, rs, 1)
 	assert.Equal(t, "fake", rs[0].Name)
 	assert.Equal(t, "a fake agent", rs[0].Description)
-	assert.Empty(t, rs[0].Tags)
+	assert.Equal(t, "claude-code", rs[0].Backend)
 }
 
 func TestTheChannelsListedForTheUIHoldNothingButNames(t *testing.T) {
@@ -77,7 +77,7 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatRunsThem(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempProfileYAML(script, "fake", "READY>", "claude-code")), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "a" {
@@ -92,14 +92,14 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatRunsThem(t *testing.T) {
 	ctx := context.Background()
 	got, err := n.client.Tags(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []local.TagJSON{
-		{Name: "alice", Held: true, Carried: true},
-		{Name: "orphan", Held: true, Carried: false},
-		{Name: "solo", Held: true, Carried: true},
-		{Name: "steer", Held: true, Carried: true},
-		{Name: "team", Held: true, Carried: true},
-		{Name: "temp", Held: true, Carried: false},
-	}, got, "known from agents, profiles and grants; a tag only a grant names runs nothing; the operator holds every tag, granted or not (ADR-0068 point 4)")
+	byName := map[string]local.TagJSON{}
+	for _, tag := range got {
+		byName[tag.Name] = tag
+	}
+	assert.Equal(t, local.TagJSON{Name: "team", Held: true, Registered: true, Carried: true}, byName["team"])
+	assert.Equal(t, local.TagJSON{Name: "reports", Held: true, Registered: true}, byName["reports"])
+	assert.Equal(t, local.TagJSON{Name: "orphan", Held: true}, byName["orphan"])
+	assert.Equal(t, local.TagJSON{Name: "steer", Held: true, Carried: true}, byName["steer"])
 }
 
 func TestALaunchProfileThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
@@ -117,14 +117,15 @@ func TestALaunchProfileThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
 	assert.NotContains(t, failed[0].Error, rdir, "the file is its own column")
 	got, err := n.client.Tags(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, []local.TagJSON{{Name: "alice", Held: true, Carried: true}, {Name: "team", Held: true, Carried: true}, {Name: "temp", Held: true, Carried: false}}, got)
+	assert.Contains(t, got, local.TagJSON{Name: "team", Held: true, Registered: true, Carried: true})
+	assert.Contains(t, got, local.TagJSON{Name: "temp", Held: true, Registered: true})
 }
 
 func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempProfileYAML(script, "fake", "READY>", "claude-code")), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{Name: "ha", URL: "https://ha.example/mcp", Tools: map[string]config.UpstreamTool{"TurnOff": {Tags: []string{"ha"}}}}}
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"ha": {Tools: []string{"ha__TurnOff"}, Groups: map[string]config.DangerGroup{
@@ -144,11 +145,10 @@ func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
 	assert.Equal(t, local.BundleJSON{Name: "ha", Declared: true, Tools: []string{"ha__TurnOff"},
 		Groups: []local.TagGroupJSON{{Name: "fridge", Level: "red", Description: "Turns the fridge off.", Tools: []string{},
 			Matches: []local.ToolMatchJSON{{Tool: "ha__TurnOff", Match: "fridge"}}, Commands: []string{}}},
-		Agents: []string{"a"}, LaunchProfiles: []string{}, Tasks: []local.TaskRefJSON{},
+		Agents: []string{"a"}, Tasks: []local.TaskRefJSON{},
 		ToolInfo: []local.ToolInfoJSON{{Name: "ha__TurnOff", Server: "ha"}}, Skills: []local.SkillRefJSON{},
 		Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{}}, by["ha"])
 	assert.False(t, by["alice"].Declared, "an owner tag defined nowhere is listed, empty")
 	assert.Equal(t, []string{"a"}, by["alice"].Agents)
-	assert.Empty(t, by["temp"].LaunchProfiles)
 	assert.Equal(t, []local.TaskRefJSON{{ID: created.ID, Title: "Switch off"}}, by["temp"].Tasks, "an open task needing it")
 }
