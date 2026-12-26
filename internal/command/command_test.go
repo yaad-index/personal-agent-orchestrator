@@ -95,8 +95,8 @@ func (f *fakeOps) Bindings(_ context.Context, by By, agent string) ([]Binding, e
 	return f.bindings, f.err
 }
 
-func (f *fakeOps) Spawn(ctx context.Context, recipe, name, channel string, takeOver bool, seed string) (string, error) {
-	call := strings.Join([]string{"spawn", recipe, name, channel}, "|")
+func (f *fakeOps) Spawn(ctx context.Context, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
+	call := strings.Join([]string{"spawn", profile, name, channel}, "|")
 	if takeOver {
 		call += "|take-over"
 	}
@@ -440,28 +440,28 @@ func TestSpawnIsAnsweredAtOnceAndToldItsOutcomeLater(t *testing.T) {
 		later   string
 	}{
 		"ready": {"/pao spawn helper", "helper-1", nil, "spawn|helper||tg",
-			"helper-1 is ready, spawned from recipe helper"},
+			"helper-1 is ready, spawned from profile helper"},
 		"named": {"/pao spawn helper scout", "scout", nil, "spawn|helper|scout|tg",
-			"scout is ready, spawned from recipe helper"},
+			"scout is ready, spawned from profile helper"},
 		"not ready": {"/pao spawn helper", "helper-1", errors.New("no prompt after 60s"), "spawn|helper||tg",
-			"helper-1 was created from recipe helper but is not ready: no prompt after 60s\nkill it with /pao kill helper-1"},
-		"failed": {"/pao spawn nope", "", errors.New(`no recipe "nope"`), "spawn|nope||tg",
-			`spawn from recipe nope failed: no recipe "nope"`},
+			"helper-1 was created from profile helper but is not ready: no prompt after 60s\nkill it with /pao kill helper-1"},
+		"failed": {"/pao spawn nope", "", errors.New(`no profile "nope"`), "spawn|nope||tg",
+			`spawn from profile nope failed: no profile "nope"`},
 		"take over": {"/pao spawn helper --take-over", "helper-1", nil, "spawn|helper||tg|take-over",
-			"helper-1 is ready, spawned from recipe helper"},
+			"helper-1 is ready, spawned from profile helper"},
 		"named, take over": {"/pao spawn helper scout --take-over", "scout", nil, "spawn|helper|scout|tg|take-over",
-			"scout is ready, spawned from recipe helper"},
+			"scout is ready, spawned from profile helper"},
 		"seeded": {"/pao spawn helper --seed latest", "helper-1", nil, "spawn|helper||tg|seed=latest",
-			"helper-1 is ready, spawned from recipe helper"},
+			"helper-1 is ready, spawned from profile helper"},
 		"named, seeded, take over": {"/pao spawn helper scout --seed helper-20261209t120000z-abcdef --take-over", "scout", nil, "spawn|helper|scout|tg|take-over|seed=helper-20261209t120000z-abcdef",
-			"scout is ready, spawned from recipe helper"},
+			"scout is ready, spawned from profile helper"},
 		"take over, seeded": {"/pao spawn helper --take-over --seed latest", "helper-1", nil, "spawn|helper||tg|take-over|seed=latest",
-			"helper-1 is ready, spawned from recipe helper"},
+			"helper-1 is ready, spawned from profile helper"},
 	} {
 		ops := &fakeOps{spawned: c.spawned, err: c.err}
 		caller, later := laterCaller()
 		res := Run(context.Background(), ops, caller, c.text)
-		assert.Contains(t, res.Reply, "spawning an agent from recipe", name)
+		assert.Contains(t, res.Reply, "spawning an agent from profile", name)
 		select {
 		case got := <-later:
 			assert.Equal(t, c.later, got, name)
@@ -479,7 +479,7 @@ func TestSpawnRunsAfterTheCommandsContextEnds(t *testing.T) {
 	Run(ctx, ops, caller, "/pao spawn helper")
 	cancel()
 	close(ops.hold)
-	assert.Equal(t, "helper-1 is ready, spawned from recipe helper", <-later)
+	assert.Equal(t, "helper-1 is ready, spawned from profile helper", <-later)
 	assert.NoError(t, ops.spawnCtx, "the spawn's context outlives the command's")
 }
 
@@ -524,8 +524,8 @@ func TestASpawnWithFlagsItCannotReadIsAnsweredWithItsUsage(t *testing.T) {
 		"take over given twice":      "/pao spawn helper --take-over --take-over",
 		"a flag pao doesn't know":    "/pao spawn helper --fresh",
 		"a name after a flag":        "/pao spawn helper --seed latest scout",
-		"a recipe after a flag":      "/pao spawn --take-over helper",
-		"only a seed, no recipe":     "/pao spawn --seed latest",
+		"a profile after a flag":     "/pao spawn --take-over helper",
+		"only a seed, no profile":    "/pao spawn --seed latest",
 		"a seed value that's a flag": "/pao spawn helper --seed --seed",
 	} {
 		ops := &fakeOps{}

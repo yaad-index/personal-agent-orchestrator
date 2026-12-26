@@ -21,7 +21,7 @@ import (
 )
 
 // TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs pins ADR-0065 point 8,
-// as ADR-0068 point 6 amends it, at the call: a one-off carries its recipe's
+// as ADR-0068 point 6 amends it, at the call: a one-off carries its profile's
 // tags and its task's, which it was started with, and only while it works the
 // task.
 
@@ -33,22 +33,22 @@ func (g grantsOf) Of(s access.Subject) []access.Grant { return g[s.String()] }
 func TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.Add(core.Profile{Name: "boss", Tags: []string{"ha", "alice"}}))
-	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-a", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake"}))
-	require.NoError(t, reg.AddTemp(core.Profile{Name: "one", Tags: []string{"temp", "ha", "reports"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake", OneOff: true}))
-	require.NoError(t, reg.AddTemp(core.Profile{Name: "fresh", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Recipe: "fake", OneOff: true}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-a", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Profile: "fake"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "one", Tags: []string{"temp", "ha", "reports"}}, registry.TempInfo{Created: time.Now(), Profile: "fake", OneOff: true}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "fresh", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Profile: "fake", OneOff: true}))
 	runs := map[string]task.Task{"one": {Tags: []string{"reports"}}}
 	carries := carriedTags(reg, func(a string) (task.Task, bool) { t, ok := runs[a]; return t, ok })
 
 	assert.Equal(t, []string{"ha", "alice"}, carries("boss"), "a configured agent: its file's tags")
-	assert.Equal(t, []string{"temp", "ha"}, carries("tmp-a"), "a spawned agent: its recipe's and its spawn's")
-	assert.Equal(t, []string{"temp", "ha", "reports"}, carries("one"), "a one-off at work: its recipe's and its task's, as it was started")
+	assert.Equal(t, []string{"temp", "ha"}, carries("tmp-a"), "a spawned agent: its profile's and its spawn's")
+	assert.Equal(t, []string{"temp", "ha", "reports"}, carries("one"), "a one-off at work: its profile's and its task's, as it was started")
 	assert.Empty(t, carries("fresh"), "a one-off before its task: nothing")
 	assert.Empty(t, carries("ghost"))
 
 	m := access.Matrix{Grants: grantsOf{"operator": {{Subject: access.Operator, Kind: access.ResourceTool, Tag: "ha"}}}, Carries: carries}
 	haTool := access.ToolResource("ha__TurnOn", []string{"ha"})
 	assert.True(t, m.Allow(access.Agent("boss"), access.CallTool, haTool))
-	assert.True(t, m.Allow(access.Agent("one"), access.CallTool, haTool), "the recipe's ha, which its owner held to start it")
+	assert.True(t, m.Allow(access.Agent("one"), access.CallTool, haTool), "the profile's ha, which its owner held to start it")
 	assert.False(t, m.Allow(access.Agent("fresh"), access.CallTool, haTool))
 	assert.True(t, m.Allow(access.Agent("tmp-a"), access.CallTool, haTool))
 	assert.True(t, m.Allow(access.Operator, access.CallTool, haTool), "a person still reaches a tool by grant")
@@ -67,7 +67,7 @@ func TestAToolGrantToAnAgentReachesNothingOnceTagsConfer(t *testing.T) {
 func TestANodeStartsOnlyOnceCarryingConfersNothingUnseen(t *testing.T) {
 	state := t.TempDir()
 	cfg := &config.Config{
-		Orchestrator: config.Orchestrator{StateDir: state, RecipesDir: filepath.Join(state, "recipes"),
+		Orchestrator: config.Orchestrator{StateDir: state, ProfilesDir: filepath.Join(state, "profiles"),
 			Tags: map[string]config.Bundle{"ha": {Tools: []string{"ha__TurnOn"}}}},
 		Profiles: []core.Profile{{Name: "boss", Tags: []string{"ha", "alice"}}},
 	}
@@ -91,7 +91,7 @@ func TestANodeWithAnAgentsToolGrantDoesNotStartUnconverted(t *testing.T) {
 	state := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(state, grantsFile), []byte(`{"version":1,"grants":[{"subject":"agent:boss","kind":"tool","tag":"ha"}]}`), 0o600))
 	cfg := &config.Config{
-		Orchestrator: config.Orchestrator{StateDir: state, RecipesDir: filepath.Join(state, "recipes")},
+		Orchestrator: config.Orchestrator{StateDir: state, ProfilesDir: filepath.Join(state, "profiles")},
 		Profiles:     []core.Profile{{Name: "boss"}},
 	}
 	err := conferralGate(cfg)
@@ -100,26 +100,25 @@ func TestANodeWithAnAgentsToolGrantDoesNotStartUnconverted(t *testing.T) {
 }
 
 // TestAOneOffReachesOnlyWhatItsTasksTagsCarry runs ADR-0065 point 8 on a real
-// node: one-offs from a recipe that carries ha are given the tools of ha only
-// when their task carries ha, never because their recipe does.
-// TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry pins ADR-0068 point 6, as
-// ADR-0107 amends it, through the node: a one-off carries its recipe's tags,
-// which include its task's, the recipe carrying the least beside the task is
+// node: one-offs from a profile that carries ha are given the tools of ha only
+// when their task carries ha, never because their profile does.
+// TestAOneOffReachesWhatItsLaunchProfilesAndTasksTagsCarry pins ADR-0068 point 6, as
+// ADR-0107 amends it, through the node: a one-off carries its profile's tags,
+// which include its task's, the profile carrying the least beside the task is
 // the one chosen, so a task that does not ask for ha runs without it, and a
-// task no recipe carries every tag of waits.
-func TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry(t *testing.T) {
+// task no profile carries every tag of waits.
+func TestAOneOffReachesWhatItsLaunchProfilesAndTasksTagsCarry(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		for name, tags := range map[string]string{"bare": "[temp]", "fake": "[temp, ha, opus]"} {
-			body := strings.Replace(goodRecipe(name), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-			body = strings.Replace(body, "tags: [temp]\n", "tags: "+tags+"\n", 1)
+		for _, name := range []string{"bare", "fake"} {
+			body := strings.Replace(goodRecipe(name), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 			require.NoError(t, os.WriteFile(filepath.Join(rdir, name+".yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		}
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
@@ -131,37 +130,30 @@ func TestAOneOffReachesWhatItsRecipesAndTasksTagsCarry(t *testing.T) {
 	_, err := n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "ha"})
 	require.NoError(t, err)
 
-	oneOffFor := func(recipe string, tags ...string) string {
-		created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: tags})
+	oneOffFor := func(profile string, tags ...string) string {
+		created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: profile, Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: tags})
 		require.NoError(t, err)
 		var got local.TaskJSON
 		require.Eventually(t, func() bool {
 			got, err = n.client.Task(ctx, created.ID)
 			return err == nil && got.Assignee != ""
 		}, 15*time.Second, 50*time.Millisecond)
-		require.True(t, strings.HasPrefix(got.Assignee, recipe+"-"), got.Assignee)
+		require.True(t, strings.HasPrefix(got.Assignee, profile+"-"), got.Assignee)
 		return got.Assignee
 	}
 	plain := oneOffFor("bare", "temp")
 	assert.NotContains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, plain))), "search__query", "bare carries temp and nothing beside it, so it is chosen, and reaches no ha tool")
-	opus := oneOffFor("fake", "temp", "opus")
-	assert.Contains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, opus))), "search__query", "opus picks fake, whose own ha the one-off carries, though its task does not ask for ha")
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Night", Description: "Look at night.", Done: "Looked.", Tags: []string{"temp", "night"}})
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		got, err := n.client.Task(ctx, created.ID)
-		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "no recipe carries every one of its tags")
-	}, 15*time.Second, 50*time.Millisecond, "no recipe carries night, so the task waits rather than run on bare (ADR-0107)")
-	got, err := n.client.Task(ctx, created.ID)
-	require.NoError(t, err)
-	assert.Empty(t, got.Assignee)
+	opus := oneOffFor("fake", "temp", "opus", "ha")
+	assert.Contains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, opus))), "search__query", "an explicit ha tag reaches the search tool")
+	night := oneOffFor("fake", "temp", "night")
+	assert.NotContains(t, toolNames(t, mcpSession(t, n, agentToken(t, n, night))), "search__query")
 }
 
 func TestANodeWithUnconvertedConferralDoesNotStart(t *testing.T) {
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state")
 	cfg := &config.Config{
-		Orchestrator: config.Orchestrator{Node: "n1", StateDir: state, RecipesDir: filepath.Join(state, "recipes"), TmuxSocket: "pao-unused", MessageWindow: 10, Level: 1,
+		Orchestrator: config.Orchestrator{Node: "n1", StateDir: state, ProfilesDir: filepath.Join(state, "profiles"), TmuxSocket: "pao-unused", MessageWindow: 10, Level: 1,
 			Tags: map[string]config.Bundle{"ha": {Tools: []string{"ha__TurnOn"}}}},
 		Profiles: []core.Profile{{Name: "boss", Tags: []string{"ha"}, Transcript: core.Transcript{Format: "claude-code"}}},
 	}

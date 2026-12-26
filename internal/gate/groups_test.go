@@ -165,7 +165,7 @@ func TestFileToolsOnAFileTheAgentDoesNotOwnAreRedWhateverTheGroups(t *testing.T)
 	d := g.Decide(context.Background(), req("pao.remove_file", `{"path":"/elsewhere/x"}`))
 	assert.Equal(t, "operator", d.Via, "a fence, not a group")
 	assert.Len(t, asker.asked(), 1)
-	d = g.Decide(context.Background(), req("pao.spawn", `{"recipe":"r"}`))
+	d = g.Decide(context.Background(), req("pao.spawn", `{"profile":"r"}`))
 	assert.Equal(t, ViaMode, d.Via, "with no groups, the control plane is the operator's own call")
 }
 

@@ -49,7 +49,11 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	}
 	if p.Provisioned {
 		if !p.RecipeLogin || !subscription(p) || p.Account == "" || p.Unconfined || edits(p) || strings.Contains(p.Startup.Command, memoryOption) {
-			return errors.New("codex recipes require share_login, a named ChatGPT account and a confined read-only profile without memories")
+			const msg = "codex profiles require share_login, a named ChatGPT account and a confined read-only profile without memories"
+			if !p.RecipeLogin {
+				return fmt.Errorf("%w: %s", backend.ErrConfiguredOnly, msg)
+			}
+			return errors.New(msg)
 		}
 		// Recipe validation precedes assignment of the launcher's user. No
 		// session may bind or start until that identity has been resolved.

@@ -148,10 +148,10 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 	ssh := filepath.Join(t.TempDir(), "ssh")
 	require.NoError(t, os.WriteFile(ssh, []byte("#!/bin/sh\necho started half of it\nsleep 60\n"), 0o700))
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "lab-key", File: keyFile})
 		cfg.Orchestrator.Hosts = map[string]action.Conn{"deploy@10.0.0.7": {Key: "lab-key", KnownHosts: "10.0.0.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"}}
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"lab": {Exec: &action.Scope{Hosts: []string{"deploy@10.0.0.7"}, Allow: []action.Allow{{Binary: "uptime"}}}}}

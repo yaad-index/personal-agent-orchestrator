@@ -30,17 +30,17 @@ func opCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Minute)
 }
 
-// SpawnCmd starts a temporary agent from a recipe.
+// SpawnCmd starts a temporary agent from a profile.
 type SpawnCmd struct {
 	NodeFlags
-	Recipe   string   `arg:"" help:"Recipe to spawn from (see 'pao recipes list')."`
-	Name     string   `help:"Name for the agent. Default: generated from the recipe."`
+	Profile  string   `arg:"" help:"Profile name."`
+	Name     string   `help:"Name for the agent. Default: generated from the profile."`
 	Channel  string   `help:"Channel it talks on, and answers on if the channel takes chat. Default: the node's only channel."`
-	Tag      []string `help:"A tag for the agent besides its recipe's; repeatable. Each must be a tag the operator's grants reach."`
+	Tag      []string `help:"A tag for the agent; repeatable. Each must be a tag the operator's grants reach."`
 	User     string   `help:"The person on the node the agent belongs to. Default: the node's owner."`
 	TakeOver bool     `help:"Take the channel from the agent that answers there, until this one ends, when it is put back. Without it, a channel that has an agent refuses the spawn." name:"take-over"`
-	Seed     string   `help:"Make its working directory from a harvest of the recipe's (see 'pao harvests'), or 'latest' for the newest one, in place of the recipe's source. Default: a fresh one."`
-	Checkout string   `help:"Check out this ref of the recipe's repository in place of its own: a pull request's head (pull/<n>/head), a branch, a tag or a commit."`
+	Seed     string   `help:"Make its working directory from a harvest of the profile's (see 'pao harvests'), or 'latest' for the newest one, in place of the profile's source. Default: a fresh one."`
+	Checkout string   `help:"Check out this ref of the profile's repository in place of its own: a pull request's head (pull/<n>/head), a branch, a tag or a commit."`
 	Mode     string   `enum:",ask,auto,skip,plan" default:"" help:"Its permission mode: ask, auto, skip or plan (ADR-0094, ADR-0104). Default: none, which is ask unless a tag it carries sets one."`
 }
 
@@ -54,7 +54,7 @@ func (c SpawnCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: c.Recipe, Name: c.Name, Channel: c.Channel, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed, Mode: c.Mode, Checkout: c.Checkout})
+	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Profile: c.Profile, Name: c.Name, Channel: c.Channel, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed, Mode: c.Mode, Checkout: c.Checkout})
 	if name != "" {
 		// Even when it did not become ready the agent exists: say its name, so
 		// it can be inspected or killed.
@@ -162,7 +162,7 @@ func (c AgentsCmd) run(w io.Writer) error {
 		}
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	// A configured agent has no flag, recipe or channel of a temporary one.
+	// A configured agent has no flag, profile or channel of a temporary one.
 	for _, a := range configured {
 		suffix := staleMark(a.Stale)
 		if a.LoginIssue != "" {
@@ -173,7 +173,7 @@ func (c AgentsCmd) run(w io.Writer) error {
 		}
 	}
 	for _, a := range agents {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Recipe, a.Channel, staleMark(a.Stale)); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Profile, a.Channel, staleMark(a.Stale)); err != nil {
 			return err
 		}
 	}
@@ -200,7 +200,7 @@ type HarvestsCmd struct {
 // HarvestsListCmd lists harvests, newest first.
 type HarvestsListCmd struct {
 	NodeFlags
-	Recipe string `help:"Only the harvests of agents spawned from this recipe: what 'pao spawn --seed' may continue."`
+	Profile string `help:"Only the harvests of agents spawned from this profile: what 'pao spawn --seed' may continue."`
 }
 
 // Run implements harvests list.
@@ -215,8 +215,8 @@ func (c HarvestsListCmd) run(w io.Writer) error {
 	defer cancel()
 	var hs []harvest.Manifest
 	switch {
-	case c.Recipe != "":
-		hs, err = cl.Lineage(ctx, c.Recipe)
+	case c.Profile != "":
+		hs, err = cl.Lineage(ctx, c.Profile)
 	default:
 		hs, err = cl.Harvests(ctx)
 	}

@@ -200,21 +200,21 @@ func TestConfigCheckLooksUpSkillsInTheNodesSource(t *testing.T) {
 	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "unless no agent carries a skill")
 }
 
-func TestConfigCheckChecksTheRecipes(t *testing.T) {
+func TestConfigCheckChecksTheLaunchProfiles(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "skills")
 	require.NoError(t, os.MkdirAll(src, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(src, "shelve.md"), []byte("# shelve\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: d}\n"), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "recipes"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	path := filepath.Join(dir, "pao.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: recipes\nskills: skills\n"+
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nskills: skills\n"+
 		"accounts:\n  - name: local\n    metered: false\n"+
 		"tags:\n  books:\n    skills: [shelve]\n  lights:\n    skills: [lights]\n"), 0o600))
-	recipe := func(extra string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "recipes", "r.yaml"), []byte("name: r\n"+extra+"profile:\n  backend: claude-code\n  instructions: CLAUDE.md\n"+
-			"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"), 0o600))
+	profile := func(extra string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "r.yaml"), []byte(extra+"backend: claude-code\ninstructions: CLAUDE.md\n"+
+			"startup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"), 0o600))
 	}
 	check := func() (string, error) {
 		var out strings.Builder
@@ -222,29 +222,29 @@ func TestConfigCheckChecksTheRecipes(t *testing.T) {
 		return out.String(), err
 	}
 
-	recipe("tags: [books]\naccount: local\n")
+	profile("account: local\n")
 	out, err := check()
 	require.NoError(t, err)
 	assert.NotContains(t, out, "note:")
 
-	recipe("tags: [books]\n")
+	profile("")
 	out, err = check()
-	require.NoError(t, err, "a recipe with no account may still be spawned from by hand")
-	assert.Contains(t, out, `note: recipe "r"`)
+	require.NoError(t, err, "a profile with no account may still be spawned from by hand")
+	assert.Contains(t, out, `note: profile "r"`)
 	assert.Contains(t, out, "names no account: no task's one-off will start from it")
 
-	recipe("tags: [books]\naccount: nope\n")
+	profile("account: nope\n")
 	_, err = check()
 	assert.ErrorContains(t, err, `account "nope" is not a configured account`)
 	assert.ErrorContains(t, err, "r.yaml")
 
-	recipe("tags: [lights]\naccount: local\n")
+	profile("tags: [lights]\naccount: local\n")
 	_, err = check()
-	assert.ErrorContains(t, err, `skill "lights"`, "a recipe's skills are looked up as an agent's are")
+	assert.ErrorContains(t, err, "tags")
 
-	recipe("tags: [books]\naccount: local\nbogus: 1\n")
+	profile("account: local\nbogus: 1\n")
 	_, err = check()
-	assert.ErrorContains(t, err, "bogus", "a recipe is read strictly")
+	assert.ErrorContains(t, err, "bogus", "a profile is read strictly")
 }
 
 // Exercise the published starter files unchanged before adding the second
@@ -295,12 +295,12 @@ func TestDocumentedRuntimeUpgrade(t *testing.T) {
 
 func TestConfigCheckRefusesAnAgentGivenTwoSecretsForOneVariable(t *testing.T) {
 	dir := t.TempDir()
-	for _, d := range []string{"profiles", "agents", "recipes"} {
+	for _, d := range []string{"profiles", "agents"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, d), 0o755))
 	}
 	path := filepath.Join(dir, "pao.yaml")
 	conf := func(secrets string) {
-		require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: recipes\n"+
+		require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+
 			"accounts:\n  - name: local\n    metered: false\nsecrets:\n"+secrets), 0o600))
 	}
 	token := func(name, tags string) string {
@@ -309,17 +309,13 @@ func TestConfigCheckRefusesAnAgentGivenTwoSecretsForOneVariable(t *testing.T) {
 	agent := func(name, tags string) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", name+".yaml"), []byte("name: "+name+"\nprofile: cc\nuser: op\ntags: ["+tags+"]\ntranscript:\n  path: /tmp/t\n"), 0o600))
 	}
-	recipe := func(tags string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "recipes", "r.yaml"), []byte("name: r\ntags: ["+tags+"]\naccount: local\nprofile:\n  backend: claude-code\n  instructions: CLAUDE.md\n"+
-			"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"), 0o600))
-	}
 	check := func() error { return ConfigCheckCmd{Path: path}.run(io.Discard) }
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
 	conf(token("tok-a", "user-a") + token("tok-b", "user-b"))
 	agent("a", "user-a")
 	agent("b", "user-b")
 	agent("c", "")
-	recipe("user-a")
+
 	require.NoError(t, check(), "one variable, one secret for each agent")
 
 	agent("c", "user-a, user-b")
@@ -327,10 +323,6 @@ func TestConfigCheckRefusesAnAgentGivenTwoSecretsForOneVariable(t *testing.T) {
 	assert.ErrorContains(t, err, `agent "c"`)
 	assert.ErrorContains(t, err, "GH_TOKEN")
 	agent("c", "")
-
-	recipe("user-a, user-b")
-	assert.ErrorContains(t, check(), "r.yaml", "an agent a recipe spawns is checked too")
-	recipe("user-a")
 
 	conf(token("tok-a", "user-a") + token("tok-b", "user-a, user-b"))
 	assert.ErrorContains(t, check(), `secrets "tok-a" and "tok-b" both set GH_TOKEN for the same agents`, "one tag gives the variable twice")
@@ -342,16 +334,16 @@ func TestConfigCheckRefusesAnAgentGivenTwoSecretsForOneVariable(t *testing.T) {
 func TestConfigCheckSaysWhichToolsPaoKeptOn(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "recipes"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	path := filepath.Join(dir, "pao.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nrecipes_dir: recipes\n"+
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+
 		"accounts:\n  - name: local\n    metered: false\n"), 0o600))
 	const body = "  backend: claude-code\n  instructions: CLAUDE.md\n  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\n"
 	tmpl := func(tools string) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "t.yaml"), []byte(strings.ReplaceAll(body, "\n  ", "\n")[2:]+tools), 0o600))
 	}
-	recipe := func(tools string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "recipes", "r.yaml"), []byte("name: r\naccount: local\nprofile:\n"+body+tools+"workdir:\n  files:\n    README.md: hi\n"), 0o600))
+	profile := func(tools string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "r.yaml"), []byte("account: local\n"+strings.ReplaceAll(body+tools, "\n  ", "\n")[2:]+"workdir:\n  files:\n    README.md: hi\n"), 0o600))
 	}
 	check := func() string {
 		var out strings.Builder
@@ -359,22 +351,22 @@ func TestConfigCheckSaysWhichToolsPaoKeptOn(t *testing.T) {
 		return out.String()
 	}
 
-	tmpl("tools:\n  keep: [Read]\n")
-	recipe("  tools:\n    disable: all\n")
+	tmpl("account: local\ntools:\n  keep: [Read]\n")
+	profile("  tools:\n    disable: all\n")
 	out := check()
 	assert.Contains(t, out, `note: template "t": its tools setting would turn off ToolSearch, which pao's own tools are reached through; pao keeps ToolSearch on`)
-	assert.Contains(t, out, `note: recipe "r" (`)
+	assert.Contains(t, out, `note: profile "r" (`)
 	assert.Contains(t, out, "its tools setting would turn off ToolSearch")
 
-	tmpl("tools:\n  keep: [Read, ToolSearch]\n")
-	recipe("  tools:\n    disable: [Bash]\n")
+	tmpl("account: local\ntools:\n  keep: [Read, ToolSearch]\n")
+	profile("  tools:\n    disable: [Bash]\n")
 	assert.NotContains(t, check(), "note:", "nothing kept that the form did not already leave on")
 
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, append(b, "profile_defaults:\n  tools:\n    disable: all\n"...), 0o600))
-	tmpl("")
+	tmpl("account: local\n")
 	out = check()
 	assert.Contains(t, out, `note: template "t": its tools setting would turn off ToolSearch`, "the node's default form, as the template is launched with it")
-	assert.NotContains(t, out, `note: recipe`, "a recipe's own form replaces the default")
+	assert.NotContains(t, out, `note: profile "r"`, "a profile's own form replaces the default")
 }

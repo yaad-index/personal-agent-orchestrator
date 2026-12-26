@@ -63,18 +63,13 @@ func (d *Dispatcher) assigneeUnresponsive(ctx context.Context, t Task) bool {
 }
 
 // heldByParked says t waits because a parked task of its trigger holds a
-// read-write folder t's one-off from recipe would need, and tells the
+// read-write folder t's one-off from profile would need, and tells the
 // operator so once.
-func (d *Dispatcher) heldByParked(t Task, recipe string, parked []string) bool {
+func (d *Dispatcher) heldByParked(t Task, parked []string) bool {
 	if len(parked) == 0 || d.FolderClash == nil || d.Svc.Carries == nil {
 		return false
 	}
-	var wants []string
-	for _, r := range d.OneOffs.Recipes() {
-		if r.Name == recipe {
-			wants = r.Tags
-		}
-	}
+	wants := t.Tags
 	for _, agent := range parked {
 		folder, clash := d.FolderClash(d.Svc.Carries(agent), wants)
 		if !clash {

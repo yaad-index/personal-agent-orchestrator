@@ -428,6 +428,10 @@ func (t Table) CheckMemoryMount(p core.Profile) error {
 	return nil
 }
 
+// ErrConfiguredOnly indicates a valid configured runtime that cannot run
+// inside a fresh private directory without additional backend settings.
+var ErrConfiguredOnly = errors.New("configured agents only")
+
 // Check reports whether p can be started as ADR-0025 requires: its inherit list
 // names only categories, its command sets none of the options its backend's
 // adapter owns, and the adapter can shut out every category p does not

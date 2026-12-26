@@ -64,7 +64,7 @@
   {:else if loaded && listed.length === 0}
     <p class="muted small text-sm opacity-70">
       {#if mode === "held"}
-        No agent or recipe here carries a tag yet, so nothing could run it. Give an agent a tag on its <a class="d-link" href="#/profiles">profile</a>, then
+        No agent or launchProfile here carries a tag yet, so nothing could run it. Give an agent a tag on its <a class="d-link" href="#/profiles">profile</a>, then
         come back.
       {:else}No tags are known here yet; add one below.{/if}
     </p>

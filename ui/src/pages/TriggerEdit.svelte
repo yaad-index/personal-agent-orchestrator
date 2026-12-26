@@ -5,6 +5,7 @@
   import { copyName, triggerName } from "../lib/route";
   import { lacking, showFirst, stillNeeded } from "../lib/forms";
   import TagPicker from "../components/TagPicker.svelte";
+  import ProfilePicker from "../components/ProfilePicker.svelte";
 
   // name is the trigger changed; empty for a new one. A new one may be filled
   // in from a task, saved as a template, or from a trigger it duplicates.
@@ -28,6 +29,7 @@
   let description = $state("");
   let done = $state("");
   let tags = $state<string[]>([]);
+  let profile = $state("");
   let how = $state("");
   let stillAsk = $state(false);
   let tools = $state("");
@@ -88,6 +90,7 @@
       description = t.task?.description ?? "";
       done = t.task?.done ?? "";
       tags = t.task?.tags ?? [];
+      profile = t.task?.profile ?? "";
       how = t.task?.how ?? "";
       stillAsk = t.task?.still_ask ?? false;
       tools = (t.task?.attachments?.tools ?? []).join(", ");
@@ -114,6 +117,7 @@
       description = t.description;
       done = t.done;
       tags = [...t.tags];
+      profile = t.profile ?? "";
       how = t.how ?? "";
       stillAsk = t.still_ask ?? false;
       tools = (t.attachments?.tools ?? []).join(", ");
@@ -158,6 +162,7 @@
         description: description.trim(),
         done: done.trim(),
         tags,
+        profile,
         how: how.trim() || undefined,
         attachments:
           attachments.tools.length || attachments.scripts.length || attachments.secret || attachments.checkout
@@ -254,7 +259,8 @@
             {@render field("g-done", "Done when", "What the agent reports as met when it is finished.")}
             <textarea class="d-textarea w-full font-mono" id="g-done" rows="3" bind:value={done} required></textarea>
             <div class="mt-2">
-              <TagPicker bind:value={tags} id="g-tags" mode="held" legend="What it may use: an agent carrying these can run it (only ones you can give)" {onLost} />
+              <ProfilePicker bind:value={profile} {onLost} />
+              <TagPicker bind:value={tags} id="g-tags" mode="held" legend="Task tags" {onLost} />
             </div>
             <label class="mt-3 flex items-center gap-2 text-sm"><input class="d-checkbox d-checkbox-sm" type="checkbox" bind:checked={stillAsk} /> Ask me before every action of its tasks, even where they could go ahead on their own</label>
             <details class="d-collapse d-collapse-arrow mt-3 border border-base-300" bind:open={more}>

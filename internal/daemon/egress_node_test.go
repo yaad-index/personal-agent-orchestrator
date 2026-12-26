@@ -23,26 +23,26 @@ import (
 
 const injectedValue = "sk-TEST-INJECTED-VALUE-7731"
 
-// injectNode starts a node with one recipe, a task-agent from which takes
+// injectNode starts a node with one profile, a task-agent from which takes
 // tasks tagged team and solo, and a secret configured for injection. The
 // configured agent carries team but not solo, so a task tagged solo runs on
 // a one-off.
-func injectNode(t *testing.T, recipe string, optFns ...func(*Options)) *node {
+func injectNode(t *testing.T, profile string, optFns ...func(*Options)) *node {
 	t.Helper()
 	t.Setenv("PAO_TEST_INJECT_SECRET", injectedValue)
 	no := false
 	return startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(recipe, "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, solo]\n", 1)
+		body := strings.Replace(profile, "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "acme", Env: "PAO_TEST_INJECT_SECRET", Tags: []string{"team"},
 			Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}}}
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Account = "local"
+			cfg.Profiles[i].TemplateName = "fake"
 		}
 	}, append([]func(*Options){func(o *Options) { o.DispatchEvery = 50 * time.Millisecond }}, optFns...)...)
 }
@@ -53,7 +53,7 @@ func injectNode(t *testing.T, recipe string, optFns ...func(*Options)) *node {
 func TestATaskWithASecretToInjectRunsAndIsNeverWrittenOut(t *testing.T) {
 	n := injectNode(t, goodRecipe("fake"))
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "acme"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
@@ -109,14 +109,14 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "confined.sh")
 	require.NoError(t, os.WriteFile(script, []byte(confinedAgent), 0o700))
-	recipe := strings.Replace(goodRecipe("fake"), "sh @@SCRIPT@@", "sh "+script, 1)
-	n := injectNode(t, recipe, func(o *Options) { o.Self = bin })
+	profile := strings.Replace(goodRecipe("fake"), "sh @@SCRIPT@@", "sh "+script, 1)
+	n := injectNode(t, profile, func(o *Options) { o.Self = bin })
 	require.FileExists(t, filepath.Join(n.stateDir, grantsFile), "the file the agent must not see is there to hide")
 	other := filepath.Join(n.stateDir, "inbox", "other")
 	require.NoError(t, os.MkdirAll(other, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(other, "note.txt"), []byte("not yours"), 0o600))
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "acme"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
 	require.Eventually(t, func() bool {
@@ -277,7 +277,7 @@ func TestARunningAgentThatGainsASecretsTagWaitsForItsPlaceholder(t *testing.T) {
 	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"vault"}})
 	require.NoError(t, err)
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "vault"}, Attachments: task.Attachments{Secret: "acme"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "vault"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)

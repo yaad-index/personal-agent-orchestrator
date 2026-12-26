@@ -15,7 +15,7 @@ import (
 // is paused, and the operator, the owner and the agent are told. A configured
 // agent's task is taken back from it, so the operator can resume it.
 func TestAConfiguredAgentsRunIsPausedTakenBackAndStoppedWhenItLosesATag(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
 	g := grants{"agent:boss": {tagGrant("agent:boss", "r"), tagGrant("agent:boss", "x")}, "operator": {tagGrant("operator", "r")}}
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
 	s.Tell = fleet.Deliver
@@ -49,8 +49,8 @@ func TestAConfiguredAgentsRunIsPausedTakenBackAndStoppedWhenItLosesATag(t *testi
 
 func TestOnlyARunNeedingALostTagIsPaused(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true},
-		{Name: "wasp", Tags: []string{"x"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "wasp", Tags: []string{"x"}, Account: "sub", Running: true},
 	}}
 	d, s := dispatcher(t, opGrants("r", "x"), fleet, headroomOf{"sub": true})
 	var warned []string
@@ -72,7 +72,7 @@ func TestOnlyARunNeedingALostTagIsPaused(t *testing.T) {
 // ADR-0068 point 7: its run is paused as a lost-tag run is (ADR-0062 point 4),
 // and the dispatcher removes the one-off.
 func TestAOneOffsRunKeepsItsAssigneeUntilItIsRemoved(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })

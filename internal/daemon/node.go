@@ -102,15 +102,15 @@ func questionsOf(p *gate.Pending) func() []local.QuestionJSON {
 	}
 }
 
-// recipeFailuresOf is the recipe files the node leaves out, for the UI to name
-// beside the recipes, each by its path under the recipes directory.
-func recipeFailuresOf(dir string, m *temp.Manager) func() ([]local.RecipeFailureJSON, error) {
-	return func() ([]local.RecipeFailureJSON, error) {
-		out := []local.RecipeFailureJSON{}
-		if m == nil || m.Recipes == nil {
+// launchProfileFailuresOf is the profile files the node leaves out, for the UI to name
+// beside the profiles, each by its path under the profiles directory.
+func launchProfileFailuresOf(dir string, m *temp.Manager) func() ([]local.LaunchProfileFailureJSON, error) {
+	return func() ([]local.LaunchProfileFailureJSON, error) {
+		out := []local.LaunchProfileFailureJSON{}
+		if m == nil || m.LaunchProfiles == nil {
 			return out, nil
 		}
-		set, err := m.Recipes()
+		set, err := m.LaunchProfiles()
 		if err != nil {
 			return nil, err
 		}
@@ -121,20 +121,20 @@ func recipeFailuresOf(dir string, m *temp.Manager) func() ([]local.RecipeFailure
 			}
 			// the file is its own column
 			why := strings.TrimPrefix(f.Err.Error(), f.Path+": ")
-			out = append(out, local.RecipeFailureJSON{File: file, Error: why})
+			out = append(out, local.LaunchProfileFailureJSON{File: file, Error: why})
 		}
 		return out, nil
 	}
 }
 
-// recipesOf is the recipes a temporary agent can be spawned from, for the UI.
-func (nb nodeBackends) recipesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.RecipeJSON, error) {
-	return func() ([]local.RecipeJSON, error) {
-		out := []local.RecipeJSON{}
-		if m == nil || m.Recipes == nil {
+// launchProfilesOf is the profiles a temporary agent can be spawned from, for the UI.
+func (nb nodeBackends) launchProfilesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.LaunchProfileJSON, error) {
+	return func() ([]local.LaunchProfileJSON, error) {
+		out := []local.LaunchProfileJSON{}
+		if m == nil || m.LaunchProfiles == nil {
 			return out, nil
 		}
-		set, err := m.Recipes()
+		set, err := m.LaunchProfiles()
 		if err != nil {
 			return nil, err
 		}
@@ -144,38 +144,20 @@ func (nb nodeBackends) recipesOf(m *temp.Manager, defaults func() core.Tools) fu
 			if tags == nil {
 				tags = []string{}
 			}
-			out = append(out, local.RecipeJSON{Name: n, Description: r.Description, Backend: r.Profile.Backend, Tags: tags, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
+			out = append(out, local.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Profile.Backend, Tags: tags, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
 		}
 		return out, nil
 	}
 }
 
 // taggedBy says what carries name as a tag other than as that person's owner
-// tag: a local agent that does not belong to them, or a recipe, whose agents
+// tag: a local agent that does not belong to them, or a profile, whose agents
 // belong to no one; "" for nothing.
 func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string {
 	return func(name string) string {
 		for _, a := range reg.All() {
 			if a.Profile.User != name && slices.Contains(a.Profile.Tags, name) {
 				return fmt.Sprintf("agent %q", a.Profile.Name)
-			}
-		}
-		// The check cannot pass over a recipe it cannot read: a person is
-		// added once the recipes are fixed.
-		// A file left out of the recipes counts as one not read.
-		if m == nil || m.Recipes == nil {
-			return ""
-		}
-		set, err := m.Recipes()
-		if err == nil {
-			err = set.Err()
-		}
-		if err != nil {
-			return fmt.Sprintf("perhaps a recipe (the recipes could not be read: %v)", err)
-		}
-		for _, n := range set.Names() {
-			if r, _ := set.Get(n); slices.Contains(r.Tags, name) {
-				return fmt.Sprintf("recipe %q", n)
 			}
 		}
 		return ""
@@ -186,9 +168,9 @@ func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string 
 // configured one, by name and kind, with its groups and named topics by name. Each field is
 // copied by name, so nothing else of a channel's configuration reaches it.
 // tagsOf lists the tags the node knows, by name: those its local agents and
-// recipes carry, and those grants name. Held is read afresh, as the operator's
+// profiles carry, and those grants name. Held is read afresh, as the operator's
 // access is now; Carried says whether something here would run a task tagged
-// with it alone, as dispatch picks: a local agent or a recipe (ADR-0036 point 3).
+// with it alone, as dispatch picks: a local agent or a profile (ADR-0036 point 3).
 func (nb nodeBackends) tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store) func() ([]local.TagJSON, error) {
 	return func() ([]local.TagJSON, error) {
 		carried := map[string]bool{}
@@ -197,17 +179,6 @@ func (nb nodeBackends) tagsOf(reg *registry.Registry, m *temp.Manager, gs *grant
 			for _, t := range a.Profile.Tags {
 				known[t] = true
 				carried[t] = true
-			}
-		}
-		// A recipe that cannot be read is shown on the recipes page; it does not
-		// keep the agents' and grants' tags from being offered.
-		recipes, err := nb.recipesOf(m, func() core.Tools { return core.Tools{} })()
-		if err != nil {
-			slog.Warn("tags: the recipes could not be read, so their tags are not offered", "error", err)
-		}
-		for _, r := range recipes {
-			for _, t := range r.Tags {
-				known[t], carried[t] = true, true
 			}
 		}
 		if gs != nil {
@@ -244,7 +215,7 @@ func channelsOf(providers []config.Provider, chans []config.Channel) []local.Cha
 // bundlesOf lists the tags as bundles for the Tags page (ADR-0065): every tag
 // the registry defines or something here carries, each with its tools and
 // rules as configured, where each tool comes from, the skills it carries, who
-// holds it, and the local agents, recipes and open tasks carrying it, read
+// holds it, and the local agents, profiles and open tasks carrying it, read
 // afresh.
 func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *temp.Manager, gs *grants.Store, ids subjectLister, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
 	return func(ctx context.Context) ([]local.BundleJSON, error) {
@@ -253,7 +224,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 		get := func(name string) *local.BundleJSON {
 			b, ok := by[name]
 			if !ok {
-				b = &local.BundleJSON{Name: name, Tools: []string{}, Groups: []local.TagGroupJSON{}, Agents: []string{}, Recipes: []string{}, Tasks: []local.TaskRefJSON{},
+				b = &local.BundleJSON{Name: name, Tools: []string{}, Groups: []local.TagGroupJSON{}, Agents: []string{}, LaunchProfiles: []string{}, Tasks: []local.TaskRefJSON{},
 					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
@@ -334,15 +305,6 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 				get(t).Agents = append(get(t).Agents, a.Profile.Name)
 			}
 		}
-		recipes, err := nb.recipesOf(m, func() core.Tools { return core.Tools{} })()
-		if err != nil {
-			slog.Warn("tags: the recipes could not be read, so what they carry is not shown", "error", err)
-		}
-		for _, r := range recipes {
-			for _, t := range r.Tags {
-				get(t).Recipes = append(get(t).Recipes, r.Name)
-			}
-		}
 		if tasks != nil {
 			es, err := tasks(ctx)
 			if err != nil {
@@ -360,7 +322,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 		out := make([]local.BundleJSON, 0, len(by))
 		for _, b := range by {
 			sort.Strings(b.Agents)
-			sort.Strings(b.Recipes)
+			sort.Strings(b.LaunchProfiles)
 			sort.Strings(b.Users)
 			slices.SortFunc(b.Granted, func(x, y local.TagGrantJSON) int {
 				return cmp.Or(strings.Compare(x.Subject, y.Subject), strings.Compare(x.Kind, y.Kind))

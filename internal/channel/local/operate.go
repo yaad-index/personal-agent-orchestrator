@@ -21,8 +21,8 @@ type QuestionJSON struct {
 	Binaries []string `json:"binaries,omitempty"`
 }
 
-// RecipeJSON is a recipe a temporary agent can be spawned from (ADR-0006).
-type RecipeJSON struct {
+// LaunchProfileJSON is a profile a temporary agent can be spawned from (ADR-0006).
+type LaunchProfileJSON struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
 	Backend     string   `json:"backend"`
@@ -32,20 +32,20 @@ type RecipeJSON struct {
 	BuiltinTools *BuiltinToolsJSON `json:"builtin_tools,omitempty"`
 }
 
-// RecipeFailureJSON is a recipe file the node left out of its recipes, and why.
-type RecipeFailureJSON struct {
+// LaunchProfileFailureJSON is a profile file the node left out of its launchProfiles, and why.
+type LaunchProfileFailureJSON struct {
 	File  string `json:"file"`
 	Error string `json:"error"`
 }
 
-// TagJSON is a tag the node knows, as the UI offers it: one an agent or recipe
+// TagJSON is a tag the node knows, as the UI offers it: one an agent or profile
 // here carries, or a grant names.
 type TagJSON struct {
 	Name string `json:"name"`
 	// Held is whether the operator holds it: a task or trigger the operator
 	// owns may carry it. The operator holds every tag (ADR-0068 point 4).
 	Held bool `json:"held"`
-	// Carried is whether an agent or recipe here carries it, so a task tagged
+	// Carried is whether an agent or profile here carries it, so a task tagged
 	// with it alone has something to run it.
 	Carried bool `json:"carried"`
 }
@@ -60,10 +60,10 @@ type BundleJSON struct {
 	Tools    []string `json:"tools"`
 	// Groups are the tag's danger groups, by name.
 	Groups []TagGroupJSON `json:"groups"`
-	// Agents and Recipes carry the tag; Tasks are the open tasks that require it.
-	Agents  []string      `json:"agents"`
-	Recipes []string      `json:"recipes"`
-	Tasks   []TaskRefJSON `json:"tasks"`
+	// Agents and LaunchProfiles carry the tag; Tasks are the open tasks that require it.
+	Agents         []string      `json:"agents"`
+	LaunchProfiles []string      `json:"launchProfiles"`
+	Tasks          []TaskRefJSON `json:"tasks"`
 	// ToolInfo says where each of Tools comes from and how the gate reads a
 	// call of it, in the same order.
 	ToolInfo []ToolInfoJSON `json:"tool_info"`
@@ -185,16 +185,16 @@ func WithQuestions(list func() []QuestionJSON) Option { return func(s *Server) {
 // WithChannels serves the node's channels at GET /v1/channels.
 func WithChannels(list []ChannelJSON) Option { return func(s *Server) { s.channels = list } }
 
-// WithRecipes serves the recipes a temporary agent can be spawned from at
-// GET /v1/recipes.
-func WithRecipes(list func() ([]RecipeJSON, error)) Option {
-	return func(s *Server) { s.recipes = list }
+// WithLaunchProfiles serves the launchProfiles a temporary agent can be spawned from at
+// GET /v1/launch-profiles.
+func WithLaunchProfiles(list func() ([]LaunchProfileJSON, error)) Option {
+	return func(s *Server) { s.launchProfiles = list }
 }
 
-// WithRecipeFailures serves the recipe files the node left out at
-// GET /v1/recipe-failures.
-func WithRecipeFailures(list func() ([]RecipeFailureJSON, error)) Option {
-	return func(s *Server) { s.recipeFailures = list }
+// WithLaunchProfileFailures serves the profile files the node left out at
+// GET /v1/launch-profile-failures.
+func WithLaunchProfileFailures(list func() ([]LaunchProfileFailureJSON, error)) Option {
+	return func(s *Server) { s.launchProfileFailures = list }
 }
 
 // WithTags serves the tags the node knows at GET /v1/tags, for the UI to offer
@@ -220,9 +220,9 @@ func (s *Server) registerOperate(mux *http.ServeMux) {
 			writeJSON(w, http.StatusOK, s.channels)
 		}))
 	}
-	if s.recipes != nil {
-		mux.HandleFunc("GET /v1/recipes", s.auth(func(w http.ResponseWriter, _ *http.Request) {
-			list, err := s.recipes()
+	if s.launchProfiles != nil {
+		mux.HandleFunc("GET /v1/launch-profiles", s.auth(func(w http.ResponseWriter, _ *http.Request) {
+			list, err := s.launchProfiles()
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
@@ -230,9 +230,9 @@ func (s *Server) registerOperate(mux *http.ServeMux) {
 			writeJSON(w, http.StatusOK, list)
 		}))
 	}
-	if s.recipeFailures != nil {
-		mux.HandleFunc("GET /v1/recipe-failures", s.auth(func(w http.ResponseWriter, _ *http.Request) {
-			list, err := s.recipeFailures()
+	if s.launchProfileFailures != nil {
+		mux.HandleFunc("GET /v1/launch-profile-failures", s.auth(func(w http.ResponseWriter, _ *http.Request) {
+			list, err := s.launchProfileFailures()
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
@@ -276,17 +276,17 @@ func (c *Client) Questions(ctx context.Context) ([]QuestionJSON, error) {
 	return out, err
 }
 
-// Recipes lists the recipes a temporary agent can be spawned from.
-func (c *Client) Recipes(ctx context.Context) ([]RecipeJSON, error) {
-	var out []RecipeJSON
-	err := c.do(ctx, http.MethodGet, "/v1/recipes", nil, http.StatusOK, &out)
+// LaunchProfiles lists the launchProfiles a temporary agent can be spawned from.
+func (c *Client) LaunchProfiles(ctx context.Context) ([]LaunchProfileJSON, error) {
+	var out []LaunchProfileJSON
+	err := c.do(ctx, http.MethodGet, "/v1/launch-profiles", nil, http.StatusOK, &out)
 	return out, err
 }
 
-// RecipeFailures lists the recipe files the node left out of its recipes.
-func (c *Client) RecipeFailures(ctx context.Context) ([]RecipeFailureJSON, error) {
-	var out []RecipeFailureJSON
-	err := c.do(ctx, http.MethodGet, "/v1/recipe-failures", nil, http.StatusOK, &out)
+// LaunchProfileFailures lists the profile files the node left out of its launchProfiles.
+func (c *Client) LaunchProfileFailures(ctx context.Context) ([]LaunchProfileFailureJSON, error) {
+	var out []LaunchProfileFailureJSON
+	err := c.do(ctx, http.MethodGet, "/v1/launch-profile-failures", nil, http.StatusOK, &out)
 	return out, err
 }
 

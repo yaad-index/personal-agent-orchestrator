@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { recipe, channels, channelDefaults, people, spawn, type RecipeDetail } from "../lib/api";
+  import { launchProfile, channels, channelDefaults, people, spawn, type LaunchProfileDetail } from "../lib/api";
+  import TagPicker from "../components/TagPicker.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
   import { modes, modeAbout, loosens, looseWarning } from "../lib/modes";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
-  let r: RecipeDetail | null = $state(null);
+  let r: LaunchProfileDetail | null = $state(null);
   let error = $state("");
   // the channel a spawned agent's output is bound to; asked only when the node
   // has more than one, as pao then needs it named
@@ -14,6 +15,7 @@
   let agentName = $state("");
   // the people a started agent may belong to; asked only when there are
   // several, and left alone it is the node's owner's
+  let launchTags = $state<string[]>([]);
   let owners: string[] = $state([]);
   let owner = $state("");
   // the agent that answers on each channel now, so the form can say whether
@@ -40,10 +42,10 @@
 
   async function load() {
     try {
-      r = await recipe(name);
+      r = await launchProfile(name);
     } catch (err) {
       onLost(err);
-      error = err instanceof Error ? err.message : "Could not load the recipe.";
+      error = err instanceof Error ? err.message : "Could not load the profile.";
     }
   }
 
@@ -68,7 +70,7 @@
     spawnError = "";
     spawned = "";
     try {
-      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed, mode);
+      const s = await spawn(name, agentName.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed, mode, launchTags);
       spawned = s.name;
       agentName = "";
       mode = "";
@@ -86,7 +88,7 @@
 </script>
 
 <section>
-  <p><a href="#/recipes">← Recipes</a></p>
+  <p><a href="#/launch-profiles">← LaunchProfiles</a></p>
   <div class="heading">
     <h1>{name}</h1>
     {#if r}<span class="badge">{r.backend}</span>{/if}
@@ -94,7 +96,7 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if r}
     {#if r.description}<p>{r.description}</p>{/if}
-    <p class="muted small">Its file is read-only here: change it as <code>{r.file}</code> in the recipes directory. A change applies to the next spawn.</p>
+    <p class="muted small">Its file is read-only here: change it as <code>{r.file}</code> in the profiles directory. A change applies to the next spawn.</p>
 
     <h2>Runs on</h2>
     <p>
@@ -102,8 +104,8 @@
       <br /><span class="muted">Account:</span> {#if r.account}{r.account}{:else}<span class="muted">none named</span>{/if}
       <br /><span class="muted">Transcript:</span> {r.format}, {#if r.transcript}<code>{r.transcript}</code>{:else}<span class="muted">located by the backend from the working directory</span>{/if}
     </p>
-    <label for="recipe-command">Startup command</label>
-    <textarea id="recipe-command" class="code" spellcheck="false" rows="3" readonly value={r.command}></textarea>
+    <label for="launchProfile-command">Startup command</label>
+    <textarea id="launchProfile-command" class="code" spellcheck="false" rows="3" readonly value={r.command}></textarea>
     <p class="muted small">At spawn <code>{"{name}"}</code>, <code>{"{workdir}"}</code> and <code>{"{tools}"}</code> become the agent's name, its working directory and its tool set.</p>
 
     <h2>What a spawn carries</h2>
@@ -111,30 +113,6 @@
       <span class="muted">Tool set:</span>
       {#if r.tools.length}{#each r.tools as t, i (t)}{#if i > 0}{", "}{/if}<code>{t}</code>{/each}{:else}<span class="muted">none</span>{/if}
     </p>
-    {#if r.tags.length === 0}
-      <p class="muted">Its agents carry no tags of the recipe's.</p>
-    {:else}
-      <table class="trim">
-        <thead>
-          <tr><th>Tag</th><th>Tools</th><th>Skills</th></tr>
-        </thead>
-        <tbody>
-          {#each r.tags as t (t.name)}
-            <tr>
-              <td><a href="#/tags">{t.name}</a></td>
-              {#if !t.bundle}
-                <td colspan="2" class="muted">no bundle configured: no tools or skills</td>
-              {:else}
-                <td>{#if t.tools.length}{#each t.tools as x, i (x)}{#if i > 0}{", "}{/if}<code>{x}</code>{/each}{:else}<span class="muted">none</span>{/if}</td>
-                <td>{#if t.skills.length}{t.skills.join(", ")}{:else}<span class="muted">none</span>{/if}</td>
-              {/if}
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
-    <p class="muted small">A spawn may add tags its requester holds. Whatever it carries, the gate decides each action.</p>
-
     <h2>Working directory</h2>
     {#if r.workdir.git}
       <p>A clone of <code>{r.workdir.git.url}</code>{#if r.workdir.git.ref}{" "}at <code>{r.workdir.git.ref}</code>{/if}.</p>
@@ -153,7 +131,7 @@
     {/if}
 
     <h2>Spawn</h2>
-    <p class="muted small">Start a temporary agent from this recipe, with its tags. Kill it from the Agents page, which harvests it first.</p>
+    <p class="muted small">Start a temporary agent from this profile. Kill it from the Agents page, which harvests it first.</p>
     {#if spawnError}<p class="error" role="alert">{spawnError}</p>{/if}
     {#if spawned}<p class="ok" role="status">{spawned} spawned. <a href={"#/watch/" + encodeURIComponent(spawned)}>Watch it</a>.</p>{/if}
     <form class="stack" onsubmit={submit}>
@@ -180,14 +158,15 @@
           {#each owners as o (o)}<option value={o}>{o}</option>{/each}
         </select>
       {/if}
-      {#key seedKey}<SeedPicker recipe={name} bind:seed id="rs-seed" plain />{/key}
+      {#key seedKey}<TagPicker bind:value={launchTags} mode="held" legend="Launch tags" {onLost} />
+    <SeedPicker launchProfile={name} bind:seed id="rs-seed" plain />{/key}
       <label for="rs-mode">Mode</label>
       <select id="rs-mode" bind:value={mode}>
         <option value="">as its tags say (ask if none)</option>
         {#each modes as m (m)}<option value={m}>{m}: {modeAbout[m]}</option>{/each}
       </select>
       <label for="rs-name">Name (optional)</label>
-      <input id="rs-name" bind:value={agentName} placeholder="made from the recipe's name" />
+      <input id="rs-name" bind:value={agentName} placeholder="made from the profile's name" />
       <button type="submit" disabled={busy}>{busy ? "Spawning…" : "Spawn"}</button>
     </form>
   {/if}

@@ -424,7 +424,7 @@ provider. ChatGPT agents keep using their subscription. An explicitly
 configured API agent can incur additional charges. The native note tool
 stays disabled.
 
-## Read-only recipes
+## Read-only launch profiles
 
 Use a [shared native login](#share-your-native-login) only for trusted
 reviewers. A shared login gives the CLI write access to the service login
@@ -432,35 +432,33 @@ directory, including its settings and history. Read-only here describes
 the Codex workspace permission. PAO tools still follow the grants on
 the agent and its tags. Review those grants before enabling a watcher.
 
-Save this as `recipes/nava-reviewer.yaml`. Substitute your account, tag and
+Save this as `profiles/reviewer.yaml`. Substitute your account, tag and
 repository. Keep the checkout in a subdirectory so PAO owns the top level.
 
 ```yaml
-name: nava-reviewer
+# profiles/reviewer.yaml
 account: personal
 share_login: true
-tags: [review]
-profile:
-  backend: codex
-  inherit: [instructions, mcp, skills, settings]
-  tools:
-    disable: []
-  instructions: AGENTS.md
-  startup:
-    command: codex -c forced_login_method=chatgpt --sandbox read-only --enable shell_tool
-    ready_pattern: 'for shortcuts'
-    ready_timeout: 120s
-  transcript:
-    format: codex
+backend: codex
+inherit: [instructions, mcp, skills, settings]
+tools:
+  disable: []
+instructions: AGENTS.md
+startup:
+  command: codex -c forced_login_method=chatgpt --sandbox read-only --enable shell_tool
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
 workdir:
   git:
     url: https://github.com/yaad-index/personal-agent-orchestrator.git
     dir: repo
 ```
 
-Run `pao config check pao.yaml` and try `pao spawn nava-reviewer --checkout pull/123/head`
+Run `pao config check pao.yaml` and try `pao spawn reviewer --tag review --checkout pull/123/head`
 with an existing PR number. For a watcher, use an operator-owned task with
-a dedicated tag matching this recipe. The dispatcher checks the account
+profile `reviewer` and a dedicated tag. The dispatcher checks the account
 budget. The effective user must match the account's `login_owner` and the
 account must pin a `workspace_id`. Agent-initiated spawns, harvest seeds,
 workspace writes and native memory are unsupported. The read-only shell

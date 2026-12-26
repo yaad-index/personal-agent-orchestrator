@@ -723,10 +723,10 @@ func TestTheOperatorBindsAnAgentFromChat(t *testing.T) {
 func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	const person, group = 4242, pairGroup
 	p := startPair(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 	})
 	n, svc, gsvc := p.n, p.svc, p.gsvc
 	ctx := context.Background()
@@ -734,8 +734,8 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	channelIs(t, n, "chat", "bee")
 
 	gsvc.push(groupUpdate(2, 11, person, group, "/pao spawn fake scout"))
-	assert.Equal(t, "[pao]: spawning an agent from recipe fake; you will be told when it is ready", lineWith(t, gsvc, group, "spawning"))
-	assert.Equal(t, "[pao]: scout is ready, spawned from recipe fake", lineWith(t, gsvc, person, "scout is ready"), "told privately, though asked in the group")
+	assert.Equal(t, "[pao]: spawning an agent from profile fake; you will be told when it is ready", lineWith(t, gsvc, group, "spawning"))
+	assert.Equal(t, "[pao]: scout is ready, spawned from profile fake", lineWith(t, gsvc, person, "scout is ready"), "told privately, though asked in the group")
 	assert.Nil(t, gsvc.sentWith(group, "scout is ready"))
 	a, ok := agentByName(t, n, "scout")
 	require.True(t, ok)
@@ -781,25 +781,25 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	assert.Len(t, after, len(hs), "no harvest was made")
 
 	svc.push(chatUpdate(7, 16, person, "/pao spawn nope"))
-	lineWith(t, svc, person, "spawn from recipe nope failed: ")
+	lineWith(t, svc, person, "spawn from profile nope failed: ")
 
 	svc.push(chatUpdate(8, 17, person, "/pao spawn fake --seed latest"))
-	assert.Contains(t, lineWith(t, svc, person, "spawn from recipe fake failed: "), "no instructions file", "the seed reaches the spawn, which refuses it for an agent it could not tell")
+	assert.Contains(t, lineWith(t, svc, person, "spawn from profile fake failed: "), "no instructions file", "the seed reaches the spawn, which refuses it for an agent it could not tell")
 }
 
 func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *testing.T) {
 	const person = 4242
 	p := startPair(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 	})
 	n, svc := p.n, p.svc
 	channelIs(t, n, "chat", "bee")
 
 	svc.push(chatUpdate(2, 11, person, "/pao spawn fake scout"))
-	refused := lineWith(t, svc, person, "spawn from recipe fake failed")
+	refused := lineWith(t, svc, person, "spawn from profile fake failed")
 	assert.Contains(t, refused, `channel "chat" already has agent "bee"`)
 	assert.Contains(t, refused, "--take-over", "the refusal says how to take it")
 	_, ok := agentByName(t, n, "scout")
@@ -850,7 +850,7 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 
 	// A channel taken free has nothing to put back, and is left with no agent:
 	// the default does not go on naming the ended agent (#374).
-	_, err := n.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Recipe: "fake", Name: "moth", Channel: "team"})
+	_, err := n.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Profile: "fake", Name: "moth", Channel: "team"})
 	require.NoError(t, err)
 	defaultIs(t, n, "team", "moth")
 	stopAndEndSession("moth")
@@ -1093,10 +1093,10 @@ func TestAPhotoReachesATemporaryAgentAsItDoesAConfiguredOne(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 	}, func(o *Options) { o.Adapters = builtin.Table() })
 	ctx := context.Background()
 	const person = 4243
@@ -1107,7 +1107,7 @@ func TestAPhotoReachesATemporaryAgentAsItDoesAConfiguredOne(t *testing.T) {
 	require.Eventually(t, func() bool { return len(svc.texts(person)) == 1 }, 5*time.Second, 20*time.Millisecond)
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
 
-	name, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "fake", Name: "scout", Channel: "chat"})
+	name, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "fake", Name: "scout", Channel: "chat"})
 	require.NoError(t, err)
 	require.Equal(t, "scout", name)
 	defaultIs(t, n, "chat", "scout")

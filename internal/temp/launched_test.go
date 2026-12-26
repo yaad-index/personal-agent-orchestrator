@@ -49,7 +49,7 @@ func TestAStoppedAgentTheOperatorLaunchedIsTakenBackStoppedWithItsHome(t *testin
 func TestATasksOneOffWhoseSessionIsGoneIsStillReclaimed(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	b := withBook(t, e)
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator, OneOff: true})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator, OneOff: true})
 	require.NoError(t, err)
 	restart(t, e, b)
 
@@ -125,7 +125,7 @@ func TestCollectIsTheOperatorsAlone(t *testing.T) {
 func TestCollectRefusesARunningAgentAOneOffAndAnUnknownName(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.spawn(t, "tmp-run")
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-task", Requester: access.Operator, OneOff: true})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-task", Requester: access.Operator, OneOff: true})
 	require.NoError(t, err)
 	e.m.Sessions = liveSessions("tmp-run")
 

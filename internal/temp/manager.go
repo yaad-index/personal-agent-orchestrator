@@ -1,5 +1,5 @@
 // Package temp runs the lifecycle of temporary agents (ADR-0006): spawning one
-// from a recipe into an isolated workdir on a named channel, and killing one,
+// from a profile into an isolated workdir on a named channel, and killing one,
 // which always harvests its outputs before anything is destroyed. A temporary
 // agent is otherwise an ordinary registered agent, so everything else (routing,
 // the mirror, the message model) reaches it unchanged.
@@ -30,7 +30,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
@@ -45,8 +45,8 @@ var (
 	// ErrBadRequest is returned for a request that is malformed: a bad name, or
 	// a channel that is missing or unknown.
 	ErrBadRequest = errors.New("bad request")
-	// ErrNoRecipe is returned for a recipe that is not installed.
-	ErrNoRecipe = errors.New("no such recipe")
+	// ErrNoProfile is returned for a profile that is not installed.
+	ErrNoProfile = errors.New("no such profile")
 )
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -118,12 +118,12 @@ type Manager struct {
 	Channels  Channels
 	Workdirs  *workdir.Provisioner
 	Harvests  *harvest.Store
-	// Recipes returns the installed recipes. It is called on every spawn, so a
+	// LaunchProfiles returns the installed profiles. It is called on every spawn, so a
 	// set pulled while the node runs is available at once.
-	Recipes func() (*recipe.Set, error)
+	LaunchProfiles func() (*launch.Set, error)
 	// Locate says where a backend writes the transcripts of sessions in a
-	// workdir; recipes that leave transcript.path empty use it.
-	Locate recipe.Locator
+	// workdir; profiles that leave transcript.path empty use it.
+	Locate launch.Locator
 	// ResolveLogin validates the live account before provisioning or adoption.
 	ResolveLogin func(*core.Profile) error
 	ReleaseLogin func(core.Profile) error
@@ -191,15 +191,15 @@ type Manager struct {
 
 // SpawnRequest asks for a temporary agent.
 type SpawnRequest struct {
-	// Recipe names the recipe to spawn from.
-	Recipe string
-	// Name names the agent. Empty generates one from the recipe.
+	// Profile names the profile to spawn from.
+	Profile string
+	// Name names the agent. Empty generates one from the profile.
 	Name string
 	// Channel names the channel its stream is bound to. Empty means the only
 	// registered channel, and is an error when there are several.
 	Channel string
-	// Tags are tags for the agent besides its recipe's. The agent carries both.
-	// Each one the recipe does not carry must be in the requester's own tag
+	// Tags are tags for the agent besides its profile's. The agent carries both.
+	// Each one the profile does not carry must be in the requester's own tag
 	// scopes: a tag widens who reaches the agent, so a requester may only add one
 	// it holds.
 	Tags []string
@@ -212,12 +212,12 @@ type SpawnRequest struct {
 	// is then put back (ADR-0079). Without it such a launch is refused.
 	TakeOver bool
 	// Seed names the harvest the agent's workdir is made from, in place of
-	// its recipe's source (ADR-0089): a harvest's id, or SeedLatest. Empty
+	// its profile's source (ADR-0089): a harvest's id, or SeedLatest. Empty
 	// starts it fresh.
 	Seed string
-	// Checkout is a ref its workdir checks out in place of its recipe's: a
+	// Checkout is a ref its workdir checks out in place of its profile's: a
 	// pull request's head (pull/<n>/head), a branch, a tag or a commit of the
-	// recipe's repository. Empty keeps the recipe's. It needs a recipe with a
+	// profile's repository. Empty keeps the profile's. It needs a profile with a
 	// git source and a git dir, and can't go with a seed, which replaces the
 	// source.
 	Checkout string
@@ -272,7 +272,7 @@ type KillResult struct {
 // Status is one temporary agent as the operator sees it.
 type Status struct {
 	Name    string
-	Recipe  string
+	Profile string
 	Channel string
 	// Answers names the channel the agent answers in, empty if none.
 	Answers      string
@@ -349,7 +349,7 @@ func (m *Manager) denied(tool string, detail map[string]string) error {
 	return nil
 }
 
-// Spawn creates a temporary agent from a recipe and brings it up. It returns
+// Spawn creates a temporary agent from a profile and brings it up. It returns
 // the agent's profile.
 //
 // If the agent does not become ready, it stays registered with its session left
@@ -357,23 +357,23 @@ func (m *Manager) denied(tool string, detail map[string]string) error {
 // the error says so: killing it is the explicit way to remove it. Any other
 // failure undoes everything the call did.
 func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, error) {
-	set, err := m.Recipes()
+	set, err := m.LaunchProfiles()
 	if err != nil {
-		return core.Profile{}, fmt.Errorf("load recipes: %w", err)
+		return core.Profile{}, fmt.Errorf("load profiles: %w", err)
 	}
-	rec, ok := set.Get(req.Recipe)
+	rec, ok := set.Get(req.Profile)
 	if !ok {
 		if req.Requester.Kind != access.KindOperator {
-			// Which recipes exist is not for a caller to probe: to anyone but
-			// the operator an unknown recipe is the same refusal as one they
+			// Which profiles exist is not for a caller to probe: to anyone but
+			// the operator an unknown profile is the same refusal as one they
 			// may not use.
 			return core.Profile{}, ErrNotFound
 		}
 		if left := set.Err(); left != nil {
 			// it may be one of the files left out: say which were, and why
-			return core.Profile{}, fmt.Errorf("%w: %q (left out: %v)", ErrNoRecipe, req.Recipe, left)
+			return core.Profile{}, fmt.Errorf("%w: %q (left out: %v)", ErrNoProfile, req.Profile, left)
 		}
-		return core.Profile{}, fmt.Errorf("%w: %q", ErrNoRecipe, req.Recipe)
+		return core.Profile{}, fmt.Errorf("%w: %q", ErrNoProfile, req.Profile)
 	}
 
 	name := req.Name
@@ -388,12 +388,10 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if slices.Contains(core.ReservedNames, name) || slices.Contains(core.CommandWords, name) {
 		return core.Profile{}, fmt.Errorf("%w: agent name %q is reserved", ErrBadRequest, name)
 	}
-	extra, err := extraTags(rec.Tags, req.Tags)
+	extra, err := requestedTags(req.Tags)
 	if err != nil {
 		return core.Profile{}, err
 	}
-	// Every tag asked for, the recipe's own among them: extra has dropped
-	// those already carried, which are still requested here.
 	if m.Undefined != nil {
 		if tag, ok := m.Undefined(req.Tags); ok {
 			return core.Profile{}, fmt.Errorf("%w: undefined tag %q in node configuration", ErrBadRequest, tag)
@@ -406,18 +404,18 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		return core.Profile{}, fmt.Errorf("%w: only the operator launches an agent in %s mode", ErrBadRequest, req.Mode)
 	}
 	if req.Requester.Kind != access.KindOperator && m.Loosens != nil {
-		if t, ok := m.Loosens(append(slices.Clone(rec.Tags), extra...)); ok {
+		if t, ok := m.Loosens(extra); ok {
 			return core.Profile{}, fmt.Errorf("%w: tag %q carries auto or skip mode, which only the operator gives an agent", ErrBadRequest, t)
 		}
 	}
 	if req.Checkout != "" {
 		switch {
 		case req.Seed != "":
-			return core.Profile{}, fmt.Errorf("%w: a seed and a checkout can't go together: a seed is the working directory in place of the recipe's source", ErrBadRequest)
-		case rec.Workdir.Git == nil:
-			return core.Profile{}, fmt.Errorf("%w: recipe %q has no git source to check %s out of", ErrBadRequest, rec.Name, req.Checkout)
-		case rec.Workdir.Git.Dir == "":
-			return core.Profile{}, fmt.Errorf("%w: recipe %q sets no git dir, so a checkout would land over the working directory's own files", ErrBadRequest, rec.Name)
+			return core.Profile{}, fmt.Errorf("%w: a seed and a checkout can't go together: a seed is the working directory in place of the profile's source", ErrBadRequest)
+		case rec.Fresh.Git == nil:
+			return core.Profile{}, fmt.Errorf("%w: profile %q has no git source to check %s out of", ErrBadRequest, rec.Name, req.Checkout)
+		case rec.Fresh.Git.Dir == "":
+			return core.Profile{}, fmt.Errorf("%w: profile %q sets no git dir, so a checkout would land over the working directory's own files", ErrBadRequest, rec.Name)
 		}
 		if err := workdir.CheckRef(req.Checkout); err != nil {
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
@@ -430,15 +428,12 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
-	// The launcher holds every tag the agent will carry, the recipe's
-	// included, each on its own (ADR-0068 points 3 and 5): a recipe is not
-	// a way to a tag the launcher lacks. By tag only: a grant of one
-	// agent's name says nothing about which tags it may be given.
-	carried := append(slices.Clone(rec.Tags), extra...)
+	// Check exactly the tags the caller requested.
+	carried := extra
 	if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, carried); missing {
 		return core.Profile{}, ErrNotFound
 	}
-	detail := map[string]string{"recipe": rec.Name, "agent": name}
+	detail := map[string]string{"profile": rec.Name, "agent": name}
 	if len(extra) > 0 {
 		detail["tags"] = strings.Join(extra, ",")
 	}
@@ -454,7 +449,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
 			return core.Profile{}, err
 		}
-	} else if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, rec.Tags), detail); err != nil {
+	} else if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, carried), detail); err != nil {
 		return core.Profile{}, err
 	}
 
@@ -487,20 +482,15 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
-	prof.Tags = append(prof.Tags, extra...)
+	prof.Tags = extra
 	if req.Mode != "" {
 		prof.Mode = req.Mode
 	}
-	// An agent of a user carries the user's owner tag (ADR-0065 point 6),
-	// passed on with the user (ADR-0078).
 	prof.User = user
 	if prof.RecipeLogin {
 		if err := m.ResolveLogin(&prof); err != nil {
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 		}
-	}
-	if !slices.Contains(prof.Tags, user) {
-		prof.Tags = append(prof.Tags, user)
 	}
 	if m.Check != nil {
 		if err := m.Check(prof); err != nil {
@@ -530,7 +520,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	var dir string
 	if seeded {
 		// The harvest is the workdir, as the run it was taken from left it,
-		// in place of the recipe's source (ADR-0089).
+		// in place of the profile's source (ADR-0089).
 		dir, err = m.Workdirs.Seed(name, func(d string) error {
 			_, err := m.Harvests.Restore(req.Requester, seed.ID, d)
 			return err
@@ -560,7 +550,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 		}
 	}
-	info := registry.TempInfo{Created: m.now(), Channel: channel, Recipe: rec.Name, OneOff: req.OneOff, Launcher: req.Requester.String()}
+	info := registry.TempInfo{Created: m.now(), Channel: channel, Profile: rec.Name, OneOff: req.OneOff, Launcher: req.Requester.String()}
 	if seeded {
 		info.Seed = seed.ID
 	} else {
@@ -728,7 +718,7 @@ func (m *Manager) Collect(ctx context.Context, name string, requester access.Sub
 	} else if live {
 		return harvest.Manifest{}, fmt.Errorf("%w: %q is running: stop it first, so nothing writes while its home is collected", ErrBadRequest, name)
 	}
-	manifest, err := m.Harvests.Harvest(ctx, name, view.Info.Recipe, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, requester)
+	manifest, err := m.Harvests.Harvest(ctx, name, view.Info.Profile, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, requester)
 	if err != nil {
 		return harvest.Manifest{}, fmt.Errorf("collect %q (its home is kept as it was): %w", name, err)
 	}
@@ -815,7 +805,7 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 
 	res := KillResult{NotCollected: req.NoCollect}
 	if !req.NoCollect {
-		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Recipe, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, req.Requester)
+		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Profile, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, req.Requester)
 		if err != nil {
 			return KillResult{}, fmt.Errorf("harvest %q (its workdir and registration are kept, so the kill can be retried): %w", req.Name, err)
 		}
@@ -892,22 +882,21 @@ func (m *Manager) List() []Status {
 	var out []Status
 	for _, v := range m.Registry.Temps() {
 		out = append(out, Status{
-			Name: v.Profile.Name, Recipe: v.Info.Recipe, Channel: v.Info.Channel, Answers: v.Info.Answers, State: v.State,
+			Name: v.Profile.Name, Profile: v.Info.Profile, Channel: v.Info.Channel, Answers: v.Info.Answers, State: v.State,
 			Flag: v.Flag(now, th), Created: v.Info.Created, LastActivity: v.LastActivity,
 		})
 	}
 	return out
 }
 
-// extraTags returns the tags asked for that the recipe does not already carry,
-// each once, in the order asked. An empty tag or one with white space is refused.
-func extraTags(recipe, asked []string) ([]string, error) {
+// requestedTags validates and deduplicates the complete requested tag set.
+func requestedTags(asked []string) ([]string, error) {
 	var out []string
 	for _, tag := range asked {
 		if tag == "" || strings.IndexFunc(tag, unicode.IsSpace) >= 0 {
 			return nil, fmt.Errorf("%w: tag %q is empty or has white space", ErrBadRequest, tag)
 		}
-		if !slices.Contains(recipe, tag) && !slices.Contains(out, tag) {
+		if !slices.Contains(out, tag) {
 			out = append(out, tag)
 		}
 	}
@@ -922,7 +911,7 @@ func (m *Manager) forget(name string) {
 		if !rec.Cleanup {
 			rec.Cleanup = true
 			if err := m.Book.put(rec); err != nil {
-				slog.Warn("could not record pending recipe cleanup", "agent", name, "error", err)
+				slog.Warn("could not record pending profile cleanup", "agent", name, "error", err)
 				return
 			}
 		}
@@ -932,7 +921,7 @@ func (m *Manager) forget(name string) {
 		p := rec.Profile
 		p.WorkspaceID, p.LoginOwner = rec.WorkspaceID, rec.LoginOwner
 		if err := m.ReleaseLogin(p); err != nil {
-			slog.Warn("private recipe cleanup will be retried", "agent", name, "error", err)
+			slog.Warn("private profile cleanup will be retried", "agent", name, "error", err)
 			return
 		}
 	}

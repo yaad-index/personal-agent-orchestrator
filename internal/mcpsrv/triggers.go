@@ -42,6 +42,7 @@ type setTriggerInput struct {
 	Description string   `json:"description,omitempty" jsonschema:"what the task is to do"`
 	Done        string   `json:"done,omitempty" jsonschema:"the task's definition of done"`
 	How         string   `json:"how,omitempty" jsonschema:"the skill, tool or template it is done with"`
+	Profile     string   `json:"profile,omitempty" jsonschema:"runtime profile name for this task"`
 	Tags        []string `json:"tags,omitempty" jsonschema:"the tags of the agents that may run the task; none may be a task-admin tag"`
 	Tools       []string `json:"tools,omitempty" jsonschema:"tools the task uses"`
 	Scripts     []string `json:"scripts,omitempty" jsonschema:"scripts the task runs"`
@@ -82,7 +83,7 @@ func (s *Server) setOperatorTrigger(ctx context.Context, req *mcp.CallToolReques
 		Signal: trigger.Signal{Kind: in.Signal, Every: in.Every, Daily: in.Daily, Weekly: in.Weekly},
 		Notify: in.Notify,
 		Task: trigger.Spec{
-			Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Tags: in.Tags,
+			Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Profile: in.Profile, Tags: in.Tags,
 			Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk,
 		},
 	}

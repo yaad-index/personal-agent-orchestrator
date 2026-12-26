@@ -52,11 +52,6 @@ type Orchestrator struct {
 	// ProfilesDir holds the templates, one YAML file each, named by the file. A relative path is
 	// resolved against the directory of the orchestrator config.
 	ProfilesDir string `yaml:"profiles_dir"`
-	// RecipesDir holds recipes for temporary agents (ADR-0006 point 5): *.yaml
-	// files directly in it and in each set directory. A relative path
-	// is resolved against the directory of the
-	// orchestrator config. Default: recipes under the state dir.
-	RecipesDir string `yaml:"recipes_dir"`
 	// StateDir holds pao's own state (the message store). A relative path is
 	// resolved against the directory of the orchestrator config.
 	StateDir string `yaml:"state_dir"`
@@ -1410,11 +1405,7 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if !filepath.IsAbs(o.StateDir) {
 		o.StateDir = filepath.Join(filepath.Dir(path), o.StateDir)
 	}
-	if o.RecipesDir == "" {
-		o.RecipesDir = filepath.Join(o.StateDir, "recipes")
-	} else if !filepath.IsAbs(o.RecipesDir) {
-		o.RecipesDir = filepath.Join(filepath.Dir(path), o.RecipesDir)
-	}
+
 	if o.Skills != "" && !filepath.IsAbs(o.Skills) {
 		o.Skills = filepath.Join(filepath.Dir(path), o.Skills)
 	}

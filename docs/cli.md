@@ -26,10 +26,9 @@ refresh and pao does not poll the provider.
 |---|---|
 | `pao version` | Print the build version. |
 | `pao run <config>` | Run the node. |
-| `pao config check <config>` | Check the configuration, every template, agent and recipe, and every channel's options, as a start would. |
+| `pao config check <config>` | Check the configuration, every template, agent and profile, and every channel's options, as a start would. |
 | `pao config sync <config> [--branch b] [--no-reload]` | For a configuration folder that is a git working tree: fetch, validate the new tip in a scratch checkout, fast-forward the folder to it, and reload the node ([running](running.md#a-configuration-folder-in-git)). |
 | `pao config rollback <ref> <config>` | Validate an older commit, tag or branch, move the folder to it (detached) and reload. |
-| `pao recipes list <config>` | List the recipes to spawn from. |
 | `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
 
 **Agents.**
@@ -41,7 +40,7 @@ refresh and pao does not poll the provider.
 | `pao agent start\|stop\|restart <name>` | Start, stop or restart a configured agent, or a temporary agent you launched. A stopped agent starts again at its next message. A task's one-off has end only. |
 | `pao agent tags <name> --add <tag> --remove <tag>` | Change the tags an agent carries, from its next call. |
 | `pao agent mode <name> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode, from its next call. |
-| `pao spawn <recipe>` | Start a temporary agent from a recipe. |
+| `pao spawn <profile> [--tag <tag>...]` | Start a temporary agent from a profile. |
 | `pao kill <name> [--no-collect]` | End a temporary agent, harvesting it first unless `--no-collect`. |
 | `pao collect <name>` | Harvest a stopped temporary agent you launched without ending it: its working directory is copied and it stays, to start again. |
 | `pao message <agent> <text>` | Send one message as the operator, without waiting for the answer. |
@@ -92,7 +91,7 @@ In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot s
 |---|---|
 | `/pao <agent> <message>`, `/pao tag <tag> <message>` | Message one agent, or every agent with a tag. |
 | `/pao agents` | List the agents you may reach. |
-| `/pao spawn <recipe> [name] [--take-over] [--seed <harvest\|latest>]` | Start a temporary agent that answers on this channel. |
+| `/pao spawn <profile> [--tag <tag>...] [name] [--take-over] [--seed <harvest\|latest>]` | Start a temporary agent that answers on this channel. |
 | `/pao kill <agent> [--no-collect]` | End a temporary agent. |
 | `/pao mode <agent> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode. |
 | `/pao allow\|always\|deny <question>` | Answer a gate question. The question's buttons do the same. |

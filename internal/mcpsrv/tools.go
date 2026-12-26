@@ -24,16 +24,15 @@ type AgentInfo struct {
 	State   string   `json:"state" jsonschema:"running or stopped"`
 	// Temporary agents also say where they came from and how they are doing.
 	Temporary bool   `json:"temporary" jsonschema:"whether it is a temporary agent"`
-	Recipe    string `json:"recipe,omitempty" jsonschema:"the recipe a temporary agent was spawned from"`
+	Profile   string `json:"profile,omitempty" jsonschema:"the profile a temporary agent was spawned from"`
 	Channel   string `json:"channel,omitempty" jsonschema:"the channel a temporary agent's stream is bound to"`
 	Flag      string `json:"flag,omitempty" jsonschema:"a temporary agent's status: active, idle or unused"`
 }
 
-// RecipeInfo is one recipe as a tool reports it.
-type RecipeInfo struct {
-	Name        string   `json:"name" jsonschema:"the recipe's name"`
-	Description string   `json:"description" jsonschema:"what the recipe is for"`
-	Tags        []string `json:"tags,omitempty" jsonschema:"the tags an agent spawned from it carries"`
+// LaunchProfileInfo is one profile as a tool reports it.
+type LaunchProfileInfo struct {
+	Name        string `json:"name" jsonschema:"the profile's name"`
+	Description string `json:"description" jsonschema:"what the profile is for"`
 }
 
 // KillInfo is what a kill reports.
@@ -70,13 +69,13 @@ type HarvestInfo struct {
 // The names the gate judges pao's actions by, one per tool. Spawning and killing
 // are judged where the temporary-agent manager acts, by these same names.
 const (
-	ActionList         = "pao.list"
-	ActionListRecipes  = "pao.list_recipes"
-	ActionListHarvests = "pao.list_harvests"
-	ActionReadHarvest  = "pao.read_harvest"
-	ActionRoute        = "pao.route"
-	ActionSpawn        = "pao.spawn"
-	ActionKill         = "pao.kill"
+	ActionList               = "pao.list"
+	ActionListLaunchProfiles = "pao.list_profiles"
+	ActionListHarvests       = "pao.list_harvests"
+	ActionReadHarvest        = "pao.read_harvest"
+	ActionRoute              = "pao.route"
+	ActionSpawn              = "pao.spawn"
+	ActionKill               = "pao.kill"
 )
 
 // DefaultServerName is the name a backend gives pao's MCP server: the backend
@@ -85,7 +84,7 @@ const (
 const DefaultServerName = "pao"
 
 // ToolNames are the names of pao's own tools.
-var ToolNames = []string{"list_agents", "list_recipes", "send_message", "spawn_agent", "kill_agent", "list_harvests", "read_harvest"}
+var ToolNames = []string{"list_agents", "list_profiles", "send_message", "spawn_agent", "kill_agent", "list_harvests", "read_harvest"}
 
 // ProxiedAction is the name the gate judges pao's call of a proxied tool by:
 // "pao." and the tool's pao-side name. A backend's own tool names never begin
@@ -105,7 +104,7 @@ func ProxiedAction(name string) string { return "pao." + name }
 func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 	rules := []gate.Rule{
 		{Tool: ActionList, Risk: gate.RiskRead},
-		{Tool: ActionListRecipes, Risk: gate.RiskRead},
+		{Tool: ActionListLaunchProfiles, Risk: gate.RiskRead},
 		{Tool: ActionListHarvests, Risk: gate.RiskRead},
 		{Tool: ActionReadHarvest, Risk: gate.RiskRead},
 		{Tool: task.ActionList, Risk: gate.RiskRead},
@@ -141,13 +140,13 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 type Operations interface {
 	// Agents lists every registered agent, configured and temporary.
 	Agents() []AgentInfo
-	// Recipes lists the installed recipes.
-	Recipes() ([]RecipeInfo, error)
+	// LaunchProfiles lists the installed profiles.
+	LaunchProfiles() ([]LaunchProfileInfo, error)
 	// Spawn creates a temporary agent and returns its name. When the agent was
 	// created but did not become ready it returns the name with the error. A
 	// seed, a harvest's id or "latest", makes its workdir from that harvest of
-	// the recipe's lineage; empty starts it fresh (ADR-0089).
-	Spawn(ctx context.Context, who access.Subject, recipe, name, channel string, tags []string, seed string) (string, error)
+	// the profile's lineage; empty starts it fresh (ADR-0089).
+	Spawn(ctx context.Context, who access.Subject, profile, name, channel string, tags []string, seed string) (string, error)
 	// Kill tears a temporary agent down, harvesting first.
 	Kill(ctx context.Context, who access.Subject, name string, endOnly bool) (KillInfo, error)
 	// Harvests lists the harvests who may read.
@@ -180,21 +179,21 @@ type listAgentsOutput struct {
 	Agents []AgentInfo `json:"agents"`
 }
 
-type listRecipesOutput struct {
-	Recipes []RecipeInfo `json:"recipes"`
+type listLaunchProfilesOutput struct {
+	LaunchProfiles []LaunchProfileInfo `json:"profiles"`
 }
 
 func (s *Server) addTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_agents",
-		Description: "List the agents pao runs: configured and temporary, with name, tags, state and, for a temporary agent, its recipe, channel and status flag. Only agents you may see are listed.",
+		Description: "List the agents pao runs: configured and temporary, with name, tags, state and, for a temporary agent, its profile, channel and status flag. Only agents you may see are listed.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.listAgents)
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "list_recipes",
-		Description: "List the recipes a temporary agent can be spawned from.",
+		Name:        "list_profiles",
+		Description: "List the profiles a temporary agent can be spawned from.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-	}, s.listRecipes)
+	}, s.listLaunchProfiles)
 
 	notDestructive := false
 	mcp.AddTool(srv, &mcp.Tool{
@@ -206,7 +205,7 @@ func (s *Server) addTools(srv *mcp.Server) {
 	destructive := true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "spawn_agent",
-		Description: "Start a temporary agent from a recipe, in a fresh isolated working directory or one continuing a harvest of the recipe's, with its stream bound to a channel. It carries the recipe's tags and any extra tags given, each of which must be one your own access reaches. Returns its name. Spawning is gated: you may be asked to wait for the operator.",
+		Description: "Start a temporary agent from a profile, in a fresh isolated working directory or one continuing a harvest of the profile's, with its stream bound to a channel. It carries exactly the requested tags, each of which must be one your own access reaches. Returns its name. Spawning is gated: you may be asked to wait for the operator.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.spawnAgent)
 	mcp.AddTool(srv, &mcp.Tool{
@@ -227,11 +226,11 @@ func (s *Server) addTools(srv *mcp.Server) {
 }
 
 type spawnInput struct {
-	Recipe  string   `json:"recipe" jsonschema:"the recipe to spawn from (see list_recipes)"`
-	Name    string   `json:"name,omitempty" jsonschema:"a name for the agent; generated from the recipe if left out"`
+	Profile string   `json:"profile" jsonschema:"the profile to spawn from (see list_profiles)"`
+	Name    string   `json:"name,omitempty" jsonschema:"a name for the agent; generated from the profile if left out"`
 	Channel string   `json:"channel,omitempty" jsonschema:"the channel its stream is bound to; the node's only channel if left out"`
-	Tags    []string `json:"tags,omitempty" jsonschema:"tags for the agent besides its recipe's; each must be a tag your own access reaches"`
-	Seed    string   `json:"seed,omitempty" jsonschema:"a harvest of the recipe's to continue (see list_harvests), or latest for its newest one you may read: the agent's working directory is that harvest, in place of the recipe's source; a fresh one if left out"`
+	Tags    []string `json:"tags,omitempty" jsonschema:"the complete set of launch tags; each must be a tag your own access reaches"`
+	Seed    string   `json:"seed,omitempty" jsonschema:"a harvest of the profile's to continue (see list_harvests), or latest for its newest one you may read: the agent's working directory is that harvest, in place of the profile's source; a fresh one if left out"`
 }
 
 type spawnOutput struct {
@@ -239,10 +238,10 @@ type spawnOutput struct {
 }
 
 func (s *Server) spawnAgent(ctx context.Context, req *mcp.CallToolRequest, in spawnInput) (*mcp.CallToolResult, spawnOutput, error) {
-	if in.Recipe == "" {
-		return nil, spawnOutput{}, errors.New("a recipe is required")
+	if in.Profile == "" {
+		return nil, spawnOutput{}, errors.New("a profile is required")
 	}
-	name, err := s.ops.Spawn(ctx, subject(req), in.Recipe, in.Name, in.Channel, in.Tags, in.Seed)
+	name, err := s.ops.Spawn(ctx, subject(req), in.Profile, in.Name, in.Channel, in.Tags, in.Seed)
 	if err != nil {
 		return nil, spawnOutput{}, withName(name, err)
 	}
@@ -350,29 +349,24 @@ func (s *Server) listAgents(ctx context.Context, req *mcp.CallToolRequest, _ noI
 	return nil, out, nil
 }
 
-// listRecipes lists the recipes whose agents the caller may reach: an agent
-// spawned from a recipe carries the recipe's tags, so a recipe is shown when one
-// of those tags is in the caller's scope. A recipe out of reach is left out, as if
-// it did not exist.
-func (s *Server) listRecipes(ctx context.Context, req *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, listRecipesOutput, error) {
+// List profile summaries without inferring any launch tags.
+func (s *Server) listLaunchProfiles(ctx context.Context, req *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, listLaunchProfilesOutput, error) {
 	who := subject(req)
-	out := listRecipesOutput{Recipes: []RecipeInfo{}}
-	rs, err := s.ops.Recipes()
+	out := listLaunchProfilesOutput{LaunchProfiles: []LaunchProfileInfo{}}
+	rs, err := s.ops.LaunchProfiles()
 	if err != nil {
-		// The recipes are the operator's configuration, so only the operator is
+		// The profiles are the operator's configuration, so only the operator is
 		// told they could not be read; to anyone else there are none.
 		if who.Kind == access.KindOperator {
 			return nil, out, err
 		}
 		return nil, out, nil
 	}
-	for _, r := range rs {
-		if access.Allowed(s.auth, who, access.ListRecipes, access.AgentResource("", r.Tags)) {
-			out.Recipes = append(out.Recipes, r)
-		}
+	if access.Allowed(s.auth, who, access.ListLaunchProfiles, access.AgentResource("", nil)) {
+		out.LaunchProfiles = append(out.LaunchProfiles, rs...)
 	}
-	if err := s.approve(ctx, who, ActionListRecipes, nil); err != nil {
-		return nil, listRecipesOutput{Recipes: []RecipeInfo{}}, err
+	if err := s.approve(ctx, who, ActionListLaunchProfiles, nil); err != nil {
+		return nil, listLaunchProfilesOutput{LaunchProfiles: []LaunchProfileInfo{}}, err
 	}
 	return nil, out, nil
 }

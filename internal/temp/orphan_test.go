@@ -54,7 +54,7 @@ func TestAWorkdirASessionStillRunsInIsNotReclaimed(t *testing.T) {
 	e.m.Sessions = liveSessions("test")
 	dir := leftover(t, e, "test")
 
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "test", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "test", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrSessionLives)
 	assert.FileExists(t, filepath.Join(dir, "notes.txt"), "left as it is")
 	hs, err := e.store.List(access.Operator)
@@ -83,7 +83,7 @@ func TestAWorkdirHarvestedOnlyInPartIsKept(t *testing.T) {
 	e.m.Harvests = harvest.New(filepath.Join(t.TempDir(), "h"), nil, harvest.WithLimits(1, 4))
 	dir := leftover(t, e, "test")
 
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "test", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "test", Requester: access.Operator})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "harvested only in part")
 	assert.ErrorIs(t, err, workdir.ErrExists, "the workdir is still there")
@@ -211,13 +211,13 @@ func TestRefusedSpawnPreservesPriorWorkdir(t *testing.T) {
 	dir := leftover(t, e, "test")
 	e.m.Check = func(p core.Profile) error {
 		require.Equal(t, "carol", p.User)
-		require.Contains(t, p.Tags, "carol")
+		require.NotContains(t, p.Tags, "carol")
 		require.Contains(t, p.Tags, "project")
 		require.Equal(t, dir, p.Workdir)
 		require.Equal(t, core.ModeAuto, p.Mode)
 		return ErrDenied
 	}
-	_, err := e.m.Spawn(t.Context(), SpawnRequest{Recipe: "researcher", Name: "test", User: "carol", Tags: []string{"project"}, Mode: core.ModeAuto, Requester: access.Operator})
+	_, err := e.m.Spawn(t.Context(), SpawnRequest{Profile: "researcher", Name: "test", User: "carol", Tags: []string{"project"}, Mode: core.ModeAuto, Requester: access.Operator})
 	require.ErrorIs(t, err, ErrBadRequest)
 	data, err := os.ReadFile(filepath.Join(dir, "notes.txt"))
 	require.NoError(t, err)

@@ -34,14 +34,14 @@ func writeElsewhere(t *testing.T, n *node, agent string) gate.Decision {
 func TestATempAgentKeepsAChangedModeOverARestart(t *testing.T) {
 	confine, confines := confining(t)
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"careful": {Mode: core.ModeAsk}}
 	}, confine)
 	ctx := context.Background()
-	_, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "fake", Name: "tmp-a", Mode: "auto"})
+	_, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "fake", Name: "tmp-a", Mode: "auto"})
 	require.NoError(t, err)
 	a, ok := nodeAgent(t, n, "tmp-a")
 	require.True(t, ok)
@@ -85,7 +85,7 @@ func TestATempAgentKeepsAChangedModeOverARestart(t *testing.T) {
 	assert.Equal(t, []string{"ask", "auto"}, []string{a.Mode, a.ModeSet})
 	assert.Equal(t, []string{"careful"}, a.ModeFrom)
 
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "fake", Name: "tmp-b", Mode: "yolo"})
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "fake", Name: "tmp-b", Mode: "yolo"})
 	assert.ErrorContains(t, err, "400")
 	_, err = n.client.SetAgentMode(ctx, "tmp-a", "yolo")
 	assert.ErrorContains(t, err, "400")

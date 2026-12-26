@@ -65,6 +65,7 @@ type Spec struct {
 	Description string           `yaml:"description" json:"description"`
 	Done        string           `yaml:"done" json:"done"`
 	How         string           `yaml:"how,omitempty" json:"how,omitempty"`
+	Profile     string           `yaml:"profile,omitempty" json:"profile,omitempty"`
 	Tags        []string         `yaml:"tags" json:"tags"`
 	Attachments task.Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
 	// StillAsk keeps the calls of each task it fires going to the gate
@@ -160,7 +161,10 @@ func (t Trigger) Validate() error {
 		return errors.Join(errs...)
 	}
 	// the task it fires must be one, as any task is checked when made
-	probe := task.Task{ID: "t-20000101-000000-000000", Title: t.Task.Title, Description: t.Task.Description, Done: t.Task.Done, How: t.Task.How, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Owner: t.Owner, Status: task.Open}
+	if t.Task.Profile == "" {
+		errs = append(errs, errors.New("task.profile is required"))
+	}
+	probe := task.Task{ID: "t-20000101-000000-000000", Title: t.Task.Title, Description: t.Task.Description, Done: t.Task.Done, How: t.Task.How, Profile: t.Task.Profile, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Owner: t.Owner, Status: task.Open}
 	if err := probe.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("task: %w", err))
 	}
@@ -168,7 +172,7 @@ func (t Trigger) Validate() error {
 }
 
 func (s Spec) isZero() bool {
-	return s.Title == "" && s.Description == "" && s.Done == "" && s.How == "" && len(s.Tags) == 0 &&
+	return s.Profile == "" && s.Title == "" && s.Description == "" && s.Done == "" && s.How == "" && len(s.Tags) == 0 &&
 		len(s.Attachments.Tools) == 0 && len(s.Attachments.Scripts) == 0 && s.Attachments.Secret == "" && !s.StillAsk
 }
 

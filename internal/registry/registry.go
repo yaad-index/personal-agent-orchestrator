@@ -34,19 +34,19 @@ type TempInfo struct {
 	Created time.Time
 	// Channel names the channel the agent's stream is bound to at launch.
 	Channel string
-	// Recipe names the recipe the agent was spawned from, if any.
-	Recipe string
+	// Profile names the profile the agent was spawned from, if any.
+	Profile string
 	// Seed names the harvest the agent's workdir was made from (ADR-0089),
-	// and Fresh says it was made from its recipe's source, so its own harvest
+	// and Fresh says it was made from its profile's source, so its own harvest
 	// records what it was made on top of. A record from before either was
 	// kept has neither.
 	Seed  string
 	Fresh bool
 	// Checkout is the ref its fresh workdir checked out in place of its
-	// recipe's (a pull request's head, a commit); empty for the recipe's own.
+	// profile's (a pull request's head, a commit); empty for the profile's own.
 	Checkout string
 	// OneOff says the task dispatcher spawned the agent for a task: what it
-	// carries is its task's tags, not its recipe's (ADR-0065 point 8).
+	// carries is its task's tags, not its profile's (ADR-0065 point 8).
 	OneOff bool
 	// Launcher is the subject that launched the agent, as access names it
 	// ("operator" or "agent:<name>"). It reaches the agent while the agent
@@ -107,7 +107,7 @@ func (r *Registry) Add(p core.Profile) error {
 // Replace swaps a configured agent's profile for p, its new version, keeping
 // its place. Only a stopped agent's profile is replaced: a running agent keeps
 // the profile it started with until it stops. A temporary agent's profile is
-// its recipe's and is never replaced.
+// its profile's and is never replaced.
 func (r *Registry) Replace(p core.Profile) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -116,7 +116,7 @@ func (r *Registry) Replace(p core.Profile) error {
 	case !ok:
 		return fmt.Errorf("%w: %q", ErrNotFound, p.Name)
 	case e.temp != nil:
-		return fmt.Errorf("%q is a temporary agent; its profile is its recipe's", p.Name)
+		return fmt.Errorf("%q is a temporary agent; its profile is its profile's", p.Name)
 	case e.state == core.Running:
 		return fmt.Errorf("%w: %q is running", ErrRunning, p.Name)
 	}

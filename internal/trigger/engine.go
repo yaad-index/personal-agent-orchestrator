@@ -22,6 +22,7 @@ import (
 
 // Tasks is what a firing needs of pao's tasks.
 type Tasks interface {
+	ValidateLaunch(profile, checkout, owner string) error
 	// Create makes an open task owned by who, with the creation checks every
 	// task has.
 	Create(ctx context.Context, who access.Subject, n task.New) (task.Task, error)
@@ -193,7 +194,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		err := fmt.Errorf("%w: undefined tag %q in node configuration", ErrInvalid, tag)
 		return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 	}
-	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
+	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
 		t.State = Paused
 		msg := fmt.Sprintf("paused at a %s firing: its owner %s no longer holds tag %q", kind, t.Owner, tag)
 		if err := e.skip(t, now, ErrUnauthorized, msg); !errors.Is(err, ErrUnauthorized) {
@@ -206,7 +207,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	}
 	n := task.New{
 		Title: cmp.Or(f.title, t.Task.Title), Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
-		Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk, Priority: t.Task.Priority,
+		Profile: t.Task.Profile, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk, Priority: t.Task.Priority,
 		// A task is as accepted as the trigger that fired it (ADR-0073 point 5).
 		Maker: f.maker, Unaccepted: t.Unaccepted,
 	}
@@ -301,7 +302,7 @@ func (e *Engine) Resume(name string) (Trigger, error) {
 	if t.State != Paused {
 		return Trigger{}, fmt.Errorf("%w: trigger %q is %s, not paused", ErrInvalid, name, t.State)
 	}
-	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
+	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
 		return Trigger{}, fmt.Errorf("%w: its owner %s still does not hold tag %q; grant it first, or remove the trigger", ErrInvalid, t.Owner, tag)
 	}
 	now := e.now()
@@ -338,7 +339,12 @@ func (e *Engine) checkTags(t Trigger) error {
 	if tag, ok := e.Tasks.UndefinedTag(t.Task.Tags); ok {
 		return fmt.Errorf("%w: undefined tag %q in node configuration", ErrInvalid, tag)
 	}
-	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Tags: t.Task.Tags}); missing {
+	if t.Notify == "" {
+		if err := e.Tasks.ValidateLaunch(t.Task.Profile, t.Task.Attachments.Checkout, t.Owner); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+	}
+	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
 		return fmt.Errorf("%w: %s does not hold tag %q", ErrForbidden, t.Owner, tag)
 	}
 	if tag, ok := e.Tasks.AdminTag(t.Task.Tags); ok {

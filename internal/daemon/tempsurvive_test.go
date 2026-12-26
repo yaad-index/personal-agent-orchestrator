@@ -17,7 +17,7 @@ import (
 
 // TestARestartedPaoTakesBackATemporaryAgentAsItWas runs ADR-0093 on a real
 // node: a temporary agent outlives a restart and is taken back as a configured
-// agent is. It is not started again, keeps its token, its recipe, channel and
+// agent is. It is not started again, keeps its token, its profile, channel and
 // tags, is reached as before, and a kill ends it as any kill does.
 func TestARestartedPaoTakesBackATemporaryAgentAsItWas(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
@@ -34,7 +34,7 @@ func TestARestartedPaoTakesBackATemporaryAgentAsItWas(t *testing.T) {
 
 	a, ok := agentByName(t, n, "test")
 	require.True(t, ok, "it is an agent of the node again")
-	assert.Equal(t, "fake", a.Recipe)
+	assert.Equal(t, "fake", a.Profile)
 	assert.Equal(t, "local", a.Channel)
 	assert.Equal(t, "running", a.State)
 	assert.Equal(t, pid, panePID(t, n, "test"), "it was not started again")

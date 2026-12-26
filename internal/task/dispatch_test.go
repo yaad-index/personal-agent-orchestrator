@@ -97,9 +97,9 @@ func TestADispatchWithTheFigureUnknownSaysSoAndTakesTheBootstrap(t *testing.T) {
 	rule := core.BudgetRule{Floor: 7}
 	h := unknownFigure{headroomOf{"other": true}, map[string]bool{"sub": true}, map[string]core.BudgetRule{}}
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "bee", Tags: []string{"r"}, Account: "sub", Budget: rule, Running: true},
-		{Name: "ant", Tags: []string{"r"}, Account: "sub", Budget: rule, Running: true},
-		{Name: "wasp", Tags: []string{"s"}, Account: "other", Running: true},
+		{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Budget: rule, Running: true},
+		{Profile: "writer", Name: "ant", Tags: []string{"r"}, Account: "sub", Budget: rule, Running: true},
+		{Profile: "writer", Name: "wasp", Tags: []string{"s"}, Account: "other", Running: true},
 	}}
 	d, s := dispatcher(t, opGrants("r", "s"), fleet, h)
 	one, other, plain := create(t, s, access.Operator, "r"), create(t, s, access.Operator, "r"), create(t, s, access.Operator, "s")
@@ -118,11 +118,11 @@ func TestADispatchWithTheFigureUnknownSaysSoAndTakesTheBootstrap(t *testing.T) {
 
 	recipeRule := core.BudgetRule{Floor: 3}
 	h = unknownFigure{headroomOf{}, map[string]bool{"sub": true}, map[string]core.BudgetRule{}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"q", "temp"}, Account: "sub", Budget: recipeRule}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"q", "temp"}, Account: "sub", Budget: recipeRule}}}
 	d, s = oneOffDispatcher(t, opGrants("q"), &fakeFleet{}, h, o)
 	tk := create(t, s, access.Operator, "q")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	assert.Equal(t, "assigned to writer-a, a one-off from recipe writer, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(get(t, s, tk.ID)).Text)
+	assert.Equal(t, "assigned to writer-a, a one-off from profile writer, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(get(t, s, tk.ID)).Text)
 	assert.Equal(t, recipeRule, h.rules["sub"])
 }
 
@@ -157,7 +157,7 @@ func opGrants(tags ...string) grants {
 }
 
 func TestAnOpenTaskGoesToAFreeAgentCarryingItsTagsWithHeadroom(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -179,7 +179,7 @@ func TestAnOpenTaskGoesToAFreeAgentCarryingItsTagsWithHeadroom(t *testing.T) {
 // Every message pao sends an agent about a task is for the task's owner, who
 // what the agent says to it goes to (ADR-0088), whoever acted on the task.
 func TestEveryMessageAboutATaskIsForItsOwner(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, grants{"operator": {tagGrant("operator", "r")}, "agent:boss": {tagGrant("agent:boss", "r")}}, fleet, headroomOf{"sub": true})
 	s.Tell = fleet.Deliver
 	tk := create(t, s, access.Agent("boss"), "r")
@@ -193,8 +193,8 @@ func TestEveryMessageAboutATaskIsForItsOwner(t *testing.T) {
 
 func TestAnAgentMustCarryEveryTagAndBeReachableByTheOwner(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "half", Tags: []string{"r"}, Account: "sub", Running: true},
-		{Name: "far", Tags: []string{"r", "x"}, Account: "sub"},
+		{Profile: "writer", Name: "half", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "far", Tags: []string{"r", "x"}, Account: "sub"},
 	}}
 	// The owner reaches tags r and x, but "far" carries them and is still
 	// reached by tag; take its reach away by name-only grants.
@@ -208,7 +208,7 @@ func TestAnAgentMustCarryEveryTagAndBeReachableByTheOwner(t *testing.T) {
 
 	// An owner that reaches one agent by name holds none of its tags: its task
 	// is paused, not sent on (ADR-0060 point 3).
-	fleet.candidates = []Candidate{{Name: "other", Tags: []string{"r", "x"}, Account: "sub"}}
+	fleet.candidates = []Candidate{{Profile: "writer", Name: "other", Tags: []string{"r", "x"}, Account: "sub"}}
 	g["agent:boss"] = []access.Grant{{Subject: access.Agent("boss"), Kind: access.ResourceAgent, Name: "far"}}
 	tk, err := s.Create(context.Background(), access.Operator, newTask("r"))
 	require.NoError(t, err)
@@ -221,7 +221,7 @@ func TestAnAgentMustCarryEveryTagAndBeReachableByTheOwner(t *testing.T) {
 }
 
 func TestATaskWhoseOwnerLostATagIsPausedShownAndNotRunUntilResumed(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
 	g := grants{"agent:boss": {tagGrant("agent:boss", "r"), tagGrant("agent:boss", "x")}, "operator": {tagGrant("operator", "r")}}
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
 	var warned []string
@@ -275,7 +275,7 @@ func TestAPausedTaskCanBeCanceled(t *testing.T) {
 // operator holds every tag, so its task is never paused for one, granted or
 // not; whether it runs is still a matter of which agents the operator reaches.
 func TestATaskTheOperatorOwnsIsNeverPausedForATag(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
 	g := opGrants("r")
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
 	var warned []string
@@ -294,7 +294,7 @@ func TestATaskTheOperatorOwnsIsNeverPausedForATag(t *testing.T) {
 }
 
 func TestAnAgentHoldsOneTaskAtATime(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	first := create(t, s, access.Operator, "r")
 	s.Now = func() time.Time { return at.Add(time.Minute) }
@@ -313,7 +313,7 @@ func TestAnAgentHoldsOneTaskAtATime(t *testing.T) {
 }
 
 func TestATaskWaitsForHeadroomAndSaysSoOncePerReason(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	h := headroomOf{"sub": false}
 	d, s := dispatcher(t, opGrants("r"), fleet, h)
 	tk := create(t, s, access.Operator, "r")
@@ -337,8 +337,8 @@ func TestATaskWaitsForHeadroomAndSaysSoOncePerReason(t *testing.T) {
 
 func TestHeadroomIsJudgedByEachAgentsOwnRule(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "strict", Tags: []string{"r"}, Account: "sub", Budget: core.BudgetRule{Floor: 90}, Running: true},
-		{Name: "lax", Tags: []string{"r"}, Account: "sub"},
+		{Profile: "writer", Name: "strict", Tags: []string{"r"}, Account: "sub", Budget: core.BudgetRule{Floor: 90}, Running: true},
+		{Profile: "writer", Name: "lax", Tags: []string{"r"}, Account: "sub"},
 	}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	tk := create(t, s, access.Operator, "r")
@@ -348,8 +348,8 @@ func TestHeadroomIsJudgedByEachAgentsOwnRule(t *testing.T) {
 
 func TestARunningAgentIsPreferred(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "a-stopped", Tags: []string{"r"}, Account: "sub"},
-		{Name: "z-running", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "a-stopped", Tags: []string{"r"}, Account: "sub"},
+		{Profile: "writer", Name: "z-running", Tags: []string{"r"}, Account: "sub", Running: true},
 	}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	tk := create(t, s, access.Operator, "r")
@@ -358,7 +358,7 @@ func TestARunningAgentIsPreferred(t *testing.T) {
 }
 
 func TestAFailedDeliveryTakesTheAssignmentBack(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}, fail: map[string]error{"bee": errors.New("not ready")}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}, fail: map[string]error{"bee": errors.New("not ready")}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -377,7 +377,7 @@ func TestAFailedDeliveryTakesTheAssignmentBack(t *testing.T) {
 }
 
 func TestNoCandidateHasNoHeadroomInterfaceToAsk(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, nil)
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -385,7 +385,7 @@ func TestNoCandidateHasNoHeadroomInterfaceToAsk(t *testing.T) {
 }
 
 func TestAKickWakesRun(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	g := opGrants("r", "nobody-has-it")
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
 	s.Changed = d.Kick
@@ -404,7 +404,7 @@ func TestAKickWakesRun(t *testing.T) {
 }
 
 func TestATaskTakenMeanwhileIsNotAssignedAgain(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	tk := create(t, s, access.Operator, "r")
 	// Between a pass listing the task and assigning it, another took it.
@@ -446,9 +446,9 @@ func TestAdmissionRechecksBudgetBeforeAssignmentAndSpawn(t *testing.T) {
 	for _, oneOff := range []bool{false, true} {
 		b := &changingBudget{headroomOf{"sub": true}, true}
 		f := &fakeFleet{}
-		o := &fakeOneOffs{recipes: []Recipe{{Name: "builder", Tags: []string{"code"}, Account: "sub"}}}
+		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"code"}, Account: "sub"}}}
 		if !oneOff {
-			f.candidates = []Candidate{{Name: "agent", Tags: []string{"code"}, Account: "sub", Running: true}}
+			f.candidates = []Candidate{{Profile: "writer", Name: "agent", Tags: []string{"code"}, Account: "sub", Running: true}}
 		}
 		d, s := oneOffDispatcher(t, opGrants("code"), f, b, o)
 		job := create(t, s, access.Operator, "code")
@@ -465,7 +465,7 @@ func TestAdmissionRechecksBudgetBeforeAssignmentAndSpawn(t *testing.T) {
 		d.Wait()
 		want := "agent"
 		if oneOff {
-			want = "builder-a"
+			want = "writer-a"
 		}
 		require.Equal(t, want, get(t, s, job.ID).Assignee)
 		require.Len(t, f.sent(want), 1)
@@ -473,7 +473,7 @@ func TestAdmissionRechecksBudgetBeforeAssignmentAndSpawn(t *testing.T) {
 }
 
 func TestAFailedOrCanceledTaskIsRetriedToOpenByTheOperatorAndRunsAgain(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	g := grants{"operator": {tagGrant("operator", "r")}}
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
 	ctx := context.Background()
@@ -505,7 +505,7 @@ func TestAFailedOrCanceledTaskIsRetriedToOpenByTheOperatorAndRunsAgain(t *testin
 func TestAConfiguredAgentsFailedOrCanceledTaskIsRetriedThoughItsAssigneeStaysRecorded(t *testing.T) {
 	for _, end := range []string{"failed", "canceled"} {
 		t.Run(end, func(t *testing.T) {
-			fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+			fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 			d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 			ctx := context.Background()
 			tk := create(t, s, access.Operator, "r")
@@ -530,7 +530,7 @@ func TestAConfiguredAgentsFailedOrCanceledTaskIsRetriedThoughItsAssigneeStaysRec
 }
 
 func TestTheOperatorDismissesTasksNeedingAttentionWithoutChangingTheirState(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	_, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	ctx := context.Background()
 	tk := create(t, s, access.Operator, "r")

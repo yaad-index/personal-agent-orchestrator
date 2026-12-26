@@ -101,10 +101,10 @@ func TestAPermissionChannelIsOneOfTheSubjectsOwnChannels(t *testing.T) {
 
 func TestAPersonIsNotAddedUnderANameSomethingAlreadyCarriesAsATag(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Profiles[0].Tags = []string{"team", "alice", "carol"}
 		cfg.Profiles[0].User = "alice"
 		cfg.Orchestrator.Owner = "olive"
@@ -114,9 +114,7 @@ func TestAPersonIsNotAddedUnderANameSomethingAlreadyCarriesAsATag(t *testing.T) 
 	err := n.client.AddSubject(ctx, "team")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"team" is already a tag agent "bee" carries`)
-	err = n.client.AddSubject(ctx, "temp")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `recipe "fake"`, "a recipe's agents belong to no one")
+	require.NoError(t, n.client.AddSubject(ctx, "temp"), "profiles carry no tags")
 	assert.Error(t, n.client.AddSubject(ctx, "carol"), "carol's name on alice's agent would become a second owner tag")
 
 	require.NoError(t, n.client.AddSubject(ctx, "alice"), "the agent's own user: her name there is her owner tag already")
@@ -127,19 +125,18 @@ func TestAPersonIsNotAddedUnderANameSomethingAlreadyCarriesAsATag(t *testing.T) 
 	for _, s := range subs {
 		names = append(names, s.Name)
 	}
-	assert.ElementsMatch(t, []string{"alice", "dave", "olive"}, names, "nothing refused was added; olive is the node's owner")
+	assert.ElementsMatch(t, []string{"alice", "dave", "olive", "temp"}, names, "nothing refused was added; olive is the node's owner")
 }
 
-func TestAPersonIsNotAddedWhileARecipeCannotBeRead(t *testing.T) {
+func TestProfileFilesCannotReserveAPersonTag(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 	})
 	err := n.client.AddSubject(context.Background(), "dave")
-	require.Error(t, err, "the unread recipe might carry the name")
-	assert.Contains(t, err.Error(), "recipes could not be read")
+	require.NoError(t, err)
 }
 
 func TestASubjectsSkillsSourceIsSetOnlyOnceItReadsAsValid(t *testing.T) {

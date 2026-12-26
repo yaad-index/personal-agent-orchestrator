@@ -5,7 +5,7 @@ A task is a unit of work pao dispatches to an agent (ADR-0036). This page covers
 ## Creating one
 
 ```
-pao tasks create --title "Weekly report" --description "Write it." --done "It is posted." --tag reports
+pao tasks create --profile researcher --title "Weekly report" --description "Write it." --done "It is posted." --tag reports
 pao tasks list
 pao tasks show <id>
 pao tasks cancel <id> --reason "not needed"
@@ -24,7 +24,7 @@ pao tasks promote <id>
 
 Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`, `promote_task`. Every tag a task carries must be one its creator's own access reaches. An agent with a task-admin tag can also ask to make your tasks and triggers (see "An agent that makes your tasks and triggers" below).
 
-In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; one no agent or recipe here carries is marked, since nothing would run it. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
+In the UI, a task's or trigger's tags are picked from the ones you hold, not typed; a tag with no current agent is marked. A tag a trigger already carries that you no longer hold stays shown, marked, so an edit does not drop it unseen. A profile's tags are picked from those the node knows, or added new. `GET /v1/tags` lists them.
 
 ## When an agent exits
 
@@ -94,7 +94,7 @@ An agent's promotion goes to the gate as `pao.promote_task`, with the whole task
 
 ## An agent that looks after tasks
 
-An agent you talk to about your work can be given your view of tasks with a task-admin tag (ADR-0071). Mark a tag's bundle in `pao.yaml`, and put the tag on the agent's file or recipe:
+An agent you talk to about your work can be given your view of tasks with a task-admin tag (ADR-0071). Mark a tag's bundle in `pao.yaml`, and put the tag on the agent's file or launch request:
 
 ```yaml
 tags:
@@ -143,28 +143,11 @@ A gate rule that allows these acts without asking lets the agent create tasks an
 
 ## Where it runs
 
-pao gives an open task to an agent that:
-- carries every one of its tags;
-- the task's owner may reach;
-- holds no other task;
-- has budget headroom by its own profile's rule, or the task's priority is one the budget does not hold back (see [Priority](#priority)).
+Select a runtime with `--profile` when creating a task. Drafts may defer this choice until `pao tasks edit <id> --profile researcher --tag reports` before promotion. Set `task.profile` and `task.tags` together on task triggers. Each firing copies those fields unchanged. Signal data only supplies job input.
 
-With no such agent, or when the operator [chooses an output channel](#choosing-a-tasks-output-channel), pao starts a one-off for it (ADR-0068, ADR-0107). A recipe is the one-off's whole profile: its instructions and working directory are what the one-off does. So a recipe is a candidate only if:
-- it already carries every one of the task's tags;
-- the task's owner holds every one of the recipe's tags;
-- the one-off would reach the task's attached tools;
-- it carries one of the tags of the task's attached secret, if the task has one. A secret that lists no tags is given to no agent, so a task attached to one waits, and its log says to give the secret a tag.
+An available agent must use the selected profile, carry all requested tags, be reachable by the owner, have the required tools and secret access, and pass the existing assignment and budget checks. Otherwise pao tries a private one-off using that profile and exactly the task's tags. A checkout or dedicated output channel always needs a one-off. `--how` describes the job without changing startup or instructions.
 
-A recipe that lacks one of the task's tags is never used, even when the recipe that matches has no headroom. The task waits instead. A tag on the task such as `opus` therefore runs it only on a recipe that carries `opus`.
-
-Among the candidates, pao picks:
-- the recipe carrying the fewest tags the task does not ask for;
-- then the first by name.
-
-The recipe chosen is the first in that order whose account has headroom. A recipe that names no account never has headroom, so no one-off starts from it, though an agent may still be spawned from it by hand. `pao config check` notes each such recipe. Once the one-off is ready, pao checks that its owner still holds every tag of the task and the worker, including tags from the recipe. The one-off inherits its launching agent's user tag without a separate spawn grant. A tag explicitly required by the task still needs a route grant. If the owner lost a required tag during startup, pao withholds the brief, pauses the task and schedules the one-off for removal. The same check runs on each dispatch pass while the one-off works. The one-off is killed when the task is over, and what it made is harvested. If neither an agent nor a one-off is possible, the task waits. Its log says why, and the operator is told once. The reason says which fix applies:
-- no recipe carries every one of its tags: add a recipe, or tag one;
-- a recipe that carries its tags has no budget headroom: free or add budget or wait for a fresh reading;
-- every recipe that carries its tags is excluded, each reason named: the owner does not hold a recipe's tag, no recipe reaches an attached tool, none carries a tag of the attached secret, or none can check out the task's ref.
+A task waits with a reason when the selected profile is unavailable or lacks headroom. The dispatcher never substitutes another profile. Check the profile name and account, the owner's grants, and whether the requested tags reach the attached tools and secret.
 
 Before it is given to any agent, a task's tags are checked again against what its owner holds now: an agent that owns a task must still carry each tag and be granted it. The operator holds every tag, so the operator's tasks are never paused this way. If the owner no longer holds one of them, the task is paused instead: it is not run, its log says which tag, and the operator is told. It stays paused until the operator resumes it with `pao tasks resume <id>`, which works only once the owner holds every tag again, or cancels it.
 
@@ -174,14 +157,14 @@ To start a dedicated one-off on a channel you own, use the channel name
 from your node configuration.
 
 ```
-pao tasks create --title "Weekly report" --description "Write it." --done "Posted." --tag reports --channel updates
+pao tasks create --profile researcher --title "Weekly report" --description "Write it." --done "Posted." --tag reports --channel updates
 pao tasks show <id>
 pao stream <assignee> --channel review
 pao stream <assignee> --channel local
 ```
 
 The operator can also set `"output_channel": "updates"` in
-`POST /v1/tasks`. This choice requires a matching recipe so the task
+`POST /v1/tasks`. This choice requires a launchable profile so the task
 cannot redirect other conversations on a shared agent. Without it,
 dispatch works as usual and a new one-off starts on `local`.
 
@@ -229,7 +212,7 @@ A task can instead run under its own standing authorization. Its in-scope calls 
 - no one but you has commented on it or edited it since you last accepted it (see "Standing authorization after someone else's text" above), and it was not made unseen by an agent, nor fired by a trigger you have not accepted (see "An agent that makes your tasks and triggers" above).
 
 In scope are:
-- pao's tools from MCP servers that carry one of the task's own tags. The tags of the one-off's recipe do not count.
+- pao's tools from MCP servers that carry one of the task's own tags.
 - the backend's tools the task names in its tools, such as `Write`. The shell, `Bash`, is never in scope, even named or implied by a script: a shell call always goes to the gate, as below.
 - the exec tool of a command grant whose tag the task carries, for the commands that grant admits ([commands.md](commands.md)). A command the grant does not admit is put to the operator, standing authorization or not.
 
@@ -308,6 +291,7 @@ task:
   title: Weekly report
   description: Write the weekly report.
   done: It is posted.
+  profile: researcher
   tags: [reports]
 ```
 
@@ -326,7 +310,7 @@ pao triggers remove weekly-report
 - Every firing makes its task, even while an earlier task of the same trigger is not over; nothing is refused. A trigger's tasks run one at a time, in the order they were made (a higher priority first, as for every task): the next is dispatched once the one before it is done, failed or canceled. A task waiting its turn stays open, and its log says which task it waits for.
 - A task whose one-off asks you a question (an approval, or a menu on its screen put to you) gives up its turn at once, so the trigger's next task goes on. The one-off is kept, waiting in the call that asked: your answer reaches it, and the task carries on beside the next one, without taking the turn back. Its log says it gave the turn up. The question still times out after `gate.ask_timeout`, as every question does. If the one-off holds a read-write folder, from its tags, that the next task's one-off would also need, and one of them may hold it only alone, the next task waits for it and you are told once.
 - Unless [interrupted](#recovering-an-interrupted-turn), a task whose one-off stops answering is given back: with no question of its waiting on you, no call of its running, and nothing written by it or sent to it for `tasks.unresponsive_after` (10 minutes by default; at least 1 minute), the one-off is removed and the task is dispatched afresh. A long command is a call running, so it is never taken as silence. Time spent waiting on your answer is not silence either: the interval starts afresh once the question is answered, denied or times out. After pao restarts, a one-off it takes back is read up from its transcript first, so a call it started before the restart still counts as running. Agents you configured are never given back this way.
-- A task never fails only because nothing can run it yet. While a folder it needs is held read-write by another agent, no agent carrying its tags is ready, or the account of a recipe that carries its tags has no budget headroom, the task stays open, its log says what it waits for, and pao keeps trying, with no limit on the tries and no backoff. While the same agent holds the same read-write folder, the task logs the wait once. A different holder or folder gets a new entry. Each pass walks the open tasks oldest first (a higher priority first) and dispatches each one that can go now, skipping the ones that cannot; a skipped task is looked at again on the next pass in its place. So a waiting task is never pushed out by a growing timer, and the oldest one takes a folder on the first pass after it is free. One-off starts that could hold the same read-write folder begin in that order, one after another; a start with no folder in common begins at once, and a task canceled while it waits its turn is never started. Only a real failure fails a task: its one-off starting and erroring, or failing to come up.
+- A task never fails only because nothing can run it yet. While a folder it needs is held read-write by another agent, no agent carrying its tags is ready, or the account of a profile that carries its tags has no budget headroom, the task stays open, its log says what it waits for, and pao keeps trying, with no limit on the tries and no backoff. While the same agent holds the same read-write folder, the task logs the wait once. A different holder or folder gets a new entry. Each pass walks the open tasks oldest first (a higher priority first) and dispatches each one that can go now, skipping the ones that cannot; a skipped task is looked at again on the next pass in its place. So a waiting task is never pushed out by a growing timer, and the oldest one takes a folder on the first pass after it is free. One-off starts that could hold the same read-write folder begin in that order, one after another; a start with no folder in common begins at once, and a task canceled while it waits its turn is never started. Only a real failure fails a task: its one-off starting and erroring, or failing to come up.
 - A task whose one-off cannot be started for any other reason, or is not ready in time, is tried again after five minutes; one whose one-off goes away or stops answering while it holds the task is released and dispatched afresh unless flagged as interrupted. Each counts as an attempt: after three, the task fails, its owner is told why, and the trigger's next task goes on.
 - The owner must hold every tag of the task when the trigger is set, and again each time it fires. If the owner has lost one, the trigger is paused, it makes no task, and the operator is told. `pao triggers resume` makes it active again once the tag is held; the times it missed while paused are not fired.
 - Use `--title` to name the task for one firing. Omitting the title or passing an empty string uses the template’s title. The saved template stays unchanged.
@@ -376,7 +360,7 @@ The answer is `202` with the id of the task it made, `409` if the trigger is pau
 
 ## Secrets
 
-A secret's tags are its access (ADR-0109). Every agent that carries one of a secret's tags has the secret, whatever kind of agent it is and whatever its mode, and only those: a secret with no tags is no agent's. `pao config check` notes each such secret. A task that names a secret routes by its tags like any task: to a free agent that carries its tags and one of the secret's, or to a one-off from a recipe that does when none is free.
+A secret's tags are its access (ADR-0109). Every agent that carries one of a secret's tags has the secret, whatever kind of agent it is and whatever its mode, and only those: a secret with no tags is no agent's. `pao config check` notes each such secret. A task that names a secret routes by its tags like any task: to a free agent that carries its tags and one of the secret's, or to a one-off from a profile that does when none is free.
 
 ```yaml
 secrets:
@@ -406,7 +390,7 @@ secrets:
 - **A placeholder, not the value.** An agent that carries one of the secret's tags when it starts has a placeholder in `ACME_TOKEN`; any other agent has no such variable. pao's proxy replaces the placeholder with the real value in a request header on its way to one of the listed hosts, but only while the agent still carries one of the secret's tags, checked at each request. A tag it loses stops that at once; a tag it gains gives it the placeholder at its next start, and until then a task naming the secret is not given to it while it runs. It puts the placeholder back if a response echoes the value. The placeholder works nowhere else. The value is read for each request and held no longer. The brief names the variable and the hosts.
 - **The hosts are the operator's.** A task names only the secret. Where the value may go is set here, because a task can be written by another agent.
 - **Several secrets may share a host.** The placeholder a request carries says which one is put in.
-- **Several secrets may share a variable under different tags.** For example, each user's own token can set `GH_TOKEN`. The agent gets one placeholder for the variable, for the secrets whose tags it carries when it starts. At each request, pao puts in the one of those whose tag the agent carries at that moment. pao refuses a configuration where two secrets without tags, or two secrets that share a tag, set the same variable. It also refuses to start an agent that carries tags giving it two such secrets. A request made while the agent carries more than one such tag is refused. `pao config check` reports each configured agent and recipe that would be refused.
+- **Several secrets may share a variable under different tags.** For example, each user's own token can set `GH_TOKEN`. The agent gets one placeholder for the variable, for the secrets whose tags it carries when it starts. At each request, pao puts in the one of those whose tag the agent carries at that moment. pao refuses a configuration where two secrets without tags, or two secrets that share a tag, set the same variable. It also refuses to start an agent that carries tags giving it two such secrets. A request made while the agent carries more than one such tag is refused. `pao config check` reports each configured agent and profile that would be refused.
 - **Every agent's https goes through its proxy.** A confined agent's only way out is its own proxy. An agent whose own file sets `unconfined: true` has `HTTPS_PROXY` set to a proxy of its own on a loopback port. It reaches any unblocked host through that proxy, and only a call carrying a placeholder is touched. Its plain http goes out directly. While pao is down, such an agent's https doesn't work. When pao starts again, it serves the agent's proxy at the same port, with the same placeholders and trust, so the agent carries on without a restart. If the port was taken meanwhile, the agent needs a restart.
 - **The same user can use an unconfined agent's proxy.** Anything running as the node's user can read that agent's placeholder and send it through the proxy. This is the same reach that user already has over pao's own state.
 

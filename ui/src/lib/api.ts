@@ -104,7 +104,7 @@ export interface BuiltinTools {
   kept: string[];
   // form is "disable", "all" or "keep"; "" when nothing is turned off
   form: "" | "disable" | "all" | "keep";
-  // from is "own" for the template's or recipe's setting, "default" for the
+  // from is "own" for the template's or launchProfile's setting, "default" for the
   // node's profile_defaults
   from: "" | "own" | "default";
   version: string;
@@ -244,7 +244,7 @@ export interface Question {
 // it with any arguments ("any").
 export type Scope = "" | "any";
 
-export interface Recipe {
+export interface LaunchProfile {
   name: string;
   description: string;
   backend: string;
@@ -254,8 +254,8 @@ export interface Recipe {
   builtin_tools?: BuiltinTools;
 }
 
-// RecipeDetail is one recipe: what a spawn from it runs on, carries and starts in.
-export interface RecipeDetail {
+// LaunchProfileDetail is one launchProfile: what a spawn from it runs on, carries and starts in.
+export interface LaunchProfileDetail {
   name: string;
   description: string;
   file: string;
@@ -271,7 +271,7 @@ export interface RecipeDetail {
 }
 
 // A tag the node knows: held, the operator may give it to a task or trigger;
-// carried, an agent or recipe here would run a task tagged with it.
+// carried, an agent or launchProfile here would run a task tagged with it.
 export interface Tag {
   name: string;
   held: boolean;
@@ -288,7 +288,7 @@ export interface Bundle {
   tools: string[];
   groups: TagGroup[];
   agents: string[];
-  recipes: string[];
+  launchProfiles: string[];
   tasks: TaskRef[];
   // tool_info says where each tool comes from and how a call of it is read,
   // in the order of tools.
@@ -420,14 +420,14 @@ export interface KillResult {
 export const questions = () => call<Question[]>("GET", "/v1/questions");
 export const decide = (id: string, decision: "allow" | "always" | "deny", reason = "", scope: Scope = "") =>
   call<void>("POST", "/v1/decisions", { id, decision, reason, scope });
-export const recipes = () => call<Recipe[]>("GET", "/v1/recipes");
-// RecipeFailure is a recipe file the node left out, and why: the other recipes
+export const launchProfiles = () => call<LaunchProfile[]>("GET", "/v1/launch-profiles");
+// LaunchProfileFailure is a profile file the node left out, and why: the other profiles
 // still load.
-export interface RecipeFailure {
+export interface LaunchProfileFailure {
   file: string;
   error: string;
 }
-export const recipeFailures = () => call<RecipeFailure[]>("GET", "/v1/recipe-failures");
+export const launchProfileFailures = () => call<LaunchProfileFailure[]>("GET", "/v1/launch-profile-failures");
 // Notice is a condition the operator must know of, shown as a banner until
 // dismissed: what failed and why, and since when it has read so.
 export interface Notice {
@@ -440,7 +440,7 @@ export const notices = () => call<Notice[]>("GET", "/v1/notices");
 // dismissNotice hides a notice, as it read at rev, until its condition
 // changes or clears and comes back.
 export const dismissNotice = (key: string, rev: number) => call<void>("POST", "/v1/notices/dismiss", { key, rev });
-export const recipe = (name: string) => call<RecipeDetail>("GET", `/v1/recipes/${encodeURIComponent(name)}`);
+export const launchProfile = (name: string) => call<LaunchProfileDetail>("GET", `/v1/launch-profiles/${encodeURIComponent(name)}`);
 export const tags = () => call<Tag[]>("GET", "/v1/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart") =>
   call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}${action === "start" ? "?wait=false" : ""}`);
@@ -449,9 +449,10 @@ export const agentAction = (name: string, action: "start" | "stop" | "restart") 
 // operator acts for (ADR-0078). A seed, a harvest's id, makes its working
 // directory from that harvest; empty starts it fresh (ADR-0089). A mode is
 // the agent's own permission mode; empty sets none (ADR-0094).
-export const spawn = (recipe: string, name: string, channel = "", user = "", takeOver = false, seed = "", mode = "") =>
+export const spawn = (launchProfile: string, name: string, channel = "", user = "", takeOver = false, seed = "", mode = "", tags: string[] = []) =>
   call<Spawned>("POST", "/v1/temp", {
-    recipe,
+    profile: launchProfile,
+    tags,
     name,
     channel,
     ...(user ? { user } : {}),
@@ -488,7 +489,7 @@ export interface TaskAttachments {
   scripts?: string[];
   // the name of a secret, never its value
   secret?: string;
-  // a ref of the recipe's repository the run checks out
+  // a ref of the profile's repository the run checks out
   checkout?: string;
 }
 
@@ -508,6 +509,7 @@ export interface Task {
   description: string;
   done: string;
   how?: string;
+  profile?: string;
   tags: string[];
   owner: string;
   // the agent that made the operator's task, where one did
@@ -539,6 +541,7 @@ export interface NewTask {
   description: string;
   done: string;
   how?: string;
+  profile?: string;
   tags: string[];
   parent?: string;
   attachments?: TaskAttachments;
@@ -574,6 +577,7 @@ export interface TriggerTask {
   description: string;
   done: string;
   how?: string;
+  profile?: string;
   tags: string[];
   attachments?: TaskAttachments;
   still_ask?: boolean;
@@ -697,10 +701,10 @@ export interface HarvestSkip {
 export interface Harvest {
   id: string;
   agent: string;
-  // the recipe the agent was spawned from; absent where it is not known
+  // the profile the agent was spawned from; absent where it is not known
   recipe?: string;
   // the harvest its working directory was made from; fresh, made from its
-  // recipe's source; neither, not recorded
+  // launchProfile's source; neither, not recorded
   seed?: string;
   fresh?: boolean;
   // the operator's name for it
@@ -731,9 +735,9 @@ export interface Rejected {
 }
 
 export const harvests = () => call<Harvest[]>("GET", "/v1/harvests");
-// lineage lists the harvests of agents spawned from a recipe, newest first:
+// lineage lists the harvests of agents spawned from a profile, newest first:
 // what a launch from it may start from (ADR-0089).
-export const lineage = (recipe: string) => call<Harvest[]>("GET", `/v1/recipes/${encodeURIComponent(recipe)}/harvests`);
+export const lineage = (launchProfile: string) => call<Harvest[]>("GET", `/v1/launch-profiles/${encodeURIComponent(launchProfile)}/harvests`);
 export const harvest = (id: string) => call<Harvest>("GET", `/v1/harvests/${encodeURIComponent(id)}`);
 export const deleteHarvest = (id: string) => call<void>("DELETE", `/v1/harvests/${encodeURIComponent(id)}`);
 // A harvested file downloads; the node serves it as an attachment, never as a page.
@@ -865,23 +869,23 @@ export interface AgentSkills {
 }
 
 // Backend is a backend in use: the templates that run it, the agents on it
-// and the recipes that spawn onto it.
+// and the profiles that spawn onto it.
 export interface Backend {
   name: string;
   templates: { name: string; account?: string }[];
   agents: BackendAgent[];
-  recipes: string[];
+  launchProfiles: string[];
 }
 
 // BackendAgent is an agent on a backend: its template (a configured agent
 // here), the account it draws on, and for a
-// temporary agent, its recipe.
+// temporary agent, its profile.
 export interface BackendAgent {
   name: string;
   template?: string;
   account?: string;
   temporary: boolean;
-  recipe?: string;
+  profile?: string;
   state: string;
 }
 

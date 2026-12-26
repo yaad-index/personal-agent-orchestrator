@@ -160,14 +160,14 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 			cmd = fmt.Sprintf("env REPORT_ENV=1 TRANSCRIPT=%s sh %s", file, scriptPath)
 		}
 		cfg.Profiles = append(cfg.Profiles, core.Profile{
-			Name: name, Tags: []string{"team", "alice"}, Backend: "claude-code", Workdir: dir, User: "alice",
+			Name: name, TemplateName: "writer", Tags: []string{"team", "alice"}, Backend: "claude-code", Workdir: dir, User: "alice",
 			Startup:    core.Startup{Command: cmd, ReadyPattern: `READY>`, ReadyTimeout: 700 * time.Millisecond},
 			Transcript: core.Transcript{Format: "claude-code", Path: tpath},
 		})
 	}
 
 	// The operator reaches the test agents (tag team) and the agents spawned from
-	// the test recipes (tag temp) through grants, as an operator does once it has
+	// the test profiles (tag temp) through grants, as an operator does once it has
 	// granted itself in. A hook may write its own grants over these.
 	require.NoError(t, os.MkdirAll(cfg.Orchestrator.StateDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, grantsFile), []byte(operatorTestGrants), 0o600))
@@ -199,6 +199,11 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 				cfg.Orchestrator.Tags[tag] = config.Bundle{}
 			}
 		}
+	}
+	if cfg.Orchestrator.ProfilesDir == "" {
+		cfg.Orchestrator.ProfilesDir = filepath.Join(dir, "profiles")
+		require.NoError(t, os.MkdirAll(cfg.Orchestrator.ProfilesDir, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "writer.yaml"), []byte(tempRecipe(scriptPath, "writer", "READY>", "claude-code")), 0600))
 	}
 
 	n := &node{

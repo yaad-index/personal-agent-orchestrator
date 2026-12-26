@@ -11,47 +11,47 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
-// recipeOf reads one recipe for the Recipes page, afresh: what its agents run
+// launchProfileOf reads one profile for the LaunchProfiles page, afresh: what its agents run
 // on, the tags they carry with what each tag's bundle gives, where their
 // workdir comes from, and the temporary agents on this node spawned from it.
-func recipeOf(orch orchestrator, reg *registry.Registry, m *temp.Manager) func(name string) (local.RecipeDetailJSON, error) {
-	return func(name string) (local.RecipeDetailJSON, error) {
-		if m == nil || m.Recipes == nil {
-			return local.RecipeDetailJSON{}, fmt.Errorf("recipe %q: %w", name, local.ErrNotFound)
+func launchProfileOf(orch orchestrator, reg *registry.Registry, m *temp.Manager) func(name string) (local.LaunchProfileDetailJSON, error) {
+	return func(name string) (local.LaunchProfileDetailJSON, error) {
+		if m == nil || m.LaunchProfiles == nil {
+			return local.LaunchProfileDetailJSON{}, fmt.Errorf("profile %q: %w", name, local.ErrNotFound)
 		}
-		set, err := m.Recipes()
+		set, err := m.LaunchProfiles()
 		if err != nil {
-			return local.RecipeDetailJSON{}, err
+			return local.LaunchProfileDetailJSON{}, err
 		}
 		r, ok := set.Get(name)
 		if !ok {
-			return local.RecipeDetailJSON{}, fmt.Errorf("recipe %q: %w", name, local.ErrNotFound)
+			return local.LaunchProfileDetailJSON{}, fmt.Errorf("profile %q: %w", name, local.ErrNotFound)
 		}
 		o := orch()
 		file := set.Path(name)
-		if rel, err := filepath.Rel(o.RecipesDir, file); err == nil {
+		if rel, err := filepath.Rel(o.ProfilesDir, file); err == nil {
 			file = rel
 		}
-		v := local.RecipeDetailJSON{
+		v := local.LaunchProfileDetailJSON{
 			Name: r.Name, Description: r.Description, File: file,
-			Backend: r.Profile.Backend, Account: r.AccountName(), Command: r.Profile.Startup.Command,
+			Backend: r.Profile.Backend, Account: r.Account, Command: r.Profile.Startup.Command,
 			Format: r.Profile.Transcript.Format, Transcript: r.Transcript.Path,
-			Tools: nonNil(r.Tools), Tags: []local.RecipeTagJSON{}, Agents: []string{},
-			Workdir: local.RecipeWorkdirJSON{Files: []string{}},
+			Tools: nonNil(r.LaunchTools), Tags: []local.LaunchProfileTagJSON{}, Agents: []string{},
+			Workdir: local.LaunchProfileWorkdirJSON{Files: []string{}},
 		}
 		for _, t := range r.Tags {
 			b, ok := o.Tags[t]
-			v.Tags = append(v.Tags, local.RecipeTagJSON{Name: t, Bundle: ok, Tools: nonNil(b.Tools), Skills: nonNil(b.Skills)})
+			v.Tags = append(v.Tags, local.LaunchProfileTagJSON{Name: t, Bundle: ok, Tools: nonNil(b.Tools), Skills: nonNil(b.Skills)})
 		}
-		if g := r.Workdir.Git; g != nil {
-			v.Workdir.Git = &local.RecipeGitJSON{URL: hideUserInfo(g.URL), Ref: g.Ref, Dir: g.Dir}
+		if g := r.Fresh.Git; g != nil {
+			v.Workdir.Git = &local.LaunchProfileGitJSON{URL: hideUserInfo(g.URL), Ref: g.Ref, Dir: g.Dir}
 		}
-		for f := range r.Workdir.Files {
+		for f := range r.Fresh.Files {
 			v.Workdir.Files = append(v.Workdir.Files, f)
 		}
 		slices.Sort(v.Workdir.Files)
 		for _, a := range reg.All() {
-			if a.Temp != nil && a.Temp.Info.Recipe == name {
+			if a.Temp != nil && a.Temp.Info.Profile == name {
 				v.Agents = append(v.Agents, a.Profile.Name)
 			}
 		}

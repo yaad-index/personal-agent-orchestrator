@@ -1,11 +1,11 @@
 <script lang="ts">
   // BuiltinToolsLine shows what an agent has of its backend's own built-in
   // tools, and which setting turned the rest off (ADR-0119 point 5). It is
-  // read-only: the setting lives in the template, the recipe, or the node's
+  // read-only: the setting lives in the template, the profile, or the node's
   // profile_defaults.
   import type { BuiltinTools } from "../lib/api";
 
-  // own names whose setting "own" is: "its template", "its recipe", "the recipe"
+  // own names whose setting "own" is: "its template", "its profile", "the profile"
   let { tools, own }: { tools: BuiltinTools; own: string } = $props();
 
   const total = $derived(tools.on.length + tools.off.length);
@@ -43,6 +43,6 @@
     {#if tools.kept.length}
       <p class="text-xs text-info">{tools.kept.join(", ")} {tools.kept.length === 1 ? "stays on, though the setting would turn it off: pao's own tools are reached through it" : "stay on, though the setting would turn them off: pao's own tools are reached through them"}.</p>
     {/if}
-    <p class="text-xs opacity-60">As pao lists them for {tools.version}. Set in the template, the recipe, or profile_defaults; shown here only.</p>
+    <p class="text-xs opacity-60">As pao lists them for {tools.version}. Set in the template, the profile, or profile_defaults; shown here only.</p>
   </div>
 </details>

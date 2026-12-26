@@ -155,6 +155,7 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 	if t.Notify != "" {
 		detail["notify"] = t.Notify
 	} else {
+		detail["profile"] = t.Task.Profile
 		detail["title"], detail["tags"] = t.Task.Title, t.Task.Tags
 	}
 	d, err := e.decide(ctx, who, ActionFireForOperator, detail)
@@ -333,7 +334,7 @@ func parts(t Trigger) []part {
 		{"description", t.Task.Description},
 		{"done", t.Task.Done},
 		{"how", t.Task.How},
-		{"tags", t.Task.Tags},
+		{"profile", t.Task.Profile}, {"tags", t.Task.Tags},
 		{"tools", t.Task.Attachments.Tools},
 		{"scripts", t.Task.Attachments.Scripts},
 		{"secret", t.Task.Attachments.Secret},

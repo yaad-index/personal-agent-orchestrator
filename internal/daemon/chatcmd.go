@@ -204,10 +204,10 @@ func commandBinding(b local.StandingJSON) command.Binding {
 }
 
 // Spawn is the operator surface's spawn, on this node.
-func (c chatCommands) Spawn(ctx context.Context, recipe, name, channel string, takeOver bool, seed string) (string, error) {
+func (c chatCommands) Spawn(ctx context.Context, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
 	// A chat command is the operator's: the agent is the node owner's (ADR-0078),
 	// and answers on the channel it was asked for on (ADR-0079).
-	return c.temps.Spawn(ctx, local.SpawnRequestJSON{Recipe: recipe, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed})
+	return c.temps.Spawn(ctx, local.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed, Tags: tags})
 }
 
 func (c chatCommands) Kill(ctx context.Context, name string, noCollect bool) (command.Killed, error) {

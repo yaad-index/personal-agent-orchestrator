@@ -14,8 +14,8 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
@@ -27,62 +27,62 @@ func noticeKeys(ns []local.NoticeJSON) []string {
 	return out
 }
 
-func TestARecipeThatFailsToLoadIsANoticeUntilItIsFixed(t *testing.T) {
+func TestALaunchProfileThatFailsToLoadIsANoticeUntilItIsFixed(t *testing.T) {
 	var rdir, script string
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, s string, cfg *config.Config) {
-		rdir, script = filepath.Join(dir, "recipes"), s
+		rdir, script = filepath.Join(dir, "profiles"), s
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "other.yaml"), []byte("name: mismatch\nprofile: {}\n"), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("backend: claude-code\nstartup: {command: oops}\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "other.yaml"), []byte("backend: claude-code\nstartup: {command: ' {bad}'}\n"), 0o600))
+		cfg.Orchestrator.ProfilesDir = rdir
 	}, func(o *Options) { o.NoticeProbe = -1 })
 	ctx := context.Background()
 
 	got, err := n.client.Notices(ctx)
 	require.NoError(t, err)
-	require.Equal(t, []string{noticeEgress, "recipe:broken.yaml", "recipe:other.yaml"}, noticeKeys(got), "a test node runs its agents unconfined, which is a notice too")
+	require.Equal(t, []string{noticeEgress, "profile:broken.yaml", "profile:other.yaml"}, noticeKeys(got), "a test node runs its agents unconfined, which is a notice too")
 	assert.Contains(t, got[0].Text, "Every agent of this node runs outside the sandbox")
 	require.NoError(t, n.client.DismissNotice(ctx, noticeEgress, got[0].Rev))
 
 	got, err = n.client.Notices(ctx)
 	require.NoError(t, err)
-	require.Equal(t, []string{"recipe:broken.yaml", "recipe:other.yaml"}, noticeKeys(got), "each failing file is a notice of its own")
+	require.Equal(t, []string{"profile:broken.yaml", "profile:other.yaml"}, noticeKeys(got), "each failing file is a notice of its own")
 	assert.Contains(t, got[0].Text, "broken.yaml")
 	assert.Contains(t, got[0].Text, "nothing spawns from it")
-	assert.NotContains(t, got[0].Text, rdir, "named under the recipes directory")
-	assert.Contains(t, got[1].Text, `name "mismatch" must match the file name "other"`, "the reason is given")
+	assert.NotContains(t, got[0].Text, rdir, "named under the profiles directory")
+	assert.Contains(t, got[1].Text, `unknown placeholder {bad}`, "the reason is given")
 
-	require.NoError(t, n.client.DismissNotice(ctx, "recipe:other.yaml", got[1].Rev))
+	require.NoError(t, n.client.DismissNotice(ctx, "profile:other.yaml", got[1].Rev))
 	got, err = n.client.Notices(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"recipe:broken.yaml"}, noticeKeys(got), "dismissing one leaves the other")
-	assert.ErrorContains(t, n.client.DismissNotice(ctx, "recipe:nope.yaml", 1), "404")
+	assert.Equal(t, []string{"profile:broken.yaml"}, noticeKeys(got), "dismissing one leaves the other")
+	assert.ErrorContains(t, n.client.DismissNotice(ctx, "profile:nope.yaml", 1), "404")
 
 	require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(tempRecipe(script, "broken", "READY>", "claude-code")), 0o600))
 	got, err = n.client.Notices(ctx)
 	require.NoError(t, err)
-	assert.Empty(t, got, "a fixed recipe's notice is gone; the dismissed one stays hidden")
+	assert.Empty(t, got, "a fixed profile's notice is gone; the dismissed one stays hidden")
 
-	require.NoError(t, os.WriteFile(filepath.Join(rdir, "other.yaml"), []byte("name: other\nprofile: {}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "other.yaml"), []byte("backend: claude-code\nstartup: {command: other}\n"), 0o600))
 	got, err = n.client.Notices(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"recipe:other.yaml"}, noticeKeys(got), "a dismissed notice shows again when its reason changes")
+	assert.Equal(t, []string{"profile:other.yaml"}, noticeKeys(got), "a dismissed notice shows again when its reason changes")
 }
 
-func TestARecipesDirectoryThatDoesNotReadIsANoticeAndKeepsWhatWasKnown(t *testing.T) {
+func TestAProfilesDirectoryThatDoesNotReadIsANoticeAndKeepsWhatWasKnown(t *testing.T) {
 	s := notice.New(nil)
-	s.Raise("recipe:a.yaml", "a")
-	noteRecipes(s, "/r", nil, errors.New("permission denied"))
+	s.Raise("profile:a.yaml", "a")
+	noteLaunchProfiles(s, "/r", nil, errors.New("permission denied"))
 	got := s.List()
 	require.Len(t, got, 2)
-	assert.Equal(t, "recipe:a.yaml", got[0].Key)
-	assert.Equal(t, noticeRecipes, got[1].Key)
+	assert.Equal(t, "profile:a.yaml", got[0].Key)
+	assert.Equal(t, noticeLaunchProfiles, got[1].Key)
 	assert.Contains(t, got[1].Text, "permission denied")
 
-	set, err := recipe.LoadDir(t.TempDir())
+	set, err := launch.LoadDir(t.TempDir())
 	require.NoError(t, err)
-	noteRecipes(s, "/r", set, nil)
-	assert.Empty(t, s.List(), "every recipe loads again")
+	noteLaunchProfiles(s, "/r", set, nil)
+	assert.Empty(t, s.List(), "every profile loads again")
 }
 
 func TestTheProbeFindsTemplatesSkillsAndConfigurationThatDoNotLoad(t *testing.T) {
@@ -185,10 +185,10 @@ func TestTheProbeLooksAtTheSkillsSourceInEffect(t *testing.T) {
 // set unconfined, and one for each agent that is.
 func TestANodeThatCannotSandboxSaysSoAndNamesEachAgentSetUnconfined(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"loose": "", "careful": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Unconfined = cfg.Profiles[i].Name == "loose"
 		}

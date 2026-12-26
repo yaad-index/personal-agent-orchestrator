@@ -1,7 +1,7 @@
 // Package notice keeps the conditions the operator must know of, for the
 // management UI to show as banners until the operator dismisses each.
 //
-// A notice is keyed by the condition it stands for, such as "recipe:<file>".
+// A notice is keyed by the condition it stands for, such as "profile:<file>".
 // Its source raises it while the condition holds and clears it when the
 // condition is gone. A dismissed notice stays hidden while its condition
 // holds as it was; it shows again when the condition is raised with

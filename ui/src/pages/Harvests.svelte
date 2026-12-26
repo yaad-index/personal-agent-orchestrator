@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { harvests, deleteHarvest, type Harvest } from "../lib/api";
   import { size } from "../lib/size";
-  import { byRecipe, curated, origin, name } from "../lib/harvests";
+  import { byLaunchProfile, curated, origin, name } from "../lib/harvests";
   import { matches } from "../lib/approvals";
   import TagChip from "../components/TagChip.svelte";
 
@@ -12,10 +12,10 @@
   let notice = $state("");
   let busy = $state("");
 
-  // what narrows the list: an agent, a recipe, a tag, a label or an id
+  // what narrows the list: an agent, a profile, a tag, a label or an id
   let filter = $state("");
   const filtering = $derived(filter.trim() !== "");
-  // the recipes opened or closed by a click; one never clicked is open only
+  // the profiles opened or closed by a click; one never clicked is open only
   // while the list is filtered
   let opened: Record<string, boolean> = $state({});
   const isOpen = (key: string) => opened[key] ?? filtering;
@@ -34,7 +34,7 @@
   onMount(load);
 
   const groups = $derived(
-    byRecipe(
+    byLaunchProfile(
       (list ?? []).filter((h) => matches(filter, [h.id, h.agent, h.recipe, h.label, h.seed, h.requester, ...(h.tags ?? [])])),
       filtering,
     ),
@@ -64,14 +64,14 @@
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-2xl font-bold tracking-tight">Harvests</h1>
-      <p class="mt-1 max-w-2xl opacity-70">What temporary agents left in their working directories when they ended, by recipe, each under the harvest it was made on top of.</p>
+      <p class="mt-1 max-w-2xl opacity-70">What temporary agents left in their working directories when they ended, by profile, each under the harvest it was made on top of.</p>
     </div>
     <button class="d-btn d-btn-ghost d-btn-sm" onclick={load}>Refresh</button>
   </div>
 
   <label class="d-input w-full max-w-xl">
     <span class="opacity-60" aria-hidden="true">⌕</span>
-    <input type="search" class="grow" aria-label="Filter by agent, recipe, tag, label or id" placeholder="Filter by agent, recipe, tag, label or id" bind:value={filter} />
+    <input type="search" class="grow" aria-label="Filter by agent, launchProfile, tag, label or id" placeholder="Filter by agent, launchProfile, tag, label or id" bind:value={filter} />
   </label>
 
   {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
@@ -85,13 +85,13 @@
     <p class="text-sm opacity-70">No harvest matches the filter.</p>
   {:else}
     <ul class="flex flex-col gap-2">
-      {#each groups as g (g.recipe)}
-        {@const key = "r:" + g.recipe}
+      {#each groups as g (g.launchProfile)}
+        {@const key = "r:" + g.launchProfile}
         <li class="d-card d-card-border bg-base-100 shadow-xs">
           <div class="p-2">
             <button type="button" class="flex w-full cursor-pointer items-center gap-2 rounded-field px-2 py-1.5 text-left hover:bg-base-200" aria-expanded={isOpen(key)} onclick={() => (opened[key] = !isOpen(key))}>
               <span class={["inline-block w-3 shrink-0 text-xs opacity-60 transition-transform", isOpen(key) && "rotate-90"]} aria-hidden="true">▶</span>
-              {#if g.recipe}<span class="wrap-any min-w-0 font-semibold">{g.recipe}</span>{:else}<span class="min-w-0 font-semibold opacity-70">No recipe recorded</span>{/if}
+              {#if g.launchProfile}<span class="wrap-any min-w-0 font-semibold">{g.launchProfile}</span>{:else}<span class="min-w-0 font-semibold opacity-70">No profile recorded</span>{/if}
               <span class="d-badge d-badge-sm d-badge-ghost ms-auto shrink-0">{g.rows.length} · {size(g.bytes)}</span>
             </button>
             {#if isOpen(key)}

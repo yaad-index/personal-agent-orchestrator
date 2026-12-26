@@ -26,14 +26,14 @@ func draftOf(t *testing.T, s *Service, who access.Subject, n New) Task {
 // title is its description's first line.
 func TestADraftNeedsOnlyADescription(t *testing.T) {
 	s, fg := adminService(t)
-	got := draftOf(t, s, access.Agent("bee"), New{Description: "Look into the flaky backup.\nIt failed twice last week."})
+	got := draftOf(t, s, access.Agent("bee"), New{Profile: "writer", Description: "Look into the flaky backup.\nIt failed twice last week."})
 	assert.Equal(t, Draft, got.Status)
 	assert.Equal(t, "Look into the flaky backup.", got.Title)
 	assert.Empty(t, got.Tags)
 	assert.Empty(t, got.Done)
 	require.Len(t, fg.asked, 1, "creating a draft is gated as creating a task is")
 	assert.Equal(t, ActionCreate, fg.asked[0].Tool)
-	assert.JSONEq(t, `{"title":"Look into the flaky backup.","tags":"","draft":"true"}`, string(fg.asked[0].Input))
+	assert.JSONEq(t, `{"profile":"writer","title":"Look into the flaky backup.","tags":"","draft":"true"}`, string(fg.asked[0].Input))
 
 	e, err := s.Get(context.Background(), access.Agent("bee"), got.ID)
 	require.NoError(t, err, "a draft is kept as a file that reads back")
@@ -41,9 +41,9 @@ func TestADraftNeedsOnlyADescription(t *testing.T) {
 	assert.Equal(t, Draft, e.Task.Status)
 	assert.Equal(t, got.Description, e.Task.Description)
 
-	_, err = s.Create(context.Background(), access.Agent("bee"), New{Draft: true, Description: " "})
+	_, err = s.Create(context.Background(), access.Agent("bee"), New{Profile: "writer", Draft: true, Description: " "})
 	assert.ErrorIs(t, err, ErrBadRequest, "a draft still needs a description")
-	_, err = s.Create(context.Background(), access.Agent("bee"), New{Description: "Live, without the rest."})
+	_, err = s.Create(context.Background(), access.Agent("bee"), New{Profile: "writer", Description: "Live, without the rest."})
 	assert.ErrorIs(t, err, ErrBadRequest, "a live task still needs the whole shape")
 }
 
@@ -56,13 +56,13 @@ func TestADraftIsNeverDispatched(t *testing.T) {
 		"only a one-off could run it": nil,
 	} {
 		fleet := &fakeFleet{candidates: agents}
-		o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}, {Name: "any", Account: "sub"}}}
+		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}, {Name: "any", Account: "sub"}}}
 		d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{}, o)
 		ctx := context.Background()
 		whole := newTask("r")
 		whole.Priority = "high"
 		full := draftOf(t, s, access.Operator, whole)
-		bare := draftOf(t, s, access.Operator, New{Description: "Some idea."})
+		bare := draftOf(t, s, access.Operator, New{Profile: "writer", Description: "Some idea."})
 
 		for range 3 {
 			d.Pass(ctx)
@@ -76,7 +76,7 @@ func TestADraftIsNeverDispatched(t *testing.T) {
 		}
 		assert.Empty(t, fleet.sent("bee"), name)
 		spawned, _ := o.snapshot()
-		assert.Empty(t, spawned, "%s: no one-off, though a recipe with no tags carries every tag of a tagless draft", name)
+		assert.Empty(t, spawned, "%s: no one-off, though a profile with no tags carries every tag of a tagless draft", name)
 
 		// Promoted, the exempt one goes ahead without headroom, as any open
 		// task of that priority does.
@@ -102,7 +102,7 @@ func TestAPromotionThatIsNotWholeLeavesTheDraft(t *testing.T) {
 		want string
 	}{
 		"no done":        {noDone, "done, the definition of done"},
-		"no tags":        {New{Title: "x", Description: "y", Done: "z"}, "at least one tag is required"},
+		"no tags":        {New{Profile: "writer", Title: "x", Description: "y", Done: "z"}, "at least one tag is required"},
 		"a secret's tag": {func() New { n := newTask("r"); n.Attachments.Secret = "report-api"; return n }(), "may be named only by a task carrying one of the tags vault"},
 	} {
 		s.SecretTags = func(string) []string { return []string{"vault"} }
@@ -248,7 +248,7 @@ func TestADraftIsManagedByWhoMayCancelIt(t *testing.T) {
 	s, _ := adminService(t)
 	ctx := context.Background()
 	bee, wasp := access.Agent("bee"), access.Agent("wasp")
-	hidden := draftOf(t, s, bee, New{Description: "Bee's idea."})
+	hidden := draftOf(t, s, bee, New{Profile: "writer", Description: "Bee's idea."})
 	shared := draftOf(t, s, access.Operator, newTask("r"))
 	title := "New"
 
@@ -284,7 +284,7 @@ func TestOnlyADraftsTagsAreEdited(t *testing.T) {
 	s, _ := adminService(t)
 	ctx := context.Background()
 	bee := access.Agent("bee")
-	tk := draftOf(t, s, bee, New{Description: "Bee's idea."})
+	tk := draftOf(t, s, bee, New{Profile: "writer", Description: "Bee's idea."})
 	done := "It is done."
 	got, err := s.EditTask(ctx, bee, tk.ID, Edit{Done: &done, Tags: &[]string{"r"}})
 	require.NoError(t, err)
@@ -312,7 +312,7 @@ func TestOnlyADraftsTagsAreEdited(t *testing.T) {
 // action that makes the operator's task.
 func TestAnOperatorsDraftAnAgentMakesGoesThroughCreateForOperator(t *testing.T) {
 	s, fg := adminService(t)
-	got, err := s.CreateForOperator(context.Background(), access.Agent("boss"), New{Description: "An idea for you.", Draft: true})
+	got, err := s.CreateForOperator(context.Background(), access.Agent("boss"), New{Profile: "writer", Description: "An idea for you.", Draft: true})
 	require.NoError(t, err)
 	assert.Equal(t, Draft, got.Status)
 	assert.Equal(t, "operator", got.Owner)
@@ -323,9 +323,9 @@ func TestAnOperatorsDraftAnAgentMakesGoesThroughCreateForOperator(t *testing.T) 
 
 func TestADraftTitleIsCutOnARuneBoundary(t *testing.T) {
 	long := strings.Repeat("é", MaxTitle)
-	title := New{Draft: true, Description: long}.title()
+	title := New{Profile: "writer", Draft: true, Description: long}.title()
 	assert.LessOrEqual(t, len(title), MaxTitle)
 	assert.True(t, strings.HasPrefix(long, title))
-	assert.Equal(t, "Given", New{Draft: true, Title: "Given", Description: "d"}.title())
-	assert.Empty(t, New{Description: "d"}.title(), "a live task's title is never made up")
+	assert.Equal(t, "Given", New{Profile: "writer", Draft: true, Title: "Given", Description: "d"}.title())
+	assert.Empty(t, New{Profile: "writer", Description: "d"}.title(), "a live task's title is never made up")
 }

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
+
 	"sort"
 	"strings"
 
@@ -78,12 +78,9 @@ func instanceFields(p core.Profile) []string {
 	add(len(p.Tags) > 0, "tags")
 	add(p.Workdir != "", "workdir")
 	add(p.User != "", "user")
-	add(p.Transcript.Path != "", "transcript.path")
+
 	add(p.LogChannel != "", "log_channel")
-	add(p.MessagePrefix != "", "message_prefix")
-	add(len(p.Levels) > 0, "levels")
-	add(!reflect.DeepEqual(p.Budget, core.BudgetRule{}), "budget")
-	add(p.CompactPolicy.Set(), "compact_policy")
+
 	add(p.Mode != "", "mode")
 	add(p.Unconfined, "unconfined")
 	return out
@@ -94,6 +91,29 @@ func instanceFields(p core.Profile) []string {
 func ParseTemplate(b []byte) (core.Profile, error) { return Loader{}.ParseTemplate(b) }
 
 func (ld Loader) ParseTemplate(b []byte) (core.Profile, error) {
+	// An instance has a directory path. A template can only specify a source.
+	// Normalize the two overloaded keys before strict decoding.
+	var doc yaml.Node
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return core.Profile{}, err
+	}
+	if len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+		fields := doc.Content[0].Content
+		for i := 0; i < len(fields); i += 2 {
+			key, value := fields[i], fields[i+1]
+			if key.Value == "workdir" && value.Kind == yaml.MappingNode {
+				key.Value = "workdir_source"
+			}
+			if key.Value == "tools" && value.Kind == yaml.SequenceNode {
+				key.Value = "launch_tools"
+			}
+		}
+		data, err := yaml.Marshal(&doc)
+		if err != nil {
+			return core.Profile{}, err
+		}
+		b = data
+	}
 	var p core.Profile
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
@@ -142,6 +162,7 @@ func ParseInstance(b []byte) (Instance, error) {
 // over it.
 func (in Instance) Resolve(t core.Profile) core.Profile {
 	p := t
+
 	p.LoginOwner = ""
 	p.Name, p.Tags, p.Workdir, p.User = in.Name, in.Tags, in.Workdir, in.User
 	p.Transcript.Path = in.Transcript.Path
@@ -249,6 +270,7 @@ func (ld Loader) ParseAgent(b []byte, templates Templates, o Orchestrator) (core
 		return core.Profile{}, fmt.Errorf("profile %q is no template in the profiles directory", in.Profile)
 	}
 	p := o.withWorkspace(in.Resolve(t))
+	p.TemplateName = in.Profile
 	if in.ShareLogin {
 		account, ok := o.Account(p.Account)
 		if !ok || account.LoginOwner == "" || account.LoginOwner != p.User {

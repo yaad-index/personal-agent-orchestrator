@@ -21,8 +21,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -36,7 +36,7 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 	})
 	ctx := context.Background()
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer",
 		Title: "Weekly report", Description: "Write the weekly report.", Done: "It is posted.", Tags: []string{"team"},
 		Attachments: task.Attachments{Secret: "report-api"}, StillAsk: true,
 	})
@@ -47,7 +47,7 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 	assert.Equal(t, task.FolderOpen, created.Folder)
 	assert.FileExists(t, filepath.Join(n.stateDir, "tasks", "open", created.ID+".yaml"), "a task is a file in the node's state")
 
-	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z"})
+	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z"})
 	assert.ErrorContains(t, err, "400")
 	assert.ErrorContains(t, err, "at least one tag")
 
@@ -73,7 +73,7 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 	require.Len(t, listed.Tasks, 1)
 	assert.Equal(t, created.ID, listed.Tasks[0].ID)
 	child := mcpCall[struct{ Task mcpsrv.TaskInfo }](t, op, mcpsrv.ToolCreateTask, map[string]any{
-		"title": "Review the report", "description": "Review it.", "done": "Reviewed.", "tags": []string{"team"}, "parent": created.ID,
+		"profile": "writer", "title": "Review the report", "description": "Review it.", "done": "Reviewed.", "tags": []string{"team"}, "parent": created.ID,
 	})
 	assert.Equal(t, created.ID, child.Task.Parent)
 
@@ -86,7 +86,7 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 func TestTheOperatorCancelsATaskWhichGoesToTheArchive(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 
 	got, err := n.client.CancelTask(ctx, created.ID, "not needed")
@@ -116,7 +116,7 @@ func TestAnOpenTaskIsDispatchedToAnAgentWithHeadroomAndTheAgentIsTold(t *testing
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
 	require.Eventually(t, func() bool {
@@ -145,7 +145,7 @@ func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
 		cfg.Profiles[0].Account = "local"
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
@@ -232,17 +232,17 @@ func TestTheFleetDeliversATasksMessageForItsOwner(t *testing.T) {
 func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.T) {
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
 
-	// Only the recipe's agents carry "temp"; the configured agent does not.
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Scratch work", Description: "Do it.", Done: "Done.", Tags: []string{"temp"}})
+	// Only the profile's agents carry "temp"; the configured agent does not.
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "Scratch work", Description: "Do it.", Done: "Done.", Tags: []string{"temp"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
 	require.Eventually(t, func() bool {
@@ -281,11 +281,11 @@ func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.
 func TestATaskWhoseOwnerHoldsNoneOfItsTagsIsPausedAndNoOneOffIsSpawned(t *testing.T) {
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	// A task owned by an agent with no grants: before a one-off would be spawned
@@ -327,12 +327,11 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 	t.Setenv("PAO_TEST_REPORT_SECRET", value)
 	no := false
 	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, reports]\n", 1)
+		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"reports"}}}
 		for i := range cfg.Profiles {
@@ -363,7 +362,7 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 	assert.Contains(t, env, "PAO_SECRET_REPORT_API="+path+"\n", "the agent is given the path")
 	assert.NotContains(t, env, value, "never the value")
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Post the report", Description: "Post it.", Done: "Posted.", Tags: []string{"team", "reports"},
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "Post the report", Description: "Post it.", Done: "Posted.", Tags: []string{"team", "reports"},
 		Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
@@ -426,23 +425,22 @@ func TestASecretIsWipedWhenItsOneOffFailsToStart(t *testing.T) {
 	t.Setenv("PAO_TEST_REPORT_SECRET", "sk-WIPED-WHEN-SPAWN-FAILS")
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		// A transcript format the node has no reader for: the spawn is refused
 		// after the secret was put in place.
-		body := strings.Replace(tempRecipe("@@SCRIPT@@", "broken", "READY>", "no-such-format"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, solo]\n", 1)
+		body := strings.Replace(tempRecipe("@@SCRIPT@@", "broken", "READY>", "no-such-format"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"team"}}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "broken", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
-		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "a one-off from recipe broken could not be started")
+		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "a one-off from profile broken could not be started")
 	}, 15*time.Second, 50*time.Millisecond)
 	left, err := filepath.Glob(filepath.Join(n.stateDir, "run-secrets", "broken-*"))
 	require.NoError(t, err)
@@ -475,15 +473,15 @@ func (g toolGrants) Of(s access.Subject) []access.Grant {
 func TestAOneOffThatNeverBecomesReadyIsKilledWithNoReport(t *testing.T) {
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(tempRecipe("@@SCRIPT@@", "stuck", "NEVER-READY>", "claude-code"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		body := strings.Replace(tempRecipe("@@SCRIPT@@", "stuck", "NEVER-READY>", "claude-code"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "stuck.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "stuck", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
@@ -542,19 +540,19 @@ func TestATranscriptThatIsNotThereIsToldToTheOperator(t *testing.T) {
 	t.Setenv("PAO_TEST_REPORT_SECRET", "sk-TRANSCRIPT-CHECK")
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		// No transcript path: the node locates it where the harness keeps one,
 		// under the home directory, where the fake agent never writes.
-		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		body = strings.Replace(body, "transcript:\n  path: \"{workdir}/t.jsonl\"\n", "", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"temp"}}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Attachments: task.Attachments{Secret: "report-api"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
 	require.Eventually(t, func() bool { got, err = n.client.Task(ctx, created.ID); return err == nil && got.Assignee != "" }, 15*time.Second, 50*time.Millisecond)
@@ -643,7 +641,7 @@ func TestATranscriptAlwaysThereStillEndsInAFailureOnTime(t *testing.T) {
 func TestTheOperatorResumesOnlyAPausedTask(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 	_, err = n.client.ResumeTask(ctx, created.ID)
 	assert.ErrorContains(t, err, "400")
@@ -655,7 +653,7 @@ func TestTheOperatorResumesOnlyAPausedTask(t *testing.T) {
 func TestTheOperatorRetriesACanceledTask(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 	_, err = n.client.RetryTask(ctx, created.ID)
 	assert.ErrorContains(t, err, "400")
@@ -712,50 +710,49 @@ func TestATaskNoticeGoesIntoARunningOwnersSessionElseToTheOperators(t *testing.T
 	assert.Len(t, fleet.got, 1)
 }
 
-func TestAOneOffIsChosenByItsRecipesOwnAccountAndBudget(t *testing.T) {
+func TestAOneOffIsChosenByItsLaunchProfilesOwnAccountAndBudget(t *testing.T) {
 	dir := t.TempDir()
 	body := goodRecipe("fake") + "account: own\nbudget:\n  floor: 12\n"
-	body = strings.Replace(body, "  backend: claude-code\n", "  backend: claude-code\n  account: tmpl\n", 1)
+
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", "/bin/true")), 0o600))
-	o := taskOneOffs{mgr: &temp.Manager{Recipes: func() (*recipe.Set, error) { return recipe.LoadDir(dir) }}}
-	got := o.Recipes()
+	o := taskOneOffs{mgr: &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return launch.LoadDir(dir) }}}
+	got := o.LaunchProfiles()
 	require.Len(t, got, 1)
-	assert.Equal(t, []string{"temp"}, got[0].Tags)
-	assert.Equal(t, "own", got[0].Account, "the recipe's account over its template's")
+	assert.Empty(t, got[0].Tags)
+	assert.Equal(t, "own", got[0].Account, "the selected account")
 	assert.InDelta(t, 12.0, got[0].Budget.Floor, 0)
 }
 
 // TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff runs a checkout
 // on a node: from a launch, and from a task, whose one-off is made from the
-// recipe with a git source. The repository can't be reached, so where the
+// profile with a git source. The repository can't be reached, so where the
 // checkout went shows in what failed.
 func TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff(t *testing.T) {
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		files := strings.Replace(goodRecipe("files"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		files := strings.Replace(goodRecipe("files"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		git := strings.Replace(strings.Replace(files, "name: files", "name: rev", 1), "workdir:\n  files:\n    README.md: hello\n", "workdir:\n  git:\n    url: https://127.0.0.1:1/x.git\n    dir: repo\n", 1)
-		git = strings.Replace(git, "tags: [temp]", "tags: [review]", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "files.yaml"), []byte(strings.ReplaceAll(files, "@@SCRIPT@@", script)), 0o600))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "rev.yaml"), []byte(strings.ReplaceAll(git, "@@SCRIPT@@", script)), 0o600))
-		// a git recipe with no dir, first by name: it can't check out, so a
+		// a git profile with no dir, first by name: it can't check out, so a
 		// task's one-off is never made from it
 		nodir := strings.Replace(strings.Replace(git, "name: rev", "name: nodir", 1), "    dir: repo\n", "", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "nodir.yaml"), []byte(strings.ReplaceAll(nodir, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
 
-	_, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "rev", Name: "r1", Checkout: "pull/7/head"})
+	_, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "rev", Name: "r1", Checkout: "pull/7/head"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "git checkout pull/7/head of https://127.0.0.1:1/x.git", "the launch fetched the checkout")
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Recipe: "files", Name: "f1", Checkout: "pull/7/head"})
+	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "files", Name: "f1", Checkout: "pull/7/head"})
 	assert.ErrorContains(t, err, "400")
 	assert.ErrorContains(t, err, "no git source")
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Review", Description: "Review it.", Done: "A review is posted.", Tags: []string{"review"},
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "rev", Title: "Review", Description: "Review it.", Done: "A review is posted.", Tags: []string{"review"},
 		Attachments: task.Attachments{Checkout: "pull/7/head"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
@@ -763,24 +760,24 @@ func TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff(t *testing.T) {
 		got, err = n.client.Task(ctx, created.ID)
 		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "could not be started")
 	}, 15*time.Second, 50*time.Millisecond)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "a one-off from recipe rev could not be started")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "a one-off from profile rev could not be started")
 	assert.Contains(t, got.Log[len(got.Log)-1].Text, "git checkout pull/7/head of", "the one-off fetched the task's checkout")
 	assert.Equal(t, "pull/7/head", got.Attachments.Checkout)
 }
 
 // An agent may launch a child for a task with a grant on temp alone.
-// The manager supplies alice as the user's tag after checking the recipe.
+// The manager supplies alice as the user's tag after checking the profile.
 func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	ctx := t.Context()
 	no := false
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "temp")
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0700))
-		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
+		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0600))
-		cfg.Orchestrator.RecipesDir = rdir
-		// Only the recipe has headroom, so boss cannot take its own task.
+		cfg.Orchestrator.ProfilesDir = rdir
+		// Only the profile has headroom, so boss cannot take its own task.
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	grant := local.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "temp"}
@@ -790,7 +787,7 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	id, err := task.NewID(now)
 	require.NoError(t, err)
 	st := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
-	require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Title: "Build", Description: "Build it.", Done: "Built.", Tags: []string{"temp"}, Owner: "agent:boss", Status: task.Open, Created: now, Updated: now}))
+	require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Profile: "fake", Title: "Build", Description: "Build it.", Done: "Built.", Tags: []string{"temp"}, Owner: "agent:boss", Status: task.Open, Created: now, Updated: now}))
 	var questions []local.QuestionJSON
 	require.Eventually(t, func() bool {
 		questions, err = n.client.Questions(ctx)
@@ -816,18 +813,18 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	require.Contains(t, fmt.Sprint(got.Log), `no longer holds tag "temp"`)
 }
 
-func TestDispatchOffersTheRecipesThatLoadWhenAnotherFileIsBroken(t *testing.T) {
+func TestDispatchOffersTheLaunchProfilesThatLoadWhenAnotherFileIsBroken(t *testing.T) {
 	dir := t.TempDir()
-	good := "name: ok\ntags: [t]\nprofile:\n  backend: claude-code\n" +
-		"  startup:\n    command: run\n    ready_pattern: R\n    ready_timeout: 5s\n  transcript:\n    format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
+	good := "backend: claude-code\n" +
+		"startup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ok.yaml"), []byte(good), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))
-	o := config.Orchestrator{RecipesDir: dir}
-	one := taskOneOffs{mgr: &temp.Manager{Recipes: func() (*recipe.Set, error) { return compiledBackends().loadRecipes(o) }}}
-	got := one.Recipes()
-	require.Len(t, got, 1, "a task a healthy recipe can run is not held back by a broken one")
+	o := config.Orchestrator{ProfilesDir: dir}
+	one := taskOneOffs{mgr: &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return compiledBackends().loadLaunchProfiles(o) }}}
+	got := one.LaunchProfiles()
+	require.Len(t, got, 1, "a task a healthy profile can run is not held back by a broken one")
 	assert.Equal(t, "ok", got[0].Name)
-	assert.Equal(t, []string{"t"}, got[0].Tags)
+	assert.Empty(t, got[0].Tags)
 }
 
 // TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt pins that a one-off,
@@ -839,12 +836,11 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 	t.Setenv("PAO_TEST_OTHER_SECRET", "sk-TEST-OTHER-0453")
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]\n", "tags: [temp, team, solo]\n", 1)
+		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.Secrets = []config.Secret{
 			{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"solo"}},
@@ -855,7 +851,7 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 		}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
 	require.Eventually(t, func() bool {
@@ -925,7 +921,7 @@ func TestTaskSessionExitStopsFollowingAndAllowsFreshLaunch(t *testing.T) {
 func TestTheOperatorDismissesACanceledTask(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 	_, err = n.client.DismissTask(ctx, created.ID)
 	assert.ErrorContains(t, err, "400")

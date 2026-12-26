@@ -27,13 +27,13 @@ func keys(ns []Notice) []string {
 
 func TestNoticesStackOldestFirstAndRaisingAgainChangesNothing(t *testing.T) {
 	s := New(clock())
-	s.Raise("recipe:b.yaml", "b is left out")
-	s.Raise("recipe:a.yaml", "a is left out")
+	s.Raise("profile:b.yaml", "b is left out")
+	s.Raise("profile:a.yaml", "a is left out")
 	first := s.List()
-	assert.Equal(t, []string{"recipe:b.yaml", "recipe:a.yaml"}, keys(first))
+	assert.Equal(t, []string{"profile:b.yaml", "profile:a.yaml"}, keys(first))
 	assert.Equal(t, "b is left out", first[0].Text)
 
-	s.Raise("recipe:b.yaml", "b is left out")
+	s.Raise("profile:b.yaml", "b is left out")
 	assert.Equal(t, first, s.List(), "the same condition keeps when it was first seen")
 }
 
@@ -97,13 +97,13 @@ func TestSetClearsOnEmptyText(t *testing.T) {
 
 func TestSyncReplacesOnlyItsOwnKeys(t *testing.T) {
 	s := New(clock())
-	s.Raise("recipes", "the directory does not read")
-	s.Raise("recipe:a.yaml", "a")
-	s.Raise("recipe:b.yaml", "b")
-	s.Sync("recipe:", map[string]string{"recipe:b.yaml": "b", "recipe:c.yaml": "c"})
-	assert.Equal(t, []string{"recipes", "recipe:b.yaml", "recipe:c.yaml"}, keys(s.List()))
-	s.Sync("recipe:", nil)
-	assert.Equal(t, []string{"recipes"}, keys(s.List()))
+	s.Raise("profiles", "the directory does not read")
+	s.Raise("profile:a.yaml", "a")
+	s.Raise("profile:b.yaml", "b")
+	s.Sync("profile:", map[string]string{"profile:b.yaml": "b", "profile:c.yaml": "c"})
+	assert.Equal(t, []string{"profiles", "profile:b.yaml", "profile:c.yaml"}, keys(s.List()))
+	s.Sync("profile:", nil)
+	assert.Equal(t, []string{"profiles"}, keys(s.List()))
 }
 
 func TestANilStoreDoesNothing(t *testing.T) {
@@ -120,9 +120,9 @@ func TestANilStoreDoesNothing(t *testing.T) {
 func TestNoticesSyncedTogetherListByKey(t *testing.T) {
 	s := New(clock())
 	for range 20 {
-		s.Sync("recipe:", map[string]string{"recipe:c": "c", "recipe:a": "a", "recipe:b": "b"})
-		assert.Equal(t, []string{"recipe:a", "recipe:b", "recipe:c"}, keys(s.List()))
-		s.Sync("recipe:", nil)
+		s.Sync("profile:", map[string]string{"profile:c": "c", "profile:a": "a", "profile:b": "b"})
+		assert.Equal(t, []string{"profile:a", "profile:b", "profile:c"}, keys(s.List()))
+		s.Sync("profile:", nil)
 	}
 }
 

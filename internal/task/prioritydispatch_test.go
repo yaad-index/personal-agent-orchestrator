@@ -13,7 +13,7 @@ import (
 // A higher priority is assigned first, older first within one (ADR-0113
 // point 6).
 func TestAHigherPriorityIsAssignedFirst(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	ctx := context.Background()
 	low, err := s.Create(ctx, access.Operator, withPriority(newTask("r"), "low"))
@@ -43,9 +43,9 @@ func TestAHigherPriorityIsAssignedFirst(t *testing.T) {
 // and 8). With real headroom it says nothing.
 func TestAnExemptPriorityIsDispatchedWithoutHeadroomAndSaysSo(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "bee", Tags: []string{"r"}, Account: "spent", Running: true},
-		{Name: "ant", Tags: []string{"r"}, Account: "spent", Running: true},
-		{Name: "wasp", Tags: []string{"s"}, Account: "rich", Running: true},
+		{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "spent", Running: true},
+		{Profile: "writer", Name: "ant", Tags: []string{"r"}, Account: "spent", Running: true},
+		{Profile: "writer", Name: "wasp", Tags: []string{"s"}, Account: "rich", Running: true},
 	}}
 	d, s := dispatcher(t, opGrants("r", "s"), fleet, headroomOf{"rich": true})
 	ctx := context.Background()
@@ -62,12 +62,12 @@ func TestAnExemptPriorityIsDispatchedWithoutHeadroomAndSaysSo(t *testing.T) {
 	assert.Equal(t, "waiting: no agent that could run it has budget headroom", last(get(t, s, gated.ID)).Text)
 	assert.Equal(t, "assigned to wasp", last(get(t, s, plain.ID)).Text, "with real headroom, nothing to say")
 
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"q", "temp"}, Account: "spent"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"q", "temp"}, Account: "spent"}}}
 	d, s = oneOffDispatcher(t, opGrants("q"), &fakeFleet{}, headroomOf{}, o)
 	tk, err := s.Create(ctx, access.Operator, withPriority(newTask("q"), "high"))
 	require.NoError(t, err)
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	assert.Equal(t, "assigned to writer-a, a one-off from recipe writer, under priority high, which the budget does not hold back: account spent has no budget headroom", last(get(t, s, tk.ID)).Text)
+	assert.Equal(t, "assigned to writer-a, a one-off from profile writer, under priority high, which the budget does not hold back: account spent has no budget headroom", last(get(t, s, tk.ID)).Text)
 	waits, err := s.Create(ctx, access.Operator, newTask("q"))
 	require.NoError(t, err)
 	d.Pass(ctx)

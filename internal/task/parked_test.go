@@ -50,7 +50,7 @@ func logHas(tk Task, text string) int {
 }
 
 func TestATaskWhoseOneOffAsksTheOperatorGivesUpItsTriggersTurn(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	d.Responsive = a
@@ -84,8 +84,8 @@ func TestATaskWhoseOneOffAsksTheOperatorGivesUpItsTriggersTurn(t *testing.T) {
 
 func TestAConfiguredAssigneeAskingTheOperatorKeepsItsTriggersTurn(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
-		{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true},
-		{Name: "wasp", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Profile: "writer", Name: "wasp", Tags: []string{"r"}, Account: "sub", Running: true},
 	}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	a := newAnswering()
@@ -106,7 +106,7 @@ func TestAConfiguredAssigneeAskingTheOperatorKeepsItsTriggersTurn(t *testing.T) 
 }
 
 func TestATaskOfNoTriggerIsNotParked(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	a.ask("writer-a", true)
@@ -118,7 +118,7 @@ func TestATaskOfNoTriggerIsNotParked(t *testing.T) {
 }
 
 func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, gone: true}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, gone: true}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	d.Responsive = a
@@ -151,7 +151,7 @@ func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
 }
 
 func TestAOneOffWaitingOnTheOperatorIsNotUnresponsiveHere(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	d.Responsive = a
@@ -166,7 +166,7 @@ func TestAOneOffWaitingOnTheOperatorIsNotUnresponsiveHere(t *testing.T) {
 }
 
 func TestAParkedOneOffsFolderHoldsTheTurnAndTheOperatorIsToldOnce(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r", "notes"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r", "notes"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	a := newAnswering()
 	d.Responsive = a
@@ -192,7 +192,7 @@ func TestAParkedOneOffsFolderHoldsTheTurnAndTheOperatorIsToldOnce(t *testing.T) 
 	why := "waiting: the one-off writer-a of a parked task of trigger review holds folder notes read-write, which this task's one-off would need"
 	assert.Equal(t, why, last(got).Text)
 	assert.Equal(t, []string{"r", "notes"}, held, "the parked one-off's tags")
-	assert.Equal(t, []string{"r", "notes"}, wanted, "the recipe's tags")
+	assert.Equal(t, []string{"r"}, wanted, "the task's tags")
 	require.Len(t, warned, 1, "told once")
 	assert.Contains(t, warned[0], "Task "+second.ID)
 	spawned, _ := o.snapshot()

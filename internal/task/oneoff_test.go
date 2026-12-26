@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,8 +19,8 @@ import (
 type fakeOneOffs struct {
 	user      string
 	mu        sync.Mutex
-	recipes   []Recipe
-	spawned   []string // "owner recipe -> name"
+	profiles  []Profile
+	spawned   []string // "owner profile -> name"
 	killed    []string // "owner name"
 	spawnErr  error
 	killErr   error
@@ -32,11 +31,11 @@ type fakeOneOffs struct {
 	forgetErr error
 	block     chan struct{}
 	n         int
-	tags      map[string][]string // name -> the tags it was started with beside its recipe's
+	tags      map[string][]string // name -> the tags it was started with beside its profile's
 }
 
-func (f *fakeOneOffs) Recipes() []Recipe { return f.recipes }
-func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error) {
+func (f *fakeOneOffs) LaunchProfiles() []Profile { return f.profiles }
+func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error) {
 	if f.block != nil {
 		<-f.block
 	}
@@ -46,8 +45,8 @@ func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, sec
 		return core.Profile{}, f.spawnErr
 	}
 	f.n++
-	name := recipe + "-" + string(rune('a'+f.n-1))
-	entry := owner.String() + " " + recipe + " -> " + name
+	name := profile + "-" + string(rune('a'+f.n-1))
+	entry := owner.String() + " " + profile + " -> " + name
 	if secret != "" {
 		entry += " with " + secret
 	}
@@ -63,12 +62,6 @@ func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, recipe, sec
 	}
 	f.tags[name] = tags
 	p := core.Profile{Name: name, Tags: tags, Transcript: core.Transcript{Path: "/transcripts/" + name}}
-	for _, r := range f.recipes {
-		if r.Name == recipe {
-			p.Tags = slices.Concat(r.Tags, tags)
-			break
-		}
-	}
 	if f.user != "" {
 		p.User = f.user
 		p.Tags = append(p.Tags, f.user)
@@ -115,7 +108,7 @@ func passUntil(t *testing.T, d *Dispatcher, cond func() bool) {
 
 func TestWithNoAgentFreeAOneOffIsSpawnedForTheOwnerAndAssigned(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r", "temp"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r", "temp"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
@@ -124,7 +117,7 @@ func TestWithNoAgentFreeAOneOffIsSpawnedForTheOwnerAndAssigned(t *testing.T) {
 	assert.Equal(t, "writer-a", got.Assignee)
 	assert.True(t, got.OneOff)
 	assert.Equal(t, Assigned, got.Status)
-	assert.Equal(t, "assigned to writer-a, a one-off from recipe writer", got.Log[len(got.Log)-1].Text)
+	assert.Equal(t, "assigned to writer-a, a one-off from profile writer", got.Log[len(got.Log)-1].Text)
 	spawned, _ := o.snapshot()
 	assert.Equal(t, []string{"operator writer -> writer-a"}, spawned, "spawned with the owner as requester")
 	require.Eventually(t, func() bool { return len(fleet.sent("writer-a")) == 1 }, 5*time.Second, 10*time.Millisecond, "the brief is delivered just after the assignment is written")
@@ -133,8 +126,8 @@ func TestWithNoAgentFreeAOneOffIsSpawnedForTheOwnerAndAssigned(t *testing.T) {
 }
 
 func TestAnExistingAgentIsPreferredToAOneOff(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -143,131 +136,41 @@ func TestAnExistingAgentIsPreferredToAOneOff(t *testing.T) {
 	assert.Empty(t, spawned)
 }
 
-// TestAOneOffStartsOnlyFromARecipeCarryingEveryTag pins ADR-0107 point 1:
-// a recipe that lacks one of the task's tags is not a candidate, even with
-// headroom when the one that matches has none. The task waits rather than run
-// the wrong recipe's job.
-func TestAOneOffStartsOnlyFromARecipeCarryingEveryTag(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{
-		{Name: "a-game", Tags: []string{"games"}, Account: "sub"},
-		{Name: "b-half", Tags: []string{"r"}, Account: "sub"},
-		{Name: "c-review", Tags: []string{"r", "x"}, Account: "spent"},
-	}}
-	d, s := oneOffDispatcher(t, opGrants("r", "x", "games"), &fakeFleet{}, headroomOf{"sub": true}, o)
-	var warned []string
-	d.Warn = func(text string) { warned = append(warned, text) }
-	tk := create(t, s, access.Operator, "r", "x")
-	d.Pass(context.Background())
-	d.Pass(context.Background())
-	got := get(t, s, tk.ID)
-	assert.Equal(t, Open, got.Status)
-	assert.Empty(t, got.Assignee)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "; a recipe that carries its tags has no budget headroom")
-	spawned, _ := o.snapshot()
-	assert.Empty(t, spawned, "a-game and b-half have headroom, but neither carries every tag of the task")
-	require.Len(t, warned, 1)
-
-	o.recipes[2].Account = "sub"
-	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	spawned, _ = o.snapshot()
-	assert.Equal(t, []string{"operator c-review -> c-review-a"}, spawned, "once the matching recipe has headroom")
+func createOn(t *testing.T, s *Service, profile string, tags ...string) Task {
+	t.Helper()
+	n := newTask(tags...)
+	n.Profile = profile
+	tk, err := s.Create(t.Context(), access.Operator, n)
+	require.NoError(t, err)
+	return tk
 }
 
-func TestWithNoRecipeCarryingItsTagsTheTaskWaitsAndSaysSo(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-game", Tags: []string{"games"}, Account: "sub"}, {Name: "b-half", Tags: []string{"r"}, Account: "sub"}}}
-	d, s := oneOffDispatcher(t, opGrants("r", "x", "games"), &fakeFleet{}, headroomOf{"sub": true}, o)
-	var warned []string
-	d.Warn = func(text string) { warned = append(warned, text) }
-	tk := create(t, s, access.Operator, "r", "x")
-	d.Pass(context.Background())
-	got := get(t, s, tk.ID)
-	assert.Equal(t, Open, got.Status)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "; no recipe carries every one of its tags")
-	require.Len(t, warned, 1)
-	assert.Contains(t, warned[0], "no one-off can be started for it: no recipe carries every one of its tags.")
-	spawned, _ := o.snapshot()
-	assert.Empty(t, spawned)
-}
-
-func TestWithNoRecipeWithHeadroomTheTaskWaitsAndTheOperatorIsToldOnce(t *testing.T) {
-	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "broke", Tags: []string{"r"}, Account: "spent"}}}
-	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
-	var warned []string
-	d.Warn = func(text string) { warned = append(warned, text) }
-	tk := create(t, s, access.Operator, "r")
-	d.Pass(context.Background())
-	d.Pass(context.Background())
-	got := get(t, s, tk.ID)
-	assert.Equal(t, Open, got.Status)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "; a recipe that carries its tags has no budget headroom")
-	require.Len(t, warned, 1, "told once, not on every pass")
-	assert.Contains(t, warned[0], "Task "+tk.ID+" (Weekly report) waits: no running agent can take it, and no one-off can be started for it: a recipe that carries its tags has no budget headroom")
-
-	o.recipes = nil
-	d.Pass(context.Background())
-	assert.Contains(t, get(t, s, tk.ID).Log[len(get(t, s, tk.ID).Log)-1].Text, "; no recipe to start a one-off from", "the log follows the reason")
-	assert.Len(t, warned, 1)
-	spawned, _ := o.snapshot()
-	assert.Empty(t, spawned)
-}
-
-// TestTheRecipeCarryingLeastBesideTheTaskIsChosen pins ADR-0107 point 2's
-// order among the recipes carrying every tag of the task: the fewest tags the
-// task does not ask for, then the name.
-func TestTheRecipeCarryingLeastBesideTheTaskIsChosen(t *testing.T) {
-	recipes := []Recipe{
-		{Name: "a-none", Tags: []string{"temp"}, Account: "sub"},
-		{Name: "b-wide", Tags: []string{"r", "extra1", "extra2"}, Account: "sub"},
-		{Name: "c-opus", Tags: []string{"r", "opus"}, Account: "sub"},
-		{Name: "d-bare", Tags: []string{"r"}, Account: "sub"},
-		{Name: "e-bare", Tags: []string{"r"}, Account: "sub"},
-	}
-	for tags, want := range map[string]string{
-		"r":        "d-bare", // c-opus and b-wide carry r too, with more beside it; e-bare ties and loses on name
-		"r opus":   "c-opus", // the selection tag picks the recipe carrying it
-		"r extra1": "b-wide", // only b-wide carries both, though it carries the most beside them
-	} {
-		t.Run(tags, func(t *testing.T) {
-			o := &fakeOneOffs{recipes: recipes}
-			d, s := oneOffDispatcher(t, opGrants(), &fakeFleet{}, headroomOf{"sub": true}, o)
-			tk := create(t, s, access.Operator, strings.Fields(tags)...)
-			passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-			spawned, _ := o.snapshot()
-			require.Len(t, spawned, 1)
-			assert.Equal(t, "operator "+want+" -> "+want+"-a", spawned[0])
+func TestOnlyTheNamedProfileCanRunATask(t *testing.T) {
+	for _, name := range []string{"missing", "spent", "writer"} {
+		t.Run(name, func(t *testing.T) {
+			fleet := &fakeFleet{candidates: []Candidate{{Name: "other", Profile: "other", Tags: []string{"r"}, Running: true, Account: "sub"}}}
+			o := &fakeOneOffs{profiles: []Profile{{Name: "other", Account: "sub"}, {Name: "spent", Account: "spent"}, {Name: "writer", Account: "sub"}}}
+			d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+			tk := createOn(t, s, name, "r")
+			if name == "writer" {
+				passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+				assert.Equal(t, "writer-a", get(t, s, tk.ID).Assignee)
+				assert.Equal(t, []string{"r"}, o.tags["writer-a"])
+			} else {
+				d.Pass(t.Context())
+				d.inflight.Wait()
+				assert.Equal(t, Open, get(t, s, tk.ID).Status)
+				assert.Contains(t, last(get(t, s, tk.ID)).Text, "selected profile")
+				spawned, _ := o.snapshot()
+				assert.Empty(t, spawned)
+			}
 		})
 	}
 }
 
-// TestAnAgentOwnersOneOffStartsOnlyFromARecipeWhoseTagsItHolds pins ADR-0107
-// point 2: the owner holds every tag the one-off will carry, the recipe's
-// included, read afresh at each pass.
-func TestAnAgentOwnersOneOffStartsOnlyFromARecipeWhoseTagsItHolds(t *testing.T) {
-	g := grants{"agent:boss": {tagGrant("agent:boss", "r")}, "operator": {tagGrant("operator", "r")}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "a-ha", Tags: []string{"r", "ha"}, Account: "sub"}, {Name: "b-plain", Tags: []string{"r", "temp"}, Account: "sub"}}}
-	d, s := oneOffDispatcher(t, g, &fakeFleet{}, headroomOf{"sub": true}, o)
-	var warned []string
-	d.Warn = func(text string) { warned = append(warned, text) }
-	tk := create(t, s, access.Agent("boss"), "r")
-	d.Pass(context.Background())
-	got := get(t, s, tk.ID)
-	assert.Equal(t, Open, got.Status)
-	last := got.Log[len(got.Log)-1].Text
-	assert.Contains(t, last, "every recipe that carries its tags is excluded: its owner does not hold every tag of any of them")
-	assert.NotContains(t, last, "a-ha", "which recipes exist is not for the owner's log")
-	require.Len(t, warned, 1)
-	assert.Contains(t, warned[0], "(a-ha (ha), b-plain (temp))", "the operator is told which, and the recipe's own tag is held too, not only the task's")
-
-	g["agent:boss"] = append(g["agent:boss"], tagGrant("agent:boss", "ha"))
-	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	spawned, _ := o.snapshot()
-	assert.Equal(t, []string{"agent:boss a-ha -> a-ha-a"}, spawned, "once it holds ha, read afresh")
-}
-
 func TestAFailedSpawnIsNotedAndTheTaskStaysOpen(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("request denied: operator said no")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("request denied: operator said no")}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool {
@@ -276,12 +179,12 @@ func TestAFailedSpawnIsNotedAndTheTaskStaysOpen(t *testing.T) {
 	})
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
-	assert.Equal(t, "waiting: a one-off from recipe writer could not be started: request denied: operator said no (attempt 1 of 3)", got.Log[len(got.Log)-1].Text)
+	assert.Equal(t, "waiting: a one-off from profile writer could not be started: request denied: operator said no (attempt 1 of 3)", got.Log[len(got.Log)-1].Text)
 }
 
 func TestOneSpawnAtATimePerTask(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	for range 5 {
@@ -295,7 +198,7 @@ func TestOneSpawnAtATimePerTask(t *testing.T) {
 
 func TestAOneOffWhoseTaskWentElsewhereIsKilled(t *testing.T) {
 	fleet := &fakeFleet{}
-	base := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	base := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, base)
 	d.OneOffs = o
@@ -313,7 +216,7 @@ func TestAOneOffWhoseTaskWentElsewhereIsKilled(t *testing.T) {
 
 func TestAOneOffThatCannotBeToldIsKilledAndTheTaskOpenAgain(t *testing.T) {
 	fleet := &fakeFleet{fail: map[string]error{"writer-a": errors.New("not ready")}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -326,7 +229,7 @@ func TestAOneOffThatCannotBeToldIsKilledAndTheTaskOpenAgain(t *testing.T) {
 
 func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, keepErr: errors.New("no such file")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, keepErr: errors.New("no such file")}
 	g := opGrants("r")
 	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")}
 	d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
@@ -342,7 +245,7 @@ func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
 func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {
 	for _, end := range []string{"done", "canceled"} {
 		fleet := &fakeFleet{}
-		o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 		g := opGrants("r")
 		g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")}
 		d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
@@ -369,7 +272,7 @@ func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {
 }
 
 func TestAConfiguredAssigneeIsNeverKilled(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	o := &fakeOneOffs{}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
@@ -386,7 +289,7 @@ func TestAConfiguredAssigneeIsNeverKilled(t *testing.T) {
 
 func TestARefusedKillIsNotedAndNotRetriedAtOnce(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
@@ -414,7 +317,7 @@ func TestARefusedKillIsNotedAndNotRetriedAtOnce(t *testing.T) {
 
 func TestAOneOffAlreadyGoneIsNotedSo(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
@@ -431,7 +334,7 @@ type quiet map[string]bool
 func (q quiet) Stalled(agent string) (time.Time, bool) { return time.Time{}, q[agent] }
 
 func TestAQuietAssigneeIsNotedOnceAndAgainWhenActive(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	q := quiet{}
 	d.Liveness = q
@@ -460,7 +363,7 @@ func TestAQuietAssigneeIsNotedOnceAndAgainWhenActive(t *testing.T) {
 }
 
 func TestACanceledTasksAssigneeIsToldToStop(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	s.Tell = fleet.Deliver
 	tk := create(t, s, access.Operator, "r")
@@ -472,8 +375,8 @@ func TestACanceledTasksAssigneeIsToldToStop(t *testing.T) {
 }
 
 func TestRemoveKillsOnlyAFinishedOneOff(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	running := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
@@ -494,7 +397,7 @@ func TestRemoveKillsOnlyAFinishedOneOff(t *testing.T) {
 }
 
 func TestAQuietAssigneeIsNotNotedTwiceAcrossItsOwnReports(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	d.Liveness = quiet{"bee": true}
 	tk := create(t, s, access.Operator, "r")
@@ -514,13 +417,13 @@ func TestAQuietAssigneeIsNotNotedTwiceAcrossItsOwnReports(t *testing.T) {
 
 func TestWhileAOneOffStartsTheTaskWaitsForIt(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, block: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
 	// An agent frees up while the one-off is starting: the task is the one-off's.
 	fleet.mu.Lock()
-	fleet.candidates = []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}
+	fleet.candidates = []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}
 	fleet.mu.Unlock()
 	d.Pass(context.Background())
 	assert.Empty(t, get(t, s, tk.ID).Assignee)
@@ -531,7 +434,7 @@ func TestWhileAOneOffStartsTheTaskWaitsForIt(t *testing.T) {
 
 func TestAFailedSpawnIsNotTriedAgainBeforeTheWaitIsOver(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("request denied")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("request denied")}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	var attempts int
@@ -560,7 +463,7 @@ type countingOneOffs struct {
 	gate   chan struct{} // when set, a spawn waits for it to be closed
 }
 
-func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error) {
+func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error) {
 	c.mu.Lock()
 	c.spawns++
 	gate := c.gate
@@ -568,133 +471,21 @@ func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, recip
 	if gate != nil {
 		<-gate
 	}
-	return c.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, channel, tags)
+	return c.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags)
 }
 
 func (c *countingOneOffs) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.spawns }
 
-// TestARunningOneOffIsPausedWhenItsOwnerLosesOneOfItsRecipesTags pins
-// ADR-0068 point 6 for the whole run: a one-off confers its recipe's tags as
-// well as its task's, so each is checked against its owner at every pass, not
-// only at its launch.
-func TestARunningOneOffIsPausedWhenItsOwnerLosesOneOfItsRecipesTags(t *testing.T) {
-	g := grants{"agent:boss": {tagGrant("agent:boss", "r"), tagGrant("agent:boss", "ha")}, "operator": {tagGrant("operator", "r")}}
-	o := &fakeOneOffs{user: "alice", recipes: []Recipe{{Name: "a-ha", Tags: []string{"r", "ha"}, Account: "sub"}}}
-	fleet := &fakeFleet{}
-	d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
-	// The user passes down without a Spawn grant on alice (ADR-0078).
-	d.UserOf = func(string) string { return "alice" }
-	s.Carries = func(agent string) []string {
-		switch agent {
-		case "boss", "a-ha-a":
-			return []string{"r", "ha", "alice"}
-		}
-		return nil
-	}
-	var warned []string
-	d.Warn = func(text string) { warned = append(warned, text) }
-	tk := create(t, s, access.Agent("boss"), "r")
-	d.Pass(t.Context())
-	d.Wait()
-	require.Equal(t, Assigned, get(t, s, tk.ID).Status, "handoff with inherited owner tag")
-	require.Len(t, fleet.sent("a-ha-a"), 1)
-	d.Pass(context.Background())
-	assert.Equal(t, Assigned, get(t, s, tk.ID).Status, "its owner holds every tag it carries")
-
-	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")} // ha, the recipe's, taken away
-	d.Pass(context.Background())
-	got := get(t, s, tk.ID)
-	assert.Equal(t, Paused, got.Status, "the task asks only for r, but its one-off carries ha")
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, `no longer holds tag "ha"; its one-off is stopped`)
-	require.Len(t, warned, 1)
-	passUntil(t, d, func() bool { _, killed := o.snapshot(); return len(killed) == 1 })
-}
-
-// TestAOneOffForASecretStartsOnlyFromARecipeCarryingOneOfItsTags pins
-// ADR-0107 point 3: a recipe that carries none of the attached secret's tags
-// cannot deliver it, so it is not a candidate; a secret that lists no tags
-// excludes no recipe. The secret's tags are read at each pass, so a change
-// made after the task was created binds too.
-func TestAOneOffForASecretStartsOnlyFromARecipeCarryingOneOfItsTags(t *testing.T) {
-	plain := Recipe{Name: "a-plain", Tags: []string{"r"}, Account: "sub"}
-	vault := Recipe{Name: "b-vault", Tags: []string{"r", "vault"}, Account: "sub"}
-	for name, c := range map[string]struct {
-		recipes    []Recipe
-		secretTags []string
-		want       string // the recipe spawned, or "" for a task that waits
-	}{
-		"untagged: no recipe may be given it, the task waits": {[]Recipe{plain, vault}, nil, ""},
-		"one of its tags carried":                             {[]Recipe{plain, vault}, []string{"vault", "other"}, "b-vault"},
-		"none carried: the task waits":                        {[]Recipe{plain}, []string{"vault"}, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			o := &fakeOneOffs{recipes: c.recipes}
-			d, s := oneOffDispatcher(t, opGrants("r", "vault"), &fakeFleet{}, headroomOf{"sub": true}, o)
-			var warned []string
-			d.Warn = func(text string) { warned = append(warned, text) }
-			n := newTask("r")
-			n.Attachments.Secret = "report-api"
-			tk, err := s.Create(context.Background(), access.Operator, n)
-			require.NoError(t, err)
-			s.SecretTags = func(string) []string { return c.secretTags }
-			if c.want == "" {
-				d.Pass(context.Background())
-				got := get(t, s, tk.ID)
-				assert.Equal(t, Open, got.Status)
-				assert.Contains(t, got.Log[len(got.Log)-1].Text, "; every recipe that carries its tags is excluded: none carries a tag of the attached secret report-api")
-				require.Len(t, warned, 1)
-				spawned, _ := o.snapshot()
-				assert.Empty(t, spawned)
-				return
-			}
-			passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-			spawned, _ := o.snapshot()
-			assert.Equal(t, []string{"operator " + c.want + " -> " + c.want + "-a with report-api"}, spawned)
-		})
-	}
-}
-
-// TestTheWaitingReasonNamesWhichFixApplies pins ADR-0107 point 4's three
-// cases, and that the third names every exclusion found.
-func TestTheWaitingReasonNamesWhichFixApplies(t *testing.T) {
-	for name, c := range map[string]struct {
-		recipes []Recipe
-		holdsHa bool
-		want    string
-	}{
-		"no recipe carries the tags": {
-			[]Recipe{{Name: "a", Tags: []string{"x"}, Account: "sub"}}, true,
-			"no recipe carries every one of its tags",
-		},
-		"a matching recipe has no headroom": {
-			[]Recipe{{Name: "a", Tags: []string{"x"}, Account: "sub"}, {Name: "b", Tags: []string{"r", "ha"}, Account: "spent"}}, true,
-			"a recipe that carries its tags has no budget headroom",
-		},
-		"the matching recipes are all excluded": {
-			[]Recipe{{Name: "a", Tags: []string{"r", "ha"}, Account: "sub"}, {Name: "b", Tags: []string{"r"}, Account: "sub"}}, false,
-			"every recipe that carries its tags is excluded: its owner does not hold every tag of any of them; none reaches the attached tool search__query",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			g := grants{"agent:boss": {tagGrant("agent:boss", "r")}, "operator": {tagGrant("operator", "r")}}
-			if c.holdsHa {
-				g["agent:boss"] = append(g["agent:boss"], tagGrant("agent:boss", "ha"))
-			}
-			o := &fakeOneOffs{recipes: c.recipes}
-			d, s := oneOffDispatcher(t, g, &fakeFleet{}, headroomOf{"sub": true}, o)
-			d.Tools = toolReach{"search__query": {"#ha"}}
-			n := newTask("r")
-			n.Attachments.Tools = []string{"search__query"}
-			tk, err := s.Create(context.Background(), access.Agent("boss"), n)
-			require.NoError(t, err)
-			d.Pass(context.Background())
-			got := get(t, s, tk.ID)
-			assert.Equal(t, Open, got.Status)
-			assert.True(t, strings.HasSuffix(got.Log[len(got.Log)-1].Text, "; "+c.want), got.Log[len(got.Log)-1].Text)
-			spawned, _ := o.snapshot()
-			assert.Empty(t, spawned)
-		})
-	}
+func TestSecretReachUsesOnlyRequestedTags(t *testing.T) {
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r", "vault"), &fakeFleet{}, headroomOf{"sub": true}, o)
+	s.SecretTags = func(string) []string { return []string{"vault"} }
+	tk := Task{Profile: "writer", Owner: "operator", Tags: []string{"r"}, Attachments: Attachments{Secret: "key"}}
+	_, why, _ := d.selectedProfile(tk)
+	assert.Contains(t, why, "secret")
+	tk.Tags = append(tk.Tags, "vault")
+	name, _, _ := d.selectedProfile(tk)
+	assert.Equal(t, "writer", name)
 }
 
 // An owner can lose a grant while the terminal starts. The first brief
@@ -706,7 +497,7 @@ func TestOneOffAuthorizationAtHandoff(t *testing.T) {
 		lost  string
 	}{
 		{"task tag", access.Agent("boss"), "work"},
-		{"recipe tag", access.Agent("boss"), "extra"},
+		{"profile tag", access.Agent("boss"), "extra"},
 		{"still authorized", access.Agent("boss"), ""},
 		{"operator", access.Operator, ""},
 	} {
@@ -715,7 +506,7 @@ func TestOneOffAuthorizationAtHandoff(t *testing.T) {
 			owner, lost := tc.owner, tc.lost
 			g := grants{"operator": {tagGrant("operator", "work")}, "agent:boss": {tagGrant("agent:boss", "work"), tagGrant("agent:boss", "extra")}}
 			fleet := &fakeFleet{}
-			o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"work", "extra"}, Account: "sub"}}, block: make(chan struct{})}
+			o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"work", "extra"}, Account: "sub"}}, block: make(chan struct{})}
 			d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
 			s.Carries = func(agent string) []string {
 				if agent == "boss" {
@@ -727,7 +518,7 @@ func TestOneOffAuthorizationAtHandoff(t *testing.T) {
 			s.Notify = n.notify
 			var warnings []string
 			d.Warn = func(text string) { warnings = append(warnings, text) }
-			tk := create(t, s, owner, "work")
+			tk := create(t, s, owner, "work", "extra")
 			d.Pass(ctx)
 			require.True(t, d.inFlight(d.spawning, tk.ID))
 			switch lost {
@@ -807,7 +598,7 @@ func TestInvalidOneOffOwnerPausesWithReason(t *testing.T) {
 func TestAHeldResourceNeverFailsATaskAndIsRetriedEveryPass(t *testing.T) {
 	fleet := &fakeFleet{}
 	held := fmt.Errorf("%w: folder /srv/data is held read-write by agent %q", core.ErrUnavailable, "other")
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -833,7 +624,7 @@ func TestAHeldResourceNeverFailsATaskAndIsRetriedEveryPass(t *testing.T) {
 func TestAnOlderTaskIsRetriedBeforeAYoungerOneEveryPass(t *testing.T) {
 	fleet := &fakeFleet{}
 	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -863,7 +654,7 @@ func TestAnOlderTaskIsRetriedBeforeAYoungerOneEveryPass(t *testing.T) {
 
 func TestAGenuineSpawnErrorStillCountsAsAnAttempt(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("boom")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: errors.New("boom")}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -878,7 +669,7 @@ func TestAGenuineSpawnErrorStillCountsAsAnAttempt(t *testing.T) {
 func TestARefusedStartDoesNotWakeTheRunLoop(t *testing.T) {
 	fleet := &fakeFleet{}
 	held := fmt.Errorf("%w: folder held", core.ErrUnavailable)
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}, spawnErr: held}
 	c := &countingOneOffs{fakeOneOffs: o}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	d.OneOffs = c
@@ -902,7 +693,7 @@ func TestARefusedStartDoesNotWakeTheRunLoop(t *testing.T) {
 }
 
 // orderedOneOffs records the order spawns begin and holds the first until
-// released, standing in for two recipes that claim the same exclusive folder.
+// released, standing in for two profiles that claim the same exclusive folder.
 type orderedOneOffs struct {
 	*fakeOneOffs
 	mu      sync.Mutex
@@ -910,15 +701,15 @@ type orderedOneOffs struct {
 	release chan struct{}
 }
 
-func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, recipe, secret, checkout, channel string, tags []string) (core.Profile, error) {
+func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error) {
 	o.mu.Lock()
-	o.began = append(o.began, recipe)
+	o.began = append(o.began, profile)
 	first := len(o.began) == 1
 	o.mu.Unlock()
 	if first {
 		<-o.release
 	}
-	return o.fakeOneOffs.Spawn(ctx, owner, recipe, secret, checkout, channel, tags)
+	return o.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags)
 }
 
 func (o *orderedOneOffs) order() []string {
@@ -927,9 +718,9 @@ func (o *orderedOneOffs) order() []string {
 	return slices.Clone(o.began)
 }
 
-func TestTwoRecipesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing.T) {
+func TestTwoLaunchProfilesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing.T) {
 	fleet := &fakeFleet{}
-	base := &fakeOneOffs{recipes: []Recipe{
+	base := &fakeOneOffs{profiles: []Profile{
 		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
 		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
 	}}
@@ -939,14 +730,14 @@ func TestTwoRecipesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing.T) {
 	var clockMu sync.Mutex
 	clock := at.Add(time.Minute)
 	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
-	older := create(t, s, access.Operator, "ra")
+	older := createOn(t, s, "alpha", "ra")
 	clockMu.Lock()
 	clock = clock.Add(time.Second)
 	clockMu.Unlock()
-	younger := create(t, s, access.Operator, "rb")
+	younger := createOn(t, s, "beta", "rb")
 
 	passUntil(t, d, func() bool { return len(o.order()) >= 1 })
-	// The younger task's start, of another recipe, does not begin while the
+	// The younger task's start, of another profile, does not begin while the
 	// older one's is under way: they would race for the same folder.
 	for range 5 {
 		d.Pass(context.Background())
@@ -961,7 +752,7 @@ func TestTwoRecipesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing.T) {
 
 func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
 	fleet := &fakeFleet{}
-	base := &fakeOneOffs{recipes: []Recipe{
+	base := &fakeOneOffs{profiles: []Profile{
 		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
 		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
 	}}
@@ -971,11 +762,11 @@ func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
 	var clockMu sync.Mutex
 	clock := at.Add(time.Minute)
 	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
-	older := create(t, s, access.Operator, "ra")
+	older := createOn(t, s, "alpha", "ra")
 	clockMu.Lock()
 	clock = clock.Add(time.Second)
 	clockMu.Unlock()
-	younger := create(t, s, access.Operator, "rb")
+	younger := createOn(t, s, "beta", "rb")
 
 	passUntil(t, d, func() bool { return len(o.order()) >= 1 })
 	d.Pass(context.Background())
@@ -990,23 +781,23 @@ func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
 
 func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
 	fleet := &fakeFleet{}
-	base := &fakeOneOffs{recipes: []Recipe{
+	base := &fakeOneOffs{profiles: []Profile{
 		{Name: "alpha", Tags: []string{"ra"}, Account: "sub"},
 		{Name: "beta", Tags: []string{"rb"}, Account: "sub"},
 	}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
 	d.OneOffs = o
-	// No folder is shared between the two recipes.
+	// No folder is shared between the two profiles.
 	d.FolderClash = func(held, wants []string) (string, bool) { return "", false }
 	var clockMu sync.Mutex
 	clock := at.Add(time.Minute)
 	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
-	create(t, s, access.Operator, "ra")
+	createOn(t, s, "alpha", "ra")
 	clockMu.Lock()
 	clock = clock.Add(time.Second)
 	clockMu.Unlock()
-	create(t, s, access.Operator, "rb")
+	createOn(t, s, "beta", "rb")
 
 	// The first start is held open; the second begins all the same.
 	passUntil(t, d, func() bool { return len(o.order()) >= 2 })
@@ -1015,8 +806,8 @@ func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
 }
 
 func TestTaskOutputChannelRequiresDedicatedWorker(t *testing.T) {
-	fleet := &fakeFleet{candidates: []Candidate{{Name: "shared", Tags: []string{"r"}, Account: "sub", Running: true}}}
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "shared", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	n := newTask("r")
 	n.OutputChannel = "updates"
@@ -1042,7 +833,7 @@ func TestTaskOutputChannelRequiresDedicatedWorker(t *testing.T) {
 }
 
 func TestMountWaitIgnoresFreshWorkerNames(t *testing.T) {
-	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	job := create(t, s, access.Operator, "r")
 	start := len(job.Log)

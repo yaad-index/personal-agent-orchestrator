@@ -48,14 +48,14 @@ type Ops interface {
 	// Bindings lists the standing bindings of the agents the caller may
 	// reach, of one agent when agent is not empty.
 	Bindings(ctx context.Context, by By, agent string) ([]Binding, error)
-	// Spawn starts a temporary agent from recipe (ADR-0006 point 2), its stream
+	// Spawn starts a temporary agent from profile (ADR-0006 point 2), its stream
 	// bound to channel, and returns its name. An empty name is generated from the
-	// recipe. On an agent created that did not become ready it returns the name
+	// profile. On an agent created that did not become ready it returns the name
 	// with the error. The agent answers on channel too; with takeOver it may
 	// take a channel that has an agent until it ends (ADR-0079). A seed makes
 	// its workdir from a harvest: any one's id (ADR-0096), or "latest", the
-	// newest of the recipe's lineage; empty starts it fresh (ADR-0089).
-	Spawn(ctx context.Context, recipe, name, channel string, takeOver bool, seed string) (string, error)
+	// newest of the profile's lineage; empty starts it fresh (ADR-0089).
+	Spawn(ctx context.Context, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error)
 	// Kill harvests a temporary agent's outputs and then removes it (ADR-0006
 	// point 4).
 	Kill(ctx context.Context, name string, noCollect bool) (Killed, error)
@@ -229,7 +229,7 @@ var table = []spec{
 	{word: "bind", args: "<agent> <destination> [stderr] [level|log] [prefix]", about: "make a destination (group:<name>, private:<subject>, channel:local) follow an agent's output, or with stderr its gate questions and notices", who: whoOwner, run: runBind},
 	{word: "unbind", args: "<agent> <destination> [stderr]", about: "remove a binding set with bind", who: whoOwner, run: runUnbind},
 	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", who: whoOwner, run: runBindings},
-	{word: "spawn", args: "<recipe> [name] [--take-over] [--seed <harvest|latest>]", about: "start a temporary agent from a recipe that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the recipe's, or its latest; you are told when it is ready", who: whoOperator, run: runSpawn},
+	{word: "spawn", args: "<profile> [name] [--tag <tag>...] [--take-over] [--seed <harvest|latest>]", about: "start a temporary agent from a profile that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the profile's, or its latest; you are told when it is ready", who: whoOperator, run: runSpawn},
 	{word: "kill", args: "<agent> [--no-collect]", about: "harvest a temporary agent's outputs, then remove it; --no-collect removes it with nothing kept", who: whoOperator, run: runKill},
 	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode, or set it: ask puts what nothing else allows to you, auto lets it through but for the node's deny-list, skip lets it all through, plan lets only reads run; it applies from the agent's next action", who: whoOperator, run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
@@ -495,22 +495,25 @@ var (
 	laterTimeout = 30 * time.Second
 )
 
-// runSpawn reads /pao spawn <recipe> [name] [--take-over] [--seed <harvest|latest>],
+// runSpawn reads /pao spawn <profile> [name] [--tag <tag>...] [--take-over] [--seed <harvest|latest>],
 // the flags in either order after the names. A spawn provisions a workdir and
 // waits for the agent to become ready, which can take minutes, and a channel
 // handles its messages one at a time. So the command is answered at once, the
 // spawn runs in the background, and its outcome is sent to the caller later.
 func runSpawn(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	takeOver, seed := false, ""
-	var names []string
+	var names, tags []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
+		case a == "--tag" && len(names) > 0 && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--"):
+			i++
+			tags = append(tags, args[i])
 		case a == "--take-over" && !takeOver:
 			takeOver = true
 		case a == "--seed" && seed == "" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--"):
 			seed = args[i+1]
 			i++
-		case strings.HasPrefix(a, "--") || takeOver || seed != "":
+		case strings.HasPrefix(a, "--") || takeOver || seed != "" || len(tags) > 0:
 			// a flag pao doesn't know, or a name after a flag
 			return Result{}, false
 		default:
@@ -524,31 +527,31 @@ func runSpawn(ctx context.Context, ops Ops, c Caller, args []string, _ string) (
 	if c.Later == nil {
 		return Result{Reply: "spawn is not available on this channel"}, true
 	}
-	recipe, name := args[0], ""
+	profile, name := args[0], ""
 	if len(args) == 2 {
 		name = args[1]
 	}
 	detached := context.WithoutCancel(ctx)
 	bg, cancel := context.WithTimeout(detached, spawnTimeout)
 	go func() {
-		got, err := ops.Spawn(bg, recipe, name, c.Channel, takeOver, seed)
+		got, err := ops.Spawn(bg, profile, name, c.Channel, takeOver, seed, tags...)
 		cancel()
 		tell, done := context.WithTimeout(detached, laterTimeout)
 		defer done()
-		c.Later(tell, spawned(recipe, got, err))
+		c.Later(tell, spawned(profile, got, err))
 	}()
-	return Result{Reply: fmt.Sprintf("spawning an agent from recipe %s; you will be told when it is ready", recipe)}, true
+	return Result{Reply: fmt.Sprintf("spawning an agent from profile %s; you will be told when it is ready", profile)}, true
 }
 
 // spawned is the later answer to a spawn.
-func spawned(recipe, name string, err error) string {
+func spawned(profile, name string, err error) string {
 	switch {
 	case err == nil:
-		return fmt.Sprintf("%s is ready, spawned from recipe %s", name, recipe)
+		return fmt.Sprintf("%s is ready, spawned from profile %s", name, profile)
 	case name != "":
-		return fmt.Sprintf("%s was created from recipe %s but is not ready: %v\nkill it with /pao kill %s", name, recipe, err, name)
+		return fmt.Sprintf("%s was created from profile %s but is not ready: %v\nkill it with /pao kill %s", name, profile, err, name)
 	default:
-		return fmt.Sprintf("spawn from recipe %s failed: %v", recipe, err)
+		return fmt.Sprintf("spawn from profile %s failed: %v", profile, err)
 	}
 }
 

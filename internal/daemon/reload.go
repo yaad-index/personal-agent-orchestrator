@@ -18,7 +18,7 @@ import (
 
 // CheckConfig loads the configuration at path and checks it whole, as `pao
 // config check` does: its channels, the skills its agents' tags carry, its
-// recipes and the secrets its agents would be given. It returns the notes the
+// profiles and the secrets its agents would be given. It returns the notes the
 // check makes beside it.
 func CheckConfig(path string) (*config.Config, []string, error) {
 	return compiledBackends().CheckConfig(path)
@@ -37,7 +37,7 @@ func (nb nodeBackends) CheckConfig(path string) (*config.Config, []string, error
 	if err := checkTranscripts(cfg, nb.formats); err != nil {
 		return nil, nil, err
 	}
-	notes, err := nb.CheckRecipes(cfg.Orchestrator)
+	notes, err := nb.CheckLaunchProfiles(cfg.Orchestrator)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -188,7 +188,7 @@ func (f reloadAPI) Reload(context.Context) (local.ReloadJSON, error) {
 	return local.ReloadJSON{Applied: r.Applied, Notes: r.Notes}, err
 }
 
-// CheckInjected reports an agent of cfg, or one a recipe spawns, whose tags
+// CheckInjected reports an agent of cfg, or one a profile spawns, whose tags
 // give it two secrets for one variable: an agent its launch would refuse.
 // Tags given at a spawn or granted later are checked when they are used.
 func CheckInjected(cfg *config.Config) error { return compiledBackends().CheckInjected(cfg) }
@@ -200,7 +200,7 @@ func (nb nodeBackends) CheckInjected(cfg *config.Config) error {
 			return fmt.Errorf("agent %q: %w", p.Name, err)
 		}
 	}
-	set, err := nb.loadRecipes(o)
+	set, err := nb.loadLaunchProfiles(o)
 	if err != nil {
 		return err
 	}

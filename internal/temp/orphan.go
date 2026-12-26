@@ -68,11 +68,11 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 		return harvest.Manifest{}, false, fmt.Errorf("%w in its workdir %s; end it with pao kill %s, which harvests it, then spawn the name again", ErrSessionLives, dir, name)
 	}
 	// No one asked for this harvest: pao takes it on the operator's behalf,
-	// with the recipe and tags the agent's record keeps (ADR-0093). An agent
+	// with the profile and tags the agent's record keeps (ADR-0093). An agent
 	// with no record left its tags with the process that spawned it, so its
 	// harvest is the operator's alone to read.
 	rec, _ := m.Book.get(name)
-	manifest, err := m.Harvests.Harvest(ctx, name, rec.Info.Recipe, harvest.Origin{Seed: rec.Info.Seed, Fresh: rec.Info.Fresh}, rec.Profile.Tags, dir, access.Operator)
+	manifest, err := m.Harvests.Harvest(ctx, name, rec.Info.Profile, harvest.Origin{Seed: rec.Info.Seed, Fresh: rec.Info.Fresh}, rec.Profile.Tags, dir, access.Operator)
 	if err != nil {
 		return harvest.Manifest{}, false, fmt.Errorf("harvest the workdir %s left by a restart (it is kept): %w", dir, err)
 	}
@@ -291,7 +291,7 @@ func (m *Manager) Restore(name string) (p core.Profile, ok bool, err error) {
 	lock.Lock()
 	defer lock.Unlock()
 	if rec.Cleanup {
-		return core.Profile{}, false, errors.New("recipe cleanup pending")
+		return core.Profile{}, false, errors.New("profile cleanup pending")
 	}
 	if err := m.restoreLogin(&rec); err != nil {
 		return core.Profile{}, false, err
@@ -455,13 +455,13 @@ func (m *Manager) restoreLogin(rec *Record) error {
 		return nil
 	}
 	if !p.Provisioned || m.ResolveLogin == nil || m.ReleaseLogin == nil || p.Workdir != m.Workdirs.Dir(p.Name) {
-		return errors.New("shared recipe login unavailable")
+		return errors.New("shared profile login unavailable")
 	}
 	if err := m.ResolveLogin(p); err != nil {
 		return err
 	}
 	if p.LoginOwner != rec.LoginOwner || p.WorkspaceID != rec.WorkspaceID {
-		return errors.New("recipe login changed since launch")
+		return errors.New("profile login changed since launch")
 	}
 	if m.Check != nil {
 		return m.Check(*p)

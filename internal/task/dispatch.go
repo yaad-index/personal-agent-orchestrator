@@ -17,6 +17,7 @@ import (
 
 // Candidate is an agent a task could be dispatched to.
 type Candidate struct {
+	Profile string
 	Name    string
 	Tags    []string
 	Account string
@@ -47,7 +48,7 @@ type Tools interface {
 }
 
 // Headroom checks candidates without spending an account's bootstrap.
-// The selected agent or recipe needs a final admission before dispatch.
+// The selected agent or profile needs a final admission before dispatch.
 type Headroom interface {
 	Headroom(account string, rule core.BudgetRule) bool
 	// Admit rechecks the selected account and reserves its bootstrap.
@@ -115,7 +116,7 @@ type Dispatcher struct {
 	// starts are the one-offs being started, oldest first: a start waits for
 	// each earlier one that competes with it for a read-write folder, so
 	// tasks claim what they need in the order the pass reached them, across
-	// recipes, while a start with nothing in common goes at once (#864).
+	// profiles, while a start with nothing in common goes at once (#864).
 	starts []*pendingStart
 	// told are the tasks the operator was told no one-off can start for.
 	told map[string]bool
@@ -275,26 +276,30 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			d.wait(t.ID, fmt.Sprintf("undefined tag %q in node configuration", tag))
 			continue
 		}
+		if err := d.Svc.ValidateLaunch(t.Profile, t.Attachments.Checkout, t.Owner); err != nil {
+			d.wait(t.ID, err.Error())
+			continue
+		}
 		agent, why := d.pick(t, candidates, busy)
 		if agent == "" && d.OneOffs != nil {
-			recipe, rwhy, detail := d.pickRecipe(t)
-			if recipe != "" && d.spawnHeld(t.ID) {
+			profile, rwhy, detail := d.selectedProfile(t)
+			if profile != "" && d.spawnHeld(t.ID) {
 				// Its last one-off failed to start: it waits out the retry,
 				// so a refused spawn is not asked about on every pass.
 				continue
 			}
-			if recipe != "" {
-				if d.heldByParked(t, recipe, parked[t.Trigger]) {
+			if profile != "" {
+				if d.heldByParked(t, parked[t.Trigger]) {
 					continue
 				}
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
-					account, rule := d.recipeBudget(recipe)
+					account, rule := d.profileBudget(profile)
 					note, ok := d.admit(t, account, rule)
 					if !ok {
 						d.end(d.spawning, t.ID)
 						continue
 					}
-					ps, prev := d.queueSpawn(d.startTags(recipe, t.Tags))
+					ps, prev := d.queueSpawn(t.Tags)
 					d.inflight.Go(func() {
 						defer d.finishSpawn(ps)
 						for _, p := range prev {
@@ -311,7 +316,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 							d.end(d.spawning, t.ID)
 							return
 						}
-						d.spawnFor(ctx, t, recipe, owner, note)
+						d.spawnFor(ctx, t, profile, owner, note)
 					})
 				}
 				continue
@@ -335,17 +340,6 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 type pendingStart struct {
 	tags []string
 	done chan struct{}
-}
-
-// startTags are the tags a one-off for a task from recipe carries.
-func (d *Dispatcher) startTags(recipe string, taskTags []string) []string {
-	var tags []string
-	for _, r := range d.OneOffs.Recipes() {
-		if r.Name == recipe {
-			tags = append(tags, r.Tags...)
-		}
-	}
-	return append(tags, taskTags...)
 }
 
 // queueSpawn puts a start of a one-off at the end of the line and returns it,
@@ -394,7 +388,7 @@ func holdTrigger(running map[string]string, t Task) {
 }
 
 // unheldOneOff checks both the task and the actual worker at handoff
-// and on later passes. A recipe can confer tags beyond those the task
+// and on later passes. A profile can confer tags beyond those the task
 // needs, and the owner must still hold all of them (ADRs 0060 and 0068).
 func (d *Dispatcher) unheldOneOff(t Task, carried []string) (string, bool) {
 	owner, err := access.ParseSubject(t.Owner)
@@ -585,7 +579,7 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	for _, c := range candidates {
 		// A task's secret goes to an agent that carries one of its tags
 		// (ADR-0109 point 2).
-		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
+		if c.Profile != t.Profile || !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
 			continue
 		}
 		if c.Running && !d.holdsPlaceholder(c.Name, t) {

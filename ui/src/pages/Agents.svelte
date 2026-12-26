@@ -4,7 +4,7 @@
   import TagChip from "../components/TagChip.svelte";
   import SeedPicker from "../components/SeedPicker.svelte";
   import BuiltinToolsLine from "../components/BuiltinToolsLine.svelte";
-  import { harvest, node, caveats, recipes, channels, channelDefaults, channelConfig, bindings, people, bundles, fences, agentAction, spawn, kill, collect, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type Recipe, type Bundle, type Fence, type Harvest } from "../lib/api";
+  import { harvest, node, caveats, launchProfiles, channels, channelDefaults, channelConfig, bindings, people, bundles, fences, agentAction, spawn, kill, collect, leftAgents, type Left, changeAgentTags, setAgentMode, type Agent, type KillResult, type LaunchProfile, type Bundle, type Fence, type Harvest } from "../lib/api";
   import { tagDiff } from "../lib/tags";
   import { tagRules } from "../lib/tagrules";
   import { answerers, answersOn, defaultsByKey, how } from "../lib/answering";
@@ -34,15 +34,16 @@
   let rules: Fence[] = $state.raw([]);
   // the titles of each agent's own caveats now; an agent with none is absent
   let caveated: Record<string, string[]> = $state({});
-  let recipeList: Recipe[] = $state([]);
-  let recipe = $state("");
-  const chosen = $derived(recipeList.find((r) => r.name === recipe));
+  let launchProfileList: LaunchProfile[] = $state([]);
+  let launchProfile = $state("");
+  const chosen = $derived(launchProfileList.find((r) => r.name === launchProfile));
   // the channel a started agent's output goes to; asked only when the node
   // has more than one, as pao then needs it named
   let channelNames: string[] = $state([]);
   let channel = $state("local");
   // the people a started agent may belong to; asked only when there are
   // several, and left alone it is the node's owner's
+  let launchTags = $state<string[]>([]);
   let owners: string[] = $state([]);
   let owner = $state("");
   // the agent that answers on each channel now, so the form can say whether
@@ -85,7 +86,7 @@
 
   async function load() {
     try {
-      const [info, b, f, r, cs] = await Promise.all([node(), bundles(), fences(), recipes(), channels()]);
+      const [info, b, f, r, cs] = await Promise.all([node(), bundles(), fences(), launchProfiles(), channels()]);
       agents = info.agents;
       left = await leftAgents().catch(() => []);
       caveats()
@@ -93,10 +94,10 @@
         .catch(() => {});
       tagDefs = b;
       rules = f;
-      recipeList = r;
+      launchProfileList = r;
       channelNames = cs.map((c) => c.name);
       if (!channelNames.includes(channel) && channelNames.length) channel = channelNames[0];
-      if (!recipe && r.length) recipe = r[0].name;
+      if (!launchProfile && r.length) launchProfile = r[0].name;
       loadAnswering();
     } catch (err) {
       onLost(err);
@@ -250,10 +251,10 @@
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (loosens(mode) && !confirm(looseWarning(name.trim() || `the ${recipe} agent`, mode))) return;
+    if (loosens(mode) && !confirm(looseWarning(name.trim() || `the ${launchProfile} agent`, mode))) return;
     run("spawn", async () => {
       const continued = seed;
-      const s = await spawn(recipe, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed, mode);
+      const s = await spawn(launchProfile, name.trim(), channelNames.length > 1 ? channel : "", owners.length > 1 ? owner : "", !!holder && takeOver, seed, mode, launchTags);
       name = "";
       const inMode = mode ? ` It runs in ${mode} mode.` : "";
       mode = "";
@@ -263,7 +264,7 @@
       takeOver = false;
       loadHolders();
       const from = continued ? ` It continues harvest ${continued}.` : "";
-      return `${s.name} started from ${recipe}.${where}${from}${inMode}`;
+      return `${s.name} started from ${launchProfile}.${where}${from}${inMode}`;
     });
   }
 
@@ -375,7 +376,7 @@
               {#if a.mode_from?.length}<span class="text-xs opacity-70">{modeNote(a.mode, a.mode_from)}</span>{/if}
               {#if a.mode_unconfined}<span class="text-xs text-warning">{unconfinedNote}</span>{/if}
             </div>
-            {#if a.builtin_tools}<BuiltinToolsLine tools={a.builtin_tools} own={a.temporary ? "its recipe" : "its template"} />{/if}
+            {#if a.builtin_tools}<BuiltinToolsLine tools={a.builtin_tools} own={a.temporary ? "its profile" : "its template"} />{/if}
             <div class="flex flex-wrap items-center gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>
               {#if !a.one_off}
@@ -444,14 +445,14 @@
   <details class="d-collapse d-collapse-arrow d-card-border bg-base-100" open={!!launchFrom}>
     <summary class="d-collapse-title text-sm font-semibold">Start a temporary agent</summary>
     <div class="d-collapse-content flex flex-col gap-3">
-      {#if recipeList.length === 0}
-        <p class="text-sm opacity-70">This node has no recipes to start one from.</p>
+      {#if launchProfileList.length === 0}
+        <p class="text-sm opacity-70">This node has no profiles to start one from.</p>
       {:else}
         <form class="grid gap-3 sm:grid-cols-2" onsubmit={submit}>
           <label class="d-fieldset p-0">
             <span class="d-fieldset-legend">Kind of agent</span>
-            <select class="d-select w-full" bind:value={recipe}>
-              {#each recipeList as r (r.name)}<option value={r.name}>{r.name}{r.description ? ` — ${r.description}` : ""}</option>{/each}
+            <select class="d-select w-full" bind:value={launchProfile}>
+              {#each launchProfileList as r (r.name)}<option value={r.name}>{r.name}{r.description ? ` — ${r.description}` : ""}</option>{/each}
             </select>
           </label>
           {#if channelNames.length > 1}
@@ -483,8 +484,9 @@
               </select>
             </label>
           {/if}
-          {#if chosen?.builtin_tools}<div class="sm:col-span-2"><BuiltinToolsLine tools={chosen.builtin_tools} own="the recipe" /></div>{/if}
-          {#key seedKey}<SeedPicker {recipe} {preset} bind:seed id="ag-seed" />{/key}
+          {#if chosen?.builtin_tools}<div class="sm:col-span-2"><BuiltinToolsLine tools={chosen.builtin_tools} own="the profile" /></div>{/if}
+          <TagPicker bind:value={launchTags} mode="held" legend="Launch tags" {onLost} />
+          {#key seedKey}<SeedPicker {launchProfile} {preset} bind:seed id="ag-seed" />{/key}
           <label class="d-fieldset p-0">
             <span class="d-fieldset-legend">Mode</span>
             <select class="d-select w-full" bind:value={mode}>
@@ -497,7 +499,7 @@
             <input class="d-input w-full" bind:value={name} placeholder="made from the kind's name" />
           </label>
           <div class="flex items-end">
-            <button class="d-btn d-btn-primary" type="submit" disabled={!!busy || !recipe}>{busy === "spawn" ? "Starting…" : "Start"}</button>
+            <button class="d-btn d-btn-primary" type="submit" disabled={!!busy || !launchProfile}>{busy === "spawn" ? "Starting…" : "Start"}</button>
           </div>
         </form>
       {/if}

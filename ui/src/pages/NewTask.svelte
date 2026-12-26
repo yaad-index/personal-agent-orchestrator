@@ -4,6 +4,7 @@
   import { list } from "../lib/tasks";
   import { lacking, showFirst, stillNeeded } from "../lib/forms";
   import TagPicker from "../components/TagPicker.svelte";
+  import ProfilePicker from "../components/ProfilePicker.svelte";
 
   // from is the task a duplicate is filled in from; empty for a blank one
   let { from = "", onLost }: { from?: string; onLost: (err: unknown) => void } = $props();
@@ -11,6 +12,7 @@
   let description = $state("");
   let done = $state("");
   let tags = $state<string[]>([]);
+  let profile = $state("");
   let how = $state("");
   let parent = $state("");
   let tools = $state("");
@@ -42,6 +44,7 @@
       description = t.description;
       done = t.done;
       tags = [...t.tags];
+      profile = t.profile ?? "";
       how = t.how ?? "";
       parent = t.parent ?? "";
       tools = (t.attachments?.tools ?? []).join(", ");
@@ -70,6 +73,7 @@
         description: description.trim(),
         done: done.trim(),
         tags,
+        profile,
         how: how.trim() || undefined,
         parent: parent.trim() || undefined,
         attachments: { tools: list(tools), scripts: list(scripts), secret: secret.trim() || undefined },
@@ -109,7 +113,8 @@
       {@render field("t-done", "Done when", "What the agent reports as met when it is finished.")}
       <textarea class="d-textarea w-full font-mono" id="t-done" rows="3" bind:value={done} required></textarea>
       <div class="mt-2">
-        <TagPicker bind:value={tags} id="t-tags" mode="held" legend="What it may use: an agent carrying these can run it (only ones you can give)" {onLost} />
+        <ProfilePicker bind:value={profile} {onLost} />
+        <TagPicker bind:value={tags} id="t-tags" mode="held" legend="Task tags" {onLost} />
       </div>
       <label class="mt-3 flex items-center gap-2 text-sm"><input class="d-checkbox d-checkbox-sm" type="checkbox" bind:checked={stillAsk} /> Ask me before every action, even where it could go ahead on its own</label>
       <details class="d-collapse d-collapse-arrow mt-3 border border-base-300" bind:open={more}>

@@ -19,7 +19,7 @@ import (
 // Errors a TempAPI returns, which the server turns into status codes. The
 // implementation wraps its own errors in these.
 var (
-	// ErrNotFound is a 404: no such agent, recipe or harvest.
+	// ErrNotFound is a 404: no such agent, profile or harvest.
 	ErrNotFound = errors.New("not found")
 	// ErrConflict is a 409: the name is taken, or its files are still there.
 	ErrConflict = errors.New("conflict")
@@ -36,7 +36,7 @@ var (
 // AgentJSON is one temporary agent as listed.
 type AgentJSON struct {
 	Name         string    `json:"name"`
-	Recipe       string    `json:"recipe"`
+	Profile      string    `json:"profile"`
 	Channel      string    `json:"channel"`
 	State        string    `json:"state"`
 	Flag         string    `json:"flag"`
@@ -61,10 +61,10 @@ type KillJSON struct {
 
 // SpawnRequestJSON asks for a temporary agent.
 type SpawnRequestJSON struct {
-	Recipe  string `json:"recipe"`
+	Profile string `json:"profile"`
 	Name    string `json:"name"`
 	Channel string `json:"channel"`
-	// Tags are tags for the agent besides its recipe's.
+	// Tags are tags for the agent besides its profile's.
 	Tags []string `json:"tags,omitempty"`
 	// User is the person the agent belongs to; empty is the node's owner,
 	// whom the operator acts for (ADR-0078).
@@ -76,12 +76,12 @@ type SpawnRequestJSON struct {
 	// Mode is the agent's own permission mode, ask, auto, skip or plan (ADR-0094);
 	// empty sets none, which is ask unless a tag it carries sets one.
 	Mode string `json:"mode,omitempty"`
-	// Checkout is a ref its workdir checks out in place of its recipe's: a
+	// Checkout is a ref its workdir checks out in place of its profile's: a
 	// pull request's head (pull/<n>/head), a branch, a tag or a commit.
 	Checkout string `json:"checkout,omitempty"`
-	// Seed makes its workdir from a harvest, in place of the recipe's source:
+	// Seed makes its workdir from a harvest, in place of the profile's source:
 	// the id of any harvest the operator may read (ADR-0096), or "latest", the
-	// newest of the recipe's lineage. Empty starts it fresh (ADR-0089).
+	// newest of the profile's lineage. Empty starts it fresh (ADR-0089).
 	Seed string `json:"seed,omitempty"`
 }
 
@@ -121,9 +121,9 @@ type TempAPI interface {
 	// Left lists the temporary agents a restart left behind on this node.
 	Left(ctx context.Context) ([]LeftJSON, error)
 	Harvests(ctx context.Context) ([]harvest.Manifest, error)
-	// Lineage lists this node's harvests of agents spawned from recipe,
+	// Lineage lists this node's harvests of agents spawned from profile,
 	// newest first: what a launch from it may be seeded from (ADR-0089).
-	Lineage(ctx context.Context, recipe string) ([]harvest.Manifest, error)
+	Lineage(ctx context.Context, profile string) ([]harvest.Manifest, error)
 	Harvest(ctx context.Context, id string) (harvest.Manifest, error)
 	HarvestFile(ctx context.Context, id, path string) ([]byte, error)
 	DeleteHarvest(ctx context.Context, id string) error
@@ -142,7 +142,7 @@ func (s *Server) registerTemp(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/temp/{name}/collect", s.auth(s.collectTemp))
 	mux.HandleFunc("GET /v1/temp/left", s.auth(s.listLeft))
 	mux.HandleFunc("GET /v1/harvests", s.auth(s.listHarvests))
-	mux.HandleFunc("GET /v1/recipes/{name}/harvests", s.auth(s.listLineage))
+	mux.HandleFunc("GET /v1/launch-profiles/{name}/harvests", s.auth(s.listLineage))
 	mux.HandleFunc("GET /v1/harvests/{id}", s.auth(s.getHarvest))
 	mux.HandleFunc("GET /v1/harvests/{id}/file", s.auth(s.getHarvestFile))
 	mux.HandleFunc("DELETE /v1/harvests/{id}", s.auth(s.deleteHarvest))
@@ -176,8 +176,8 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad spawn request: "+err.Error())
 		return
 	}
-	if req.Recipe == "" {
-		writeError(w, http.StatusBadRequest, "a spawn request names a recipe")
+	if req.Profile == "" {
+		writeError(w, http.StatusBadRequest, "a spawn request names a profile")
 		return
 	}
 	name, err := s.temp.Spawn(r.Context(), req)
@@ -338,8 +338,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, want int
 // Spawn asks the node for a temporary agent and returns its name. When the
 // agent was created but did not become ready, the name comes back with the
 // error, so it can be inspected or killed.
-func (c *Client) Spawn(ctx context.Context, recipe, name, channel string, tags ...string) (string, error) {
-	return c.SpawnAs(ctx, SpawnRequestJSON{Recipe: recipe, Name: name, Channel: channel, Tags: tags})
+func (c *Client) Spawn(ctx context.Context, profile, name, channel string, tags ...string) (string, error) {
+	return c.SpawnAs(ctx, SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, Tags: tags})
 }
 
 // SpawnAs is Spawn with every part of the request given, the user included.
@@ -406,11 +406,11 @@ func (c *Client) Harvests(ctx context.Context) ([]harvest.Manifest, error) {
 	return out, err
 }
 
-// Lineage lists the harvests of agents spawned from recipe, newest first:
+// Lineage lists the harvests of agents spawned from profile, newest first:
 // what a launch from it may be seeded from.
-func (c *Client) Lineage(ctx context.Context, recipe string) ([]harvest.Manifest, error) {
+func (c *Client) Lineage(ctx context.Context, profile string) ([]harvest.Manifest, error) {
 	var out []harvest.Manifest
-	err := c.do(ctx, http.MethodGet, "/v1/recipes/"+url.PathEscape(recipe)+"/harvests", nil, http.StatusOK, &out)
+	err := c.do(ctx, http.MethodGet, "/v1/launch-profiles/"+url.PathEscape(profile)+"/harvests", nil, http.StatusOK, &out)
 	return out, err
 }
 

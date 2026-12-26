@@ -1,11 +1,11 @@
-package recipe
+package launch
 
 import (
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+
 	"strings"
 	"testing"
 
@@ -15,17 +15,14 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-const validRecipe = `name: researcher
-description: reads and reports
-tags: [research]
-profile:
-  backend: claude-code
-  startup:
-    command: "run-agent --name {name} --allow {tools} --dir {workdir}"
-    ready_pattern: "READY>"
-    ready_timeout: 30s
-  transcript:
-    format: harness-jsonl
+const validRecipe = `description: reads and reports
+backend: claude-code
+startup:
+  command: "run-agent --name {name} --allow {tools} --dir {workdir}"
+  ready_pattern: "READY>"
+  ready_timeout: 30s
+transcript:
+  format: harness-jsonl
 workdir:
   files:
     README.md: hello
@@ -40,7 +37,7 @@ func writeRecipe(t *testing.T, dir, name, content string) string {
 	return p
 }
 
-func parse(t *testing.T, content string) (Recipe, error) {
+func parse(t *testing.T, content string) (Definition, error) {
 	t.Helper()
 	return Parse(writeRecipe(t, t.TempDir(), "researcher", content))
 }
@@ -56,8 +53,8 @@ func TestParseAValidRecipe(t *testing.T) {
 	r, err := parse(t, validRecipe)
 	require.NoError(t, err)
 	assert.Equal(t, "researcher", r.Name)
-	assert.Equal(t, []string{"Read", "Grep"}, r.Tools)
-	assert.Equal(t, []string{"research"}, r.Tags)
+	assert.Equal(t, []string{"Read", "Grep"}, r.LaunchTools)
+	assert.Empty(t, r.Tags)
 	src := r.Source()
 	assert.Equal(t, map[string][]byte{"README.md": []byte("hello")}, src.Files)
 	assert.Nil(t, src.Git)
@@ -77,20 +74,18 @@ func TestInstantiateFillsNameWorkdirAndTranscript(t *testing.T) {
 	assert.Equal(t, "/srv/pao/temp/tmp-a/.transcripts", p.Transcript.Path, "an empty transcript path is derived from the workdir by the backend")
 	assert.Equal(t, "run-agent --name 'tmp-a' --allow 'Read,Grep' --dir '/srv/pao/temp/tmp-a'", p.Startup.Command)
 	assert.Equal(t, r.Tags, p.Tags)
-	assert.Empty(t, r.Profile.Name, "the recipe itself is not changed by instantiating it")
+	assert.Empty(t, r.Profile.Name, "the profile itself is not changed by instantiating it")
 }
 
-func TestInstantiateDoesNotShareTagsWithTheRecipe(t *testing.T) {
-	r, err := parse(t, validRecipe)
+func TestNoSourceProducesAnEmptyDirectory(t *testing.T) {
+	r, err := parse(t, strings.Split(validRecipe, "workdir:")[0])
 	require.NoError(t, err)
-	p, err := r.Instantiate("a", "/w", locate)
-	require.NoError(t, err)
-	p.Tags[0] = "mutated"
-	assert.Equal(t, []string{"research"}, r.Tags)
+	assert.NotNil(t, r.Source().Files)
+	assert.Empty(t, r.Source().Files)
 }
 
 func TestInstantiateCarriesTheInheritListWithoutSharingIt(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  inherit: [settings, memory]\n", 1))
+	r, err := parse(t, strings.Replace(validRecipe, "backend: claude-code\n", "backend: claude-code\ninherit: [settings, memory]\n", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -111,7 +106,7 @@ func TestSubstitutedValuesReachTheShellAsOneLiteralWord(t *testing.T) {
 	nasty := "it's a dir; touch " + marker + " #"
 	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `printf '%s|%s|%s' {name} {tools} {workdir}`, 1))
 	require.NoError(t, err)
-	r.Tools = []string{"Bash(git diff:*)", "x'; touch " + marker + "; '"}
+	r.LaunchTools = []string{"Bash(git diff:*)", "x'; touch " + marker + "; '"}
 
 	p, err := r.Instantiate("tmp-a", nasty, locate)
 	require.NoError(t, err)
@@ -140,14 +135,14 @@ func TestAdjacentPlaceholdersAreAllSubstituted(t *testing.T) {
 func TestSubstitutionIsSinglePass(t *testing.T) {
 	r, err := parse(t, strings.Replace(validRecipe, `run-agent --name {name} --allow {tools} --dir {workdir}`, `echo {tools} {name}`, 1))
 	require.NoError(t, err)
-	r.Tools = []string{"{name}"}
+	r.LaunchTools = []string{"{name}"}
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
 	assert.Equal(t, "echo '{name}' 'a'", p.Startup.Command, "a value that looks like a placeholder is not expanded again")
 }
 
 func TestTranscriptPathMayUsePlaceholdersUnquoted(t *testing.T) {
-	r, err := parse(t, validRecipe+"transcript:\n  path: \"{workdir}/out-{name}\"\n")
+	r, err := parse(t, strings.Replace(validRecipe, "transcript:\n", "transcript:\n  path: \"{workdir}/out-{name}\"\n", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w x", nil)
 	require.NoError(t, err)
@@ -156,7 +151,7 @@ func TestTranscriptPathMayUsePlaceholdersUnquoted(t *testing.T) {
 
 func TestNoTranscriptPathAndNoLocatorFailsAtSpawn(t *testing.T) {
 	r, err := parse(t, validRecipe)
-	require.NoError(t, err, "the recipe is fine; whether a backend can locate its transcript is known at spawn")
+	require.NoError(t, err, "the profile is fine; whether a backend can locate its transcript is known at spawn")
 	_, err = r.Instantiate("a", "/w", nil)
 	require.Error(t, err)
 	_, err = r.Instantiate("a", "/w", func(string, core.Profile) (string, bool) { return "", false })
@@ -174,17 +169,14 @@ func TestInstantiateHoldsTheProfileToTheUsualRules(t *testing.T) {
 	assert.Error(t, err, "an invalid ready pattern")
 }
 
-func TestRecipeValidationAtLoad(t *testing.T) {
+func TestLaunchProfileValidationAtLoad(t *testing.T) {
 	cases := map[string]string{
-		"bad name":            strings.Replace(validRecipe, "name: researcher", "name: Researcher", 1),
-		"name vs file":        strings.Replace(validRecipe, "name: researcher", "name: other", 1),
-		"profile name set":    strings.Replace(validRecipe, "  backend: claude-code", "  name: fixed\n  backend: claude-code", 1),
-		"profile workdir":     strings.Replace(validRecipe, "  backend: claude-code", "  workdir: /tmp/x\n  backend: claude-code", 1),
+		"profile name set":    strings.Replace(validRecipe, "backend: claude-code", "name: fixed\nbackend: claude-code", 1),
+		"profile workdir":     strings.Replace(validRecipe, "backend: claude-code", "workdir: /tmp/x\nbackend: claude-code", 1),
 		"unknown key":         validRecipe + "extra: 1\n",
 		"unknown field":       strings.Replace(validRecipe, "description:", "descr1ption:", 1),
 		"unknown placeholder": strings.Replace(validRecipe, "{workdir}", "{workdri}", 1),
-		"no backend":          strings.Replace(validRecipe, "  backend: claude-code\n", "", 1),
-		"no source":           strings.Replace(validRecipe, "workdir:\n  files:\n    README.md: hello\n", "", 1),
+		"no backend":          strings.Replace(validRecipe, "backend: claude-code\n", "", 1),
 		"two sources":         strings.Replace(validRecipe, "workdir:\n", "workdir:\n  git:\n    url: https://example.com/x.git\n", 1),
 		"bad file path":       strings.Replace(validRecipe, "README.md: hello", "../escape: hello", 1),
 		"dash git url":        strings.Replace(strings.Replace(validRecipe, "  files:\n    README.md: hello\n", "  git:\n    url: --upload-pack=x\n", 1), "x", "x", 1),
@@ -213,33 +205,13 @@ func TestGitSourceIsParsed(t *testing.T) {
 	assert.Nil(t, src.Files)
 }
 
-func TestLoadDirFindsLooseRecipesAndSets(t *testing.T) {
-	dir := t.TempDir()
-	writeRecipe(t, dir, "researcher", validRecipe)
-	writeRecipe(t, filepath.Join(dir, "team"), "writer", strings.Replace(validRecipe, "name: researcher", "name: writer", 1))
-	writeRecipe(t, filepath.Join(dir, ".hidden"), "ghost", strings.Replace(validRecipe, "name: researcher", "name: ghost", 1))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "team", "sub"), 0o700))
-	writeRecipe(t, filepath.Join(dir, "team", "sub"), "deep", strings.Replace(validRecipe, "name: researcher", "name: deep", 1))
-
-	s, err := LoadDir(dir)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"researcher", "writer"}, s.Names(), "loose, and one level into a set; not hidden dirs, not deeper")
-	assert.Equal(t, filepath.Join(dir, "team", "writer.yaml"), s.Path("writer"))
-	r, ok := s.Get("writer")
-	require.True(t, ok)
-	assert.Equal(t, "writer", r.Name)
-	_, ok = s.Get("ghost")
-	assert.False(t, ok)
-}
-
 func TestLoadDirOnAMissingDirIsEmpty(t *testing.T) {
 	s, err := LoadDir(filepath.Join(t.TempDir(), "nope"))
 	require.NoError(t, err)
 	assert.Empty(t, s.Names())
 }
 
-func TestABadRecipeIsLeftOutAndTheOthersLoad(t *testing.T) {
+func TestABadLaunchProfileIsLeftOutAndTheOthersLoad(t *testing.T) {
 	dir := t.TempDir()
 	writeRecipe(t, dir, "researcher", validRecipe)
 	writeRecipe(t, dir, "broken", "name: broken\n")
@@ -262,29 +234,7 @@ func TestALoadWithNothingLeftOutHasNoError(t *testing.T) {
 	assert.NoError(t, s.Err())
 }
 
-func TestADuplicateNameAcrossSetsLeavesOutEveryFileOfIt(t *testing.T) {
-	dir := t.TempDir()
-	writer := strings.Replace(validRecipe, "name: researcher", "name: writer", 1)
-	writeRecipe(t, filepath.Join(dir, "a"), "researcher", validRecipe)
-	writeRecipe(t, filepath.Join(dir, "b"), "researcher", validRecipe)
-	writeRecipe(t, filepath.Join(dir, "c"), "researcher", validRecipe)
-	writeRecipe(t, filepath.Join(dir, "c"), "writer", writer)
-	s, err := LoadDir(dir)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"writer"}, s.Names(), "neither copy of an ambiguous name is picked")
-	var paths []string
-	for _, f := range s.Failed() {
-		paths = append(paths, f.Path)
-		assert.Contains(t, f.Err.Error(), "defined in")
-	}
-	assert.ElementsMatch(t, []string{
-		filepath.Join(dir, "a", "researcher.yaml"),
-		filepath.Join(dir, "b", "researcher.yaml"),
-		filepath.Join(dir, "c", "researcher.yaml"),
-	}, paths)
-}
-
-func TestDropLeavesOutTheRecipesACheckRefuses(t *testing.T) {
+func TestDropLeavesOutTheLaunchProfilesACheckRefuses(t *testing.T) {
 	dir := t.TempDir()
 	writeRecipe(t, dir, "researcher", validRecipe)
 	writer := strings.Replace(validRecipe, "name: researcher", "name: writer", 1)
@@ -292,7 +242,7 @@ func TestDropLeavesOutTheRecipesACheckRefuses(t *testing.T) {
 	s, err := LoadDir(dir)
 	require.NoError(t, err)
 	s.Drop(func(p core.Profile) error {
-		if slices.Contains(p.Tags, "write") {
+		if p.TemplateName == "writer" {
 			return errors.New("cannot run here")
 		}
 		return nil
@@ -308,7 +258,7 @@ func TestDropLeavesOutTheRecipesACheckRefuses(t *testing.T) {
 }
 
 func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "tags: [research]\n", "tags: [research]\nlevels:\n  message: 2\n", 1))
+	r, err := parse(t, strings.Replace(validRecipe, "description:", "levels:\n  message: 2\ndescription:", 1))
 	require.NoError(t, err)
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
@@ -320,65 +270,45 @@ func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {
 	}
 }
 
-func TestAnOldRecipeIsRefused(t *testing.T) {
-	old := strings.Replace(validRecipe, "tags: [research]\nprofile:\n  backend: claude-code\n", "profile:\n  backend: claude-code\n  tags: [research]\n", 1)
-	_, err := parse(t, old)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "profile:")
-	assert.Contains(t, err.Error(), "tags")
-	assert.Contains(t, err.Error(), "ADR-0065")
-	for _, field := range []string{"  name: x\n", "  workdir: /w\n", "  user: alice\n"} {
-		_, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n"+field, 1))
-		assert.Error(t, err, field)
+func TestLaunchProfileCannotSupplyTagsOrNestAnotherProfile(t *testing.T) {
+	for _, field := range []string{"tags: [extra]", "profile: other", "name: other"} {
+		_, err := parse(t, validRecipe+field+"\n")
+		require.Error(t, err)
 	}
 }
 
-func TestASpawnTakesTheRecipesOwnSettingsOverItsTemplate(t *testing.T) {
-	r, err := parse(t, validRecipe+"levels:\n  message: 2\nbudget:\n  floor: 7\nmessage_prefix: channel\ntranscript:\n  path: \"{workdir}/{name}.jsonl\"\n")
+func TestLaunchSettings(t *testing.T) {
+	r, err := parse(t, strings.Replace(validRecipe, "format: harness-jsonl", "format: harness-jsonl\n  path: '{workdir}/{name}.jsonl'", 1)+"levels:\n  message: 2\nbudget:\n  floor: 7\nmessage_prefix: channel\naccount: own\n")
 	require.NoError(t, err)
-	r.Profile.Account = "tmpl"
 	p, err := r.Instantiate("a", "/w", locate)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research"}, p.Tags)
+	assert.Empty(t, p.Tags)
 	assert.Equal(t, 2, p.Levels["message"])
 	assert.InDelta(t, 7.0, p.Budget.Floor, 0)
 	assert.EqualValues(t, core.PrefixChannel, p.MessagePrefix)
-	assert.Equal(t, "/w/a.jsonl", p.Transcript.Path, "the path's placeholders are filled")
-	assert.Equal(t, "tmpl", p.Account, "the template's account, with none on the recipe")
-	r.Account = "own"
-	p, err = r.Instantiate("a", "/w", locate)
-	require.NoError(t, err)
+	assert.Equal(t, "/w/a.jsonl", p.Transcript.Path)
 	assert.Equal(t, "own", p.Account)
-	p.Tags[0] = "changed"
-	assert.Equal(t, []string{"research"}, r.Tags, "a spawn shares nothing with the recipe")
-
-	_, err = parse(t, validRecipe+"transcript:\n  path: \"{nope}\"\n")
-	assert.ErrorContains(t, err, "unknown placeholder {nope}")
 }
 
-const compactRecipe = `name: researcher
-tags: [research]
-profile:
-  backend: claude-code
-  startup:
-    command: "run-agent --dir {workdir}"
-    ready_pattern: "READY>"
-    ready_timeout: 30s
-  transcript:
-    format: claude-code
-  %s
+const compactRecipe = `backend: claude-code
+startup:
+  command: "run-agent --dir {workdir}"
+  ready_pattern: "READY>"
+  ready_timeout: 30s
+transcript:
+  path: /t/{name}
+  format: claude-code
+%s
 workdir:
   files:
     README.md: hello
-transcript:
-  path: /t/{name}
 compact_policy:
   ok: 60
   must: 85
   prep: write your notes
 `
 
-func TestARecipeCarriesACompactPolicyForItsSpawns(t *testing.T) {
+func TestALaunchProfileCarriesACompactPolicyForItsSpawns(t *testing.T) {
 	how := "compact:\n    reader: claude-code\n    window: 200000\n    command: /compact"
 	r, err := parse(t, strings.Replace(compactRecipe, "%s", how, 1))
 	require.NoError(t, err)
@@ -388,40 +318,37 @@ func TestARecipeCarriesACompactPolicyForItsSpawns(t *testing.T) {
 	assert.Equal(t, 200000, p.Compact.Window)
 
 	_, err = parse(t, strings.Replace(compactRecipe, "%s", "", 1))
-	assert.ErrorContains(t, err, "the template cannot be compacted", "refused when the recipe is accepted")
+	assert.ErrorContains(t, err, "the template cannot be compacted", "refused when the profile is accepted")
 }
 
-func TestARecipesInstructionsFileIsInsideItsWorkdir(t *testing.T) {
-	r, err := parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  instructions: CLAUDE.md\n", 1))
+func TestALaunchProfilesInstructionsFileIsInsideItsWorkdir(t *testing.T) {
+	r, err := parse(t, strings.Replace(validRecipe, "backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1))
 	require.NoError(t, err)
 	assert.Equal(t, "CLAUDE.md", r.Profile.Instructions)
-	_, err = parse(t, strings.Replace(validRecipe, "  backend: claude-code\n", "  backend: claude-code\n  instructions: ../CLAUDE.md\n", 1))
+	_, err = parse(t, strings.Replace(validRecipe, "backend: claude-code\n", "backend: claude-code\ninstructions: ../CLAUDE.md\n", 1))
 	assert.ErrorContains(t, err, "must be a file inside the working directory")
 }
 
-func TestCodexRecipeRequiresExplicitLogin(t *testing.T) {
-	_, err := parse(t, `name: researcher
-tags: [research]
-profile:
-  backend: codex
-  inherit: [instructions, mcp, skills, settings]
-  startup:
-    command: codex -c forced_login_method=chatgpt
-    ready_pattern: 'for shortcuts'
-    ready_timeout: 120s
-  transcript:
-    format: codex
+func TestCodexLaunchProfileRequiresExplicitLogin(t *testing.T) {
+	_, err := parse(t, `backend: codex
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
 workdir:
   files:
     README.md: hello
 `)
-	require.ErrorContains(t, err, "codex recipes require share_login")
+	require.ErrorContains(t, err, "codex profiles require share_login")
 }
 
 func TestInstantiateDoesNotShareToolLists(t *testing.T) {
 	for _, form := range []string{"keep", "disable"} {
 		t.Run(form, func(t *testing.T) {
-			spec := strings.Replace(validRecipe, "profile:\n", "profile:\n  tools:\n    "+form+": [Read]\n", 1)
+			spec := strings.Replace(validRecipe, "tools: [Read, Grep]\n", "tools:\n  "+form+": [Read]\n", 1)
 			r, err := parse(t, spec)
 			require.NoError(t, err)
 			a, err := r.Instantiate("a", "/a", locate)

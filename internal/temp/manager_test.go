@@ -22,23 +22,20 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/recipe"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
-const recipeYAML = `name: researcher
-description: reads and reports
-tags: [research]
-profile:
-  backend: claude-code
-  startup:
-    command: "run-agent --name {name}"
-    ready_pattern: "READY>"
-    ready_timeout: 30s
-  transcript:
-    format: harness-jsonl
+const recipeYAML = `description: reads and reports
+backend: claude-code
+startup:
+  command: "run-agent --name {name}"
+  ready_pattern: "READY>"
+  ready_timeout: 30s
+transcript:
+  format: harness-jsonl
 workdir:
   files:
     README.md: hello
@@ -169,12 +166,12 @@ func locate(format string, p core.Profile) (string, bool) {
 	return "", false
 }
 
-func newEnv(t *testing.T, recipes map[string]string, opts ...func(*env)) *env {
+func newEnv(t *testing.T, profiles map[string]string, opts ...func(*env)) *env {
 	t.Helper()
 	root := t.TempDir()
-	rdir := filepath.Join(root, "recipes")
+	rdir := filepath.Join(root, "profiles")
 	require.NoError(t, os.MkdirAll(rdir, 0o700))
-	for name, body := range recipes {
+	for name, body := range profiles {
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, name+".yaml"), []byte(body), 0o600))
 	}
 	ev := &events{}
@@ -199,8 +196,8 @@ func newEnv(t *testing.T, recipes map[string]string, opts ...func(*env)) *env {
 		Person:    func(n string) bool { return n == "alice" || n == "carol" },
 		Registry:  e.reg, Plane: e.plane, Starter: e.starter, Channels: e.channels,
 		Workdirs: e.prov, Harvests: e.store,
-		Recipes: func() (*recipe.Set, error) { return recipe.LoadDir(rdir) },
-		Locate:  locate, Gate: e.gate, Follow: fakeFollow{ev},
+		LaunchProfiles: func() (*launch.Set, error) { return launch.LoadDir(rdir) },
+		Locate:         locate, Gate: e.gate, Follow: fakeFollow{ev},
 		Surface: func(_ context.Context, who access.Subject, text string) {
 			reps = append(reps, reported{who, text})
 			e.reports = &reps
@@ -212,7 +209,7 @@ func newEnv(t *testing.T, recipes map[string]string, opts ...func(*env)) *env {
 
 func (e *env) spawn(t *testing.T, name string) core.Profile {
 	t.Helper()
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: name, Requester: access.Operator})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: name, Requester: access.Operator})
 	require.NoError(t, err)
 	return p
 }
@@ -246,7 +243,7 @@ func TestSpawnCreatesARegisteredBoundLaunchedAgentInItsOwnWorkdir(t *testing.T) 
 	v, ok := e.reg.TempOf("tmp-a")
 	require.True(t, ok, "a first-class registered agent")
 	assert.Equal(t, "local", v.Info.Channel)
-	assert.Equal(t, "researcher", v.Info.Recipe)
+	assert.Equal(t, "researcher", v.Info.Profile)
 	assert.Equal(t, *e.now, v.Info.Created)
 	assert.Equal(t, "local", e.channels.bound["tmp-a"])
 	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a"}, e.ev.all(), "bound before it launches, so its first words already go to its channel")
@@ -256,34 +253,34 @@ func TestSpawnCreatesARegisteredBoundLaunchedAgentInItsOwnWorkdir(t *testing.T) 
 
 func TestSpawnGeneratesANameWhenNoneIsGiven(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	a, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Requester: access.Operator})
+	a, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
 	require.NoError(t, err)
-	b, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Requester: access.Operator})
+	b, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
 	require.NoError(t, err)
 
 	assert.Regexp(t, `^researcher-[0-9a-f]{6}$`, a.Name)
-	assert.True(t, harvest.GeneratedFrom(a.Name, "researcher"), "a harvest from before harvests recorded a recipe is matched to it by this name (ADR-0089)")
+	assert.True(t, harvest.GeneratedFrom(a.Name, "researcher"), "a harvest from before harvests recorded a profile is matched to it by this name (ADR-0089)")
 	assert.NotEqual(t, a.Name, b.Name)
 	assert.NotEqual(t, a.Workdir, b.Workdir, "isolated from each other")
 }
 
-func TestSpawnOfAnUnknownRecipeCreatesNothing(t *testing.T) {
+func TestSpawnOfAnUnknownLaunchProfileCreatesNothing(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "nope", Requester: access.Operator})
-	require.ErrorIs(t, err, ErrNoRecipe)
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "nope", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrNoProfile)
 	assert.Empty(t, dirs(t, e.prov.Root))
 	assert.Empty(t, e.reg.Temps())
 	assert.Empty(t, e.ev.all())
 }
 
-func TestSpawnSeesARecipeInstalledAfterTheNodeStarted(t *testing.T) {
+func TestSpawnSeesALaunchProfileInstalledAfterTheNodeStarted(t *testing.T) {
 	e := newEnv(t, nil)
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Requester: access.Operator})
-	require.ErrorIs(t, err, ErrNoRecipe)
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrNoProfile)
 
-	rdir := filepath.Join(filepath.Dir(e.prov.Root), "recipes")
+	rdir := filepath.Join(filepath.Dir(e.prov.Root), "profiles")
 	require.NoError(t, os.WriteFile(filepath.Join(rdir, "researcher.yaml"), []byte(recipeYAML), 0o600))
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Requester: access.Operator})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
 	require.NoError(t, err)
 }
 
@@ -304,7 +301,7 @@ func TestSpawnChannelChoice(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.channels.names = c.names })
-			_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Channel: c.want, Requester: access.Operator})
+			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Channel: c.want, Requester: access.Operator})
 			if c.wantErr {
 				require.ErrorIs(t, err, ErrBadRequest)
 				assert.Empty(t, dirs(t, e.prov.Root), "a refused channel provisions nothing")
@@ -320,7 +317,7 @@ func TestSpawnChannelChoice(t *testing.T) {
 func TestSpawnRefusesABadName(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	for _, name := range []string{"Bad", "a/b", "../x", "a b"} {
-		_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: name, Requester: access.Operator})
+		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: name, Requester: access.Operator})
 		require.ErrorIs(t, err, ErrBadRequest, name)
 	}
 	assert.Empty(t, dirs(t, e.prov.Root))
@@ -329,7 +326,7 @@ func TestSpawnRefusesABadName(t *testing.T) {
 func TestSpawnOverAConfiguredAgentsNameChangesNothing(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	// boss is the configured agent newEnv adds
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "boss", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "boss", Requester: access.Operator})
 	require.ErrorIs(t, err, registry.ErrDuplicate)
 	assert.Empty(t, dirs(t, e.prov.Root), "the workdir made for the refused agent is removed")
 	assert.Empty(t, e.channels.bound)
@@ -344,7 +341,7 @@ func TestSpawnOverALiveTemporaryAgentLeavesItAlone(t *testing.T) {
 	first := e.spawn(t, "tmp-a")
 	require.NoError(t, os.WriteFile(filepath.Join(first.Workdir, "work.txt"), []byte("mine"), 0o600))
 
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 	assert.FileExists(t, filepath.Join(first.Workdir, "work.txt"), "the live agent's files are untouched")
 	assert.Len(t, e.reg.Temps(), 1)
@@ -352,14 +349,14 @@ func TestSpawnOverALiveTemporaryAgentLeavesItAlone(t *testing.T) {
 
 func TestSpawnLaunchFailureUndoesEverything(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.starter.fail = errors.New("tmux broke") })
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 
 	assert.Empty(t, e.reg.Temps())
 	assert.Empty(t, dirs(t, e.prov.Root))
 	assert.Empty(t, e.channels.bound)
 	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a", "kill:tmp-a", "stop-follow:tmp-a", "unbind:tmp-a"}, e.ev.all(), "session, follower and binding are taken back too")
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	assert.Error(t, err, "still failing, but not because of leftovers")
 	assert.NotContains(t, err.Error(), "already exists")
 }
@@ -368,7 +365,7 @@ func TestSpawnThatNeverBecomesReadyKeepsTheAgentForTheOperator(t *testing.T) {
 	notReady := &control.ReadinessError{Agent: "tmp-a", Timeout: time.Second}
 	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.starter.fail = notReady })
 
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 	assert.ErrorAs(t, err, &notReady, "the readiness error is still the cause")
 	assert.Contains(t, err.Error(), "killing it removes it")
@@ -383,7 +380,7 @@ func TestSpawnThatNeverBecomesReadyKeepsTheAgentForTheOperator(t *testing.T) {
 func TestSpawnWithNoWayToLocateTheTranscriptUndoesTheWorkdir(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Locate = func(string, core.Profile) (string, bool) { return "", false }
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 	assert.Empty(t, dirs(t, e.prov.Root))
 	assert.Empty(t, e.reg.Temps())
@@ -392,13 +389,13 @@ func TestSpawnWithNoWayToLocateTheTranscriptUndoesTheWorkdir(t *testing.T) {
 
 func TestAnAgentCannotSpawnByDefault(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.Empty(t, e.gate.got, "the gate is not even asked: access said no first")
 	assert.Empty(t, dirs(t, e.prov.Root))
 	assert.Empty(t, e.reg.Temps())
 
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Subject{}})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Subject{}})
 	require.ErrorIs(t, err, ErrNotFound, "nobody is not allowed either")
 }
 
@@ -407,20 +404,20 @@ func TestAnAgentSpawnPassesAccessThenTheGate(t *testing.T) {
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.NoError(t, err)
 	assert.Equal(t, "a", p.Name)
 	require.Len(t, e.gate.got, 1)
 	assert.Equal(t, "boss", e.gate.got[0].Agent)
 	assert.Equal(t, "pao.spawn", e.gate.got[0].Tool)
-	assert.JSONEq(t, `{"recipe":"researcher","agent":"a"}`, string(e.gate.got[0].Input))
+	assert.JSONEq(t, `{"profile":"researcher","agent":"a"}`, string(e.gate.got[0].Input))
 }
 
 func TestAGateDenialStopsAnAgentSpawn(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrDenied)
 	assert.Contains(t, err.Error(), "no thanks")
 	assert.Empty(t, dirs(t, e.prov.Root))
@@ -432,7 +429,7 @@ func TestNoGateMeansNoAgentRequestGoesThrough(t *testing.T) {
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 	e.m.Gate = nil
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrDenied)
 	assert.Empty(t, e.reg.Temps())
 }
@@ -476,8 +473,8 @@ func TestKillStopsThenHarvestsThenDestroysThenUnregisters(t *testing.T) {
 	assert.Empty(t, e.channels.bound)
 	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a", "kill:tmp-a", "stop-follow:tmp-a", "unbind:tmp-a"}, e.ev.all())
 	assert.Equal(t, "operator", res.Harvest.Requester)
-	assert.Equal(t, []string{"research", "alice"}, res.Harvest.Tags)
-	assert.Equal(t, "researcher", res.Harvest.Recipe, "the harvest records the recipe the agent was spawned from")
+	assert.Equal(t, []string(nil), res.Harvest.Tags)
+	assert.Equal(t, "researcher", res.Harvest.Recipe, "the harvest records the profile the agent was spawned from")
 }
 
 func TestKillReportsTheHarvestToWhoeverAsked(t *testing.T) {
@@ -568,7 +565,7 @@ func TestAnIncompleteHarvestKeepsTheWorkdirAndSaysWhere(t *testing.T) {
 	assert.Contains(t, (*e.reports)[0].text, "INCOMPLETE")
 	assert.Contains(t, (*e.reports)[0].text, p.Workdir)
 
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Requester: access.Operator})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err, "the name stays taken until the operator deals with the kept files")
 	assert.DirExists(t, p.Workdir)
 }
@@ -680,7 +677,7 @@ func TestListShowsTheFlagAndNeverKills(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, "a", got[0].Name)
 	assert.Equal(t, registry.FlagActive, got[0].Flag)
-	assert.Equal(t, "researcher", got[0].Recipe)
+	assert.Equal(t, "researcher", got[0].Profile)
 	assert.Equal(t, "local", got[0].Channel)
 
 	*e.now = e.now.Add(11 * time.Minute)
@@ -713,7 +710,7 @@ func TestSpawnRefusesAProfileTheNodeCannotRunBeforeStartingAnything(t *testing.T
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Check = func(p core.Profile) error { return errors.New("no reader for " + p.Transcript.Format) }
 
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.Contains(t, err.Error(), "no reader for harness-jsonl")
 	assert.Empty(t, dirs(t, e.prov.Root))
@@ -721,26 +718,26 @@ func TestSpawnRefusesAProfileTheNodeCannotRunBeforeStartingAnything(t *testing.T
 	assert.Empty(t, e.ev.all())
 }
 
-func TestAnUnknownRecipeLooksLikeADeniedOneToAnyoneButTheOperator(t *testing.T) {
+func TestAnUnknownLaunchProfileLooksLikeADeniedOneToAnyoneButTheOperator(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Auth = allowAgents{}
 	e.gate.allow = true
 
-	_, unknown := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "nope", Name: "a", Requester: access.Agent("boss")})
+	_, unknown := e.m.Spawn(context.Background(), SpawnRequest{Profile: "nope", Name: "a", Requester: access.Agent("boss")})
 	e.m.Auth = nil
-	_, denied := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
-	assert.Equal(t, denied, unknown, "an agent cannot tell a recipe that does not exist from one it may not use")
+	_, denied := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
+	assert.Equal(t, denied, unknown, "an agent cannot tell a profile that does not exist from one it may not use")
 
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "nope", Name: "a", Requester: access.Subject{}})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "nope", Name: "a", Requester: access.Subject{}})
 	assert.ErrorIs(t, err, ErrNotFound)
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "nope", Name: "a", Requester: access.Operator})
-	assert.ErrorIs(t, err, ErrNoRecipe, "the operator is told which")
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "nope", Name: "a", Requester: access.Operator})
+	assert.ErrorIs(t, err, ErrNoProfile, "the operator is told which")
 }
 
 func TestSpawnRefusesTheNamesPaoSpeaksAsAndItsCommandWords(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	for _, name := range append(slices.Clone(core.ReservedNames), core.CommandWords...) {
-		_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: name, Requester: access.Operator})
+		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: name, Requester: access.Operator})
 		require.ErrorIs(t, err, ErrBadRequest, name)
 	}
 	assert.Empty(t, dirs(t, e.prov.Root))
@@ -749,7 +746,7 @@ func TestSpawnRefusesTheNamesPaoSpeaksAsAndItsCommandWords(t *testing.T) {
 
 func TestAnUnauthorizedAgentRequestIsStillRefused(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrNotFound)
 	e.spawn(t, "b")
 	_, err = e.m.Kill(context.Background(), KillRequest{Name: "b", Requester: access.Agent("boss")})
@@ -782,29 +779,29 @@ func agentTag(who access.Subject, tag string) access.Grant {
 	return access.Grant{Subject: who, Kind: access.ResourceAgent, Tag: tag}
 }
 
-func TestASpawnCarriesTheRecipesTagsAndTheExtraOnesEachOnce(t *testing.T) {
+func TestASpawnCarriesTheLaunchProfilesTagsAndTheExtraOnesEachOnce(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research"), agentTag(access.Operator, "night")}}
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night", "research", "night"}, Requester: access.Operator})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night", "research", "night"}, Requester: access.Operator})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
+	assert.Equal(t, []string{"night", "research"}, p.Tags)
 	v, ok := e.reg.TempOf("a")
 	require.True(t, ok)
-	assert.Equal(t, []string{"research", "night", "alice"}, v.Profile.Tags, "the tags the matrix reads the agent by")
+	assert.Equal(t, []string{"night", "research"}, v.Profile.Tags, "the tags the matrix reads the agent by")
 }
 
 func TestAnExtraTagMustBeOneTheRequesterHoldsByTag(t *testing.T) {
 	boss := access.Agent("boss")
 	for name, grants := range map[string]grantsOf{
-		"only the recipe's tag": {agentTag(boss, "research")},
-		"a name grant":          {agentTag(boss, "research"), {Subject: boss, Kind: access.ResourceAgent, Name: "a"}},
-		"another's tag":         {agentTag(boss, "research"), agentTag(access.Agent("other"), "night")},
+		"only the profile's tag": {agentTag(boss, "research")},
+		"a name grant":           {agentTag(boss, "research"), {Subject: boss, Kind: access.ResourceAgent, Name: "a"}},
+		"another's tag":          {agentTag(boss, "research"), agentTag(access.Agent("other"), "night")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 			e.m.Auth = access.Matrix{Grants: grants}
 			e.m.Carries = carrying("boss", "research", "night")
-			_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: boss})
+			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night"}, Requester: boss})
 			require.ErrorIs(t, err, ErrNotFound, "refused as an agent that does not exist")
 			assert.Empty(t, e.gate.got, "and the gate is not asked")
 			assert.Empty(t, dirs(t, e.prov.Root))
@@ -818,19 +815,19 @@ func TestAnExtraTagIsAskedOfTheGateWithTheSpawn(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}}
 	e.m.Carries = carrying("boss", "research", "night")
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night", "research"}, Requester: boss})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night", "research"}, Requester: boss})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
+	assert.Equal(t, []string{"night", "research"}, p.Tags)
 	require.Len(t, e.gate.got, 1)
-	assert.JSONEq(t, `{"recipe":"researcher","agent":"a","tags":"night"}`, string(e.gate.got[0].Input), "the operator is told what the agent will carry")
+	assert.JSONEq(t, `{"profile":"researcher","agent":"a","tags":"night,research"}`, string(e.gate.got[0].Input), "the operator is told what the agent will carry")
 }
 
-func TestTheRecipesOwnTagNeedsNoMoreThanTheSpawnDoes(t *testing.T) {
+func TestTheLaunchProfilesOwnTagNeedsNoMoreThanTheSpawnDoes(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(access.Operator, "research")}}
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "alice"}, p.Tags)
+	assert.Equal(t, []string{"research"}, p.Tags)
 }
 
 // TestTheOperatorHoldsEveryTagItLaunchesWith pins ADR-0068 point 4: holding
@@ -838,15 +835,15 @@ func TestTheRecipesOwnTagNeedsNoMoreThanTheSpawnDoes(t *testing.T) {
 func TestTheOperatorHoldsEveryTagItLaunchesWith(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	e.m.Auth = access.Matrix{Grants: grantsOf{}}
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Operator})
 	require.NoError(t, err, "no grant on research or night, and the operator still launches with both")
-	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
+	assert.Equal(t, []string{"night"}, p.Tags)
 }
 
 func TestAMalformedTagIsABadRequest(t *testing.T) {
 	for _, tag := range []string{"", "two words", "tab\there", "line\n"} {
 		e := newEnv(t, map[string]string{"researcher": recipeYAML})
-		_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{tag}, Requester: access.Operator})
+		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{tag}, Requester: access.Operator})
 		require.ErrorIs(t, err, ErrBadRequest, "%q", tag)
 		assert.Empty(t, e.reg.Temps())
 	}
@@ -860,7 +857,7 @@ func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
 	// No asker: the operator is never asked, so a question would fail the test.
 	e.m.Gate = &gate.Gate{Policy: pol}
 
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "forbidden", Requester: access.Operator})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "forbidden", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrDenied)
 	assert.Contains(t, err.Error(), "denied by policy")
 	assert.Empty(t, e.reg.Temps())
@@ -904,18 +901,18 @@ func TestCarryingATagNeverLetsAnAgentPutItOnAnother(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research")}, Carries: carries}
 	e.m.Carries = carries
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
 	require.ErrorIs(t, err, ErrNotFound, "carrying alice is not holding it")
 	assert.Empty(t, e.reg.Temps())
 
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "alice")}, Carries: carries}
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
 	require.NoError(t, err, "a grant reaching agents tagged alice is holding it")
-	assert.Equal(t, []string{"research", "alice"}, p.Tags)
+	assert.Equal(t, []string{"alice"}, p.Tags)
 }
 
 // TestAnAgentLaunchesOnlyWithTagsItCarriesAndIsGranted pins ADR-0068 points 3
-// and 5: every tag the child will carry, the recipe's included, is held by the
+// and 5: every tag the child will carry, the profile's included, is held by the
 // launcher on its own, carried and granted; a grant on a tag the launcher does
 // not carry gives it nothing, and one held tag never stands in for another.
 func TestAnAgentLaunchesOnlyWithTagsItCarriesAndIsGranted(t *testing.T) {
@@ -925,16 +922,16 @@ func TestAnAgentLaunchesOnlyWithTagsItCarriesAndIsGranted(t *testing.T) {
 		carries []string
 		extra   []string
 	}{
-		"granted, not carried":                   {grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}, []string{"research"}, []string{"night"}},
-		"the recipe's tag carried, not granted":  {grantsOf{agentTag(boss, "night")}, []string{"research", "night"}, []string{"night"}},
-		"the recipe's tag granted, not carried":  {grantsOf{agentTag(boss, "research")}, nil, nil},
-		"one held tag for a recipe with another": {grantsOf{agentTag(boss, "night")}, []string{"night"}, nil},
+		"granted, not carried":                    {grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}, []string{"research"}, []string{"night"}},
+		"the profile's tag carried, not granted":  {grantsOf{agentTag(boss, "night")}, []string{"research", "night"}, []string{"night"}},
+		"the profile's tag granted, not carried":  {grantsOf{agentTag(boss, "research")}, nil, nil},
+		"one held tag for a profile with another": {grantsOf{agentTag(boss, "night")}, []string{"night"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 			e.m.Auth = access.Matrix{Grants: c.grants}
 			e.m.Carries = carrying("boss", c.carries...)
-			_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: c.extra, Requester: boss})
+			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: append(c.extra, "research"), Requester: boss})
 			require.ErrorIs(t, err, ErrNotFound)
 			assert.Empty(t, e.gate.got, "refused before the gate is asked")
 			assert.Empty(t, e.reg.Temps())
@@ -952,23 +949,21 @@ func carrying(agent string, tags ...string) func(string) []string {
 	}
 }
 
-// TestOneHeldRecipeTagNeverStandsInForTheOthers pins ADR-0068 point 3 against
-// a recipe of two tags: holding one of them once let the whole recipe through.
-func TestOneHeldRecipeTagNeverStandsInForTheOthers(t *testing.T) {
+// TestOneHeldLaunchProfileTagNeverStandsInForTheOthers pins ADR-0068 point 3 against
+// a profile of two tags: holding one of them once let the whole profile through.
+func TestOneHeldLaunchProfileTagNeverStandsInForTheOthers(t *testing.T) {
 	boss := access.Agent("boss")
-	two := strings.Replace(recipeYAML, "tags: [research]", "tags: [research, night]", 1)
-	require.NotEqual(t, recipeYAML, two)
-	e := newEnv(t, map[string]string{"researcher": two}, func(e *env) { e.gate.allow = true })
+	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research")}}
 	e.m.Carries = carrying("boss", "research", "night")
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: boss})
-	require.ErrorIs(t, err, ErrNotFound, "night is the recipe's, and boss is not granted it")
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research", "night"}, Requester: boss})
+	require.ErrorIs(t, err, ErrNotFound, "night is the profile's, and boss is not granted it")
 	assert.Empty(t, e.reg.Temps())
 
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}}
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: boss})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research", "night"}, Requester: boss})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"research", "night", "alice"}, p.Tags)
+	assert.Equal(t, []string{"research", "night"}, p.Tags)
 }
 
 // User (ADR-0078) -----------------------------------------------------
@@ -976,13 +971,13 @@ func TestOneHeldRecipeTagNeverStandsInForTheOthers(t *testing.T) {
 func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	spawn := func(name, user string) (core.Profile, error) {
-		return e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: name, User: user, Requester: access.Operator})
+		return e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: name, User: user, Requester: access.Operator})
 	}
 
 	p, err := spawn("a", "")
 	require.NoError(t, err)
 	assert.Equal(t, "alice", p.User, "the node's owner, whom the operator acts for")
-	assert.Contains(t, p.Tags, "alice", "with the owner tag")
+	assert.NotContains(t, p.Tags, "alice", "with the owner tag")
 	v, _ := e.reg.TempOf("a")
 	assert.Equal(t, "alice", v.Profile.User)
 	assert.Equal(t, "operator", v.Info.Launcher, "who launched it is kept")
@@ -990,7 +985,7 @@ func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *te
 	p, err = spawn("b", "carol")
 	require.NoError(t, err)
 	assert.Equal(t, "carol", p.User, "a person on the node, named")
-	assert.Equal(t, []string{"research", "carol"}, p.Tags, "carol's owner tag, not alice's")
+	assert.Equal(t, []string(nil), p.Tags, "carol's owner tag, not alice's")
 
 	_, err = spawn("c", "bob")
 	require.ErrorIs(t, err, ErrBadRequest)
@@ -1013,23 +1008,23 @@ func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 	e.gate.allow = true
-	p, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Requester: access.Agent("boss")})
+	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.NoError(t, err)
 	assert.Equal(t, "alice", p.User, "boss's user, passed down")
-	assert.Contains(t, p.Tags, "alice", "with its owner tag, which boss carries itself")
+	assert.NotContains(t, p.Tags, "alice", "with its owner tag, which boss carries itself")
 	v, _ := e.reg.TempOf("a")
 	assert.Equal(t, "agent:boss", v.Info.Launcher)
 
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "b", User: "alice", Requester: access.Agent("boss")})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "b", User: "alice", Requester: access.Agent("boss")})
 	assert.ErrorIs(t, err, ErrBadRequest, "an agent names no user")
 
 	require.NoError(t, e.reg.Add(core.Profile{Name: "stray"}))
 	e.m.Carries = carrying("stray", "research")
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "c", Requester: access.Agent("stray")})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "c", Requester: access.Agent("stray")})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.ErrorContains(t, err, `agent "stray" belongs to no user`)
 	e.m.Carries = carrying("elsewhere", "research")
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "d", Requester: access.Agent("elsewhere")})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "d", Requester: access.Agent("elsewhere")})
 	assert.ErrorContains(t, err, `agent "elsewhere" is not on this node`, "an agent of unknown name cannot pass on a user")
 }
 
@@ -1087,7 +1082,7 @@ func TestTheOperatorsLaunchOntoAChatChannelAnswersThereAndKillReleasesIt(t *test
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	a := answering(e)
 
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Equal(t, "tmp-a", a.held["chat"])
 	ev := e.ev.all()
@@ -1106,7 +1101,7 @@ func TestTheOperatorsLaunchOntoAChatChannelAnswersThereAndKillReleasesIt(t *test
 func TestALaunchOntoTheLocalChannelIsOutputOnly(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	a := answering(e)
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "local", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "local", Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Empty(t, a.held)
 	assert.Empty(t, e.m.List()[0].Answers)
@@ -1124,7 +1119,7 @@ func TestALaunchTheChannelRefusesMakesNothing(t *testing.T) {
 			e := newEnv(t, map[string]string{"researcher": recipeYAML})
 			a := answering(e)
 			setup(a)
-			_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
+			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
 			require.ErrorIs(t, err, ErrBadRequest)
 			assert.Empty(t, dirs(t, e.prov.Root), "refused before anything is made")
 			assert.Empty(t, e.reg.Temps())
@@ -1137,7 +1132,7 @@ func TestATakeOverIsPassedOn(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	a := answering(e)
 	a.held["chat"] = "bee"
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", TakeOver: true, Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", TakeOver: true, Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Contains(t, e.ev.all(), "answer:chat:tmp-a:true")
 	assert.Equal(t, "tmp-a", a.held["chat"])
@@ -1147,7 +1142,7 @@ func TestAnAnswerThatFailsTakesTheLaunchBack(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML})
 	a := answering(e)
 	a.answerErr = errors.New("disk full")
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
 	require.ErrorContains(t, err, "disk full")
 	assert.Empty(t, dirs(t, e.prov.Root))
 	assert.Empty(t, e.reg.Temps())
@@ -1158,7 +1153,7 @@ func TestAnAnswerThatFailsTakesTheLaunchBack(t *testing.T) {
 func TestALaunchThatFailsGivesItsChannelBack(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML}, func(e *env) { e.starter.fail = errors.New("no backend") })
 	a := answering(e)
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
 	require.Error(t, err)
 	assert.Contains(t, e.ev.all(), "release:chat:tmp-a")
 	assert.Empty(t, a.held)
@@ -1175,7 +1170,7 @@ func TestOnlyTheOperatorsOwnLaunchAnswers(t *testing.T) {
 			e.m.Auth = allowAgents{}
 			e.m.Carries = carrying("boss", "research")
 			a := answering(e)
-			req.Recipe, req.Name, req.Channel = "researcher", "tmp-a", "chat"
+			req.Profile, req.Name, req.Channel = "researcher", "tmp-a", "chat"
 			_, err := e.m.Spawn(context.Background(), req)
 			require.NoError(t, err)
 			assert.Empty(t, a.held, "output only")
@@ -1262,18 +1257,18 @@ func TestOnlyTheOperatorGivesAnAgentATagCarryingAuto(t *testing.T) {
 		return "", false
 	}
 
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"fast"}, Requester: access.Agent("boss")})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"fast"}, Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.Contains(t, err.Error(), `tag "fast" carries auto or skip mode`)
 
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"slow"}, Requester: access.Agent("boss")})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"slow"}, Requester: access.Agent("boss")})
 	require.NoError(t, err, "a tag that only narrows is the launcher's to give")
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "b", Tags: []string{"fast"}, Requester: access.Operator})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "b", Tags: []string{"fast"}, Requester: access.Operator})
 	require.NoError(t, err, "the operator's")
 
 	e.m.Loosens = func(tags []string) (string, bool) { return "research", slices.Contains(tags, "research") }
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "c", Requester: access.Agent("boss")})
-	require.ErrorIs(t, err, ErrBadRequest, "a recipe's own tag is given by its launcher too")
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "c", Tags: []string{"research"}, Requester: access.Agent("boss")})
+	require.ErrorIs(t, err, ErrBadRequest, "a profile's own tag is given by its launcher too")
 }
 
 func TestOnlyTheOperatorLaunchesAnAgentInAutoMode(t *testing.T) {
@@ -1282,28 +1277,28 @@ func TestOnlyTheOperatorLaunchesAnAgentInAutoMode(t *testing.T) {
 	e.m.Carries = carrying("boss", "research")
 	ctx := context.Background()
 
-	_, err := e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeAuto, Requester: access.Agent("boss")})
+	_, err := e.m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "a", Mode: core.ModeAuto, Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.Contains(t, err.Error(), "only the operator launches an agent in auto mode")
-	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModeSkip, Requester: access.Agent("boss")})
+	_, err = e.m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "a", Mode: core.ModeSkip, Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.Contains(t, err.Error(), "only the operator launches an agent in skip mode")
-	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: "yolo", Requester: access.Operator})
+	_, err = e.m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "a", Mode: "yolo", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrBadRequest)
 
-	p, err := e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "a", Mode: core.ModePlan, Requester: access.Agent("boss")})
+	p, err := e.m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "a", Mode: core.ModePlan, Requester: access.Agent("boss")})
 	require.NoError(t, err, "a mode that only narrows is the launcher's to give")
 	assert.Equal(t, core.ModePlan, p.Mode)
-	p, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "b", Mode: core.ModeAuto, Requester: access.Operator})
+	p, err = e.m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "b", Mode: core.ModeAuto, Requester: access.Operator})
 	require.NoError(t, err, "the operator's")
 	assert.Equal(t, core.ModeAuto, p.Mode)
-	p, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "researcher", Name: "c", Requester: access.Operator})
+	p, err = e.m.Spawn(ctx, SpawnRequest{Profile: "researcher", Name: "c", Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Equal(t, core.Mode(""), p.Mode, "none asked sets none")
 }
 
 // reviewRepo is a repository whose only commit with pr.txt is a pull
-// request's head, on no branch, as a code host serves a fork's; and a recipe
+// request's head, on no branch, as a code host serves a fork's; and a profile
 // that clones it.
 func reviewRepo(t *testing.T) (repo, recipeBody string) {
 	t.Helper()
@@ -1332,7 +1327,7 @@ func reviewRepo(t *testing.T) (repo, recipeBody string) {
 	return repo, body
 }
 
-func TestALaunchChecksOutARefOfItsRecipesRepository(t *testing.T) {
+func TestALaunchChecksOutARefOfItsLaunchProfilesRepository(t *testing.T) {
 	_, body := reviewRepo(t)
 	nodir := strings.Replace(strings.Replace(body, "    dir: repo\n", "", 1), "name: reviewer", "name: nodir", 1)
 	e := newEnv(t, map[string]string{"reviewer": body, "researcher": recipeYAML, "nodir": nodir}, func(e *env) { e.prov.AllowLocal = true; e.gate.allow = true })
@@ -1340,20 +1335,20 @@ func TestALaunchChecksOutARefOfItsRecipesRepository(t *testing.T) {
 	e.m.Carries = carrying("boss", "research")
 	ctx := context.Background()
 
-	p, err := e.m.Spawn(ctx, SpawnRequest{Recipe: "reviewer", Name: "r1", Checkout: "pull/7/head", Requester: access.Operator})
+	p, err := e.m.Spawn(ctx, SpawnRequest{Profile: "reviewer", Name: "r1", Checkout: "pull/7/head", Requester: access.Operator})
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(p.Workdir, "repo", "pr.txt"), "the pull request's head, not the recipe's branch, in the recipe's dir")
+	assert.FileExists(t, filepath.Join(p.Workdir, "repo", "pr.txt"), "the pull request's head, not the profile's branch, in the profile's dir")
 	view, ok := e.reg.TempOf("r1")
 	require.True(t, ok)
 	assert.Equal(t, "pull/7/head", view.Info.Checkout)
 	assert.True(t, view.Info.Fresh)
 
-	p, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "reviewer", Name: "r2", Requester: access.Operator})
+	p, err = e.m.Spawn(ctx, SpawnRequest{Profile: "reviewer", Name: "r2", Requester: access.Operator})
 	require.NoError(t, err)
-	assert.NoFileExists(t, filepath.Join(p.Workdir, "repo", "pr.txt"), "none asked is the recipe's own")
+	assert.NoFileExists(t, filepath.Join(p.Workdir, "repo", "pr.txt"), "none asked is the profile's own")
 	assert.FileExists(t, filepath.Join(p.Workdir, "repo", "README.md"))
 
-	_, err = e.m.Spawn(ctx, SpawnRequest{Recipe: "reviewer", Name: "r3", Checkout: "pull/7/head", Requester: access.Agent("boss")})
+	_, err = e.m.Spawn(ctx, SpawnRequest{Profile: "reviewer", Name: "r3", Checkout: "pull/7/head", Requester: access.Agent("boss")})
 	require.NoError(t, err)
 	require.NotEmpty(t, e.gate.got)
 	assert.Contains(t, string(e.gate.got[len(e.gate.got)-1].Input), `"checkout":"pull/7/head"`, "the gate is shown what an agent's launch checks out")
@@ -1363,11 +1358,11 @@ func TestALaunchChecksOutARefOfItsRecipesRepository(t *testing.T) {
 	assert.Equal(t, "pull/7/head", res.Harvest.Checkout, "its harvest records what it checked out")
 
 	for why, req := range map[string]SpawnRequest{
-		"a ref that is a refspec":  {Recipe: "reviewer", Name: "x1", Checkout: "a:b"},
-		"a ref that is an option":  {Recipe: "reviewer", Name: "x2", Checkout: "--upload-pack=x"},
-		"a recipe with no git":     {Recipe: "researcher", Name: "x3", Checkout: "main"},
-		"a seed with the checkout": {Recipe: "reviewer", Name: "x4", Checkout: "main", Seed: SeedLatest},
-		"a recipe with no git dir": {Recipe: "nodir", Name: "x5", Checkout: "main"},
+		"a ref that is a refspec":   {Profile: "reviewer", Name: "x1", Checkout: "a:b"},
+		"a ref that is an option":   {Profile: "reviewer", Name: "x2", Checkout: "--upload-pack=x"},
+		"a profile with no git":     {Profile: "researcher", Name: "x3", Checkout: "main"},
+		"a seed with the checkout":  {Profile: "reviewer", Name: "x4", Checkout: "main", Seed: SeedLatest},
+		"a profile with no git dir": {Profile: "nodir", Name: "x5", Checkout: "main"},
 	} {
 		req.Requester = access.Operator
 		_, err := e.m.Spawn(ctx, req)
@@ -1380,17 +1375,17 @@ func TestALaunchChecksOutARefOfItsRecipesRepository(t *testing.T) {
 	}
 }
 
-func TestABrokenRecipeFileDoesNotStopASpawnFromAnother(t *testing.T) {
+func TestABrokenLaunchProfileFileDoesNotStopASpawnFromAnother(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": recipeYAML, "broken": "name: broken\nprofile: {}\n"})
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: access.Operator})
 	require.NoError(t, err)
 
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "broken", Requester: access.Operator})
-	require.ErrorIs(t, err, ErrNoRecipe)
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "broken", Requester: access.Operator})
+	require.ErrorIs(t, err, ErrNoProfile)
 	assert.Contains(t, err.Error(), "broken.yaml", "the operator is told which file was left out")
 
 	e.m.Auth = allowAgents{}
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "broken", Name: "a", Requester: access.Agent("boss")})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "broken", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.NotContains(t, err.Error(), "broken.yaml", "nor is anyone else")
 }
@@ -1407,7 +1402,7 @@ func TestSpawnRechecksAfterProvisioning(t *testing.T) {
 		require.FileExists(t, filepath.Join(p.Workdir, "README.md"))
 		return ErrDenied
 	}
-	_, err := e.m.Spawn(t.Context(), SpawnRequest{Recipe: "researcher", Name: "test", Requester: access.Operator})
+	_, err := e.m.Spawn(t.Context(), SpawnRequest{Profile: "researcher", Name: "test", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrBadRequest)
 	require.Equal(t, 2, checks)
 	require.NoDirExists(t, e.prov.Dir("test"))
@@ -1467,16 +1462,16 @@ func TestSpawnRefusesATagTheRegistryDoesNotDefine(t *testing.T) {
 		}
 		return "", false
 	}
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"reprots"}, Requester: access.Operator})
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"reprots"}, Requester: access.Operator})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.ErrorContains(t, err, `undefined tag "reprots" in node configuration`)
 	assert.Empty(t, e.m.List(), "no agent was made")
 
-	// a tag the recipe already carries is still a tag asked for
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
+	// a tag used by another agent must also be registered
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.ErrorContains(t, err, `undefined tag "research" in node configuration`)
 
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Recipe: "researcher", Name: "a", Tags: []string{"reports"}, Requester: access.Operator})
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"reports"}, Requester: access.Operator})
 	require.NoError(t, err)
 }

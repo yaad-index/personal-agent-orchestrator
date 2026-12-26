@@ -61,9 +61,9 @@ func (c *cmdOps) Agents(context.Context) ([]command.Agent, error) {
 	return []command.Agent{{Name: "a", State: "running"}}, nil
 }
 
-func (c *cmdOps) Spawn(_ context.Context, recipe, name, channel string, _ bool, _ string) (string, error) {
-	c.calls = append(c.calls, "spawn "+recipe+" "+channel)
-	return recipe + "-1", nil
+func (c *cmdOps) Spawn(_ context.Context, profile, name, channel string, _ bool, _ string, _ ...string) (string, error) {
+	c.calls = append(c.calls, "spawn "+profile+" "+channel)
+	return profile + "-1", nil
 }
 
 func (c *cmdOps) Mode(_ context.Context, agent, mode string) (command.AgentMode, error) {

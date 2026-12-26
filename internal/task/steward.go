@@ -27,6 +27,7 @@ type Edit struct {
 	Description *string
 	Done        *string
 	How         *string
+	Profile     *string
 	Tags        *[]string
 }
 
@@ -38,7 +39,8 @@ const (
 	FieldHow         = "how"
 	// FieldTags names a change of a draft's tags in its log, whose text is
 	// the tags it had before, comma-separated.
-	FieldTags = "tags"
+	FieldTags    = "tags"
+	FieldProfile = "profile"
 )
 
 // EditFields are the fields an edit may change, in a task's order.
@@ -153,7 +155,9 @@ func (s *Service) EditTask(ctx context.Context, who access.Subject, id string, e
 	fmt.Fprintf(&b, "%s: %s edited it. Work to the new text from now on.", head(t), by)
 	for _, f := range changed {
 		v := strings.Join(t.Tags, ", ")
-		if p := fieldOf(&t, f); p != nil {
+		if f == FieldProfile {
+			v = t.Profile
+		} else if p := fieldOf(&t, f); p != nil {
 			v = *p
 		}
 		fmt.Fprintf(&b, "\nNew %s, quoted as written:\n%s", f, quoted(v))
@@ -192,6 +196,14 @@ func (s *Service) edit(ctx context.Context, who access.Subject, id string, e Edi
 		*f.at(&next) = *f.to
 		set[f.name] = *f.to
 		changed = append(changed, f.name)
+	}
+	if e.Profile != nil && *e.Profile != t.Profile {
+		if t.Status != Draft {
+			return Task{}, nil, fmt.Errorf("%w: only a draft's profile can change", ErrBadRequest)
+		}
+		next.Profile = *e.Profile
+		was[FieldProfile], set[FieldProfile] = t.Profile, next.Profile
+		changed = append(changed, FieldProfile)
 	}
 	if e.Tags != nil && !slices.Equal(*e.Tags, t.Tags) {
 		if t.Status != Draft {

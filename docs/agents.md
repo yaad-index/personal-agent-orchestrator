@@ -1,6 +1,6 @@
-# Agents, templates and recipes
+# Agents and profiles
 
-An agent is a backend, such as Claude Code, running in a tmux session that pao drives. A *configured* agent is a file you write and start and stop yourself. A *temporary* agent is spawned from a recipe and ends with its kill, which harvests what it made. A *one-off* is a temporary agent pao spawns to work one task. This page is how each is written. What an agent may do is in [permissions.md](permissions.md), and what it carries in [tags.md](tags.md).
+An agent is a backend, such as Claude Code, running in a tmux session that pao drives. A *configured* agent is a file you write and start and stop yourself. A *temporary* agent is spawned from a profile and ends with its kill, which harvests what it made. A *one-off* is a temporary agent pao spawns to work one task. This page is how each is written. What an agent may do is in [permissions.md](permissions.md), and what it carries in [tags.md](tags.md).
 
 ## Templates and agents
 
@@ -48,7 +48,7 @@ prompts:
     tries: 2                         # sent again if the question is still shown a moment later
 ```
 
-`match` is a regular expression over the agent's screen. `keys` are what answer it, in order: named keys (`Enter`, `Escape`, `Tab`, `Space`, the arrows, `Home`, `End`, `PageUp`, `PageDown`) or single letters and digits, never a line of text. A question is answered only for an agent the operator configured or one spawned from a recipe, and only while it starts.
+`match` is a regular expression over the agent's screen. `keys` are what answer it, in order: named keys (`Enter`, `Escape`, `Tab`, `Space`, the arrows, `Home`, `End`, `PageUp`, `PageDown`) or single letters and digits, never a line of text. A question is answered only for an agent the operator configured or one spawned from a profile, and only while it starts.
 
 A menu no prompt answers is put to you instead, if the template says how its backend's menus look:
 
@@ -116,7 +116,7 @@ The window is not read from the backend, so set it to what the template's model 
 Each agent that should be compacted carries its own policy:
 
 ```yaml
-# in an agent, or at a recipe's top level
+# in an agent, or at a profile's top level
 compact_policy:
   ok: 60      # % of the window: from here, compacting an idle agent is welcome
   must: 85    # % of the window: compacting is due, idle or not
@@ -183,7 +183,7 @@ This default suits Claude Code agents reached through a chat. Backend restrictio
 
 `keep` and `disable` together are refused. With none set, every tool is on. These forms cover only the backend's own built-in tools. The tools pao gives an agent through its tags are granted separately, and no form takes them away.
 
-A template, or a recipe's profile, can give its own form. That form replaces the default; it isn't added to it:
+A profile can give its own form. That form replaces the default; it isn't added to it:
 
 ```yaml
 # profiles/notes.yaml
@@ -192,10 +192,9 @@ tools:
 ```
 
 ```yaml
-# recipes/reader.yaml, for a lean temporary agent
-profile:
-  tools:
-    keep: [Read, Grep, Glob]
+# profiles/reader.yaml
+tools:
+  keep: [Read, Grep, Glob]
 ```
 
 An empty list (`disable: []`) gives that agent every tool back. Tools are named as the backend names them. With Claude Code:
@@ -206,45 +205,49 @@ An empty list (`disable: []`) gives that agent every tool back. Tools are named 
 
 Each backend lists the built-in tools it has, as of a version of that backend. A name not on its list is refused when pao loads the configuration, so a misspelt name is caught there. A tool added in a newer version of the backend needs pao to list it first; the error says which version the list is from.
 
-Some built-in tools are how an agent reaches pao's own tools: with Claude Code, `ToolSearch`, which loads them on demand. No form turns those off. `pao config check` notes each template and recipe whose form would have, and says which tools it kept on.
+Some built-in tools are how an agent reaches pao's own tools: with Claude Code, `ToolSearch`, which loads them on demand. No form turns those off. `pao config check` notes each template and profile whose form would have, and says which tools it kept on.
 
-The Agents page shows each agent's built-in tools under **Built-in tools**: how many are on, which form turned the rest off, and whether that form is the template's, the recipe's or the node's default. Opened, it lists the tools on, those turned off, any deny rules, and the tools kept on for pao. The launch form shows the same for the recipe chosen, before anything starts. Both are read-only: change the form in the template, the recipe or `profile_defaults`.
+The Agents page shows each agent's built-in tools under **Built-in tools**: how many are on, which form turned the rest off, and whether that form is the template's, the profile's or the node's default. Opened, it lists the tools on, those turned off, any deny rules, and the tools kept on for pao. The launch form shows the same for the profile chosen, before anything starts. Both are read-only: change the form in the template, the profile or `profile_defaults`.
 
 A backend that can't turn its tools off refuses a profile that asks it to, whether the form comes from the profile or from `profile_defaults`. So does a backend that can't turn off a tool the form would: Codex can't turn off `apply_patch`, so a Codex profile must keep it. pao says so when it loads the configuration.
 
-## Recipes
+## Launch profiles
 
-A recipe, which temporary agents and one-offs are spawned from, is a template that also says where a spawned agent's working directory comes from (ADR-0065 point 7). It stays one file, so install trusted recipe files directly in the recipes directory or in a subdirectory. Its `profile:` is a template, held to the same rules: nothing of any one agent's own. What each spawned agent carries goes at the recipe's top level:
+Place a trusted YAML file directly in `profiles_dir`. Its filename without `.yaml` is the profile name. The same profile can serve multiple sets of grants. Choose a separate profile when the instructions, source files or startup differ.
 
 ```yaml
-# recipes/researcher.yaml
-name: researcher
-description: reads and reports
-tags: [research]            # every agent spawned from it carries these
-profile:                    # the template
-  backend: claude-code
-  startup:
-    command: "claude --model sonnet --allowedTools {tools}"
-    ready_pattern: 'for shortcuts'
-    ready_timeout: 60s
-  transcript:
-    format: claude-code
+# profiles/researcher.yaml
+description: Summarize reports
+backend: claude-code
+model: opus
+instructions: CLAUDE.md
+startup:
+  command: claude --model {model}
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 60s
+transcript:
+  format: claude-code
 workdir:
   files:
-    README.md: hello
-tools: [Read, Grep]
+    CLAUDE.md: Read the supplied reports and cite sources.
 ```
 
-Besides `tags`, the top level takes `levels`, `budget`, `message_prefix`, `compact_policy`, `transcript.path` (which may use `{name}`, `{workdir}` and `{tools}`), and an `account` that overrides the template's. A recipe that still sets one of these inside `profile:` is refused at start. Move these settings to the top level of the recipe.
+Run `pao spawn researcher --tag reports --tag archive`. Chat accepts `/pao spawn researcher --tag reports`. The local API accepts `{"profile":"researcher","tags":["reports"]}` at `POST /v1/temp`. The `spawn_agent` tool accepts the same fields. Browse available names with `list_profiles` or `GET /v1/launch-profiles`.
+
+Only the requested tags are carried. Each must be within the caller's authority. Ownership is recorded separately. A profile cannot supply tags, select another profile or accept runtime overrides from a task. Add `account`, `share_login`, `inherit`, `levels`, `budget`, `message_prefix` and `compact_policy` directly to the profile when needed. Shared login retains the backend and account restrictions described in [the Codex guide](codex.md).
+
+Startup placeholders `{name}`, `{workdir}`, `{model}` and `{tools}` expand as shell-quoted arguments. Use `launch_tools` for the comma-separated tool list (a sequence in `tools` also sets it). The `tools.keep` and `tools.disable` forms control the backend's built-in tools. A `transcript.path` uses the same substitutions without shell quoting. Omit it for backend discovery.
+
+Choose `workdir.files` with relative paths, or `workdir.git` with a URL and optional ref and directory. Without a source, each launch gets an empty private directory.
 
 ### Continuing a harvest
 
-A launch from a recipe can continue a harvest of it, instead of starting from the recipe's source (ADR-0089). The harvest becomes the new agent's working directory, as the last run left it, `.git` included, and pao writes a block into the agent's instructions file saying which harvest it continues, of which agent, and from when.
-- **Choosing it:** `pao spawn <recipe> --seed <harvest>`, or `--seed latest` for the newest complete harvest of the recipe; `/pao spawn <recipe> [name] --seed <harvest|latest>` in chat; `seed` on the `spawn_agent` tool. On the Agents page and a recipe's page, **Starts from** lists the recipe's harvests, newest first, with the latest complete one chosen and a fresh directory one choice away. Without a seed, a launch starts fresh, as before.
-- **Which harvests:** those of agents spawned from the recipe. A harvest records its recipe; one from before it did counts when its agent's name was generated from the recipe (`<recipe>-` and six hex digits). `pao harvests list --recipe <name>` lists them.
-- **Any harvest, for the operator:** the operator may seed a launch from any harvest it may read, of another recipe or of none (ADR-0096). **Launch from this** on a harvest's page opens the Agents page's launch form with that harvest chosen; you pick the recipe, the name and the channel. The recipe decides how the agent runs, its tags and its account; the harvest gives only the files. Those files come with whatever they hold, a `.env` or a token a run left included, so choosing a recipe for another recipe's harvest is choosing what may read them. The note in the agent's instructions file says which recipe the harvest was a run of, or that it records none.
-- **What's refused:** a harvest only in part; one the launcher may not read, which is not found; and, for an agent's launch, one not of its recipe's lineage. So is a seed for a recipe whose template has no `instructions` file, since the agent couldn't be told.
-- **What isn't made:** the recipe's git clone or pushed files. A git working directory can still pull; a change to a recipe's pushed files reaches the next fresh launch.
+A launch from a profile can continue a harvest of it, instead of starting from the profile's source (ADR-0089). The harvest becomes the new agent's working directory, as the last run left it, `.git` included, and pao writes a block into the agent's instructions file saying which harvest it continues, of which agent, and from when.
+- **Choosing it:** `pao spawn <profile> --seed <harvest>`, or `--seed latest` for the newest complete harvest of the profile; `/pao spawn <profile> [name] --seed <harvest|latest>` in chat; `seed` on the `spawn_agent` tool. On the Agents page and a profile's page, **Starts from** lists the profile's harvests, newest first, with the latest complete one chosen and a fresh directory one choice away. Without a seed, a launch starts fresh, as before.
+- **Which harvests:** those of agents spawned from the profile. A harvest records its profile; one from before it did counts when its agent's name was generated from the profile (`<profile>-` and six hex digits). `pao harvests list --profile <name>` lists them.
+- **Any harvest, for the operator:** the operator may seed a launch from any harvest it may read, of another profile or of none (ADR-0096). **Launch from this** on a harvest's page opens the Agents page's launch form with that harvest chosen; you pick the profile, the name and the channel. The profile decides how the agent runs, its tags and its account; the harvest gives only the files. Those files come with whatever they hold, a `.env` or a token a run left included, so choosing a profile for another profile's harvest is choosing what may read them. The note in the agent's instructions file says which profile the harvest was a run of, or that it records none.
+- **What's refused:** a harvest only in part; one the launcher may not read, which is not found; and, for an agent's launch, one not of its profile's lineage. So is a seed for a profile whose template has no `instructions` file, since the agent couldn't be told.
+- **What isn't made:** the profile's git clone or pushed files. A git working directory can still pull; a change to a profile's pushed files reaches the next fresh launch.
 - **What it records:** the harvest the new agent leaves names the one it was seeded from, and one from a fresh launch says so.
 - **A changed harvest:** a seed restores a harvest as it stands, with the operator's changes. The note in the agent's instructions file then says it was changed since its run, when it was last changed, and which files were added and deleted.
 
@@ -252,14 +255,14 @@ An agent may seed its own launch, with a harvest it may read; the gate is shown 
 
 ### Checking out a ref
 
-A launch from a recipe with a `git:` source can check out another ref of that repository in place of the recipe's own `ref`, for example a pull request's head to review it. The ref can be:
+A launch from a profile with a `git:` source can check out another ref of that repository in place of the profile's own `ref`, for example a pull request's head to review it. The ref can be:
 - a branch or a tag;
 - a commit;
 - any ref the remote serves, such as `pull/<n>/head`, which also covers a pull request from a fork.
 
-pao fetches that ref alone, shallow, into an empty repository, and checks it out detached. The repository is still the recipe's; only the ref is the launch's.
+pao fetches that ref alone, shallow, into an empty repository, and checks it out detached. The repository is still the profile's; only the ref is the launch's.
 
-A recipe's `git:` can also set `dir:`, the directory inside the working directory the repository goes in, with or without a checkout:
+A profile's `git:` can also set `dir:`, the directory inside the working directory the repository goes in, with or without a checkout:
 
 ```yaml
 workdir:
@@ -269,11 +272,11 @@ workdir:
 ```
 
 The working directory's top then holds only the agent's own files, the instructions file pao writes among them, apart from the repository's own. A checkout needs one. A `dir` must be a clean path inside the working directory, and none of its parts may be hidden (`.pao`, `.git`, `.claude`).
-- **Choosing it:** `pao spawn <recipe> --checkout pull/7/head`, or `checkout` in the spawn request. On a task it is an attachment: `pao tasks create --checkout pull/7/head`, `attachments.checkout` in the API, or `checkout` on `create_task`.
-- **A task with a checkout** runs only on a one-off started for it, never on a running agent, since a running agent's working directory isn't at that ref. Only a recipe with a git source can start one. Where none can, the task waits and its log says why.
+- **Choosing it:** `pao spawn <profile> --checkout pull/7/head`, or `checkout` in the spawn request. On a task it is an attachment: `pao tasks create --checkout pull/7/head`, `attachments.checkout` in the API, or `checkout` on `create_task`.
+- **A task with a checkout** runs only on a one-off started for it, never on a running agent, since a running agent's working directory isn't at that ref. Only a profile with a git source can start one. Where none can, the task waits and its log says why.
 - **What's refused:**
   - a checkout that isn't a plain ref: one that starts with `-`, or holds `:`, `+`, `..`, `^`, `~`, `*` or a space;
   - a checkout with a seed, since the seed replaces the source;
-  - a checkout for a recipe with no git source, or one that sets no `dir`, since a checkout is routinely someone else's change and never lands over the working directory's own files.
+  - a checkout for a profile with no git source, or one that sets no `dir`, since a checkout is routinely someone else's change and never lands over the working directory's own files.
 - **What it records:** the agent's record and its harvest name the ref it checked out. The end of a task's one-off still harvests it, as for any one-off. For a review that is small, and the review itself is on the code host.
-- **Who may:** whoever may launch from the recipe, or create the task; the gate is shown an agent's checkout. A ref of a private repository is fetched with the same access the recipe's clone has.
+- **Who may:** whoever may launch from the profile, or create the task; the gate is shown an agent's checkout. A ref of a private repository is fetched with the same access the profile's clone has.

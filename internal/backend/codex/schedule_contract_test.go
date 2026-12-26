@@ -60,7 +60,7 @@ func (s *ScheduleTrial) run(t *testing.T, ctx context.Context, p core.Profile, p
 	s.profile, s.plane = p, plane
 	clock := time.Now().UTC()
 	e := trigger.Engine{Store: &trigger.Store{Dir: t.TempDir()}, Tasks: s.Service, Now: func() time.Time { return clock }}
-	_, _, err := e.Set(access.Operator, trigger.Trigger{Name: "review", Signal: trigger.Signal{Kind: trigger.SignalTime, Every: "1h"}, Task: trigger.Spec{Title: "Update the queue", Description: "Write the scheduled note for this task.", Done: "Note saved.", Tags: []string{"code"}}})
+	_, _, err := e.Set(access.Operator, trigger.Trigger{Name: "review", Signal: trigger.Signal{Kind: trigger.SignalTime, Every: "1h"}, Task: trigger.Spec{Profile: "writer", Title: "Update the queue", Description: "Write the scheduled note for this task.", Done: "Note saved.", Tags: []string{"code"}}})
 	require.NoError(t, err)
 	d := task.NewDispatcher(s.Service, s, s.Budget)
 	e.Pass(ctx)

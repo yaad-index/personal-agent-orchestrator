@@ -1,0 +1,299 @@
+// Package launch instantiates named profiles for private working directories.
+package launch
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/shell"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
+)
+
+var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+var braced = regexp.MustCompile(`\{([a-z_]+)\}`)
+
+// placeholders finds the {word} placeholders in s as [start, end, nameStart,
+// nameEnd]. A ${word} is a shell variable and is not one.
+func placeholders(s string) [][]int {
+	var out [][]int
+	for _, m := range braced.FindAllStringSubmatchIndex(s, -1) {
+		if m[0] > 0 && s[m[0]-1] == '$' {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// Definition is a parsed profile identified by its file name.
+type Definition struct {
+	loader config.Loader
+	Name   string
+	core.Profile
+}
+
+// Source returns the workdir source in the form the provisioner takes.
+func (r Definition) Source() workdir.Source {
+	var src workdir.Source
+	if r.Fresh.Git != nil {
+		src.Git = &workdir.Git{URL: r.Fresh.Git.URL, Ref: r.Fresh.Git.Ref, Dir: r.Fresh.Git.Dir}
+	}
+	if r.Fresh.Git == nil || r.Fresh.Files != nil {
+		src.Files = make(map[string][]byte, len(r.Fresh.Files))
+		for k, v := range r.Fresh.Files {
+			src.Files[k] = []byte(v)
+		}
+	}
+	return src
+}
+
+// Locator says where a backend writes the transcripts of agent p's sessions,
+// for a transcript format; ok is false for a format it does not know.
+type Locator func(format string, p core.Profile) (path string, ok bool)
+
+// Instantiate returns the profile of an agent named name, running in workdir.
+// The result is a complete profile that passes the same checks as one in the
+// profiles directory.
+func (r Definition) Instantiate(name, workdir string, locate Locator) (core.Profile, error) {
+	p := r.Profile
+	// The profile is shared by every spawn from it: nothing a profile holds by
+	// reference may point back into it.
+	p.Tags = nil
+	p.LaunchTools = nil
+	p.ShareLogin = false
+	p.Levels = maps.Clone(r.Levels)
+	p.Inherit = slices.Clone(r.Profile.Inherit)
+	p.Tools = r.Profile.Tools.Clone()
+
+	p.TemplateName = r.Name
+	p.Fresh = core.WorkdirSource{}
+	p.Name = name
+	p.Workdir = workdir
+	// Backend checks must see the same workdir provenance at load and spawn.
+	p.Provisioned = true
+	p.RecipeLogin = r.ShareLogin
+	if r.ShareLogin {
+		if p.Account == "" || r.Transcript.Path != "" {
+			return core.Profile{}, errors.New("share_login requires a named account and a derived transcript path")
+		}
+		if g := r.Fresh.Git; g != nil && (g.Dir == "" || filepath.Clean(g.Dir) == "." || strings.HasPrefix(filepath.Clean(g.Dir), ".")) {
+			return core.Profile{}, errors.New("share_login requires a checkout in a non-hidden subdirectory")
+		}
+	}
+
+	cmdVars := map[string]string{"model": shell.Quote(r.Model), "name": shell.Quote(name), "workdir": shell.Quote(workdir), "tools": shell.Quote(strings.Join(r.LaunchTools, ","))}
+	rawVars := map[string]string{"model": r.Model, "name": name, "workdir": workdir, "tools": strings.Join(r.LaunchTools, ",")}
+	p.Startup.Command = substitute(p.Startup.Command, cmdVars)
+	p.Transcript.Path = substitute(p.Transcript.Path, rawVars)
+	if p.Transcript.Path == "" && locate != nil {
+		if path, ok := locate(p.Transcript.Format, p); ok {
+			p.Transcript.Path = path
+		}
+	}
+	if p.Transcript.Path == "" {
+		return core.Profile{}, fmt.Errorf("profile %q: no transcript.path, and the backend cannot locate one for format %q", r.Name, p.Transcript.Format)
+	}
+	if err := r.loader.ValidateProfile(p); err != nil {
+		return core.Profile{}, fmt.Errorf("profile %q: profile: %w", r.Name, err)
+	}
+	return p, nil
+}
+
+// Check reports whether the profile is well formed. It does not touch the file
+// system or the network.
+func (r Definition) Check() error {
+	if !namePattern.MatchString(r.Name) {
+		return fmt.Errorf("name %q must be lowercase letters, digits, '-' or '_'", r.Name)
+	}
+	if err := config.CheckTemplate(r.Profile); err != nil {
+		return fmt.Errorf("profile: %w", err)
+	}
+	for _, s := range []string{r.Profile.Startup.Command, r.Transcript.Path} {
+		for _, m := range placeholders(s) {
+			switch word := s[m[2]:m[3]]; word {
+			case "model", "name", "workdir", "tools":
+			default:
+				return fmt.Errorf("unknown placeholder {%s} (known: {model}, {name}, {workdir}, {tools})", word)
+			}
+		}
+	}
+	for _, t := range r.LaunchTools {
+		if t == "" || strings.ContainsAny(t, ",\n\r\x00") {
+			return fmt.Errorf("tool %q must be non-empty with no comma or line break", t)
+		}
+	}
+	if err := workdir.Validate(r.Source()); err != nil {
+		return fmt.Errorf("workdir: %w", err)
+	}
+	// Instantiate against stand-ins, so the profile is held to the same rules
+	// here as at spawn, and a bad profile fails when it is loaded.
+	_, err := r.Instantiate("check", "/check", func(string, core.Profile) (string, bool) { return "/check/transcript", true })
+	return err
+}
+
+// CheckWith holds the profile's profile, instantiated against stand-ins, to
+// check: the node's own checks, which a profile file alone cannot know.
+func (r Definition) CheckWith(check func(core.Profile) error) error {
+	p, err := r.Instantiate("check", "/check", func(string, core.Profile) (string, bool) { return "/check/transcript", true })
+	if err != nil {
+		return err
+	}
+	return check(p)
+}
+
+func substitute(s string, vars map[string]string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range placeholders(s) {
+		v, ok := vars[s[m[2]:m[3]]]
+		if !ok {
+			continue
+		}
+		b.WriteString(s[last:m[0]])
+		b.WriteString(v)
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// Parse reads and checks the profile file at path.
+func Parse(path string) (Definition, error) { return parseWithLoader(path, config.Loader{}) }
+
+func parseWithLoader(path string, loader config.Loader) (Definition, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Definition{}, err
+	}
+	profile, err := loader.ParseTemplate(data)
+	if err != nil {
+		return Definition{}, fmt.Errorf("%s: %w", path, err)
+	}
+	r := Definition{loader: loader, Profile: profile, Name: strings.TrimSuffix(filepath.Base(path), ".yaml")}
+	if err := r.Check(); err != nil {
+		if errors.Is(err, backend.ErrConfiguredOnly) && profile.Fresh.Files == nil && profile.Fresh.Git == nil {
+			return Definition{}, backend.ErrConfiguredOnly
+		}
+		return Definition{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return r, nil
+}
+
+// Set is the profiles found under one directory, and the files under it that
+// gave no profile.
+type Set struct {
+	byName map[string]Definition
+	paths  map[string]string
+	failed []Failure
+}
+
+// Failure is a profile file left out of a set, and why. Err names the file.
+type Failure struct {
+	Path string
+	Err  error
+}
+
+// Failed returns the files left out of the set, in the order they were found.
+func (s *Set) Failed() []Failure { return slices.Clone(s.failed) }
+
+// Err joins the reasons the set left a file out, or is nil when it left none.
+func (s *Set) Err() error {
+	errs := make([]error, 0, len(s.failed))
+	for _, f := range s.failed {
+		errs = append(errs, f.Err)
+	}
+	return errors.Join(errs...)
+}
+
+// fail leaves the file at path out of the set; err names the file.
+func (s *Set) fail(path string, err error) {
+	s.failed = append(s.failed, Failure{Path: path, Err: err})
+}
+
+// Drop holds every profile in the set to check and leaves out each that fails,
+// recording its file as a failure, so the rest stay usable.
+func (s *Set) Drop(check func(core.Profile) error) {
+	for _, n := range s.Names() {
+		if err := s.byName[n].CheckWith(check); err != nil {
+			s.fail(s.paths[n], fmt.Errorf("%s: %w", s.paths[n], err))
+			delete(s.byName, n)
+			delete(s.paths, n)
+		}
+	}
+}
+
+// Get returns the named profile.
+func (s *Set) Get(name string) (Definition, bool) {
+	r, ok := s.byName[name]
+	return r, ok
+}
+
+// Names returns every profile name, sorted.
+func (s *Set) Names() []string {
+	out := make([]string, 0, len(s.byName))
+	for n := range s.byName {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Path returns the file a profile was loaded from.
+func (s *Set) Path(name string) string { return s.paths[name] }
+
+// CheckWith holds every profile in the set to check, naming the file of the
+// first that fails.
+func (s *Set) CheckWith(check func(core.Profile) error) error {
+	for _, n := range s.Names() {
+		if err := s.byName[n].CheckWith(check); err != nil {
+			return fmt.Errorf("%s: %w", s.paths[n], err)
+		}
+	}
+	return nil
+}
+
+// LoadDir lists launchable profile files in the profiles directory.
+func LoadDir(dir string) (*Set, error) { return LoadDirWithLoader(dir, config.Loader{}) }
+
+// LoadDirWithLoader validates profiles with the adapters used to instantiate them.
+func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
+	s := &Set{byName: make(map[string]Definition), paths: make(map[string]string)}
+	if dir == "" {
+		return s, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
+			continue
+		}
+		f := filepath.Join(dir, entry.Name())
+		r, err := parseWithLoader(f, loader)
+		if err == backend.ErrConfiguredOnly {
+			continue
+		}
+		if err != nil {
+			s.fail(f, err)
+			continue
+		}
+		s.byName[r.Name] = r
+		s.paths[r.Name] = f
+	}
+	return s, nil
+}

@@ -110,13 +110,13 @@ func TestALostMemoryFolderPausesAOneOffAndRestartsAnyOtherAgent(t *testing.T) {
 	assert.Contains(t, told[0], `Agent "conf" lost the tag that gave it its memory folder, and its session could not be restarted (no tmux)`)
 }
 
-// A recipe whose tags give two memory folders is refused as it is loaded
+// A profile whose tags give two memory folders is refused as it is loaded
 // (ADR-0116 point 4).
-func TestARecipeWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
-	o := config.Orchestrator{Tags: memoryTags(), RecipesDir: t.TempDir()}
-	body := strings.Replace(goodRecipe("two"), "tags: [temp]", "tags: [temp, m1, m2]", 1)
-	require.NoError(t, os.WriteFile(filepath.Join(o.RecipesDir, "two.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", "/bin/true")), 0o600))
-	assert.ErrorContains(t, loadErr(t, o), "tags m1, m2 each name a memory folder")
+func TestALaunchProfileWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
+	o := config.Orchestrator{Tags: memoryTags(), ProfilesDir: t.TempDir()}
+	body := goodRecipe("two") + "tags: [m1, m2]\n"
+	require.NoError(t, os.WriteFile(filepath.Join(o.ProfilesDir, "two.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", "/bin/true")), 0o600))
+	assert.ErrorContains(t, loadErr(t, o), "tags")
 }
 
 // A spawn whose extra tags would give the agent a second memory folder is
@@ -124,37 +124,36 @@ func TestARecipeWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
 // 4).
 func TestASpawnsExtraTagsMayNotGiveASecondMemoryFolder(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "tags: [temp]", "tags: [temp, m1]", 1)
+		body := goodRecipe("fake")
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Tags = memoryTags()
 		delete(cfg.Orchestrator.Tags, "alice")
 	})
-	_, err := n.client.Spawn(context.Background(), "fake", "tmp-a", "", "m2")
+	_, err := n.client.Spawn(context.Background(), "fake", "tmp-a", "", "m1", "m2")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tags m1, m2 each name a memory folder")
 	_, ok := agentByName(t, n, "tmp-a")
 	assert.False(t, ok, "nothing of it is left")
 }
 
-// A task whose one-off would carry two memory folders, its recipe's and its
+// A task whose one-off would carry two memory folders, its profile's and its
 // owner's, waits, its log saying why (ADR-0116 point 4).
 func TestATaskWhoseOneOffWouldHoldTwoMemoryFoldersWaits(t *testing.T) {
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
-		rdir := filepath.Join(dir, "recipes")
+		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		body := strings.Replace(goodRecipe("fake"), "  backend: claude-code\n", "  backend: claude-code\n  account: local\n", 1)
-		body = strings.Replace(body, "tags: [temp]", "tags: [temp, m1]", 1)
+		body := strings.Replace(goodRecipe("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
-		cfg.Orchestrator.RecipesDir = rdir
+		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.Tags = memoryTags()
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "Scratch work", Description: "Do it.", Done: "Done.", Tags: []string{"temp"}})
+	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "Scratch work", Description: "Do it.", Done: "Done.", Tags: []string{"temp", "m1", "m2"}})
 	require.NoError(t, err)
 	var got local.TaskJSON
 	require.Eventually(t, func() bool {
@@ -165,8 +164,8 @@ func TestATaskWhoseOneOffWouldHoldTwoMemoryFoldersWaits(t *testing.T) {
 		return strings.HasPrefix(got.Log[len(got.Log)-1].Text, "waiting: ")
 	}, 15*time.Second, 50*time.Millisecond)
 	assert.Empty(t, got.Assignee, "it stays undispatched")
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "a one-off from recipe fake could not be started")
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, "tags alice, m1 each name a memory folder")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "a one-off from profile fake could not be started")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "tags m1, m2 each name a memory folder")
 }
 
 // An agent whose tags give it two memory folders does not start, whatever
@@ -193,33 +192,30 @@ func TestMemoryLaunch(t *testing.T) {
 	require.Equal(t, "/srv/shared/notes", l.MemorySource)
 }
 
-func TestCodexRecipeMemory(t *testing.T) {
-	o := config.Orchestrator{Tags: memoryTags(), RecipesDir: t.TempDir(), Accounts: []config.Account{{Name: "personal", LoginOwner: "owner", WorkspaceID: "00000000-0000-0000-0000-000000000001"}}}
-	const body = `name: reader
-account: personal
+func TestCodexLaunchProfileMemory(t *testing.T) {
+	o := config.Orchestrator{Tags: memoryTags(), ProfilesDir: t.TempDir(), Accounts: []config.Account{{Name: "personal", LoginOwner: "owner", WorkspaceID: "00000000-0000-0000-0000-000000000001"}}}
+	const body = `account: personal
 share_login: true
-tags: [data]
-profile:
-  backend: codex
-  inherit: [instructions, mcp, skills, settings]
-  tools:
-    disable: []
-  instructions: AGENTS.md
-  startup:
-    command: codex -c forced_login_method=chatgpt
-    ready_pattern: 'for shortcuts'
-    ready_timeout: 120s
-  transcript:
-    format: codex
+backend: codex
+inherit: [instructions, mcp, skills, settings]
+tools:
+  disable: []
+instructions: AGENTS.md
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
 workdir:
   git:
     url: https://example.invalid/project.git
     dir: repo
 `
-	path := filepath.Join(o.RecipesDir, "reader.yaml")
+	path := filepath.Join(o.ProfilesDir, "reader.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(body), 0600))
 	nb := compiledBackends()
-	set, err := nb.loadRecipes(o)
+	set, err := nb.loadLaunchProfiles(o)
 	require.NoError(t, err)
 	require.NoError(t, set.Err())
 	r, ok := set.Get("reader")
@@ -234,11 +230,11 @@ workdir:
 	p.Tags = append(p.Tags, "m1")
 	require.ErrorContains(t, check(p), "do not support memory mounts")
 
-	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(body, "[data]", "[m1]", 1)), 0600))
-	require.ErrorContains(t, loadErr(t, o), "do not support memory mounts")
+	require.NoError(t, os.WriteFile(path, []byte(body+"tags: [m1]\n"), 0600))
+	require.ErrorContains(t, loadErr(t, o), "tags")
 }
 
-func TestCodexRecipeMemoryRetag(t *testing.T) {
+func TestCodexLaunchProfileMemoryRetag(t *testing.T) {
 	reg := registry.New()
 	p := core.Profile{Name: "worker", Backend: "codex", Provisioned: true, Tags: []string{"data"}}
 	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))

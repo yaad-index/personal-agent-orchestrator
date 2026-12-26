@@ -35,10 +35,10 @@ func mcpSession(t *testing.T, n *node, tok string) *mcp.ClientSession {
 	return cs
 }
 
-func TestTheMCPEndpointListsTheNodesAgentsAndRecipesToTheOperator(t *testing.T) {
+func TestTheMCPEndpointListsTheNodesAgentsAndLaunchProfilesToTheOperator(t *testing.T) {
 	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 
 	cs := mcpSession(t, n, token)
@@ -53,7 +53,7 @@ func TestTheMCPEndpointListsTheNodesAgentsAndRecipesToTheOperator(t *testing.T) 
 			Tags      []string `json:"tags"`
 			State     string   `json:"state"`
 			Temporary bool     `json:"temporary"`
-			Recipe    string   `json:"recipe"`
+			Profile   string   `json:"profile"`
 			Channel   string   `json:"channel"`
 			Flag      string   `json:"flag"`
 		} `json:"agents"`
@@ -67,13 +67,13 @@ func TestTheMCPEndpointListsTheNodesAgentsAndRecipesToTheOperator(t *testing.T) 
 	assert.Empty(t, boss.Flag)
 	assert.Equal(t, "tmp-a", tmp.Name, "and the temporary agent spawned over the other surface")
 	assert.True(t, tmp.Temporary)
-	assert.Equal(t, "fake", tmp.Recipe)
+	assert.Equal(t, "fake", tmp.Profile)
 	assert.Equal(t, "local", tmp.Channel)
 	assert.Equal(t, "running", tmp.State)
 	assert.Equal(t, "active", tmp.Flag)
-	assert.Equal(t, []string{"temp", "alice"}, tmp.Tags)
+	assert.Equal(t, []string{"temp"}, tmp.Tags)
 
-	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_recipes"})
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_profiles"})
 	require.NoError(t, err)
 	require.False(t, res.IsError)
 	raw, _ = json.Marshal(res.StructuredContent)
@@ -116,7 +116,7 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentOverMCP(t *testing.T) {
 
 	spawned := mcpCall[struct {
 		Name string `json:"name"`
-	}](t, cs, "spawn_agent", map[string]any{"recipe": "fake", "name": "tmp-a"})
+	}](t, cs, "spawn_agent", map[string]any{"profile": "fake", "name": "tmp-a"})
 	assert.Equal(t, "tmp-a", spawned.Name)
 	a, ok := agentByName(t, n, "tmp-a")
 	require.True(t, ok, "the agent is the same one the HTTP surface sees")
@@ -168,7 +168,7 @@ func TestMCPRefusalsCarryTheOperationsOwnWords(t *testing.T) {
 	cs := mcpSession(t, n, token)
 
 	for tool, args := range map[string]map[string]any{
-		"spawn_agent":  {"recipe": "nope"},
+		"spawn_agent":  {"profile": "nope"},
 		"kill_agent":   {"name": "boss"}, // a configured agent is not a temporary one
 		"read_harvest": {"id": "no-such-id", "path": "x"},
 	} {

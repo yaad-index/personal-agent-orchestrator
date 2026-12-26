@@ -94,7 +94,7 @@ func TestAddTempAndRemove(t *testing.T) {
 	r := New()
 	require.NoError(t, r.Add(core.Profile{Name: "static"}))
 	created := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
-	require.NoError(t, r.AddTemp(core.Profile{Name: "tmp", Tags: []string{"x"}}, TempInfo{Created: created, Channel: "local", Recipe: "r"}))
+	require.NoError(t, r.AddTemp(core.Profile{Name: "tmp", Tags: []string{"x"}}, TempInfo{Created: created, Channel: "local", Profile: "r"}))
 
 	_, _, ok := r.Lookup("tmp")
 	require.True(t, ok, "a temporary agent is a first-class registered agent")
@@ -130,12 +130,12 @@ func TestTempsListsOnlyTemporaryAgentsByName(t *testing.T) {
 	r := New()
 	require.NoError(t, r.Add(core.Profile{Name: "static"}))
 	require.NoError(t, r.AddTemp(core.Profile{Name: "b"}, TempInfo{Channel: "local"}))
-	require.NoError(t, r.AddTemp(core.Profile{Name: "a"}, TempInfo{Recipe: "r"}))
+	require.NoError(t, r.AddTemp(core.Profile{Name: "a"}, TempInfo{Profile: "r"}))
 
 	got := r.Temps()
 	require.Len(t, got, 2)
 	assert.Equal(t, "a", got[0].Profile.Name)
-	assert.Equal(t, "r", got[0].Info.Recipe)
+	assert.Equal(t, "r", got[0].Info.Profile)
 	assert.Equal(t, "b", got[1].Profile.Name)
 	assert.Equal(t, "local", got[1].Info.Channel)
 }
@@ -206,7 +206,7 @@ func TestZeroThresholdsNeverFlag(t *testing.T) {
 func TestTempOfFindsOnlyTemporaryAgents(t *testing.T) {
 	r := New()
 	require.NoError(t, r.Add(core.Profile{Name: "static"}))
-	require.NoError(t, r.AddTemp(core.Profile{Name: "tmp", Tags: []string{"x"}}, TempInfo{Channel: "local", Recipe: "r"}))
+	require.NoError(t, r.AddTemp(core.Profile{Name: "tmp", Tags: []string{"x"}}, TempInfo{Channel: "local", Profile: "r"}))
 
 	v, ok := r.TempOf("tmp")
 	require.True(t, ok)
@@ -224,14 +224,14 @@ func TestTempOfFindsOnlyTemporaryAgents(t *testing.T) {
 func TestAllListsEveryAgentByNameWithTempDetail(t *testing.T) {
 	r := New()
 	require.NoError(t, r.Add(core.Profile{Name: "b", Tags: []string{"x"}}))
-	require.NoError(t, r.AddTemp(core.Profile{Name: "a"}, TempInfo{Channel: "local", Recipe: "r"}))
+	require.NoError(t, r.AddTemp(core.Profile{Name: "a"}, TempInfo{Channel: "local", Profile: "r"}))
 	require.NoError(t, r.SetState("b", core.Running))
 
 	got := r.All()
 	require.Len(t, got, 2)
 	assert.Equal(t, "a", got[0].Profile.Name)
 	require.NotNil(t, got[0].Temp)
-	assert.Equal(t, "r", got[0].Temp.Info.Recipe)
+	assert.Equal(t, "r", got[0].Temp.Info.Profile)
 	assert.Equal(t, "b", got[1].Profile.Name)
 	assert.Nil(t, got[1].Temp, "a configured agent has no temporary detail")
 	assert.Equal(t, core.Running, got[1].State)
@@ -261,7 +261,7 @@ func TestAStoppedConfiguredAgentsProfileIsReplaced(t *testing.T) {
 
 	assert.ErrorIs(t, r.Replace(core.Profile{Name: "nobody"}), ErrNotFound)
 	require.NoError(t, r.AddTemp(core.Profile{Name: "t"}, TempInfo{}))
-	assert.Error(t, r.Replace(core.Profile{Name: "t"}), "a temporary agent's profile is its recipe's")
+	assert.Error(t, r.Replace(core.Profile{Name: "t"}), "a temporary agent's profile is its profile's")
 }
 
 func TestSetTagsChangesARunningOrTemporaryAgentAtOnce(t *testing.T) {
