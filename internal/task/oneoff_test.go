@@ -428,7 +428,7 @@ func TestAOneOffAlreadyGoneIsNotedSo(t *testing.T) {
 
 type quiet map[string]bool
 
-func (q quiet) Stalled(agent string) bool { return q[agent] }
+func (q quiet) Stalled(agent string) (time.Time, bool) { return time.Time{}, q[agent] }
 
 func TestAQuietAssigneeIsNotedOnceAndAgainWhenActive(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}

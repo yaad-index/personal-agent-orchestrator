@@ -53,7 +53,8 @@ type OneOffs interface {
 
 // Liveness says whether an agent has gone quiet (ADR-0007 point 5).
 type Liveness interface {
-	Stalled(agent string) bool
+	// Stalled returns the last activity and whether the agent is idle.
+	Stalled(agent string) (time.Time, bool)
 }
 
 // MaxAttempts is how many one-offs pao tries for a task before the task
@@ -282,7 +283,8 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owne
 		d.kill(ctx, owner, name)
 		return
 	}
-	t.Assignee, t.Status, t.OneOff = name, Assigned, true
+	t.Assignee, t.OneOff = name, true
+	t.setStatus(Assigned)
 	t.Transcript = worker.Transcript.Path
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: Assigned, Text: fmt.Sprintf("assigned to %s, a one-off from recipe %s%s", name, recipe, budgetNote)})
 	// Startup can outlast the owner's grants. Persist a lost grant and
@@ -411,7 +413,7 @@ func (d *Dispatcher) watch(t Task) {
 	if d.Liveness == nil {
 		return
 	}
-	stalled := d.Liveness.Stalled(t.Assignee)
+	_, stalled := d.Liveness.Stalled(t.Assignee)
 	text := fmt.Sprintf("assignee %s has gone quiet", t.Assignee)
 	if !stalled {
 		text = fmt.Sprintf("assignee %s is active again", t.Assignee)
@@ -485,13 +487,14 @@ func (d *Dispatcher) attemptFailed(ctx context.Context, id, gone, why string) (i
 	failed := t.Attempts >= MaxAttempts
 	switch {
 	case failed:
-		t.Status = Failed
+		t.setStatus(Failed)
 		folder = FolderArchive
 		t.add(LogEntry{At: now, By: Pao, Kind: EntryStatus, Status: Failed, Text: fmt.Sprintf("%s; failed after %d attempts", why, t.Attempts)})
 	case gone != "":
 		// The one-off keeps the task until dispatch has removed it, as for
 		// any release, so it is never handed out while it may still work.
-		t.Status, t.Released = Open, true
+		t.setStatus(Open)
+		t.Released = true
 		t.add(LogEntry{At: now, By: Pao, Kind: EntryStatus, Status: Open, Text: fmt.Sprintf("%s; released to be dispatched afresh (attempt %d of %d)", why, t.Attempts, MaxAttempts)})
 	}
 	err = d.Svc.Store.Put(folder, t)

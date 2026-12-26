@@ -42,9 +42,7 @@ type taskAPI struct {
 // is working it and has gone quiet.
 func (a taskAPI) view(t task.Task, folder string) local.TaskJSON {
 	j := local.TaskJSON{Task: t, Folder: folder}
-	if a.live != nil && t.Assignee != "" && (t.Status == task.Assigned || t.Status == task.Running) {
-		j.Stalled = a.live.Stalled(t.Assignee)
-	}
+	j.Task, j.Stalled = t.WithLiveness(a.live)
 	return j
 }
 
@@ -100,11 +98,15 @@ func (a taskAPI) Retry(ctx context.Context, id string) (local.TaskJSON, error) {
 }
 
 func (a taskAPI) Dismiss(ctx context.Context, id string) (local.TaskJSON, error) {
-	t, err := a.svc.Dismiss(ctx, access.Operator, id)
+	t, err := a.svc.Dismiss(ctx, access.Operator, id, a.live)
 	if err != nil {
 		return local.TaskJSON{}, err
 	}
-	return local.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
+	folder := task.FolderOpen
+	if t.Status.Terminal() {
+		folder = task.FolderArchive
+	}
+	return a.view(t, folder), nil
 }
 
 func (a taskAPI) Comment(ctx context.Context, id, text string) (local.TaskJSON, error) {
@@ -447,14 +449,14 @@ type taskLiveness struct {
 	thresholds func() registry.Thresholds
 }
 
-func (l taskLiveness) Stalled(agent string) bool {
+func (l taskLiveness) Stalled(agent string) (time.Time, bool) {
 	now, th := time.Now(), thresholdsOf(l.thresholds)
 	for _, v := range l.reg.All() {
 		if v.Profile.Name == agent {
-			return v.Flag(now, th) == registry.FlagIdle
+			return v.LastActivity, v.Flag(now, th) == registry.FlagIdle
 		}
 	}
-	return false
+	return time.Time{}, false
 }
 
 // taskResponsiveness says whether a task's one-off waits on the operator or

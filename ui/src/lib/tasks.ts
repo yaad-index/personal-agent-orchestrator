@@ -16,12 +16,9 @@ export const problem = (s: TaskStatus) => s === "failed" || s === "canceled" || 
 
 // needsAttention adds a run whose assignee has gone quiet; it drops out once
 // the assignee is active again, as the server stops reporting it stalled.
-// A failed task the operator dismissed no longer needs attention.
+// Dismissal applies to every reason for attention, including a stalled run.
 export const needsAttention = (t: { status: TaskStatus; stalled?: boolean; dismissed?: boolean }) =>
-  (problem(t.status) && !(t.status === "failed" && t.dismissed)) || (!!t.stalled && !terminal(t.status));
-
-// A failed task not yet dismissed may be dismissed from needs attention.
-export const dismissable = (t: { status: TaskStatus; dismissed?: boolean }) => t.status === "failed" && !t.dismissed;
+  !t.dismissed && (problem(t.status) || (!!t.stalled && !terminal(t.status)));
 
 // list splits a comma- or newline-separated field into its entries.
 export const list = (v: string) =>

@@ -427,7 +427,7 @@ func (s *Service) report(ctx context.Context, who access.Subject, id string, r R
 	}
 	was := t.Status
 	if r.Status != "" && r.Status != t.Status {
-		t.Status = r.Status
+		t.setStatus(r.Status)
 		t.add(LogEntry{At: at, By: by, Kind: EntryStatus, Status: r.Status})
 	}
 	// Only a successful report can bind a turn. A later report, even
@@ -495,7 +495,7 @@ func (s *Service) cancel(ctx context.Context, who access.Subject, id, reason str
 	if err := s.approve(ctx, who, ActionCancel, map[string]string{"id": id, "title": t.Title, "owner": t.Owner}); err != nil {
 		return Task{}, err
 	}
-	t.Status = Canceled
+	t.setStatus(Canceled)
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Canceled, Text: reason})
 	if err := s.Store.Put(FolderArchive, t); err != nil {
 		return Task{}, err
@@ -537,7 +537,7 @@ func (s *Service) Pause(id, tag string) (Task, bool, error) {
 	if folder != FolderOpen || t.Status != Open || t.Assignee != "" {
 		return t, false, nil
 	}
-	t.Status = Paused
+	t.setStatus(Paused)
 	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: "paused: " + lostOwnerTag(t, tag)})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, false, err
@@ -612,7 +612,7 @@ func (s *Service) pauseRun(id string, why func(Task) string) (Task, bool, error)
 
 // markRunPaused keeps the assignee for the normal removal and harvest pass.
 func (s *Service) markRunPaused(t *Task, why string) {
-	t.Status = Paused
+	t.setStatus(Paused)
 	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: "paused: " + why + "; its one-off is stopped"})
 }
 
@@ -668,7 +668,7 @@ func (s *Service) pauseAssignments(agent string, reason func(Task) (string, stri
 		if text == "" {
 			continue
 		}
-		t.Status = Paused
+		t.setStatus(Paused)
 		if t.OneOff {
 			text += "; its one-off is stopped"
 		} else {
@@ -719,7 +719,7 @@ func (s *Service) resume(who access.Subject, id string) (Task, error) {
 	if tag, missing := s.Unauthorized(t); missing {
 		return Task{}, fmt.Errorf("%w: its owner %s still does not hold tag %q; grant it first, or cancel the task", ErrBadRequest, t.Owner, tag)
 	}
-	t.Status = Open
+	t.setStatus(Open)
 	// A run that was paused is dispatched afresh, as if never handed out.
 	t.Assignee, t.OneOff, t.Removed, t.Transcript = "", false, false, ""
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "resumed"})
@@ -766,8 +766,7 @@ func (s *Service) retry(who access.Subject, id string) (Task, error) {
 		return Task{}, fmt.Errorf("%w: its owner %s still does not hold tag %q; grant it first", ErrBadRequest, t.Owner, tag)
 	}
 	was := t.Status
-	t.Status = Open
-	t.Dismissed = false
+	t.setStatus(Open)
 	// A retried run is dispatched afresh, with its attempts counted anew.
 	t.Assignee, t.OneOff, t.Removed, t.Released, t.Transcript, t.Attempts = "", false, false, false, "", 0
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "retried after it was " + string(was)})
@@ -778,32 +777,55 @@ func (s *Service) retry(who access.Subject, id string) (Task, error) {
 	return t, nil
 }
 
-// Dismiss acknowledges a task that failed, the operator's act alone, so it no
-// longer needs attention. The task stays failed and in the archive, and may
-// still be retried. Cancel does not cover it: that is for a task not yet over.
-func (s *Service) Dismiss(ctx context.Context, who access.Subject, id string) (Task, error) {
+func (t *Task) setStatus(status Status) {
+	if t.Status != status {
+		t.Status = status
+		t.Dismissed = false
+		t.DismissedActivity = time.Time{}
+	}
+}
+
+// WithLiveness applies dismissal only to the same quiet period, even if
+// nobody queried the task between recovery and a subsequent stall.
+func (t Task) WithLiveness(live Liveness) (Task, bool) {
+	if t.Status != Assigned && t.Status != Running {
+		return t, false
+	}
+	var activity time.Time
+	var stalled bool
+	if live != nil && t.Assignee != "" {
+		activity, stalled = live.Stalled(t.Assignee)
+	}
+	t.Dismissed = t.Dismissed && stalled && activity.Equal(t.DismissedActivity)
+	t.DismissedActivity = activity
+	return t, stalled
+}
+
+// Dismiss acknowledges a task needing attention without changing its status or folder.
+func (s *Service) Dismiss(ctx context.Context, who access.Subject, id string, live Liveness) (Task, error) {
 	_ = ctx
 	if who.Kind != access.KindOperator {
 		return Task{}, fmt.Errorf("%w: only the operator dismisses a task", ErrDenied)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, _, err := s.Store.Get(id)
+	t, folder, err := s.Store.Get(id)
 	if err != nil {
 		return Task{}, s.storeError(who, err)
 	}
 	if !s.visible(who, t) {
 		return Task{}, ErrNotFound
 	}
-	if t.Status != Failed {
-		return Task{}, fmt.Errorf("%w: task %s is %s, not failed", ErrBadRequest, t.ID, t.Status)
+	t, stalled := t.WithLiveness(live)
+	if t.Status != Failed && t.Status != Canceled && t.Status != Blocked && !stalled {
+		return Task{}, fmt.Errorf("%w: task %s is %s and does not need attention", ErrBadRequest, t.ID, t.Status)
 	}
 	if t.Dismissed {
 		return Task{}, fmt.Errorf("%w: task %s is already dismissed", ErrBadRequest, t.ID)
 	}
 	t.Dismissed = true
-	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryLog, Text: "dismissed: acknowledged as failed"})
-	if err := s.Store.Put(FolderArchive, t); err != nil {
+	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryLog, Text: "dismissed: acknowledged as " + string(t.Status)})
+	if err := s.Store.Put(folder, t); err != nil {
 		return Task{}, err
 	}
 	s.changed()

@@ -873,7 +873,7 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 
 type stallFake map[string]bool
 
-func (f stallFake) Stalled(agent string) bool { return f[agent] }
+func (f stallFake) Stalled(agent string) (time.Time, bool) { return time.Time{}, f[agent] }
 
 func TestATaskIsServedStalledOnlyWhileItsAssigneeIsWorkingItAndQuiet(t *testing.T) {
 	quiet := stallFake{"bee": true}
@@ -922,18 +922,21 @@ func TestTaskSessionExitStopsFollowingAndAllowsFreshLaunch(t *testing.T) {
 	require.Equal(t, 2, stopped)
 }
 
-func TestTheOperatorDismissesOnlyAFailedTask(t *testing.T) {
+func TestTheOperatorDismissesACanceledTask(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 	_, err = n.client.DismissTask(ctx, created.ID)
 	assert.ErrorContains(t, err, "400")
-	assert.ErrorContains(t, err, "not failed")
+	assert.ErrorContains(t, err, "does not need attention")
 	_, err = n.client.CancelTask(ctx, created.ID, "by mistake")
 	require.NoError(t, err)
-	_, err = n.client.DismissTask(ctx, created.ID)
-	assert.ErrorContains(t, err, "400", "a canceled task is not dismissed")
+	got, err := n.client.DismissTask(ctx, created.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Dismissed)
+	assert.Equal(t, task.Canceled, got.Status)
+	assert.Equal(t, task.FolderArchive, got.Folder)
 	_, err = n.client.DismissTask(ctx, "t-20991231-000000-000000")
 	assert.ErrorContains(t, err, "404")
 }

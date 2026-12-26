@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, retryTask, dismissTask, bundles, fences, type Task, type Trigger } from "../lib/api";
-  import { terminal, warns, problem, needsAttention, retryable, dismissable, statusText } from "../lib/tasks";
+  import { terminal, warns, needsAttention, retryable, statusText } from "../lib/tasks";
   import { whenText } from "../lib/triggers";
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
@@ -121,6 +121,10 @@
   {#each tags as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{/each}
 {/snippet}
 
+{#snippet retryButton(t: Task)}
+  {#if retryable(t.status)}<button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => retry(t)}>{busy === "retry" + t.id ? "Retrying…" : "Retry"}</button>{/if}
+{/snippet}
+
 {#snippet taskCard(t: Task)}
   <li class="d-card d-card-border bg-base-100 shadow-xs">
     <div class="d-card-body gap-2 p-4">
@@ -132,6 +136,8 @@
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
         {@render chips(t.tags)}
+        {#if t.dismissed && !terminal(t.status)}<span class="d-badge d-badge-sm d-badge-ghost">Dismissed</span>{/if}
+        {@render retryButton(t)}
         {#if t.unaccepted}<a class="d-badge d-badge-sm d-badge-warning" href={href(t.id)} title="An agent wrote part of it: every action asks you until you accept it">not accepted</a>
         {:else if t.still_ask}<span class="d-badge d-badge-sm d-badge-ghost" title="Asks you before every action">asks first</span>{/if}
       </div>
@@ -188,7 +194,7 @@
       <p class="text-sm opacity-70">No open tasks.</p>
     {/if}
   {:else if tab === "attention"}
-    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled, are stuck or have gone quiet. Retry puts a failed or canceled task back to open to be handed out again; Dismiss clears a failed task from this list; a stuck one is answered on its page, with a note or by taking it back.</p>
+    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled, are stuck or have gone quiet. Retry puts a failed or canceled task back to open to be handed out again; Dismiss removes a task from this list without changing its status; a stuck one is answered on its page, with a note or by taking it back.</p>
     {#if attention.length === 0}
       <p class="text-sm opacity-70">Nothing needs attention.</p>
     {:else}
@@ -201,8 +207,8 @@
             <span class="text-xs opacity-60">{when(t.updated)}</span>
             <span class="ms-auto flex gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={href(t.id)}>Open</a>
-              {#if retryable(t.status)}<button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => retry(t)}>{busy === "retry" + t.id ? "Retrying…" : "Retry"}</button>{/if}
-              {#if dismissable(t)}<button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => dismiss(t)}>{busy === "dismiss" + t.id ? "Dismissing…" : "Dismiss"}</button>{/if}
+              {@render retryButton(t)}
+              <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => dismiss(t)}>{busy === "dismiss" + t.id ? "Dismissing…" : "Dismiss"}</button>
             </span>
           </li>
         {/each}

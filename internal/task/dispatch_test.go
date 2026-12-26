@@ -529,25 +529,25 @@ func TestAConfiguredAgentsFailedOrCanceledTaskIsRetriedThoughItsAssigneeStaysRec
 	}
 }
 
-func TestTheOperatorDismissesAFailedTaskWhichStaysFailedInTheArchiveAndRetryClearsIt(t *testing.T) {
+func TestTheOperatorDismissesTasksNeedingAttentionWithoutChangingTheirState(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	_, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	ctx := context.Background()
 	tk := create(t, s, access.Operator, "r")
 
-	_, err := s.Dismiss(ctx, access.Operator, tk.ID)
+	_, err := s.Dismiss(ctx, access.Operator, tk.ID, nil)
 	assert.ErrorIs(t, err, ErrBadRequest, "an open task is not dismissed")
-	assert.ErrorContains(t, err, "not failed")
+	assert.ErrorContains(t, err, "does not need attention")
 
 	stored := get(t, s, tk.ID)
 	stored.Status = Failed
 	require.NoError(t, s.Store.Put(FolderArchive, stored))
 
-	_, err = s.Dismiss(ctx, access.Agent("bee"), tk.ID)
+	_, err = s.Dismiss(ctx, access.Agent("bee"), tk.ID, nil)
 	assert.ErrorIs(t, err, ErrDenied, "the operator's act alone")
 	assert.False(t, get(t, s, tk.ID).Dismissed)
 
-	got, err := s.Dismiss(ctx, access.Operator, tk.ID)
+	got, err := s.Dismiss(ctx, access.Operator, tk.ID, nil)
 	require.NoError(t, err)
 	assert.Equal(t, Failed, got.Status, "it stays failed")
 	assert.True(t, got.Dismissed)
@@ -557,16 +557,76 @@ func TestTheOperatorDismissesAFailedTaskWhichStaysFailedInTheArchiveAndRetryClea
 	assert.True(t, again.Dismissed, "kept")
 	assert.Equal(t, "dismissed: acknowledged as failed", again.Log[len(again.Log)-1].Text)
 
-	_, err = s.Dismiss(ctx, access.Operator, tk.ID)
+	_, err = s.Dismiss(ctx, access.Operator, tk.ID, nil)
 	assert.ErrorContains(t, err, "already dismissed")
 
 	retried, err := s.Retry(ctx, access.Operator, tk.ID)
 	require.NoError(t, err)
 	assert.False(t, retried.Dismissed, "a retried task is no longer dismissed")
 
-	canceled := create(t, s, access.Operator, "r")
-	_, err = s.Cancel(ctx, access.Operator, canceled.ID, "stop")
-	require.NoError(t, err)
-	_, err = s.Dismiss(ctx, access.Operator, canceled.ID)
-	assert.ErrorContains(t, err, "not failed", "cancel covers a task not over; a canceled one is not dismissed")
+	for _, status := range []Status{Canceled, Blocked, Assigned, Running} {
+		t.Run(string(status), func(t *testing.T) {
+			item := create(t, s, access.Operator, "r")
+			item.Status, item.Assignee = status, "bee"
+			folder := FolderOpen
+			if status == Canceled {
+				folder = FolderArchive
+			}
+			require.NoError(t, s.Store.Put(folder, item))
+			if status == Assigned || status == Running {
+				_, err := s.Dismiss(ctx, access.Operator, item.ID, quiet{})
+				assert.ErrorIs(t, err, ErrBadRequest)
+			}
+			_, err := s.Dismiss(ctx, access.Operator, item.ID, quiet{"bee": true})
+			require.NoError(t, err)
+			saved, where, err := s.Store.Get(item.ID)
+			require.NoError(t, err)
+			assert.True(t, saved.Dismissed)
+			assert.Equal(t, status, saved.Status)
+			assert.Equal(t, folder, where)
+			assert.Equal(t, item.Assignee, saved.Assignee)
+			if status == Canceled {
+				retried, err := s.Retry(ctx, access.Operator, item.ID)
+				require.NoError(t, err)
+				assert.False(t, retried.Dismissed)
+			}
+		})
+	}
+}
+
+type idleSince struct{ last time.Time }
+
+func (i idleSince) Stalled(string) (time.Time, bool) { return i.last, true }
+
+func TestDismissalOnlyAcknowledgesTheCurrentProblem(t *testing.T) {
+	_, s := dispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true})
+	ctx := context.Background()
+	for _, status := range []Status{Blocked, Running} {
+		t.Run(string(status), func(t *testing.T) {
+			item := create(t, s, access.Operator, "r")
+			item.Status, item.Assignee = status, "bee"
+			require.NoError(t, s.Store.Put(FolderOpen, item))
+			live := idleSince{time.Now()}
+			_, err := s.Dismiss(ctx, access.Operator, item.ID, live)
+			require.NoError(t, err)
+			saved := get(t, s, item.ID)
+			if status == Running {
+				same, stalled := saved.WithLiveness(live)
+				require.True(t, stalled && same.Dismissed)
+				active, _ := saved.WithLiveness(quiet{})
+				assert.False(t, active.Dismissed)
+				live.last = live.last.Add(time.Minute)
+				again, stalled := saved.WithLiveness(live)
+				assert.True(t, stalled)
+				assert.False(t, again.Dismissed)
+				_, err = s.Dismiss(ctx, access.Operator, item.ID, live)
+				require.NoError(t, err)
+			}
+			_, err = s.Report(ctx, access.Agent("bee"), item.ID, Report{Status: Failed})
+			require.NoError(t, err)
+			failed := get(t, s, item.ID)
+			assert.Equal(t, Failed, failed.Status)
+			assert.False(t, failed.Dismissed, "a new failure needs attention")
+		})
+	}
 }
