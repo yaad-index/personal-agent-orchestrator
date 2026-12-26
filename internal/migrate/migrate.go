@@ -395,8 +395,45 @@ func (p *plan) rewriteTriggers() error {
 			continue
 		}
 		key := "trigger/" + t.Name
-		if t.Notify != "" && t.Task.Profile == "" {
+		var legacy struct {
+			Recipe string `json:"recipe"`
+			Task   struct {
+				Recipe string `json:"recipe"`
+			} `json:"task"`
+		}
+		_ = json.Unmarshal(b, &legacy)
+		origin, clash := legacy.Task.Recipe, legacy.Recipe
+		if origin == "" {
+			origin, clash = clash, ""
+		}
+		if clash != "" && clash != origin {
+			p.problem("%s: names recipes %q and %q; keep one of them before the cutover", key, origin, clash)
+			continue
+		}
+		if t.Notify != "" && t.Task.Profile == "" && origin == "" {
 			continue // a reminder runs no agent
+		}
+		if origin != "" {
+			// an explicit origin is resolved through the conversion map, never
+			// guessed from tags
+			dest := p.byRecipe[origin]
+			if dest == "" {
+				p.problem("%s: names recipe %q, which is not converted; name a profile for it", key, origin)
+				continue
+			}
+			if t.Task.Profile != "" && t.Task.Profile != dest {
+				p.problem("%s: names recipe %q (profile %q) and profile %q", key, origin, dest, t.Task.Profile)
+				continue
+			}
+			t.Task.Profile = dest
+			if err := t.Validate(); err != nil {
+				p.problem("%s: would not be valid: %v", key, err)
+				continue
+			}
+			p.checkTags(key, t.Task.Tags, true)
+			p.rep.Rewrites = append(p.rep.Rewrites, Rewrite{Kind: "trigger", ID: t.Name, Profile: dest})
+			p.triggers = append(p.triggers, t)
+			continue
 		}
 		if t.Task.Profile != "" {
 			p.checkProfile(key, t.Task.Profile)

@@ -356,3 +356,67 @@ func TestMigrateIndexesRenamedAndSameNameHistoriesByProfile(t *testing.T) {
 		assert.True(t, m.InLineage(want[0]), id)
 	}
 }
+
+func (n *node) legacyTrigger(name, top, inTask string) {
+	n.t.Helper()
+	m := map[string]any{"name": name, "owner": "operator", "state": "active", "created": time.Now().UTC(),
+		"signal": map[string]any{"kind": "time", "weekly": "Sun 07:30"},
+		"task":   map[string]any{"title": "Report", "description": "Summarize.", "done": "Posted.", "tags": []string{"reports"}}}
+	if top != "" {
+		m["recipe"] = top
+	}
+	if inTask != "" {
+		m["task"].(map[string]any)["recipe"] = inTask
+	}
+	b, err := json.Marshal(m)
+	require.NoError(n.t, err)
+	n.write("state/triggers/"+name+".json", string(b))
+}
+
+func TestMigrateResolvesATriggersNamedRecipeNotByTags(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/daily.yaml", recipeText)
+	n.write("recipes/weekly.yaml", recipeText)
+	n.legacyTrigger("pinned", "", "weekly")
+	o := opts(n)
+	o.Apply = true
+	o.Names = map[string]string{"weekly": "claude-weekly"}
+	o.Assign = map[string]string{}
+	rep, err := Run(o)
+	require.NoError(t, err)
+	require.Empty(t, rep.Problems)
+	tr, err := (&trigger.Store{Dir: filepath.Join(n.state, "triggers")}).Get("pinned")
+	require.NoError(t, err)
+	assert.Equal(t, "claude-weekly", tr.Task.Profile)
+}
+
+func TestMigrateBlocksATriggerNamingAnUnknownRecipe(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/daily.yaml", recipeText)
+	n.legacyTrigger("pinned", "", "gone")
+	before := n.read("state/triggers/pinned.json")
+	o := opts(n)
+	o.Apply = true
+	rep, err := Run(o)
+	require.ErrorIs(t, err, ErrBlocked)
+	require.Len(t, rep.Problems, 1)
+	assert.Contains(t, rep.Problems[0], `names recipe "gone"`)
+	assert.Equal(t, before, n.read("state/triggers/pinned.json"))
+	assert.True(t, n.exists("recipes/daily.yaml"))
+}
+
+func TestMigrateKeepsAnEarlierBackupWhenTheClockRepeats(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	first := filepath.Join(n.state, "migration", "recipes-20261226T120000Z")
+	require.NoError(t, os.MkdirAll(first, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(first, backupFile), []byte("earlier"), 0o600))
+	o := opts(n)
+	o.Apply = true
+	rep, err := Run(o)
+	require.NoError(t, err)
+	assert.NotEqual(t, first, rep.Backup)
+	assert.Equal(t, "earlier", mustRead(t, filepath.Join(first, backupFile)))
+	require.NoError(t, Rollback(rep.Backup))
+	assert.True(t, n.exists("recipes/weekly.yaml"))
+}

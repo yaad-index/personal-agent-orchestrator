@@ -43,7 +43,10 @@ type backedFile struct {
 func (p *plan) apply() (err error) {
 	state := p.cfg.Orchestrator.StateDir
 	now := p.opts.Now().UTC()
-	dir := filepath.Join(state, "migration", "recipes-"+now.Format("20060102T150405Z"))
+	dir, err := newBackupDir(filepath.Join(state, "migration"), now)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "files"), 0o700); err != nil {
 		return err
 	}
@@ -234,4 +237,27 @@ func writeWhole(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// newBackupDir reserves a backup directory no earlier run has used, so a
+// second run in the same second never replaces the first one's backup.
+func newBackupDir(parent string, now time.Time) (string, error) {
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", err
+	}
+	base := filepath.Join(parent, "recipes-"+now.Format("20060102T150405Z"))
+	for i := 0; i < 1000; i++ {
+		dir := base
+		if i > 0 {
+			dir = fmt.Sprintf("%s-%d", base, i)
+		}
+		err := os.Mkdir(dir, 0o700)
+		if err == nil {
+			return dir, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("no free backup directory under %s", parent)
 }
