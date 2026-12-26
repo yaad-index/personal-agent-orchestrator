@@ -205,3 +205,47 @@ func TestSyncDoesNotPassThroughAnOlderLocalTip(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(clone, "notes"))
 	assert.Equal(t, "secret", string(b))
 }
+
+// A tracked path that begins with a space must still be matched against the
+// local files, so the NUL-delimited output is read verbatim.
+func TestRollbackKeepsLocalFilesWithLeadingSpace(t *testing.T) {
+	origin, clone, f := setup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(origin, ".gitignore"), []byte("*notes\n"), 0o600))
+	commit(t, origin, "good2")
+	require.NoError(t, os.WriteFile(filepath.Join(origin, " notes"), []byte("tracked"), 0o600))
+	run(t, origin, "add", "-f", " notes")
+	tracked := commit(t, origin, "good3")
+	run(t, origin, "rm", "-q", "--cached", " notes")
+	commit(t, origin, "good4")
+	run(t, clone, "pull", "-q", "--ff-only")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, " notes"), []byte("secret"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(clone, " backup-notes"), []byte("secret2"), 0o600))
+	head := run(t, clone, "rev-parse", "HEAD")
+
+	_, err := f.Rollback(context.Background(), tracked)
+	require.Error(t, err)
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+	b, _ := os.ReadFile(filepath.Join(clone, " notes"))
+	assert.Equal(t, "secret", string(b))
+}
+
+// A tracked file that is an ancestor of a deeper local file is refused.
+func TestRollbackRefusesATrackedFileOverDeepLocalFile(t *testing.T) {
+	origin, clone, f := setup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(origin, ".gitignore"), []byte("notes\n"), 0o600))
+	commit(t, origin, "good2")
+	run(t, clone, "pull", "-q", "--ff-only")
+	require.NoError(t, os.MkdirAll(filepath.Join(clone, "notes", "a", "b"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "notes", "a", "b", "local"), []byte("secret"), 0o600))
+	require.NoError(t, os.Remove(filepath.Join(origin, ".gitignore")))
+	require.NoError(t, os.WriteFile(filepath.Join(origin, "notes"), []byte("tracked"), 0o600))
+	tracked := commit(t, origin, "good3")
+	run(t, clone, "fetch", "-q")
+	head := run(t, clone, "rev-parse", "HEAD")
+
+	_, err := f.Rollback(context.Background(), tracked)
+	require.ErrorContains(t, err, "notes")
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+	b, _ := os.ReadFile(filepath.Join(clone, "notes", "a", "b", "local"))
+	assert.Equal(t, "secret", string(b))
+}

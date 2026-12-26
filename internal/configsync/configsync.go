@@ -6,6 +6,7 @@
 package configsync
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,18 +40,26 @@ type Result struct {
 }
 
 func (f Folder) git(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := f.gitRaw(ctx, dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+// gitRaw is git with stdout returned verbatim, apart from stderr, so
+// NUL-delimited output keeps the spaces a path may begin or end with.
+func (f Folder) gitRaw(ctx context.Context, dir string, args ...string) (string, error) {
 	bin := f.Git
 	if bin == "" {
 		bin = "git"
 	}
 	cmd := exec.CommandContext(ctx, bin, append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.CombinedOutput()
-	s := strings.TrimSpace(string(out))
-	if err != nil {
-		return s, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, s)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String() + stdout.String())
+		return msg, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg)
 	}
-	return s, nil
+	return stdout.String(), nil
 }
 
 // root is the working tree's top and the config file's path inside it.
@@ -92,11 +101,11 @@ func (f Folder) clean(ctx context.Context, top string) error {
 // tree holds but git does not track (an ignored or untracked setting or
 // secret) because the commit tracks that path. Nothing is changed.
 func (f Folder) protect(ctx context.Context, top, commit string) error {
-	local, err := f.git(ctx, top, "ls-files", "-z", "--others", "--exclude-standard", "--ignored")
+	local, err := f.gitRaw(ctx, top, "ls-files", "-z", "--others", "--exclude-standard", "--ignored")
 	if err != nil {
 		return err
 	}
-	ign, err := f.git(ctx, top, "ls-files", "-z", "--others", "--exclude-standard")
+	ign, err := f.gitRaw(ctx, top, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return err
 	}
@@ -111,7 +120,7 @@ func (f Folder) protect(ctx context.Context, top, commit string) error {
 	if len(held) == 0 {
 		return nil
 	}
-	tracked, err := f.git(ctx, top, "ls-tree", "-r", "-z", "--name-only", commit)
+	tracked, err := f.gitRaw(ctx, top, "ls-tree", "-r", "-z", "--name-only", commit)
 	if err != nil {
 		return err
 	}
