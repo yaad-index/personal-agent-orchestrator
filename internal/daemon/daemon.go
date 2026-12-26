@@ -791,7 +791,15 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	mgr := &temp.Manager{
 		Loosens:   loosens(orch),
 		Undefined: func(tags []string) (string, bool) { return orch().UndefinedTag(tags) },
-		Registry:  reg, Plane: rt, Starter: router, Channels: bindings{layer, output.views, saved},
+		Launch: func(be string, tags []string) launchcfg.Extra {
+			o := orch()
+			x := launchcfg.Extra{Tools: o.LaunchToolsOf(tags)}
+			if sb, ok := drivers[be].(backend.Sandboxer); ok {
+				x.Sandbox = o.SandboxOf(tags, sb.SandboxModes())
+			}
+			return x
+		},
+		Registry: reg, Plane: rt, Starter: router, Channels: bindings{layer, output.views, saved},
 		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
 		Sessions: rt.Sessions,
 		Harvests: harvests, Auth: auth, Carries: carried,

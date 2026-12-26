@@ -370,3 +370,58 @@ func TestInstantiateDoesNotShareToolLists(t *testing.T) {
 		})
 	}
 }
+
+func TestTagsAddToTheLaunchToolsEachOnce(t *testing.T) {
+	r, err := parse(t, validLaunchYAML)
+	require.NoError(t, err)
+	p, err := r.InstantiateWith("a", "/w", locate, Extra{Tools: []string{"Glob", "Read", "Glob"}})
+	require.NoError(t, err)
+	assert.Contains(t, p.Startup.Command, "--allow 'Read,Grep,Glob'")
+	assert.Equal(t, []string{"Read", "Grep"}, r.LaunchTools, "the profile is not changed for the next launch")
+	again, err := r.Instantiate("b", "/w", locate)
+	require.NoError(t, err)
+	assert.Contains(t, again.Startup.Command, "--allow 'Read,Grep'")
+}
+
+func TestATagsSandboxNeedsABackendWithOne(t *testing.T) {
+	r, err := parse(t, validLaunchYAML)
+	require.NoError(t, err)
+	_, err = r.InstantiateWith("a", "/w", locate, Extra{Sandbox: "read-only"})
+	assert.ErrorContains(t, err, "has no sandbox mode for a tag to set")
+}
+
+func codexLocate(_ string, p core.Profile) (string, bool) {
+	return filepath.Join(p.Workdir, ".t"), true
+}
+
+func TestATagsSandboxReplacesTheStartupCommandsOnACodexProfile(t *testing.T) {
+	r, err := parse(t, `account: personal
+share_login: true
+backend: codex
+inherit: [instructions, mcp, skills, settings]
+instructions: AGENTS.md
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+workdir:
+  git:
+    url: https://example.com/<owner>/<repo>.git
+    dir: repo
+`)
+	require.NoError(t, err)
+	p, err := r.InstantiateWith("a", "/w", codexLocate, Extra{Sandbox: "read-only"})
+	require.NoError(t, err)
+	assert.Equal(t, "codex -c forced_login_method=chatgpt --sandbox read-only --enable shell_tool", p.Startup.Command)
+	p, err = r.InstantiateWith("b", "/w", codexLocate, Extra{})
+	require.NoError(t, err)
+	assert.Equal(t, "codex -c forced_login_method=chatgpt", p.Startup.Command, "no tag, the profile's own")
+	_, err = r.InstantiateWith("c", "/w", codexLocate, Extra{Sandbox: "bogus"})
+	assert.ErrorContains(t, err, "no sandbox mode")
+	// A launch from a profile is confined and read-only: the backend's own
+	// check refuses a tag that asks for more.
+	_, err = r.InstantiateWith("d", "/w", codexLocate, Extra{Sandbox: "workspace-write"})
+	assert.ErrorContains(t, err, "confined read-only")
+}

@@ -113,11 +113,14 @@ type Manager struct {
 	// Undefined names a tag among tags that the node configuration's tags
 	// registry does not define (ADR-0136). Nil defines every tag.
 	Undefined func(tags []string) (string, bool)
-	Plane     Plane
-	Starter   Starter
-	Channels  Channels
-	Workdirs  *workdir.Provisioner
-	Harvests  *harvest.Store
+	// Launch says what the tags of a launch add to its profile: built-in
+	// tools, and a sandbox mode of the backend (#914). Nil adds nothing.
+	Launch   func(backend string, tags []string) launch.Extra
+	Plane    Plane
+	Starter  Starter
+	Channels Channels
+	Workdirs *workdir.Provisioner
+	Harvests *harvest.Store
 	// LaunchProfiles returns the installed profiles. It is called on every spawn, so a
 	// set pulled while the node runs is available at once.
 	LaunchProfiles func() (*launch.Set, error)
@@ -425,8 +428,16 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
-	// Check exactly the tags the caller requested.
-	if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, carried); missing {
+	// Check the tags the caller requested, and the profile's own tag where the
+	// registry defines one, which the agent will carry and which then confers
+	// its bundle: selecting a profile grants no authority the caller lacks.
+	authz := carried
+	if m.Undefined != nil {
+		if _, undefined := m.Undefined([]string{rec.Name}); !undefined {
+			authz = withProfileTag(carried, rec.Name)
+		}
+	}
+	if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, authz); missing {
 		return core.Profile{}, ErrNotFound
 	}
 	detail := map[string]string{"profile": rec.Name, "agent": name}
@@ -445,7 +456,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
 			return core.Profile{}, err
 		}
-	} else if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, carried), detail); err != nil {
+	} else if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, authz), detail); err != nil {
 		return core.Profile{}, err
 	}
 
@@ -474,7 +485,14 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	// Reject the resolved account, owner or tags before touching a previous
 	// worker's files, cloning a repository or restoring a seed. Provision
 	// and Seed both use Workdirs.Dir for this name.
-	prof, err := rec.Instantiate(name, m.Workdirs.Dir(name), m.Locate)
+	// The profile names the launch model, and the agent carries a tag of the
+	// same name, so a task can select that model by tag (#914).
+	carried = withProfileTag(carried, rec.Name)
+	var extra launch.Extra
+	if m.Launch != nil {
+		extra = m.Launch(rec.Backend, carried)
+	}
+	prof, err := rec.InstantiateWith(name, m.Workdirs.Dir(name), m.Locate, extra)
 	if err != nil {
 		return core.Profile{}, err
 	}
@@ -949,4 +967,12 @@ func (m *Manager) Retag(name string, tags []string) error {
 // restart takes it back with it (ADR-0094 point 6).
 func (m *Manager) Remode(name string, mode core.Mode) error {
 	return m.Book.remode(name, mode)
+}
+
+// withProfileTag returns tags with the tag of the profile's name in it, once.
+func withProfileTag(tags []string, profile string) []string {
+	if slices.Contains(tags, profile) {
+		return tags
+	}
+	return append(slices.Clone(tags), profile)
 }
