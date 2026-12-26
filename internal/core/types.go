@@ -376,6 +376,19 @@ var (
 	ErrUnavailable = errors.New("not available yet")
 )
 
+// MountHeld identifies a read-write conflict independently of the fresh
+// worker name generated for each dispatch attempt.
+type MountHeld struct {
+	Folder string
+	Holder string
+}
+
+func (e *MountHeld) Error() string {
+	return fmt.Sprintf("%v: folder %s is held read-write by agent %q", ErrUnavailable, e.Folder, e.Holder)
+}
+
+func (*MountHeld) Unwrap() error { return ErrUnavailable }
+
 // Tools says which of the backend's own built-in tools an agent is given
 // (#179, ADR-0119). The tools pao offers through its MCP surface are granted
 // separately (ADR-0016). It takes one form: Disable, All or Keep.

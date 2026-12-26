@@ -96,9 +96,14 @@ func TestAnUnconfinedAgentCarryingAMountTagDoesNotStart(t *testing.T) {
 // One agent at a time holds a folder read-write, unless every tag that mounts
 // it read-write allows more; readers are never held back (point 3).
 func TestAReadWriteFolderIsHeldByOneAgentAtATime(t *testing.T) {
+	var held *core.MountHeld
 	tm := NewTagMounts(fixed(mountConfig()))
 	require.NoError(t, tm.claim("a", "/home/a", tm.Of([]string{"data-rw"})))
-	assert.ErrorContains(t, tm.claim("b", "/home/b", tm.Of([]string{"data-rw"})), `folder /srv/data is held read-write by agent "a", and one agent at a time holds it read-write: agent "b" waits until it lets go`)
+	err := tm.claim("b", "/home/b", tm.Of([]string{"data-rw"}))
+	require.ErrorIs(t, err, core.ErrUnavailable)
+	require.ErrorAs(t, err, &held)
+	require.Equal(t, &core.MountHeld{Folder: "/srv/data", Holder: "a"}, held)
+	assert.ErrorContains(t, err, `folder /srv/data is held read-write by agent "a", and one agent at a time holds it read-write: agent "b" waits until it lets go`)
 	assert.ErrorContains(t, tm.claim("c", "/home/c", tm.Of([]string{"data-any"})), `held read-write by agent "a"`, "a concurrent writer does not join one held alone")
 	require.NoError(t, tm.claim("r", "/home/r", tm.Of([]string{"data-ro"})), "a reader is not held back")
 	require.NoError(t, tm.claim("a", "/home/a", tm.Of([]string{"data-rw"})), "its own claim again is no conflict")
@@ -107,7 +112,11 @@ func TestAReadWriteFolderIsHeldByOneAgentAtATime(t *testing.T) {
 	tm.release("a")
 	require.NoError(t, tm.claim("c", "/home/c", tm.Of([]string{"data-any"})))
 	require.NoError(t, tm.claim("d", "/home/d", tm.Of([]string{"data-any"})), "concurrent writers share it")
-	assert.ErrorContains(t, tm.claim("b", "/home/b", tm.Of([]string{"data-rw"})), `folder /srv/data is held read-write by agent "c", so agent "b" cannot hold it read-write alone`)
+	err = tm.claim("b", "/home/b", tm.Of([]string{"data-rw"}))
+	require.ErrorIs(t, err, core.ErrUnavailable)
+	require.ErrorAs(t, err, &held)
+	require.Equal(t, &core.MountHeld{Folder: "/srv/data", Holder: "c"}, held)
+	assert.ErrorContains(t, err, `folder /srv/data is held read-write by agent "c", so agent "b" cannot hold it read-write alone`)
 	tm.release("c")
 	tm.release("d")
 	require.NoError(t, tm.claim("b", "/home/b", tm.Of([]string{"data-rw"})))
