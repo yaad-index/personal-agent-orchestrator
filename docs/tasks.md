@@ -346,7 +346,7 @@ signal:
 notify: Stand up and stretch.
 ```
 
-A reminder fires every time it is due, since there is no task to wait on, and it has no tags to check, since it reaches only its owner. A payload given when firing it is added under the message. pao's existing reminders are unchanged; nothing has been moved onto triggers.
+A reminder fires every time it is due, since there is no task to wait on, and it has no tags to check, since it reaches only its owner. A payload given when firing it is added under the message. Reminders ignore any supplied title because they send a message without creating a task. pao's existing reminders are unchanged; nothing has been moved onto triggers.
 
 ### Fired by a call
 
