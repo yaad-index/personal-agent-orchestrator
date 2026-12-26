@@ -103,6 +103,11 @@ type node struct {
 	streamWG sync.WaitGroup
 }
 
+// testTags are the tags the tests give agents and tasks, registered empty. The
+// owner tag alice is left out: it is listed as defined nowhere.
+var testTags = []string{"team", "temp", "night", "extra", "review", "old", "opus", "vault", "reports", "research",
+	"reviewer", "ops", "fast", "slow", "solo", "home", "books", "writing", "data", "plain", "secret", "mail", "docs", "elsewhere", "m1", "m2"}
+
 // startNode runs a daemon over real tmux with one agent per name.
 func startNode(t *testing.T, agents map[string]string) *node {
 	t.Helper()
@@ -179,13 +184,20 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 		adjust(dir, scriptPath, cfg)
 	}
 	// The registry alone defines a tag (ADR-0136): the tags the test agents
-	// and tasks use are in it, empty unless a test gave one a bundle.
-	if cfg.Orchestrator.Tags == nil {
-		cfg.Orchestrator.Tags = map[string]config.Bundle{}
+	// and tasks use are in it, empty unless a test gave one a bundle. A node
+	// that runs a configuration file keeps the file's registry.
+	var opts Options
+	for _, f := range optFns {
+		f(&opts)
 	}
-	for _, tag := range []string{"team", "temp", "alice", "night", "extra", "review", "old"} {
-		if _, ok := cfg.Orchestrator.Tags[tag]; !ok {
-			cfg.Orchestrator.Tags[tag] = config.Bundle{}
+	if opts.ConfigPath == "" {
+		if cfg.Orchestrator.Tags == nil {
+			cfg.Orchestrator.Tags = map[string]config.Bundle{}
+		}
+		for _, tag := range testTags {
+			if _, ok := cfg.Orchestrator.Tags[tag]; !ok {
+				cfg.Orchestrator.Tags[tag] = config.Bundle{}
+			}
 		}
 	}
 
