@@ -160,7 +160,7 @@ func (p *plan) convert() error {
 	for _, f := range existing {
 		p.profiles[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
 	}
-	claimed := map[string]map[string]any{} // profile name to what it sets, for those this run makes
+	claimed := map[string]string{} // profile name to the recipe that took it
 	for _, f := range files {
 		r, err := readRecipe(f)
 		if err != nil {
@@ -188,13 +188,9 @@ func (p *plan) convert() error {
 		case !validName(dest):
 			p.problem("recipe %q: profile name %q must be lowercase letters, digits, '-' or '_'", name, dest)
 			c.Action = "collision"
-		case claimed[dest] != nil:
-			if sameMap(claimed[dest], settings) {
-				c.Action = "reuse"
-			} else {
-				p.problem("recipe %q: profile %q is already the destination of a recipe that sets something else; choose another with --name %s=<profile>", name, dest, name)
-				c.Action = "collision"
-			}
+		case claimed[dest] != "":
+			p.problem("recipe %q: profile %q is already the destination of recipe %q; two recipes' histories are not merged, choose another with --name %s=<profile>", name, dest, claimed[dest], name)
+			c.Action = "collision"
 		case p.profiles[dest]:
 			same, err := sameSettings(c.File, settings)
 			switch {
@@ -203,13 +199,13 @@ func (p *plan) convert() error {
 				c.Action = "collision"
 			case same:
 				c.Action = "reuse"
-				claimed[dest] = settings
+				claimed[dest] = name
 			default:
 				p.problem("recipe %q: profile %q exists and sets something else, and is not overwritten; choose another name with --name %s=<profile>", name, dest, name)
 				c.Action = "collision"
 			}
 		default:
-			claimed[dest] = settings
+			claimed[dest] = name
 			p.creates = append(p.creates, fileWrite{c.File, data})
 		}
 		if c.Action != "collision" {
@@ -232,12 +228,6 @@ func validName(s string) bool {
 		}
 	}
 	return true
-}
-
-func sameMap(a, b map[string]any) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
 }
 
 func mapsKeys[K comparable, V any](m map[K]V) func(func(K) bool) {
@@ -483,9 +473,10 @@ func (p *plan) rewriteTasks() error {
 }
 
 // reindex attributes the harvests to profiles with the conversion map: a
-// manifest naming a recipe names its profile now, and one from before
-// manifests named one is attributed by the generated-name rule. What cannot be
-// attributed is left as it is.
+// manifest naming a recipe gets that recipe's profile, and one from before
+// manifests named one is attributed by the generated-name rule. The recipe a
+// manifest names stays as its original provenance. What cannot be attributed
+// is left as it is.
 func (p *plan) reindex() error {
 	root := filepath.Join(p.cfg.Orchestrator.StateDir, "harvest")
 	dirs, _ := filepath.Glob(filepath.Join(root, "*", "manifest.json"))
@@ -499,6 +490,9 @@ func (p *plan) reindex() error {
 		if err := json.Unmarshal(b, &m); err != nil {
 			p.problem("%s: %v", f, err)
 			continue
+		}
+		if m.Profile != "" {
+			continue // already indexed by profile
 		}
 		dest := ""
 		if m.Recipe != "" {
@@ -514,20 +508,19 @@ func (p *plan) reindex() error {
 				}
 			}
 		}
-		switch {
-		case dest == "" && m.Recipe == "":
-			p.rep.Harvests.Unattributed++
-		case dest == "" || dest == m.Recipe:
-			// a name that is no recipe's, or is its profile's already
-		default:
-			m.Recipe = dest
-			out, err := json.MarshalIndent(m, "", "  ")
-			if err != nil {
-				return err
+		if dest == "" {
+			if m.Recipe == "" {
+				p.rep.Harvests.Unattributed++
 			}
-			p.manifest = append(p.manifest, fileWrite{f, out})
-			p.rep.Harvests.Attributed++
+			continue
 		}
+		m.Profile = dest
+		out, err := json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			return err
+		}
+		p.manifest = append(p.manifest, fileWrite{f, out})
+		p.rep.Harvests.Attributed++
 	}
 	return nil
 }

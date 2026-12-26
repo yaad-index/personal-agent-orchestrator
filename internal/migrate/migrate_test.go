@@ -10,7 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
@@ -148,12 +151,14 @@ func TestMigrateConvertsRewritesReindexesAndRollsBack(t *testing.T) {
 	assert.Equal(t, 1, rep.Harvests.Unattributed)
 	var m1, m2, m3 harvest.Manifest
 	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h1/manifest.json")), &m1))
-	assert.Equal(t, "claude-weekly", m1.Recipe)
+	assert.Equal(t, "claude-weekly", m1.Profile)
+	assert.Equal(t, "weekly", m1.Recipe, "the original provenance stays")
 	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h2/manifest.json")), &m2))
-	assert.Equal(t, "claude-weekly", m2.Recipe)
+	assert.Equal(t, "claude-weekly", m2.Profile)
 	assert.Equal(t, "weekly-0a1b2c", m2.Agent)
 	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h3/manifest.json")), &m3))
 	assert.Empty(t, m3.Recipe)
+	assert.Empty(t, m3.Profile)
 
 	// the recipes directory is out of use, and the map is kept with the backup
 	assert.False(t, n.exists("recipes"))
@@ -270,4 +275,84 @@ func TestStaleReferencesAreDiagnosed(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `names recipe "weekly"`)
 	assert.Contains(t, err.Error(), "pao config migrate-recipes")
+}
+
+func TestMigrateKeepsAnExplicitToolPolicy(t *testing.T) {
+	for name, tools := range map[string]string{"all": "all", "empty": "[]"} {
+		t.Run(name, func(t *testing.T) {
+			n := newNode(t, "")
+			// the tools policy sits under profile:
+			n.write("recipes/weekly.yaml", "profile:\n  backend: claude-code\n  startup:\n    command: claude\n    ready_timeout: 60s\n  transcript:\n    format: claude-code\n  tools:\n    disable: "+tools+"\ntags: [reports]\n")
+			o := opts(n)
+			o.Apply = true
+			rep, err := Run(o)
+			require.NoError(t, err, rep.Problems)
+			var got core.Profile
+			require.NoError(t, yaml.Unmarshal([]byte(n.read("profiles/weekly.yaml")), &got))
+			require.True(t, got.Tools.Set())
+			if name == "all" {
+				assert.True(t, got.Tools.All)
+			} else {
+				require.NotNil(t, got.Tools.Disable)
+				assert.Empty(t, *got.Tools.Disable)
+			}
+		})
+	}
+}
+
+func TestMigrateKeepsAnEmptyWorkdirFileAndTellsProfilesApart(t *testing.T) {
+	n := newNode(t, "")
+	body := func(files string) string {
+		return "profile:\n  backend: claude-code\n  startup:\n    command: claude\n    ready_timeout: 60s\n  transcript:\n    format: claude-code\ntags: [reports]\nworkdir:\n  files:\n" + files
+	}
+	n.write("recipes/weekly.yaml", body("    CLAUDE.md: hi\n    marker: \"\"\n"))
+	o := opts(n)
+	o.Apply = true
+	rep, err := Run(o)
+	require.NoError(t, err, rep.Problems)
+	var got core.Profile
+	require.NoError(t, yaml.Unmarshal([]byte(n.read("profiles/weekly.yaml")), &got))
+	assert.Equal(t, map[string]string{"CLAUDE.md": "hi", "marker": ""}, got.Fresh.Files)
+
+	// the same recipe is the same profile; one without the empty file is not
+	n.write("state/recipes/weekly.yaml", body("    CLAUDE.md: hi\n    marker: \"\"\n"))
+	rep, err = Run(opts(n))
+	require.NoError(t, err)
+	assert.Equal(t, "reuse", rep.Conversions[0].Action)
+	n.write("state/recipes/weekly.yaml", body("    CLAUDE.md: hi\n"))
+	rep, err = Run(opts(n))
+	require.NoError(t, err)
+	assert.NotEmpty(t, rep.Problems)
+}
+
+func TestMigrateRefusesTwoRecipesForOneProfile(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	n.write("recipes/daily.yaml", recipeText)
+	o := opts(n)
+	o.Names = map[string]string{"daily": "weekly"}
+	rep, err := Run(o)
+	require.NoError(t, err)
+	require.Len(t, rep.Problems, 1)
+	assert.Contains(t, rep.Problems[0], "already the destination of recipe")
+}
+
+func TestMigrateIndexesRenamedAndSameNameHistoriesByProfile(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	n.write("recipes/daily.yaml", recipeText)
+	n.manifest("h1", "a", "weekly")
+	n.manifest("h2", "b", "daily")
+	o := opts(n)
+	o.Apply = true
+	o.Names = map[string]string{"weekly": "converted"}
+	_, err := Run(o)
+	require.NoError(t, err)
+	for id, want := range map[string][2]string{"h1": {"converted", "weekly"}, "h2": {"daily", "daily"}} {
+		var m harvest.Manifest
+		require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/"+id+"/manifest.json")), &m))
+		assert.Equal(t, want[0], m.Profile, id)
+		assert.Equal(t, want[1], m.Recipe, id)
+		assert.True(t, m.InLineage(want[0]), id)
+	}
 }

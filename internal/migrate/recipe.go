@@ -6,7 +6,9 @@ package migrate
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -113,20 +115,66 @@ func (r recipe) profile() core.Profile {
 	return p
 }
 
-// render is a profile as the YAML of its non-empty settings, and as the same
-// settings in a map, which is how two profiles are compared.
-func render(p core.Profile) ([]byte, map[string]any, error) {
+// settings is a profile as a map of its non-empty settings. What the
+// empty-value pruning would lose is put back as written: the built-in tool
+// policy (an explicit empty list, or all, differs from none given) and the
+// files of the fresh workdir (a zero-byte file is still a file).
+func settings(p core.Profile) (map[string]any, error) {
 	b, err := yaml.Marshal(p)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var m map[string]any
 	if err := yaml.Unmarshal(b, &m); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	m = prune(m).(map[string]any)
+	m, _ = prune(m).(map[string]any)
 	if m == nil {
 		m = map[string]any{}
+	}
+	delete(m, "tools")
+	if p.Tools.Set() {
+		t := map[string]any{}
+		switch {
+		case p.Tools.All:
+			t["disable"] = "all"
+		case p.Tools.Disable != nil:
+			t["disable"] = stringList(*p.Tools.Disable)
+		}
+		if p.Tools.Keep != nil {
+			t["keep"] = stringList(*p.Tools.Keep)
+		}
+		m["tools"] = t
+	}
+	if len(p.Fresh.Files) > 0 {
+		fresh, _ := m["workdir_source"].(map[string]any)
+		if fresh == nil {
+			fresh = map[string]any{}
+			m["workdir_source"] = fresh
+		}
+		files := map[string]any{}
+		for k, v := range p.Fresh.Files {
+			files[k] = v
+		}
+		fresh["files"] = files
+	}
+	return m, nil
+}
+
+func stringList(l []string) []any {
+	out := make([]any, 0, len(l))
+	for _, s := range l {
+		out = append(out, s)
+	}
+	return out
+}
+
+// render is a profile as the YAML of its settings, and as the same settings
+// in a map, which is how two profiles are compared.
+func render(p core.Profile) ([]byte, map[string]any, error) {
+	m, err := settings(p)
+	if err != nil {
+		return nil, nil, err
 	}
 	out, err := yaml.Marshal(m)
 	return out, m, err
@@ -176,20 +224,25 @@ func isEmpty(v any) bool {
 }
 
 // sameSettings reports whether the profile file at path sets what want sets.
+// The file is read as a profile and held to the same form as want, so what is
+// written explicitly compares as it is loaded.
 func sameSettings(path string, want map[string]any) (bool, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return false, err
 	}
-	var have map[string]any
-	if err := yaml.Unmarshal(b, &have); err != nil {
+	var have core.Profile
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&have); err != nil && !errors.Is(err, io.EOF) {
 		return false, nil
 	}
-	if have == nil {
-		have = map[string]any{}
+	have.Name = ""
+	m, err := settings(have)
+	if err != nil {
+		return false, nil
 	}
-	delete(have, "name")
-	return reflect.DeepEqual(prune(have), want), nil
+	return reflect.DeepEqual(m, want), nil
 }
 
 // covers reports whether the recipe's tags include every one of tags, as a
