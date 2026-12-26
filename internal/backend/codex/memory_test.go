@@ -160,8 +160,12 @@ func TestMemoryMountRequiresConfinedConfiguredAgent(t *testing.T) {
 	l.Memory = filepath.Join(p.Workdir, "project", ".MEMORY")
 	l.MemorySource = t.TempDir()
 	l.MCPURL = "http://localhost/mcp"
-	p.Provisioned = true
 	_, err := (Adapter{}).Command(p, l)
+	require.NoError(t, err)
+	require.True(t, memoryMatches(p, l))
+	p.Provisioned = true
+	require.False(t, memoryMatches(p, l), "a matching alias cannot authorize adoption by a recipe")
+	_, err = (Adapter{}).Command(p, l)
 	require.ErrorContains(t, err, "read-only recipes")
 	p.Provisioned = false
 	p.Unconfined = true

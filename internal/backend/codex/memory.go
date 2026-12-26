@@ -50,6 +50,15 @@ func memoryScope(p core.Profile, l backend.Launch) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{ownerID(p), l.Memory, l.MemorySource}, "\x00"))))
 }
 
+// CheckMemoryMount refuses disposable workers until Codex can complete
+// extraction from the current thread before the private home goes away.
+func (Adapter) CheckMemoryMount(p core.Profile) error {
+	if p.Provisioned {
+		return errors.New("codex read-only recipes do not support memory mounts")
+	}
+	return nil
+}
+
 // A shared folder is reached through the existing revocable mount only.
 // Do not expose the host source to the command or grant another bind. Every
 // agent is sandboxed, whatever its mode, but one set unconfined, which has no
@@ -58,8 +67,8 @@ func checkMemoryTarget(p core.Profile, l backend.Launch) error {
 	if l.Memory == "" && l.MemorySource == "" {
 		return nil
 	}
-	if p.Provisioned {
-		return errors.New("codex read-only recipes do not support memory mounts")
+	if err := (Adapter{}).CheckMemoryMount(p); err != nil {
+		return err
 	}
 	rel, err := filepath.Rel(p.Workdir, l.Memory)
 	if p.Unconfined || err != nil || !filepath.IsLocal(rel) || rel == "." || filepath.Clean(l.Memory) != l.Memory || !filepath.IsAbs(l.MemorySource) || strings.ContainsAny(l.Memory, "\n\r\x00") {
