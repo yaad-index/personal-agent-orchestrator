@@ -1035,6 +1035,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			notifyOperator(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
 		},
+		drivers:  nb.Drivers(),
 		memory:   memoryIn(orch),
 		remember: egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: notifyOperator}.Lost}))
 	// A reload puts a new configuration in effect whole or not at all

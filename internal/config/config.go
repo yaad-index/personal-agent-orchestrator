@@ -2159,10 +2159,6 @@ func (ld Loader) checkProfile(p core.Profile, o Orchestrator) error {
 	if err := o.CheckSkillsDelivered(p); err != nil {
 		return err
 	}
-	// Its tags give it one memory folder at most (ADR-0116 point 4).
-	if _, err := o.MemoryFolder(p.Tags); err != nil {
-		return err
-	}
 	return o.CheckAccount(p.Account)
 }
 
@@ -2194,6 +2190,13 @@ func CheckBackend(p core.Profile, o Orchestrator) error { return Loader{}.CheckB
 func (ld Loader) CheckBackend(p core.Profile, o Orchestrator) error {
 	if err := ld.Drivers().Check(o.withWorkspace(p).WithToolDefaults(o.ProfileDefaults.Tools)); err != nil {
 		return fmt.Errorf("with profile_defaults: %w", err)
+	}
+	folder, err := o.MemoryFolder(p.Tags)
+	if err != nil {
+		return err
+	}
+	if folder != "" {
+		return ld.Drivers().CheckMemoryMount(p)
 	}
 	return nil
 }

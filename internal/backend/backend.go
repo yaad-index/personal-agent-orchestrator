@@ -419,6 +419,15 @@ type ProfileChecker interface {
 	CheckProfile(core.Profile) error
 }
 
+// CheckMemoryMount checks a profile once its effective tags select a memory
+// folder. An adapter can restrict which profiles support native memory.
+func (t Table) CheckMemoryMount(p core.Profile) error {
+	if checker, ok := t[p.Backend].(interface{ CheckMemoryMount(core.Profile) error }); ok {
+		return checker.CheckMemoryMount(p)
+	}
+	return nil
+}
+
 // Check reports whether p can be started as ADR-0025 requires: its inherit list
 // names only categories, its command sets none of the options its backend's
 // adapter owns, and the adapter can shut out every category p does not

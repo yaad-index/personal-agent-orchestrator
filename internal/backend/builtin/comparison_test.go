@@ -34,7 +34,7 @@ var codexNotes = map[string]string{
 	"Schedule an existing agent": "[Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows.",
 	"Start a temporary agent":    "[Read-only reviewers](codex.md#read-only-recipes) use a shared ChatGPT login and a managed gate in a confined workspace.",
 	"Grant tools and skills":     "Tags also apply. Allow [skill file reads](#read-tag-skills-in-a-configured-workspace) for the skills listed in `AGENTS.md`.",
-	"Carry memory between tasks": "A writable memory tag enables [native memory](codex.md#native-memory) automatically for configured agents. Use `--enable memories` for private memory. Tested summary reuse across agents and extraction after restart.",
+	"Carry memory between tasks": "A writable memory tag enables [native memory](codex.md#native-memory) automatically for configured agents. Use `--enable memories` for private memory. Extraction can require an idle restart. Disposable Codex recipes cannot hand off memory.",
 	"Restrict built-in tools":    "See [tool exclusions](#exclude-codex-tools). The default profile is read-only. Web search stays disabled.",
 	"Follow a conversation":      "Pao needs one identifiable primary conversation once transcripts appear. An ambiguous selection blocks delivery and adoption. Relaunch excludes previous sessions from delivery and keeps them for extraction only when memory is enabled in the same folder.",
 }

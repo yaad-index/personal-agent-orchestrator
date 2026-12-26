@@ -364,6 +364,19 @@ for more details.
 A writable memory tag automatically enables native memory for a confined,
 configured agent. Assigning the tag also authorizes background model
 requests. Without a memory tag, native memory is off by default.
+
+For continuity, use a configured agent. Codex 0.179.0 skips the active
+thread during extraction. A replacement with a fresh home can read a
+previous summary but lacks the private database and rollouts needed to
+extract the last conversation. Exiting the worker does not flush it.
+
+PAO rejects a memory tag on a disposable Codex recipe at load, when
+additional tags are checked for a spawn or one-off, and on a live tag
+change. Remove the memory designation from the recipe's effective tags
+or use a configured agent. Do not share the private home. An
+[explicit save](../adr/0134-explicit-native-memory-handoff.md) is only a
+proposal.
+
 To enable private memory, add `--enable memories` to its startup command
 after the login and model options and before any sandbox options. For
 example, use `codex -c forced_login_method=chatgpt --enable memories`

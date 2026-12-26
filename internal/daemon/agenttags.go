@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -18,7 +19,8 @@ import (
 // here is all there is. Either way what the agent carries is read afresh at
 // each call, so the change applies from its next one.
 type agentTagger struct {
-	reg *registry.Registry
+	reg     *registry.Registry
+	drivers backend.Table
 	// profiles rewrites a configured agent's file; nil where the node has no
 	// agents directory.
 	profiles *profileFiles
@@ -61,7 +63,13 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 	if a.memory != nil {
 		// Refused before anything is written: the tags it would carry give it
 		// one memory folder at most (ADR-0116 point 4).
-		if _, err := a.memory(changedTags(p.Tags, c)); err != nil {
+		candidate := p
+		candidate.Tags = changedTags(p.Tags, c)
+		folder, err := a.memory(candidate.Tags)
+		if err == nil && folder != "" {
+			err = a.drivers.CheckMemoryMount(candidate)
+		}
+		if err != nil {
 			return nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
 		}
 	}

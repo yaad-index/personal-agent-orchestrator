@@ -192,3 +192,66 @@ func TestMemoryLaunch(t *testing.T) {
 	require.Equal(t, "/agent/project/notes", l.Memory)
 	require.Equal(t, "/srv/shared/notes", l.MemorySource)
 }
+
+func TestCodexRecipeMemory(t *testing.T) {
+	o := config.Orchestrator{Tags: memoryTags(), RecipesDir: t.TempDir(), Accounts: []config.Account{{Name: "personal", LoginOwner: "owner", WorkspaceID: "00000000-0000-0000-0000-000000000001"}}}
+	const body = `name: reader
+account: personal
+share_login: true
+tags: [data]
+profile:
+  backend: codex
+  inherit: [instructions, mcp, skills, settings]
+  tools:
+    disable: []
+  instructions: AGENTS.md
+  startup:
+    command: codex -c forced_login_method=chatgpt
+    ready_pattern: 'for shortcuts'
+    ready_timeout: 120s
+  transcript:
+    format: codex
+workdir:
+  git:
+    url: https://example.invalid/project.git
+    dir: repo
+`
+	path := filepath.Join(o.RecipesDir, "reader.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(body), 0600))
+	nb := compiledBackends()
+	set, err := nb.loadRecipes(o)
+	require.NoError(t, err)
+	require.NoError(t, set.Err())
+	r, ok := set.Get("reader")
+	require.True(t, ok)
+	p, err := r.Instantiate("worker", t.TempDir(), func(string, core.Profile) (string, bool) { return "/check/transcript", true })
+	require.NoError(t, err)
+	p.User = "owner"
+	p, err = nb.resolveTranscript(p)
+	require.NoError(t, err)
+	check := nb.tempProfileCheck(func() config.Orchestrator { return o })
+	require.NoError(t, check(p))
+	p.Tags = append(p.Tags, "m1")
+	require.ErrorContains(t, check(p), "do not support memory mounts")
+
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(body, "[data]", "[m1]", 1)), 0600))
+	require.ErrorContains(t, loadErr(t, o), "do not support memory mounts")
+}
+
+func TestCodexRecipeMemoryRetag(t *testing.T) {
+	reg := registry.New()
+	p := core.Profile{Name: "worker", Backend: "codex", Provisioned: true, Tags: []string{"data"}}
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
+	o := config.Orchestrator{Tags: memoryTags()}
+	a := agentTagger{reg: reg, drivers: compiledBackends().Drivers(), memory: o.MemoryFolder, retag: func(string, []string) error { t.Fatal("unexpected write"); return nil }}
+	_, err := a.ChangeAgentTags(t.Context(), p.Name, local.TagChangeJSON{Add: []string{"m1"}})
+	require.ErrorIs(t, err, local.ErrBadRequest)
+	require.ErrorContains(t, err, "do not support memory mounts")
+	got, _, _ := reg.Lookup(p.Name)
+	assert.Equal(t, p.Tags, got.Tags)
+	p.Provisioned = false
+	require.NoError(t, a.drivers.CheckMemoryMount(p))
+	p.Provisioned = true
+	p.Backend = "claude-code"
+	require.NoError(t, a.drivers.CheckMemoryMount(p))
+}
