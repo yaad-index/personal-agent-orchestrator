@@ -164,16 +164,22 @@ var (
 	_ core.Deliverer = (*Plane)(nil)
 )
 
-// Launch runs the profile's startup procedure and returns once the pane
-// matches its ready pattern. If the agent's session already exists (an
+// Launch runs the profile's startup procedure and returns once the pane rests
+// at an input prompt, recognized by its shape and not by banner wording, or
+// matches the profile's ready pattern if it has one. If the agent's session already exists (an
 // earlier launch that timed out) it is not started a second time; readiness is
 // checked again. A session that does not become ready is left running for the
 // operator to inspect, not killed: removing an agent is always explicit
 // (ADR-0007 point 5).
 func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
-	ready, err := regexp.Compile(prof.Startup.ReadyPattern)
-	if err != nil {
-		return fmt.Errorf("startup.ready_pattern: %w", err)
+	// The ready pattern is optional and only an extra way to be ready: the
+	// agent is ready once its pane rests at an input prompt, by shape (ADR-0067).
+	var ready *regexp.Regexp
+	var err error
+	if prof.Startup.ReadyPattern != "" {
+		if ready, err = regexp.Compile(prof.Startup.ReadyPattern); err != nil {
+			return fmt.Errorf("startup.ready_pattern: %w", err)
+		}
 	}
 	var blocking *regexp.Regexp
 	if prof.Blocking != "" && p.ask != nil {
@@ -239,6 +245,7 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 		}
 		return fmt.Errorf("agent %q: the operator stopped it while it waited on a menu", prof.Name)
 	}
+	var before string
 	for {
 		if stopped.Load() {
 			return stoppedErr()
@@ -250,7 +257,11 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 			}
 			return err
 		}
-		if ready.MatchString(pane) && (p.ready == nil || p.ready(prof)) {
+		// at its input prompt and not still drawing: the pane is the same as at
+		// the last look
+		atInput := pane == before && prompt.AtInput(pane)
+		before = pane
+		if (atInput || (ready != nil && ready.MatchString(pane))) && (p.ready == nil || p.ready(prof)) {
 			return nil
 		}
 		now := p.clock()
@@ -558,18 +569,15 @@ func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time
 	}
 }
 
-// readyBelow reports whether ready matches below the last line blocking
+// readyBelow reports whether ready matches, or an input prompt shows, below the last line blocking
 // matches: the agent drew its ready screen after the menu.
 func readyBelow(pane string, blocking, ready *regexp.Regexp) bool {
-	if ready == nil {
-		return false
-	}
 	at := blocking.FindAllStringIndex(pane, -1)
 	if len(at) == 0 {
 		return false
 	}
 	_, below, ok := strings.Cut(pane[at[len(at)-1][1]:], "\n")
-	return ok && ready.MatchString(below)
+	return ok && ((ready != nil && ready.MatchString(below)) || prompt.AtInput(below))
 }
 
 // excerptLines is how much of the pane's foot a menu question shows.

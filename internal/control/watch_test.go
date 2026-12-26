@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 )
 
@@ -197,4 +198,13 @@ func TestWithoutBlockingNothingIsWatched(t *testing.T) {
 		t.Fatal("it watches with nothing to watch for")
 	}
 	assert.Zero(t, a.count())
+}
+
+func TestLaunchIsReadyAtAnInputPromptWhateverTheBannerSaysAndHoweverStaleItsPattern(t *testing.T) {
+	ft := &fakeTerm{panes: []string{"A banner no pattern knows\n──────\n❯\u00a0\n──────\n  some new footer wording\n"}}
+	p := New(ft, WithPollInterval(time.Millisecond))
+	prof := core.Profile{Name: "a", Startup: core.Startup{Command: "x", ReadyPattern: "for shortcuts", ReadyTimeout: 2 * time.Second}}
+	require.NoError(t, p.Launch(context.Background(), prof))
+	prof.Startup.ReadyPattern = ""
+	require.NoError(t, p.Launch(context.Background(), prof))
 }

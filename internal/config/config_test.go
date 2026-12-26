@@ -109,9 +109,6 @@ func TestLoadRejects(t *testing.T) {
 		"no startup command": {map[string]string{
 			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  ready_pattern: r\n  ready_timeout: 1s\n",
 		}, "startup.command"},
-		"no ready pattern": {map[string]string{
-			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_timeout: 1s\n",
-		}, "startup.ready_pattern is required"},
 		"invalid ready pattern": {map[string]string{
 			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: \"(\"\n  ready_timeout: 1s\n",
 		}, "startup.ready_pattern"},
