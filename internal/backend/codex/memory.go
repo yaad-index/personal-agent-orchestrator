@@ -74,7 +74,7 @@ func checkMemoryTarget(p core.Profile, l backend.Launch) error {
 	if p.Unconfined || err != nil || !filepath.IsLocal(rel) || rel == "." || filepath.Clean(l.Memory) != l.Memory || !filepath.IsAbs(l.MemorySource) || strings.ContainsAny(l.Memory, "\n\r\x00") {
 		return errors.New("codex memory requires a writable tag mount inside the agent workdir")
 	}
-	return nil
+	return checkMemorySource(l.MemorySource)
 }
 
 // Native memory runs with the CLI's access. Refuse substituted paths before

@@ -172,3 +172,21 @@ func TestMemoryMountRequiresConfinedConfiguredAgent(t *testing.T) {
 	_, err = (Adapter{}).Command(p, l)
 	require.ErrorContains(t, err, "writable tag mount")
 }
+
+func TestMemoryAdoptionRechecksSource(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	l.Memory = filepath.Join(p.Workdir, "project", "notes")
+	l.MemorySource = t.TempDir()
+	_, err := (Adapter{}).Command(p, l)
+	require.NoError(t, err)
+	require.True(t, memoryMatches(p, l))
+
+	// The private alias and scope still match after a mount writer
+	// substitutes a link for the summary.
+	summary := filepath.Join(l.MemorySource, "memory_summary.md")
+	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "outside"), summary))
+	require.False(t, memoryMatches(p, l))
+	require.NoError(t, os.Remove(summary))
+	require.NoError(t, os.WriteFile(summary, []byte("ordinary memory"), 0600))
+	require.True(t, memoryMatches(p, l))
+}
