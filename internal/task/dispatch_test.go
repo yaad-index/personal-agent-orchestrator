@@ -528,3 +528,45 @@ func TestAConfiguredAgentsFailedOrCanceledTaskIsRetriedThoughItsAssigneeStaysRec
 		})
 	}
 }
+
+func TestTheOperatorDismissesAFailedTaskWhichStaysFailedInTheArchiveAndRetryClearsIt(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	_, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
+	ctx := context.Background()
+	tk := create(t, s, access.Operator, "r")
+
+	_, err := s.Dismiss(ctx, access.Operator, tk.ID)
+	assert.ErrorIs(t, err, ErrBadRequest, "an open task is not dismissed")
+	assert.ErrorContains(t, err, "not failed")
+
+	stored := get(t, s, tk.ID)
+	stored.Status = Failed
+	require.NoError(t, s.Store.Put(FolderArchive, stored))
+
+	_, err = s.Dismiss(ctx, access.Agent("bee"), tk.ID)
+	assert.ErrorIs(t, err, ErrDenied, "the operator's act alone")
+	assert.False(t, get(t, s, tk.ID).Dismissed)
+
+	got, err := s.Dismiss(ctx, access.Operator, tk.ID)
+	require.NoError(t, err)
+	assert.Equal(t, Failed, got.Status, "it stays failed")
+	assert.True(t, got.Dismissed)
+	again, folder, err := s.Store.Get(tk.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FolderArchive, folder)
+	assert.True(t, again.Dismissed, "kept")
+	assert.Equal(t, "dismissed: acknowledged as failed", again.Log[len(again.Log)-1].Text)
+
+	_, err = s.Dismiss(ctx, access.Operator, tk.ID)
+	assert.ErrorContains(t, err, "already dismissed")
+
+	retried, err := s.Retry(ctx, access.Operator, tk.ID)
+	require.NoError(t, err)
+	assert.False(t, retried.Dismissed, "a retried task is no longer dismissed")
+
+	canceled := create(t, s, access.Operator, "r")
+	_, err = s.Cancel(ctx, access.Operator, canceled.ID, "stop")
+	require.NoError(t, err)
+	_, err = s.Dismiss(ctx, access.Operator, canceled.ID)
+	assert.ErrorContains(t, err, "not failed", "cancel covers a task not over; a canceled one is not dismissed")
+}

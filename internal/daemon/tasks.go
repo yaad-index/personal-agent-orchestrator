@@ -99,6 +99,14 @@ func (a taskAPI) Retry(ctx context.Context, id string) (local.TaskJSON, error) {
 	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
+func (a taskAPI) Dismiss(ctx context.Context, id string) (local.TaskJSON, error) {
+	t, err := a.svc.Dismiss(ctx, access.Operator, id)
+	if err != nil {
+		return local.TaskJSON{}, err
+	}
+	return local.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
+}
+
 func (a taskAPI) Comment(ctx context.Context, id, text string) (local.TaskJSON, error) {
 	return entry(a.svc.Comment(ctx, access.Operator, id, text))
 }

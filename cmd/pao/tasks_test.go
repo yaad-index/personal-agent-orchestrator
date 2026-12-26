@@ -194,3 +194,13 @@ func TestTasksShowInterruptedTurn(t *testing.T) {
 	assert.Contains(t, out.String(), "interrupted; check completed work")
 	assert.NotContains(t, out.String(), job.ReportTurn)
 }
+
+func TestTasksDismissAsksForTheTask(t *testing.T) {
+	dismissed := sampleTask
+	dismissed.Status, dismissed.Dismissed, dismissed.Folder = task.Failed, true, "archive"
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, dismissed) })
+	var out bytes.Buffer
+	require.NoError(t, TasksDismissCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
+	assert.Equal(t, "POST /v1/tasks/"+sampleTask.ID+"/dismiss", s.path)
+	assert.Equal(t, sampleTask.ID+" failed, dismissed\n", out.String())
+}

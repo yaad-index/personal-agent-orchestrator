@@ -19,6 +19,7 @@ type TasksCmd struct {
 	Show     TasksShowCmd     `cmd:"" help:"Show one task."`
 	Create   TasksCreateCmd   `cmd:"" help:"Create a task, owned by the operator."`
 	Cancel   TasksCancelCmd   `cmd:"" help:"Cancel a task that is not over."`
+	Dismiss  TasksDismissCmd  `cmd:"" help:"Dismiss a failed task, so it no longer needs attention."`
 	Resume   TasksResumeCmd   `cmd:"" help:"Make a paused task open again, once its owner holds its tags."`
 	Comment  TasksCommentCmd  `cmd:"" help:"Comment on a task that is not over; its assignee is told."`
 	Edit     TasksEditCmd     `cmd:"" help:"Edit a task's title, description, definition of done or how."`
@@ -164,6 +165,30 @@ func (c TasksResumeCmd) run(w io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintf(w, "%s %s\n", t.ID, t.Status)
+	return err
+}
+
+// TasksDismissCmd dismisses a failed task as the operator.
+type TasksDismissCmd struct {
+	NodeFlags
+	ID string `arg:"" help:"The task's id."`
+}
+
+// Run implements tasks dismiss.
+func (c TasksDismissCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksDismissCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	t, err := cl.DismissTask(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s %s, dismissed\n", t.ID, t.Status)
 	return err
 }
 
