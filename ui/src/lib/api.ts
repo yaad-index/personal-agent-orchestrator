@@ -502,6 +502,8 @@ export interface TaskLogEntry {
 
 export interface Task {
   id: string;
+  // a failed task the operator dismissed from needs attention
+  dismissed?: boolean;
   title: string;
   description: string;
   done: string;
@@ -549,6 +551,7 @@ export const tasks = () => call<Task[]>("GET", "/v1/tasks");
 export const getTask = (id: string) => call<Task>("GET", `/v1/tasks/${encodeURIComponent(id)}`);
 export const createTask = (t: NewTask) => call<Task>("POST", "/v1/tasks", t);
 export const resumeTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/resume`);
+export const dismissTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/dismiss`);
 export const retryTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/retry`);
 export const acceptTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/accept`);
 export const promoteTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/promote`);

@@ -10,6 +10,7 @@ pao tasks list
 pao tasks show <id>
 pao tasks cancel <id> --reason "not needed"
 pao tasks resume <id>
+pao tasks dismiss <id>
 pao tasks comment <id> "use the staging bucket"
 pao tasks edit <id> --description "Write it twice."
 pao tasks release <id> --reason "stuck"
@@ -18,6 +19,8 @@ pao tasks priority <id> low
 pao tasks create --draft --description "Look into the flaky backup."
 pao tasks promote <id>
 ```
+
+`pao tasks dismiss` acknowledges a task that failed, so it leaves the UI's Needs attention tab; the task stays failed and can still be retried. `cancel` is for a task that is not over.
 
 Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`, `promote_task`. Every tag a task carries must be one its creator's own access reaches. An agent with a task-admin tag can also ask to make your tasks and triggers (see "An agent that makes your tasks and triggers" below).
 

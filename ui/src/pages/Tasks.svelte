@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, retryTask, bundles, fences, type Task, type Trigger } from "../lib/api";
-  import { terminal, warns, problem, needsAttention, retryable, statusText } from "../lib/tasks";
+  import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, retryTask, dismissTask, bundles, fences, type Task, type Trigger } from "../lib/api";
+  import { terminal, warns, problem, needsAttention, retryable, dismissable, statusText } from "../lib/tasks";
   import { whenText } from "../lib/triggers";
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
@@ -98,6 +98,12 @@
       return `Retrying ${t.title}: it is open and will be handed out again.`;
     });
 
+  const dismiss = (t: Task) =>
+    run("dismiss" + t.id, async () => {
+      await dismissTask(t.id);
+      return `Dismissed ${t.title}: it no longer needs attention.`;
+    });
+
   const resume = (t: Trigger) =>
     run("resume" + t.name, async () => {
       await resumeTrigger(t.name);
@@ -182,7 +188,7 @@
       <p class="text-sm opacity-70">No open tasks.</p>
     {/if}
   {:else if tab === "attention"}
-    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled, are stuck or have gone quiet. Retry puts a failed or canceled task back to open to be handed out again; a stuck one is answered on its page, with a note or by taking it back.</p>
+    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled, are stuck or have gone quiet. Retry puts a failed or canceled task back to open to be handed out again; Dismiss clears a failed task from this list; a stuck one is answered on its page, with a note or by taking it back.</p>
     {#if attention.length === 0}
       <p class="text-sm opacity-70">Nothing needs attention.</p>
     {:else}
@@ -196,6 +202,7 @@
             <span class="ms-auto flex gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={href(t.id)}>Open</a>
               {#if retryable(t.status)}<button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => retry(t)}>{busy === "retry" + t.id ? "Retrying…" : "Retry"}</button>{/if}
+              {#if dismissable(t)}<button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => dismiss(t)}>{busy === "dismiss" + t.id ? "Dismissing…" : "Dismiss"}</button>{/if}
             </span>
           </li>
         {/each}

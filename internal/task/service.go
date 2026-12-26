@@ -767,10 +767,43 @@ func (s *Service) retry(who access.Subject, id string) (Task, error) {
 	}
 	was := t.Status
 	t.Status = Open
+	t.Dismissed = false
 	// A retried run is dispatched afresh, with its attempts counted anew.
 	t.Assignee, t.OneOff, t.Removed, t.Released, t.Transcript, t.Attempts = "", false, false, false, "", 0
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "retried after it was " + string(was)})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
+		return Task{}, err
+	}
+	s.changed()
+	return t, nil
+}
+
+// Dismiss acknowledges a task that failed, the operator's act alone, so it no
+// longer needs attention. The task stays failed and in the archive, and may
+// still be retried. Cancel does not cover it: that is for a task not yet over.
+func (s *Service) Dismiss(ctx context.Context, who access.Subject, id string) (Task, error) {
+	_ = ctx
+	if who.Kind != access.KindOperator {
+		return Task{}, fmt.Errorf("%w: only the operator dismisses a task", ErrDenied)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, _, err := s.Store.Get(id)
+	if err != nil {
+		return Task{}, s.storeError(who, err)
+	}
+	if !s.visible(who, t) {
+		return Task{}, ErrNotFound
+	}
+	if t.Status != Failed {
+		return Task{}, fmt.Errorf("%w: task %s is %s, not failed", ErrBadRequest, t.ID, t.Status)
+	}
+	if t.Dismissed {
+		return Task{}, fmt.Errorf("%w: task %s is already dismissed", ErrBadRequest, t.ID)
+	}
+	t.Dismissed = true
+	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryLog, Text: "dismissed: acknowledged as failed"})
+	if err := s.Store.Put(FolderArchive, t); err != nil {
 		return Task{}, err
 	}
 	s.changed()
