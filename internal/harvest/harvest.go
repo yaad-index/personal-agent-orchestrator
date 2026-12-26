@@ -296,7 +296,7 @@ func (s *Store) copyTree(ctx context.Context, src, dst string, m *Manifest) erro
 			skip(slash, "over limit")
 			return nil
 		}
-		n, err := copyFile(p, target, info)
+		n, _, err := copyFile(p, target, info)
 		if err != nil {
 			return fmt.Errorf("harvest %s: %w", slash, err)
 		}
@@ -307,10 +307,10 @@ func (s *Store) copyTree(ctx context.Context, src, dst string, m *Manifest) erro
 }
 
 // copyFile copies at most the size the file had when it was listed.
-func copyFile(src, dst string, info fs.FileInfo) (int64, error) {
+func copyFile(src, dst string, info fs.FileInfo) (n int64, created bool, err error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer func() { _ = in.Close() }()
 
@@ -320,13 +320,13 @@ func copyFile(src, dst string, info fs.FileInfo) (int64, error) {
 	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	n, err := io.Copy(out, io.LimitReader(in, info.Size()))
+	n, err = io.Copy(out, io.LimitReader(in, info.Size()))
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
-	return n, err
+	return n, true, err
 }
 
 func writeManifest(path string, m Manifest) error {
@@ -567,9 +567,12 @@ func (s *Store) Retain(id, src string) error {
 		return fmt.Errorf("transcript %s is not a regular file", src)
 	}
 	dst := filepath.Join(s.root, id, transcriptFile)
-	n, err := copyFile(src, dst, info)
+	n, created, err := copyFile(src, dst, info)
 	if err != nil {
-		_ = os.Remove(dst)
+		if created {
+			// Only a partial file this call made; one already kept stays.
+			_ = os.Remove(dst)
+		}
 		return err
 	}
 	m.Transcript = &n

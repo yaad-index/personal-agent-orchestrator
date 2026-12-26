@@ -645,3 +645,17 @@ func TestRetainRefusesWhatIsNotARegularFile(t *testing.T) {
 	_, err := s.ReadTranscript(access.Operator, m.ID)
 	assert.ErrorIs(t, err, ErrNotFound)
 }
+
+func TestRetainAgainKeepsTheFirstCopyReadable(t *testing.T) {
+	s, _ := newStore(t, nil)
+	m := harvest(t, s, "rev-3", nil, workdir(t))
+	tr := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(tr, []byte("first\n"), 0o600))
+	require.NoError(t, s.Retain(m.ID, tr))
+
+	assert.Error(t, s.Retain(m.ID, tr), "a second write is rejected")
+
+	got, err := s.ReadTranscript(access.Operator, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "first\n", string(got))
+}
