@@ -1,0 +1,273 @@
+package migrate
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
+)
+
+const recipeText = `description: weekly reports
+profile:
+  backend: claude-code
+  startup:
+    command: claude --model sonnet --allowed-tools {tools}
+    ready_timeout: 60s
+  transcript:
+    format: claude-code
+tags: [reports, extra]
+tools: [Read]
+workdir:
+  files:
+    CLAUDE.md: write the report
+`
+
+type node struct {
+	t      *testing.T
+	root   string
+	config string
+	state  string
+}
+
+func newNode(t *testing.T, cfgExtra string) *node {
+	t.Helper()
+	root := t.TempDir()
+	n := &node{t: t, root: root, config: filepath.Join(root, "pao.yaml"), state: filepath.Join(root, "state")}
+	n.write("pao.yaml", "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  reports: {}\n  extra: {}\n  review: {}\nrecipes_dir: recipes\n"+cfgExtra)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "profiles"), 0o755))
+	return n
+}
+
+func (n *node) write(rel, body string) {
+	n.t.Helper()
+	p := filepath.Join(n.root, rel)
+	require.NoError(n.t, os.MkdirAll(filepath.Dir(p), 0o755))
+	require.NoError(n.t, os.WriteFile(p, []byte(body), 0o600))
+}
+
+func (n *node) read(rel string) string {
+	n.t.Helper()
+	b, err := os.ReadFile(filepath.Join(n.root, rel))
+	require.NoError(n.t, err)
+	return string(b)
+}
+
+func (n *node) exists(rel string) bool {
+	_, err := os.Stat(filepath.Join(n.root, rel))
+	return err == nil
+}
+
+func (n *node) trig(name string, tags []string) {
+	n.t.Helper()
+	tr := trigger.Trigger{Name: name, Owner: "operator", Signal: trigger.Signal{Kind: "time", Weekly: "Sun 07:30"}, State: "active", Created: time.Now().UTC(),
+		Task: trigger.Spec{Title: "Report", Description: "Summarize.", Done: "Posted.", Tags: tags}}
+	b, err := json.Marshal(tr)
+	require.NoError(n.t, err)
+	n.write("state/triggers/"+name+".json", string(b))
+}
+
+func (n *node) put(folder, id string, st task.Status, tags []string) {
+	n.t.Helper()
+	require.NoError(n.t, (&task.Store{Root: filepath.Join(n.state, "tasks")}).Put(folder, task.Task{ID: id, Title: "T", Description: "D", Done: "X", Tags: tags, Owner: "operator", Status: st, Created: time.Now().UTC()}))
+}
+
+func (n *node) manifest(id, agent, recipe string) {
+	n.t.Helper()
+	b, err := json.MarshalIndent(harvest.Manifest{ID: id, Agent: agent, Recipe: recipe, Complete: true, Tags: []string{"reports"}, Time: time.Now().UTC()}, "", "  ")
+	require.NoError(n.t, err)
+	n.write("state/harvest/"+id+"/manifest.json", string(b))
+}
+
+func opts(n *node) Options {
+	return Options{Config: n.config, Now: func() time.Time { return time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC) }}
+}
+
+func TestMigrateConvertsRewritesReindexesAndRollsBack(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	n.trig("weekly-report", []string{"reports"})
+	n.put("open", "t-20261226-100000-aaaaaa", task.Open, []string{"reports"})
+	n.put("archive", "t-20261226-090000-bbbbbb", task.Done, []string{"reports"})
+	n.manifest("h1", "a", "weekly")
+	n.manifest("h2", "weekly-0a1b2c", "")
+	n.manifest("h3", "someone-else", "")
+	origCfg := n.read("pao.yaml")
+
+	// planning writes nothing
+	rep, err := Run(opts(n))
+	require.NoError(t, err)
+	assert.Empty(t, rep.Problems)
+	assert.False(t, rep.Applied)
+	assert.False(t, n.exists("profiles/claude-weekly.yaml"))
+	assert.Equal(t, origCfg, n.read("pao.yaml"))
+
+	o := opts(n)
+	o.Apply = true
+	o.Names = map[string]string{"weekly": "claude-weekly"}
+	rep, err = Run(o)
+	require.NoError(t, err)
+	require.True(t, rep.Applied)
+	assert.Equal(t, []Conversion{{Recipe: "weekly", Profile: "claude-weekly", File: filepath.Join(n.root, "profiles", "claude-weekly.yaml"), Tags: []string{"reports", "extra"}, Action: "create"}}, rep.Conversions)
+
+	// the profile holds the runtime and workdir settings and no tags
+	prof := n.read("profiles/claude-weekly.yaml")
+	assert.Contains(t, prof, "launch_tools:")
+	assert.Contains(t, prof, "CLAUDE.md: write the report")
+	assert.NotContains(t, prof, "tags")
+	// the node loads it
+	cfg, err := config.Load(n.config)
+	require.NoError(t, err, "the converted node loads, without recipes_dir")
+	assert.NotContains(t, n.read("pao.yaml"), "recipes_dir")
+	_ = cfg
+
+	// a trigger and a task now name the profile
+	tr, err := (&trigger.Store{Dir: filepath.Join(n.state, "triggers")}).Get("weekly-report")
+	require.NoError(t, err)
+	assert.Equal(t, "claude-weekly", tr.Task.Profile)
+	got, _, err := (&task.Store{Root: filepath.Join(n.state, "tasks")}).Get("t-20261226-100000-aaaaaa")
+	require.NoError(t, err)
+	assert.Equal(t, "claude-weekly", got.Profile)
+	assert.Equal(t, task.FieldProfile, got.Log[len(got.Log)-1].Field)
+	// what is over stays as it was
+	arch, _, err := (&task.Store{Root: filepath.Join(n.state, "tasks")}).Get("t-20261226-090000-bbbbbb")
+	require.NoError(t, err)
+	assert.Empty(t, arch.Profile)
+	assert.Contains(t, rep.Notes[0], "extra")
+
+	// harvests: the named one and the generated-name one are attributed, the unknown is not
+	assert.Equal(t, 2, rep.Harvests.Attributed)
+	assert.Equal(t, 1, rep.Harvests.Unattributed)
+	var m1, m2, m3 harvest.Manifest
+	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h1/manifest.json")), &m1))
+	assert.Equal(t, "claude-weekly", m1.Recipe)
+	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h2/manifest.json")), &m2))
+	assert.Equal(t, "claude-weekly", m2.Recipe)
+	assert.Equal(t, "weekly-0a1b2c", m2.Agent)
+	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h3/manifest.json")), &m3))
+	assert.Empty(t, m3.Recipe)
+
+	// the recipes directory is out of use, and the map is kept with the backup
+	assert.False(t, n.exists("recipes"))
+	assert.Contains(t, rep.Backup, filepath.Join("state", "migration"))
+	assert.JSONEq(t, `{"weekly":"claude-weekly"}`, mustRead(t, filepath.Join(rep.Backup, mapFile)))
+
+	// rollback puts it all back
+	require.NoError(t, Rollback(rep.Backup))
+	assert.Equal(t, origCfg, n.read("pao.yaml"))
+	assert.False(t, n.exists("profiles/claude-weekly.yaml"))
+	assert.True(t, n.exists("recipes/weekly.yaml"))
+	tr, err = (&trigger.Store{Dir: filepath.Join(n.state, "triggers")}).Get("weekly-report")
+	require.NoError(t, err)
+	assert.Empty(t, tr.Task.Profile)
+	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h1/manifest.json")), &m1))
+	back, _, err := (&task.Store{Root: filepath.Join(n.state, "tasks")}).Get("t-20261226-100000-aaaaaa")
+	require.NoError(t, err)
+	assert.Empty(t, back.Profile)
+}
+
+func mustRead(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	require.NoError(t, err)
+	return string(b)
+}
+
+func TestMigrateReportsCollisionsAndNeverOverwrites(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	n.write("profiles/weekly.yaml", "backend: claude-code\nstartup:\n  command: claude\ntranscript:\n  format: claude-code\n")
+	o := opts(n)
+	o.Apply = true
+	rep, err := Run(o)
+	require.ErrorIs(t, err, ErrBlocked)
+	require.Len(t, rep.Problems, 1)
+	assert.Contains(t, rep.Problems[0], "not overwritten")
+	assert.Contains(t, n.read("profiles/weekly.yaml"), "command: claude\n")
+	assert.True(t, n.exists("recipes/weekly.yaml"))
+
+	// another name resolves it
+	o.Names = map[string]string{"weekly": "weekly-report"}
+	rep, err = Run(o)
+	require.NoError(t, err)
+	assert.Equal(t, "weekly-report", rep.Conversions[0].Profile)
+}
+
+func TestMigrateReusesAnIdenticalProfile(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	_, err := Run(func() Options { o := opts(n); o.Apply = true; return o }())
+	require.NoError(t, err)
+	// the recipes come back, as for a retry on the converted node
+	n.write("state/recipes/weekly.yaml", recipeText)
+	rep, err := Run(opts(n))
+	require.NoError(t, err)
+	assert.Equal(t, "reuse", rep.Conversions[0].Action)
+	assert.Empty(t, rep.Problems)
+}
+
+func TestMigrateNeedsAChoiceWhereTagsMatchSeveralOrNone(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	n.write("recipes/daily.yaml", recipeText)
+	n.trig("many", []string{"reports"})
+	n.trig("none", []string{"review"})
+	rep, err := Run(opts(n))
+	require.NoError(t, err)
+	assert.Len(t, rep.Problems, 2)
+	assert.Contains(t, rep.Problems[0], "several recipes carried its tags: daily, weekly")
+	assert.Contains(t, rep.Problems[1], "no recipe carried its tags")
+
+	o := opts(n)
+	o.Assign = map[string]string{"trigger/many": "daily", "trigger/none": "weekly"}
+	rep, err = Run(o)
+	require.NoError(t, err)
+	assert.Empty(t, rep.Problems)
+}
+
+func TestMigrateRejectsAnUndefinedTagByName(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	n.trig("typo", []string{"reprots"})
+	// the recipe carries "reports" but the trigger misspells it, so nothing matches
+	o := opts(n)
+	o.Assign = map[string]string{"trigger/typo": "weekly"}
+	rep, err := Run(o)
+	require.NoError(t, err)
+	require.Len(t, rep.Problems, 1)
+	assert.Equal(t, `trigger/typo: undefined tag "reprots" in node configuration (did you mean "reports"?)`, rep.Problems[0])
+}
+
+func TestMigrateLetsActiveRunsFinishFirst(t *testing.T) {
+	n := newNode(t, "")
+	n.write("recipes/weekly.yaml", recipeText)
+	n.put("open", "t-20261226-100000-aaaaaa", task.Running, []string{"reports"})
+	o := opts(n)
+	o.Apply = true
+	_, err := Run(o)
+	require.ErrorIs(t, err, ErrBlocked)
+	assert.True(t, n.exists("recipes/weekly.yaml"))
+	assert.False(t, n.exists("profiles/weekly.yaml"))
+}
+
+func TestStaleReferencesAreDiagnosed(t *testing.T) {
+	n := newNode(t, "")
+	_, err := config.Load(n.config)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "recipes_dir")
+	assert.Contains(t, err.Error(), "pao config migrate-recipes")
+
+	n.write("state/triggers/old.json", `{"name":"old","owner":"operator","signal":{"kind":"time","weekly":"Sun 07:30"},"state":"active","created":"2026-12-01T00:00:00Z","task":{"recipe":"weekly","title":"T","description":"D","done":"X","tags":["reports"]}}`)
+	_, err = (&trigger.Store{Dir: filepath.Join(n.state, "triggers")}).Get("old")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `names recipe "weekly"`)
+	assert.Contains(t, err.Error(), "pao config migrate-recipes")
+}

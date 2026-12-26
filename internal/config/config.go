@@ -1898,7 +1898,7 @@ func decodeFile(path string, into any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	if err := dec.Decode(into); err != nil {
-		return fmt.Errorf("%s: %s", path, strings.TrimSpace(err.Error()))
+		return fmt.Errorf("%s: %s", path, staleHint(strings.TrimSpace(err.Error())))
 	}
 	return nil
 }
