@@ -293,6 +293,7 @@ func (p *reducePlan) plan() error {
 	for _, w := range p.creates {
 		after[strings.TrimSuffix(filepath.Base(w.path), ".yaml")] = true
 	}
+	usedTags := map[string]bool{}
 	for i := range p.rep.Reductions {
 		red := &p.rep.Reductions[i]
 		if red.Action == "collision" {
@@ -302,10 +303,15 @@ func (p *reducePlan) plan() error {
 		r, _ := reduce(d, loader.Drivers())
 		// a launch attaches a tag of the profile's name, so the workflow tag
 		// never takes the name of a profile that will exist
+		// nor the tag an earlier reduction of this plan already took
 		tag := red.Profile
-		if after[tag] {
+		if after[tag] || usedTags[tag] {
 			tag += "-workflow"
 		}
+		for n := 2; after[tag] || usedTags[tag]; n++ {
+			tag = fmt.Sprintf("%s-workflow-%d", red.Profile, n)
+		}
+		usedTags[tag] = true
 		red.Tag = tag
 		p.byFormer[red.Profile] = *red
 		b := config.Bundle{LaunchTools: r.tools, Sandbox: r.sandbox}

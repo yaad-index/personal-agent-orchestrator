@@ -195,3 +195,31 @@ workdir:
 	require.NoError(t, yaml.Unmarshal(data, &out))
 	assert.NotContains(t, out, "launch_tools")
 }
+
+func TestTwoWorkflowsNeverShareATag(t *testing.T) {
+	// foo is reduced in place, so its tag becomes foo-workflow, which is also
+	// the name of the other profile's own tag
+	cfg, _ := workflowNode(t, map[string]string{
+		"foo":          workflowProfile("Foo.", "[Read, Grep]"),
+		"foo-workflow": workflowProfile("Other.", "[Read, Edit]"),
+	})
+	rep, err := Workflows(WorkflowOptions{Config: cfg, Apply: true, Names: map[string]string{"foo": "foo", "foo-workflow": "bar"}})
+	require.NoError(t, err)
+	require.Empty(t, rep.Problems)
+	require.Len(t, rep.Reductions, 2)
+	tags := map[string]string{}
+	for _, r := range rep.Reductions {
+		assert.NotContains(t, tags, r.Tag, "one tag per workflow")
+		tags[r.Tag] = r.Profile
+	}
+	loaded, err := config.Load(cfg)
+	require.NoError(t, err)
+	got := loaded.Orchestrator.Tags
+	for tag, profile := range tags {
+		want := []string{"Grep"}
+		if profile == "foo-workflow" {
+			want = []string{"Edit"}
+		}
+		assert.Equal(t, want, got[tag].LaunchTools, "tag %s keeps the tools of %s", tag, profile)
+	}
+}
