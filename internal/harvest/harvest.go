@@ -95,6 +95,9 @@ type Manifest struct {
 	// Changes are what the operator changed in it since the run, oldest
 	// first, so what the run left stays told apart from them.
 	Changes []Change `json:"changes,omitempty"`
+	// Transcript is the size in bytes of the backend's transcript of the
+	// run, kept beside the files for audit; nil where none was kept.
+	Transcript *int64 `json:"transcript,omitempty"`
 }
 
 // The kinds of a change to a harvest.
@@ -539,4 +542,51 @@ func (s *Store) Delete(who access.Subject, id string) error {
 		return err
 	}
 	return os.RemoveAll(filepath.Join(s.root, id))
+}
+
+// transcriptFile is the name a retained transcript has inside its harvest,
+// next to files/ and not in it, so it is never restored or seeded into a
+// workdir.
+const transcriptFile = "transcript"
+
+// Retain copies the regular file src, a run's transcript, into harvest id for
+// audit and records its size in the manifest. A src that is missing or is not
+// a regular file is an error: the caller says what was not kept.
+func (s *Store) Retain(id, src string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.load(id)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("transcript %s is not a regular file", src)
+	}
+	dst := filepath.Join(s.root, id, transcriptFile)
+	n, err := copyFile(src, dst, info)
+	if err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	m.Transcript = &n
+	return writeManifest(filepath.Join(s.root, id, "manifest.json"), m)
+}
+
+// ReadTranscript returns the transcript kept with harvest id if who may read
+// the harvest; ErrNotFound where none was kept.
+func (s *Store) ReadTranscript(who access.Subject, id string) ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	m, err := s.get(who, id)
+	if err != nil {
+		return nil, err
+	}
+	if m.Transcript == nil {
+		return nil, ErrNotFound
+	}
+	return os.ReadFile(filepath.Join(s.root, id, transcriptFile))
 }

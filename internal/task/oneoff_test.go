@@ -27,6 +27,7 @@ type fakeOneOffs struct {
 	killErr   error
 	gone      bool
 	forgot    []string
+	retained  []string
 	forgetErr error
 	block     chan struct{}
 	n         int
@@ -80,9 +81,12 @@ func (f *fakeOneOffs) Forget(agent, transcript string) error {
 	f.forgot = append(f.forgot, agent+" "+transcript)
 	return f.forgetErr
 }
-func (f *fakeOneOffs) Kill(_ context.Context, owner access.Subject, agent string) (string, bool, error) {
+func (f *fakeOneOffs) Kill(_ context.Context, owner access.Subject, agent, transcript string) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if transcript != "" {
+		f.retained = append(f.retained, transcript)
+	}
 	if f.killErr != nil {
 		return "", false, f.killErr
 	}
@@ -339,7 +343,7 @@ func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {
 		_, killed := o.snapshot()
 		assert.Equal(t, []string{"agent:boss writer-a"}, killed, "%s: killed with the owner as requester", end)
 		got := get(t, s, tk.ID)
-		assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1", got.Log[len(got.Log)-1].Text, end)
+		assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1; its transcript is kept with it for audit", got.Log[len(got.Log)-1].Text, end)
 		for range 3 {
 			d.Pass(context.Background())
 		}

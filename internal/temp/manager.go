@@ -237,6 +237,10 @@ type KillRequest struct {
 	// NoCollect, which deletes a temporary workdir: a temporary agent, running
 	// or left, is refused before anything is stopped or removed.
 	EndOnly bool
+	// Transcript is the path of the backend's transcript of the run. When set,
+	// it is copied into the harvest for audit, before the workdir and any
+	// private home go; a copy that fails is logged and does not stop the kill.
+	Transcript string
 }
 
 // KillResult is what a kill produced.
@@ -798,6 +802,13 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 			return KillResult{}, fmt.Errorf("harvest %q (its workdir and registration are kept, so the kill can be retried): %w", req.Name, err)
 		}
 		res.Harvest, res.WorkdirKept = manifest, !manifest.Complete
+		if req.Transcript != "" {
+			if err := m.Harvests.Retain(manifest.ID, req.Transcript); err != nil {
+				slog.Warn("the transcript of an ended agent could not be kept with its harvest", "agent", req.Name, "harvest", manifest.ID, "error", err)
+			} else if kept, gerr := m.Harvests.Get(access.Operator, manifest.ID); gerr == nil {
+				res.Harvest = kept
+			}
+		}
 	}
 	if !res.WorkdirKept {
 		if err := m.Workdirs.Remove(req.Name); err != nil {
