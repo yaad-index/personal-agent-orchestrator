@@ -63,6 +63,9 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	if err := t.Validate(); err != nil {
 		return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
+	if err := s.checkDefined(t.Tags); err != nil {
+		return Task{}, err
+	}
 	if tag, ok := s.unheld(access.Operator, t.Tags); ok {
 		return Task{}, fmt.Errorf("%w: the operator does not hold tag %q", ErrBadRequest, tag)
 	}

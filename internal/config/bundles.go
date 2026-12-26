@@ -480,6 +480,18 @@ func (o Orchestrator) SSHHosts(tags []string) []string {
 // (ADR-0071 point 1). A tag nothing defines is not one.
 func (o Orchestrator) TaskAdmin(tag string) bool { return o.Tags[tag].TaskAdmin }
 
+// UndefinedTag returns the first of tags the tags registry does not define,
+// and whether there is one (ADR-0136). Only the registry defines a tag: an
+// agent, a profile or a trigger that names one does not.
+func (o Orchestrator) UndefinedTag(tags []string) (string, bool) {
+	for _, tag := range tags {
+		if _, ok := o.Tags[tag]; !ok {
+			return tag, true
+		}
+	}
+	return "", false
+}
+
 // BundlesOf are the tags whose bundles carry the tool, sorted.
 func (o Orchestrator) BundlesOf(tool string) []string {
 	var out []string

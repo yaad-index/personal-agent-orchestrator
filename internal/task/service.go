@@ -75,6 +75,10 @@ type Service struct {
 	// TaskAdmin says whether a tag's bundle marks it a task-admin tag, read
 	// afresh (ADR-0071 point 1). Nil marks none.
 	TaskAdmin func(tag string) bool
+	// Undefined returns a tag among tags that the node configuration's tags
+	// registry does not define, read afresh (ADR-0136). Nil defines every
+	// tag.
+	Undefined func(tags []string) (string, bool)
 	// Priorities gives the node's task priorities (ADR-0113), read at each
 	// use so a reload is seen (ADR-0120 point 4); nil or empty is
 	// DefaultPriorities.
@@ -151,6 +155,9 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	if err := t.Validate(); err != nil {
 		return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+	}
+	if err := s.checkDefined(t.Tags); err != nil {
+		return Task{}, err
 	}
 	if err := s.secretFits(t); err != nil {
 		return Task{}, err
@@ -305,6 +312,24 @@ func (s *Service) AdminTag(tags []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// UndefinedTag returns a tag among tags that the tags registry does not
+// define, and whether there is one: a task may carry only registered tags, or
+// no agent could ever hold them (ADR-0136).
+func (s *Service) UndefinedTag(tags []string) (string, bool) {
+	if s.Undefined == nil {
+		return "", false
+	}
+	return s.Undefined(tags)
+}
+
+// checkDefined refuses tags the registry does not define, naming the first.
+func (s *Service) checkDefined(tags []string) error {
+	if tag, ok := s.UndefinedTag(tags); ok {
+		return fmt.Errorf("%w: undefined tag %q in node configuration", ErrBadRequest, tag)
+	}
+	return nil
 }
 
 // approve asks the gate about an agent's request. The operator is not asked,

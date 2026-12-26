@@ -205,3 +205,45 @@ func TestOnlyAnAgentIsATaskAdmin(t *testing.T) {
 	_, err = s.Cancel(ctx, access.Subject{Name: "boss"}, over.ID, "")
 	assert.ErrorIs(t, err, ErrNotFound)
 }
+
+// TestATaskMayCarryOnlyTagsTheRegistryDefines pins ADR-0136: creating,
+// promoting and dispatching refuse or hold a task by the tag the registry
+// does not define, named.
+func TestATaskMayCarryOnlyTagsTheRegistryDefines(t *testing.T) {
+	s, _ := adminService(t)
+	ctx := context.Background()
+	defined := map[string]bool{"r": true}
+	s.Undefined = func(tags []string) (string, bool) {
+		for _, tag := range tags {
+			if !defined[tag] {
+				return tag, true
+			}
+		}
+		return "", false
+	}
+	_, err := s.Create(ctx, access.Operator, newTask("rr"))
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `undefined tag "rr" in node configuration`)
+	all, err := s.Store.List()
+	require.NoError(t, err)
+	assert.Empty(t, all)
+
+	// a draft is checked as it is made, and again when promoted
+	draft := draftOf(t, s, access.Operator, newTask("r"))
+	delete(defined, "r")
+	_, err = s.Promote(ctx, access.Operator, draft.ID)
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `undefined tag "r" in node configuration`)
+	assert.Equal(t, Draft, get(t, s, draft.ID).Status)
+}
+
+func TestADispatchHoldsATaskWhoseTagTheRegistryNoLongerDefines(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
+	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
+	tk := create(t, s, access.Operator, "r")
+	s.Undefined = func(tags []string) (string, bool) { return "r", true }
+	d.Pass(context.Background())
+	got := get(t, s, tk.ID)
+	assert.Empty(t, got.Assignee)
+	assert.Equal(t, `waiting: undefined tag "r" in node configuration`, got.Log[len(got.Log)-1].Text)
+}
