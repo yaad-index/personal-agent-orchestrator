@@ -251,6 +251,11 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, recipe string, owne
 		// Not a failure, not an attempt and no backoff: the task stays open and
 		// is tried again on the next pass, in its place in line (#864).
 		refused = true
+		// Launch diagnostics include a new worker name on every pass.
+		// Give wait only the stable conflict so it can recognize a repeat.
+		if held, ok := errors.AsType[*core.MountHeld](err); ok {
+			err = held
+		}
 		d.wait(id, fmt.Sprintf("a one-off from recipe %s cannot start yet: %v", recipe, err))
 		return
 	}

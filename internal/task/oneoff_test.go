@@ -1040,3 +1040,32 @@ func TestTaskOutputChannelRequiresDedicatedWorker(t *testing.T) {
 	require.Equal(t, []string{"operator writer -> writer-a on updates"}, spawned)
 	require.Empty(t, fleet.sent("shared"))
 }
+
+func TestMountWaitIgnoresFreshWorkerNames(t *testing.T) {
+	o := &fakeOneOffs{recipes: []Recipe{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
+	job := create(t, s, access.Operator, "r")
+	start := len(job.Log)
+	for i, block := range []core.MountHeld{
+		{Folder: "/data", Holder: "first"},
+		{Folder: "/data", Holder: "second"},
+		{Folder: "/other", Holder: "second"},
+	} {
+		for n := range 5 {
+			o.spawnErr = fmt.Errorf("start writer-%d: %w, agent writer-%d waits until it lets go", n, &block, n)
+			d.Pass(t.Context())
+			d.Wait()
+		}
+		got := get(t, s, job.ID)
+		require.Len(t, got.Log, start+i+1)
+		require.Contains(t, last(got).Text, block.Error())
+		require.NotContains(t, last(got).Text, "writer-")
+		require.Zero(t, got.Attempts)
+	}
+	o.spawnErr = nil
+	d.Pass(t.Context())
+	d.Wait()
+	got := get(t, s, job.ID)
+	require.Equal(t, Assigned, got.Status)
+	require.Len(t, got.Log, start+4)
+}
