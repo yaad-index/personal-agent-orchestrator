@@ -803,6 +803,7 @@ func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
 	passUntil(t, d, func() bool { return len(o.order()) >= 2 })
 	assert.ElementsMatch(t, []string{"alpha", "beta"}, o.order())
 	close(o.release)
+	d.Wait()
 }
 
 func TestTaskOutputChannelRequiresDedicatedWorker(t *testing.T) {
