@@ -783,6 +783,9 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	grant := local.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "temp"}
 	_, err := n.client.AddGrant(ctx, grant)
 	require.NoError(t, err)
+	// The one-off also carries the tag of its profile's name.
+	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "fake"})
+	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second)
 	id, err := task.NewID(now)
 	require.NoError(t, err)
