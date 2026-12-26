@@ -87,6 +87,51 @@ func (f Folder) clean(ctx context.Context, top string) error {
 	return nil
 }
 
+// protect refuses a move to commit when it would overwrite a file the working
+// tree holds but git does not track (an ignored or untracked setting or
+// secret) because the commit tracks that path. Nothing is changed.
+func (f Folder) protect(ctx context.Context, top, commit string) error {
+	local, err := f.git(ctx, top, "ls-files", "-z", "--others", "--exclude-standard", "--ignored")
+	if err != nil {
+		return err
+	}
+	ign, err := f.git(ctx, top, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return err
+	}
+	held := map[string]bool{}
+	for _, l := range []string{local, ign} {
+		for _, p := range strings.Split(l, "\x00") {
+			if p != "" {
+				held[p] = true
+			}
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	tracked, err := f.git(ctx, top, "ls-tree", "-r", "-z", "--name-only", commit)
+	if err != nil {
+		return err
+	}
+	var clash []string
+	for _, p := range strings.Split(tracked, "\x00") {
+		if p == "" {
+			continue
+		}
+		for q := p; q != "." && q != "/" && q != ""; q = filepath.Dir(q) {
+			if held[q] {
+				clash = append(clash, q)
+				break
+			}
+		}
+	}
+	if len(clash) > 0 {
+		return fmt.Errorf("commit %s tracks files the folder holds untracked or ignored; move or remove them first (nothing was changed):\n%s", short(commit), strings.Join(clash, "\n"))
+	}
+	return nil
+}
+
 // validate checks the configuration at commit in a scratch worktree. Files
 // git does not track (an untracked or ignored secret) are not in it.
 func (f Folder) validate(ctx context.Context, top, rel, commit string) error {
@@ -159,10 +204,30 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if err := f.validate(ctx, top, rel, target); err != nil {
 		return Result{}, err
 	}
+	// The local branch must be able to fast-forward to the validated target
+	// before anything changes: a local commit the remote lacks would otherwise
+	// stay live, or a switch be left behind by a failed merge.
+	hasLocal := cur == branch
+	if !hasLocal {
+		_, err := f.git(ctx, top, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
+		hasLocal = err == nil
+	}
+	if hasLocal {
+		base := "refs/heads/" + branch
+		if cur == branch {
+			base = "HEAD"
+		}
+		if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", base, target); err != nil {
+			return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s (local commits it does not have?); nothing was changed: %w", remote, branch, err)
+		}
+	}
+	if err := f.protect(ctx, top, target); err != nil {
+		return Result{}, err
+	}
 	if cur != branch {
 		// Leaving a pin or another branch: only to a branch that is, or can
 		// track, the remote's.
-		if _, err := f.git(ctx, top, "rev-parse", "--verify", "-q", "refs/heads/"+branch); err == nil {
+		if hasLocal {
 			if _, err := f.git(ctx, top, "switch", branch); err != nil {
 				return Result{}, err
 			}
@@ -171,11 +236,14 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 		}
 	}
 	if _, err := f.git(ctx, top, "merge", "--ff-only", target); err != nil {
-		return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s (local commits it does not have?): %w", remote, branch, err)
+		return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s: %w", remote, branch, err)
 	}
 	now, _, err := f.head(ctx, top)
 	if err != nil {
 		return Result{}, err
+	}
+	if now != target {
+		return Result{}, fmt.Errorf("the folder is at %s, not the validated %s", short(now), short(target))
 	}
 	return Result{Previous: prev, Current: now, Changed: prev != now, Branch: branch}, nil
 }
@@ -203,6 +271,9 @@ func (f Folder) Rollback(ctx context.Context, ref string) (Result, error) {
 		return Result{}, err
 	}
 	if err := f.validate(ctx, top, rel, target); err != nil {
+		return Result{}, err
+	}
+	if err := f.protect(ctx, top, target); err != nil {
 		return Result{}, err
 	}
 	if _, err := f.git(ctx, top, "checkout", "--detach", target); err != nil {

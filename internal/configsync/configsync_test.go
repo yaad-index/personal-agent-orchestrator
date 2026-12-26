@@ -117,3 +117,49 @@ func TestRollbackRefusesInvalidAndBadRefs(t *testing.T) {
 	_, err = f.Rollback(context.Background(), "--output=x")
 	require.ErrorContains(t, err, "not a ref")
 }
+
+func TestSyncRefusesLocalCommitsAndKeepsPin(t *testing.T) {
+	origin, clone, f := setup(t)
+	good := run(t, clone, "rev-parse", "HEAD")
+	// A local commit the remote lacks, and a remote commit that is good.
+	bad := commit(t, clone, "bad-local")
+	commit(t, origin, "good2")
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "cannot fast-forward")
+	assert.Equal(t, bad, run(t, clone, "rev-parse", "HEAD"))
+
+	// Pinned to a good commit with main holding the local commit: the pin and
+	// tree stay put on refusal.
+	run(t, clone, "checkout", "-q", "--detach", good)
+	_, err = f.Sync(context.Background(), "", "main")
+	require.ErrorContains(t, err, "nothing was changed")
+	assert.Equal(t, good, run(t, clone, "rev-parse", "HEAD"))
+	assert.Empty(t, run(t, clone, "branch", "--show-current"))
+}
+
+func TestMovesRefuseToOverwriteIgnoredFiles(t *testing.T) {
+	origin, clone, f := setup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(origin, ".gitignore"), []byte("notes\n"), 0o600))
+	commit(t, origin, "good2")
+	_, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "notes"), []byte("secret"), 0o600))
+
+	// Roll back to a commit before the ignore rule, then make one that tracks notes.
+	require.NoError(t, os.WriteFile(filepath.Join(origin, "notes"), []byte("tracked"), 0o600))
+	run(t, origin, "add", "-f", "notes")
+	tracked := commit(t, origin, "good3")
+	head := run(t, clone, "rev-parse", "HEAD")
+	_, err = f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "notes")
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+	b, _ := os.ReadFile(filepath.Join(clone, "notes"))
+	assert.Equal(t, "secret", string(b))
+
+	run(t, clone, "fetch", "-q")
+	_, err = f.Rollback(context.Background(), tracked)
+	require.ErrorContains(t, err, "notes")
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+	b, _ = os.ReadFile(filepath.Join(clone, "notes"))
+	assert.Equal(t, "secret", string(b))
+}
