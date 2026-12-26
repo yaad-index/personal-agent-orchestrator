@@ -49,7 +49,7 @@ func locate(format string, p core.Profile) (string, bool) {
 	return "", false
 }
 
-func TestParseAValidRecipe(t *testing.T) {
+func TestParseAValidProfile(t *testing.T) {
 	r, err := parse(t, validRecipe)
 	require.NoError(t, err)
 	assert.Equal(t, "researcher", r.Name)
@@ -69,7 +69,7 @@ func TestInstantiateFillsNameWorkdirAndTranscript(t *testing.T) {
 
 	assert.Equal(t, "tmp-a", p.Name)
 	assert.True(t, p.Provisioned)
-	assert.False(t, r.Profile.Provisioned)
+	assert.False(t, r.Provisioned)
 	assert.Equal(t, "/srv/pao/temp/tmp-a", p.Workdir)
 	assert.Equal(t, "/srv/pao/temp/tmp-a/.transcripts", p.Transcript.Path, "an empty transcript path is derived from the workdir by the backend")
 	assert.Equal(t, "run-agent --name 'tmp-a' --allow 'Read,Grep' --dir '/srv/pao/temp/tmp-a'", p.Startup.Command)
@@ -91,7 +91,7 @@ func TestInstantiateCarriesTheInheritListWithoutSharingIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"settings", "memory"}, p.Inherit)
 	p.Inherit[0] = "mutated"
-	assert.Equal(t, []string{"settings", "memory"}, r.Profile.Inherit)
+	assert.Equal(t, []string{"settings", "memory"}, r.Inherit)
 }
 
 func sh(t *testing.T, command string) string {
@@ -164,7 +164,7 @@ func TestInstantiateHoldsTheProfileToTheUsualRules(t *testing.T) {
 	require.NoError(t, err)
 	_, err = r.Instantiate("Bad Name", "/w", locate)
 	assert.Error(t, err, "an invalid agent name")
-	r.Profile.Startup.ReadyPattern = "("
+	r.Startup.ReadyPattern = "("
 	_, err = r.Instantiate("ok", "/w", locate)
 	assert.Error(t, err, "an invalid ready pattern")
 }
@@ -265,7 +265,7 @@ func TestInstantiateDoesNotShareLevelsWithTheRecipe(t *testing.T) {
 	for k := range p.Levels {
 		p.Levels[k] = 9
 	}
-	for _, v := range r.Profile.Levels {
+	for _, v := range r.Levels {
 		assert.NotEqual(t, 9, v)
 	}
 }
@@ -324,7 +324,7 @@ func TestALaunchProfileCarriesACompactPolicyForItsSpawns(t *testing.T) {
 func TestALaunchProfilesInstructionsFileIsInsideItsWorkdir(t *testing.T) {
 	r, err := parse(t, strings.Replace(validRecipe, "backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1))
 	require.NoError(t, err)
-	assert.Equal(t, "CLAUDE.md", r.Profile.Instructions)
+	assert.Equal(t, "CLAUDE.md", r.Instructions)
 	_, err = parse(t, strings.Replace(validRecipe, "backend: claude-code\n", "backend: claude-code\ninstructions: ../CLAUDE.md\n", 1))
 	assert.ErrorContains(t, err, "must be a file inside the working directory")
 }

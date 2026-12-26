@@ -63,7 +63,7 @@ func backendsOf(reg *registry.Registry, files templateLister, m *temp.Manager) f
 			} else {
 				for _, n := range set.Names() {
 					r, _ := set.Get(n)
-					get(r.Profile.Backend).LaunchProfiles = append(get(r.Profile.Backend).LaunchProfiles, n)
+					get(r.Backend).LaunchProfiles = append(get(r.Backend).LaunchProfiles, n)
 				}
 			}
 		}

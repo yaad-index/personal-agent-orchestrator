@@ -73,8 +73,8 @@ func (r Definition) Instantiate(name, workdir string, locate Locator) (core.Prof
 	p.LaunchTools = nil
 	p.ShareLogin = false
 	p.Levels = maps.Clone(r.Levels)
-	p.Inherit = slices.Clone(r.Profile.Inherit)
-	p.Tools = r.Profile.Tools.Clone()
+	p.Inherit = slices.Clone(r.Inherit)
+	p.Tools = r.Tools.Clone()
 
 	p.TemplateName = r.Name
 	p.Fresh = core.WorkdirSource{}
@@ -119,7 +119,7 @@ func (r Definition) Check() error {
 	if err := config.CheckTemplate(r.Profile); err != nil {
 		return fmt.Errorf("profile: %w", err)
 	}
-	for _, s := range []string{r.Profile.Startup.Command, r.Transcript.Path} {
+	for _, s := range []string{r.Startup.Command, r.Transcript.Path} {
 		for _, m := range placeholders(s) {
 			switch word := s[m[2]:m[3]]; word {
 			case "model", "name", "workdir", "tools":
