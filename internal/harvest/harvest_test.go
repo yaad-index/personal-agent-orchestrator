@@ -2,6 +2,7 @@ package harvest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -672,14 +673,14 @@ func TestHarvestProfileAndHistoricalLineage(t *testing.T) {
 
 	// A historical name and even a matching generated name cannot override
 	// an explicit origin. Migration can assign a different profile.
-	m.Profile, m.Recipe = "", "writer"
+	m.Profile, m.LegacyOrigin = "", "writer"
 	require.NoError(t, writeManifest(path, m))
 	ms, err := s.Lineage(access.Operator, "writer")
 	require.NoError(t, err)
 	assert.Empty(t, ms)
 	old, err := s.Get(access.Operator, m.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "writer", old.Recipe)
+	assert.Equal(t, "writer", old.LegacyOrigin)
 	old.Profile = "editor"
 	require.NoError(t, writeManifest(path, old))
 	ms, err = s.Lineage(access.Operator, "editor")
@@ -689,4 +690,17 @@ func TestHarvestProfileAndHistoricalLineage(t *testing.T) {
 	assert.Equal(t, m.Agent, ms[0].Agent)
 	assert.False(t, ms[0].InLineage("writer"))
 	assert.True(t, ms[0].InLineage("editor"))
+}
+
+func TestHistoricalOriginIsReadWithoutReintroducingTheOldAPIField(t *testing.T) {
+	var m Manifest
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"h","recipe":"old","agent":"writer-123abc"}`), &m))
+	assert.Equal(t, "old", m.LegacyOrigin)
+	assert.False(t, m.InLineage("writer"))
+	data, err := json.Marshal(m)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), `"recipe"`)
+	var restored Manifest
+	require.NoError(t, json.Unmarshal(data, &restored))
+	assert.Equal(t, m, restored)
 }

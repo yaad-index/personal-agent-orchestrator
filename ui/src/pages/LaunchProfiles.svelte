@@ -38,13 +38,15 @@
   {:else if list}
     <table class="trim">
       <thead>
-        <tr><th>Profile</th><th>Backend</th><th>Description</th></tr>
+        <tr><th>Profile</th><th>Backend</th><th>Model</th><th>Account</th><th>Description</th></tr>
       </thead>
       <tbody>
         {#each list as r (r.name)}
           <tr>
             <td><a href={"#/launch-profiles/" + encodeURIComponent(r.name)}>{r.name}</a></td>
             <td>{r.backend}</td>
+            <td>{r.model || "default"}</td>
+            <td>{r.account || "—"}</td>
             <td class="muted">{r.description}</td>
           </tr>
         {/each}

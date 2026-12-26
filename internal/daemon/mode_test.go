@@ -199,7 +199,7 @@ func TestATemporaryAgentInAutoWorksInItsOwnWorkdirUnasked(t *testing.T) {
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"temp": {Mode: core.ModeAuto}}
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempRecipe(script, "fake", "READY>", "claude-code")), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempProfileYAML(script, "fake", "READY>", "claude-code")), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 	}, confine)
 	ctx := context.Background()

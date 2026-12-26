@@ -17,12 +17,12 @@ import (
 )
 
 // writerYAML is a profile whose agents read CLAUDE.md as their instructions.
-var writerYAML = strings.Replace(strings.Replace(recipeYAML, "name: researcher", "name: writer", 1),
+var writerYAML = strings.Replace(strings.Replace(launchYAML, "name: researcher", "name: writer", 1),
 	"backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1)
 
 func seedEnv(t *testing.T, opts ...func(*env)) *env {
 	t.Helper()
-	return newEnv(t, map[string]string{"writer": writerYAML, "researcher": recipeYAML}, opts...)
+	return newEnv(t, map[string]string{"writer": writerYAML, "researcher": launchYAML}, opts...)
 }
 
 func seedFile(t *testing.T, root, rel, content string, mode os.FileMode) {
@@ -246,7 +246,7 @@ func TestAReadableLegacyHarvestCanSeedByIDWithoutGrantingLineage(t *testing.T) {
 	e.m.Auth = allowAgents{}
 	e.m.Carries = carrying("boss", "research")
 	old := harvestOf(t, e, "writer-123abc", "", map[string]string{"notes": "historical"})
-	old.Recipe = "legacy"
+	old.LegacyOrigin = "legacy"
 	data, err := json.Marshal(old)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(root, old.ID, "manifest.json"), data, 0o600))

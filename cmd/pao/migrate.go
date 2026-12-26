@@ -10,20 +10,20 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/migrate"
 )
 
-// ConfigMigrateRecipesCmd converts a node from recipes to profiles (ADR 0136).
-type ConfigMigrateRecipesCmd struct {
-	Path       string   `arg:"" type:"existingfile" help:"Path to the orchestrator config file."`
-	RecipesDir string   `help:"Where the recipes are, when not where the node had them."`
-	Name       []string `help:"Name a recipe's profile otherwise than the recipe's, as recipe=profile. Repeat for more."`
-	Assign     []string `help:"Choose the profile of a trigger or task that matching by tags left with several or none, as trigger/<name>=<profile> or task/<id>=<profile>. Repeat for more."`
-	Apply      bool     `help:"Write the migration. Without it the migration is only planned and reported."`
-	Rollback   string   `help:"Put the node back as the backup in this directory kept it, instead of migrating." type:"existingdir"`
+// ConfigMigrateProfilesCmd converts a node from sources to profiles (ADR 0136).
+type ConfigMigrateProfilesCmd struct {
+	Path      string   `arg:"" type:"existingfile" help:"Path to the orchestrator config file."`
+	LegacyDir string   `help:"Override the directory containing legacy launch definitions."`
+	Name      []string `help:"Map an old launch name to a profile with source=profile. Repeat for more."`
+	Assign    []string `help:"Choose the profile of a trigger or task that matching by tags left with several or none, as trigger/<name>=<profile> or task/<id>=<profile>. Repeat for more."`
+	Apply     bool     `help:"Write the migration. Without it the migration is only planned and reported."`
+	Rollback  string   `help:"Put the node back as the backup in this directory kept it, instead of migrating." type:"existingdir"`
 }
 
-// Run implements config migrate-recipes.
-func (c ConfigMigrateRecipesCmd) Run() error { return c.run(os.Stdout) }
+// Run implements config migrate-profiles.
+func (c ConfigMigrateProfilesCmd) Run() error { return c.run(os.Stdout) }
 
-func (c ConfigMigrateRecipesCmd) run(w io.Writer) error {
+func (c ConfigMigrateProfilesCmd) run(w io.Writer) error {
 	if c.Rollback != "" {
 		if err := migrate.Rollback(c.Rollback); err != nil {
 			return err
@@ -39,7 +39,7 @@ func (c ConfigMigrateRecipesCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rep, err := migrate.Run(migrate.Options{Config: c.Path, RecipesDir: c.RecipesDir, Names: names, Assign: assign, Apply: c.Apply})
+	rep, err := migrate.Run(migrate.Options{Config: c.Path, LegacyDir: c.LegacyDir, Names: names, Assign: assign, Apply: c.Apply})
 	if rep != nil {
 		if perr := printReport(w, rep, c.Apply); perr != nil {
 			return errors.Join(err, perr)
@@ -63,7 +63,7 @@ func pairs(in []string, flag string) (map[string]string, error) {
 func printReport(w io.Writer, r *migrate.Report, apply bool) error {
 	var b strings.Builder
 	for _, c := range r.Conversions {
-		fmt.Fprintf(&b, "recipe %s -> profile %s (%s)\n", c.Recipe, c.Profile, c.Action)
+		fmt.Fprintf(&b, "source %s -> profile %s (%s)\n", c.Source, c.Profile, c.Action)
 	}
 	for _, x := range r.Rewrites {
 		switch {

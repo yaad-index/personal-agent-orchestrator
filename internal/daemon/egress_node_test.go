@@ -51,7 +51,7 @@ func injectNode(t *testing.T, profile string, optFns ...func(*Options)) *node {
 // point 1: confinement is no condition. The agent runs behind an open egress
 // that puts the secret in, and the value is never written out as a file.
 func TestATaskWithASecretToInjectRunsAndIsNeverWrittenOut(t *testing.T) {
-	n := injectNode(t, goodRecipe("fake"))
+	n := injectNode(t, goodProfileYAML("fake"))
 	ctx := context.Background()
 	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "confined.sh")
 	require.NoError(t, os.WriteFile(script, []byte(confinedAgent), 0o700))
-	profile := strings.Replace(goodRecipe("fake"), "sh @@SCRIPT@@", "sh "+script, 1)
+	profile := strings.Replace(goodProfileYAML("fake"), "sh @@SCRIPT@@", "sh "+script, 1)
 	n := injectNode(t, profile, func(o *Options) { o.Self = bin })
 	require.FileExists(t, filepath.Join(n.stateDir, grantsFile), "the file the agent must not see is there to hide")
 	other := filepath.Join(n.stateDir, "inbox", "other")

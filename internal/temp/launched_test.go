@@ -24,7 +24,7 @@ func restart(t *testing.T, e *env, b *Book, live ...string) {
 }
 
 func TestAStoppedAgentTheOperatorLaunchedIsTakenBackStoppedWithItsHome(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	p := e.spawn(t, "tmp-a")
 	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "notes.md"), []byte("kept"), 0o600))
@@ -47,7 +47,7 @@ func TestAStoppedAgentTheOperatorLaunchedIsTakenBackStoppedWithItsHome(t *testin
 }
 
 func TestATasksOneOffWhoseSessionIsGoneIsStillReclaimed(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator, OneOff: true})
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestATasksOneOffWhoseSessionIsGoneIsStillReclaimed(t *testing.T) {
 }
 
 func TestRestoreStoppedLeavesALiveOneToAdoptionAndOneWithNoHomeAlone(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	e.spawn(t, "tmp-live")
 	gone := e.spawn(t, "tmp-gone")
@@ -78,7 +78,7 @@ func TestRestoreStoppedLeavesALiveOneToAdoptionAndOneWithNoHomeAlone(t *testing.
 }
 
 func TestRestoreStoppedSkipsAnAgentAlreadyTakenBack(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	e.spawn(t, "tmp-a")
 	restart(t, e, b)
@@ -90,7 +90,7 @@ func TestRestoreStoppedSkipsAnAgentAlreadyTakenBack(t *testing.T) {
 }
 
 func TestCollectHarvestsAStoppedAgentAndLeavesItAsItIs(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
 	p := e.spawn(t, "tmp-a")
 	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "result.txt"), []byte("the answer"), 0o600))
@@ -112,7 +112,7 @@ func TestCollectHarvestsAStoppedAgentAndLeavesItAsItIs(t *testing.T) {
 }
 
 func TestCollectIsTheOperatorsAlone(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "tmp-a")
 	e.m.Sessions = liveSessions()
 
@@ -123,7 +123,7 @@ func TestCollectIsTheOperatorsAlone(t *testing.T) {
 }
 
 func TestCollectRefusesARunningAgentAOneOffAndAnUnknownName(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": recipeYAML})
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "tmp-run")
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-task", Requester: access.Operator, OneOff: true})
 	require.NoError(t, err)

@@ -12,7 +12,7 @@ import (
 )
 
 func TestOneLaunchProfileIsReadByTheOperator(t *testing.T) {
-	want := LaunchProfileDetailJSON{Name: "researcher", Backend: "claude-code", Tools: []string{}, Tags: []LaunchProfileTagJSON{}, Agents: []string{"r-1"},
+	want := LaunchProfileDetailJSON{Name: "researcher", Backend: "claude-code", Tools: []string{}, Agents: []string{"r-1"},
 		Workdir: LaunchProfileWorkdirJSON{Git: &LaunchProfileGitJSON{URL: "https://example.org/r.git", Ref: "main"}, Files: []string{}}}
 	var asked string
 	_, ts := newServer(t, &fakeLayer{}, WithLaunchProfile(func(name string) (LaunchProfileDetailJSON, error) {

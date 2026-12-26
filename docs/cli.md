@@ -27,7 +27,7 @@ refresh and pao does not poll the provider.
 | `pao version` | Print the build version. |
 | `pao run <config>` | Run the node. |
 | `pao config check <config>` | Check the configuration, every template, agent and profile, and every channel's options, as a start would. |
-| `pao config migrate-recipes <config> [--apply] [--name recipe=profile] [--assign trigger/<name>=<profile>] [--rollback <backup>]` | Convert recipes to profiles and cut over ([Migrating recipes](#migrating-recipes)). Plans only without `--apply`. |
+| `pao config migrate-profiles <config> [--apply] [--name source=profile] [--assign trigger/<name>=<profile>] [--rollback <backup>]` | Convert sources to profiles and cut over ([Migrating legacy launches](#migrating-legacy-launches)). Plans only without `--apply`. |
 | `pao config sync <config> [--branch b] [--no-reload]` | For a configuration folder that is a git working tree: fetch, validate the new tip in a scratch checkout, fast-forward the folder to it, and reload the node ([running](running.md#a-configuration-folder-in-git)). |
 | `pao config rollback <ref> <config>` | Validate an older commit, tag or branch, move the folder to it (detached) and reload. |
 | `pao upstream authorize <config> <server>` | Authorize an MCP server whose credential is an OAuth refresh token, once, in a browser. |
@@ -84,22 +84,22 @@ refresh and pao does not poll the provider.
 
 `pao hook` is the backend's gate hook, which pao sets up for each agent. It is not for running by hand. It asks the gate for the agent whose token is in `PAO_AGENT_TOKEN`, so run outside a session pao started it is refused, and setting `PAO_AGENT` does not change who is asking.
 
-## Migrating recipes
+## Migrating legacy launches
 
-ADR 0136 removed recipes: an agent is launched from a named profile and the tags the caller gives. `pao config migrate-recipes` converts a node that still has recipes. Stop the node first, or at least let its active runs finish and harvest. Run it without `--apply` to read the plan:
+Use `pao config migrate-profiles` to convert legacy launch definitions to profiles (ADR 0136). Stop the node after active runs have finished and their work has been harvested. Preview the plan, resolve collisions with `--name` and ambiguous assignments with `--assign`, then repeat the same options with `--apply`.
 
 ```sh
-pao config migrate-recipes pao.yaml
-pao config migrate-recipes pao.yaml --name weekly=claude-weekly --assign trigger/nightly=claude-opus
-pao config migrate-recipes pao.yaml --apply
+pao config migrate-profiles pao.yaml
+pao config migrate-profiles pao.yaml --name weekly=claude-weekly --assign trigger/nightly=claude-opus
+pao config migrate-profiles pao.yaml --name weekly=claude-weekly --assign trigger/nightly=claude-opus --apply
 ```
 
-- Each recipe's effective settings, its account override included, become a profile file in `profiles_dir`. The profile carries the runtime, instructions, workdir source, tools, levels, budget, message prefix and compaction policy, and no tags. A profile of the same name that sets the same is reused. One that sets something else is a collision: it is reported and never overwritten, and `--name recipe=profile` picks another name. Recipes are never merged into one profile, so each keeps its own harvest history.
-- A trigger, and each task still to run or to copy from, that named no profile gets the profile of the one recipe that carried all its tags. Where several recipes matched or none did, the migration stops until `--assign trigger/<name>=<profile>` or `--assign task/<id>=<profile>` chooses. A drafted task is left for you to choose before it is promoted. Tags the matched recipe used to add are listed and not granted; add them after review. Every tag is checked against the tags registry and an undefined one is named, with the nearest registered tag.
-- Each harvest that names a recipe, and each older one whose agent name was generated from one, is attributed to the recipe's profile. Its ID, files, provenance, access limits and seed links are unchanged; a harvest of unknown origin stays unattributed and is still reached by ID.
-- With nothing wrong, `--apply` keeps the originals and the conversion map in `<state_dir>/migration/recipes-<time>/`, writes the profiles and rewrites, removes `recipes_dir` from the config and moves the recipes directory into the backup. Any failure puts the originals back. `--rollback <that directory>` undoes a completed migration.
+- Each source's effective settings, its account override included, become a profile file in `profiles_dir`. The profile carries the runtime, instructions, workdir source, tools, levels, budget, message prefix and compaction policy, and no tags. A profile of the same name that sets the same is reused. One that sets something else is a collision: it is reported and never overwritten, and `--name source=profile` picks another name. Sources are never merged into one profile, so each keeps its own harvest history.
+- A trigger, and each task still to run or to copy from, that named no profile gets the profile of the one source that carried all its tags. Where several sources matched or none did, the migration stops until `--assign trigger/<name>=<profile>` or `--assign task/<id>=<profile>` chooses. A drafted task is left for you to choose before it is promoted. Tags the matched source used to add are listed and not granted; add them after review. Every tag is checked against the tags registry and an undefined one is named, with the nearest registered tag.
+- Each harvest that names a source, and each older one whose agent name was generated from one, is attributed to the source's profile. Its ID, files, provenance, access limits and seed links are unchanged; a harvest of unknown origin stays unattributed and is still reached by ID.
+- With nothing wrong, `--apply` keeps the originals and the conversion map in `<state_dir>/migration/sources-<time>/`, writes the profiles and rewrites, removes the retired directory setting from the config and moves the sources directory into the backup. Any failure puts the originals back. `--rollback <that directory>` undoes a completed migration.
 
-After the cutover a leftover `recipes_dir` setting, or a trigger that still names a recipe, is refused with a message that names this command.
+After the cutover a leftover directory setting, or a trigger that still names a source, is refused with a message that names this command.
 
 ## Chat commands
 

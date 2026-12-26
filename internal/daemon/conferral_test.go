@@ -40,8 +40,8 @@ func TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs(t *testing.T) {
 	carries := carriedTags(reg, func(a string) (task.Task, bool) { t, ok := runs[a]; return t, ok })
 
 	assert.Equal(t, []string{"ha", "alice"}, carries("boss"), "a configured agent: its file's tags")
-	assert.Equal(t, []string{"temp", "ha"}, carries("tmp-a"), "a spawned agent: its profile's and its spawn's")
-	assert.Equal(t, []string{"temp", "ha", "reports"}, carries("one"), "a one-off at work: its profile's and its task's, as it was started")
+	assert.Equal(t, []string{"temp", "ha"}, carries("tmp-a"), "a temporary agent carries its launch tags")
+	assert.Equal(t, []string{"temp", "ha", "reports"}, carries("one"), "the worker's actual tags while it has a task")
 	assert.Empty(t, carries("fresh"), "a one-off before its task: nothing")
 	assert.Empty(t, carries("ghost"))
 
@@ -99,15 +99,7 @@ func TestANodeWithAnAgentsToolGrantDoesNotStartUnconverted(t *testing.T) {
 	assert.Contains(t, err.Error(), "agent:boss holds tool-tag grants ha, which become tags on it")
 }
 
-// TestAOneOffReachesOnlyWhatItsTasksTagsCarry runs ADR-0065 point 8 on a real
-// node: one-offs from a profile that carries ha are given the tools of ha only
-// when their task carries ha, never because their profile does.
-// TestAOneOffReachesWhatItsLaunchProfilesAndTasksTagsCarry pins ADR-0068 point 6, as
-// ADR-0107 amends it, through the node: a one-off carries its profile's tags,
-// which include its task's, the profile carrying the least beside the task is
-// the one chosen, so a task that does not ask for ha runs without it, and a
-// task no profile carries every tag of waits.
-func TestAOneOffReachesWhatItsLaunchProfilesAndTasksTagsCarry(t *testing.T) {
+func TestAOneOffReachesOnlyWhatItsTasksTagsCarry(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	no := false
@@ -115,7 +107,7 @@ func TestAOneOffReachesWhatItsLaunchProfilesAndTasksTagsCarry(t *testing.T) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		for _, name := range []string{"bare", "fake"} {
-			body := strings.Replace(goodRecipe(name), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+			body := strings.Replace(goodProfileYAML(name), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 			require.NoError(t, os.WriteFile(filepath.Join(rdir, name+".yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		}
 		cfg.Orchestrator.ProfilesDir = rdir

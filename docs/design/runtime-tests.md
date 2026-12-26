@@ -8,7 +8,7 @@ is needed for this group.
 ```sh
 go test -race -count=1 ./internal/backend/builtin
 go test -race -count=1 -v \
-  -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestProvisionedDriverSettings|TestRecipeMasks|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
+  -run 'TestRuntimeConformance|TestRuntimeLaunchAndAdoption|TestProvisionedDriverSettings|TestProvisionedMasks|TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested' \
   ./internal/daemon ./internal/egress ./cmd/pao
 ```
 
@@ -17,12 +17,12 @@ A successful gate test alone leaves the session lifecycle untested.
 
 - The [driver settings tests](../../internal/egress/plane_test.go) launch
   a shell probe through PAO's confinement command in a provisioned workdir.
-  A driver that supplies project settings for a recipe requires a read-only
+  A driver that supplies project settings for a profile requires a read-only
   mount over its settings directory, even when the source provides files
   there. Instructions and ordinary workspace writes remain available.
   The node refuses to use the fallback command without confinement.
   Linux user namespaces are required for the mount check. The probe covers
-  the daemon contract only. The offline native recipe test checks the mounted policy,
+  the daemon contract only. The offline native profile test checks the mounted policy,
   project settings and skills with a synthetic login. It does not exercise
   a billed turn.
 - The [mixed node](../../internal/daemon/conformance_test.go) uses real
@@ -374,7 +374,7 @@ reported ChatGPT authentication after cleanup.
 
 This proves reuse during one valid session. It does not establish a
 30-day login interval, refresh across expiry, plan accounting, or PAO
-recipe support. Read-only mounts expose credentials to processes that
+profile support. Read-only mounts expose credentials to processes that
 can read them. Do not use this experiment as a credential distribution
 design for untrusted agents.
 
@@ -808,7 +808,7 @@ native CLI. The probe refuses to overlay an existing administrator policy.
 ```sh
 PAO_TEST_CODEX_BIN=/absolute/path/to/native/codex \
   go test -race -count=3 -tags contract,spike -v \
-  -run '^TestNativeRecipeSettings$' ./internal/egress
+  -run '^TestNativeLaunchProfileSettings$' ./internal/egress
 ```
 
 The test takes the Codex adapter's project settings for an assigned home
@@ -819,7 +819,7 @@ repository MCP endpoint and skills in both `.codex` and `.agents`.
 For both registered tasks and manually spawned temporary agents,
 `config/read` with the mounts must show PAO's endpoint and exclude the
 repository endpoint. A forced `skills/list` scan must omit both repository
-skills. The driver names the extra directory to cover only for recipes.
+skills. The driver names the extra directory to cover only for profiles.
 The fixture supplies a fixed policy inside the namespace. The probe checks
 that `hooks/list` reports a single enabled, managed `PreToolUse` hook for
 the working directory, with the expected command and policy path. The
@@ -891,7 +891,7 @@ profile. The server itself still has access to the login and socket.
 This tests an inspection reconnect with a fixed synthetic owner and
 one shell tool. Task ownership, daemon adoption, revocation, every
 repository setting source and provider authorization remain unverified.
-Production temporary recipes remain disabled.
+Production temporary profiles remain disabled.
 
 #### Scheduled one-off handoff (#602)
 
@@ -927,7 +927,7 @@ file for the original and renewed synthetic access and refresh tokens
 and the worker's pao token. This checks what the fixture leaves behind.
 It cannot prevent trusted code from writing sensitive data into its output.
 
-This exercises the dispatcher with a test launcher. Production recipe
+This exercises the dispatcher with a test launcher. Production profile
 admission, daemon restart and live subscription behavior remain unverified.
 
 #### Workspace access tokens (#655)
@@ -968,7 +968,7 @@ must fail on a fresh identity request.
 This measures local behavior. It cannot verify live entitlements, costs,
 permission for a particular workload, cancellation of work already in flight,
 or the rolling 30-day sign-in target. The server and node user can still
-read the credential. Production temporary recipes remain disabled.
+read the credential. Production temporary profiles remain disabled.
 
 ### Memory across disposable Codex workers (#659)
 

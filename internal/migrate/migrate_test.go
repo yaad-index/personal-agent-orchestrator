@@ -19,7 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
-const recipeText = `description: weekly reports
+const sourceText = `description: weekly reports
 profile:
   backend: claude-code
   startup:
@@ -45,7 +45,7 @@ func newNode(t *testing.T, cfgExtra string) *node {
 	t.Helper()
 	root := t.TempDir()
 	n := &node{t: t, root: root, config: filepath.Join(root, "pao.yaml"), state: filepath.Join(root, "state")}
-	n.write("pao.yaml", "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  reports: {}\n  extra: {}\n  review: {}\nrecipes_dir: recipes\n"+cfgExtra)
+	n.write("pao.yaml", "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  reports: {}\n  extra: {}\n  review: {}\nrecipes_dir: sources\n"+cfgExtra)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "profiles"), 0o755))
 	return n
 }
@@ -83,9 +83,9 @@ func (n *node) put(folder, id string, st task.Status, tags []string) {
 	require.NoError(n.t, (&task.Store{Root: filepath.Join(n.state, "tasks")}).Put(folder, task.Task{ID: id, Title: "T", Description: "D", Done: "X", Tags: tags, Owner: "operator", Status: st, Created: time.Now().UTC()}))
 }
 
-func (n *node) manifest(id, agent, recipe string) {
+func (n *node) manifest(id, agent, source string) {
 	n.t.Helper()
-	b, err := json.MarshalIndent(harvest.Manifest{ID: id, Agent: agent, Recipe: recipe, Complete: true, Tags: []string{"reports"}, Time: time.Now().UTC()}, "", "  ")
+	b, err := json.MarshalIndent(harvest.Manifest{ID: id, Agent: agent, LegacyOrigin: source, Complete: true, Tags: []string{"reports"}, Time: time.Now().UTC()}, "", "  ")
 	require.NoError(n.t, err)
 	n.write("state/harvest/"+id+"/manifest.json", string(b))
 }
@@ -96,7 +96,7 @@ func opts(n *node) Options {
 
 func TestMigrateConvertsRewritesReindexesAndRollsBack(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
+	n.write("sources/weekly.yaml", sourceText)
 	n.trig("weekly-report", []string{"reports"})
 	n.put("open", "t-20261226-100000-aaaaaa", task.Open, []string{"reports"})
 	n.put("archive", "t-20261226-090000-bbbbbb", task.Done, []string{"reports"})
@@ -119,7 +119,7 @@ func TestMigrateConvertsRewritesReindexesAndRollsBack(t *testing.T) {
 	rep, err = Run(o)
 	require.NoError(t, err)
 	require.True(t, rep.Applied)
-	assert.Equal(t, []Conversion{{Recipe: "weekly", Profile: "claude-weekly", File: filepath.Join(n.root, "profiles", "claude-weekly.yaml"), Tags: []string{"reports", "extra"}, Action: "create"}}, rep.Conversions)
+	assert.Equal(t, []Conversion{{Source: "weekly", Profile: "claude-weekly", File: filepath.Join(n.root, "profiles", "claude-weekly.yaml"), Tags: []string{"reports", "extra"}, Action: "create"}}, rep.Conversions)
 
 	// the profile holds the runtime and workdir settings and no tags
 	prof := n.read("profiles/claude-weekly.yaml")
@@ -152,16 +152,16 @@ func TestMigrateConvertsRewritesReindexesAndRollsBack(t *testing.T) {
 	var m1, m2, m3 harvest.Manifest
 	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h1/manifest.json")), &m1))
 	assert.Equal(t, "claude-weekly", m1.Profile)
-	assert.Equal(t, "weekly", m1.Recipe, "the original provenance stays")
+	assert.Equal(t, "weekly", m1.LegacyOrigin, "the original provenance stays")
 	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h2/manifest.json")), &m2))
 	assert.Equal(t, "claude-weekly", m2.Profile)
 	assert.Equal(t, "weekly-0a1b2c", m2.Agent)
 	require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/h3/manifest.json")), &m3))
-	assert.Empty(t, m3.Recipe)
+	assert.Empty(t, m3.LegacyOrigin)
 	assert.Empty(t, m3.Profile)
 
-	// the recipes directory is out of use, and the map is kept with the backup
-	assert.False(t, n.exists("recipes"))
+	// the sources directory is out of use, and the map is kept with the backup
+	assert.False(t, n.exists("sources"))
 	assert.Contains(t, rep.Backup, filepath.Join("state", "migration"))
 	assert.JSONEq(t, `{"weekly":"claude-weekly"}`, mustRead(t, filepath.Join(rep.Backup, mapFile)))
 
@@ -169,7 +169,7 @@ func TestMigrateConvertsRewritesReindexesAndRollsBack(t *testing.T) {
 	require.NoError(t, Rollback(rep.Backup))
 	assert.Equal(t, origCfg, n.read("pao.yaml"))
 	assert.False(t, n.exists("profiles/claude-weekly.yaml"))
-	assert.True(t, n.exists("recipes/weekly.yaml"))
+	assert.True(t, n.exists("sources/weekly.yaml"))
 	tr, err = (&trigger.Store{Dir: filepath.Join(n.state, "triggers")}).Get("weekly-report")
 	require.NoError(t, err)
 	assert.Empty(t, tr.Task.Profile)
@@ -188,7 +188,7 @@ func mustRead(t *testing.T, p string) string {
 
 func TestMigrateReportsCollisionsAndNeverOverwrites(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
+	n.write("sources/weekly.yaml", sourceText)
 	n.write("profiles/weekly.yaml", "backend: claude-code\nstartup:\n  command: claude\ntranscript:\n  format: claude-code\n")
 	o := opts(n)
 	o.Apply = true
@@ -197,7 +197,7 @@ func TestMigrateReportsCollisionsAndNeverOverwrites(t *testing.T) {
 	require.Len(t, rep.Problems, 1)
 	assert.Contains(t, rep.Problems[0], "not overwritten")
 	assert.Contains(t, n.read("profiles/weekly.yaml"), "command: claude\n")
-	assert.True(t, n.exists("recipes/weekly.yaml"))
+	assert.True(t, n.exists("sources/weekly.yaml"))
 
 	// another name resolves it
 	o.Names = map[string]string{"weekly": "weekly-report"}
@@ -208,11 +208,11 @@ func TestMigrateReportsCollisionsAndNeverOverwrites(t *testing.T) {
 
 func TestMigrateReusesAnIdenticalProfile(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
+	n.write("sources/weekly.yaml", sourceText)
 	_, err := Run(func() Options { o := opts(n); o.Apply = true; return o }())
 	require.NoError(t, err)
-	// the recipes come back, as for a retry on the converted node
-	n.write("state/recipes/weekly.yaml", recipeText)
+	// the sources come back, as for a retry on the converted node
+	n.write("state/recipes/weekly.yaml", sourceText)
 	rep, err := Run(opts(n))
 	require.NoError(t, err)
 	assert.Equal(t, "reuse", rep.Conversions[0].Action)
@@ -221,15 +221,15 @@ func TestMigrateReusesAnIdenticalProfile(t *testing.T) {
 
 func TestMigrateNeedsAChoiceWhereTagsMatchSeveralOrNone(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
-	n.write("recipes/daily.yaml", recipeText)
+	n.write("sources/weekly.yaml", sourceText)
+	n.write("sources/daily.yaml", sourceText)
 	n.trig("many", []string{"reports"})
 	n.trig("none", []string{"review"})
 	rep, err := Run(opts(n))
 	require.NoError(t, err)
 	assert.Len(t, rep.Problems, 2)
-	assert.Contains(t, rep.Problems[0], "several recipes carried its tags: daily, weekly")
-	assert.Contains(t, rep.Problems[1], "no recipe carried its tags")
+	assert.Contains(t, rep.Problems[0], "several sources carried its tags: daily, weekly")
+	assert.Contains(t, rep.Problems[1], "no source carried its tags")
 
 	o := opts(n)
 	o.Assign = map[string]string{"trigger/many": "daily", "trigger/none": "weekly"}
@@ -240,9 +240,9 @@ func TestMigrateNeedsAChoiceWhereTagsMatchSeveralOrNone(t *testing.T) {
 
 func TestMigrateRejectsAnUndefinedTagByName(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
+	n.write("sources/weekly.yaml", sourceText)
 	n.trig("typo", []string{"reprots"})
-	// the recipe carries "reports" but the trigger misspells it, so nothing matches
+	// the source carries "reports" but the trigger misspells it, so nothing matches
 	o := opts(n)
 	o.Assign = map[string]string{"trigger/typo": "weekly"}
 	rep, err := Run(o)
@@ -253,13 +253,13 @@ func TestMigrateRejectsAnUndefinedTagByName(t *testing.T) {
 
 func TestMigrateLetsActiveRunsFinishFirst(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
+	n.write("sources/weekly.yaml", sourceText)
 	n.put("open", "t-20261226-100000-aaaaaa", task.Running, []string{"reports"})
 	o := opts(n)
 	o.Apply = true
 	_, err := Run(o)
 	require.ErrorIs(t, err, ErrBlocked)
-	assert.True(t, n.exists("recipes/weekly.yaml"))
+	assert.True(t, n.exists("sources/weekly.yaml"))
 	assert.False(t, n.exists("profiles/weekly.yaml"))
 }
 
@@ -268,13 +268,13 @@ func TestStaleReferencesAreDiagnosed(t *testing.T) {
 	_, err := config.Load(n.config)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "recipes_dir")
-	assert.Contains(t, err.Error(), "pao config migrate-recipes")
+	assert.Contains(t, err.Error(), "pao config migrate-profiles")
 
 	n.write("state/triggers/old.json", `{"name":"old","owner":"operator","signal":{"kind":"time","weekly":"Sun 07:30"},"state":"active","created":"2026-12-01T00:00:00Z","task":{"recipe":"weekly","title":"T","description":"D","done":"X","tags":["reports"]}}`)
 	_, err = (&trigger.Store{Dir: filepath.Join(n.state, "triggers")}).Get("old")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `names recipe "weekly"`)
-	assert.Contains(t, err.Error(), "pao config migrate-recipes")
+	assert.Contains(t, err.Error(), `names source "weekly"`)
+	assert.Contains(t, err.Error(), "pao config migrate-profiles")
 }
 
 func TestMigrateKeepsAnExplicitToolPolicy(t *testing.T) {
@@ -282,7 +282,7 @@ func TestMigrateKeepsAnExplicitToolPolicy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n := newNode(t, "")
 			// the tools policy sits under profile:
-			n.write("recipes/weekly.yaml", "profile:\n  backend: claude-code\n  startup:\n    command: claude\n    ready_timeout: 60s\n  transcript:\n    format: claude-code\n  tools:\n    disable: "+tools+"\ntags: [reports]\n")
+			n.write("sources/weekly.yaml", "profile:\n  backend: claude-code\n  startup:\n    command: claude\n    ready_timeout: 60s\n  transcript:\n    format: claude-code\n  tools:\n    disable: "+tools+"\ntags: [reports]\n")
 			o := opts(n)
 			o.Apply = true
 			rep, err := Run(o)
@@ -305,7 +305,7 @@ func TestMigrateKeepsAnEmptyWorkdirFileAndTellsProfilesApart(t *testing.T) {
 	body := func(files string) string {
 		return "profile:\n  backend: claude-code\n  startup:\n    command: claude\n    ready_timeout: 60s\n  transcript:\n    format: claude-code\ntags: [reports]\nworkdir:\n  files:\n" + files
 	}
-	n.write("recipes/weekly.yaml", body("    CLAUDE.md: hi\n    marker: \"\"\n"))
+	n.write("sources/weekly.yaml", body("    CLAUDE.md: hi\n    marker: \"\"\n"))
 	o := opts(n)
 	o.Apply = true
 	rep, err := Run(o)
@@ -314,7 +314,7 @@ func TestMigrateKeepsAnEmptyWorkdirFileAndTellsProfilesApart(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte(n.read("profiles/weekly.yaml")), &got))
 	assert.Equal(t, map[string]string{"CLAUDE.md": "hi", "marker": ""}, got.Fresh.Files)
 
-	// the same recipe is the same profile; one without the empty file is not
+	// the same source is the same profile; one without the empty file is not
 	n.write("state/recipes/weekly.yaml", body("    CLAUDE.md: hi\n    marker: \"\"\n"))
 	rep, err = Run(opts(n))
 	require.NoError(t, err)
@@ -325,22 +325,22 @@ func TestMigrateKeepsAnEmptyWorkdirFileAndTellsProfilesApart(t *testing.T) {
 	assert.NotEmpty(t, rep.Problems)
 }
 
-func TestMigrateRefusesTwoRecipesForOneProfile(t *testing.T) {
+func TestMigrateRefusesTwoSourcesForOneProfile(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
-	n.write("recipes/daily.yaml", recipeText)
+	n.write("sources/weekly.yaml", sourceText)
+	n.write("sources/daily.yaml", sourceText)
 	o := opts(n)
 	o.Names = map[string]string{"daily": "weekly"}
 	rep, err := Run(o)
 	require.NoError(t, err)
 	require.Len(t, rep.Problems, 1)
-	assert.Contains(t, rep.Problems[0], "already the destination of recipe")
+	assert.Contains(t, rep.Problems[0], "already the destination of source")
 }
 
 func TestMigrateIndexesRenamedAndSameNameHistoriesByProfile(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
-	n.write("recipes/daily.yaml", recipeText)
+	n.write("sources/weekly.yaml", sourceText)
+	n.write("sources/daily.yaml", sourceText)
 	n.manifest("h1", "a", "weekly")
 	n.manifest("h2", "b", "daily")
 	o := opts(n)
@@ -352,7 +352,7 @@ func TestMigrateIndexesRenamedAndSameNameHistoriesByProfile(t *testing.T) {
 		var m harvest.Manifest
 		require.NoError(t, json.Unmarshal([]byte(n.read("state/harvest/"+id+"/manifest.json")), &m))
 		assert.Equal(t, want[0], m.Profile, id)
-		assert.Equal(t, want[1], m.Recipe, id)
+		assert.Equal(t, want[1], m.LegacyOrigin, id)
 		assert.True(t, m.InLineage(want[0]), id)
 	}
 }
@@ -373,10 +373,10 @@ func (n *node) legacyTrigger(name, top, inTask string) {
 	n.write("state/triggers/"+name+".json", string(b))
 }
 
-func TestMigrateResolvesATriggersNamedRecipeNotByTags(t *testing.T) {
+func TestMigrateResolvesATriggersNamedSourceNotByTags(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/daily.yaml", recipeText)
-	n.write("recipes/weekly.yaml", recipeText)
+	n.write("sources/daily.yaml", sourceText)
+	n.write("sources/weekly.yaml", sourceText)
 	n.legacyTrigger("pinned", "", "weekly")
 	o := opts(n)
 	o.Apply = true
@@ -390,9 +390,9 @@ func TestMigrateResolvesATriggersNamedRecipeNotByTags(t *testing.T) {
 	assert.Equal(t, "claude-weekly", tr.Task.Profile)
 }
 
-func TestMigrateBlocksATriggerNamingAnUnknownRecipe(t *testing.T) {
+func TestMigrateBlocksATriggerNamingAnUnknownSource(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/daily.yaml", recipeText)
+	n.write("sources/daily.yaml", sourceText)
 	n.legacyTrigger("pinned", "", "gone")
 	before := n.read("state/triggers/pinned.json")
 	o := opts(n)
@@ -400,15 +400,15 @@ func TestMigrateBlocksATriggerNamingAnUnknownRecipe(t *testing.T) {
 	rep, err := Run(o)
 	require.ErrorIs(t, err, ErrBlocked)
 	require.Len(t, rep.Problems, 1)
-	assert.Contains(t, rep.Problems[0], `names recipe "gone"`)
+	assert.Contains(t, rep.Problems[0], `names source "gone"`)
 	assert.Equal(t, before, n.read("state/triggers/pinned.json"))
-	assert.True(t, n.exists("recipes/daily.yaml"))
+	assert.True(t, n.exists("sources/daily.yaml"))
 }
 
 func TestMigrateKeepsAnEarlierBackupWhenTheClockRepeats(t *testing.T) {
 	n := newNode(t, "")
-	n.write("recipes/weekly.yaml", recipeText)
-	first := filepath.Join(n.state, "migration", "recipes-20261226T120000Z")
+	n.write("sources/weekly.yaml", sourceText)
+	first := filepath.Join(n.state, "migration", "sources-20261226T120000Z")
 	require.NoError(t, os.MkdirAll(first, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(first, backupFile), []byte("earlier"), 0o600))
 	o := opts(n)
@@ -418,5 +418,5 @@ func TestMigrateKeepsAnEarlierBackupWhenTheClockRepeats(t *testing.T) {
 	assert.NotEqual(t, first, rep.Backup)
 	assert.Equal(t, "earlier", mustRead(t, filepath.Join(first, backupFile)))
 	require.NoError(t, Rollback(rep.Backup))
-	assert.True(t, n.exists("recipes/weekly.yaml"))
+	assert.True(t, n.exists("sources/weekly.yaml"))
 }

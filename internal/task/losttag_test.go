@@ -72,7 +72,7 @@ func TestOnlyARunNeedingALostTagIsPaused(t *testing.T) {
 // ADR-0068 point 7: its run is paused as a lost-tag run is (ADR-0062 point 4),
 // and the dispatcher removes the one-off.
 func TestAOneOffsRunKeepsItsAssigneeUntilItIsRemoved(t *testing.T) {
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, opGrants("r"), &fakeFleet{}, headroomOf{"sub": true}, o)
 	tk := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })

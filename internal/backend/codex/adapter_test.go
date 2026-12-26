@@ -449,7 +449,7 @@ func TestTerminalLimitRequiresTurnIdentity(t *testing.T) {
 	require.Equal(t, []time.Time{time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, reports)
 }
 
-func TestRecipeGateRequiresExactLivePolicy(t *testing.T) {
+func TestLaunchProfileGateRequiresExactLivePolicy(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	p.Provisioned = true
 	l.Hook = "pao hook --agent=\"reviewer\""

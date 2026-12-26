@@ -85,7 +85,7 @@ func TestAnAgentActionThatCannotBeDoneIsRefusedWithAReason(t *testing.T) {
 // operator launched has restart, stop and end, and a collect of its stopped
 // home that ends nothing (ADR-0121 point 3).
 func TestTheOperatorStopsRestartsAndCollectsAnAgentItLaunched(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
 	require.NoError(t, err)

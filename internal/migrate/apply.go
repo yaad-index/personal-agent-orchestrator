@@ -27,9 +27,9 @@ type backup struct {
 	Files []backedFile `json:"files"`
 	// Created are the profile files the migration made.
 	Created []string `json:"created"`
-	// RecipesDir was moved to RecipesMoved, if it was there.
-	RecipesDir   string `json:"recipes_dir,omitempty"`
-	RecipesMoved string `json:"recipes_moved,omitempty"`
+	// LegacyDir was moved to LegacyMoved, if it was there.
+	LegacyDir   string `json:"legacy_dir,omitempty"`
+	LegacyMoved string `json:"sources_moved,omitempty"`
 }
 
 type backedFile struct {
@@ -39,7 +39,7 @@ type backedFile struct {
 
 // apply switches the node over, once: it keeps the originals, then writes the
 // profiles, the rewrites, the indexed harvests and the config, and last takes
-// the recipes directory out of use. Any failure puts back what was kept.
+// the sources directory out of use. Any failure puts back what was kept.
 func (p *plan) apply() (err error) {
 	state := p.cfg.Orchestrator.StateDir
 	now := p.opts.Now().UTC()
@@ -53,7 +53,7 @@ func (p *plan) apply() (err error) {
 	b := &backup{Time: now}
 	save := func() error { return writeJSON(filepath.Join(dir, backupFile), b) }
 	// the conversion map is kept with the backup, not in runtime use
-	if err := writeJSON(filepath.Join(dir, mapFile), p.byRecipe); err != nil {
+	if err := writeJSON(filepath.Join(dir, mapFile), p.bySource); err != nil {
 		return err
 	}
 	defer func() {
@@ -77,7 +77,7 @@ func (p *plan) apply() (err error) {
 	}
 	cfgPath := p.opts.Config
 	cfgText, _ := os.ReadFile(cfgPath)
-	newCfg, _, found, derr := config.DropRecipesDir(cfgText)
+	newCfg, _, found, derr := config.DropLegacyDir(cfgText)
 	if derr != nil {
 		return derr
 	}
@@ -146,15 +146,15 @@ func (p *plan) apply() (err error) {
 			return err
 		}
 	}
-	// the recipes directory goes last: nothing reads it from here on
+	// the sources directory goes last: nothing reads it from here on
 	if _, serr := os.Stat(p.recDir); serr == nil {
-		moved := filepath.Join(dir, "recipes")
-		b.RecipesDir, b.RecipesMoved = p.recDir, moved
+		moved := filepath.Join(dir, "sources")
+		b.LegacyDir, b.LegacyMoved = p.recDir, moved
 		if err := save(); err != nil {
 			return err
 		}
 		if err := os.Rename(p.recDir, moved); err != nil {
-			return fmt.Errorf("take the recipes directory out of use: %w", err)
+			return fmt.Errorf("take the sources directory out of use: %w", err)
 		}
 	}
 	if err := save(); err != nil {
@@ -170,7 +170,7 @@ func taskPath(state string, e task.Entry) (string, error) {
 }
 
 // Rollback puts a node back as the backup at dir kept it: the originals
-// restored, the profiles the migration made removed and the recipes directory
+// restored, the profiles the migration made removed and the sources directory
 // returned.
 func Rollback(dir string) error { return rollback(dir) }
 
@@ -184,11 +184,11 @@ func rollback(dir string) error {
 		return fmt.Errorf("%s: %w", filepath.Join(dir, backupFile), err)
 	}
 	var errs []error
-	if b.RecipesMoved != "" {
-		if _, err := os.Stat(b.RecipesMoved); err == nil {
-			if _, err := os.Stat(b.RecipesDir); err == nil {
-				errs = append(errs, fmt.Errorf("%s exists; recipes left in %s", b.RecipesDir, b.RecipesMoved))
-			} else if err := os.Rename(b.RecipesMoved, b.RecipesDir); err != nil {
+	if b.LegacyMoved != "" {
+		if _, err := os.Stat(b.LegacyMoved); err == nil {
+			if _, err := os.Stat(b.LegacyDir); err == nil {
+				errs = append(errs, fmt.Errorf("%s exists; sources left in %s", b.LegacyDir, b.LegacyMoved))
+			} else if err := os.Rename(b.LegacyMoved, b.LegacyDir); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -245,7 +245,7 @@ func newBackupDir(parent string, now time.Time) (string, error) {
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", err
 	}
-	base := filepath.Join(parent, "recipes-"+now.Format("20060102T150405Z"))
+	base := filepath.Join(parent, "sources-"+now.Format("20060102T150405Z"))
 	for i := 0; i < 1000; i++ {
 		dir := base
 		if i > 0 {

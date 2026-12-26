@@ -638,7 +638,7 @@ func TestDriverSettingsLifecycle(t *testing.T) {
 	e, _ := autoPlane(t)
 	e.kept = []string{".driver"}
 	p := core.Profile{Name: "auto-local", Workdir: t.TempDir(), AssignedHome: true}
-	project := &backend.ProjectSettings{Dir: ".driver", Command: "with-settings", RecipeMasks: []string{".extra"}, Files: map[string][]byte{"config": []byte("first"), "rules": []byte("policy")}}
+	project := &backend.ProjectSettings{Dir: ".driver", Command: "with-settings", ProvisionedMasks: []string{".extra"}, Files: map[string][]byte{"config": []byte("first"), "rules": []byte("policy")}}
 	start := backend.Start{Command: "inline", Project: project}
 	run := filepath.Join(e.drv.Dir, p.Name, "settings")
 	at := filepath.Join(p.Workdir, project.Dir)
@@ -731,7 +731,7 @@ func TestProvisionedDriverSettings(t *testing.T) {
 			t.Cleanup(func() { _ = e.Stop(name) })
 			p := core.Profile{Name: name, Workdir: dir, Provisioned: true}
 			start := backend.Start{Command: "exit 99", Project: &backend.ProjectSettings{
-				Dir: ".driver", Files: map[string][]byte{"config": []byte("managed")}, RecipeMasks: []string{".extra"},
+				Dir: ".driver", Files: map[string][]byte{"config": []byte("managed")}, ProvisionedMasks: []string{".extra"},
 				Command: `set -eu
 test "$(cat AGENTS.md)" = instructions
 test "$(cat .driver/config)" = managed
@@ -788,7 +788,7 @@ func TestProvisionedDriverSettingsRequireConfinement(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
 }
 
-func TestRecipeMasks(t *testing.T) {
+func TestProvisionedMasks(t *testing.T) {
 	for _, name := range []string{"link", "mount", "../escape", ".other/nested", "project", ".git", ".driver", "duplicate"} {
 		t.Run(name, func(t *testing.T) {
 			e, _ := autoPlane(t)
@@ -807,7 +807,7 @@ func TestRecipeMasks(t *testing.T) {
 			case "duplicate":
 				masks = []string{".extra", ".extra"}
 			}
-			start := backend.Start{Project: &backend.ProjectSettings{Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")}, RecipeMasks: masks}}
+			start := backend.Start{Project: &backend.ProjectSettings{Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")}, ProvisionedMasks: masks}}
 			_, _, err := e.WrapStart(p, start)
 			require.ErrorContains(t, err, "agent settings")
 			require.NoDirExists(t, filepath.Join(e.drv.Dir, p.Name))
@@ -815,7 +815,7 @@ func TestRecipeMasks(t *testing.T) {
 	}
 }
 
-func TestRecipePolicyRequiresConfinedSettings(t *testing.T) {
+func TestTempPolicyIsolation(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
 		configured bool
@@ -848,7 +848,7 @@ func TestRecipePolicyRequiresConfinedSettings(t *testing.T) {
 	}
 }
 
-func TestRecipePolicyKeepsManualModeAndTagMounts(t *testing.T) {
+func TestTempPolicyModeAndMounts(t *testing.T) {
 	for _, mode := range []core.Mode{core.ModeAsk, core.ModePlan} {
 		for _, kind := range []string{"manual", "task", "no-mounts"} {
 			t.Run(string(mode)+"/"+kind, func(t *testing.T) {

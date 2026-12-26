@@ -54,7 +54,7 @@ Keep credentials out of arguments, generated settings and diagnostics.
 Use the MCP server and token environment references from the launch.
 Declare paths to preserve, mount or hide through `Keeper`, `Homer`,
 `SessionHomer` and `Hider`. Check provisioned workdirs independently of
-configured homes. A recipe needs confined settings and a gate that can
+configured homes. A profile needs confined settings and a gate that can
 be verified on every adoption.
 
 ## 3. Check behavior across sessions

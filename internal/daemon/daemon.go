@@ -410,7 +410,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
-		if p.RecipeLogin && resolveRecipeLogin(&p, orch()) != nil {
+		if p.ProvisionedLogin && resolveProvisionedLogin(&p, orch()) != nil {
 			return false
 		}
 		if checkAssignedHome(p, false) != nil {
@@ -455,8 +455,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return append(env, secrets.Env(agent, fileSecrets.Granted(startTags(agent)))...)
 		}),
 		control.WithCommand(func(p core.Profile) (string, []string, error) {
-			if p.RecipeLogin {
-				if err := resolveRecipeLogin(&p, orch()); err != nil {
+			if p.ProvisionedLogin {
+				if err := resolveProvisionedLogin(&p, orch()); err != nil {
 					return "", nil, err
 				}
 			}
@@ -800,17 +800,17 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return set, err
 		},
 		ResolveLogin: func(p *core.Profile) error {
-			if _, ok := drivers[p.Backend].(backend.RecipeLogin); !ok {
+			if _, ok := drivers[p.Backend].(backend.ProvisionedLogin); !ok {
 				return fmt.Errorf("backend %q does not support profile login", p.Backend)
 			}
-			return resolveRecipeLogin(p, orch())
+			return resolveProvisionedLogin(p, orch())
 		},
 		ReleaseLogin: func(p core.Profile) error {
-			a, ok := drivers[p.Backend].(backend.RecipeLogin)
+			a, ok := drivers[p.Backend].(backend.ProvisionedLogin)
 			if !ok {
 				return fmt.Errorf("backend %q cannot release profile login", p.Backend)
 			}
-			return a.ReleaseRecipe(p)
+			return a.ReleaseProvisioned(p)
 		},
 		Locate: nb.locate, Transcript: nb.locateTranscript, Check: check, Gate: gt, Follow: rt.Output(),
 		CheckOutput: streams.taskOutput,
@@ -1023,7 +1023,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.LaunchProfiles, restartCheck))}))
 	uiSessions := webui.NewSessions()
-	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), local.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), local.WithTags(nb.tagsOf(reg, mgr, grantStore)), local.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), local.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), local.WithTags(nb.tagsOf(reg, orch, grantStore)), local.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	localOpts = append(localOpts, local.WithRestart(func() {
 		select {

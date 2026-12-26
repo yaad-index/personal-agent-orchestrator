@@ -19,7 +19,7 @@ import (
 // completed by what the notice is about.
 const (
 	noticeLaunchProfiles = "profiles"
-	noticeRecipe         = "profile:"
+	noticeLaunchProfile  = "profile:"
 	noticeTemplates      = "templates"
 	noticeSkillsSource   = "skills-source"
 	noticeAgentSkills    = "agent-skills:"
@@ -109,9 +109,9 @@ func noteLaunchProfiles(s *notice.Store, dir string, set *launch.Set, err error)
 			file = rel
 		}
 		why := strings.TrimPrefix(f.Err.Error(), f.Path+": ")
-		current[noticeRecipe+file] = fmt.Sprintf("Profile file %s is left out, so nothing spawns from it and a task only it could serve waits: %s", file, why)
+		current[noticeLaunchProfile+file] = fmt.Sprintf("Profile file %s is left out, so nothing spawns from it and a task only it could serve waits: %s", file, why)
 	}
-	s.Sync(noticeRecipe, current)
+	s.Sync(noticeLaunchProfile, current)
 }
 
 // noticeProbe looks again for the conditions found by looking: the profiles

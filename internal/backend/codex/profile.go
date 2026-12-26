@@ -48,21 +48,21 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 		return errors.New("codex requires transcript.format: codex")
 	}
 	if p.Provisioned {
-		if !p.RecipeLogin || !subscription(p) || p.Account == "" || p.Unconfined || edits(p) || strings.Contains(p.Startup.Command, memoryOption) {
+		if !p.ProvisionedLogin || !subscription(p) || p.Account == "" || p.Unconfined || edits(p) || strings.Contains(p.Startup.Command, memoryOption) {
 			const msg = "codex profiles require share_login, a named ChatGPT account and a confined read-only profile without memories"
-			if !p.RecipeLogin {
+			if !p.ProvisionedLogin {
 				return fmt.Errorf("%w: %s", backend.ErrConfiguredOnly, msg)
 			}
 			return errors.New(msg)
 		}
-		// Recipe validation precedes assignment of the launcher's user. No
+		// Profile validation precedes assignment of the launcher's user. No
 		// session may bind or start until that identity has been resolved.
 		if p.User == "" {
 			_, err := toolOverrides(p)
 			return err
 		}
 		if !usesServiceLogin(p) {
-			return errors.New("codex recipe requires a workspace matching login_owner")
+			return errors.New("codex profile requires a workspace matching login_owner")
 		}
 	}
 	if p.WorkspaceID != "" && (!subscription(p) || p.Account == "" || !backend.ValidWorkspaceID(p.WorkspaceID)) {
@@ -109,7 +109,7 @@ func (a Adapter) checkSession(p core.Profile) error {
 		return err
 	}
 	if p.Provisioned && !usesServiceLogin(p) {
-		return errors.New("recipe login is unresolved")
+		return errors.New("profile login is unresolved")
 	}
 	if !edits(p) && !shellEnabled(p) && p.LoginOwner == "" {
 		return nil
@@ -322,11 +322,11 @@ func replace(home, name string, data []byte) error {
 	return os.Rename(tmp.Name(), filepath.Join(home, name))
 }
 
-// ReleaseRecipe removes only a stopped recipe's private state. Its login
+// ReleaseProvisioned removes only a stopped profile's private state. Its login
 // is a symlink. Removing the link leaves the service login in place.
-func (a Adapter) ReleaseRecipe(p core.Profile) error {
-	if !p.Provisioned || !p.RecipeLogin || !usesServiceLogin(p) {
-		return errors.New("expected an owned recipe")
+func (a Adapter) ReleaseProvisioned(p core.Profile) error {
+	if !p.Provisioned || !p.ProvisionedLogin || !usesServiceLogin(p) {
+		return errors.New("expected an owned profile")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -334,7 +334,7 @@ func (a Adapter) ReleaseRecipe(p core.Profile) error {
 	}
 	dir := a.TranscriptDir(home, p)
 	if dir != p.Transcript.Path {
-		return errors.New("unexpected recipe transcript path")
+		return errors.New("unexpected profile transcript path")
 	}
 	if err := privateDirs(dir); err != nil {
 		return err

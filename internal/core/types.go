@@ -50,9 +50,9 @@ type Profile struct {
 	// backend loads none of the settings in that directory (ADR-0033 point 1). It
 	// is set by pao, never read from a file.
 	Provisioned bool `yaml:"-"`
-	// RecipeLogin records an explicit request for the owning user's workspace.
+	// ProvisionedLogin records an explicit request for the owning user's workspace.
 	// The effective owner and workspace are checked separately on restoration.
-	RecipeLogin bool `yaml:"-" json:",omitempty"`
+	ProvisionedLogin bool `yaml:"-" json:",omitempty"`
 	// Levels overrides DefaultLevels per kind (ADR-0008 point 2). Kinds it
 	// leaves out keep their default level.
 	Levels Levels `yaml:"levels"`

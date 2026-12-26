@@ -11,9 +11,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
-// launchProfileOf reads one profile for the LaunchProfiles page, afresh: what its agents run
-// on, the tags they carry with what each tag's bundle gives, where their
-// workdir comes from, and the temporary agents on this node spawned from it.
+// launchProfileOf reads current runtime settings and lists active instances.
 func launchProfileOf(orch orchestrator, reg *registry.Registry, m *temp.Manager) func(name string) (local.LaunchProfileDetailJSON, error) {
 	return func(name string) (local.LaunchProfileDetailJSON, error) {
 		if m == nil || m.LaunchProfiles == nil {
@@ -34,14 +32,10 @@ func launchProfileOf(orch orchestrator, reg *registry.Registry, m *temp.Manager)
 		}
 		v := local.LaunchProfileDetailJSON{
 			Name: r.Name, Description: r.Description, File: file,
-			Backend: r.Backend, Account: r.Account, Command: r.Startup.Command,
+			Backend: r.Backend, Account: r.Account, Model: r.Model, Instructions: r.Instructions, ShareLogin: r.ShareLogin, Command: r.Startup.Command,
 			Format: r.Transcript.Format, Transcript: r.Transcript.Path,
-			Tools: nonNil(r.LaunchTools), Tags: []local.LaunchProfileTagJSON{}, Agents: []string{},
+			Tools: nonNil(r.LaunchTools), Agents: []string{},
 			Workdir: local.LaunchProfileWorkdirJSON{Files: []string{}},
-		}
-		for _, t := range r.Tags {
-			b, ok := o.Tags[t]
-			v.Tags = append(v.Tags, local.LaunchProfileTagJSON{Name: t, Bundle: ok, Tools: nonNil(b.Tools), Skills: nonNil(b.Skills)})
 		}
 		if g := r.Fresh.Git; g != nil {
 			v.Workdir.Git = &local.LaunchProfileGitJSON{URL: hideUserInfo(g.URL), Ref: g.Ref, Dir: g.Dir}

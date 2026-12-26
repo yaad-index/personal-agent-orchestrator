@@ -82,7 +82,7 @@ func (r Definition) Instantiate(name, workdir string, locate Locator) (core.Prof
 	p.Workdir = workdir
 	// Backend checks must see the same workdir provenance at load and spawn.
 	p.Provisioned = true
-	p.RecipeLogin = r.ShareLogin
+	p.ProvisionedLogin = r.ShareLogin
 	if r.ShareLogin {
 		if p.Account == "" || r.Transcript.Path != "" {
 			return core.Profile{}, errors.New("share_login requires a named account and a derived transcript path")

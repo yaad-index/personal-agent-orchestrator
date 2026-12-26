@@ -134,7 +134,7 @@ func TestARestartIsAskedOnlyByTheOperator(t *testing.T) {
 func TestWaitingQuestionsAndLaunchProfilesAreReadByTheOperator(t *testing.T) {
 	asked := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	qs := []QuestionJSON{{ID: "q1", Agent: "a", Tool: "Bash", Text: "agent \"a\" wants to run Bash", Asked: asked}}
-	rs := []LaunchProfileJSON{{Name: "fake", Description: "a fake agent", Tags: []string{"temp"}}}
+	rs := []LaunchProfileJSON{{Name: "fake", Description: "a fake agent", Model: "small"}}
 	_, ts := newServer(t, &fakeLayer{}, WithQuestions(func() []QuestionJSON { return qs }), WithLaunchProfiles(func() ([]LaunchProfileJSON, error) { return rs, nil }))
 	c := &Client{URL: ts.URL, Token: token}
 	gotQ, err := c.Questions(context.Background())

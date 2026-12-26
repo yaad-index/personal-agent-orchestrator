@@ -140,11 +140,7 @@ func (nb nodeBackends) launchProfilesOf(m *temp.Manager, defaults func() core.To
 		}
 		for _, n := range set.Names() {
 			r, _ := set.Get(n)
-			tags := slices.Clone(r.Tags)
-			if tags == nil {
-				tags = []string{}
-			}
-			out = append(out, local.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Backend, Tags: tags, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
+			out = append(out, local.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Backend, Model: r.Model, Account: r.Account, Instructions: r.Instructions, ShareLogin: r.ShareLogin, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
 		}
 		return out, nil
 	}
@@ -167,14 +163,16 @@ func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string 
 // channelsOf is the node's channels for the UI: the local channel and each
 // configured one, by name and kind, with its groups and named topics by name. Each field is
 // copied by name, so nothing else of a channel's configuration reaches it.
-// tagsOf lists the tags the node knows, by name: those its local agents and
-// profiles carry, and those grants name. Held is read afresh, as the operator's
-// access is now; Carried says whether something here would run a task tagged
-// with it alone, as dispatch picks: a local agent or a profile (ADR-0036 point 3).
-func (nb nodeBackends) tagsOf(reg *registry.Registry, m *temp.Manager, gs *grants.Store) func() ([]local.TagJSON, error) {
+// tagsOf includes registered tags even before an agent carries them.
+// Keep other known names available for editing existing assignments.
+func (nb nodeBackends) tagsOf(reg *registry.Registry, orch orchestrator, gs *grants.Store) func() ([]local.TagJSON, error) {
 	return func() ([]local.TagJSON, error) {
 		carried := map[string]bool{}
 		known := map[string]bool{}
+		registered := orch().Tags
+		for tag := range registered {
+			known[tag] = true
+		}
 		for _, a := range reg.All() {
 			for _, t := range a.Profile.Tags {
 				known[t] = true
@@ -192,7 +190,8 @@ func (nb nodeBackends) tagsOf(reg *registry.Registry, m *temp.Manager, gs *grant
 		for t := range known {
 			// The operator holds every tag (ADR-0068 point 4): it may give any
 			// of them, whatever it reaches.
-			out = append(out, local.TagJSON{Name: t, Held: true, Carried: carried[t]})
+			_, declared := registered[t]
+			out = append(out, local.TagJSON{Name: t, Held: true, Registered: declared, Carried: carried[t]})
 		}
 		slices.SortFunc(out, func(a, b local.TagJSON) int { return strings.Compare(a.Name, b.Name) })
 		return out, nil
@@ -224,7 +223,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 		get := func(name string) *local.BundleJSON {
 			b, ok := by[name]
 			if !ok {
-				b = &local.BundleJSON{Name: name, Tools: []string{}, Groups: []local.TagGroupJSON{}, Agents: []string{}, LaunchProfiles: []string{}, Tasks: []local.TaskRefJSON{},
+				b = &local.BundleJSON{Name: name, Tools: []string{}, Groups: []local.TagGroupJSON{}, Agents: []string{}, Tasks: []local.TaskRefJSON{},
 					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
@@ -322,7 +321,6 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 		out := make([]local.BundleJSON, 0, len(by))
 		for _, b := range by {
 			sort.Strings(b.Agents)
-			sort.Strings(b.LaunchProfiles)
 			sort.Strings(b.Users)
 			slices.SortFunc(b.Granted, func(x, y local.TagGrantJSON) int {
 				return cmp.Or(strings.Compare(x.Subject, y.Subject), strings.Compare(x.Kind, y.Kind))

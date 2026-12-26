@@ -60,14 +60,31 @@ type Skip struct {
 	Reason string `json:"reason"`
 }
 
+// UnmarshalJSON keeps historical provenance out of the retired API field.
+func (m *Manifest) UnmarshalJSON(data []byte) error {
+	type fields Manifest
+	var wire struct {
+		fields
+		Origin string `json:"recipe"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*m = Manifest(wire.fields)
+	if m.LegacyOrigin == "" {
+		m.LegacyOrigin = wire.Origin
+	}
+	return nil
+}
+
 // Manifest describes one harvest.
 type Manifest struct {
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
 	// Profile is the launch profile. Migration may also set it on older runs.
 	Profile string `json:"profile,omitempty"`
-	// Recipe preserves the original provenance of historical manifests.
-	Recipe string `json:"recipe,omitempty"`
+	// LegacyOrigin preserves the original provenance of historical manifests.
+	LegacyOrigin string `json:"legacy_origin,omitempty"`
 	// Seed is the harvest the agent's working directory was made from, and
 	// Fresh says it was made fresh, from its profile's source. With neither,
 	// what it was made from was not recorded.
@@ -425,10 +442,10 @@ func (s *Store) List(who access.Subject) ([]Manifest, error) {
 
 // InLineage gives an indexed profile precedence over historical provenance.
 // Only runs predating recorded origins use the generated-name rule (ADR-0089).
-// An old recipe name alone cannot establish a profile mapping.
+// A historical name alone cannot establish a profile mapping.
 func (m Manifest) InLineage(profile string) bool {
 	return profile != "" && (m.Profile == profile ||
-		(m.Profile == "" && m.Recipe == "" && GeneratedFrom(m.Agent, profile)))
+		(m.Profile == "" && m.LegacyOrigin == "" && GeneratedFrom(m.Agent, profile)))
 }
 
 // Lineage returns the harvests of agents spawned from profile that who may

@@ -388,8 +388,8 @@ func holdTrigger(running map[string]string, t Task) {
 }
 
 // unheldOneOff checks both the task and the actual worker at handoff
-// and on later passes. A profile can confer tags beyond those the task
-// needs, and the owner must still hold all of them (ADRs 0060 and 0068).
+// and on later passes. The owner must still hold the tags the worker
+// currently carries (ADRs 0060 and 0068).
 func (d *Dispatcher) unheldOneOff(t Task, carried []string) (string, bool) {
 	owner, err := access.ParseSubject(t.Owner)
 	if err != nil {

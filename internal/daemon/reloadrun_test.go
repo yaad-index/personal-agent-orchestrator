@@ -123,10 +123,10 @@ func TestAReloadPutsTheSkillsSourceInEffectOnTheSkillsPage(t *testing.T) {
 	assert.Equal(t, dir, v.Node.Dir, "the skills page lists the source the reload set")
 }
 
-func TestAReloadPutsTheTagsInEffectOnTheLaunchProfilePage(t *testing.T) {
+func TestReloadingTagsKeepsLaunchSettings(t *testing.T) {
 	n, write := reloadingNode(t)
 	rdir := n.cfg.Orchestrator.ProfilesDir
-	require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(goodRecipe("fake")), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(goodProfileYAML("fake")), 0o600))
 
 	ctx := context.Background()
 
@@ -136,5 +136,5 @@ func TestAReloadPutsTheTagsInEffectOnTheLaunchProfilePage(t *testing.T) {
 	require.Equal(t, []string{"tags"}, got.Applied)
 	r, err := n.client.LaunchProfile(ctx, "fake")
 	require.NoError(t, err)
-	assert.Empty(t, r.Tags, "a registry update cannot add tags to a profile")
+	assert.Equal(t, "claude-code", r.Backend)
 }

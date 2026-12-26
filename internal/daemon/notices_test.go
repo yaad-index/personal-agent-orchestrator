@@ -58,7 +58,7 @@ func TestALaunchProfileThatFailsToLoadIsANoticeUntilItIsFixed(t *testing.T) {
 	assert.Equal(t, []string{"profile:broken.yaml"}, noticeKeys(got), "dismissing one leaves the other")
 	assert.ErrorContains(t, n.client.DismissNotice(ctx, "profile:nope.yaml", 1), "404")
 
-	require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(tempRecipe(script, "broken", "READY>", "claude-code")), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(tempProfileYAML(script, "broken", "READY>", "claude-code")), 0o600))
 	got, err = n.client.Notices(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, got, "a fixed profile's notice is gone; the dismissed one stays hidden")
@@ -187,7 +187,7 @@ func TestANodeThatCannotSandboxSaysSoAndNamesEachAgentSetUnconfined(t *testing.T
 	n := startNodeWith(t, map[string]string{"loose": "", "careful": ""}, func(dir, script string, cfg *config.Config) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodRecipe("fake"), "@@SCRIPT@@", script)), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Unconfined = cfg.Profiles[i].Name == "loose"

@@ -27,9 +27,9 @@ var ErrBlocked = errors.New("migration blocked: resolve the problems and run it 
 type Options struct {
 	// Config is the orchestrator config of the node.
 	Config string
-	// RecipesDir is where the recipes are; empty is where the node had them.
-	RecipesDir string
-	// Names gives a recipe's profile a name other than the recipe's.
+	// LegacyDir is where the sources are; empty is where the node had them.
+	LegacyDir string
+	// Names gives a source's profile a name other than the source's.
 	Names map[string]string
 	// Assign chooses the profile of a trigger ("trigger/<name>") or a task
 	// ("task/<id>") that matching by tags left with several or none.
@@ -40,9 +40,9 @@ type Options struct {
 	Now func() time.Time
 }
 
-// Conversion is what becomes of one recipe.
+// Conversion is what becomes of one source.
 type Conversion struct {
-	Recipe  string   `json:"recipe"`
+	Source  string   `json:"source"`
 	Profile string   `json:"profile"`
 	File    string   `json:"file"`
 	Tags    []string `json:"tags"`
@@ -59,9 +59,9 @@ type Rewrite struct {
 	ID   string `json:"id"`
 	// Profile is the profile it gets; empty where a choice is needed.
 	Profile string `json:"profile,omitempty"`
-	// Candidates are the profiles the recipes that carried its tags became.
+	// Candidates are the profiles the sources that carried its tags became.
 	Candidates []string `json:"candidates,omitempty"`
-	// Extra are tags the recipe it was matched to carried, which it used to be
+	// Extra are tags the source it was matched to carried, which it used to be
 	// given implicitly and is not given now. Review them before granting.
 	Extra []string `json:"extra,omitempty"`
 }
@@ -99,9 +99,9 @@ type plan struct {
 	triggers []trigger.Trigger
 	tasks    []task.Entry
 	manifest []fileWrite
-	// byRecipe is the conversion map: recipe to its profile
-	byRecipe map[string]string
-	recipes  map[string]recipe
+	// bySource is the conversion map: source to its profile
+	bySource map[string]string
+	sources  map[string]source
 	profiles map[string]bool
 }
 
@@ -115,10 +115,10 @@ func Run(opts Options) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	if opts.RecipesDir != "" {
-		recDir = opts.RecipesDir
+	if opts.LegacyDir != "" {
+		recDir = opts.LegacyDir
 	}
-	p := &plan{opts: opts, rep: &Report{}, cfg: cfg, recDir: recDir, byRecipe: map[string]string{}, recipes: map[string]recipe{}, profiles: map[string]bool{}}
+	p := &plan{opts: opts, rep: &Report{}, cfg: cfg, recDir: recDir, bySource: map[string]string{}, sources: map[string]source{}, profiles: map[string]bool{}}
 	if err := p.convert(); err != nil {
 		return p.rep, err
 	}
@@ -148,10 +148,10 @@ func (p *plan) note(format string, a ...any) {
 	p.rep.Notes = append(p.rep.Notes, fmt.Sprintf(format, a...))
 }
 
-// convert plans the profile of each recipe: the conversion map.
+// convert plans the profile of each source: the conversion map.
 func (p *plan) convert() error {
 	profDir := p.cfg.Orchestrator.ProfilesDir
-	files, err := recipeFiles(p.recDir)
+	files, err := sourceFiles(p.recDir)
 	if err != nil {
 		return err
 	}
@@ -160,48 +160,48 @@ func (p *plan) convert() error {
 	for _, f := range existing {
 		p.profiles[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
 	}
-	claimed := map[string]string{} // profile name to the recipe that took it
+	claimed := map[string]string{} // profile name to the source that took it
 	for _, f := range files {
-		r, err := readRecipe(f)
+		r, err := readSource(f)
 		if err != nil {
 			p.problem("%v", err)
 			continue
 		}
-		p.recipes[r.Name] = r
+		p.sources[r.Name] = r
 	}
 	for _, name := range slices.Sorted(mapsKeys(p.opts.Names)) {
-		if _, ok := p.recipes[name]; !ok {
-			p.problem("--name %s=%s: no recipe %q", name, p.opts.Names[name], name)
+		if _, ok := p.sources[name]; !ok {
+			p.problem("--name %s=%s: no source %q", name, p.opts.Names[name], name)
 		}
 	}
-	for _, name := range slices.Sorted(mapsKeys(p.recipes)) {
-		r := p.recipes[name]
+	for _, name := range slices.Sorted(mapsKeys(p.sources)) {
+		r := p.sources[name]
 		dest := cmp.Or(p.opts.Names[name], name)
-		c := Conversion{Recipe: name, Profile: dest, File: filepath.Join(profDir, dest+".yaml"), Tags: slices.Clone(r.Tags), Action: "create"}
+		c := Conversion{Source: name, Profile: dest, File: filepath.Join(profDir, dest+".yaml"), Tags: slices.Clone(r.Tags), Action: "create"}
 		prof := r.profile()
 		data, settings, err := render(prof)
 		if err != nil {
-			p.problem("recipe %q: %v", name, err)
+			p.problem("source %q: %v", name, err)
 			continue
 		}
 		switch {
 		case !validName(dest):
-			p.problem("recipe %q: profile name %q must be lowercase letters, digits, '-' or '_'", name, dest)
+			p.problem("source %q: profile name %q must be lowercase letters, digits, '-' or '_'", name, dest)
 			c.Action = "collision"
 		case claimed[dest] != "":
-			p.problem("recipe %q: profile %q is already the destination of recipe %q; two recipes' histories are not merged, choose another with --name %s=<profile>", name, dest, claimed[dest], name)
+			p.problem("source %q: profile %q is already the destination of source %q; two sources' histories are not merged, choose another with --name %s=<profile>", name, dest, claimed[dest], name)
 			c.Action = "collision"
 		case p.profiles[dest]:
 			same, err := sameSettings(c.File, settings)
 			switch {
 			case err != nil:
-				p.problem("recipe %q: read %s: %v", name, c.File, err)
+				p.problem("source %q: read %s: %v", name, c.File, err)
 				c.Action = "collision"
 			case same:
 				c.Action = "reuse"
 				claimed[dest] = name
 			default:
-				p.problem("recipe %q: profile %q exists and sets something else, and is not overwritten; choose another name with --name %s=<profile>", name, dest, name)
+				p.problem("source %q: profile %q exists and sets something else, and is not overwritten; choose another name with --name %s=<profile>", name, dest, name)
 				c.Action = "collision"
 			}
 		default:
@@ -209,7 +209,7 @@ func (p *plan) convert() error {
 			p.creates = append(p.creates, fileWrite{c.File, data})
 		}
 		if c.Action != "collision" {
-			p.byRecipe[name] = dest
+			p.bySource[name] = dest
 			p.profiles[dest] = true
 		}
 		p.rep.Conversions = append(p.rep.Conversions, c)
@@ -274,18 +274,18 @@ func (p *plan) checkNew() {
 	}
 }
 
-// candidates are the profiles of the recipes that carried every one of tags.
+// candidates are the profiles of the sources that carried every one of tags.
 func (p *plan) candidates(tags []string) (profiles []string, extra map[string][]string) {
 	extra = map[string][]string{}
-	for _, name := range slices.Sorted(mapsKeys(p.recipes)) {
-		dest, ok := p.byRecipe[name]
-		if !ok || !covers(p.recipes[name].Tags, tags) {
+	for _, name := range slices.Sorted(mapsKeys(p.sources)) {
+		dest, ok := p.bySource[name]
+		if !ok || !covers(p.sources[name].Tags, tags) {
 			continue
 		}
 		if !slices.Contains(profiles, dest) {
 			profiles = append(profiles, dest)
 		}
-		for _, t := range p.recipes[name].Tags {
+		for _, t := range p.sources[name].Tags {
 			if !slices.Contains(tags, t) && !slices.Contains(extra[dest], t) {
 				extra[dest] = append(extra[dest], t)
 			}
@@ -310,9 +310,9 @@ func (p *plan) choose(kind, id string, tags []string, mustChoose bool) (Rewrite,
 	} else if len(cands) == 1 {
 		rw.Profile = cands[0]
 	} else {
-		why := "no recipe carried its tags"
+		why := "no source carried its tags"
 		if len(cands) > 1 {
-			why = "several recipes carried its tags: " + strings.Join(cands, ", ")
+			why = "several sources carried its tags: " + strings.Join(cands, ", ")
 		}
 		if mustChoose {
 			p.problem("%s: %s; choose with --assign %s=<profile>", key, why, key)
@@ -324,7 +324,7 @@ func (p *plan) choose(kind, id string, tags []string, mustChoose bool) (Rewrite,
 	}
 	rw.Extra = extra[rw.Profile]
 	if len(rw.Extra) > 0 {
-		p.note("%s: the recipe behind %s also gave it %s; it is not given now, add it after review", key, rw.Profile, strings.Join(rw.Extra, ", "))
+		p.note("%s: the source behind %s also gave it %s; it is not given now, add it after review", key, rw.Profile, strings.Join(rw.Extra, ", "))
 	}
 	p.rep.Rewrites = append(p.rep.Rewrites, rw)
 	return rw, true
@@ -396,18 +396,18 @@ func (p *plan) rewriteTriggers() error {
 		}
 		key := "trigger/" + t.Name
 		var legacy struct {
-			Recipe string `json:"recipe"`
+			Source string `json:"recipe"`
 			Task   struct {
-				Recipe string `json:"recipe"`
+				Source string `json:"recipe"`
 			} `json:"task"`
 		}
 		_ = json.Unmarshal(b, &legacy)
-		origin, clash := legacy.Task.Recipe, legacy.Recipe
+		origin, clash := legacy.Task.Source, legacy.Source
 		if origin == "" {
 			origin, clash = clash, ""
 		}
 		if clash != "" && clash != origin {
-			p.problem("%s: names recipes %q and %q; keep one of them before the cutover", key, origin, clash)
+			p.problem("%s: names sources %q and %q; keep one of them before the cutover", key, origin, clash)
 			continue
 		}
 		if t.Notify != "" && t.Task.Profile == "" && origin == "" {
@@ -416,13 +416,13 @@ func (p *plan) rewriteTriggers() error {
 		if origin != "" {
 			// an explicit origin is resolved through the conversion map, never
 			// guessed from tags
-			dest := p.byRecipe[origin]
+			dest := p.bySource[origin]
 			if dest == "" {
-				p.problem("%s: names recipe %q, which is not converted; name a profile for it", key, origin)
+				p.problem("%s: names source %q, which is not converted; name a profile for it", key, origin)
 				continue
 			}
 			if t.Task.Profile != "" && t.Task.Profile != dest {
-				p.problem("%s: names recipe %q (profile %q) and profile %q", key, origin, dest, t.Task.Profile)
+				p.problem("%s: names source %q (profile %q) and profile %q", key, origin, dest, t.Task.Profile)
 				continue
 			}
 			t.Task.Profile = dest
@@ -456,13 +456,13 @@ func (p *plan) rewriteTriggers() error {
 }
 
 // checkProfile reports a profile an item names that does not exist, which is
-// a recipe it still names when that is what the name is.
+// a source it still names when that is what the name is.
 func (p *plan) checkProfile(key, name string) {
 	if p.profiles[name] {
 		return
 	}
-	if _, ok := p.recipes[name]; ok {
-		p.problem("%s: names recipe %q, not a profile; its profile is %q", key, name, cmp.Or(p.byRecipe[name], "(not converted)"))
+	if _, ok := p.sources[name]; ok {
+		p.problem("%s: names source %q, not a profile; its profile is %q", key, name, cmp.Or(p.bySource[name], "(not converted)"))
 		return
 	}
 	p.problem("%s: names profile %q, which does not exist", key, name)
@@ -510,8 +510,8 @@ func (p *plan) rewriteTasks() error {
 }
 
 // reindex attributes the harvests to profiles with the conversion map: a
-// manifest naming a recipe gets that recipe's profile, and one from before
-// manifests named one is attributed by the generated-name rule. The recipe a
+// manifest naming a source gets that source's profile, and one from before
+// manifests named one is attributed by the generated-name rule. The source a
 // manifest names stays as its original provenance. What cannot be attributed
 // is left as it is.
 func (p *plan) reindex() error {
@@ -532,10 +532,10 @@ func (p *plan) reindex() error {
 			continue // already indexed by profile
 		}
 		dest := ""
-		if m.Recipe != "" {
-			dest = p.byRecipe[m.Recipe]
+		if m.LegacyOrigin != "" {
+			dest = p.bySource[m.LegacyOrigin]
 		} else {
-			for name, d := range p.byRecipe {
+			for name, d := range p.bySource {
 				if harvest.GeneratedFrom(m.Agent, name) {
 					if dest != "" && dest != d {
 						dest = ""
@@ -546,7 +546,7 @@ func (p *plan) reindex() error {
 			}
 		}
 		if dest == "" {
-			if m.Recipe == "" {
+			if m.LegacyOrigin == "" {
 				p.rep.Harvests.Unattributed++
 			}
 			continue

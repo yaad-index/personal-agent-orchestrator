@@ -20,9 +20,9 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 )
 
-// tempRecipe is a profile whose agent is the fake backend, writing its
+// tempProfileYAML is a profile whose agent is the fake backend, writing its
 // transcript into the workdir it is spawned in.
-func tempRecipe(script, name, ready, format string) string {
+func tempProfileYAML(script, name, ready, format string) string {
 	return fmt.Sprintf(`# %s
 description: a fake agent
 backend: claude-code
@@ -54,7 +54,9 @@ func startTempNode(t *testing.T, profiles map[string]string, thresholds config.T
 	}, optFns...)
 }
 
-func goodRecipe(name string) string { return tempRecipe("@@SCRIPT@@", name, "READY>", "claude-code") }
+func goodProfileYAML(name string) string {
+	return tempProfileYAML("@@SCRIPT@@", name, "READY>", "claude-code")
+}
 
 func tmuxHasSession(t *testing.T, n *node, name string) bool {
 	t.Helper()
@@ -75,7 +77,7 @@ func agentByName(t *testing.T, n *node, name string) (local.AgentJSON, bool) {
 }
 
 func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 
 	name, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
@@ -146,7 +148,7 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 }
 
 func TestAKilledNameIsSpawnedAgainAndFollowedAfresh(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
@@ -167,7 +169,7 @@ func TestAKilledNameIsSpawnedAgainAndFollowedAfresh(t *testing.T) {
 }
 
 func TestOutputCountsAsActivityForTheIdleFlag(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{UnusedAfter: time.Hour, IdleAfter: time.Second})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{UnusedAfter: time.Hour, IdleAfter: time.Second})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
@@ -198,7 +200,7 @@ func TestOutputCountsAsActivityForTheIdleFlag(t *testing.T) {
 }
 
 func TestANeverUsedAgentIsFlaggedUnusedAndKeptAlive(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{UnusedAfter: 300 * time.Millisecond, IdleAfter: time.Hour})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{UnusedAfter: 300 * time.Millisecond, IdleAfter: time.Hour})
 	_, err := n.client.Spawn(context.Background(), "fake", "tmp-a", "")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
@@ -210,8 +212,8 @@ func TestANeverUsedAgentIsFlaggedUnusedAndKeptAlive(t *testing.T) {
 
 func TestSpawnAndKillErrorsHaveTheRightStatus(t *testing.T) {
 	n := startTempNode(t, map[string]string{
-		"fake":      goodRecipe("fake"),
-		"badformat": tempRecipe("@@SCRIPT@@", "badformat", "READY>", "no-such-format"),
+		"fake":      goodProfileYAML("fake"),
+		"badformat": tempProfileYAML("@@SCRIPT@@", "badformat", "READY>", "no-such-format"),
 	}, config.Temp{})
 	ctx := context.Background()
 	status := func(err error, want string) {
@@ -248,7 +250,7 @@ func TestSpawnAndKillErrorsHaveTheRightStatus(t *testing.T) {
 }
 
 func TestAnAgentThatNeverBecomesReadyIsReportedAndKillable(t *testing.T) {
-	n := startTempNode(t, map[string]string{"stuck": tempRecipe("@@SCRIPT@@", "stuck", "NEVER-MATCHES", "claude-code")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"stuck": tempProfileYAML("@@SCRIPT@@", "stuck", "NEVER-MATCHES", "claude-code")}, config.Temp{})
 	ctx := context.Background()
 
 	name, err := n.client.Spawn(ctx, "stuck", "tmp-s", "")
@@ -268,7 +270,7 @@ func TestAnAgentThatNeverBecomesReadyIsReportedAndKillable(t *testing.T) {
 }
 
 func TestTheTempRoutesNeedTheToken(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/v1/temp"}, {"POST", "/v1/temp"}, {"DELETE", "/v1/temp/x"},
 		{"GET", "/v1/harvests"}, {"GET", "/v1/harvests/x"}, {"GET", "/v1/harvests/x/file?path=a"}, {"DELETE", "/v1/harvests/x"},
@@ -288,7 +290,7 @@ func TestTheTempRoutesNeedTheToken(t *testing.T) {
 }
 
 func TestATempAgentSpeaksOnTheChannelItWasBoundTo(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "local")
 	require.NoError(t, err)
@@ -299,7 +301,7 @@ func TestATempAgentSpeaksOnTheChannelItWasBoundTo(t *testing.T) {
 }
 
 func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 
 	_, err := n.client.Spawn(ctx, "fake", "tmp-t", "", "team")
@@ -333,7 +335,7 @@ func TestAnOperatorSpawnCarriesTheExtraTagsItAsksFor(t *testing.T) {
 
 func TestASpawnWhoseLaunchProfileNamesAnAccountTheNodeLacksIsRefused(t *testing.T) {
 	withAccount := func(name, account string) string {
-		return strings.Replace(goodRecipe(name), "backend: claude-code\n", "backend: claude-code\naccount: "+account+"\n", 1)
+		return strings.Replace(goodProfileYAML(name), "backend: claude-code\n", "backend: claude-code\naccount: "+account+"\n", 1)
 	}
 	no := false
 	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
@@ -409,8 +411,8 @@ func nodeAgent(t *testing.T, n *node, name string) (local.NodeAgentJSON, bool) {
 // the operator's own surface: the harvest is listed for the profile, becomes
 // the new agent's working directory, and the agent is told so (ADR-0089).
 func TestASeededLaunchContinuesTheLatestHarvestOfItsProfile(t *testing.T) {
-	writer := strings.Replace(goodRecipe("writer"), "backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1)
-	n := startTempNode(t, map[string]string{"writer": writer, "fake": goodRecipe("fake")}, config.Temp{})
+	writer := strings.Replace(goodProfileYAML("writer"), "backend: claude-code\n", "backend: claude-code\ninstructions: CLAUDE.md\n", 1)
+	n := startTempNode(t, map[string]string{"writer": writer, "fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 
 	_, err := n.client.Spawn(ctx, "writer", "tmp-a", "", "temp")
@@ -469,7 +471,7 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsProfile(t *testing.T) {
 // The operator's end without collecting, through the node's API, removes the
 // agent and its workdir and keeps no harvest (ADR-0092).
 func TestTheOperatorEndsATemporaryAgentWithoutCollecting(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
@@ -545,12 +547,12 @@ func TestDocumentedReviewerProfile(t *testing.T) {
 	p, err := r.Instantiate("r1", t.TempDir(), compiledBackends().locate)
 	require.NoError(t, err)
 	p.User = "bob"
-	require.Error(t, resolveRecipeLogin(&p, o))
+	require.Error(t, resolveProvisionedLogin(&p, o))
 	p.User = "alice"
-	require.NoError(t, resolveRecipeLogin(&p, o))
+	require.NoError(t, resolveProvisionedLogin(&p, o))
 	require.NoError(t, compiledBackends().tempProfileCheck(func() config.Orchestrator { return o })(p))
 	o.Accounts[0].WorkspaceID = "22222222-2222-4222-8222-222222222222"
-	require.Error(t, resolveRecipeLogin(&p, o))
+	require.Error(t, resolveProvisionedLogin(&p, o))
 	o.Accounts[0].LoginOwner = ""
 	_, err = CheckLaunchProfiles(o)
 	require.Error(t, err)

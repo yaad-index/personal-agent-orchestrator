@@ -116,14 +116,14 @@ func TestADispatchWithTheFigureUnknownSaysSoAndTakesTheBootstrap(t *testing.T) {
 	assert.Equal(t, "waiting: no agent that could run it has budget headroom", last(waits).Text)
 	assert.Equal(t, "assigned to wasp", last(get(t, s, plain.ID)).Text, "an account with a known figure takes none")
 
-	recipeRule := core.BudgetRule{Floor: 3}
+	profileRule := core.BudgetRule{Floor: 3}
 	h = unknownFigure{headroomOf{}, map[string]bool{"sub": true}, map[string]core.BudgetRule{}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"q", "temp"}, Account: "sub", Budget: recipeRule}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub", Budget: profileRule}}}
 	d, s = oneOffDispatcher(t, opGrants("q"), &fakeFleet{}, h, o)
 	tk := create(t, s, access.Operator, "q")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
 	assert.Equal(t, "assigned to writer-a, a one-off from profile writer, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(get(t, s, tk.ID)).Text)
-	assert.Equal(t, recipeRule, h.rules["sub"])
+	assert.Equal(t, profileRule, h.rules["sub"])
 }
 
 func last(tk Task) LogEntry { return tk.Log[len(tk.Log)-1] }
@@ -446,7 +446,7 @@ func TestAdmissionRechecksBudgetBeforeAssignmentAndSpawn(t *testing.T) {
 	for _, oneOff := range []bool{false, true} {
 		b := &changingBudget{headroomOf{"sub": true}, true}
 		f := &fakeFleet{}
-		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"code"}, Account: "sub"}}}
+		o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 		if !oneOff {
 			f.candidates = []Candidate{{Profile: "writer", Name: "agent", Tags: []string{"code"}, Account: "sub", Running: true}}
 		}

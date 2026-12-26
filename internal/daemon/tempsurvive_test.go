@@ -20,7 +20,7 @@ import (
 // agent is. It is not started again, keeps its token, its profile, channel and
 // tags, is reached as before, and a kill ends it as any kill does.
 func TestARestartedPaoTakesBackATemporaryAgentAsItWas(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "test", "", "extra")
 	require.NoError(t, err)
@@ -67,7 +67,7 @@ func TestARestartedPaoTakesBackATemporaryAgentAsItWas(t *testing.T) {
 // TestATemporaryAgentTakenBackKeepsItsChangedTags: a tag taken from a running
 // temporary agent stays taken across a restart.
 func TestATemporaryAgentTakenBackKeepsItsChangedTags(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "test", "", "extra")
 	require.NoError(t, err)
@@ -90,7 +90,7 @@ func TestATemporaryAgentTakenBackKeepsItsChangedTags(t *testing.T) {
 // no record, as one an older pao spawned has, is what ADR-0084 says: reported
 // and left, then ended through pao.
 func TestATemporaryAgentFromBeforeRecordsIsStillLeftByARestart(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "test", "")
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func readRecords(t *testing.T, n *node) string {
 // with its home, and starts again from there (ADR-0121 point 7). Its home is
 // neither collected nor removed by the restart.
 func TestAStoppedAgentTheOperatorLaunchedOutlivesARestartStopped(t *testing.T) {
-	n := startTempNode(t, map[string]string{"fake": goodRecipe("fake")}, config.Temp{})
+	n := startTempNode(t, map[string]string{"fake": goodProfileYAML("fake")}, config.Temp{})
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "test", "")
 	require.NoError(t, err)

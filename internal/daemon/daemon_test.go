@@ -203,7 +203,7 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 	if cfg.Orchestrator.ProfilesDir == "" {
 		cfg.Orchestrator.ProfilesDir = filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(cfg.Orchestrator.ProfilesDir, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "writer.yaml"), []byte(tempRecipe(scriptPath, "writer", "READY>", "claude-code")), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "writer.yaml"), []byte(tempProfileYAML(scriptPath, "writer", "READY>", "claude-code")), 0600))
 	}
 
 	n := &node{

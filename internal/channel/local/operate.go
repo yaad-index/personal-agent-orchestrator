@@ -23,10 +23,13 @@ type QuestionJSON struct {
 
 // LaunchProfileJSON is a profile a temporary agent can be spawned from (ADR-0006).
 type LaunchProfileJSON struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Backend     string   `json:"backend"`
-	Tags        []string `json:"tags"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Backend      string `json:"backend"`
+	Model        string `json:"model,omitempty"`
+	Account      string `json:"account,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+	ShareLogin   bool   `json:"share_login,omitempty"`
 	// BuiltinTools is what an agent spawned from it has of its backend's own
 	// tools; absent for a backend pao has no list of.
 	BuiltinTools *BuiltinToolsJSON `json:"builtin_tools,omitempty"`
@@ -38,15 +41,14 @@ type LaunchProfileFailureJSON struct {
 	Error string `json:"error"`
 }
 
-// TagJSON is a tag the node knows, as the UI offers it: one an agent or profile
-// here carries, or a grant names.
+// TagJSON distinguishes the registry from current agent and grant references.
 type TagJSON struct {
-	Name string `json:"name"`
+	Name       string `json:"name"`
+	Registered bool   `json:"registered"`
 	// Held is whether the operator holds it: a task or trigger the operator
 	// owns may carry it. The operator holds every tag (ADR-0068 point 4).
 	Held bool `json:"held"`
-	// Carried is whether an agent or profile here carries it, so a task tagged
-	// with it alone has something to run it.
+	// Carried reports current agent assignments.
 	Carried bool `json:"carried"`
 }
 
@@ -60,10 +62,10 @@ type BundleJSON struct {
 	Tools    []string `json:"tools"`
 	// Groups are the tag's danger groups, by name.
 	Groups []TagGroupJSON `json:"groups"`
-	// Agents and LaunchProfiles carry the tag; Tasks are the open tasks that require it.
-	Agents         []string      `json:"agents"`
-	LaunchProfiles []string      `json:"launchProfiles"`
-	Tasks          []TaskRefJSON `json:"tasks"`
+	// Agents carry the tag; Tasks are the open tasks that require it.
+	Agents []string `json:"agents"`
+
+	Tasks []TaskRefJSON `json:"tasks"`
 	// ToolInfo says where each of Tools comes from and how the gate reads a
 	// call of it, in the same order.
 	ToolInfo []ToolInfoJSON `json:"tool_info"`

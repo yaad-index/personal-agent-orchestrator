@@ -141,7 +141,7 @@ func TestAFailedHandoffTellsNoOneAndTheRetryThatWorksTellsOnce(t *testing.T) {
 
 func TestAOneOffPickupTellsTheOwnerOnlyOnceItWasTold(t *testing.T) {
 	fleet := &fakeFleet{fail: map[string]error{"writer-a": errors.New("not ready")}}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Tags: []string{"r"}, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	d, s := oneOffDispatcher(t, bossGrants(), fleet, headroomOf{"sub": true}, o)
 	n := &notices{}
 	s.Notify = n.notify

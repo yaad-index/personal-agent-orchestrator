@@ -248,7 +248,10 @@ export interface LaunchProfile {
   name: string;
   description: string;
   backend: string;
-  tags: string[];
+  model?: string;
+  account?: string;
+  instructions?: string;
+  share_login?: boolean;
   // builtin_tools is what an agent spawned from it would have of its
   // backend's own tools
   builtin_tools?: BuiltinTools;
@@ -265,16 +268,19 @@ export interface LaunchProfileDetail {
   format: string;
   transcript?: string;
   tools: string[];
-  tags: { name: string; bundle: boolean; tools: string[]; skills: string[] }[];
-  workdir: { git?: { url: string; ref?: string }; files: string[] };
+  model?: string;
+  instructions?: string;
+  share_login?: boolean;
+  workdir: { git?: { url: string; ref?: string; dir?: string }; files: string[] };
   agents: string[];
 }
 
 // A tag the node knows: held, the operator may give it to a task or trigger;
-// carried, an agent or launchProfile here would run a task tagged with it.
+// carried, an agent here would run a task tagged with it.
 export interface Tag {
   name: string;
   held: boolean;
+  registered: boolean;
   carried: boolean;
 }
 
@@ -288,7 +294,6 @@ export interface Bundle {
   tools: string[];
   groups: TagGroup[];
   agents: string[];
-  launchProfiles: string[];
   tasks: TaskRef[];
   // tool_info says where each tool comes from and how a call of it is read,
   // in the order of tools.
@@ -703,7 +708,7 @@ export interface Harvest {
   agent: string;
   // the profile the agent was spawned from; absent where it is not known
   profile?: string;
-  recipe?: string; // historical provenance
+  legacy_origin?: string; // historical provenance
   // the harvest its working directory was made from; fresh, made from its
   // profile's source; neither, not recorded
   seed?: string;

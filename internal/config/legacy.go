@@ -10,23 +10,23 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// RecipesRemoved is the diagnostic for a setting or reference to the recipes
+// LegacyLaunchRemoved is the diagnostic for a setting or reference to the sources
 // ADR 0136 removed. It names the command that converts them.
-const RecipesRemoved = "recipes were removed (ADR 0136): run `pao config migrate-recipes <config>` to convert them to profiles"
+const LegacyLaunchRemoved = "legacy launch definitions were removed (ADR 0136): run `pao config migrate-profiles <config>` to convert them to profiles"
 
 // staleHint adds the migration diagnostic to a decode error that is a
-// recipes_dir key, which the strict decoder reports only as an unknown field.
+// retired directory setting, which the strict decoder reports only as an unknown field.
 func staleHint(msg string) string {
 	if strings.Contains(msg, "field recipes_dir not found") {
-		return msg + "; " + RecipesRemoved
+		return msg + "; " + LegacyLaunchRemoved
 	}
 	return msg
 }
 
-// DropRecipesDir removes the top-level recipes_dir key from the orchestrator
+// DropLegacyDir removes the top-level retired directory setting from the orchestrator
 // config text b. It returns the text without the key, the directory it named
 // and whether it was there. Comments elsewhere are kept.
-func DropRecipesDir(b []byte) (out []byte, dir string, found bool, err error) {
+func DropLegacyDir(b []byte) (out []byte, dir string, found bool, err error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		return nil, "", false, err
@@ -59,16 +59,16 @@ func DropRecipesDir(b []byte) (out []byte, dir string, found bool, err error) {
 }
 
 // LoadLegacy loads the orchestrator config at path as Load does, but accepts
-// the recipes_dir key a node set before ADR 0136, so the migration can read a
+// the retired directory setting a node set before ADR 0136, so the migration can read a
 // node that has not been converted. It also returns the directory the node's
-// recipes are in: the key's directory resolved against the config, or recipes
+// sources are in: the key's directory resolved against the config, or the historical default
 // under the state directory as the default was.
 func (ld Loader) LoadLegacy(path string) (*Config, string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, "", err
 	}
-	out, dir, found, err := DropRecipesDir(b)
+	out, dir, found, err := DropLegacyDir(b)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", path, err)
 	}
