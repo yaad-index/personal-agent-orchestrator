@@ -144,11 +144,6 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 	if err := checkMemoryTarget(p, l); err != nil {
 		return zero, err
 	}
-	if l.Memory != "" {
-		if err := checkMemorySource(l.MemorySource); err != nil {
-			return zero, err
-		}
-	}
 	overrides, err := toolOverrides(p)
 	if err != nil {
 		return zero, err
