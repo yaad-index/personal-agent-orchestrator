@@ -51,7 +51,7 @@ func TestAnAgentSetTriggerFiresTheOperatorsTasksThroughTheTaskService(t *testing
 
 	_, err = e.Accept("sweep")
 	require.NoError(t, err)
-	made, err = e.Fire(ctx, "sweep", "")
+	made, err = e.Fire(ctx, "sweep", FireInput{})
 	require.NoError(t, err)
 	assert.False(t, made.Unaccepted)
 	assert.Empty(t, made.Maker, "the operator fired it")

@@ -47,6 +47,9 @@ func TestTriggersFireAndList(t *testing.T) {
 	assert.Equal(t, "t-20300101-000000-000001\n", out.String())
 
 	out.Reset()
+	require.NoError(t, TriggersFireCmd{NodeFlags: s.flags(t), Name: "weekly", Title: "Report #41", Payload: "disk full"}.run(&out))
+	assert.JSONEq(t, `{"title":"Report #41","payload":"disk full"}`, s.body)
+	out.Reset()
 	require.NoError(t, TriggersListCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Equal(t, "weekly\tpaused\tevery 24h\tt-1\n", out.String())
 }

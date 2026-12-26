@@ -25,11 +25,11 @@ type TriggersAPI interface {
 	// RotateKey gives a call trigger a new key, the one time it is shown.
 	RotateKey(ctx context.Context, name string) (string, error)
 	// Call fires a call trigger whose key the caller holds.
-	Call(ctx context.Context, name, key, payload string) (task.Task, error)
+	Call(ctx context.Context, name, key string, in trigger.FireInput) (task.Task, error)
 	Remove(ctx context.Context, name string) error
 	// Fire fires a trigger by hand, with an optional payload for its task to
 	// read, and returns the task it made.
-	Fire(ctx context.Context, name, payload string) (task.Task, error)
+	Fire(ctx context.Context, name string, in trigger.FireInput) (task.Task, error)
 	Resume(ctx context.Context, name string) (trigger.Trigger, error)
 	// Accept accepts a trigger an agent set unseen, as it stands, so the
 	// tasks it fires start accepted (ADR-0073 point 5).
@@ -54,9 +54,7 @@ type CalledJSON struct {
 }
 
 // FireJSON is a request to fire a trigger by hand.
-type FireJSON struct {
-	Payload string `json:"payload,omitempty"`
-}
+type FireJSON = trigger.FireInput
 
 // WithTriggers serves the trigger routes.
 func WithTriggers(a TriggersAPI) Option { return func(s *Server) { s.triggers = a } }
@@ -114,7 +112,7 @@ func (s *Server) registerTriggers(mux *http.ServeMux) {
 			writeError(w, http.StatusBadRequest, "a fire request is a JSON object")
 			return
 		}
-		t, err := s.triggers.Fire(r.Context(), r.PathValue("name"), req.Payload)
+		t, err := s.triggers.Fire(r.Context(), r.PathValue("name"), req)
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
@@ -144,7 +142,7 @@ func (s *Server) registerTriggers(mux *http.ServeMux) {
 			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("a payload is at most %d bytes", trigger.MaxPayload))
 			return
 		}
-		t, err := s.triggers.Call(r.Context(), r.PathValue("name"), key, string(body))
+		t, err := s.triggers.Call(r.Context(), r.PathValue("name"), key, trigger.FireInput{Title: r.URL.Query().Get("title"), Payload: string(body)})
 		if errors.Is(err, trigger.ErrBadKey) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeError(w, http.StatusUnauthorized, "unauthorized")
@@ -222,9 +220,9 @@ func (c *Client) RemoveTrigger(ctx context.Context, name string) error {
 }
 
 // FireTrigger fires a trigger by hand and returns the task it made.
-func (c *Client) FireTrigger(ctx context.Context, name, payload string) (task.Task, error) {
+func (c *Client) FireTrigger(ctx context.Context, name string, in trigger.FireInput) (task.Task, error) {
 	var out task.Task
-	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/fire", FireJSON{Payload: payload}, http.StatusOK, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/fire", in, http.StatusOK, &out)
 	return out, err
 }
 

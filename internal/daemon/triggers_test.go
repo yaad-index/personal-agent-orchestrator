@@ -29,25 +29,27 @@ func TestTheOperatorMakesAndFiresATriggerWhichMakesAnOrdinaryTask(t *testing.T) 
 	assert.Equal(t, "operator", set.Trigger.Owner)
 	assert.Equal(t, trigger.Active, set.Trigger.State)
 
-	made, err := n.client.FireTrigger(ctx, "queue", "queue depth 41")
+	made, err := n.client.FireTrigger(ctx, "queue", trigger.FireInput{Payload: "queue depth 41", Title: "Queue backlog"})
 	require.NoError(t, err)
 	assert.Equal(t, "operator", made.Owner)
 	assert.Equal(t, "queue", made.Trigger)
 	got, err := n.client.Task(ctx, made.ID)
 	require.NoError(t, err)
+	assert.Equal(t, "Queue backlog", got.Title)
 	assert.Contains(t, got.Description, "queue depth 41")
 
-	again, err := n.client.FireTrigger(ctx, "queue", "")
+	again, err := n.client.FireTrigger(ctx, "queue", trigger.FireInput{})
 	require.NoError(t, err, "a firing while its last task is not over makes its task all the same")
 	assert.NotEqual(t, made.ID, again.ID)
 	assert.Equal(t, "queue", again.Trigger)
+	assert.Equal(t, "Check the queue", again.Title)
 
 	list, err := n.client.Triggers(ctx)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Len(t, list[0].Log, 3, "made, fired, fired: no firing is skipped")
 
-	_, err = n.client.FireTrigger(ctx, "nope", "")
+	_, err = n.client.FireTrigger(ctx, "nope", trigger.FireInput{})
 	assert.ErrorContains(t, err, "404")
 	_, err = n.client.ResumeTrigger(ctx, "queue")
 	assert.ErrorContains(t, err, "400")
@@ -70,7 +72,7 @@ func TestTheOperatorsTriggerNeedsNoGrantOnItsTags(t *testing.T) {
 	_, err = n.client.RemoveGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"})
 	require.NoError(t, err)
 
-	made, err := n.client.FireTrigger(ctx, "queue", "")
+	made, err := n.client.FireTrigger(ctx, "queue", trigger.FireInput{})
 	require.NoError(t, err)
 	assert.Equal(t, "operator", made.Owner)
 	got, err := n.client.Trigger(ctx, "queue")
@@ -120,12 +122,13 @@ func TestACallTriggerIsFiredByItsKeyAloneNeverTheOperatorsToken(t *testing.T) {
 	code, _ := signal(t, n, "alert", key, strings.Repeat("x", trigger.MaxPayload+1))
 	assert.Equal(t, http.StatusRequestEntityTooLarge, code)
 
-	code, body := signal(t, n, "alert", key, "disk full on db1")
+	code, body := signal(t, n, "alert?title=Check+disk+%2341", key, "disk full on db1")
 	require.Equal(t, http.StatusAccepted, code, body)
 	var called local.CalledJSON
 	require.NoError(t, json.Unmarshal([]byte(body), &called))
 	got, err := n.client.Task(ctx, called.Task)
 	require.NoError(t, err)
+	assert.Equal(t, "Check disk #41", got.Title)
 	assert.Contains(t, got.Description, "disk full on db1")
 	assert.Equal(t, "operator", got.Owner)
 
@@ -133,6 +136,9 @@ func TestACallTriggerIsFiredByItsKeyAloneNeverTheOperatorsToken(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, code, "a call while its last task is not over makes its task all the same")
 	var again local.CalledJSON
 	require.NoError(t, json.Unmarshal([]byte(body), &again))
+	second, err := n.client.Task(ctx, again.Task)
+	require.NoError(t, err)
+	assert.Equal(t, "Check the queue", second.Title)
 	_, err = n.client.CancelTask(ctx, again.Task, "")
 	require.NoError(t, err)
 
@@ -151,7 +157,7 @@ func TestAReminderReachesTheOperatorAndMakesNoTask(t *testing.T) {
 	ctx := context.Background()
 	_, err := n.client.SetTrigger(ctx, trigger.Trigger{Name: "stretch", Signal: trigger.Signal{Kind: trigger.SignalManual}, Notify: "stand up and stretch"})
 	require.NoError(t, err)
-	made, err := n.client.FireTrigger(ctx, "stretch", "")
+	made, err := n.client.FireTrigger(ctx, "stretch", trigger.FireInput{})
 	require.NoError(t, err)
 	assert.Empty(t, made.ID)
 	got := n.next(t)
