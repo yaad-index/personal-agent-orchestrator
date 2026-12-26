@@ -53,7 +53,7 @@ type TasksAPI interface {
 	Resume(ctx context.Context, id string) (TaskJSON, error)
 	// Retry puts a failed or canceled task back to open to be dispatched again.
 	Retry(ctx context.Context, id string) (TaskJSON, error)
-	// Dismiss acknowledges a failed task, so it no longer needs attention.
+	// Dismiss acknowledges a task needing attention, so it no longer needs attention.
 	Dismiss(ctx context.Context, id string) (TaskJSON, error)
 	// Comment adds the operator's comment to a task and delivers it to its
 	// assignee (ADR-0072 point 2).
@@ -280,7 +280,7 @@ func (c *Client) RetryTask(ctx context.Context, id string) (TaskJSON, error) {
 	return out, err
 }
 
-// DismissTask acknowledges a failed task, as the operator.
+// DismissTask acknowledges a task needing attention, as the operator.
 func (c *Client) DismissTask(ctx context.Context, id string) (TaskJSON, error) {
 	var out TaskJSON
 	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/dismiss", nil, http.StatusOK, &out)

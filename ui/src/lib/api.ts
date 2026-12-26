@@ -502,7 +502,7 @@ export interface TaskLogEntry {
 
 export interface Task {
   id: string;
-  // a failed task the operator dismissed from needs attention
+  // a task the operator dismissed from needs attention
   dismissed?: boolean;
   title: string;
   description: string;
