@@ -113,6 +113,10 @@ func connect(t *testing.T, sock, addr string) int {
 func TestSSHTagOpensOnlyExactLANDestination(t *testing.T) {
 	f := newSSHFixture(t)
 	f.d.LAN = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
+	// This destination is both on the node and inside the configured block.
+	f.d.InterfaceAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("10.0.0.5")}}, nil
+	}
 	f.d.LookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
 	}
@@ -373,4 +377,37 @@ func TestATagsSSHDestinationFollowsTheTagsNotTheLaunch(t *testing.T) {
 	eg := f.open(t, "a", "launched.example:22")
 	assert.Equal(t, http.StatusOK, connect(t, eg.Socket, "added.example:22"))
 	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, "launched.example:22"))
+}
+
+// No configured LAN block: only the node's interface address blocks the dial.
+func TestSSHTagOpensOnlyExactNodeDestination(t *testing.T) {
+	f := newSSHFixture(t)
+	f.d.SSHKey = nil
+	ip := netip.MustParseAddr("10.0.0.5")
+	f.d.InterfaceAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.IP(ip.AsSlice())}}, nil
+	}
+	f.d.LookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{ip}, nil
+	}
+	var granted atomic.Bool
+	f.d.SSHHosts = func(agent string) []string {
+		if agent == "worker" && granted.Load() {
+			return []string{"node.example:22"}
+		}
+		return nil
+	}
+	eg, err := f.d.Open(t.Context(), "worker", core.EgressPolicy{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.d.Close("worker") })
+
+	const dest = "node.example:22"
+	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, dest))
+	granted.Store(true)
+	assert.Equal(t, http.StatusOK, connect(t, eg.Socket, dest))
+	for _, addr := range []string{"node.example:2222", "alias.example:22", "10.0.0.5:22"} {
+		assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, addr), addr)
+	}
+	granted.Store(false)
+	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, dest))
 }
