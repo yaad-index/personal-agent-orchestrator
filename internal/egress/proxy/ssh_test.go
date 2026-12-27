@@ -317,3 +317,60 @@ func TestSSHSigningRequiresTheConfiguredHostAndPort(t *testing.T) {
 		})
 	}
 }
+
+// TestATagsSSHDestinationIsReachedWithoutTheRunsOwnSSH pins issue #919: the
+// LAN block is crossed by the ssh destinations of the tags the agent carries
+// now, read at each CONNECT, whether or not the run was given ssh of its own.
+// A task's one-off, and any agent on a node with no ssh key, is opened with
+// no ssh, and still reaches its tags' destinations.
+func TestATagsSSHDestinationIsReachedWithoutTheRunsOwnSSH(t *testing.T) {
+	f := newSSHFixture(t)
+	f.d.SSHKey = nil
+	f.d.LAN = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	f.d.LookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+	}
+	var tagged atomic.Pointer[[]string]
+	tagged.Store(&[]string{})
+	f.d.SSHHosts = func(agent string) []string {
+		if agent != "one-off" {
+			return nil
+		}
+		return *tagged.Load()
+	}
+	eg, err := f.d.Open(context.Background(), "one-off", core.EgressPolicy{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.d.Close("one-off") })
+	other, err := f.d.Open(context.Background(), "other", core.EgressPolicy{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.d.Close("other") })
+
+	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, "lan-host.example:22"), "no tag names it yet")
+	// The tag is gained while the agent runs: nothing else is done.
+	tagged.Store(&[]string{"10.0.0.5:22", "lan-host.example:22"})
+	for _, addr := range []string{"lan-host.example:22", "10.0.0.5:22"} {
+		assert.Equal(t, http.StatusOK, connect(t, eg.Socket, addr), addr)
+	}
+	for _, addr := range []string{"lan-host.example:2222", "10.0.0.6:22", "other.example:22"} {
+		assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, addr), addr)
+	}
+	assert.Equal(t, http.StatusForbidden, connect(t, other.Socket, "lan-host.example:22"), "an agent not carrying the tag")
+	// And lost again.
+	tagged.Store(&[]string{})
+	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, "lan-host.example:22"), "the tag is gone")
+}
+
+// TestATagsSSHDestinationFollowsTheTagsNotTheLaunch pins that an agent opened
+// with ssh reaches the destinations its tags name now, not those it was
+// opened with.
+func TestATagsSSHDestinationFollowsTheTagsNotTheLaunch(t *testing.T) {
+	f := newSSHFixture(t)
+	f.d.LAN = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
+	f.d.LookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+	}
+	f.d.SSHHosts = func(string) []string { return []string{"added.example:22"} }
+	eg := f.open(t, "a", "launched.example:22")
+	assert.Equal(t, http.StatusOK, connect(t, eg.Socket, "added.example:22"))
+	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, "launched.example:22"))
+}
