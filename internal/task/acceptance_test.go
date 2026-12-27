@@ -2,9 +2,6 @@ package task
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -255,92 +252,4 @@ func TestATaskWorkedThenEditedAndRetriedWaitsForAcceptance(t *testing.T) {
 	got, err = s.Retry(ctx, access.Operator, tk.ID)
 	require.NoError(t, err)
 	assert.True(t, got.AwaitsAcceptance)
-}
-
-// legacyTask is a task file as a node saved it before awaits_acceptance
-// existed: open, never handed out, unaccepted since it went live, with the
-// log line that said so then.
-const legacyTask = `id: %[1]s
-title: Weekly report
-description: Write the weekly report.
-done: The report is posted.
-profile: writer
-tags:
-    - r
-owner: operator
-status: open
-created: 2026-11-21T18:30:00Z
-updated: 2026-11-21T18:30:00Z
-unaccepted: true
-log:
-    - at: 2026-11-21T18:30:00Z
-      by: agent:boss
-      kind: log
-      text: made by agent:boss for the operator, under a rule
-%[3]s    - at: 2026-11-21T18:30:00Z
-      by: pao
-      kind: log
-      text: '%[2]s'
-`
-
-// legacyUnanswered is the log entry a task made for the operator unanswered
-// went live with, before awaits_acceptance existed.
-const legacyUnanswered = `    - at: 2026-11-21T18:30:00Z
-      by: pao
-      kind: log
-      text: 'standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands'
-`
-
-// legacyAccepted is an acceptance logged before a later edit: it clears
-// every mark the task went live with.
-const legacyAccepted = `    - at: 2026-11-21T18:30:30Z
-      by: operator
-      kind: log
-      text: 'accepted as it stands: standing authorization on again'
-`
-
-// TestALegacyUnacceptedTaskIsHeldOnUpgrade pins the upgrade: queued work
-// saved before awaits_acceptance existed, unaccepted from the start and
-// never handed out, is held as it would be had it been made now; one made
-// unaccepted by a later edit, accepted since, or already handed out, is not.
-func TestALegacyUnacceptedTaskIsHeldOnUpgrade(t *testing.T) {
-	const editedText = "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"
-	cases := map[string]struct {
-		text   string
-		before string
-		status string
-		held   bool
-	}{
-		"made unanswered, accepted, then edited": {text: editedText, before: legacyUnanswered + legacyAccepted},
-		"made for the operator unanswered":       {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
-		"fired by an unaccepted trigger":         {text: "standing authorization off: trigger nightly, which fired it, is not accepted; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
-		"edited before it was handed out":        {text: "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"},
-		"handed out before":                      {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", status: "assigned"},
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			d, s, fleet, _, _ := acceptanceDispatcher(t)
-			ctx := context.Background()
-			tk, err := s.Create(ctx, access.Operator, newTask("r"))
-			require.NoError(t, err)
-			file := fmt.Sprintf(legacyTask, tk.ID, c.text, c.before)
-			if c.status != "" {
-				file += "    - at: 2026-11-21T18:31:00Z\n      by: pao\n      kind: status\n      status: " + c.status + "\n      text: assigned to bee\n" +
-					"    - at: 2026-11-21T18:32:00Z\n      by: pao\n      kind: status\n      status: open\n      text: released\n"
-			}
-			require.NoError(t, os.WriteFile(filepath.Join(s.Store.Root, FolderOpen, tk.ID+".yaml"), []byte(file), 0o600))
-
-			got := get(t, s, tk.ID)
-			assert.Equal(t, c.held, got.AwaitsAcceptance)
-			d.Pass(ctx)
-			if c.held {
-				assert.Empty(t, get(t, s, tk.ID).Assignee, "held until accepted")
-				assert.Empty(t, fleet.sent("bee"))
-				_, err = s.Accept(ctx, access.Operator, tk.ID)
-				require.NoError(t, err)
-				d.Pass(ctx)
-			}
-			assert.Equal(t, "bee", get(t, s, tk.ID).Assignee)
-		})
-	}
 }

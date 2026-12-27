@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
@@ -195,45 +194,6 @@ func (s Status) Terminal() bool { return s == Done || s == Failed || s == Cancel
 // stopped reports whether the task's agent has no more work on it: the task
 // is over, paused, or released from it.
 func (t Task) stopped() bool { return t.Status.Terminal() || t.Status == Paused || t.Released }
-
-// Log texts that marked a task unaccepted from the moment it went live,
-// written before AwaitsAcceptance existed: one an agent made for the operator
-// that no operator answered for, and one a trigger the operator had not
-// accepted fired. A task that became unaccepted later, by an edit or comment,
-// carries neither.
-const (
-	legacyUnansweredMark = "standing authorization off: no operator answered for it;"
-	legacyTriggerMark    = "standing authorization off: trigger "
-	legacyAcceptedMark   = "accepted as it stands:"
-)
-
-// upgradeAcceptance holds a task saved before AwaitsAcceptance existed that
-// would be held had it been made now: an open operator's task, never handed
-// out, unaccepted from the moment it went live: made for the operator
-// unanswered, or fired by an unaccepted trigger. Its first run waits for the
-// operator as a new one's does (ADR-0073 point 5). A task once handed out,
-// accepted since, or made unaccepted only by a later edit or comment, is left
-// as it is.
-func (t *Task) upgradeAcceptance() {
-	if !t.Unaccepted || t.AwaitsAcceptance || t.Owner != access.Operator.String() || t.Status != Open || t.Assignee != "" || t.Attempts != 0 {
-		return
-	}
-	marked := false
-	for _, e := range t.Log {
-		if e.Kind == EntryStatus && e.Status != Open {
-			// It was handed out, or ran, before: not its first run.
-			return
-		}
-		if e.Kind == EntryLog && e.By == Pao && (strings.HasPrefix(e.Text, legacyUnansweredMark) || strings.HasPrefix(e.Text, legacyTriggerMark)) {
-			marked = true
-		}
-		if e.Kind == EntryLog && strings.HasPrefix(e.Text, legacyAcceptedMark) {
-			// Accepted since: unaccepted now only by a later edit or comment.
-			marked = false
-		}
-	}
-	t.AwaitsAcceptance = marked
-}
 
 // add appends e to the log, letting the oldest entries go past MaxLog.
 func (t *Task) add(e LogEntry) {
