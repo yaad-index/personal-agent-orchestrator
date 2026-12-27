@@ -25,7 +25,7 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if failed.length}
     <div class="error" role="alert">
-      <p>These profile files could not be read, so nothing spawns from them until they are fixed. The other profiles are unaffected.</p>
+      <p>These profiles are unavailable for fresh launches. Each file is listed with the reason.</p>
       <ul>
         {#each failed as f (f.file + f.error)}
           <li><code>{f.file}</code>: {f.error}</li>
@@ -34,7 +34,7 @@
     </div>
   {/if}
   {#if list && list.length === 0}
-    <p class="muted">No profiles on this node.</p>
+    <p class="muted">No launchable profiles on this node.</p>
   {:else if list}
     <table class="trim">
       <thead>

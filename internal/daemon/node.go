@@ -117,7 +117,7 @@ func launchProfileFailuresOf(dir string, m *temp.Manager) func() ([]local.Launch
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range set.Failed() {
+		for _, f := range set.Excluded() {
 			file := f.Path
 			if rel, err := filepath.Rel(dir, file); err == nil {
 				file = rel
