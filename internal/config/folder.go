@@ -26,7 +26,7 @@ import (
 // decides, typed or written through the Store; state is what pao learns while
 // running, under state_dir. Nothing in the folder is binary.
 //
-//	pao.yaml                       node settings (operator; pao rewrites only accounts:)
+//	pao.yaml                       node settings (operator; pao rewrites only accounts:, tags:, gate:, secrets:)
 //	access.yaml                    grants beyond ownership
 //	people/<name>/index.yaml       the person: operator flag, handles, base channel, tags, skills
 //	people/<name>/channels.yaml    this person's channels

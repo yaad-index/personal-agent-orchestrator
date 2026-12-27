@@ -52,6 +52,11 @@ type Bundle struct {
 	// it lists and reads the tasks the operator may see, and may cancel one
 	// that is not over. A task may not carry it.
 	TaskAdmin bool `yaml:"task_admin"`
+	// Node makes the tag one that manages the node itself (ADR-0137 point
+	// 1): NodeAdminTag lets an agent carrying it ask to change the node's
+	// configuration and to restart and update it, NodeRootTag that and the
+	// node's keys too. Empty carries neither.
+	Node string `yaml:"node"`
 	// Mode is the permission mode the tag carries (ADR-0094 point 1): an
 	// agent carrying it runs in the most restrictive of the modes its file and
 	// its tags set (point 5). Empty carries none.

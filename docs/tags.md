@@ -49,6 +49,7 @@ tags:
 - **A tag with an `exec` block** carries the `exec` tool, and reaches the hosts its block names ([commands.md](commands.md)). Another tag may list `exec` too, which offers the tool and reaches no host: hosts come only from the `exec` blocks of the tags a subject carries.
 - **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.
 - **A task-admin tag** has `task_admin: true` in its bundle (ADR-0071). An agent carrying it sees the tasks you may see and may cancel them; see [tasks.md](tasks.md#an-agent-that-looks-after-tasks).
+- **A node tag** has `node: admin` or `node: root` in its bundle (ADR-0137); see [Tags that manage the node](#tags-that-manage-the-node).
 - **The registry alone defines a tag** (ADR-0136). A tag an agent or a trigger names is not defined by naming it: it needs an entry under `tags:`, an empty one (`alice: {}`) where it carries nothing. pao refuses a tag with no entry, naming it (`undefined tag "reprots" in node configuration`), when you spawn an agent, create a task, promote a draft, or make or change a trigger, and again when a trigger fires and when a task is dispatched, so a tag removed since is caught then. A queued task waits with a diagnostic if its tag disappears.
 - **Names:** a tag may not reuse an agent's name.
 - **Upgrading older grants:** If startup reports that a tag would confer new tools, review each affected agent and profile. Complete the conversion with pao 0.22.0 before upgrading. Keep the resulting `tags-0065` marker in the state directory. A node with nothing to convert creates its own marker.
@@ -382,3 +383,30 @@ Your memory is kept in `vault/.memory/`, inside a mounted folder, so it outlives
 It is written as the skills' block is: at each start before the backend, every minute while the agent runs, and at once when its tags change; only when it would change, never through a link, and taken away with the blank line before it when nothing is mounted. A shared read-write folder says so. At a start it lists what the agent's tags mount. While the agent runs it lists what is mounted in it, so a folder a tag taken away named leaves the list at once, and one a gained tag names is listed from the agent's next start, when it is mounted. pao records what is mounted in each confined agent, so after pao itself restarts the list is still what is mounted, not what the agent's tags now say. The memory folder listed is the one the agent's session started with, while the folder it is in is still mounted read-write: a gained tag's memory folder is listed from the next start, even if that tag names a folder already mounted. An agent started by a pao that kept no such record has nothing listed until it next starts, however its tags change meanwhile. An agent running unconfined has nothing mounted and nothing listed. A file whose mounts lines are out of order is left alone, and you are told; the skills are delivered all the same. The agent gets no notice when the list changes.
 
 A working directory under version control shows the block and `.pao/` as changes. Ignore `.pao/` there if you like, or name an instructions file the repository ignores. pao doesn't edit ignore files.
+
+## Tags that manage the node
+
+A tag with `node: admin` lets an agent carrying it ask to change the node's configuration (profiles, tags, triggers, channels, accounts, people, handles and routes) and to restart and update the node. A tag with `node: root` lets it ask for all of that and for the node's keys as well: secret entries, access grants, the gate's own settings and danger groups, and remembered allows. A `node: root` tag needs no `node: admin` tag beside it. Any other value is refused at start. A node whose agents carry neither works as before.
+
+Carrying the tag is the right to ask, not to act. Every act goes to the gate on its own, showing the whole change with each earlier value beside the new one. A configuration change is `pao.node_admin.<kind>` or `pao.node_root.<kind>`, and a restart or update is `pao.node_admin.<kind>`. The shipped groups make the first yellow and the second red ([permissions.md](permissions.md)), and you can move them like any other group.
+
+What a change does decides which tag it needs, not which tool makes it. pao compares the configuration before and after the change. It needs `node: root` when it adds, edits or removes any of these:
+
+- a secret entry, an access grant, any `gate:` setting, or anyone's remembered allows
+- a tag's `groups`, its `mode`, or its `node` setting
+- an account's `credentials` or `login_owner`
+- any person's operator flag, `tags` or `attachments`
+- a handle, the base channel, a channel, a route or the skills source of a person who is an operator
+
+Changing another person's handles, channels, routes or skills source needs only `node: admin`.
+
+Before anything goes to the gate, pao checks the whole change as a load would. A change that would not load is refused and nothing is written. If the configuration on disk changes while you are being asked, the change is refused too, and the agent must ask again. pao rewrites only the `accounts:`, `tags:`, `gate:` and `secrets:` keys of `pao.yaml`, and keeps every other key and comment as you wrote them. Every other key stays yours alone.
+
+These are refused outright:
+
+- any agent change to a configuration folder inside a git working tree, which would leave it with uncommitted changes and block `pao config sync`. Make the change in the repository.
+- an agent setting a secret's value or an attachment's token. An agent may add an attachment's entry with no value, or remove one. You set the value yourself.
+
+pao logs each act with the agent that made it and whether you answered or a rule, a remembered allow, the agent's mode or the judge let it through. The log keeps the earlier values. If no one answered for an act, pao tells you what changed.
+
+The tools that use these tags arrive separately (#926). This release adds the tag, the gate groups and the checked write path.
