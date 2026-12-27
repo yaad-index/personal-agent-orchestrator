@@ -87,57 +87,89 @@ func (m *model) person(name string) (*Person, error) {
 func (s *Store) change(fn func(*model) error) (Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	src := source{root: filepath.Dir(s.path)}
-	before, on, err := src.readFolder()
-	if err != nil {
+	p, err := s.prepare(fn)
+	if err != nil || p == nil {
 		return Result{}, err
 	}
+	return s.write(p)
+}
+
+// prepare applies fn to a candidate of the folder and checks the whole
+// candidate, writing nothing. It is nil when the change is already so. s.mu is
+// held.
+func (s *Store) prepare(fn func(*model) error) (*Proposal, error) {
+	src := source{root: filepath.Dir(s.path)}
+	fp, err := s.fingerprint()
+	if err != nil {
+		return nil, err
+	}
+	before, on, err := src.readFolder()
+	if err != nil {
+		return nil, err
+	}
 	if !on {
-		return Result{}, ErrNotOnFolder
+		return nil, ErrNotOnFolder
 	}
 	after, _, err := src.readFolder()
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	pao, err := os.ReadFile(s.path)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	m := &model{people: map[string]*Person{}, grants: after.grants, paoBefore: pao}
 	for i := range after.people {
 		m.people[after.people[i].Name] = &after.people[i]
 	}
 	if err := fn(m); err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	overlay, err := s.diffFiles(src.root, before, m)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	if len(overlay) == 0 {
-		return Result{}, nil
+		return nil, nil
 	}
+	cfg, err := s.check(overlay)
+	if err != nil {
+		return nil, err
+	}
+	return &Proposal{After: cfg, overlay: overlay, fp: fp, store: s}, nil
+}
+
+// check loads the configuration with overlay in place of what is on disk and
+// runs the checks a load does not know.
+func (s *Store) check(overlay map[string][]byte) (*Config, error) {
 	ld := s.ld
 	ld.overlay = overlay
 	cfg, err := ld.load(s.path, nil)
 	if err != nil {
-		return Result{}, fmt.Errorf("refused, nothing written: %w", err)
+		return nil, fmt.Errorf("refused, nothing written: %w", err)
 	}
 	for _, check := range s.checks {
 		if err := check(cfg); err != nil {
-			return Result{}, fmt.Errorf("refused, nothing written: %w", err)
+			return nil, fmt.Errorf("refused, nothing written: %w", err)
 		}
 	}
+	return cfg, nil
+}
+
+// write writes a checked candidate and swaps it in when it can be taken
+// without a restart. s.mu is held.
+func (s *Store) write(p *Proposal) (Result, error) {
 	res := Result{}
-	for _, p := range slices.Sorted(maps.Keys(overlay)) {
-		if err := writeOverlay(p, overlay[p]); err != nil {
-			return res, fmt.Errorf("%s: %w (written so far: %v)", p, err, res.Written)
+	for _, path := range slices.Sorted(maps.Keys(p.overlay)) {
+		if err := writeOverlay(path, p.overlay[path]); err != nil {
+			return res, fmt.Errorf("%s: %w (written so far: %v)", path, err, res.Written)
 		}
-		res.Written = append(res.Written, p)
+		res.Written = append(res.Written, path)
 	}
 	if s.live == nil {
 		return res, nil
 	}
+	cfg := p.After
 	cur := s.live.Current()
 	res.Diff = Diff(cur, cfg)
 	switch {

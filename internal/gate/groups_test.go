@@ -57,6 +57,8 @@ func TestTheShippedGroupsClassifyWhat0110Did(t *testing.T) {
 	for tool, want := range map[string]Level{
 		"pao.spawn": Red, "pao.kill": Red, "pao.create_operator_task": Red, "pao.promote_operator_task": Red, "pao.set_operator_trigger": Red, "pao.fire_trigger": Red,
 		"pao.route": Yellow, "pao.create_task": Yellow, "pao.promote_task": Yellow, "pao.release_task": Yellow,
+		"pao.node_root.set_secret": Red, "pao.node_root.set_tag": Red,
+		"pao.node_admin.set_tag": Yellow, "pao.node_admin.restart": Yellow, "pao.node_admin.update": Yellow,
 		"pao.list_tasks": Green,
 	} {
 		got, _ := levelOf(t, g, req(tool, `{}`))

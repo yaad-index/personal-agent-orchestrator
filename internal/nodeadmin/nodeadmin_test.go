@@ -1,0 +1,296 @@
+package nodeadmin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+)
+
+const paoYAML = "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n" +
+	"providers:\n  - name: p1\n    kind: bot\n    credential_env: PAO_P1\n  - name: p2\n    kind: bot\n    credential_env: PAO_P2\n" +
+	"tags:\n  upkeep:\n    node: admin\n  keys:\n    node: root\n  plain: {}\n"
+
+// fakeGate records each request and answers with d.
+type fakeGate struct {
+	d    gate.Decision
+	reqs []gate.Request
+	// during runs while the question is open.
+	during func()
+}
+
+func (g *fakeGate) Decide(_ context.Context, r gate.Request) gate.Decision {
+	g.reqs = append(g.reqs, r)
+	if g.during != nil {
+		g.during()
+	}
+	return g.d
+}
+
+type fixture struct {
+	svc   *Service
+	gate  *fakeGate
+	pao   string
+	dir   string
+	tags  map[string][]string
+	warns []string
+	log   *bytes.Buffer
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	pao := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.WriteFile(pao, []byte(paoYAML), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, config.PeopleDir, "op"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, config.PeopleDir, "op", "index.yaml"), []byte("operator: true\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, config.PeopleDir, "alice"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, config.PeopleDir, "alice", "index.yaml"), []byte("handles:\n  p1: \"7\"\n"), 0o600))
+	cfg, err := config.Load(pao)
+	require.NoError(t, err)
+	live := config.NewLive(cfg)
+	f := &fixture{
+		gate: &fakeGate{d: gate.Decision{Allow: true, Via: "operator", Reason: "approved"}},
+		pao:  pao, dir: dir,
+		tags: map[string][]string{"admin": {"upkeep"}, "root": {"keys"}, "none": {"plain"}},
+		log:  &bytes.Buffer{},
+	}
+	f.svc = &Service{
+		Store:   config.NewStore(pao, config.Loader{}, live),
+		Carries: func(a string) []string { return f.tags[a] },
+		TierOf:  func(tags []string) config.NodeTier { return live.Current().Orchestrator.NodeTierOf(tags) },
+		Gate:    f.gate,
+		Warn:    func(_ context.Context, text string) { f.warns = append(f.warns, text) },
+		Log:     slog.New(slog.NewTextHandler(f.log, nil)),
+	}
+	return f
+}
+
+func (f *fixture) read(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(f.pao)
+	require.NoError(t, err)
+	return string(b)
+}
+
+func TestOnlyAnAgentCarryingANodeTagMayAsk(t *testing.T) {
+	f := newFixture(t)
+	c := config.TagChange("new", map[string]any{})
+	for _, who := range []access.Subject{access.Operator, access.Person("alice"), access.Agent("none"), access.Agent("unknown")} {
+		_, err := f.svc.Write(context.Background(), who, "set_tag", c)
+		require.ErrorIs(t, err, ErrForbidden, who.String())
+	}
+	_, err := f.svc.Write(context.Background(), access.Agent("admin"), "Set Tag!", c)
+	require.ErrorIs(t, err, ErrInvalid, "a kind is a name")
+	assert.Empty(t, f.gate.reqs, "nothing reached the gate")
+}
+
+func TestAnAdminChangeGoesToTheGateWholeAndIsWrittenOnceAllowed(t *testing.T) {
+	f := newFixture(t)
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("review", map[string]any{"skills": []string{"reviewing"}}))
+	require.NoError(t, err)
+	assert.Equal(t, config.NodeAdmin, out.Tier)
+	assert.Equal(t, "pao.node_admin.set_tag", out.Action)
+	assert.True(t, out.Answered)
+	assert.Equal(t, []string{f.pao}, out.Result.Written)
+	require.Len(t, f.gate.reqs, 1)
+	r := f.gate.reqs[0]
+	assert.Equal(t, "admin", r.Agent)
+	assert.Equal(t, "pao.node_admin.set_tag", r.Tool)
+	var in struct {
+		Kind    string           `json:"kind"`
+		Tier    string           `json:"tier"`
+		Changes []config.Changed `json:"changes"`
+	}
+	require.NoError(t, json.Unmarshal(r.Input, &in))
+	assert.Equal(t, "set_tag", in.Kind)
+	assert.Equal(t, "node-admin", in.Tier)
+	require.Len(t, in.Changes, 1)
+	assert.Contains(t, in.Changes[0].Before, "upkeep", "the earlier value is beside the new one")
+	assert.Contains(t, in.Changes[0].After, "reviewing")
+	assert.Contains(t, f.read(t), "reviewing")
+	assert.Empty(t, f.warns, "the operator answered, so read it")
+	assert.Contains(t, f.log.String(), "maker=agent:admin")
+	assert.Contains(t, f.log.String(), "approved by the operator")
+}
+
+func TestAProtectedSettingNeedsNodeRootWhicheverToolCarriesIt(t *testing.T) {
+	f := newFixture(t)
+	before := f.read(t)
+	for kind, c := range map[string]config.Change{
+		"set_tag":    config.TagChange("review", map[string]any{"mode": "auto"}),
+		"grant_tag":  config.TagChange("plain", map[string]any{"node": "admin"}),
+		"set_secret": config.SecretChange("gh", map[string]any{"name": "gh", "env": "GH_TOKEN"}),
+		"set_gate":   config.GateSettingChange("auto_allow", []string{"read"}),
+		"set_handle": config.PersonChange("op", func(p *config.Person) error { p.Handles = map[string]string{"p2": "9"}; return nil }),
+		"make_op":    config.PersonChange("alice", func(p *config.Person) error { p.Operator = true; return nil }),
+	} {
+		_, err := f.svc.Write(context.Background(), access.Agent("admin"), kind, c)
+		require.ErrorIs(t, err, ErrForbidden, kind)
+		assert.ErrorContains(t, err, "node-root", kind)
+	}
+	assert.Empty(t, f.gate.reqs, "refused before the gate")
+	assert.Equal(t, before, f.read(t), "nothing written")
+
+	// a non-operator's handle stays node-admin
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_handle", config.PersonChange("alice", func(p *config.Person) error { p.Handles["p2"] = "9"; return nil }))
+	require.NoError(t, err)
+	assert.Equal(t, "pao.node_admin.set_handle", out.Action)
+}
+
+func TestARootChangeIsItsOwnActionAndOneNoOperatorAnsweredIsToldOf(t *testing.T) {
+	f := newFixture(t)
+	f.gate.d = gate.Decision{Allow: true, Via: "rule", Reason: "allowed by policy"}
+	out, err := f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("plain", map[string]any{"node": "admin"}))
+	require.NoError(t, err)
+	assert.Equal(t, config.NodeRoot, out.Tier)
+	assert.Equal(t, "pao.node_root.set_tag", f.gate.reqs[0].Tool, "the tier by effect picks the action, so the level")
+	assert.False(t, out.Answered)
+	assert.Contains(t, string(f.gate.reqs[0].Input), "whether tag plain manages the node")
+	require.Len(t, f.warns, 1)
+	assert.Contains(t, f.warns[0], "by agent:root")
+	assert.Contains(t, f.warns[0], "allowed by rule without asking")
+	assert.Contains(t, f.warns[0], "pao.yaml tags:")
+	assert.Contains(t, f.warns[0], "was:")
+	assert.Contains(t, f.log.String(), "via=rule")
+	assert.Equal(t, config.NodeAdminTag, mustLoad(t, f.pao).Orchestrator.Tags["plain"].Node)
+}
+
+func TestARefusedOrUnansweredQuestionWritesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.gate.d = gate.Decision{Via: "operator", Reason: "no operator answer arrived in time"}
+	before := f.read(t)
+	_, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrDenied)
+	assert.ErrorContains(t, err, "in time")
+	assert.Equal(t, before, f.read(t))
+	assert.Contains(t, f.log.String(), "node act refused")
+}
+
+func TestATagTakenAwayWhileAskedTakesTheActWithIt(t *testing.T) {
+	f := newFixture(t)
+	before := f.read(t)
+	f.gate.during = func() { f.tags["admin"] = []string{"plain"} }
+	_, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Equal(t, before, f.read(t))
+}
+
+func TestAChangeMadeMeanwhileIsNotWrittenOver(t *testing.T) {
+	f := newFixture(t)
+	f.gate.during = func() {
+		require.NoError(t, os.WriteFile(f.pao, []byte(paoYAML+"# edited by hand\n"), 0o600))
+	}
+	_, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, config.ErrMoved)
+	assert.NotContains(t, f.read(t), "new:")
+}
+
+func TestAGitSourcedFolderRefusesAnAgentsChange(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, os.Mkdir(filepath.Join(f.dir, ".git"), 0o755))
+	_, err := f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrGitSourced)
+	assert.Empty(t, f.gate.reqs)
+	// a restart is not a configuration write
+	_, err = f.svc.Act(context.Background(), access.Agent("admin"), "restart", nil)
+	require.NoError(t, err)
+}
+
+func TestABadChangeIsRefusedWholeBeforeTheGate(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{"node": "everything"}))
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = f.svc.Write(context.Background(), access.Agent("root"), "set_attachment", config.PersonChange("alice", func(p *config.Person) error {
+		p.Attachments = map[string]string{"forge": "tok"}
+		return nil
+	}))
+	require.ErrorIs(t, err, ErrInvalid, "an attachment's value is the operator's to set")
+	assert.Empty(t, f.gate.reqs)
+
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("upkeep", map[string]any{"node": "admin"}))
+	require.NoError(t, err)
+	assert.True(t, out.Unchanged, "a change already so asks nothing")
+	assert.Empty(t, f.gate.reqs)
+}
+
+func TestRestartAndUpdateAreNodeAdminActs(t *testing.T) {
+	f := newFixture(t)
+	f.gate.d = gate.Decision{Allow: true, Via: "mode", Reason: "the agent runs in skip mode"}
+	out, err := f.svc.Act(context.Background(), access.Agent("admin"), "update", map[string]any{"version": "1.2.3", "kind": "ignored"})
+	require.NoError(t, err)
+	assert.Equal(t, "pao.node_admin.update", out.Action)
+	assert.Contains(t, string(f.gate.reqs[0].Input), `"version":"1.2.3"`)
+	assert.Contains(t, string(f.gate.reqs[0].Input), `"kind":"update"`, "the caller's detail never replaces what pao says")
+	require.Len(t, f.warns, 1, "a mode's allow is no operator's answer")
+	assert.Equal(t, "1.2.3", out.Detail["version"])
+
+	// the gate's allow is an authorization, not a completion
+	assert.Contains(t, f.log.String(), "node act authorized")
+	assert.Contains(t, f.log.String(), "version=1.2.3")
+	assert.NotContains(t, f.log.String(), "node changed")
+	assert.NotContains(t, f.log.String(), "node act done")
+	assert.Contains(t, f.warns[0], "pao.node_admin.update was authorized on the node for agent:admin")
+	assert.Contains(t, f.warns[0], "It is not done yet")
+	assert.Contains(t, f.warns[0], "version: 1.2.3")
+	assert.NotContains(t, f.warns[0], "was done")
+
+	// the caller reports what actually happened
+	f.svc.Finish(context.Background(), access.Agent("admin"), out, errors.New("download failed; rolled back"))
+	require.Len(t, f.warns, 2)
+	assert.Contains(t, f.warns[1], "pao.node_admin.update, asked for by agent:admin, failed: download failed; rolled back")
+	assert.Contains(t, f.warns[1], "version: 1.2.3")
+	assert.Contains(t, f.log.String(), "node act failed")
+	assert.NotContains(t, f.log.String(), "node act done")
+
+	f.svc.Finish(context.Background(), access.Agent("admin"), out, nil)
+	require.Len(t, f.warns, 3, "the operator, told it was allowed unseen, is told it was done")
+	assert.Contains(t, f.warns[2], "pao.node_admin.update, asked for by agent:admin, was done.")
+	assert.Contains(t, f.warns[2], "version: 1.2.3")
+	assert.Contains(t, f.log.String(), "node act done")
+
+	// an act the operator answered is not repeated to them once done, but a failure is
+	f.gate.d = gate.Decision{Allow: true, Via: "operator", Reason: "approved"}
+	out, err = f.svc.Act(context.Background(), access.Agent("admin"), "restart", nil)
+	require.NoError(t, err)
+	require.Len(t, f.warns, 3)
+	f.svc.Finish(context.Background(), access.Agent("admin"), out, nil)
+	require.Len(t, f.warns, 3)
+	f.svc.Finish(context.Background(), access.Agent("admin"), out, errors.New("did not come up"))
+	require.Len(t, f.warns, 4)
+	assert.Contains(t, f.warns[3], "failed: did not come up")
+
+	_, err = f.svc.Act(context.Background(), access.Agent("none"), "restart", nil)
+	require.ErrorIs(t, err, ErrForbidden)
+}
+
+func TestTheShippedGroupsPlaceTheActsAtTheirLevels(t *testing.T) {
+	byName := map[string]gate.Group{}
+	for _, g := range gate.ShippedGroups() {
+		byName[g.Name] = g
+	}
+	assert.Equal(t, gate.Red, byName["node-root"].Level)
+	assert.Equal(t, gate.Yellow, byName["node-admin"].Level)
+	assert.Equal(t, []string{gate.NodeRootActions}, byName["node-root"].Tools)
+	assert.Equal(t, "pao.node_root.x", Action(config.NodeRoot, "x"))
+	assert.Equal(t, "pao.node_admin.x", Action(config.NodeAdmin, "x"))
+}
+
+func mustLoad(t *testing.T, pao string) *config.Config {
+	t.Helper()
+	cfg, err := config.Load(pao)
+	require.NoError(t, err)
+	return cfg
+}

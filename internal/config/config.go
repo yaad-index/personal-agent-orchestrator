@@ -1569,6 +1569,9 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if err := checkMounts(path, &o); err != nil {
 		return nil, err
 	}
+	if err := checkNodeTags(path, o); err != nil {
+		return nil, err
+	}
 	if err := ld.checkLaunchTags(path, o); err != nil {
 		return nil, err
 	}

@@ -132,6 +132,14 @@ type Flagged struct {
 	Flags   [][]string
 }
 
+// The patterns naming the acts that manage the node itself (ADR-0137): every
+// node-admin act is "pao.node_admin.<kind>" and every node-root act
+// "pao.node_root.<kind>".
+const (
+	NodeAdminActions = "pao.node_admin.*"
+	NodeRootActions  = "pao.node_root.*"
+)
+
 // ShippedGroups are pao's own groups, loaded on every node by name, each of
 // which the node's configuration may replace, move or empty (ADR-0106 points
 // 3 and 6).
@@ -150,6 +158,17 @@ func ShippedGroups() []Group {
 		{Name: "control-plane", Level: Red,
 			Description: "Starts or stops agents, or sets work and triggers that run as the operator.",
 			Tools:       []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.promote_operator_task", "pao.set_operator_trigger", "pao.fire_trigger"}},
+		// Managing the node itself (ADR-0137 point 3): the node-root acts,
+		// which reach its keys and the gate's own rules, at the highest
+		// level, and its configuration, restart and update at a level that
+		// asks under the default mode. Each act is its own action under its
+		// prefix, so an answer for one never covers another.
+		{Name: "node-root", Level: Red,
+			Description: "Changes the node's keys: its secret entries, access grants, the gate's own rules or remembered allows, or who is an operator and how pao reaches them.",
+			Tools:       []string{NodeRootActions}},
+		{Name: "node-admin", Level: Yellow,
+			Description: "Changes the node's configuration (its profiles, tags, triggers, channels or accounts), or restarts or updates it.",
+			Tools:       []string{NodeAdminActions}},
 		// The tools a node posts publicly with are its own upstream servers',
 		// which pao cannot name ahead of time; an upstream tool is yellow
 		// anyway unless the node reads it as a read.

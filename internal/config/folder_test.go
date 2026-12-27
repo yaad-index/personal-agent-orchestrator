@@ -243,12 +243,12 @@ func TestAccountsAreRewrittenAloneAndTakeEffectAtRestart(t *testing.T) {
 	assert.Contains(t, body, "# my node, my words")
 	assert.Contains(t, body, "# the tags I keep")
 	assert.Contains(t, body, "# reads only")
-	assert.Equal(t, 1, strings.Count(body, accountsMarker), "the note is added once")
+	assert.Equal(t, 1, strings.Count(body, paoMarker), "the note is added once")
 	assert.Equal(t, []Account{{Name: "local", Metered: &no}}, mustLoad(t, pao).Orchestrator.Accounts)
 
 	_, err = s.SetAccount(Account{Name: "other", Metered: &no})
 	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(read(t, pao), accountsMarker), "still once")
+	assert.Equal(t, 1, strings.Count(read(t, pao), paoMarker), "still once")
 	assert.Len(t, mustLoad(t, pao).Orchestrator.Accounts, 2)
 
 	// the rest of the file is as it was
