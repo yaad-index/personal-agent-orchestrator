@@ -1,5 +1,6 @@
 // Package update stages and installs a specific pao release (ADR-0137).
-// Authorization and process supervision belong to the caller.
+// Authorization and process supervision belong to the caller; StartCheck is
+// the narrow start check a node that starts itself again by exec can make.
 package update
 
 import (

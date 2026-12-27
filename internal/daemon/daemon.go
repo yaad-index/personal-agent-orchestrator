@@ -62,6 +62,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
@@ -145,6 +146,9 @@ type Options struct {
 	// egress plane (ADR-0049). Empty means the node cannot sandbox: it starts
 	// only a configured agent whose own file sets unconfined.
 	Self string
+	// Version is the release this build is, which an agent's update compares
+	// with the one it asks for. Empty is unknown.
+	Version string
 	// Unsandboxed runs every agent outside the sandbox. It is for pao's own
 	// tests, which have no pao binary to sandbox with; pao never sets it.
 	Unsandboxed bool
@@ -1072,6 +1076,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	docsHandler := docsSite.Handler()
 	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), local.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), local.WithTags(nb.tagsOf(reg, orch, grantStore)), local.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
+	var updating atomic.Bool // the restart asked for installs an update
 	askRestart := func() {
 		select {
 		case restartCh <- struct{}{}:
@@ -1085,6 +1090,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		admin.RestartNode = func() { time.AfterFunc(agentRestartDelay, askRestart) }
 		admin.RestartCheck = restartCheck
 		admin.Restarts = &nodeadmin.RestartGuard{Path: filepath.Join(cfg.Orchestrator.StateDir, agentRestartsFile)}
+		// An agent's update (ADR-0137 point 4) stops the node as a restart
+		// does; pao run installs it before starting again.
+		admin.UpdateNode = keepUpdate(UpdatePath(cfg.Orchestrator.StateDir), func() {
+			updating.Store(true)
+			time.AfterFunc(agentRestartDelay, askRestart)
+		})
+		admin.Version = opts.Version
+		admin.LatestRelease = update.Latest
 	}
 	if profiles != nil {
 		localOpts = append(localOpts, local.WithProfiles(profiles))
@@ -1335,6 +1348,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	go triggers.Run(budgetCtx, triggerEvery)
 	go skillsRef.run(budgetCtx)
 	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(cfg.Profiles))
+	go reportUpdate(budgetCtx, UpdatePath(cfg.Orchestrator.StateDir), admin, func(ctx context.Context, agent, text string) {
+		if _, err := router.Route(ctx, core.Target{Kind: core.ByName, Value: agent}, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text}); err != nil {
+			slog.Warn("node update: the outcome could not be told to the agent that asked", "agent", agent, "error", err)
+		}
+	})
 
 	restarting := false
 	select {
@@ -1368,6 +1386,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	stopAdapters()
 	adaptersWG.Wait()
 	if restarting && err == nil {
+		if updating.Load() {
+			return ErrUpdate
+		}
 		return ErrRestart
 	}
 	return err

@@ -17,6 +17,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
 // RunCmd runs the node daemon.
@@ -45,7 +46,17 @@ func (c RunCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv})
+	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, Version: buildVersion()})
+	if errors.Is(err, daemon.ErrUpdate) {
+		// An agent's update (ADR-0137 point 4): install it over this binary,
+		// or put this one back if the new build fails its check, and start
+		// whichever is there, which reports how it went.
+		installUpdate(ctx, update.Install, daemon.UpdatePath(cfg.Orchestrator.StateDir), self, path, startEnv)
+		if ctx.Err() != nil {
+			return nil
+		}
+		err = daemon.ErrRestart
+	}
 	if errors.Is(err, daemon.ErrRestart) {
 		// Start again in this same process, as the same binary at the same
 		// path, so a new build there is the one that starts. It gets the

@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
 const nodeProfile = `backend: claude-code
@@ -214,6 +215,54 @@ func TestRestartNodeToolIsNotOfferedWithoutARestart(t *testing.T) {
 	names := listed(t, connect(t, url, "a"))
 	assert.Contains(t, names, "create_tag")
 	assert.NotContains(t, names, ToolRestartNode)
+	assert.NotContains(t, names, ToolUpdateNode)
+}
+
+func TestUpdateNodeTool(t *testing.T) {
+	if update.Check("pao-v1.1.0") != nil {
+		t.Skip("platform has no release binary")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "people", "op"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "people", "op", "index.yaml"), []byte("operator: true\n"), 0600))
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  upkeep: {node: admin}\n  keys: {node: root}\n"), 0600))
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	live := config.NewLive(cfg)
+	g := &lockedGate{allow: true}
+	var updates []string
+	svc := &nodeadmin.Service{Store: config.NewStore(path, config.Loader{}, live), Gate: g,
+		Carries:    func(name string) []string { return []string{name} },
+		TierOf:     func(tags []string) config.NodeTier { return live.Orchestrator().NodeTierOf(tags) },
+		UpdateNode: func(u nodeadmin.PendingUpdate) error { updates = append(updates, u.Tag); return nil },
+		Version:    "pao-v1.0.0",
+		Restarts:   &nodeadmin.RestartGuard{Path: filepath.Join(dir, "state", "agent-restarts.json")}}
+	url := serve(t, sampleOps, staticResolver{"a": access.Agent("upkeep"), "r": access.Agent("keys"), "b": access.Agent("basic")}, WithNodeAdmin(svc, nil))
+	admin := connect(t, url, "a")
+	assert.NotContains(t, listed(t, connect(t, url, "b")), ToolUpdateNode, "not offered without a node tag")
+	assert.Contains(t, listed(t, admin), ToolUpdateNode)
+	assert.Contains(t, listed(t, connect(t, url, "r")), ToolUpdateNode, "node-root inherits it")
+
+	failed, msg := toolText(t, admin, ToolUpdateNode, map[string]any{"version": "1.1.0"})
+	require.True(t, failed, msg)
+	assert.Empty(t, g.questions())
+
+	out := structured[updateOutput](t, admin, ToolUpdateNode, map[string]any{"version": "pao-v1.1.0"})
+	assert.True(t, out.Updating)
+	assert.Equal(t, "pao-v1.1.0", out.Version)
+	assert.Contains(t, out.Note, "allowed is not done")
+	assert.Equal(t, []string{"pao-v1.1.0"}, updates)
+	qs := g.questions()
+	require.Len(t, qs, 1)
+	assert.Equal(t, "pao.node_admin.update_node", qs[0].Tool)
+	assert.Contains(t, string(qs[0].Input), `"version":"pao-v1.1.0"`)
+
+	// The same loop guard as a restart: asked again at once, refused before the gate.
+	failed, msg = toolText(t, admin, ToolUpdateNode, map[string]any{"version": "pao-v1.2.0"})
+	require.True(t, failed, msg)
+	assert.Contains(t, msg, "restart-loop guard")
+	assert.Len(t, g.questions(), 1)
 }
 
 func TestMCPUpstreamToolsAreOfferedOnlyAtNodeRoot(t *testing.T) {
