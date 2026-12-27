@@ -193,6 +193,11 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	if t.Notify != "" {
 		return task.Task{}, e.remind(ctx, t, owner, f, now)
 	}
+	if t.Maker != "" || f.maker != "" {
+		if err := e.checkAgentTrigger(t); err != nil {
+			return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
+		}
+	}
 	if tag, ok := e.Tasks.UndefinedTag(t.Task.Tags); ok {
 		err := fmt.Errorf("%w: undefined tag %q in node configuration", ErrInvalid, tag)
 		return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
