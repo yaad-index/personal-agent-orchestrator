@@ -44,3 +44,31 @@ func TestServerEnvKeepsOnlyWhatItNames(t *testing.T) {
 	got := serverEnv([]string{"PATH=/bin", "HOME=/h", "LC_ALL=C", "SSH_AUTH_SOCK=/s", "GH_TOKEN=x", "XDG_CONFIG_HOME=/c", "NOEQUALS"}, paneEnvKept)
 	assert.Equal(t, []string{"PATH=/bin", "HOME=/h", "LC_ALL=C"}, got)
 }
+
+func TestTagEnvSessions(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *config.Config) {
+		cfg.Orchestrator.Tags = map[string]config.Bundle{
+			"base":     {Env: map[string]string{"FOO": "bar", "ENDPOINT": "default"}},
+			"override": {Env: map[string]string{"ENDPOINT": "$HOME literal=a"}},
+		}
+		for i, p := range cfg.Profiles {
+			if p.Name == "a" {
+				cfg.Profiles[i].Tags = append(p.Tags, "override", "base")
+			}
+		}
+	})
+	for _, name := range []string{"a", "b"} {
+		_, err := n.client.Post(context.Background(), "human", "hello", "name", name)
+		require.NoError(t, err)
+		for m := n.next(t); m.Sender != name; m = n.next(t) {
+		}
+		env := paneEnv(t, n, name)
+		if name == "a" {
+			assert.Contains(t, env, "FOO=bar\n")
+			assert.Contains(t, env, "ENDPOINT=$HOME literal=a\n")
+		} else {
+			assert.NotContains(t, env, "FOO=")
+			assert.NotContains(t, env, "ENDPOINT=")
+		}
+	}
+}

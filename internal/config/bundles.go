@@ -24,6 +24,8 @@ import (
 
 // Bundle is one tag's definition.
 type Bundle struct {
+	// Env holds literal, non-secret variables for the agent session.
+	Env map[string]string `yaml:"env"`
 	// Tools are the pao-side names of the tools the tag carries: an upstream
 	// server's tool as "<server>__<tool>", or the exec tool, which listed here
 	// reaches no host (ADR-0074 point 7).
@@ -72,6 +74,20 @@ type Bundle struct {
 	Sandbox string `yaml:"sandbox"`
 }
 
+// EnvOf returns one literal assignment per name. The lexicographically
+// last tag wins, independent of the order in which tags were granted.
+func (o Orchestrator) EnvOf(tags []string) []string {
+	values := make(map[string]string)
+	for _, tag := range slices.Sorted(slices.Values(tags)) {
+		maps.Copy(values, o.Tags[tag].Env)
+	}
+	var env []string
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		env = append(env, name+"="+values[name])
+	}
+	return env
+}
+
 // LaunchToolsOf are the built-in tools the tags add to a launch, sorted, each
 // once.
 func (o Orchestrator) LaunchToolsOf(tags []string) []string {
@@ -101,7 +117,7 @@ func (o Orchestrator) SandboxOf(tags []string, modes []string) string {
 	return modes[best]
 }
 
-// checkLaunchTags checks what each tag adds to a launch: tools that are
+// checkLaunchTags validates literal environment settings, tools that are
 // non-empty with no comma or line break (they join into a comma-separated
 // list), and a sandbox mode of a backend in this build.
 func (ld Loader) checkLaunchTags(path string, o Orchestrator) error {
@@ -113,8 +129,25 @@ func (ld Loader) checkLaunchTags(path string, o Orchestrator) error {
 			}
 		}
 	}
+	injected := make(map[string]bool)
+	for _, secret := range o.Secrets {
+		if secret.Inject != nil {
+			injected[secret.Inject.Env] = true
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
 		b := o.Tags[name]
+		for _, key := range slices.Sorted(maps.Keys(b.Env)) {
+			if err := proxy.CheckEnv(key); err != nil {
+				return fmt.Errorf("%s: tags.%s.env: %w", path, name, err)
+			}
+			if strings.HasPrefix(key, "PAO_") || injected[key] {
+				return fmt.Errorf("%s: tags.%s.env: %s is reserved for pao or secret injection", path, name, key)
+			}
+			if strings.ContainsRune(b.Env[key], 0) {
+				return fmt.Errorf("%s: tags.%s.env.%s: value contains NUL", path, name, key)
+			}
+		}
 		for i, t := range b.LaunchTools {
 			if t == "" || strings.ContainsAny(t, ",\n\r\x00") {
 				return fmt.Errorf("%s: tags.%s.launch_tools[%d]: tool %q must be non-empty with no comma or line break", path, name, i, t)

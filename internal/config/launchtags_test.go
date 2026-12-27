@@ -39,3 +39,39 @@ func TestATagsLaunchToolsAndSandboxAreChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestBundleEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	write(t, path, `node: n1
+profiles_dir: profiles
+state_dir: state
+token_env: PAO_TOKEN
+tags:
+  base:
+    env: {FOO: bar, EMPTY: ""}
+  extra:
+    env: {FOO: "$HOME=literal", OTHER: value}
+`)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	o := cfg.Orchestrator
+	for _, tags := range [][]string{{"base", "extra"}, {"extra", "undefined", "base", "extra"}} {
+		assert.Equal(t, []string{"EMPTY=", "FOO=$HOME=literal", "OTHER=value"}, o.EnvOf(tags))
+	}
+	assert.Empty(t, o.EnvOf(nil))
+	assert.Equal(t, []string{"EMPTY=", "FOO=bar"}, o.EnvOf([]string{"base"}))
+}
+
+func TestBundleEnvValidation(t *testing.T) {
+	for name, value := range map[string]string{
+		"bad-name": "x", "PAO_AGENT": "x", "HTTPS_PROXY": "x", "TOKEN": "x", "GOOD": "a\x00b",
+	} {
+		o := Orchestrator{
+			Tags:    map[string]Bundle{"test": {Env: map[string]string{name: value}}},
+			Secrets: []Secret{{Inject: &SecretInject{Env: "TOKEN"}}},
+		}
+		require.ErrorContains(t, (Loader{}).checkLaunchTags("pao.yaml", o), "tags.test.env", name)
+	}
+}
