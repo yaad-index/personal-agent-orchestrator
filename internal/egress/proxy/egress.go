@@ -540,7 +540,13 @@ func badGateway(c net.Conn) {
 const established = "HTTP/1.1 200 Connection Established\r\n\r\n"
 
 func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
-	up, err := d.dial(context.Background(), r, addr)
+	// Only a tagged CONNECT can cross a configured LAN block. The
+	// built-in address checks still apply to every resolved IP.
+	lan := d.LAN
+	if len(lan) > 0 && r.maySign != nil && r.maySign(addr) {
+		lan = nil
+	}
+	up, err := d.dial(context.Background(), r, addr, lan)
 	if errors.Is(err, errBlocked) {
 		refuse(c, "destination blocked")
 		return

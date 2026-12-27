@@ -20,11 +20,11 @@ var (
 	sixToFour    = netip.MustParsePrefix("2002::/16")
 )
 
-func (d *Driver) blocked(ip netip.Addr, local []net.Addr) bool {
+func blocked(lan []netip.Prefix, ip netip.Addr, local []net.Addr) bool {
 	if ip.Is4In6() || ip.Zone() != "" || !ip.IsGlobalUnicast() || shared.Contains(ip) || benchmarking.Contains(ip) {
 		return true
 	}
-	for _, prefix := range d.LAN {
+	for _, prefix := range lan {
 		if prefix.Contains(ip) {
 			return true
 		}
@@ -39,17 +39,17 @@ func (d *Driver) blocked(ip netip.Addr, local []net.Addr) bool {
 	switch {
 	case nat64.Contains(ip):
 		b := ip.As16()
-		return d.blocked(netip.AddrFrom4([4]byte(b[12:])), local)
+		return blocked(lan, netip.AddrFrom4([4]byte(b[12:])), local)
 	case sixToFour.Contains(ip):
 		b := ip.As16()
-		return d.blocked(netip.AddrFrom4([4]byte(b[2:6])), local)
+		return blocked(lan, netip.AddrFrom4([4]byte(b[2:6])), local)
 	}
 	return false
 }
 
 // destinations returns only numeric addresses. The dialer never re-resolves
 // a checked name. Refresh the node addresses for every outbound connection.
-func (d *Driver) destinations(ctx context.Context, host string) ([]netip.Addr, error) {
+func (d *Driver) destinations(ctx context.Context, host string, lan []netip.Prefix) ([]netip.Addr, error) {
 	var err error
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -78,7 +78,7 @@ func (d *Driver) destinations(ctx context.Context, host string) ([]netip.Addr, e
 	}
 	var allowed []netip.Addr
 	for _, ip := range ips {
-		if !d.blocked(ip, local) {
+		if !blocked(lan, ip, local) {
 			allowed = append(allowed, ip)
 		}
 	}
@@ -88,14 +88,14 @@ func (d *Driver) destinations(ctx context.Context, host string) ([]netip.Addr, e
 	return allowed, nil
 }
 
-func (d *Driver) dial(ctx context.Context, r *run, addr string) (net.Conn, error) {
+func (d *Driver) dial(ctx context.Context, r *run, addr string, lan []netip.Prefix) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	ips, err := d.destinations(ctx, host)
+	ips, err := d.destinations(ctx, host, lan)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,9 @@ func (d *Driver) dial(ctx context.Context, r *run, addr string) (net.Conn, error
 
 func (d *Driver) handle(r *run, c net.Conn) {
 	transport := &http.Transport{
-		DialContext:        func(ctx context.Context, _, addr string) (net.Conn, error) { return d.dial(ctx, r, addr) },
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return d.dial(ctx, r, addr, d.LAN)
+		},
 		DisableCompression: true,
 		DisableKeepAlives:  true,
 	}
@@ -159,7 +161,7 @@ func (d *Driver) handle(r *run, c net.Conn) {
 		if port == "443" && len(r.inject[host]) > 0 {
 			// Reject blocked targets before accepting TLS or resolving secrets.
 			// The upstream transport checks again at each actual dial.
-			if _, err := d.destinations(req.Context(), host); err != nil {
+			if _, err := d.destinations(req.Context(), host, d.LAN); err != nil {
 				if errors.Is(err, errBlocked) {
 					refuse(tunnel, "destination blocked")
 				} else {
