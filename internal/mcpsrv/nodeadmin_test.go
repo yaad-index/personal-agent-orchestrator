@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -156,4 +157,61 @@ func TestNodeManagementTools(t *testing.T) {
 		require.True(t, failed, msg)
 	}
 	require.Len(t, g.questions(), n)
+}
+
+func TestRestartNodeTool(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "people", "op"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "people", "op", "index.yaml"), []byte("operator: true\n"), 0600))
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  upkeep: {node: admin}\n"), 0600))
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	live := config.NewLive(cfg)
+	g := &lockedGate{allow: true}
+	var restarts atomic.Int32
+	svc := &nodeadmin.Service{Store: config.NewStore(path, config.Loader{}, live), Gate: g,
+		Carries:     func(name string) []string { return []string{name} },
+		TierOf:      func(tags []string) config.NodeTier { return live.Orchestrator().NodeTierOf(tags) },
+		RestartNode: func() { restarts.Add(1) },
+		Restarts:    &nodeadmin.RestartGuard{Path: filepath.Join(dir, "state", "agent-restarts.json")}}
+	url := serve(t, sampleOps, staticResolver{"a": access.Agent("upkeep"), "b": access.Agent("basic")}, WithNodeAdmin(svc, nil))
+	admin := connect(t, url, "a")
+	assert.NotContains(t, listed(t, connect(t, url, "b")), ToolRestartNode)
+	assert.Contains(t, listed(t, admin), ToolRestartNode)
+
+	failed, msg := toolText(t, admin, ToolRestartNode, map[string]any{"reason": ""})
+	require.True(t, failed, msg)
+	out := structured[restartOutput](t, admin, ToolRestartNode, map[string]any{"reason": "apply the new account"})
+	assert.True(t, out.Restarting)
+	assert.Equal(t, int32(1), restarts.Load())
+	qs := g.questions()
+	require.Len(t, qs, 1)
+	assert.Equal(t, "pao.node_admin.restart_node", qs[0].Tool)
+	assert.Contains(t, string(qs[0].Input), "apply the new account")
+
+	// Asked again at once: the loop guard refuses it before the gate.
+	failed, msg = toolText(t, admin, ToolRestartNode, map[string]any{"reason": "again"})
+	require.True(t, failed, msg)
+	assert.Contains(t, msg, "restart-loop guard")
+	assert.Len(t, g.questions(), 1)
+	assert.Equal(t, int32(1), restarts.Load())
+}
+
+func TestRestartNodeToolIsNotOfferedWithoutARestart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "people", "op"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "people", "op", "index.yaml"), []byte("operator: true\n"), 0600))
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  upkeep: {node: admin}\n"), 0600))
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	live := config.NewLive(cfg)
+	svc := &nodeadmin.Service{Store: config.NewStore(path, config.Loader{}, live), Gate: &lockedGate{allow: true},
+		Carries: func(name string) []string { return []string{name} },
+		TierOf:  func(tags []string) config.NodeTier { return live.Orchestrator().NodeTierOf(tags) }}
+	url := serve(t, sampleOps, staticResolver{"a": access.Agent("upkeep")}, WithNodeAdmin(svc, nil))
+	names := listed(t, connect(t, url, "a"))
+	assert.Contains(t, names, "create_tag")
+	assert.NotContains(t, names, ToolRestartNode)
 }

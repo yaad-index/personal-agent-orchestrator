@@ -1073,12 +1073,20 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	docsHandler := docsSite.Handler()
 	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), local.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), local.WithTags(nb.tagsOf(reg, orch, grantStore)), local.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
-	localOpts = append(localOpts, local.WithRestart(func() {
+	askRestart := func() {
 		select {
 		case restartCh <- struct{}{}:
 		default: // a restart is already on its way
 		}
-	}))
+	}
+	localOpts = append(localOpts, local.WithRestart(askRestart))
+	if admin != nil {
+		// An agent's restart (ADR-0137 point 4) is asked a moment after it is
+		// allowed, so the agent hears that it was before pao's tools stop.
+		admin.RestartNode = func() { time.AfterFunc(agentRestartDelay, askRestart) }
+		admin.RestartCheck = restartCheck
+		admin.Restarts = &nodeadmin.RestartGuard{Path: filepath.Join(cfg.Orchestrator.StateDir, agentRestartsFile)}
+	}
 	if profiles != nil {
 		localOpts = append(localOpts, local.WithProfiles(profiles))
 	}
@@ -1365,6 +1373,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	return err
 }
+
+// agentRestartsFile records, in the state directory, the restarts agents
+// made, for the restart-loop guard.
+const agentRestartsFile = "agent-restarts.json"
+
+// agentRestartDelay is how long after an agent's restart is allowed the node
+// is asked to stop, so the tool's answer reaches the agent first.
+const agentRestartDelay = time.Second
 
 // ErrRestart is what Run returns when it stopped because the operator asked
 // pao to restart: the caller starts it again.

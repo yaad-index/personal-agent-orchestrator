@@ -51,11 +51,36 @@ type nodeOutput struct {
 	Note      string `json:"note,omitempty"`
 }
 
+// ToolRestartNode is an agent's asking to restart the node (ADR-0137 point 4).
+const ToolRestartNode = nodeadmin.KindRestart
+
+type restartInput struct {
+	Reason string `json:"reason" jsonschema:"Why the node is to restart, shown to the operator at the gate"`
+}
+
+type restartOutput struct {
+	Restarting bool   `json:"restarting"`
+	Note       string `json:"note"`
+}
+
 func (s *Server) syncNodeTools(o *offer, enabled bool) {
 	if enabled == o.admin {
 		return
 	}
 	o.admin = enabled
+	if !enabled {
+		o.srv.RemoveTools(ToolRestartNode)
+	} else if s.admin.RestartNode != nil {
+		mcp.AddTool(o.srv, &mcp.Tool{Name: ToolRestartNode, Description: "Ask to restart the node: pao stops and starts again, and every agent, you included, keeps running across it; pao's tools are back once it is up. " +
+			"It goes to the node administration gate as its own act, apart from any configuration change, so a change written \"takes effect at next restart\" is applied only by asking for this. " +
+			"It is refused when the configuration on disk would not start the node, and by a restart-loop guard: not within a few minutes of the last restart an agent asked for, nor more than a few in an hour."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in restartInput) (*mcp.CallToolResult, restartOutput, error) {
+				if _, err := s.admin.Restart(ctx, subject(req), in.Reason); err != nil {
+					return nil, restartOutput{}, err
+				}
+				return nil, restartOutput{Restarting: true, Note: "the node is restarting; you keep running, and pao's tools are back once it is up"}, nil
+			})
+	}
 	for _, tool := range nodeTools {
 		if !enabled {
 			o.srv.RemoveTools(tool.name)
