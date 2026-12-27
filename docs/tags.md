@@ -449,3 +449,28 @@ repository.
 The result reports whether the definition was unchanged or applied and
 includes a note when a restart or reload is needed. A running session keeps
 its launch settings. New launches read the updated profile.
+
+### Restarting the node from an agent
+
+An agent carrying either management tier can call `restart_node` with a
+`reason`, for example `{"reason":"apply the new account"}`. pao stops and
+starts again, as a restart from the UI does, and every agent keeps running
+across it, the one asking included (ADR-0051). pao's tools are back once the
+node is up.
+
+A restart goes to the gate as `pao.node_admin.restart_node`, with the reason.
+It is its own act, never part of a configuration change: allowing a change
+that takes effect at the next restart does not restart the node, and a rule or
+remembered allow for a configuration act does not allow a restart.
+
+A restart is refused, before the gate and again once allowed, when:
+
+- the configuration on disk would not start the node, as a restart from the UI is refused;
+- an agent restarted the node less than 5 minutes before;
+- agents restarted the node 3 times in the last hour.
+
+The last two are the restart-loop guard. pao records each restart an agent
+made in `agent-restarts.json` in the state directory, so the guard holds
+across the restarts themselves. If that file cannot be read or written, an
+agent's restart is refused; remove a damaged one by hand. Your own restarts,
+from the UI or the command line, are not counted or limited.

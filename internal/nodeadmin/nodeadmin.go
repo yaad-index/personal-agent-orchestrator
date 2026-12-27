@@ -62,6 +62,15 @@ type Service struct {
 	// Log records each act, who made it and how it was let through. Nil is
 	// slog.Default.
 	Log *slog.Logger
+	// RestartNode asks the node to stop and start again, its agents kept
+	// running (ADR-0051). Nil means the node cannot be restarted from inside.
+	RestartNode func()
+	// RestartCheck, when set, must pass before a restart: the configuration on
+	// disk would start the node again.
+	RestartCheck func() error
+	// Restarts guards against agents restarting the node in a loop. Nil
+	// refuses every restart.
+	Restarts *RestartGuard
 }
 
 // Outcome says what an allowed act did.
