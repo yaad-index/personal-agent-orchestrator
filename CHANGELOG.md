@@ -5,6 +5,20 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.34.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.33.0...pao-v0.34.0) (2026-12-27)
+
+
+### Features
+
+* **task:** hold an unaccepted operator task until accepted, and add reject ([#940](https://github.com/yaad-index/personal-agent-orchestrator/issues/940)) ([bc2d1ee](https://github.com/yaad-index/personal-agent-orchestrator/commit/bc2d1eec0cafa12793539719e4345a98323e3793))
+* **ui:** show secret and environment names separately on tags ([#942](https://github.com/yaad-index/personal-agent-orchestrator/issues/942)) ([dd6c64c](https://github.com/yaad-index/personal-agent-orchestrator/commit/dd6c64c6a2e6ecc33429ff8b1843b13aff2c03d2))
+
+
+### Bug Fixes
+
+* **egress:** open a tag's ssh destination by the carried tags, not the run's signing ([#943](https://github.com/yaad-index/personal-agent-orchestrator/issues/943)) ([e481dac](https://github.com/yaad-index/personal-agent-orchestrator/commit/e481dac77a52ba481c35753c249c313f750bc966)), refs [#919](https://github.com/yaad-index/personal-agent-orchestrator/issues/919)
+* **task:** explain creation refusals and dispatch access failures ([#938](https://github.com/yaad-index/personal-agent-orchestrator/issues/938)) ([1f51679](https://github.com/yaad-index/personal-agent-orchestrator/commit/1f51679cd3cc6d3d07a661c4c4dcf917440e4fb8))
+
 ## [0.33.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.32.0...pao-v0.33.0) (2026-12-27)
 
 
