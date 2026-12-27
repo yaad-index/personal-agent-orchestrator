@@ -82,3 +82,24 @@ chmod +x pao_0.16.0_linux_amd64
 
 `sha256sum --check` must print `pao_0.16.0_linux_amd64: OK`; anything else means
 the download does not match the release.
+
+## Build update contract
+
+The internal updater consumes the same Linux assets and `SHA256SUMS` listed
+above. Keep the release tag, asset names and checksum format in sync with
+`internal/update`. A release is usable for a platform only when both its
+binary and a single matching checksum entry are available. The checksum
+checks the download against the published manifest. Both files depend on
+the integrity of the release.
+
+The installer stages the verified binary beside the executable and keeps
+the old executable in `<binary>.update/previous` until the new build is
+ready. Its supervisor must provide reversible configuration migration and
+report whether the new process reached readiness. Replacing the supervisor
+itself with the new process would leave no caller to handle startup failure.
+On failure the installer restores the old executable, undoes migration and
+asks the supervisor to restart the old build. A failed recovery leaves
+`<binary>.update` in place and blocks another install pending inspection.
+
+This is internal plumbing for ADR-0137. There is no agent-facing update
+command yet.
