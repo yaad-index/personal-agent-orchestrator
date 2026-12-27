@@ -54,7 +54,10 @@ func (nb nodeBackends) nodeInfo(node string, reg *registry.Registry, mode func(s
 				na.Mode, na.ModeSet, na.ModeFrom, na.ModeUnconfined = m.Mode, m.Set, m.From, m.Unconfined
 			}
 			if a.Temp != nil {
+				na.Profile = a.Temp.Info.Profile
 				na.LaunchedBy, na.Answers, na.OneOff = a.Temp.Info.Launcher, a.Temp.Info.Answers, a.Temp.Info.OneOff
+			} else {
+				na.Profile = a.Profile.TemplateName
 			}
 			out.Agents = append(out.Agents, na)
 		}

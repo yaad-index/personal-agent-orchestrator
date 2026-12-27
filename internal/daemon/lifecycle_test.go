@@ -40,6 +40,7 @@ func TestTheOperatorStartsStopsAndRestartsAConfiguredAgentOnThisNode(t *testing.
 	info, err := n.client.Node(ctx)
 	require.NoError(t, err)
 	require.Len(t, info.Agents, 1)
+	assert.Equal(t, "writer", info.Agents[0].Profile)
 	assert.Equal(t, "active", info.Agents[0].Flag)
 	assert.False(t, info.Agents[0].LastActivity.IsZero())
 	first := panePID(t, n, "bee")
