@@ -543,7 +543,7 @@ func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
 	// Only a tagged CONNECT can cross a configured LAN block. The
 	// built-in address checks still apply to every resolved IP.
 	lan := d.LAN
-	if len(lan) > 0 && r.maySign != nil && r.maySign(addr) {
+	if len(lan) > 0 && d.tagged(r, addr) {
 		lan = nil
 	}
 	up, err := d.dial(context.Background(), r, addr, lan)
@@ -570,6 +570,19 @@ func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
 	go func() { _, _ = io.Copy(c, src); _ = c.Close(); done <- struct{}{} }()
 	<-done
 	<-done
+}
+
+// tagged reports whether addr is an ssh destination a tag the agent carries
+// names, read afresh at each CONNECT (issue #919). It is decided by the tags
+// alone: a run given no ssh of its own, as a task's one-off or an agent on a
+// node with no ssh key is, still reaches its tags' ssh destinations, though
+// nothing is signed for it. With no SSHHosts, the hosts its ssh was opened
+// with are its tags'.
+func (d *Driver) tagged(r *run, addr string) bool {
+	if d.SSHHosts != nil {
+		return slices.Contains(d.SSHHosts(r.agent), addr)
+	}
+	return r.maySign != nil && r.maySign(addr)
 }
 
 // bufConn reads what the CONNECT's reader already buffered before the
