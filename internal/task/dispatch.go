@@ -576,13 +576,25 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	}
 	var free, withHeadroom []Candidate
 	carriers, unheld := 0, 0
+	var blockedTool string
+	var routeBlocked bool
 	for _, c := range candidates {
 		// A running agent is matched by tags alone: the task's profile only picks
 		// the model a one-off starts on, and a task that wants an agent of that
 		// profile asks for the tag it carries by that name (#914).
 		// A task's secret goes to an agent that carries one of its tags
 		// (ADR-0109 point 2).
-		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) || !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) || !d.reachesTools(c.Name, t) {
+		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) {
+			continue
+		}
+		if !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) {
+			routeBlocked = true
+			continue
+		}
+		if tool := d.unreachableTool(c.Name, t); tool != "" {
+			if blockedTool == "" || tool < blockedTool {
+				blockedTool = tool
+			}
 			continue
 		}
 		if c.Running && !d.holdsPlaceholder(c.Name, t) {
@@ -601,6 +613,10 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	switch {
 	case carriers == 0 && unheld > 0:
 		return "", fmt.Sprintf("every agent that could run it came to carry a tag of its secret %s after it started, so none holds its placeholder: it runs on one once that one starts again", t.Attachments.Secret)
+	case carriers == 0 && blockedTool != "":
+		return "", fmt.Sprintf("no reachable matching agent can use all attached tools. Check access to tool %q or remove it", blockedTool)
+	case carriers == 0 && routeBlocked:
+		return "", fmt.Sprintf("owner %s cannot route to a matching agent. Check route grants for tags %s", t.Owner, strings.Join(t.Tags, ", "))
 	case carriers == 0 && t.Attachments.Secret != "" && len(d.secretTags(t)) == 0:
 		return "", fmt.Sprintf("its secret %s lists no tags, so no agent is given it: give the secret a tag its agents carry", t.Attachments.Secret)
 	case carriers == 0 && len(d.secretTags(t)) > 0:
@@ -631,18 +647,16 @@ func (d *Dispatcher) headroom(t Task, account string, rule core.BudgetRule) bool
 	return d.Budget != nil && d.Budget.Headroom(account, rule)
 }
 
-// reachesTools reports whether agent's own access reaches every attached tool
-// that is one of pao's proxied tools.
-func (d *Dispatcher) reachesTools(agent string, t Task) bool {
-	if d.Tools == nil {
-		return true
-	}
-	for _, tool := range t.Attachments.Tools {
-		if d.Tools.Proxied(tool) && !d.Tools.Reaches(agent, tool) {
-			return false
+// unreachableTool names the first attached proxied tool the agent cannot use.
+func (d *Dispatcher) unreachableTool(agent string, t Task) string {
+	if d.Tools != nil {
+		for _, tool := range t.Attachments.Tools {
+			if d.Tools.Proxied(tool) && !d.Tools.Reaches(agent, tool) {
+				return tool
+			}
 		}
 	}
-	return true
+	return ""
 }
 
 // carries reports whether have holds every tag in want.

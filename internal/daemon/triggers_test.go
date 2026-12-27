@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
@@ -166,4 +168,30 @@ func TestAReminderReachesTheOperatorAndMakesNoTask(t *testing.T) {
 	tasks, err := n.client.Tasks(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, tasks)
+}
+
+func TestCreationErrorsThroughLocalAPI(t *testing.T) {
+	svc := &task.Service{Store: &task.Store{Root: t.TempDir()}, Undefined: func(tags []string) (string, bool) {
+		for _, tag := range tags {
+			if tag == "missing" {
+				return tag, true
+			}
+		}
+		return "", false
+	}}
+	engine := &trigger.Engine{Tasks: svc, Store: &trigger.Store{Dir: t.TempDir()}}
+	srv, err := local.New(nil, "token", local.WithTasks(taskAPI{svc: svc}), local.WithTriggers(triggersAPI{e: engine}))
+	require.NoError(t, err)
+	server := httptest.NewServer(srv.Handler())
+	defer server.Close()
+	client := &local.Client{URL: server.URL, Token: "token"}
+	const parent = "t-20991231-000000-000000"
+	_, err = client.CreateTask(context.Background(), local.NewTaskJSON{Description: "draft", Draft: true, Parent: parent})
+	assert.ErrorContains(t, err, "404: parent")
+	assert.ErrorContains(t, err, parent)
+	assert.ErrorContains(t, err, "omit parent")
+	_, err = client.SetTrigger(context.Background(), manualTrigger("weekly", "missing"))
+	assert.ErrorContains(t, err, "400:")
+	assert.ErrorContains(t, err, `undefined tag "missing"`)
+	assert.ErrorContains(t, err, "correct its spelling")
 }

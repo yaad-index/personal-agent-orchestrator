@@ -72,11 +72,8 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	if tag, ok := s.AdminTag(t.Tags); ok {
 		return Task{}, fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a task may not carry", ErrBadRequest, tag)
 	}
-	if t.Parent != "" {
-		p, _, err := s.Store.Get(t.Parent)
-		if err != nil || !s.readable(who, p) {
-			return Task{}, fmt.Errorf("%w: parent %s", ErrNotFound, t.Parent)
-		}
+	if err := s.checkParent(who, t.Parent, s.readable); err != nil {
+		return Task{}, err
 	}
 	// Whoever answers the gate sees the whole of the task, and whose it will be.
 	detail := map[string]any{

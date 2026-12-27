@@ -93,3 +93,17 @@ func TestTriggersAcceptAndShowSayWhoMadeItAndWhetherItIsAccepted(t *testing.T) {
 	assert.Equal(t, "POST /v1/triggers/sweep/accept", s.path)
 	assert.Equal(t, "sweep accepted\n", out.String())
 }
+
+func TestTriggersSetExplainsMissingNameAndPreservesTagError(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "trigger.yaml")
+	require.NoError(t, os.WriteFile(f, []byte("signal: {kind: manual}"), 0600))
+	var out bytes.Buffer
+	err := TriggersSetCmd{File: f}.run(&out)
+	assert.ErrorContains(t, err, "set the trigger name")
+	const msg = `undefined tag "missing" in node configuration. Choose a defined tag or correct its spelling`
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 400, map[string]string{"error": msg}) })
+	require.NoError(t, os.WriteFile(f, []byte("name: report\nsignal: {kind: manual}\ntask: {tags: [missing]}"), 0600))
+	err = TriggersSetCmd{NodeFlags: s.flags(t), File: f}.run(&out)
+	assert.EqualError(t, err, "400: "+msg)
+	assert.Empty(t, out.String())
+}

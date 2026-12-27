@@ -123,6 +123,9 @@ func (c TriggersSetCmd) run(w io.Writer) error {
 	if err := dec.Decode(&t); err != nil {
 		return fmt.Errorf("%s: %w", c.File, err)
 	}
+	if strings.TrimSpace(t.Name) == "" {
+		return fmt.Errorf("%s: set the trigger name before submitting it", c.File)
+	}
 	cl, err := c.client()
 	if err != nil {
 		return err

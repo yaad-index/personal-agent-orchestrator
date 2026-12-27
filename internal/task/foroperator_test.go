@@ -108,6 +108,10 @@ func TestWhatIsNotTheAgentsToCreateIsRefusedBeforeTheGate(t *testing.T) {
 	} {
 		_, err := s.CreateForOperator(ctx, c.who, c.n())
 		assert.ErrorIs(t, err, c.want, name)
+		if c.want == ErrNotFound {
+			assert.ErrorContains(t, err, hidden.ID)
+			assert.ErrorContains(t, err, "omit parent")
+		}
 	}
 	assert.Empty(t, fg.asked, "none reached the gate")
 	all, err := s.Store.List()

@@ -12,6 +12,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
 type fakeTasks struct {
@@ -305,4 +306,29 @@ func TestPromotionsAreAsked(t *testing.T) {
 		assert.NotEqual(t, task.ActionPromote, r.Tool, "not classified, so it is asked")
 		assert.NotEqual(t, task.ActionPromoteForOperator, r.Tool, "not classified, so it is asked")
 	}
+}
+
+func TestCreationToolsExplainRejectedInputs(t *testing.T) {
+	svc := &task.Service{Store: &task.Store{Root: t.TempDir()}, Carries: func(string) []string { return []string{"manage"} }, TaskAdmin: func(tag string) bool { return tag == "manage" }}
+	engine := &trigger.Engine{Tasks: svc, Store: &trigger.Store{Dir: t.TempDir()}}
+	url := serve(t, sampleOps, staticResolver{"a": access.Agent("worker")}, WithTasks(svc), WithTriggers(engine))
+	cs := connect(t, url, "a")
+	args := map[string]any{"profile": "writer", "title": "Report", "description": "Write it.", "done": "Posted.", "tags": []string{"reports", "review", "files"}}
+	failed, msg := toolText(t, cs, ToolCreateTask, args)
+	require.True(t, failed)
+	assert.Contains(t, msg, `does not hold tag "reports"`)
+	assert.NotContains(t, msg, "task not found")
+	args["parent"] = "t-20991231-000000-000000"
+	failed, msg = toolText(t, cs, ToolCreateOperatorTask, args)
+	require.True(t, failed)
+	assert.Contains(t, msg, args["parent"])
+	assert.Contains(t, msg, "omit parent")
+	delete(args, "parent")
+	args["name"] = "weekly"
+	args["signal"] = "manual"
+	args["tags"] = []string{"manage"}
+	failed, msg = toolText(t, cs, ToolSetOperatorTrigger, args)
+	require.True(t, failed)
+	assert.Contains(t, msg, `tag "manage"`)
+	assert.Contains(t, msg, "Remove this task-admin tag")
 }

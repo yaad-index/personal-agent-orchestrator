@@ -24,6 +24,10 @@ pao tasks promote <id>
 
 Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`, `promote_task`. Every tag a task carries must be one its creator's own access reaches. An agent with a task-admin tag can also ask to make your tasks and triggers (see "An agent that makes your tasks and triggers" below).
 
+If creation fails, check the named field before retrying. A parent must be an existing task visible to the caller. Choose an ID from the caller's task list or leave out the parent. For each requested tag, an agent must both carry the tag and have a route grant for it. A profile name alone grants no tags.
+
+A task can also be created successfully and wait for an agent. Check its log for missing routing or tool access. Attaching a tool does not give the running agent permission to use it.
+
 In the UI, select a runtime profile and registered tags for a task or trigger. The tags can belong to a new one-off even when no running agent has them. If a previously selected tag is removed from the registry, the editor marks it so you can correct it before saving. `GET /v1/tags` reports whether each tag is registered.
 
 ## When an agent exits

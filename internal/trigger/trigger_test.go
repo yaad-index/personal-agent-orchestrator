@@ -295,6 +295,7 @@ func TestATriggerIsMadeOnlyWithTagsItsMakerHolds(t *testing.T) {
 	_, _, err := e.Set(access.Operator, tr)
 	require.ErrorIs(t, err, ErrForbidden)
 	assert.Contains(t, err.Error(), `does not hold tag "admin"`)
+	assert.ErrorContains(t, err, "may route to")
 	_, err = e.Store.Get("wide")
 	assert.ErrorIs(t, err, ErrNotFound, "nothing was kept")
 
@@ -411,6 +412,7 @@ func TestACallToATriggerWhoseOwnerLostATagPausesIt(t *testing.T) {
 	ft.held["operator"] = nil
 	_, err = e.FireCall(context.Background(), "alert", key, FireInput{})
 	assert.ErrorIs(t, err, ErrUnauthorized)
+	assert.NotContains(t, err.Error(), "reports")
 	assert.Empty(t, ft.made)
 	assert.Len(t, *warned, 1)
 	_, err = e.FireCall(context.Background(), "alert", key, FireInput{})
@@ -607,5 +609,17 @@ func TestATriggerNamingAnUndefinedTagIsRefusedAtSetAndAtFiring(t *testing.T) {
 	_, err = e.Fire(context.Background(), "weekly", FireInput{})
 	require.ErrorIs(t, err, ErrInvalid)
 	assert.ErrorContains(t, err, `undefined tag "reports"`)
+	assert.Empty(t, ft.made)
+}
+
+func TestManualFireNamesTheTagBlockingTaskCreation(t *testing.T) {
+	e, ft, _, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("now", Signal{Kind: SignalManual}))
+	require.NoError(t, err)
+	ft.held["operator"] = nil
+	_, err = e.Fire(context.Background(), "now", FireInput{})
+	require.ErrorIs(t, err, ErrUnauthorized)
+	assert.ErrorContains(t, err, `"reports"`)
+	assert.ErrorContains(t, err, "resume the trigger")
 	assert.Empty(t, ft.made)
 }

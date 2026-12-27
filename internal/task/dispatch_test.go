@@ -287,6 +287,8 @@ func TestATaskTheOperatorOwnsIsNeverPausedForATag(t *testing.T) {
 	assert.Equal(t, Open, got.Status, "not paused")
 	assert.Empty(t, warned)
 	assert.Empty(t, got.Assignee, "and not run on an agent it no longer reaches")
+	assert.Contains(t, last(got).Text, "cannot route to a matching agent")
+	assert.Contains(t, last(got).Text, "route grants for tags r, x")
 
 	g["operator"] = []access.Grant{tagGrant("operator", "x")}
 	d.Pass(context.Background())

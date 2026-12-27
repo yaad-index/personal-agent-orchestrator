@@ -897,13 +897,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				}
 			}
 			if !ok {
-				return fmt.Errorf("unknown or unavailable profile %q", name)
+				return errors.New("unknown or unavailable profile. Choose an available launch profile")
 			}
 			if p.ShareLogin && owner.Kind != access.KindOperator {
 				return errors.New("shared login requires an operator launch")
 			}
 			if checkout != "" && (p.Fresh.Git == nil || p.Fresh.Git.Dir == "") {
-				return fmt.Errorf("profile %q requires a git source with a directory for checkout", name)
+				return errors.New("checkout requires a git source with a directory. Choose a compatible profile or omit checkout")
 			}
 			return nil
 		},

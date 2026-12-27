@@ -371,6 +371,7 @@ func TestAgentTriggersRejectNodeTagsBeforeApprovalAndAtExecution(t *testing.T) {
 		tr.Task.Tags = []string{"reports", tag}
 		_, err := e.SetForOperator(ctx, clerk, tr)
 		require.ErrorIs(t, err, ErrForbidden)
+		assert.ErrorContains(t, err, `tag "`+tag+`" grants node-`)
 	}
 	_, _, err := e.Set(access.Operator, tr)
 	require.NoError(t, err)
