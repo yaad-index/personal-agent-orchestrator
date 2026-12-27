@@ -219,10 +219,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	for _, u := range cfg.Orchestrator.MCPUpstreams {
 		upstreams = append(upstreams, upstreamServer(u, cfg.Orchestrator, secretValues))
 	}
-	for _, u := range cfg.Orchestrator.MCPUpstreams {
-		if u.CredentialEnv != "" {
-			_ = os.Unsetenv(u.CredentialEnv)
-		}
+	for _, name := range cfg.Orchestrator.MCPCredentialEnvs() {
+		_ = os.Unsetenv(name)
 	}
 	proxy := upstream.NewCatalog(upstreams...)
 	defer func() { _ = proxy.Close() }()

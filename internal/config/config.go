@@ -120,6 +120,8 @@ type Orchestrator struct {
 	// MCPUpstreams are the MCP servers pao reaches as a client and offers tools of
 	// on its own MCP surface (ADR-0024).
 	MCPUpstreams []MCPUpstream `yaml:"mcp_upstreams"`
+	// MCPBindable is the operator's reservation for URL server bindings.
+	MCPBindable MCPBindable `yaml:"mcp_bindable,omitempty"`
 	// Bindings are the standing bindings: who follows an agent besides the
 	// conversation it is answering (ADR-0029 point 3).
 	Bindings []Binding `yaml:"bindings"`
@@ -1513,6 +1515,9 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 			o.Secrets[i].File = filepath.Join(filepath.Dir(path), f)
 		}
 	}
+	if err := o.checkMCPBindable(); err != nil {
+		return nil, fmt.Errorf("%s: mcp_bindable: %w", path, err)
+	}
 	if err := checkProviderCredentials(path, o); err != nil {
 		return nil, err
 	}
@@ -2116,9 +2121,13 @@ func checkUpstreamSecrets(path string, us []MCPUpstream, ss []Secret) error {
 	return nil
 }
 
-// BoundToUpstream reports whether the secret named name is part of a server's
-// credential, which no task may name (ADR-0053 point 1, ADR-0102 point 1).
+// BoundToUpstream includes the operator's reservation before first use and
+// between bindings. Neither tasks nor agents may use a reserved credential
+// (ADR-0053 point 1, ADR-0102 point 1, ADR-0138 point 3).
 func (o Orchestrator) BoundToUpstream(name string) bool {
+	if slices.Contains(o.MCPBindable.Secrets, name) {
+		return true
+	}
 	return name != "" && slices.ContainsFunc(o.MCPUpstreams, func(u MCPUpstream) bool { return slices.Contains(upstreamSecrets(u), name) })
 }
 
