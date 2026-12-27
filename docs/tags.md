@@ -425,7 +425,9 @@ Pass `name` without a directory or file extension. For create and edit, pass
 an empty bundle, call `create_tag` with `{"name":"review","yaml":"{}"}`.
 Tag edits require the configuration folder layout. Profile tools manage
 templates, so a profile definition must leave out instance fields such as
-the agent name and tags.
+the agent name and tags. Under ADR-0137 point 1, profile changes use the
+admin tier. A profile’s output levels control which messages appear. The
+root tier protects the gate’s danger levels and permission modes.
 
 Create requires a new name. Edit replaces the entire definition, so leaving
 out a protected field such as `mode` also requires the root tier. Remove

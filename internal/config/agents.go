@@ -183,7 +183,6 @@ func (ld Loader) LoadTemplates(dir string) (Templates, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	out := Templates{}
 	for _, f := range files {
 		name := strings.TrimSuffix(filepath.Base(f), ".yaml")

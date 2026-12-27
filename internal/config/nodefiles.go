@@ -40,7 +40,7 @@ func (e Edit) check(name string, exists bool) error {
 
 // definition requires one mapping. Keep the node intact so the loader sees
 // duplicate keys, unknown fields and explicit zero values.
-func definition(edit Edit, text string) (*yaml.Node, error) {
+func definition(edit Edit, text string) (any, error) {
 	if edit == Remove {
 		if text != "" {
 			return nil, errors.New("remove takes no definition")
@@ -83,9 +83,6 @@ func EditTag(edit Edit, name, text string) Change {
 		def, err := definition(edit, text)
 		if err != nil {
 			return err
-		}
-		if def == nil {
-			return TagChange(name, nil).fn(m)
 		}
 		return TagChange(name, def).fn(m)
 	}}
