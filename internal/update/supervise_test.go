@@ -141,6 +141,7 @@ func TestHelperBuild(t *testing.T) {
 	if h == nil {
 		os.Exit(3)
 	}
+	h.UpdateAt(os.Getenv("PAO_TEST_HELPER_RECORD"))
 	for _, kv := range env {
 		if strings.HasPrefix(kv, HandoffEnv+"=") {
 			os.Exit(4)
@@ -153,10 +154,12 @@ func TestHelperBuild(t *testing.T) {
 
 func TestABuildTakesItsHandoffFromTheSupervisor(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "released")
-	s := &Supervisor{Args: []string{"-test.run=^TestHelperBuild$"}, Env: append(os.Environ(), "PAO_TEST_HELPER_BUILD="+out), ReadyWithin: 10 * time.Second}
+	record := filepath.Join(t.TempDir(), "state", "node-update.json")
+	s := &Supervisor{Args: []string{"-test.run=^TestHelperBuild$"}, Env: append(os.Environ(), "PAO_TEST_HELPER_BUILD="+out, "PAO_TEST_HELPER_RECORD="+record), ReadyWithin: 10 * time.Second, Record: "elsewhere"}
 	t.Cleanup(s.Stop)
 	require.NoError(t, s.Restart(t.Context(), os.Args[0]))
 	require.True(t, s.Running())
+	assert.Equal(t, record, s.Record, "the build names where it keeps an update it hands back")
 	time.Sleep(100 * time.Millisecond)
 	assert.NoFileExists(t, out, "waits to be released")
 	assert.Equal(t, 0, s.Supervise(make(chan os.Signal)), "released, it goes on and its status is returned")
@@ -196,7 +199,7 @@ func TestConsecutiveUpdatesKeepOneSupervisorAndAStopReachesTheNode(t *testing.T)
 	sigs := make(chan os.Signal, 1)
 	code := make(chan int, 1)
 	go func() {
-		code <- s.Serve(sigs, binary, func(ctx context.Context) {
+		code <- s.Serve(sigs, binary, func(ctx context.Context, _ string) {
 			build := updatesTwice + fmt.Sprintf("# build %d\n", installs.Add(1))
 			assert.NoError(t, install(ctx, release(t, build), tag, binary, s))
 		})
@@ -227,8 +230,71 @@ func TestARestartIsHandedToTheSupervisor(t *testing.T) {
 	sigs := make(chan os.Signal, 1)
 	code := make(chan int, 1)
 	go func() {
-		code <- s.Serve(sigs, binary, func(context.Context) { t.Error("a restart installs nothing") })
+		code <- s.Serve(sigs, binary, func(context.Context, string) { t.Error("a restart installs nothing") })
 	}()
+	require.Eventually(t, func() bool { return len(strings.Fields(readOr(conf+".pids"))) == 2 }, 10*time.Second, 10*time.Millisecond)
+	sigs <- syscall.SIGTERM
+	select {
+	case <-code:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the supervisor did not stop")
+	}
+}
+
+// stopsWithAHandoff serves, and when asked to stop, stops with the status in
+// its third argument, as a node already handing back a restart or an update
+// as the stop comes does.
+const stopsWithAHandoff = "#!/bin/sh\ncase \"$1\" in\nconfig) exit 0 ;;\nrun) echo serving >&3; cat <&4 >/dev/null; echo $$ >>\"$2.pids\"; sleep 300 & trap \"kill $!; exit $3\" TERM; wait ;;\nesac\n"
+
+func TestAStopIsNotUndoneByARestartOrUpdateHandedBackAsItCame(t *testing.T) {
+	for name, status := range map[string]int{"restart": ExitRestart, "update": ExitUpdate} {
+		t.Run(name, func(t *testing.T) {
+			s, binary, conf := node(t)
+			s.Args = append(s.Args, fmt.Sprint(status))
+			require.NoError(t, os.WriteFile(binary, []byte(stopsWithAHandoff), 0o755))
+			require.NoError(t, s.Restart(t.Context(), binary))
+
+			sigs := make(chan os.Signal, 1)
+			code := make(chan int, 1)
+			go func() {
+				code <- s.Serve(sigs, binary, func(context.Context, string) { t.Error("nothing is installed after a stop") })
+			}()
+			require.Eventually(t, func() bool { return len(strings.Fields(readOr(conf+".pids"))) == 1 }, 5*time.Second, 10*time.Millisecond)
+			sigs <- syscall.SIGTERM
+			select {
+			case c := <-code:
+				assert.Equal(t, 0, c)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the supervisor did not stop")
+			}
+			assert.False(t, s.Running(), "no build is started after a stop")
+			assert.Len(t, strings.Fields(readOr(conf+".pids")), 1)
+		})
+	}
+}
+
+// namesItsRecord serves, saying where it keeps its update (in its own state
+// directory, "$2.state"), and hands back an update on its first run.
+const namesItsRecord = "#!/bin/sh\ncase \"$1\" in\nconfig) exit 0 ;;\nrun) echo \"serving $2.state/node-update.json\" >&3; cat <&4 >/dev/null; echo $$ >>\"$2.pids\"; [ $(wc -l <\"$2.pids\") -le 1 ] && exit 99; exec sleep 300 ;;\nesac\n"
+
+func TestAnUpdateIsReadWhereTheBuildThatHandedItBackKeepsIt(t *testing.T) {
+	s, binary, conf := node(t)
+	s.Record = filepath.Join(t.TempDir(), "node-update.json") // the state directory the supervisor started with
+	require.NoError(t, os.WriteFile(binary, []byte(namesItsRecord), 0o755))
+	require.NoError(t, s.Restart(t.Context(), binary))
+
+	records := make(chan string, 1)
+	sigs := make(chan os.Signal, 1)
+	code := make(chan int, 1)
+	go func() {
+		code <- s.Serve(sigs, binary, func(_ context.Context, record string) { records <- record })
+	}()
+	select {
+	case got := <-records:
+		assert.Equal(t, conf+".state/node-update.json", got)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update was not installed")
+	}
 	require.Eventually(t, func() bool { return len(strings.Fields(readOr(conf+".pids"))) == 2 }, 10*time.Second, 10*time.Millisecond)
 	sigs <- syscall.SIGTERM
 	select {

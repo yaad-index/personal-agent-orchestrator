@@ -59,6 +59,10 @@ type Supervisor struct {
 	// ReadyWithin bounds how long a build has to say it serves; zero is
 	// two minutes.
 	ReadyWithin time.Duration
+	// Record is where the serving build keeps an update it hands back. A
+	// build that names its own when it says it serves replaces it, so a
+	// build started with another state directory is read where it wrote.
+	Record string
 
 	child   *exec.Cmd
 	exited  chan struct{}
@@ -131,10 +135,18 @@ func (s *Supervisor) Restart(ctx context.Context, binary string) error {
 	exited := make(chan struct{})
 	var exit error
 	go func() { exit = cmd.Wait(); close(exited) }()
-	ready := make(chan bool, 1)
+	type readiness struct {
+		ok     bool
+		record string
+	}
+	ready := make(chan readiness, 1)
 	go func() {
 		line, _ := bufio.NewReader(readyR).ReadString('\n')
-		ready <- strings.TrimSpace(line) == "serving"
+		rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), servingLine)
+		if ok && rest != "" && !strings.HasPrefix(rest, " ") {
+			ok = false
+		}
+		ready <- readiness{ok: ok, record: strings.TrimPrefix(rest, " ")}
 	}()
 	within := s.ReadyWithin
 	if within <= 0 {
@@ -144,9 +156,12 @@ func (s *Supervisor) Restart(ctx context.Context, binary string) error {
 	defer timer.Stop()
 	var failure error
 	select {
-	case ok := <-ready:
-		if ok {
+	case r := <-ready:
+		if r.ok {
 			s.child, s.exited, s.proceed = cmd, exited, proceedW
+			if r.record != "" {
+				s.Record = r.record
+			}
 			return nil
 		}
 	case <-exited:
@@ -176,19 +191,27 @@ func (s *Supervisor) Release() {
 }
 
 // Supervise passes each signal from sigs on to the serving build and returns
-// its exit status once it stops.
+// its exit status once it stops. A build asked to stop stops for good: once a
+// signal is passed on, its ExitRestart or ExitUpdate (a restart or update it
+// was already handing back as the stop came) is returned as 0, so nothing is
+// started or installed after it.
 func (s *Supervisor) Supervise(sigs <-chan os.Signal) int {
 	s.Release()
 	if s.child == nil {
 		return 0
 	}
+	stopping := false
 	for {
 		select {
 		case sig := <-sigs:
+			stopping = true
 			_ = s.child.Process.Signal(sig)
 		case <-s.exited:
 			code := s.child.ProcessState.ExitCode()
 			s.child, s.exited = nil, nil
+			if stopping && (code == ExitRestart || code == ExitUpdate) {
+				return 0
+			}
 			if code >= 0 {
 				return code
 			}
@@ -200,19 +223,21 @@ func (s *Supervisor) Supervise(sigs <-chan os.Signal) int {
 // Serve supervises the serving build at binary for the rest of the node's
 // run and returns the exit status it stops with for good. A build that stops
 // with ExitRestart is started again; one that stops with ExitUpdate has its
-// update installed by install, under s, and whichever build is then in place
+// update, kept at the record it named (Record), installed by install, under
+// s, and whichever build is then in place
 // is started if none serves. However many updates follow, this process stays
 // the build's only supervisor. A signal while it starts a build stops it.
-func (s *Supervisor) Serve(sigs <-chan os.Signal, binary string, install func(ctx context.Context)) int {
+func (s *Supervisor) Serve(sigs <-chan os.Signal, binary string, install func(ctx context.Context, record string)) int {
 	for {
 		code := s.Supervise(sigs)
 		if code != ExitRestart && code != ExitUpdate {
 			return code
 		}
 		var failed error
+		record := s.Record
 		stopped := s.unlessSignalled(sigs, func(ctx context.Context) {
 			if code == ExitUpdate {
-				install(ctx)
+				install(ctx, record)
 			}
 			if !s.Running() && ctx.Err() == nil {
 				failed = s.Restart(ctx, binary)

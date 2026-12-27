@@ -39,6 +39,10 @@ func (c RunCmd) Run() error {
 	// point 4); a later start of its own does not.
 	handoff, env := update.TakeHandoff(startEnv)
 	startEnv = env
+	// The supervisor reads an update this node hands back where this node
+	// keeps it, in its own state directory.
+	record := daemon.UpdatePath(cfg.Orchestrator.StateDir)
+	handoff.UpdateAt(record)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// A task-agent's pane runs this same binary to confine itself (ADR-0049).
@@ -70,8 +74,7 @@ func (c RunCmd) Run() error {
 		// previous one in its place if it does not. The child reports how it
 		// went, and this process supervises it from then on, making the
 		// restarts and updates it hands back.
-		record := daemon.UpdatePath(cfg.Orchestrator.StateDir)
-		sup := &update.Supervisor{Args: os.Args[1:], Env: startEnv, Config: path}
+		sup := &update.Supervisor{Args: os.Args[1:], Env: startEnv, Config: path, Record: record}
 		sigs := make(chan os.Signal, 1)
 		signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 		installUpdate(ctx, update.Install, record, self, sup)
@@ -82,7 +85,7 @@ func (c RunCmd) Run() error {
 				return nil
 			}
 			stop()
-			code := sup.Serve(sigs, self, func(ctx context.Context) {
+			code := sup.Serve(sigs, self, func(ctx context.Context, record string) {
 				installUpdate(ctx, update.Install, record, self, sup)
 			})
 			if code != 0 {

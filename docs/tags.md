@@ -556,8 +556,11 @@ it was installed by.
 
 The supervisor stays up, as the parent of the node, for as long as the node
 runs: it passes `SIGINT` and `SIGTERM` on and exits with the node's status, so
-a service manager sees the node as before. A later restart or update of that
-node is handed back to the same supervisor, which makes it, so there is only
-ever one supervisor and one node, however many updates follow. A migration an update runs may
+a service manager sees the node as before. A stop it passes on is final: a
+restart or update the node was handing back as the stop came is dropped. A
+later restart or update of that node is handed back to the same supervisor,
+which makes it, so there is only ever one supervisor and one node, however many
+updates follow. It reads a handed-back update from the state directory of the
+node that kept it, even when a restart moved the node to another one. A migration an update runs may
 change only the configuration file; one that changes more is a command you run
 by hand, as `pao config migrate-profiles` is.
