@@ -116,6 +116,37 @@ func TestADraftAnAgentPromotesUnseenIsNotDispatchedUntilAccepted(t *testing.T) {
 	assert.Equal(t, "bee", get(t, s, op.ID).Assignee)
 }
 
+// TestADraftAnAgentPromotesWithTheOperatorsAnswerIsDispatchedAfterReload
+// pins the operator's answer at the gate across a reload: the promotion is
+// not held, its standing authorization stays off (ADR-0115 point 3), and a
+// fresh read of the stored file does not hold it, while the unseen promotion
+// beside it is still held.
+func TestADraftAnAgentPromotesWithTheOperatorsAnswerIsDispatchedAfterReload(t *testing.T) {
+	d, s, fleet, fg, _ := acceptanceDispatcher(t)
+	ctx := context.Background()
+	fg.via = "operator"
+	answered := draftOf(t, s, access.Operator, newTask("r"))
+	got, err := s.PromoteForOperator(ctx, access.Agent("boss"), answered.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Unaccepted, "standing authorization stays off")
+	assert.False(t, got.AwaitsAcceptance)
+
+	fg.via = gate.ViaMode
+	unseen := draftOf(t, s, access.Operator, newTask("r"))
+	_, err = s.PromoteForOperator(ctx, access.Agent("boss"), unseen.ID)
+	require.NoError(t, err)
+
+	reloaded := get(t, s, answered.ID)
+	assert.True(t, reloaded.Unaccepted)
+	assert.False(t, reloaded.AwaitsAcceptance, "a reload does not hold it")
+	assert.True(t, get(t, s, unseen.ID).AwaitsAcceptance)
+
+	d.Pass(ctx)
+	assert.Equal(t, "bee", get(t, s, answered.ID).Assignee)
+	assert.Empty(t, get(t, s, unseen.ID).Assignee, "the unseen promotion is still held")
+	require.Len(t, fleet.sent("bee"), 1)
+}
+
 // TestRejectingAnUnacceptedTaskCancelsItCleanly pins the reject action beside
 // accept (ADR-0073 points 5 and 6): the task is canceled and archived with the
 // reason, never dispatched, and only the operator rejects.
@@ -252,35 +283,27 @@ log:
       text: '%[2]s'
 `
 
-// The status entries the promotion writer saved before awaits_acceptance
-// existed, as a draft went live: by an agent, and by the operator.
-const (
-	legacyAgentPromoted = `    - at: 2026-11-21T18:30:00Z
-      by: agent:boss
-      kind: status
-      status: open
-      text: promoted from a draft
+// legacyUnanswered is the log entry a task made for the operator unanswered
+// went live with, before awaits_acceptance existed.
+const legacyUnanswered = `    - at: 2026-11-21T18:30:00Z
+      by: pao
+      kind: log
+      text: 'standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands'
 `
-	legacyOperatorPromoted = `    - at: 2026-11-21T18:30:00Z
-      by: operator
-      kind: status
-      status: open
-      text: promoted from a draft
-`
-	legacyAccepted = `    - at: 2026-11-21T18:30:30Z
+
+// legacyAccepted is an acceptance logged before a later edit: it clears
+// every mark the task went live with.
+const legacyAccepted = `    - at: 2026-11-21T18:30:30Z
       by: operator
       kind: log
       text: 'accepted as it stands: standing authorization on again'
 `
-)
 
 // TestALegacyUnacceptedTaskIsHeldOnUpgrade pins the upgrade: queued work
 // saved before awaits_acceptance existed, unaccepted from the start and
-// never handed out, is held as it would be had it been made now (a draft an
-// agent promoted included); one made unaccepted by a later edit, or already
-// handed out, is not.
+// never handed out, is held as it would be had it been made now; one made
+// unaccepted by a later edit, accepted since, or already handed out, is not.
 func TestALegacyUnacceptedTaskIsHeldOnUpgrade(t *testing.T) {
-	const promotedText = "standing authorization off: agent:boss promoted it; every run of it goes to the gate until the operator accepts the task as it stands"
 	const editedText = "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"
 	cases := map[string]struct {
 		text   string
@@ -288,15 +311,11 @@ func TestALegacyUnacceptedTaskIsHeldOnUpgrade(t *testing.T) {
 		status string
 		held   bool
 	}{
-		"a draft an agent promoted":                   {text: promotedText, before: legacyAgentPromoted, held: true},
-		"a draft an agent edited, then promoted":      {text: editedText, before: legacyAgentPromoted, held: true},
-		"a draft the operator promoted, then edited":  {text: editedText, before: legacyOperatorPromoted},
-		"promoted by an agent, accepted, then edited": {text: editedText, before: legacyAgentPromoted + legacyAccepted},
-		"promoted by an agent, handed out before":     {text: promotedText, before: legacyAgentPromoted, status: "assigned"},
-		"made for the operator unanswered":            {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
-		"fired by an unaccepted trigger":              {text: "standing authorization off: trigger nightly, which fired it, is not accepted; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
-		"edited before it was handed out":             {text: "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"},
-		"handed out before":                           {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", status: "assigned"},
+		"made unanswered, accepted, then edited": {text: editedText, before: legacyUnanswered + legacyAccepted},
+		"made for the operator unanswered":       {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
+		"fired by an unaccepted trigger":         {text: "standing authorization off: trigger nightly, which fired it, is not accepted; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
+		"edited before it was handed out":        {text: "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"},
+		"handed out before":                      {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", status: "assigned"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
