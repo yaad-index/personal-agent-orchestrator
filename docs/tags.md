@@ -411,4 +411,30 @@ These are refused outright:
 
 pao logs each act with the agent that made it and whether you answered or a rule, a remembered allow, the agent's mode or the judge let it through. The log keeps the earlier values. If no one answered for an act, pao tells you what changed.
 
-The tools that use these tags arrive separately (#926). This release adds the tag, the gate groups and the checked write path.
+### Managing profiles and tags from an agent
+
+An agent carrying either management tier can ask to use these tools.
+
+| Configuration | Create | Replace | Remove |
+|---|---|---|---|
+| Profile template in `profiles_dir` | `create_profile` | `edit_profile` | `remove_profile` |
+| Bundle under `tags` in `pao.yaml` | `create_tag` | `edit_tag` | `remove_tag` |
+
+Pass `name` without a directory or file extension. For create and edit, pass
+`yaml` as a string containing one complete mapping. For example, to create
+an empty bundle, call `create_tag` with `{"name":"review","yaml":"{}"}`.
+Tag edits require the configuration folder layout. Profile tools manage
+templates, so a profile definition must leave out instance fields such as
+the agent name and tags.
+
+Create requires a new name. Edit replaces the entire definition, so leaving
+out a protected field such as `mode` also requires the root tier. Remove
+takes only the name. A profile still needed by a configured agent cannot be
+removed. The node checks the proposed files before asking and again before
+writing. If the file changed during approval, ask again with the current
+definition. A profile inside a git working tree must be changed in its
+repository.
+
+The result reports whether the definition was unchanged or applied and
+includes a note when a restart or reload is needed. A running session keeps
+its launch settings. New launches read the updated profile.

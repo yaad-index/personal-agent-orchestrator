@@ -149,3 +149,48 @@ func TestConfigCheckNotesAClaudeAgentWithNoWorkdir(t *testing.T) {
 	}
 	assert.True(t, found, "%q", notes)
 }
+
+func TestProfileProposalsCheckTheCandidateBeforeWriting(t *testing.T) {
+	path, r := reloadNode(t, "")
+	store := config.NewStore(path, r.nb.Loader, r.Live)
+	store.CheckCandidate = func(ld config.Loader, cfg *config.Config) error {
+		candidate := r.nb
+		candidate.Loader = ld
+		_, _, err := candidate.checkLoaded(path, cfg)
+		return err
+	}
+	dir := r.Live.Orchestrator().ProfilesDir
+	existing := filepath.Join(dir, "cc.yaml")
+	original, err := os.ReadFile(existing)
+	require.NoError(t, err)
+	_, err = store.Propose(config.EditProfile(config.Remove, "cc", ""))
+	require.ErrorContains(t, err, "no template")
+	_, err = store.Propose(config.EditProfile(config.Create, "cc", string(original)))
+	require.ErrorContains(t, err, "already exists")
+	_, err = store.Propose(config.EditProfile(config.Replace, "cc", "backend: invalid"))
+	require.Error(t, err)
+	after, err := os.ReadFile(existing)
+	require.NoError(t, err)
+	assert.Equal(t, original, after)
+
+	text := goodProfileYAML("draft")
+	target := filepath.Join(dir, "draft.yaml")
+	_, err = store.Propose(config.EditProfile(config.Create, "../draft", text))
+	require.ErrorContains(t, err, "invalid profile name")
+	_, err = store.Propose(config.EditProfile(config.Create, "draft", strings.Replace(text, "{workdir}", "{invalid}", 1)))
+	require.ErrorContains(t, err, "unknown placeholder")
+	assert.NoFileExists(t, target)
+	proposal, err := store.Propose(config.EditProfile(config.Create, "draft", text))
+	require.NoError(t, err)
+	assert.NoFileExists(t, target)
+	_, err = store.Apply(proposal)
+	require.NoError(t, err)
+	_, _, err = CheckConfig(path)
+	require.NoError(t, err)
+	proposal, err = store.Propose(config.EditProfile(config.Remove, "draft", ""))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(target, []byte(text+"\n# newer\n"), 0600))
+	_, err = store.Apply(proposal)
+	require.ErrorIs(t, err, config.ErrMoved)
+	assert.FileExists(t, target)
+}

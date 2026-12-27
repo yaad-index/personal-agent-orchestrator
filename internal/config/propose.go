@@ -23,7 +23,8 @@ var ErrMoved = errors.New("the configuration changed since the change was propos
 // method does, held so it can be proposed, judged and only then applied
 // (ADR-0137 point 2). Each constructor names the one surface it changes.
 type Change struct {
-	fn func(*model) error
+	profile *profileEdit
+	fn      func(*model) error
 }
 
 // Proposal is a change applied to a candidate of the configuration and checked
@@ -38,9 +39,12 @@ type Proposal struct {
 	// Before is the configuration as it is on disk; After is the candidate.
 	Before, After *Config
 
-	overlay map[string][]byte
-	fp      string
-	store   *Store
+	profilePath   string
+	profileExists bool
+	profileBefore string
+	overlay       map[string][]byte
+	fp            string
+	store         *Store
 }
 
 // Changed is one part of a change: where, and its text before and after (empty
@@ -92,11 +96,14 @@ func keyWhy(k string) string {
 // change is already so. A change that does not load is refused here, so a
 // refusal never leaves anything written.
 func (s *Store) Propose(c Change) (*Proposal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.profile != nil {
+		return s.proposeProfile(c.profile)
+	}
 	if c.fn == nil {
 		return nil, errors.New("an empty change")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	p, err := s.prepare(c.fn)
 	if err != nil || p == nil {
 		return nil, err
@@ -108,6 +115,11 @@ func (s *Store) Propose(c Change) (*Proposal, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// GitSourced also covers a profiles_dir outside the configuration folder.
+func (p *Proposal) GitSourced() bool {
+	return p.store.GitSourced() || (p.profilePath != "" && InGitTree(filepath.Dir(p.profilePath)))
 }
 
 // Apply writes a proposal, only if the configuration on disk is still the one
@@ -125,6 +137,15 @@ func (s *Store) Apply(p *Proposal) (Result, error) {
 	}
 	if fp != p.fp {
 		return Result{}, ErrMoved
+	}
+	if p.profilePath != "" {
+		old, exists, err := profileContents(p.profilePath)
+		if err != nil {
+			return Result{}, err
+		}
+		if exists != p.profileExists || old != p.profileBefore {
+			return Result{}, ErrMoved
+		}
 	}
 	cfg, err := s.check(p.overlay)
 	if err != nil {

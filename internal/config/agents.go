@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"sort"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -181,18 +179,18 @@ type Templates map[string]core.Profile
 func LoadTemplates(dir string) (Templates, error) { return Loader{}.LoadTemplates(dir) }
 
 func (ld Loader) LoadTemplates(dir string) (Templates, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	files, err := ld.TemplatePaths(dir)
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(files)
+
 	out := Templates{}
 	for _, f := range files {
 		name := strings.TrimSuffix(filepath.Base(f), ".yaml")
 		if !namePattern.MatchString(name) {
 			return nil, fmt.Errorf("%s: a template is named by its file: lowercase letters, digits, '-' or '_'", f)
 		}
-		b, err := os.ReadFile(f)
+		b, err := ld.ReadTemplate(f)
 		if err != nil {
 			return nil, err
 		}

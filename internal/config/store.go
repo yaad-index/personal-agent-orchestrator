@@ -32,11 +32,13 @@ var (
 // holds configuration that is not on disk and never writes a file it would
 // refuse. Safe for concurrent use; one writer at a time.
 type Store struct {
-	path   string
-	ld     Loader
-	live   *Live
-	checks []func(*Config) error
-	mu     sync.Mutex
+	// CheckCandidate runs adapter checks with the same file overlay as the load.
+	CheckCandidate func(Loader, *Config) error
+	path           string
+	ld             Loader
+	live           *Live
+	checks         []func(*Config) error
+	mu             sync.Mutex
 }
 
 // NewStore is the store of the configuration whose pao.yaml is at path. live,
@@ -147,6 +149,11 @@ func (s *Store) check(overlay map[string][]byte) (*Config, error) {
 	cfg, err := ld.load(s.path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("refused, nothing written: %w", err)
+	}
+	if s.CheckCandidate != nil {
+		if err := s.CheckCandidate(ld, cfg); err != nil {
+			return nil, fmt.Errorf("refused, nothing written: %w", err)
+		}
 	}
 	for _, check := range s.checks {
 		if err := check(cfg); err != nil {
