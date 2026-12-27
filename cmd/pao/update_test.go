@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -13,36 +15,50 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
-func TestInstallUpdateRecordsHowTheInstallWent(t *testing.T) {
+// fakeSupervisor records when the build it started was released to report,
+// and what the record said then.
+type fakeSupervisor struct {
+	update.Lifecycle
+	record   string
+	released bool
+	seen     nodeadmin.PendingUpdate
+}
+
+func (f *fakeSupervisor) Release() {
+	f.released = true
+	f.seen, _, _ = nodeadmin.ReadUpdate(f.record)
+}
+
+func TestInstallUpdateRecordsHowTheInstallWentBeforeReleasingTheBuild(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		err    error
 		failed string
 	}{
 		{"installed", nil, ""},
-		{"rolled back", errors.New("rolled back update: the build failed its start check"), "rolled back update: the build failed its start check"},
+		{"rolled back", errors.New("rolled back update: the build stopped before it served"), "rolled back update: the build stopped before it served"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			record := filepath.Join(dir, "state", "node-update.json")
 			require.NoError(t, nodeadmin.WriteUpdate(record, nodeadmin.PendingUpdate{Agent: "admin", Tag: "pao-v1.1.0"}))
+			sup := &fakeSupervisor{record: record}
 			var got struct {
 				tag, binary string
 				node        update.Lifecycle
 			}
 			install := func(_ context.Context, tag, binary string, node update.Lifecycle) error {
 				got.tag, got.binary, got.node = tag, binary, node
+				assert.False(t, sup.released, "not released while installing")
 				return tc.err
 			}
-			installUpdate(t.Context(), install, record, "/opt/pao", "/etc/pao.yaml", []string{"A=1"})
+			installUpdate(t.Context(), install, record, "/opt/pao", sup)
 			assert.Equal(t, "pao-v1.1.0", got.tag)
 			assert.Equal(t, "/opt/pao", got.binary)
-			assert.Equal(t, update.StartCheck{Config: "/etc/pao.yaml", Env: []string{"A=1"}}, got.node, "the new build is checked against the node's configuration")
-			p, ok, err := nodeadmin.ReadUpdate(record)
-			require.NoError(t, err)
-			require.True(t, ok)
-			assert.True(t, p.Ran)
-			assert.Equal(t, tc.failed, p.Failed)
+			assert.Same(t, sup, got.node, "installed under the supervisor")
+			require.True(t, sup.released)
+			assert.True(t, sup.seen.Ran, "the outcome is recorded before the build reports it")
+			assert.Equal(t, tc.failed, sup.seen.Failed)
 		})
 	}
 }
@@ -52,5 +68,18 @@ func TestInstallUpdateWithNothingKeptInstallsNothing(t *testing.T) {
 		t.Fatal("nothing to install")
 		return nil
 	}
-	installUpdate(t.Context(), install, filepath.Join(t.TempDir(), "node-update.json"), "/opt/pao", "/etc/pao.yaml", nil)
+	sup := &fakeSupervisor{record: filepath.Join(t.TempDir(), "node-update.json")}
+	installUpdate(t.Context(), install, sup.record, "/opt/pao", sup)
+	assert.True(t, sup.released)
+}
+
+func TestConfigUpgradeLeavesACurrentConfigurationAsItIs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pao.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("orchestrator:\n  node: n1\n"), 0o600))
+	var out bytes.Buffer
+	require.NoError(t, ConfigUpgradeCmd{Path: path}.run(&out))
+	assert.Empty(t, out.String())
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "orchestrator:\n  node: n1\n", string(b))
 }

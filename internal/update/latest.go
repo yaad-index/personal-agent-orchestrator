@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -15,11 +16,31 @@ import (
 const latestRelease = "https://github.com/yaad-index/personal-agent-orchestrator/releases/latest"
 
 // Check refuses a tag that is not a pao release this node could install: one
-// that is not named pao-vMAJOR.MINOR.PATCH, or a platform no release is built
-// for. It fetches nothing.
+// that is not named pao-vMAJOR.MINOR.PATCH, one from before FirstSupervised,
+// which would neither say it serves nor report the update, or a platform no
+// release is built for. It fetches nothing.
 func Check(tag string) error {
-	_, err := assetName(tag, runtime.GOOS, runtime.GOARCH)
-	return err
+	if _, err := assetName(tag, runtime.GOOS, runtime.GOARCH); err != nil {
+		return err
+	}
+	if older(tag, FirstSupervised) {
+		return fmt.Errorf("%s is older than %s, the first release that reports an update it was installed by; it cannot be installed this way", tag, FirstSupervised)
+	}
+	return nil
+}
+
+// older says release tag a comes before release tag b; both must match
+// releaseTag.
+func older(a, b string) bool {
+	x, y := releaseTag.FindStringSubmatch(a), releaseTag.FindStringSubmatch(b)
+	for i := 1; i <= 3; i++ {
+		m, _ := strconv.Atoi(x[i])
+		n, _ := strconv.Atoi(y[i])
+		if m != n {
+			return m < n
+		}
+	}
+	return false
 }
 
 // Latest is the tag of the newest published pao release, read from where the

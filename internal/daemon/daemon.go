@@ -149,6 +149,10 @@ type Options struct {
 	// Version is the release this build is, which an agent's update compares
 	// with the one it asks for. Empty is unknown.
 	Version string
+	// Serving, when set, is called once the node serves, and waits until the
+	// node may report an update it was installed by: a supervising update
+	// keeps the previous build until it is called (ADR-0137 point 4).
+	Serving func(ctx context.Context)
 	// Unsandboxed runs every agent outside the sandbox. It is for pao's own
 	// tests, which have no pao binary to sandbox with; pao never sets it.
 	Unsandboxed bool
@@ -1348,7 +1352,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	go triggers.Run(budgetCtx, triggerEvery)
 	go skillsRef.run(budgetCtx)
 	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(cfg.Profiles))
-	go reportUpdate(budgetCtx, UpdatePath(cfg.Orchestrator.StateDir), admin, func(ctx context.Context, agent, text string) {
+	go servingThenReport(budgetCtx, opts.Serving, UpdatePath(cfg.Orchestrator.StateDir), admin, func(ctx context.Context, agent, text string) {
 		if _, err := router.Route(ctx, core.Target{Kind: core.ByName, Value: agent}, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text}); err != nil {
 			slog.Warn("node update: the outcome could not be told to the agent that asked", "agent", agent, "error", err)
 		}

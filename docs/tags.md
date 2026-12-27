@@ -521,10 +521,15 @@ An agent carrying either management tier can call `update_node` with a
 release tag, for example `{"version":"pao-v0.35.0"}`, or `{"version":"latest"}`
 for the newest published release. pao downloads that release's binary for this
 machine, verifies it against the release's `SHA256SUMS`, keeps the running
-binary as a backup, puts the new one in its place, and checks that it accepts
-the node's configuration (`pao config check`). If it does not, the backup is
-put back. Either way the node then starts again on whichever build is in
-place, and every agent keeps running across it, the one asking included.
+binary as a backup and puts the new one in its place. It then runs the new
+build's configuration upgrades (`pao config upgrade`, which changes nothing
+when the release needs no migration) and starts it. The process that ran the
+node stays up as its supervisor and keeps the backup until the new build says
+it serves (its listeners are open). If the upgrade fails, or the new build
+stops or does not say it serves within two minutes, it is stopped, the
+configuration file and the backup are put back, and the previous build is
+started in its place. Every agent keeps running across it, the one asking
+included.
 
 An update goes to the gate as `pao.node_admin.update_node`, showing the version
 to install beside the one running; `latest` is looked up first, so the gate
@@ -534,7 +539,8 @@ and from `restart_node`: allowing either of those never allows an update.
 Allowing an update authorizes it; it is not done yet. Once the node is back,
 it reports what came of it: done only when the install ran and the node now
 runs the release asked for, failed otherwise, with the reason (a failed
-download or checksum, or a build that failed its check and was rolled back).
+download or checksum, or a build that failed to migrate or to serve and was
+rolled back).
 The asking agent is told, and so are you when the update failed or when no
 operator answered for it. The pending update is kept in `node-update.json` in
 the state directory until it is reported.
@@ -543,8 +549,12 @@ An update is refused before the gate, and checked again once allowed, as a
 restart is: when the configuration on disk would not start the node, and by
 the restart-loop guard, which counts an update as the restart it makes. It is
 also refused for a tag that is not a pao release, for a platform no release is
-built for, and for the version already running.
+built for, for the version already running, and for a release older than
+`pao-v0.35.0`, the first that serves under the supervisor and reports an update
+it was installed by.
 
-The check runs the new build only as far as `pao config check`; a build that
-passes it and then fails to serve is not rolled back automatically. A release
-that needs a configuration migration names it, and you run it by hand.
+The supervisor stays up, as the parent of the node, for as long as the node
+runs: it passes `SIGINT` and `SIGTERM` on and exits with the node's status, so
+a service manager sees the node as before. A migration an update runs may
+change only the configuration file; one that changes more is a command you run
+by hand, as `pao config migrate-profiles` is.

@@ -55,6 +55,7 @@ type ConfigCmd struct {
 	Check    ConfigCheckCmd    `cmd:"" help:"Validate the orchestrator config, every template and agent it references and every channel's adapter options."`
 	Sync     ConfigSyncCmd     `cmd:"" help:"Update a configuration folder that is a git working tree from its remote, validating the new commit first."`
 	Rollback ConfigRollbackCmd `cmd:"" help:"Move a configuration folder that is a git working tree back to an older ref, validating it first."`
+	Upgrade  ConfigUpgradeCmd  `cmd:"" hidden:"" help:"Apply this build's upgrades to a configuration file an earlier build ran (an update's, not for typing)."`
 
 	MigrateProfiles  ConfigMigrateProfilesCmd  `cmd:"" name:"migrate-profiles" help:"Convert legacy launch definitions to profiles and update tasks, triggers and harvests. Preview unless --apply is given."`
 	MigrateWorkflows ConfigMigrateWorkflowsCmd `cmd:"" name:"migrate-workflows" help:"Reduce profiles that carry a workflow to provider-model pairs, moving instructions to skills and tools and sandbox to tags. Preview unless --apply is given."`

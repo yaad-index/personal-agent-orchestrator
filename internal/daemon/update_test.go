@@ -52,3 +52,17 @@ func TestKeepUpdateKeepsItBeforeTheNodeIsAskedToStop(t *testing.T) {
 	require.NoError(t, keep(nodeadmin.PendingUpdate{Agent: "admin", Tag: "pao-v1.1.0"}))
 	assert.True(t, asked)
 }
+
+func TestTheOutcomeIsReportedOnlyOnceTheSupervisorLetsTheNodeReport(t *testing.T) {
+	path := UpdatePath(filepath.Join(t.TempDir(), "state"))
+	require.NoError(t, nodeadmin.WriteUpdate(path, nodeadmin.PendingUpdate{Agent: "admin", Tag: "pao-v1.1.0"}))
+	admin := &nodeadmin.Service{Version: "pao-v1.1.0", Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))}
+	var told []string
+	serving := func(context.Context) {
+		assert.Empty(t, told, "nothing is reported before the node may report")
+		require.NoError(t, nodeadmin.WriteUpdate(path, nodeadmin.PendingUpdate{Agent: "admin", Tag: "pao-v1.1.0", Ran: true}))
+	}
+	servingThenReport(t.Context(), serving, path, admin, func(_ context.Context, _, text string) { told = append(told, text) })
+	require.Len(t, told, 1)
+	assert.Contains(t, told[0], "was done", "the outcome the supervisor recorded is the one reported")
+}

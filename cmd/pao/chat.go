@@ -35,6 +35,10 @@ func (c RunCmd) Run() error {
 	if token == "" {
 		return fmt.Errorf("environment variable %s (token_env) is empty: the local channel has no unauthenticated mode", cfg.Orchestrator.TokenEnv)
 	}
+	// A node started by a supervising update says when it serves (ADR-0137
+	// point 4); a later start of its own does not.
+	handoff, env := update.TakeHandoff(startEnv)
+	startEnv = env
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// A task-agent's pane runs this same binary to confine itself (ADR-0049).
@@ -46,15 +50,35 @@ func (c RunCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, Version: buildVersion()})
+	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, Version: buildVersion(), Serving: handoff.Serving})
 	if errors.Is(err, daemon.ErrUpdate) {
-		// An agent's update (ADR-0137 point 4): install it over this binary,
-		// or put this one back if the new build fails its check, and start
-		// whichever is there, which reports how it went.
-		installUpdate(ctx, update.Install, daemon.UpdatePath(cfg.Orchestrator.StateDir), self, path, startEnv)
+		// An agent's update (ADR-0137 point 4). This process stays up as the
+		// supervisor: it installs the release, starts it as its child and
+		// keeps the previous build until the child serves, starting the
+		// previous one in its place if it does not. The child reports how it
+		// went, and this process waits on it from then on.
+		sup := &update.Supervisor{Args: os.Args[1:], Env: startEnv, Config: path}
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+		installUpdate(ctx, update.Install, daemon.UpdatePath(cfg.Orchestrator.StateDir), self, sup)
+		if sup.Running() {
+			if ctx.Err() != nil {
+				// Stopped while updating: stop the build that came up too.
+				sup.Stop()
+				return nil
+			}
+			stop()
+			if code := sup.Supervise(sigs); code != 0 {
+				os.Exit(code)
+			}
+			return nil
+		}
+		signal.Stop(sigs)
 		if ctx.Err() != nil {
 			return nil
 		}
+		// No build serves: the update was not installed, or neither build
+		// came up. Start whichever is in place, as a restart does.
 		err = daemon.ErrRestart
 	}
 	if errors.Is(err, daemon.ErrRestart) {

@@ -8,15 +8,22 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
-// installer installs release tag over the binary at path, checked by node.
+// installer installs release tag over the binary at path, under node.
 type installer func(ctx context.Context, tag, binary string, node update.Lifecycle) error
 
+// supervisor is the Lifecycle an update installs under, which lets the build
+// it started report once the outcome is recorded.
+type supervisor interface {
+	update.Lifecycle
+	Release()
+}
+
 // installUpdate installs the update an agent was let make, kept at record,
-// over the binary at self, checking the new build against the configuration
-// at conf before keeping it (ADR-0137 point 4). How it went is added to the
-// record for the node that starts next to report. A failed install leaves the
-// previous build at self; either way the caller starts self again.
-func installUpdate(ctx context.Context, install installer, record, self, conf string, env []string) {
+// over the binary at self, under node, which keeps the previous build until
+// the new one serves (ADR-0137 point 4). How it went is added to the record
+// before the build that serves is released to report it.
+func installUpdate(ctx context.Context, install installer, record, self string, node supervisor) {
+	defer node.Release()
 	p, ok, err := nodeadmin.ReadUpdate(record)
 	if err != nil {
 		slog.Error("node update: the update to install could not be read; starting again without it", "error", err)
@@ -27,7 +34,7 @@ func installUpdate(ctx context.Context, install installer, record, self, conf st
 		return
 	}
 	slog.Info("node update: installing", "version", p.Tag, "binary", self)
-	err = install(ctx, p.Tag, self, update.StartCheck{Config: conf, Env: env})
+	err = install(ctx, p.Tag, self, node)
 	p.Ran = true
 	if err != nil {
 		p.Failed = err.Error()

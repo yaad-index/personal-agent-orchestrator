@@ -91,6 +91,7 @@ func TestAnUpdateIsRefusedBeforeTheGateWhenItCannotBeMade(t *testing.T) {
 		{"no version", " ", nil, ErrInvalid},
 		{"not a release tag", "v1.1.0", nil, ErrInvalid},
 		{"the running version", "pao-v1.0.0", nil, ErrInvalid},
+		{"a release that would not report it", "pao-v0.34.0", nil, ErrInvalid},
 		{"latest unknown", "latest", func(f *fixture, _ *error) { f.svc.LatestRelease = nil }, ErrInvalid},
 		{"latest unreachable", "latest", func(f *fixture, _ *error) {
 			f.svc.LatestRelease = func(context.Context) (string, error) { return "", errors.New("offline") }
@@ -151,7 +152,7 @@ func TestTheNodeThatComesBackReportsWhatCameOfTheUpdate(t *testing.T) {
 		want    string
 	}{
 		{"done", true, "", "pao-v1.1.0", ""},
-		{"rolled back", true, "rolled back update: the build failed its start check", "pao-v1.0.0", "rolled back update"},
+		{"rolled back", true, "rolled back update: the build stopped before it served", "pao-v1.0.0", "rolled back update"},
 		{"never ran", false, "", "pao-v1.0.0", "without installing"},
 		{"another build", true, "", "pao-v1.0.0", "came back running pao-v1.0.0, not pao-v1.1.0"},
 	} {

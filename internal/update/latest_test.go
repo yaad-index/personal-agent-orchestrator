@@ -42,7 +42,13 @@ func TestLatestNamesTheTagTheReleasePageRedirectsTo(t *testing.T) {
 }
 
 func TestCheckRefusesWhatIsNotAPaoRelease(t *testing.T) {
-	for _, bad := range []string{"", "latest", "v1.2.3", "pao-v1.2"} {
-		assert.Error(t, Check(bad))
+	for _, bad := range []string{"", "latest", "v1.2.3", "pao-v1.2", "pao-v0.34.0", "pao-v0.9.99"} {
+		assert.Error(t, Check(bad), bad)
+	}
+	if Check(FirstSupervised) != nil {
+		t.Skip("platform has no release binary")
+	}
+	for _, good := range []string{FirstSupervised, "pao-v0.35.1", "pao-v0.100.0", "pao-v1.0.0"} {
+		assert.NoError(t, Check(good), good)
 	}
 }

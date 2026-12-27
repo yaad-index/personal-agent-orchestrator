@@ -25,6 +25,15 @@ func UpdatePath(stateDir string) string { return filepath.Join(stateDir, nodeUpd
 // records how that went there, and starts the node again.
 var ErrUpdate = errors.New("pao was asked to update its build")
 
+// servingThenReport says the node serves, waiting until it may report, and
+// then reports any update it was installed by.
+func servingThenReport(ctx context.Context, serving func(context.Context), path string, admin *nodeadmin.Service, tell func(ctx context.Context, agent, text string)) {
+	if serving != nil {
+		serving(ctx)
+	}
+	reportUpdate(ctx, path, admin, tell)
+}
+
 // reportUpdate reports, once the node is back, what came of an update an agent
 // asked for: to the log and the operator as any act's outcome is, and to the
 // agent that asked, which kept running across it. The record is removed once
