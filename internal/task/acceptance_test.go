@@ -246,26 +246,57 @@ log:
       by: agent:boss
       kind: log
       text: made by agent:boss for the operator, under a rule
-    - at: 2026-11-21T18:30:00Z
+%[3]s    - at: 2026-11-21T18:30:00Z
       by: pao
       kind: log
       text: '%[2]s'
 `
 
+// The status entries the promotion writer saved before awaits_acceptance
+// existed, as a draft went live: by an agent, and by the operator.
+const (
+	legacyAgentPromoted = `    - at: 2026-11-21T18:30:00Z
+      by: agent:boss
+      kind: status
+      status: open
+      text: promoted from a draft
+`
+	legacyOperatorPromoted = `    - at: 2026-11-21T18:30:00Z
+      by: operator
+      kind: status
+      status: open
+      text: promoted from a draft
+`
+	legacyAccepted = `    - at: 2026-11-21T18:30:30Z
+      by: operator
+      kind: log
+      text: 'accepted as it stands: standing authorization on again'
+`
+)
+
 // TestALegacyUnacceptedTaskIsHeldOnUpgrade pins the upgrade: queued work
 // saved before awaits_acceptance existed, unaccepted from the start and
-// never handed out, is held as it would be had it been made now; one made
-// unaccepted by a later edit, or already handed out, is not.
+// never handed out, is held as it would be had it been made now (a draft an
+// agent promoted included); one made unaccepted by a later edit, or already
+// handed out, is not.
 func TestALegacyUnacceptedTaskIsHeldOnUpgrade(t *testing.T) {
+	const promotedText = "standing authorization off: agent:boss promoted it; every run of it goes to the gate until the operator accepts the task as it stands"
+	const editedText = "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"
 	cases := map[string]struct {
 		text   string
+		before string
 		status string
 		held   bool
 	}{
-		"made for the operator unanswered": {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
-		"fired by an unaccepted trigger":   {text: "standing authorization off: trigger nightly, which fired it, is not accepted; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
-		"edited before it was handed out":  {text: "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"},
-		"handed out before":                {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", status: "assigned"},
+		"a draft an agent promoted":                   {text: promotedText, before: legacyAgentPromoted, held: true},
+		"a draft an agent edited, then promoted":      {text: editedText, before: legacyAgentPromoted, held: true},
+		"a draft the operator promoted, then edited":  {text: editedText, before: legacyOperatorPromoted},
+		"promoted by an agent, accepted, then edited": {text: editedText, before: legacyAgentPromoted + legacyAccepted},
+		"promoted by an agent, handed out before":     {text: promotedText, before: legacyAgentPromoted, status: "assigned"},
+		"made for the operator unanswered":            {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
+		"fired by an unaccepted trigger":              {text: "standing authorization off: trigger nightly, which fired it, is not accepted; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
+		"edited before it was handed out":             {text: "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"},
+		"handed out before":                           {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", status: "assigned"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -273,7 +304,7 @@ func TestALegacyUnacceptedTaskIsHeldOnUpgrade(t *testing.T) {
 			ctx := context.Background()
 			tk, err := s.Create(ctx, access.Operator, newTask("r"))
 			require.NoError(t, err)
-			file := fmt.Sprintf(legacyTask, tk.ID, c.text)
+			file := fmt.Sprintf(legacyTask, tk.ID, c.text, c.before)
 			if c.status != "" {
 				file += "    - at: 2026-11-21T18:31:00Z\n      by: pao\n      kind: status\n      status: " + c.status + "\n      text: assigned to bee\n" +
 					"    - at: 2026-11-21T18:32:00Z\n      by: pao\n      kind: status\n      status: open\n      text: released\n"

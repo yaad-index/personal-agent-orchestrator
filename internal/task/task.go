@@ -200,17 +200,22 @@ func (t Task) stopped() bool { return t.Status.Terminal() || t.Status == Paused 
 // written before AwaitsAcceptance existed: one an agent made for the operator
 // that no operator answered for, and one a trigger the operator had not
 // accepted fired. A task that became unaccepted later, by an edit or comment,
-// carries neither.
+// carries neither. A draft an agent promoted went live with the open status
+// entry legacyPromotedText, by that agent.
 const (
 	legacyUnansweredMark = "standing authorization off: no operator answered for it;"
 	legacyTriggerMark    = "standing authorization off: trigger "
+	legacyPromotedText   = "promoted from a draft"
+	legacyAcceptedMark   = "accepted as it stands:"
 )
 
 // upgradeAcceptance holds a task saved before AwaitsAcceptance existed that
 // would be held had it been made now: an open operator's task, never handed
-// out, unaccepted from the moment it went live. Its first run waits for the
-// operator as a new one's does (ADR-0073 point 5). A task once handed out, or
-// made unaccepted only by a later edit or comment, is left as it is.
+// out, unaccepted from the moment it went live: made for the operator
+// unanswered, fired by an unaccepted trigger, or a draft an agent promoted
+// while it was unaccepted. Its first run waits for the operator as a new
+// one's does (ADR-0073 point 5). A task once handed out, or made unaccepted
+// only by a later edit or comment, is left as it is.
 func (t *Task) upgradeAcceptance() {
 	if !t.Unaccepted || t.AwaitsAcceptance || t.Owner != access.Operator.String() || t.Status != Open || t.Assignee != "" || t.Attempts != 0 {
 		return
@@ -221,8 +226,16 @@ func (t *Task) upgradeAcceptance() {
 			// It was handed out, or ran, before: not its first run.
 			return
 		}
+		if e.Kind == EntryStatus && e.Text == legacyPromotedText && e.By != access.Operator.String() {
+			// An agent promoted it from a draft, unaccepted as it went live.
+			marked = true
+		}
 		if e.Kind == EntryLog && e.By == Pao && (strings.HasPrefix(e.Text, legacyUnansweredMark) || strings.HasPrefix(e.Text, legacyTriggerMark)) {
 			marked = true
+		}
+		if e.Kind == EntryLog && strings.HasPrefix(e.Text, legacyAcceptedMark) {
+			// Accepted since: unaccepted now only by a later edit or comment.
+			marked = false
 		}
 	}
 	t.AwaitsAcceptance = marked
