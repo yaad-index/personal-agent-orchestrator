@@ -27,7 +27,8 @@ workdir:
     notes: hello
 `
 
-func TestNodeTools(t *testing.T) {
+func nodeToolServer(t *testing.T) (string, string, *config.Live, *lockedGate) {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pao.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "people", "op"), 0700))
@@ -36,6 +37,9 @@ func TestNodeTools(t *testing.T) {
 profiles_dir: profiles
 state_dir: state
 token_env: PAO_TOKEN
+providers:
+  - {name: p1, kind: bot, credential_env: PAO_P1}
+  - {name: p2, kind: bot, credential_env: PAO_P2}
 tags:
   upkeep: {node: admin}
   keys: {node: root}
@@ -48,6 +52,11 @@ tags:
 		Carries: func(name string) []string { return []string{name} },
 		TierOf:  func(tags []string) config.NodeTier { return live.Orchestrator().NodeTierOf(tags) }}
 	url := serve(t, sampleOps, staticResolver{"a": access.Agent("upkeep"), "r": access.Agent("keys"), "b": access.Agent("basic"), "o": access.Operator}, WithNodeAdmin(svc, nil))
+	return url, dir, live, g
+}
+
+func TestNodeTools(t *testing.T) {
+	url, dir, live, g := nodeToolServer(t)
 	admin, root := connect(t, url, "a"), connect(t, url, "r")
 	for _, token := range []string{"b", "o"} {
 		names := listed(t, connect(t, url, token))
@@ -102,4 +111,49 @@ tags:
 	assert.Equal(t, "pao.node_root.remove_tag", qs[7].Tool)
 	structured[nodeOutput](t, root, "edit_tag", map[string]any{"name": "upkeep", "yaml": "{}"})
 	assert.NotContains(t, listed(t, admin), "create_tag")
+}
+
+func TestNodeManagementTools(t *testing.T) {
+	url, _, _, g := nodeToolServer(t)
+	admin, root := connect(t, url, "a"), connect(t, url, "r")
+	change := func(tool, name, body string, protected bool) nodeOutput {
+		t.Helper()
+		args := map[string]any{"name": name, "yaml": body}
+		n := len(g.questions())
+		client, action := admin, "pao.node_admin."
+		if protected {
+			failed, msg := toolText(t, admin, tool, args)
+			require.True(t, failed, msg)
+			require.Len(t, g.questions(), n)
+			client, action = root, "pao.node_root."
+		}
+		out := structured[nodeOutput](t, client, tool, args)
+		require.Len(t, g.questions(), n+1)
+		require.Equal(t, action+tool, g.questions()[n].Tool)
+		return out
+	}
+	change("create_person", "member", "{}", false)
+	change("edit_person", "member", `handles: {p1: "12"}`, true)
+	change("create_channel", "member/inbox", "id: 1\nprovider: p1\ntarget: private", false)
+	change("edit_person", "member", "base_channel: inbox", false)
+	change("edit_person", "member", `base_channel: ""`, false)
+	change("remove_channel", "member/inbox", "", false)
+	change("create_channel", "op/main", "id: 2\nprovider: p1\ntarget: private", true)
+	change("edit_channel", "op/main", "id: 2\nprovider: p2\ntarget: private", true)
+	change("remove_channel", "op/main", "", true)
+	out := change("create_account", "pool", "metered: false", false)
+	require.Equal(t, config.NoteRestart, out.Note)
+	change("edit_account", "pool", "metered: true\nreader: claude-subscription\ncredentials: creds.json", true)
+	change("remove_account", "pool", "", true)
+	n := len(g.questions())
+	for _, op := range []struct{ tool, name, body string }{
+		{"edit_person", "member", "attachments: {}"},
+		{"set_routes", "op", "defaults: {unknown: missing}"},
+		{"create_account", "pool", "unknown: true"},
+		{"create_channel", "member/inbox", "id: 3\nprovider: missing\ntarget: private"},
+	} {
+		failed, msg := toolText(t, admin, op.tool, map[string]any{"name": op.name, "yaml": op.body})
+		require.True(t, failed, msg)
+	}
+	require.Len(t, g.questions(), n)
 }

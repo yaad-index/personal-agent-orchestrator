@@ -122,6 +122,8 @@ An agent with a task-admin tag can ask to make work that is yours, not its own (
 - **Set one of your triggers**, over `set_operator_trigger`, judged as `pao.set_operator_trigger`: a new one, or a replace of one by its name. A replace keeps the trigger's history and does not resume a paused one.
 - **Fire one of your manual triggers**, over `fire_trigger`, judged as `pao.fire_trigger`, with an optional payload.
 
+An agent with a node management tag can also set and fire your triggers. These requests use `pao.node_admin.set_operator_trigger` and `pao.node_admin.fire_trigger`, even when the agent also has a task-admin tag. The same trigger restrictions apply.
+
 What it makes is yours and checked as yours: you hold every tag, so the agent need not, but the task may not carry a task-admin tag, and a parent must be a task in the agent's view. Some things are refused whole, before the gate is asked:
 - a secret, which you attach yourself;
 - a call trigger, whose key would be shown to the agent;

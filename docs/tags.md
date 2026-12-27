@@ -396,11 +396,20 @@ What a change does decides which tag it needs, not which tool makes it. pao comp
 
 - a secret entry, an access grant, any `gate:` setting, or anyone's remembered allows
 - a tag's `groups`, its `mode`, or its `node` setting
-- an account's `credentials` or `login_owner`
-- any person's operator flag, `tags` or `attachments`
-- a handle, the base channel, a channel, a route or the skills source of a person who is an operator
+- an account's `credentials`, `login`, `workspace_id` or `login_owner`
+- any person's operator flag, `handles`, `tags` or `attachments`
+- the base channel, a channel, a route or the skills source of a person who is an operator
 
-Changing another person's handles, channels, routes or skills source needs only `node: admin`.
+For a non-operator, changing channels, routes or the skills source needs only `node: admin`.
+
+Each tool takes a `name` and a single `yaml` mapping. Omit `yaml` for removal.
+
+- `create_person` and `edit_person` set `base_channel`, `skills`, `handles`, `tags` and `operator`. An edit keeps omitted fields. Use `{}` to create an empty record.
+- `create_channel`, `edit_channel` and `remove_channel` take a name like `member/inbox`. Supply the full channel, including its numeric `id`, provider and target. An edit keeps the same id. The daemon builds channels at startup, so changes to that layer need a restart.
+- `set_routes` replaces a person's routes (`streams`, `bindings` and `defaults`). Use `{}` to clear them.
+- `create_account`, `edit_account` and `remove_account` take an account name. Supply the entire account for an edit. Dropping credentials needs the same authority as adding them. Account changes take effect after a separate restart.
+
+For operator triggers use [the existing trigger tools](tasks.md).
 
 Before anything goes to the gate, pao checks the whole change as a load would. A change that would not load is refused and nothing is written. If the configuration on disk changes while you are being asked, the change is refused too, and the agent must ask again. pao rewrites only the `accounts:`, `tags:`, `gate:` and `secrets:` keys of `pao.yaml`, and keeps every other key and comment as you wrote them. Every other key stays yours alone.
 

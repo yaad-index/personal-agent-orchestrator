@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 )
 
 // fakeGate answers every question with d, and keeps what it was asked; during,
@@ -313,4 +315,38 @@ func pause(t *testing.T, e *Engine, name string) {
 	require.NoError(t, err)
 	tr.State = Paused
 	require.NoError(t, e.Store.Put(tr))
+}
+
+func TestNodeAdminOperatorTriggers(t *testing.T) {
+	e, ft, g, _ := adminEngine(t, answered)
+	ft.admins = nil
+	tier := config.NodeAdmin
+	e.NodeAdmin = &nodeadmin.Service{Gate: g, Carries: func(string) []string { return []string{"ops"} }, TierOf: func([]string) config.NodeTier { return tier }}
+	ctx := context.Background()
+	_, err := e.SetForOperator(ctx, clerk, report("hook", Signal{Kind: SignalCall}))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Empty(t, g.asked)
+	tr := report("now", Signal{Kind: SignalManual})
+	_, err = e.SetForOperator(ctx, clerk, tr)
+	require.NoError(t, err)
+	_, err = e.FireForOperator(ctx, clerk, "now", "payload")
+	require.NoError(t, err)
+	require.Len(t, g.asked, 2)
+	assert.Equal(t, "pao.node_admin.set_operator_trigger", g.asked[0].Tool)
+	assert.Equal(t, "pao.node_admin.fire_trigger", g.asked[1].Tool)
+	ft.admins = []string{clerk.Name}
+	g.d = gate.Decision{Reason: "denied"}
+	_, err = e.FireForOperator(ctx, clerk, "now", "again")
+	require.ErrorIs(t, err, ErrDenied)
+	require.Len(t, g.asked, 3)
+	require.Equal(t, "pao.node_admin.fire_trigger", g.asked[2].Tool)
+	g.d = answered
+	g.during = func() { tier = config.NodeNone }
+	tr.Task.Title = "replacement"
+	_, err = e.SetForOperator(ctx, clerk, tr)
+	require.ErrorIs(t, err, nodeadmin.ErrForbidden)
+	got, ok, err := e.read("now")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.NotEqual(t, tr.Task.Title, got.Task.Title)
 }

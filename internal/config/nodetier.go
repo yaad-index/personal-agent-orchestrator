@@ -80,9 +80,9 @@ func (o Orchestrator) NodeTierOf(tags []string) NodeTier {
 //     remembered allows;
 //   - a tag's danger groups, its mode, or whether it is a node-admin or
 //     node-root tag;
-//   - an account's credentials or login_owner;
-//   - any person's operator flag, tags or attachments;
-//   - a handle, the base channel, a channel, a route or the skills source of
+//   - an account's credentials, login, workspace_id or login_owner;
+//   - any person's operator flag, handles, tags or attachments;
+//   - the base channel, a channel, a route or the skills source of
 //     a person who is an operator before or after it.
 func ChangeTier(before, after *Config) (NodeTier, []string) {
 	var why []string
@@ -118,8 +118,8 @@ func ChangeTier(before, after *Config) (NodeTier, []string) {
 	ba, aa := accountsByName(bo.Accounts), accountsByName(ao.Accounts)
 	for _, name := range unionKeys(ba, aa) {
 		b, a := ba[name], aa[name]
-		if b.Credentials != a.Credentials || b.LoginOwner != a.LoginOwner {
-			root("it changes the credentials or login owner of account %s", name)
+		if b.Credentials != a.Credentials || b.LoginOwner != a.LoginOwner || b.WorkspaceID != a.WorkspaceID || !sameYAML(b.Login, a.Login) {
+			root("it changes the credentials, login or login owner of account %s", name)
 		}
 	}
 	bp, ap := peopleByName(before.People), peopleByName(after.People)
@@ -137,11 +137,11 @@ func ChangeTier(before, after *Config) (NodeTier, []string) {
 		if !sameYAML(b.Trusted, a.Trusted) {
 			root("it changes the remembered allows of %s", name)
 		}
+		if !sameYAML(b.Handles, a.Handles) {
+			root("it changes the handles of %s", name)
+		}
 		if !b.Operator && !a.Operator {
 			continue
-		}
-		if !sameYAML(b.Handles, a.Handles) {
-			root("it changes the handles of %s, an operator", name)
 		}
 		if b.BaseChannel != a.BaseChannel || !sameYAML(b.Channels, a.Channels) {
 			root("it changes the channels of %s, an operator", name)

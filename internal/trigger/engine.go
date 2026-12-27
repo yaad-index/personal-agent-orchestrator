@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -60,6 +61,8 @@ type Engine struct {
 	// Gate judges an agent's asking to set or fire the operator's trigger
 	// (ADR-0073 point 4). Nil refuses every such asking.
 	Gate Gate
+	// NodeAdmin gates the same trigger operations for agents managing the node.
+	NodeAdmin *nodeadmin.Service
 
 	mu sync.Mutex
 }
