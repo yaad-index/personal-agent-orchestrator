@@ -390,6 +390,8 @@ A tag with `node: admin` lets an agent carrying it ask to change the node's conf
 
 Carrying the tag is the right to ask, not to act. Every act goes to the gate on its own, showing the whole change with each earlier value beside the new one. A configuration change is `pao.node_admin.<kind>` or `pao.node_root.<kind>`, and a restart or update is `pao.node_admin.<kind>`. The shipped groups make the first yellow and the second red ([permissions.md](permissions.md)), and you can move them like any other group.
 
+The gate allowing a restart or update authorizes it; it does not mean it happened. pao logs it as authorized, with the details approved, such as the version, and logs its outcome once it has run. You are told if it fails, and, when no operator answered for it, both that it was allowed and that it was done.
+
 What a change does decides which tag it needs, not which tool makes it. pao compares the configuration before and after the change. It needs `node: root` when it adds, edits or removes any of these:
 
 - a secret entry, an access grant, any `gate:` setting, or anyone's remembered allows

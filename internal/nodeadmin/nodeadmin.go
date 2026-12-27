@@ -79,6 +79,10 @@ type Outcome struct {
 	Result config.Result
 	// Unchanged says the change was already so: nothing was asked or written.
 	Unchanged bool
+	// Detail is what the gate was shown for an act that is not a
+	// configuration write: its kind, its tier and the caller's details, such
+	// as the version an update is to. Empty for a configuration write.
+	Detail map[string]any
 }
 
 // kindPattern is what an act's kind is named: its own action at the gate.
@@ -175,8 +179,9 @@ func (s *Service) Write(ctx context.Context, who access.Subject, kind string, c 
 
 // Act asks the gate for an act on the node that is not a configuration write,
 // such as a restart or an update (ADR-0137 point 4), of kind kind, shown with
-// detail. It needs a node-admin tag. It records the act as Write does; the
-// caller does it only when this returns no error.
+// detail. It needs a node-admin tag. An allowed act is recorded as authorized,
+// with the details approved, not as done: the caller does it only when this
+// returns no error, and then reports what actually happened with Finish.
 func (s *Service) Act(ctx context.Context, who access.Subject, kind string, detail map[string]any) (Outcome, error) {
 	if err := s.mayAsk(who, kind); err != nil {
 		return Outcome{}, err
@@ -195,9 +200,80 @@ func (s *Service) Act(ctx context.Context, who access.Subject, kind string, deta
 	if err := s.reaches(who, config.NodeAdmin, nil); err != nil {
 		return Outcome{}, err
 	}
-	out := Outcome{Tier: config.NodeAdmin, Action: act, Decision: d, Answered: answered(d)}
-	s.record(ctx, who, out, nil)
+	out := Outcome{Tier: config.NodeAdmin, Action: act, Decision: d, Answered: answered(d), Detail: shown}
+	s.authorized(ctx, who, out)
 	return out, nil
+}
+
+// Finish records what an act Act allowed actually did once the caller has
+// carried it out: done when failure is nil, failed otherwise, with the details
+// approved. The operator is told of a failure, and of the completion of an act
+// no operator answered for, which they were told was allowed but not yet done.
+func (s *Service) Finish(ctx context.Context, who access.Subject, out Outcome, failure error) {
+	attrs := []any{"maker", who.String(), "action", out.Action, "tier", out.Tier.String()}
+	attrs = append(attrs, detailAttrs(out.Detail)...)
+	if failure != nil {
+		s.log().Warn("node act failed", append(attrs, "err", failure)...)
+	} else {
+		s.log().Info("node act done", attrs...)
+	}
+	if s.Warn == nil || (failure == nil && out.Answered) {
+		return
+	}
+	var b strings.Builder
+	if failure != nil {
+		fmt.Fprintf(&b, "%s, asked for by %s, failed: %v", out.Action, who.String(), failure)
+	} else {
+		fmt.Fprintf(&b, "%s, asked for by %s, was done.", out.Action, who.String())
+	}
+	writeDetail(&b, out.Detail)
+	s.Warn(ctx, b.String())
+}
+
+// authorized logs an act Act allowed, with the details approved, and tells the
+// operator of one no operator answered for. The act is not done yet.
+func (s *Service) authorized(ctx context.Context, who access.Subject, out Outcome) {
+	how := "approved by the operator"
+	if !out.Answered {
+		how = allowedBy(out.Decision)
+	}
+	attrs := []any{"maker", who.String(), "action", out.Action, "tier", out.Tier.String(), "via", out.Decision.Via, "how", how}
+	attrs = append(attrs, detailAttrs(out.Detail)...)
+	s.log().Info("node act authorized", attrs...)
+	if out.Answered || s.Warn == nil {
+		return
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s was authorized on the node for %s, %s, so no one saw it. It is not done yet; its outcome follows.", out.Action, who.String(), how)
+	writeDetail(&b, out.Detail)
+	s.Warn(ctx, b.String())
+}
+
+// callerKeys are the keys of an act's detail the caller gave, in order, leaving
+// out the kind and tier pao sets.
+func callerKeys(detail map[string]any) []string {
+	keys := make([]string, 0, len(detail))
+	for k := range detail {
+		if k != "kind" && k != "tier" {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func detailAttrs(detail map[string]any) []any {
+	var attrs []any
+	for _, k := range callerKeys(detail) {
+		attrs = append(attrs, k, detail[k])
+	}
+	return attrs
+}
+
+func writeDetail(b *strings.Builder, detail map[string]any) {
+	for _, k := range callerKeys(detail) {
+		fmt.Fprintf(b, "\n%s: %v", k, detail[k])
+	}
 }
 
 // mayAsk refuses an asking that is not an agent's carrying a node tag, or that
@@ -249,7 +325,7 @@ func (s *Service) decide(ctx context.Context, who access.Subject, act string, de
 // through was seen by no one.
 func answered(d gate.Decision) bool { return d.Allow && d.Via == "operator" }
 
-// record logs an allowed act: who made it, what it was, each part with the
+// record logs an allowed configuration write, which is done once written: who made it, what it was, each part with the
 // value it replaced, and whether the operator answered or something else let
 // it through. The operator is told of one no operator answered for.
 func (s *Service) record(ctx context.Context, who access.Subject, out Outcome, changes []config.Changed) {

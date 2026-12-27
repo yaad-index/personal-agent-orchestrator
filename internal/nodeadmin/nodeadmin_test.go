@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -234,6 +235,43 @@ func TestRestartAndUpdateAreNodeAdminActs(t *testing.T) {
 	assert.Contains(t, string(f.gate.reqs[0].Input), `"version":"1.2.3"`)
 	assert.Contains(t, string(f.gate.reqs[0].Input), `"kind":"update"`, "the caller's detail never replaces what pao says")
 	require.Len(t, f.warns, 1, "a mode's allow is no operator's answer")
+	assert.Equal(t, "1.2.3", out.Detail["version"])
+
+	// the gate's allow is an authorization, not a completion
+	assert.Contains(t, f.log.String(), "node act authorized")
+	assert.Contains(t, f.log.String(), "version=1.2.3")
+	assert.NotContains(t, f.log.String(), "node changed")
+	assert.NotContains(t, f.log.String(), "node act done")
+	assert.Contains(t, f.warns[0], "pao.node_admin.update was authorized on the node for agent:admin")
+	assert.Contains(t, f.warns[0], "It is not done yet")
+	assert.Contains(t, f.warns[0], "version: 1.2.3")
+	assert.NotContains(t, f.warns[0], "was done")
+
+	// the caller reports what actually happened
+	f.svc.Finish(context.Background(), access.Agent("admin"), out, errors.New("download failed; rolled back"))
+	require.Len(t, f.warns, 2)
+	assert.Contains(t, f.warns[1], "pao.node_admin.update, asked for by agent:admin, failed: download failed; rolled back")
+	assert.Contains(t, f.warns[1], "version: 1.2.3")
+	assert.Contains(t, f.log.String(), "node act failed")
+	assert.NotContains(t, f.log.String(), "node act done")
+
+	f.svc.Finish(context.Background(), access.Agent("admin"), out, nil)
+	require.Len(t, f.warns, 3, "the operator, told it was allowed unseen, is told it was done")
+	assert.Contains(t, f.warns[2], "pao.node_admin.update, asked for by agent:admin, was done.")
+	assert.Contains(t, f.warns[2], "version: 1.2.3")
+	assert.Contains(t, f.log.String(), "node act done")
+
+	// an act the operator answered is not repeated to them once done, but a failure is
+	f.gate.d = gate.Decision{Allow: true, Via: "operator", Reason: "approved"}
+	out, err = f.svc.Act(context.Background(), access.Agent("admin"), "restart", nil)
+	require.NoError(t, err)
+	require.Len(t, f.warns, 3)
+	f.svc.Finish(context.Background(), access.Agent("admin"), out, nil)
+	require.Len(t, f.warns, 3)
+	f.svc.Finish(context.Background(), access.Agent("admin"), out, errors.New("did not come up"))
+	require.Len(t, f.warns, 4)
+	assert.Contains(t, f.warns[3], "failed: did not come up")
+
 	_, err = f.svc.Act(context.Background(), access.Agent("none"), "restart", nil)
 	require.ErrorIs(t, err, ErrForbidden)
 }
