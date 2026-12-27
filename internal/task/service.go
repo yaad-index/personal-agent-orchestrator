@@ -121,10 +121,12 @@ type New struct {
 
 // Create makes an open task owned by who, or a draft where n asks for one
 // (ADR-0115). Each of its tags must be one who may send work to, so a task
-// never reaches an agent its creator could not (ADR-0036 point 2); a tag out
-// of reach is refused as not found, as an agent out of reach is. A parent must
-// be a task who may see.
+// never reaches an agent its creator could not (ADR-0036 point 2).
+// The creator must be able to see the parent.
 func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, error) {
+	if who.Kind != access.KindAgent && who.Kind != access.KindOperator {
+		return Task{}, fmt.Errorf("%w: only an agent or the operator can create a task. Use an agent or operator session", ErrDenied)
+	}
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now
@@ -141,8 +143,11 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		Priority: n.Priority, OutputChannel: n.OutputChannel,
 	}
 	if n.OutputChannel != "" {
-		if who.Kind != access.KindOperator || n.Maker != "" || s.CheckOutput == nil {
-			return Task{}, ErrDenied
+		if who.Kind != access.KindOperator || n.Maker != "" {
+			return Task{}, fmt.Errorf("%w: only the operator can select output channel %q. Omit output_channel", ErrDenied, n.OutputChannel)
+		}
+		if s.CheckOutput == nil {
+			return Task{}, fmt.Errorf("%w: output channel %q is unavailable on this node. Omit output_channel", ErrDenied, n.OutputChannel)
 		}
 		if err := s.CheckOutput(n.OutputChannel); err != nil {
 			return Task{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
@@ -166,17 +171,14 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		return Task{}, err
 	}
 
-	if _, ok := s.unheld(who, t.Tags); ok {
-		return Task{}, ErrNotFound
+	if err := s.checkCreationTags(who, t.Tags); err != nil {
+		return Task{}, err
 	}
 	if tag, ok := s.AdminTag(t.Tags); ok {
 		return Task{}, fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a task may not carry", ErrBadRequest, tag)
 	}
-	if t.Parent != "" {
-		p, _, err := s.Store.Get(t.Parent)
-		if err != nil || !s.visible(who, p) {
-			return Task{}, fmt.Errorf("%w: parent %s", ErrNotFound, t.Parent)
-		}
+	if err := s.checkParent(who, t.Parent, s.visible); err != nil {
+		return Task{}, err
 	}
 	detail := map[string]string{"profile": t.Profile, "title": t.Title, "tags": strings.Join(t.Tags, ",")}
 	if n.OutputChannel != "" {
@@ -330,7 +332,7 @@ func (s *Service) UndefinedTag(tags []string) (string, bool) {
 // checkDefined refuses tags the registry does not define, naming the first.
 func (s *Service) checkDefined(tags []string) error {
 	if tag, ok := s.UndefinedTag(tags); ok {
-		return fmt.Errorf("%w: undefined tag %q in node configuration", ErrBadRequest, tag)
+		return fmt.Errorf("%w: undefined tag %q in node configuration. Choose a defined tag or correct its spelling", ErrBadRequest, tag)
 	}
 	return nil
 }
@@ -995,5 +997,8 @@ func (s *Service) ValidateLaunch(profile, checkout, owner string) error {
 	if err != nil {
 		return err
 	}
-	return s.CheckProfile(profile, checkout, who)
+	if err := s.CheckProfile(profile, checkout, who); err != nil {
+		return fmt.Errorf("cannot launch profile %q: %w", profile, err)
+	}
+	return nil
 }

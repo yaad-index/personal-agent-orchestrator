@@ -156,6 +156,7 @@ func TestAProxiedToolNoAgentReachesKeepsTheTaskWaitingAndOffOneOffs(t *testing.T
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status)
 	assert.Contains(t, got.Log[len(got.Log)-1].Text, "its tags do not reach the attached tool search__query")
+	assert.Contains(t, last(got).Text, `Check access to tool "search__query"`)
 	spawned, _ := o.snapshot()
 	assert.Empty(t, spawned)
 }
@@ -351,4 +352,11 @@ func TestAHeldPlaceholderLetsARunningAgentTakeTheTask(t *testing.T) {
 	require.NoError(t, err)
 	d.Pass(context.Background())
 	assert.Equal(t, "a", get(t, s, tk.ID).Assignee)
+}
+
+func TestOneOffRefusalNamesMissingSpawnTag(t *testing.T) {
+	d, _ := dispatcher(t, nil, &fakeFleet{}, nil)
+	_, why, _ := d.selectedProfile(Task{Owner: "agent:worker", Tags: []string{"reports"}})
+	assert.Contains(t, why, `cannot spawn with tag "reports"`)
+	assert.Contains(t, why, "spawn grants")
 }

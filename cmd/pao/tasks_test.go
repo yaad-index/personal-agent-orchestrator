@@ -171,7 +171,9 @@ func TestTasksCreateSendsADraftWithOnlyADescription(t *testing.T) {
 	assert.JSONEq(t, `{"title":"","description":"An idea.","done":"","tags":null,"draft":true}`, s.body)
 
 	err := TasksCreateCmd{NodeFlags: s.flags(t), Description: "An idea."}.run(&out)
-	assert.ErrorContains(t, err, "--title, --done and --tag are required, but on a --draft")
+	assert.ErrorContains(t, err, "missing --title, --done, --tag")
+	err = TasksCreateCmd{Title: "Report", Done: "Posted."}.run(&out)
+	assert.EqualError(t, err, "missing --tag. Supply the missing flags or use --draft")
 }
 
 func TestTasksShowInterruptedTurn(t *testing.T) {
@@ -203,4 +205,13 @@ func TestTasksDismissAsksForTheTask(t *testing.T) {
 	require.NoError(t, TasksDismissCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
 	assert.Equal(t, "POST /v1/tasks/"+sampleTask.ID+"/dismiss", s.path)
 	assert.Equal(t, sampleTask.ID+" failed, dismissed\n", out.String())
+}
+
+func TestTasksCreatePreservesParentError(t *testing.T) {
+	const msg = "parent t-20991231-000000-000000 is not a task you can see. Choose a visible task ID or omit parent"
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 404, map[string]string{"error": msg}) })
+	var out bytes.Buffer
+	err := TasksCreateCmd{NodeFlags: s.flags(t), Draft: true, Description: "draft", Parent: "t-20991231-000000-000000"}.run(&out)
+	assert.EqualError(t, err, "404: "+msg)
+	assert.Empty(t, out.String())
 }

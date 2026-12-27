@@ -211,6 +211,10 @@ func TestAParentMustBeATaskTheCreatorMaySee(t *testing.T) {
 	child.Parent = parent.ID
 	_, err = s.Create(ctx, access.Agent("ant"), child)
 	assert.ErrorIs(t, err, ErrNotFound, "ant cannot see the parent")
+	assert.ErrorContains(t, err, parent.ID)
+	assert.ErrorContains(t, err, "not a task you can see")
+	assert.ErrorContains(t, err, "omit parent")
+	hidden := err.Error()
 
 	got, err := s.Create(ctx, access.Agent("wasp"), child)
 	require.NoError(t, err)
@@ -219,6 +223,7 @@ func TestAParentMustBeATaskTheCreatorMaySee(t *testing.T) {
 	child.Parent = "t-20991231-000000-000000"
 	_, err = s.Create(ctx, access.Agent("wasp"), child)
 	assert.ErrorIs(t, err, ErrNotFound, "a parent that does not exist")
+	assert.EqualError(t, err, strings.Replace(hidden, parent.ID, child.Parent, 1))
 }
 
 func TestListAndReadArePutToTheGateForAnAgent(t *testing.T) {
@@ -369,8 +374,10 @@ func TestAnAgentGivesATaskOnlyTagsItCarriesAndIsGranted(t *testing.T) {
 	ctx := context.Background()
 	_, err := s.Create(ctx, access.Agent("bee"), newTask("reports", "deploy"))
 	assert.ErrorIs(t, err, ErrNotFound, "granted deploy but does not carry it: never wider than its own tags")
+	assert.ErrorContains(t, err, `does not hold tag "deploy" because it does not carry`)
 	_, err = s.Create(ctx, access.Agent("bee"), newTask("notes"))
 	assert.ErrorIs(t, err, ErrNotFound, "carries notes but is not granted it: it may use it, not give it")
+	assert.ErrorContains(t, err, `does not hold tag "notes" because it lacks a route grant`)
 	assert.Empty(t, fg.asked, "refused before the gate is asked")
 
 	got, err := s.Create(ctx, access.Agent("bee"), newTask("reports"))
@@ -420,4 +427,45 @@ func TestASecretWithTagsIsNamedOnlyByATaskCarryingOne(t *testing.T) {
 	n.Attachments.Secret = "report-api"
 	_, err = s.Create(ctx, access.Agent("bee"), n)
 	assert.NoError(t, err, "a secret that sets no tags is any task's")
+}
+
+func TestCreationRefusalsWithoutParent(t *testing.T) {
+	s, g := service(t, nil)
+	ctx := context.Background()
+	_, err := s.Create(ctx, access.Person("member"), New{Description: "draft", Draft: true})
+	require.ErrorIs(t, err, ErrDenied)
+	assert.ErrorContains(t, err, "agent or operator session")
+	n := newTask("reports")
+	n.OutputChannel = "updates"
+	for _, who := range []access.Subject{access.Agent("worker"), access.Operator} {
+		_, err = s.Create(ctx, who, n)
+		require.ErrorIs(t, err, ErrDenied)
+		assert.ErrorContains(t, err, `output channel "updates"`)
+		assert.ErrorContains(t, err, "Omit output_channel")
+	}
+	n.OutputChannel = ""
+	s.CheckProfile = func(string, string, access.Subject) error {
+		return errors.New("shared login requires an operator launch")
+	}
+	_, err = s.Create(ctx, access.Agent("worker"), n)
+	require.ErrorIs(t, err, ErrBadRequest)
+	assert.ErrorContains(t, err, `profile "writer": shared login requires an operator launch`)
+	assert.Empty(t, g.asked)
+}
+
+func TestUnreadableParentDoesNotExposeStorageToAgents(t *testing.T) {
+	s, _ := service(t, grants{"agent:worker": {tagGrant("agent:worker", "reports")}})
+	ctx := context.Background()
+	n := newTask("reports")
+	parent, err := s.Create(ctx, access.Operator, n)
+	require.NoError(t, err)
+	n.Parent = parent.ID
+	require.NoError(t, os.WriteFile(filepath.Join(s.Store.Root, FolderOpen, parent.ID+".yaml"), []byte("["), 0600))
+	_, err = s.Create(ctx, access.Operator, n)
+	assert.ErrorContains(t, err, "cannot read parent")
+	assert.ErrorContains(t, err, parent.ID)
+	_, err = s.Create(ctx, access.Agent("worker"), n)
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.ErrorContains(t, err, parent.ID)
+	assert.NotContains(t, err.Error(), s.Store.Root)
 }

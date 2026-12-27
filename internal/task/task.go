@@ -261,7 +261,7 @@ func (t Task) Validate() error {
 		return fmt.Errorf("maker %q is not an agent", t.Maker)
 	}
 	if t.Parent != "" && !ValidID(t.Parent) {
-		return fmt.Errorf("parent %q is not a task id", t.Parent)
+		return fmt.Errorf("parent %q is not a task id. Use a task ID or omit parent", t.Parent)
 	}
 	if err := items("tool", t.Attachments.Tools); err != nil {
 		return err

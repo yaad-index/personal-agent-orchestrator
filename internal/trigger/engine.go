@@ -199,7 +199,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		}
 	}
 	if tag, ok := e.Tasks.UndefinedTag(t.Task.Tags); ok {
-		err := fmt.Errorf("%w: undefined tag %q in node configuration", ErrInvalid, tag)
+		err := fmt.Errorf("%w: undefined tag %q in node configuration. Choose a defined tag or correct its spelling", ErrInvalid, tag)
 		return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 	}
 	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
@@ -211,7 +211,11 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		if e.Warn != nil {
 			e.Warn(fmt.Sprintf("Trigger %s is paused: its owner %s no longer holds tag %q, so it fired no task. Grant the tag again and resume it (pao triggers resume %s), or remove it.", t.Name, t.Owner, tag, t.Name))
 		}
-		return task.Task{}, ErrUnauthorized
+		// A call key permits firing only. Keep the task tags private there.
+		if kind == SignalCall {
+			return task.Task{}, ErrUnauthorized
+		}
+		return task.Task{}, fmt.Errorf("trigger %q paused: %w (%q). Restore the tag and resume the trigger", t.Name, ErrUnauthorized, tag)
 	}
 	n := task.New{
 		Title: cmp.Or(f.title, t.Task.Title), Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
@@ -345,7 +349,7 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 // read afresh, or a task-admin tag (ADR-0060 point 3, ADR-0071 point 5).
 func (e *Engine) checkTags(t Trigger) error {
 	if tag, ok := e.Tasks.UndefinedTag(t.Task.Tags); ok {
-		return fmt.Errorf("%w: undefined tag %q in node configuration", ErrInvalid, tag)
+		return fmt.Errorf("%w: undefined tag %q in node configuration. Choose a defined tag or correct its spelling", ErrInvalid, tag)
 	}
 	if t.Notify == "" {
 		if err := e.Tasks.ValidateLaunch(t.Task.Profile, t.Task.Attachments.Checkout, t.Owner); err != nil {
@@ -353,10 +357,10 @@ func (e *Engine) checkTags(t Trigger) error {
 		}
 	}
 	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
-		return fmt.Errorf("%w: %s does not hold tag %q", ErrForbidden, t.Owner, tag)
+		return fmt.Errorf("%w: owner %s does not hold tag %q. Choose a tag the owner carries and may route to", ErrForbidden, t.Owner, tag)
 	}
 	if tag, ok := e.Tasks.AdminTag(t.Task.Tags); ok {
-		return fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a trigger's task may not carry", ErrInvalid, tag)
+		return fmt.Errorf("%w: tag %q gives the operator's view of tasks, which a trigger's task may not carry. Remove this task-admin tag", ErrInvalid, tag)
 	}
 	// Its owner gives each task it fires its priority: one exempt from the
 	// budget only an operator's trigger gives, and only one the operator has

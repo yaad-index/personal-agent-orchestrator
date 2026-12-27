@@ -235,8 +235,13 @@ func (e *Engine) read(name string) (Trigger, bool, error) {
 // checkAgentTrigger prevents delegated operator work from granting node
 // management. Check the live tags again at write and firing time.
 func (e *Engine) checkAgentTrigger(t Trigger) error {
-	if e.NodeAdmin != nil && e.NodeAdmin.TierOf != nil && e.NodeAdmin.TierOf(t.Task.Tags) != config.NodeNone {
-		return fmt.Errorf("%w: an agent cannot set or fire a trigger whose task carries a node management tag", ErrForbidden)
+	if e.NodeAdmin == nil || e.NodeAdmin.TierOf == nil {
+		return nil
+	}
+	for _, tag := range t.Task.Tags {
+		if tier := e.NodeAdmin.TierOf([]string{tag}); tier != config.NodeNone {
+			return fmt.Errorf("%w: tag %q grants %s. Remove node management tags before asking an agent to set or fire this trigger", ErrForbidden, tag, tier)
+		}
 	}
 	return nil
 }

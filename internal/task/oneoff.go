@@ -77,11 +77,11 @@ func (d *Dispatcher) selectedProfile(t Task) (name, why, detail string) {
 		return "", "its owner is not a subject", ""
 	}
 	holder := access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}
-	if _, missing := holder.Unheld(owner, access.Spawn, t.Tags); missing {
-		return "", "its owner cannot spawn with these tags", ""
+	if tag, missing := holder.Unheld(owner, access.Spawn, t.Tags); missing {
+		return "", fmt.Sprintf("owner %s cannot spawn with tag %q. Check the carried tags and spawn grants", t.Owner, tag), ""
 	}
 	if tool := d.unreached(t.Tags, t); tool != "" {
-		return "", "its tags do not reach the attached tool " + tool, ""
+		return "", "its tags do not reach the attached tool " + tool + ". Grant tool access to a task tag or remove the attachment", ""
 	}
 	if !d.carriesSecret(t.Tags, t) {
 		return "", "its tags do not reach the attached secret " + t.Attachments.Secret, ""

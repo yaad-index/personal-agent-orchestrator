@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -365,8 +364,20 @@ type TasksCreateCmd struct {
 func (c TasksCreateCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksCreateCmd) run(w io.Writer) error {
-	if !c.Draft && (c.Title == "" || c.Done == "" || len(c.Tag) == 0) {
-		return errors.New("--title, --done and --tag are required, but on a --draft")
+	if !c.Draft {
+		var missing []string
+		if c.Title == "" {
+			missing = append(missing, "--title")
+		}
+		if c.Done == "" {
+			missing = append(missing, "--done")
+		}
+		if len(c.Tag) == 0 {
+			missing = append(missing, "--tag")
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("missing %s. Supply the missing flags or use --draft", strings.Join(missing, ", "))
+		}
 	}
 	cl, err := c.client()
 	if err != nil {
