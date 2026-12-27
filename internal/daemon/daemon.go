@@ -50,6 +50,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -932,7 +933,34 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}}
 	// Its Warn and Tell are set below, before any surface serves.
 	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
-	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy),
+	applied := func(next *config.Config) {
+		if err := policy.SetBuiltin(mcpsrv.GateRules(mcpsrv.DefaultServerName, offeredTools(next.Orchestrator)...)...); err != nil {
+			slog.Error("reload: the gate's rules for pao's own tools were left as they were", "error", err)
+		}
+		if srv := mcpServers.Load(); srv != nil {
+			srv.Refresh(ctx)
+		}
+		for _, a := range reg.All() {
+			skillsRef.refresh(ctx, a.Profile.Name)
+		}
+	}
+	var admin *nodeadmin.Service
+	if opts.ConfigPath != "" {
+		writer := config.NewStore(opts.ConfigPath, nb.Loader, live)
+		writer.CheckCandidate = func(ld config.Loader, next *config.Config) error {
+			candidate := nb
+			candidate.Loader = ld
+			if _, _, err := candidate.checkLoaded(opts.ConfigPath, next); err != nil {
+				return err
+			}
+			return checkOwnerTags(ids, next.Profiles)
+		}
+		admin = &nodeadmin.Service{Store: writer, Gate: gt, Carries: carried,
+			TierOf: func(tags []string) config.NodeTier { return orch().NodeTierOf(tags) },
+			Warn:   func(_ context.Context, text string) { notifyOperator(text) },
+		}
+	}
+	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithNodeAdmin(admin, func() { applied(live.Current()) }), mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy),
 		mcpsrv.WithTasks(tasks), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
 			p, _, ok := reg.Lookup(agent)
 			if !ok {
@@ -1092,15 +1120,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// The channel layer, its scopes and its provider mappings are made
 		// once, at start.
 		Unapplied: []string{"channels"},
-		Applied: func(next *config.Config) {
-			if err := policy.SetBuiltin(mcpsrv.GateRules(mcpsrv.DefaultServerName, offeredTools(next.Orchestrator)...)...); err != nil {
-				slog.Error("reload: the gate's rules for pao's own tools were left as they were", "error", err)
-			}
-			mcpServer.Refresh(ctx)
-			for _, a := range reg.All() {
-				skillsRef.refresh(ctx, a.Profile.Name)
-			}
-		},
+		Applied:   applied,
 	}
 	reload := func() (Reloaded, error) {
 		got, err := reloader.Reload()

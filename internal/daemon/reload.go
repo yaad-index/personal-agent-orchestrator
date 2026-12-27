@@ -28,6 +28,12 @@ func (nb nodeBackends) CheckConfig(path string) (*config.Config, []string, error
 	if err != nil {
 		return nil, nil, err
 	}
+	return nb.checkLoaded(path, cfg)
+}
+
+// checkLoaded also checks proposed edits, using the candidate loader for
+// launch profiles so the running files need not be changed for validation.
+func (nb nodeBackends) checkLoaded(path string, cfg *config.Config) (*config.Config, []string, error) {
 	if err := builtin.CheckChannels(path, cfg.Orchestrator); err != nil {
 		return nil, nil, err
 	}

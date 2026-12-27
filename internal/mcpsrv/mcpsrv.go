@@ -30,7 +30,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 )
 
@@ -99,8 +101,10 @@ func (c Chain) Resolve(token string) (access.Subject, bool) {
 
 // Server is pao's MCP server.
 type Server struct {
-	tasks      Tasks
-	reportTurn func(string, map[string]any) string
+	admin        *nodeadmin.Service
+	adminApplied func()
+	tasks        Tasks
+	reportTurn   func(string, map[string]any) string
 	// triggers are the operator's triggers as a task-admin agent may ask to
 	// set and fire them (ADR-0073); nil offers no trigger tools.
 	triggers Triggers
@@ -168,6 +172,7 @@ type offer struct {
 	srv *mcp.Server
 
 	mu      sync.Mutex
+	admin   bool
 	proxied map[string]upstream.Tool
 }
 
@@ -312,6 +317,7 @@ func (s *Server) sync(ctx context.Context, who access.Subject, o *offer) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	s.syncNodeTools(o, s.admin != nil && s.admin.Tier(who) >= config.NodeAdmin)
 	var gone []string
 	for name := range o.proxied {
 		if _, ok := want[name]; !ok {

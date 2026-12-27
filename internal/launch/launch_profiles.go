@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -204,7 +203,7 @@ func substitute(s string, vars map[string]string) string {
 func Parse(path string) (Definition, error) { return parseWithLoader(path, config.Loader{}) }
 
 func parseWithLoader(path string, loader config.Loader) (Definition, error) {
-	data, err := os.ReadFile(path)
+	data, err := loader.ReadTemplate(path)
 	if err != nil {
 		return Definition{}, err
 	}
@@ -305,21 +304,14 @@ func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
 	if dir == "" {
 		return s, nil
 	}
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return s, nil
-	}
+	paths, err := loader.TemplatePaths(dir)
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
-			continue
-		}
-		f := filepath.Join(dir, entry.Name())
+	for _, f := range paths {
 		r, err := parseWithLoader(f, loader)
 		if err == backend.ErrConfiguredOnly {
-			s.configuredOnly[strings.TrimSuffix(entry.Name(), ".yaml")] = true
+			s.configuredOnly[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
 			continue
 		}
 		if err != nil {

@@ -141,6 +141,9 @@ func (s *Service) Write(ctx context.Context, who access.Subject, kind string, c 
 	if p == nil {
 		return Outcome{Unchanged: true}, nil
 	}
+	if p.GitSourced() {
+		return Outcome{}, ErrGitSourced
+	}
 	for _, k := range p.PaoKeys() {
 		if !slices.Contains(config.RewrittenKeys, k) {
 			return Outcome{}, fmt.Errorf("%w: pao.yaml %s: is the operator's alone", ErrInvalid, k)
@@ -166,6 +169,9 @@ func (s *Service) Write(ctx context.Context, who access.Subject, kind string, c 
 	// operator was asked takes the act with it.
 	if err := s.reaches(who, need, why); err != nil {
 		return Outcome{}, err
+	}
+	if p.GitSourced() {
+		return Outcome{}, ErrGitSourced
 	}
 	res, err := s.Store.Apply(p)
 	if err != nil {
