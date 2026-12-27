@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TagNames from "../components/TagNames.svelte";
   import { onMount } from "svelte";
   import { bundles, type Bundle, type TagGroup, type ToolInfo, type TagGrant } from "../lib/api";
   import { atText, groupMembers, levelText, memoryText, mountText } from "../lib/capabilities";
@@ -38,8 +39,7 @@
   <h1>Tags</h1>
   <p class="muted">
     A tag is a bundle: the tools it carries, the danger groups that level them, the skills that go with them and the folders it mounts. An agent carrying a
-    tag has its tools, skills and folders; a task carrying one needs an agent that carries it. Tags are defined under <code>tags:</code> in the configuration, and a tag
-    defined nowhere carries nothing. The operator holds every tag.
+    tag has its tools, skills and folders; a task carrying one needs an agent that carries it. Tags are defined under <code>tags:</code> in the configuration, and each secret lists the tags that grant it. The operator holds every tag.
   </p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if list && list.length === 0}
@@ -49,10 +49,11 @@
       <article class="card" id={"tag-" + b.name}>
         <div class="heading">
           <h2>{b.name}</h2>
-          {#if !b.declared}<span class="badge">empty</span>{/if}
+          {#if !b.declared && !b.secret_names?.length}<span class="badge">empty</span>{/if}
           {#if b.unattended}<span class="badge" title="A task carrying only such tags may run under standing authorization">unattended</span>{/if}
         </div>
 
+        <TagNames secrets={b.secret_names} env={b.env_names} />
         {#if b.tool_info.length}
           <h3>Tools</h3>
           <ul class="tools">

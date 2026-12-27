@@ -232,6 +232,12 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			}
 			return b
 		}
+		for _, secret := range o.Secrets {
+			for _, tag := range secret.Tags {
+				b := get(tag)
+				b.SecretNames = append(b.SecretNames, secret.Name)
+			}
+		}
 		offered := toolInfo(o)
 		var index skills.Index
 		var indexErr error
@@ -241,6 +247,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 		for name, def := range o.Tags {
 			b := get(name)
 			b.Declared = true
+			b.EnvNames = slices.Sorted(maps.Keys(def.Env))
 			b.Tools = append(b.Tools, def.Tools...)
 			for _, t := range def.Tools {
 				// a configuration naming a tool nothing offers is refused at load
@@ -323,6 +330,8 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 		}
 		out := make([]local.BundleJSON, 0, len(by))
 		for _, b := range by {
+			sort.Strings(b.SecretNames)
+			b.SecretNames = slices.Compact(b.SecretNames)
 			sort.Strings(b.Agents)
 			sort.Strings(b.Users)
 			slices.SortFunc(b.Granted, func(x, y local.TagGrantJSON) int {

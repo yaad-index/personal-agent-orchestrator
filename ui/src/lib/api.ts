@@ -289,8 +289,9 @@ export interface Tag {
 // carries it (ADR-0065).
 export interface Bundle {
   name: string;
-  // declared says the tag is defined in the configuration; one that is not
-  // carries nothing.
+  secret_names?: string[];
+  env_names?: string[];
+  // declared says the tag has a bundle in the tag registry.
   declared: boolean;
   tools: string[];
   groups: TagGroup[];
