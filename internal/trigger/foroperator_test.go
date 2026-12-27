@@ -3,13 +3,16 @@ package trigger
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 )
 
 // fakeGate answers every question with d, and keeps what it was asked; during,
@@ -313,4 +316,79 @@ func pause(t *testing.T, e *Engine, name string) {
 	require.NoError(t, err)
 	tr.State = Paused
 	require.NoError(t, e.Store.Put(tr))
+}
+
+func TestNodeAdminOperatorTriggers(t *testing.T) {
+	e, ft, g, _ := adminEngine(t, answered)
+	ft.admins = nil
+	tier := config.NodeAdmin
+	e.NodeAdmin = &nodeadmin.Service{Gate: g, Carries: func(string) []string { return []string{"ops"} }, TierOf: func(tags []string) config.NodeTier {
+		if len(tags) > 0 && tags[0] == "ops" {
+			return tier
+		}
+		return config.NodeNone
+	}}
+	ctx := context.Background()
+	_, err := e.SetForOperator(ctx, clerk, report("hook", Signal{Kind: SignalCall}))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Empty(t, g.asked)
+	tr := report("now", Signal{Kind: SignalManual})
+	_, err = e.SetForOperator(ctx, clerk, tr)
+	require.NoError(t, err)
+	_, err = e.FireForOperator(ctx, clerk, "now", strings.Repeat("x", MaxPayload+1))
+	require.NoError(t, err)
+	require.Len(t, g.asked, 2)
+	assert.Equal(t, "pao.node_admin.set_operator_trigger", g.asked[0].Tool)
+	assert.Equal(t, "pao.node_admin.fire_trigger", g.asked[1].Tool)
+	assert.Equal(t, strings.Repeat("x", MaxPayload), g.input(t, 1)["payload"])
+	ft.admins = []string{clerk.Name}
+	g.d = gate.Decision{Reason: "denied"}
+	_, err = e.FireForOperator(ctx, clerk, "now", "again")
+	require.ErrorIs(t, err, ErrDenied)
+	require.Len(t, g.asked, 3)
+	require.Equal(t, ActionFireForOperator, g.asked[2].Tool)
+	ft.admins = nil
+	g.d = answered
+	g.during = func() { tier = config.NodeNone }
+	tr.Task.Title = "replacement"
+	_, err = e.SetForOperator(ctx, clerk, tr)
+	require.ErrorIs(t, err, nodeadmin.ErrForbidden)
+	got, ok, err := e.read("now")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.NotEqual(t, tr.Task.Title, got.Task.Title)
+}
+
+func TestAgentTriggersRejectNodeTagsBeforeApprovalAndAtExecution(t *testing.T) {
+	e, ft, g, _ := adminEngine(t, answered)
+	ft.admins = nil
+	ft.held[access.Operator.String()] = []string{"reports", "ops", "keys"}
+	cfg := config.Orchestrator{Tags: map[string]config.Bundle{"ops": {Node: "admin"}, "keys": {Node: "root"}}}
+	e.NodeAdmin = &nodeadmin.Service{Gate: g, Carries: func(string) []string { return []string{"ops"} }, TierOf: cfg.NodeTierOf}
+	ctx := context.Background()
+	tr := report("now", Signal{Kind: SignalManual})
+	for _, tag := range []string{"keys", "ops"} {
+		tr.Task.Tags = []string{"reports", tag}
+		_, err := e.SetForOperator(ctx, clerk, tr)
+		require.ErrorIs(t, err, ErrForbidden)
+	}
+	_, _, err := e.Set(access.Operator, tr)
+	require.NoError(t, err)
+	_, err = e.FireForOperator(ctx, clerk, tr.Name, "")
+	require.ErrorIs(t, err, ErrForbidden)
+	require.Empty(t, g.asked)
+	tr.Task.Tags = []string{"reports"}
+	promote := func() { cfg.Tags["reports"] = config.Bundle{Node: "root"} }
+	g.during = promote
+	_, err = e.SetForOperator(ctx, clerk, tr)
+	require.ErrorIs(t, err, ErrForbidden)
+	delete(cfg.Tags, "reports")
+	g.during = nil
+	_, err = e.SetForOperator(ctx, clerk, tr)
+	require.NoError(t, err)
+	g.during = promote
+	_, err = e.FireForOperator(ctx, clerk, tr.Name, "")
+	require.ErrorIs(t, err, ErrForbidden)
+	_, err = e.Fire(ctx, tr.Name, FireInput{})
+	require.ErrorIs(t, err, ErrForbidden)
 }

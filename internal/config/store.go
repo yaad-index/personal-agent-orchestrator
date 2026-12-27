@@ -32,6 +32,8 @@ var (
 // holds configuration that is not on disk and never writes a file it would
 // refuse. Safe for concurrent use; one writer at a time.
 type Store struct {
+	// Unapplied lists reloadable settings the running node builds only at startup.
+	Unapplied []string
 	// CheckCandidate runs adapter checks with the same file overlay as the load.
 	CheckCandidate func(Loader, *Config) error
 	path           string
@@ -180,7 +182,7 @@ func (s *Store) write(p *Proposal) (Result, error) {
 	cur := s.live.Current()
 	res.Diff = Diff(cur, cfg)
 	switch {
-	case len(res.Diff.RestartOnly) > 0:
+	case len(res.Diff.RestartOnly) > 0 || slices.ContainsFunc(res.Diff.Reloadable, func(key string) bool { return slices.Contains(s.Unapplied, key) }):
 		res.Note = NoteRestart
 	case res.Diff.Empty():
 		res.Applied = true

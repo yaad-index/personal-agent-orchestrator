@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -60,6 +61,8 @@ type Engine struct {
 	// Gate judges an agent's asking to set or fire the operator's trigger
 	// (ADR-0073 point 4). Nil refuses every such asking.
 	Gate Gate
+	// NodeAdmin gates the same trigger operations for agents managing the node.
+	NodeAdmin *nodeadmin.Service
 
 	mu sync.Mutex
 }
@@ -189,6 +192,11 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	}
 	if t.Notify != "" {
 		return task.Task{}, e.remind(ctx, t, owner, f, now)
+	}
+	if t.Maker != "" || f.maker != "" {
+		if err := e.checkAgentTrigger(t); err != nil {
+			return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
+		}
 	}
 	if tag, ok := e.Tasks.UndefinedTag(t.Task.Tags); ok {
 		err := fmt.Errorf("%w: undefined tag %q in node configuration", ErrInvalid, tag)

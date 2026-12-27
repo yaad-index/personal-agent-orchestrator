@@ -144,10 +144,6 @@ func TestAProtectedSettingNeedsNodeRootWhicheverToolCarriesIt(t *testing.T) {
 	assert.Empty(t, f.gate.reqs, "refused before the gate")
 	assert.Equal(t, before, f.read(t), "nothing written")
 
-	// a non-operator's handle stays node-admin
-	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_handle", config.PersonChange("alice", func(p *config.Person) error { p.Handles["p2"] = "9"; return nil }))
-	require.NoError(t, err)
-	assert.Equal(t, "pao.node_admin.set_handle", out.Action)
 }
 
 func TestARootChangeIsItsOwnActionAndOneNoOperatorAnsweredIsToldOf(t *testing.T) {

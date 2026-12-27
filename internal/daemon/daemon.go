@@ -944,9 +944,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			skillsRef.refresh(ctx, a.Profile.Name)
 		}
 	}
+	unapplied := []string{"channels"}
 	var admin *nodeadmin.Service
 	if opts.ConfigPath != "" {
 		writer := config.NewStore(opts.ConfigPath, nb.Loader, live)
+		writer.Unapplied = unapplied
 		writer.CheckCandidate = func(ld config.Loader, next *config.Config) error {
 			candidate := nb
 			candidate.Loader = ld
@@ -960,6 +962,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			Warn:   func(_ context.Context, text string) { notifyOperator(text) },
 		}
 	}
+	triggers.NodeAdmin = admin
 	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithNodeAdmin(admin, func() { applied(live.Current()) }), mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy),
 		mcpsrv.WithTasks(tasks), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
 			p, _, ok := reg.Lookup(agent)
@@ -1119,7 +1122,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Check: func(next *config.Config) error { return checkOwnerTags(ids, next.Profiles) },
 		// The channel layer, its scopes and its provider mappings are made
 		// once, at start.
-		Unapplied: []string{"channels"},
+		Unapplied: unapplied,
 		Applied:   applied,
 	}
 	reload := func() (Reloaded, error) {

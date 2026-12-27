@@ -188,10 +188,11 @@ func TestTheTierIsDecidedByWhatTheChangeDoes(t *testing.T) {
 		"an account's reader":        {func(c *Config) { c.Orchestrator.Accounts[0].Reader = "s" }, NodeAdmin},
 		"an account's credentials":   {func(c *Config) { c.Orchestrator.Accounts[0].Credentials = "/x" }, NodeRoot},
 		"an account's login owner":   {func(c *Config) { c.Orchestrator.Accounts[0].LoginOwner = "a" }, NodeRoot},
+		"a login workspace":          {func(c *Config) { c.Orchestrator.Accounts[0].WorkspaceID = "other" }, NodeRoot},
 		"a new account with creds": {func(c *Config) {
 			c.Orchestrator.Accounts = append(c.Orchestrator.Accounts, Account{Name: "b", Credentials: "/y"})
 		}, NodeRoot},
-		"a person's handle":            {func(c *Config) { c.People[1].Handles["p1"] = "8" }, NodeAdmin},
+		"a person's handle":            {func(c *Config) { c.People[1].Handles["p1"] = "8" }, NodeRoot},
 		"a person's channel":           {func(c *Config) { c.People[1].Channels = []Channel{{Name: "x"}} }, NodeAdmin},
 		"a person's skills":            {func(c *Config) { c.People[1].Skills = "/s" }, NodeAdmin},
 		"a person's tags":              {func(c *Config) { c.People[1].Tags = []string{"ops"} }, NodeRoot},
@@ -271,4 +272,27 @@ func TestAnyRewriteOfTheGateOrSecretsKeysIsARootChange(t *testing.T) {
 	require.NoError(t, err)
 	got, _ = p.Tier()
 	assert.Equal(t, NodeAdmin, got)
+}
+
+func TestNodeChannelRestartAndOperatorRoutes(t *testing.T) {
+	path, _ := folderNode(t, map[string]string{"people/op/index.yaml": "operator: true\n"})
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	live := NewLive(cfg)
+	store := NewStore(path, Loader{}, live)
+	store.Unapplied = []string{"channels"}
+	p, err := store.Propose(EditChannel(Create, "op/main", "id: 1\nprovider: p1\ntarget: private"))
+	require.NoError(t, err)
+	result, err := store.Apply(p)
+	require.NoError(t, err)
+	require.Equal(t, NoteRestart, result.Note)
+	require.Same(t, cfg, live.Current())
+	p, err = store.Propose(EditRoutes(Replace, "op", "streams: {a: {channel: main}}\ndefaults: {main: a}"))
+	require.NoError(t, err)
+	tier, _ := ChangeTier(p.Before, p.After)
+	require.Equal(t, NodeRoot, tier)
+	_, err = store.Apply(p)
+	require.NoError(t, err)
+	_, err = store.Propose(EditChannel(Remove, "op/main", ""))
+	require.Error(t, err)
 }

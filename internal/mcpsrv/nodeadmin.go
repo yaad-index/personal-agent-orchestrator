@@ -23,6 +23,15 @@ type nodeTool struct {
 }
 
 var nodeTools = []nodeTool{
+	{"create_account", config.Create, config.EditAccount, "Create an account. Supply metered and any reader settings. Login and credentials require node-root."},
+	{"edit_account", config.Replace, config.EditAccount, "Replace an account in full. Changing or removing credentials, login, workspace_id or login_owner requires node-root."},
+	{"remove_account", config.Remove, config.EditAccount, "Remove an account by name. Accounts with login or credentials require node-root."},
+	{"create_channel", config.Create, config.EditChannel, "Create a channel named person/channel. Supply id, provider and target. Operator channels require node-root."},
+	{"edit_channel", config.Replace, config.EditChannel, "Replace a channel named person/channel, retaining its id. Operator channels require node-root."},
+	{"remove_channel", config.Remove, config.EditChannel, "Remove a channel by person/channel. Operator channels require node-root."},
+	{"set_routes", config.Replace, config.EditRoutes, "Replace the named person's routes with streams, bindings and defaults. Use {} to clear. Operator routes require node-root."},
+	{"create_person", config.Create, config.EditPerson, "Create a person with a mapping of non-secret settings. Use {} for an empty record. Handles, tags and operator status require node-root."},
+	{"edit_person", config.Replace, config.EditPerson, "Patch the named person's base_channel, skills, operator, handles or tags. Omitted settings stay unchanged. Handles, tags and operator status require node-root."},
 	{"create_profile", config.Create, config.EditProfile, "Create a new named profile template in profiles_dir from a complete YAML mapping."},
 	{"edit_profile", config.Replace, config.EditProfile, "Replace an existing profile template with a complete YAML mapping. Configured agents must still load."},
 	{"remove_profile", config.Remove, config.EditProfile, "Remove an existing profile template. Configured agents must still load. Supply only the name."},
@@ -32,8 +41,8 @@ var nodeTools = []nodeTool{
 }
 
 type nodeInput struct {
-	Name string `json:"name" jsonschema:"Profile or tag name without a path or extension"`
-	YAML string `json:"yaml,omitempty" jsonschema:"Complete definition for create or edit without the outer name. Omit for remove."`
+	Name string `json:"name" jsonschema:"Target name, or person/channel for channel tools"`
+	YAML string `json:"yaml,omitempty" jsonschema:"YAML mapping for the selected operation. Omit for removal."`
 }
 
 type nodeOutput struct {

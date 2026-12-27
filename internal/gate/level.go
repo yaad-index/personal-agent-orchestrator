@@ -157,7 +157,8 @@ func ShippedGroups() []Group {
 			Commands:    []string{"sudo", "su", "doas", "pkexec"}},
 		{Name: "control-plane", Level: Red,
 			Description: "Starts or stops agents, or sets work and triggers that run as the operator.",
-			Tools:       []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.promote_operator_task", "pao.set_operator_trigger", "pao.fire_trigger"}},
+			Tools: []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.promote_operator_task", "pao.set_operator_trigger", "pao.fire_trigger",
+				"pao.node_admin.set_operator_trigger", "pao.node_admin.fire_trigger"}},
 		// Managing the node itself (ADR-0137 point 3): the node-root acts,
 		// which reach its keys and the gate's own rules, at the highest
 		// level, and its configuration, restart and update at a level that

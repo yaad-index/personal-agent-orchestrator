@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
@@ -33,7 +35,7 @@ var (
 )
 
 // SetForOperator makes or replaces, by its name, a trigger the operator owns,
-// at the asking of who, an agent carrying a task-admin tag (ADR-0073). It is
+// at the asking of who, an agent carrying a task-admin or node management tag (ADR-0073). It is
 // checked as a trigger the operator sets is, never against who's own tags
 // (point 2). Before the gate it refuses whole a call trigger, the replacing of
 // a call trigger or of a trigger the operator does not own, and a secret
@@ -42,8 +44,9 @@ var (
 // trigger records who set it; one no operator answered for is unaccepted, and
 // the operator is told of it (points 5 and 6).
 func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigger) (Trigger, error) {
-	if !e.Tasks.IsTaskAdmin(who) {
-		return Trigger{}, fmt.Errorf("%w: only an agent carrying a task-admin tag sets a trigger for the operator", ErrForbidden)
+	admin := !e.Tasks.IsTaskAdmin(who)
+	if admin && (e.NodeAdmin == nil || e.NodeAdmin.Tier(who) < config.NodeAdmin) {
+		return Trigger{}, fmt.Errorf("%w: only an agent carrying a task-admin or node management tag sets a trigger for the operator", ErrForbidden)
 	}
 	// Only what the trigger does is the agent's to write: pao sets the rest.
 	t = Trigger{Name: t.Name, Owner: access.Operator.String(), Signal: t.Signal, Task: t.Task, Notify: t.Notify}
@@ -58,6 +61,9 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 	if err := probe.Validate(); err != nil {
 		return Trigger{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
+	if err := e.checkAgentTrigger(t); err != nil {
+		return Trigger{}, err
+	}
 	if err := e.checkTags(t); err != nil {
 		return Trigger{}, err
 	}
@@ -68,12 +74,13 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 	if err := replaceable(old, found); err != nil {
 		return Trigger{}, err
 	}
-	d, err := e.decide(ctx, who, ActionSetForOperator, setDetail(t, old, found))
+	d, finish, err := e.authorize(ctx, who, admin, ActionSetForOperator, setDetail(t, old, found))
 	if err != nil {
 		return Trigger{}, err
 	}
 	answered := task.OperatorAnswered(d)
 	got, err := e.setAnswered(who, t, old, found, answered, how(answered, d))
+	finish(err)
 	if err != nil {
 		return Trigger{}, err
 	}
@@ -102,6 +109,9 @@ func (e *Engine) setAnswered(who access.Subject, t, old Trigger, found, answered
 		return Trigger{}, ErrChanged
 	}
 	// Tags are read afresh at the write, as at every firing (ADR-0060 point 3).
+	if err := e.checkAgentTrigger(t); err != nil {
+		return Trigger{}, err
+	}
 	if err := e.checkTags(t); err != nil {
 		return Trigger{}, err
 	}
@@ -129,13 +139,14 @@ func replaceable(old Trigger, found bool) error {
 
 // FireForOperator fires the operator's manual trigger name, with an optional
 // payload for its task to read, at the asking of who, an agent carrying a
-// task-admin tag (ADR-0073 point 1). The gate is always asked, shown the
+// task-admin or node management tag. The gate is always asked, shown the
 // trigger, its owner, its task's title and tags and the payload (point 4).
 // The task it makes is as accepted as the trigger is, and records who fired it
 // (points 5 and 6); the operator is told of a firing no operator answered for.
 func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, payload string) (task.Task, error) {
-	if !e.Tasks.IsTaskAdmin(who) {
-		return task.Task{}, fmt.Errorf("%w: only an agent carrying a task-admin tag fires a trigger for the operator", ErrForbidden)
+	admin := !e.Tasks.IsTaskAdmin(who)
+	if admin && (e.NodeAdmin == nil || e.NodeAdmin.Tier(who) < config.NodeAdmin) {
+		return task.Task{}, fmt.Errorf("%w: only an agent carrying a task-admin or node management tag fires a trigger for the operator", ErrForbidden)
 	}
 	t, found, err := e.read(name)
 	if err != nil {
@@ -151,6 +162,9 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 	case t.State == Paused:
 		return task.Task{}, fmt.Errorf("%w: trigger %q", ErrPaused, name)
 	}
+	if err := e.checkAgentTrigger(t); err != nil {
+		return task.Task{}, err
+	}
 	detail := map[string]any{"name": t.Name, "owner": t.Owner, "payload": cut(payload)}
 	if t.Notify != "" {
 		detail["notify"] = t.Notify
@@ -158,12 +172,13 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 		detail["profile"] = t.Task.Profile
 		detail["title"], detail["tags"] = t.Task.Title, t.Task.Tags
 	}
-	d, err := e.decide(ctx, who, ActionFireForOperator, detail)
+	d, finish, err := e.authorize(ctx, who, admin, ActionFireForOperator, detail)
 	if err != nil {
 		return task.Task{}, err
 	}
 	answered := task.OperatorAnswered(d)
 	made, err := e.fireAnswered(ctx, who, t, payload, how(answered, d))
+	finish(err)
 	if err != nil {
 		return made, err
 	}
@@ -215,6 +230,29 @@ func (e *Engine) read(name string) (Trigger, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.current(name)
+}
+
+// checkAgentTrigger prevents delegated operator work from granting node
+// management. Check the live tags again at write and firing time.
+func (e *Engine) checkAgentTrigger(t Trigger) error {
+	if e.NodeAdmin != nil && e.NodeAdmin.TierOf != nil && e.NodeAdmin.TierOf(t.Task.Tags) != config.NodeNone {
+		return fmt.Errorf("%w: an agent cannot set or fire a trigger whose task carries a node management tag", ErrForbidden)
+	}
+	return nil
+}
+
+// authorize keeps the trigger checks and writer common to both roles. Pick
+// the gate before asking and never fall back to another role after refusal.
+func (e *Engine) authorize(ctx context.Context, who access.Subject, admin bool, action string, detail map[string]any) (gate.Decision, func(error), error) {
+	if !admin {
+		d, err := e.decide(ctx, who, action, detail)
+		return d, func(error) {}, err
+	}
+	out, err := e.NodeAdmin.Act(ctx, who, strings.TrimPrefix(action, "pao."), detail)
+	if err != nil {
+		return gate.Decision{}, nil, fmt.Errorf("%w: %w", ErrDenied, err)
+	}
+	return out.Decision, func(failure error) { e.NodeAdmin.Finish(ctx, who, out, failure) }, nil
 }
 
 // decide asks the gate about who's asking. An unanswered question, a gate that
@@ -340,6 +378,7 @@ func parts(t Trigger) []part {
 		{"secret", t.Task.Attachments.Secret},
 		{"checkout", t.Task.Attachments.Checkout},
 		{"still_ask", t.Task.StillAsk},
+		{"priority", t.Task.Priority},
 	}
 }
 

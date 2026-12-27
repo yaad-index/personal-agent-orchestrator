@@ -11,7 +11,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
-// Triggers is the operator's triggers as a task-admin agent may ask to set and
+// Triggers is the operator's triggers as a task-admin or node management agent may ask to set and
 // fire them (ADR-0073). They decide, under the gate, what who may do: this
 // package never decides for them.
 type Triggers interface {
@@ -67,12 +67,12 @@ func (s *Server) addTriggerTools(srv *mcp.Server) {
 	notDestructive := false
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolSetOperatorTrigger,
-		Description: "Only for an agent carrying a task-admin tag: ask to make, or replace by its name, a trigger the operator owns: a schedule (time) or an on-demand (manual) signal, and the task each firing makes or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin tag and no secret. You cannot make a call trigger or replace one, nor resume, remove or rename a trigger. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted: the tasks it fires go to the gate until the operator accepts it.",
+		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: a schedule (time) or an on-demand (manual) signal, and the task each firing makes or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin or node management tag and no secret. You cannot make a call trigger or replace one, nor resume, remove or rename a trigger. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted: the tasks it fires go to the gate until the operator accepts it.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.setOperatorTrigger)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolFireTrigger,
-		Description: "Only for an agent carrying a task-admin tag: ask to fire the operator's manual trigger now, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A firing always makes its task; a trigger's tasks run one at a time, in the order made. Every firing goes to the gate; an unanswered question refuses it.",
+		Description: "Only for an agent carrying a task-admin or node management tag: ask to fire the operator's manual trigger now, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A firing always makes its task; a trigger's tasks run one at a time, in the order made. You cannot fire a task carrying a node management tag. Every permitted firing goes to the gate; an unanswered question refuses it.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.fireTrigger)
 }
