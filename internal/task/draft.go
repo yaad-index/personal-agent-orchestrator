@@ -95,15 +95,23 @@ func (s *Service) promote(ctx context.Context, who access.Subject, id, action st
 	}
 	// Whoever answers the gate sees the whole of the task about to go live,
 	// and whose it is.
-	if err := s.approve(ctx, who, action, map[string]any{
+	d, err := s.decide(ctx, who, action, map[string]any{
 		"id": t.ID, "owner": t.Owner, "title": t.Title, "description": t.Description, "done": t.Done, "how": t.How,
 		"profile": t.Profile, "tags": t.Tags, "parent": t.Parent, "tools": t.Attachments.Tools, "scripts": t.Attachments.Scripts, "secret": t.Attachments.Secret,
 		"still_ask": t.StillAsk, "priority": t.Priority,
-	}); err != nil {
+	})
+	if err != nil {
 		return Task{}, err
 	}
 	next.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "promoted from a draft"})
 	s.taint(&next, who, "promoted")
+	if next.Unaccepted && next.Owner == access.Operator.String() && !next.AwaitsAcceptance && who.Kind != access.KindOperator && !OperatorAnswered(d) {
+		// Promoted by an agent that a rule or mode let through, no one read
+		// it: its first run waits for the operator to accept it (ADR-0073
+		// point 5).
+		next.AwaitsAcceptance = true
+		next.add(LogEntry{At: s.now(), By: Pao, Kind: EntryLog, Text: "not accepted: it is not dispatched until the operator accepts the task as it stands, or rejects it"})
+	}
 	if err := s.Store.Put(FolderOpen, next); err != nil {
 		return Task{}, err
 	}

@@ -17,6 +17,7 @@ const (
 	ActionEdit    = "pao.edit_task"
 	ActionRelease = "pao.release_task"
 	ActionAccept  = "pao.accept_task"
+	ActionReject  = "pao.reject_task"
 )
 
 // Edit is a change to a task's text: each field set is replaced. Nothing else
@@ -336,9 +337,74 @@ func (s *Service) Accept(ctx context.Context, who access.Subject, id string) (Ta
 	if err := s.approve(ctx, who, ActionAccept, map[string]string{"id": id, "title": t.Title, "owner": t.Owner}); err != nil {
 		return Task{}, err
 	}
-	t.Unaccepted = false
-	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryLog, Text: "accepted as it stands: standing authorization on again"})
+	text := "accepted as it stands: standing authorization on again"
+	if t.AwaitsAcceptance {
+		text = "accepted as it stands: standing authorization on, and it is dispatched"
+	}
+	t.Unaccepted, t.AwaitsAcceptance = false, false
+	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryLog, Text: text})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
+		return Task{}, err
+	}
+	s.changed()
+	return t, nil
+}
+
+// Reject is the operator rejecting a task it has not accepted, in place of
+// accepting it: the task is canceled, with the reason given, and archived, so
+// work no one read never runs (ADR-0073 points 5 and 6). An assignee working
+// it is told to stop, as for a cancel. Only a task with text the operator has
+// not accepted is rejected; any other is canceled.
+func (s *Service) Reject(ctx context.Context, who access.Subject, id, reason string) (Task, error) {
+	if who.Kind != access.KindOperator {
+		return Task{}, fmt.Errorf("%w: only the operator rejects a task", ErrDenied)
+	}
+	if len(reason) > MaxEntry {
+		return Task{}, fmt.Errorf("%w: a reason is at most %d bytes", ErrBadRequest, MaxEntry)
+	}
+	t, err := s.reject(ctx, who, id, reason)
+	if err != nil {
+		return Task{}, err
+	}
+	if t.Assignee != "" && s.Tell != nil {
+		text := fmt.Sprintf("Task %s (%s) was rejected by the operator and canceled. Stop working on it.", t.ID, t.Title)
+		if reason != "" {
+			text += " Reason: " + reason
+		}
+		if err := s.Tell(ctx, t.Assignee, t.Owner, text); err != nil {
+			slog.Warn("could not tell an assignee its task was rejected", "task", t.ID, "agent", t.Assignee, "error", err)
+		}
+	}
+	return t, nil
+}
+
+func (s *Service) reject(ctx context.Context, who access.Subject, id, reason string) (Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, _, err := s.Store.Get(id)
+	if err != nil {
+		return Task{}, s.storeError(who, err)
+	}
+	if !s.visible(who, t) {
+		return Task{}, ErrNotFound
+	}
+	if t.Status.Terminal() {
+		return Task{}, fmt.Errorf("%w: task %s is already %s", ErrBadRequest, t.ID, t.Status)
+	}
+	if !t.Unaccepted {
+		return Task{}, fmt.Errorf("%w: task %s has nothing to reject: nothing in it is text the operator has not accepted; cancel it instead", ErrBadRequest, t.ID)
+	}
+	if err := s.approve(ctx, who, ActionReject, map[string]string{"id": id, "title": t.Title, "owner": t.Owner}); err != nil {
+		return Task{}, err
+	}
+	text := "rejected by the operator, not accepted"
+	if reason != "" {
+		text += ": " + reason
+	}
+	t.AwaitsAcceptance = false
+	t.setStatus(Canceled)
+	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Canceled, Text: truncate(text)})
+	if err := s.Store.Put(FolderArchive, t); err != nil {
 		return Task{}, err
 	}
 	s.changed()

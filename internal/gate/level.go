@@ -177,7 +177,7 @@ func ShippedGroups() []Group {
 			Description: "Posts publicly as the operator: others can see it, and it may not be taken back."},
 		{Name: "pao-writes", Level: Yellow,
 			Description: "Sends a message on, or creates or changes a task, which another agent may then act on.",
-			Tools:       []string{"pao.route", "pao.create_task", "pao.promote_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.release_task"}},
+			Tools:       []string{"pao.route", "pao.create_task", "pao.promote_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.reject_task", "pao.release_task"}},
 	}
 }
 

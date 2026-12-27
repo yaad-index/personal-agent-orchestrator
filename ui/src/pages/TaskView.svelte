@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getTask, cancelTask, resumeTask, acceptTask, promoteTask, commentTask, editTask, releaseTask, type Task } from "../lib/api";
+  import { getTask, cancelTask, resumeTask, acceptTask, rejectTask, promoteTask, commentTask, editTask, releaseTask, type Task } from "../lib/api";
   import { editOf, terminal, warns, statusText } from "../lib/tasks";
   import { lacking, showFirst, stillNeeded } from "../lib/forms";
   import TagPicker from "../components/TagPicker.svelte";
@@ -65,6 +65,24 @@
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not accept the task.";
+    } finally {
+      busy = false;
+    }
+  }
+
+  // reject cancels a task the operator has not accepted, in place of
+  // accepting it, so what no one read never runs
+  async function reject() {
+    if (!t || !confirm(`Reject "${t.title}"? It is canceled and never handed out again.`)) return;
+    busy = true;
+    error = "";
+    try {
+      t = await rejectTask(id, reason.trim());
+      reason = "";
+      notice = "Rejected: the task is canceled.";
+    } catch (err) {
+      onLost(err);
+      error = err instanceof Error ? err.message : "Could not reject the task.";
     } finally {
       busy = false;
     }
@@ -165,9 +183,16 @@
     {#if t.unaccepted && !terminal(t.status)}
       <div class="flex flex-wrap items-center justify-between gap-3 rounded-box border-l-4 border-warning bg-warning/15 p-4">
         <p class="max-w-3xl text-sm">
-          <strong>Not accepted yet.</strong> Someone else wrote, changed or commented on it, or what started it is not accepted. Until you accept it as it stands, every action it takes asks you first. Read it below.
+          {#if t.awaits_acceptance}
+            <strong>Not accepted yet.</strong> An agent set it up, or what started it is not accepted, and no one has read it. It is handed out to no one until you accept it as it stands; reject it to cancel it. Read it below.
+          {:else}
+            <strong>Not accepted yet.</strong> Someone else wrote, changed or commented on it, or what started it is not accepted. Until you accept it as it stands, every action it takes asks you first; reject it to cancel it. Read it below.
+          {/if}
         </p>
-        <button class="d-btn d-btn-sm d-btn-warning" disabled={busy} onclick={accept}>{busy ? "Accepting…" : "Accept it"}</button>
+        <div class="flex flex-wrap gap-2">
+          <button class="d-btn d-btn-sm d-btn-warning" disabled={busy} onclick={accept}>{busy ? "Working…" : "Accept it"}</button>
+          <button class="d-btn d-btn-sm d-btn-outline d-btn-error" disabled={busy} onclick={reject}>{busy ? "Working…" : "Reject it"}</button>
+        </div>
       </div>
     {/if}
     {#if t.status === "draft"}

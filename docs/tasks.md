@@ -15,6 +15,7 @@ pao tasks comment <id> "use the staging bucket"
 pao tasks edit <id> --description "Write it twice."
 pao tasks release <id> --reason "stuck"
 pao tasks accept <id>
+pao tasks reject <id> --reason "not wanted"
 pao tasks priority <id> low
 pao tasks create --draft --description "Look into the flaky backup."
 pao tasks promote <id>
@@ -83,6 +84,8 @@ pao tasks accept <id>
 
 `pao tasks show` marks a task waiting to be accepted. Turning it off and accepting are both in the task's log.
 
+To refuse the text in place of accepting it, reject the task: `pao tasks reject <id> --reason "..."`, "Reject it" on its page, or `POST /v1/tasks/{id}/reject`. A rejected task is canceled and archived, with the reason in its log, and an assignee working it is told to stop. Only a task with text you have not accepted is rejected; cancel any other. Your reject is judged as `pao.reject_task`: deny rules still apply.
+
 ## Drafts
 
 A draft is a task kept for later and handed out to no one until it is promoted (ADR-0115). Use it to note an idea you do not want to lose but are not ready to run.
@@ -94,7 +97,7 @@ A draft is a task kept for later and handed out to no one until it is promoted (
 
 Who may cancel a task may do each of these to a draft: its owner, you, and an agent with a task-admin tag for a draft in its view. An agent never reaches another's draft. A draft with no tags yet is seen only by its owner, as visibility follows tags (an agent with a task-admin tag sees it only when it is yours).
 
-An agent's promotion goes to the gate as `pao.promote_task`, with the whole task. To promote one of your drafts, an agent with a task-admin tag uses `promote_operator_task`, judged as `pao.promote_operator_task`: red, like `pao.create_operator_task`, so it asks you in every mode. `promote_task` refuses your drafts, and `promote_operator_task` refuses anyone else's. A draft promoted by anyone but its owner starts unaccepted: its runs go to the gate until you accept it.
+An agent's promotion goes to the gate as `pao.promote_task`, with the whole task. To promote one of your drafts, an agent with a task-admin tag uses `promote_operator_task`, judged as `pao.promote_operator_task`: red, like `pao.create_operator_task`, so it asks you in every mode. `promote_task` refuses your drafts, and `promote_operator_task` refuses anyone else's. A draft promoted by anyone but its owner starts unaccepted: its runs go to the gate until you accept it. A draft of yours an agent promotes that a rule or mode let through, not your answer, is not dispatched at all until you accept it or reject it.
 
 ## An agent that looks after tasks
 
@@ -139,13 +142,13 @@ The agent cannot resume, remove or rename a trigger, nor give a call trigger a n
 Every such act goes to the gate, and the request carries the whole of what is made: every field of a task; the name, signal and task or reminder of a trigger, and for a replace each part that changes with its earlier value; and for a firing, the trigger's name, owner, task title and tags, and the payload. An unanswered question refuses it. If the trigger changed while you were asked, the act is refused and the agent is told to ask again.
 
 **Your answer accepts it.** If you answered the question, you read the whole of it, so what it made starts accepted, like a task you wrote. If a rule or an earlier "always" let it through, no one read it:
-- such a task starts unaccepted: its runs go to the gate until you accept it (`pao tasks accept <id>`, or "Accept task" on its page);
-- such a trigger is unaccepted, and every task it fires starts unaccepted, until you accept the trigger (`pao triggers accept <name>`, or "Accept" on its page). Setting the trigger whole yourself also accepts it;
+- such a task starts unaccepted and is not dispatched: no agent is assigned it and no one-off is started for it until you accept it (`pao tasks accept <id>`, or "Accept it" on its page), in every mode, skip mode included. Reject it to cancel it instead (`pao tasks reject <id>`, or "Reject it" on its page). While it waits, its log says so, and it holds no trigger's turn;
+- such a trigger is unaccepted, and every task it fires starts unaccepted and waits for you the same way, until you accept the trigger (`pao triggers accept <name>`, or "Accept" on its page). Setting the trigger whole yourself also accepts it;
 - a manual trigger the agent fires makes a task as accepted as the trigger is.
 
 You are told of anything made without your answer. A task or trigger made this way records the agent that made it (`made by` in `pao tasks show` and `pao triggers show`), and its log says whether you approved it or what allowed it. A replaced trigger's log keeps its earlier definition.
 
-A gate rule that allows these acts without asking lets the agent create tasks and schedules with every tag you hold, which run on whatever agents carry those tags. They still never run unattended until you accept them.
+A gate rule that allows these acts without asking lets the agent create tasks and schedules with every tag you hold, which run on whatever agents carry those tags. They never run at all until you accept them.
 
 ## Where it runs
 

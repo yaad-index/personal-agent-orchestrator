@@ -139,7 +139,8 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	t := Task{
 		ID: id, Title: n.title(), Description: n.Description, Done: n.Done, How: n.How,
 		Profile: n.Profile, Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
-		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, Status: n.status(), Created: at, Updated: at,
+		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, AwaitsAcceptance: n.Unaccepted && who.Kind == access.KindOperator,
+		Status: n.status(), Created: at, Updated: at,
 		Priority: n.Priority, OutputChannel: n.OutputChannel,
 	}
 	if n.OutputChannel != "" {
@@ -191,7 +192,7 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		return Task{}, err
 	}
 	if t.Unaccepted {
-		t.add(LogEntry{At: at, By: Pao, Kind: EntryLog, Text: fmt.Sprintf("standing authorization off: trigger %s, which fired it, is not accepted; every run of it goes to the gate until the operator accepts the task as it stands", t.Trigger)})
+		t.add(LogEntry{At: at, By: Pao, Kind: EntryLog, Text: fmt.Sprintf("standing authorization off: trigger %s, which fired it, is not accepted; it is not dispatched until the operator accepts the task as it stands, or rejects it", t.Trigger)})
 	}
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err

@@ -66,6 +66,9 @@ type TasksAPI interface {
 	// Accept accepts a task as it stands, turning its standing authorization
 	// back on (ADR-0072 point 6).
 	Accept(ctx context.Context, id string) (TaskJSON, error)
+	// Reject rejects a task the operator has not accepted, canceling it
+	// (ADR-0073 points 5 and 6).
+	Reject(ctx context.Context, id, reason string) (TaskJSON, error)
 	// SetPriority changes a task's priority (ADR-0113 point 5).
 	SetPriority(ctx context.Context, id, priority string) (TaskJSON, error)
 	// Promote turns a draft into an open task (ADR-0115 point 3).
@@ -106,6 +109,7 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/tasks/{id}", s.auth(s.editTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/release", s.auth(s.releaseTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/accept", s.auth(s.acceptTask))
+	mux.HandleFunc("POST /v1/tasks/{id}/reject", s.auth(s.rejectTask))
 	mux.HandleFunc("PUT /v1/tasks/{id}/priority", s.auth(s.priorityTask))
 	mux.HandleFunc("POST /v1/tasks/{id}/promote", s.auth(s.promoteTask))
 }
@@ -152,6 +156,15 @@ func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) acceptTask(w http.ResponseWriter, r *http.Request) {
 	s.taskReply(w)(s.tasks.Accept(r.Context(), r.PathValue("id")))
+}
+
+func (s *Server) rejectTask(w http.ResponseWriter, r *http.Request) {
+	var req CancelTaskJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "a reject request is a JSON object")
+		return
+	}
+	s.taskReply(w)(s.tasks.Reject(r.Context(), r.PathValue("id"), req.Reason))
 }
 
 // taskReply writes a task, or the error that stopped the act on it.
@@ -328,6 +341,14 @@ func (c *Client) ReleaseTask(ctx context.Context, id, reason string) (TaskJSON, 
 func (c *Client) AcceptTask(ctx context.Context, id string) (TaskJSON, error) {
 	var out TaskJSON
 	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/accept", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// RejectTask rejects a task the operator has not accepted, canceling it, as
+// the operator.
+func (c *Client) RejectTask(ctx context.Context, id, reason string) (TaskJSON, error) {
+	var out TaskJSON
+	err := c.do(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(id)+"/reject", CancelTaskJSON{Reason: reason}, http.StatusOK, &out)
 	return out, err
 }
 

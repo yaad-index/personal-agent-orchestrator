@@ -125,6 +125,14 @@ func (a taskAPI) Accept(ctx context.Context, id string) (local.TaskJSON, error) 
 	return entry(a.svc.Accept(ctx, access.Operator, id))
 }
 
+func (a taskAPI) Reject(ctx context.Context, id, reason string) (local.TaskJSON, error) {
+	t, err := a.svc.Reject(ctx, access.Operator, id, reason)
+	if err != nil {
+		return local.TaskJSON{}, err
+	}
+	return local.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
+}
+
 func (a taskAPI) SetPriority(ctx context.Context, id, priority string) (local.TaskJSON, error) {
 	return entry(a.svc.SetPriority(ctx, access.Operator, id, priority))
 }

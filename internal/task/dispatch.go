@@ -247,6 +247,13 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		// A task that went live unaccepted is not run until the operator
+		// accepts it, whatever a rule or mode allowed: acceptance gates its
+		// first run (ADR-0073 point 5). It holds no trigger's turn meanwhile.
+		if t.AwaitsAcceptance {
+			d.wait(t.ID, "not accepted: the operator has not read it; it runs once the operator accepts it, and a reject cancels it")
+			continue
+		}
 		// The first of a trigger's tasks in this order takes its turn; the
 		// rest wait behind it, whether it is dispatched now or not.
 		if t.Trigger != "" {

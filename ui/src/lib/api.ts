@@ -536,6 +536,9 @@ export interface Task {
   stalled?: boolean;
   // it holds text the operator has not accepted: its runs go to the gate
   unaccepted?: boolean;
+  // it went live unaccepted and is handed out to no one until the operator
+  // accepts it; rejecting it cancels it
+  awaits_acceptance?: boolean;
   created: string;
   updated: string;
   log?: TaskLogEntry[];
@@ -564,6 +567,8 @@ export const resumeTask = (id: string) => call<Task>("POST", `/v1/tasks/${encode
 export const dismissTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/dismiss`);
 export const retryTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/retry`);
 export const acceptTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/accept`);
+export const rejectTask = (id: string, reason: string) =>
+  call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/reject`, { reason });
 export const promoteTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/promote`);
 export const cancelTask = (id: string, reason: string) =>
   call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/cancel`, { reason });
