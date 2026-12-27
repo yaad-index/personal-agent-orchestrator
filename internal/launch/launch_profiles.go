@@ -202,6 +202,12 @@ func substitute(s string, vars map[string]string) string {
 // Parse reads and checks the profile file at path.
 func Parse(path string) (Definition, error) { return parseWithLoader(path, config.Loader{}) }
 
+// Only templates without a fresh workdir source may be configured-only.
+// Preserve the backend diagnostic separately from ordinary validation failures.
+type configuredOnlyError struct{ error }
+
+func (e configuredOnlyError) Unwrap() error { return e.error }
+
 func parseWithLoader(path string, loader config.Loader) (Definition, error) {
 	data, err := loader.ReadTemplate(path)
 	if err != nil {
@@ -214,7 +220,7 @@ func parseWithLoader(path string, loader config.Loader) (Definition, error) {
 	r := Definition{loader: loader, Profile: profile, Name: strings.TrimSuffix(filepath.Base(path), ".yaml")}
 	if err := r.Check(); err != nil {
 		if errors.Is(err, backend.ErrConfiguredOnly) && profile.Fresh.Files == nil && profile.Fresh.Git == nil {
-			return Definition{}, backend.ErrConfiguredOnly
+			return Definition{}, configuredOnlyError{fmt.Errorf("%s: %w", path, err)}
 		}
 		return Definition{}, fmt.Errorf("%s: %w", path, err)
 	}
@@ -224,7 +230,7 @@ func parseWithLoader(path string, loader config.Loader) (Definition, error) {
 // Set is the profiles found under one directory, and the files under it that
 // gave no profile.
 type Set struct {
-	configuredOnly map[string]bool
+	configuredOnly map[string]Failure
 	byName         map[string]Definition
 	paths          map[string]string
 	failed         []Failure
@@ -236,10 +242,20 @@ type Failure struct {
 	Err  error
 }
 
-// Failed returns the files left out of the set, in the order they were found.
+// Excluded reports every file unavailable for fresh launches. Configured-only
+// profiles are valid, so they do not belong in Failed or Err.
+func (s *Set) Excluded() []Failure {
+	out := s.Failed()
+	for _, name := range slices.Sorted(maps.Keys(s.configuredOnly)) {
+		out = append(out, s.configuredOnly[name])
+	}
+	return out
+}
+
+// Failed returns parse and launch check failures in discovery order.
 func (s *Set) Failed() []Failure { return slices.Clone(s.failed) }
 
-// Err joins the reasons the set left a file out, or is nil when it left none.
+// Err joins the errors in Failed, or is nil when there are none.
 func (s *Set) Err() error {
 	errs := make([]error, 0, len(s.failed))
 	for _, f := range s.failed {
@@ -300,7 +316,7 @@ func LoadDir(dir string) (*Set, error) { return LoadDirWithLoader(dir, config.Lo
 
 // LoadDirWithLoader validates profiles with the adapters used to instantiate them.
 func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
-	s := &Set{configuredOnly: make(map[string]bool), byName: make(map[string]Definition), paths: make(map[string]string)}
+	s := &Set{configuredOnly: make(map[string]Failure), byName: make(map[string]Definition), paths: make(map[string]string)}
 	if dir == "" {
 		return s, nil
 	}
@@ -310,8 +326,8 @@ func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
 	}
 	for _, f := range paths {
 		r, err := parseWithLoader(f, loader)
-		if err == backend.ErrConfiguredOnly {
-			s.configuredOnly[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
+		if _, ok := errors.AsType[configuredOnlyError](err); ok {
+			s.configuredOnly[strings.TrimSuffix(filepath.Base(f), ".yaml")] = Failure{Path: f, Err: err}
 			continue
 		}
 		if err != nil {
@@ -325,4 +341,7 @@ func LoadDirWithLoader(dir string, loader config.Loader) (*Set, error) {
 }
 
 // ConfiguredOnly reports whether a profile permits existing agents only.
-func (s *Set) ConfiguredOnly(name string) bool { return s.configuredOnly[name] }
+func (s *Set) ConfiguredOnly(name string) bool {
+	_, ok := s.configuredOnly[name]
+	return ok
+}

@@ -118,26 +118,28 @@ func (nb nodeBackends) loadLaunchProfiles(o config.Orchestrator) (*launch.Set, e
 	if err != nil {
 		return nil, err
 	}
-	set.Drop(func(p core.Profile) error {
-		if err := o.CheckAccount(p.Account); err != nil {
-			return err
-		}
-		if p.ProvisionedLogin {
-			a, ok := o.Account(p.Account)
-			if !ok || a.LoginOwner == "" || a.WorkspaceID == "" {
-				return errors.New("share_login requires an account with workspace_id and login_owner")
-			}
-		}
-		if err := nb.CheckBackend(p, o); err != nil {
-			return err
-		}
-		if err := o.CheckSkillsDelivered(p); err != nil {
-			return err
-		}
-		// a profile's agents have no user of their own: the node's source
-		return o.CheckSkillNames(p, "")
-	})
+	set.Drop(func(p core.Profile) error { return nb.checkLaunchProfile(p, o) })
 	return set, nil
+}
+
+func (nb nodeBackends) checkLaunchProfile(p core.Profile, o config.Orchestrator) error {
+	if err := o.CheckAccount(p.Account); err != nil {
+		return err
+	}
+	if p.ProvisionedLogin {
+		a, ok := o.Account(p.Account)
+		if !ok || a.LoginOwner == "" || a.WorkspaceID == "" {
+			return errors.New("share_login requires an account with workspace_id and login_owner")
+		}
+	}
+	if err := nb.CheckBackend(p, o); err != nil {
+		return err
+	}
+	if err := o.CheckSkillsDelivered(p); err != nil {
+		return err
+	}
+	// a profile's agents have no user of their own: the node's source
+	return o.CheckSkillNames(p, "")
 }
 
 // CheckLaunchProfiles checks the node's profiles as config check does: every file
