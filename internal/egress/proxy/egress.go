@@ -1,6 +1,6 @@
 // Package proxy is pao's credential-injection driver for the Connectivity
 // plane (ADR-0039): every outbound call an agent makes leaves through a proxy
-// pao runs, which blocks the node and excluded destinations, injects credentials on
+// pao runs, which checks destination addresses, injects credentials on
 // configured HTTPS hosts and otherwise passes traffic (ADRs 0125 and 0130).
 //
 // The agent holds only a placeholder. The proxy resolves the real value
@@ -109,6 +109,8 @@ type Driver struct {
 	SystemBundle string
 	// LAN lists additional prefixes the operator blocks.
 	LAN []netip.Prefix
+	// InterfaceAddrs defaults to net.InterfaceAddrs.
+	InterfaceAddrs func() ([]net.Addr, error)
 	// LookupNetIP defaults to the system resolver. Dial receives numeric addresses only.
 	LookupNetIP func(context.Context, string, string) ([]netip.Addr, error)
 	// Carries gives the tags an agent carries now, read at each request
@@ -540,13 +542,7 @@ func badGateway(c net.Conn) {
 const established = "HTTP/1.1 200 Connection Established\r\n\r\n"
 
 func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
-	// Only a tagged CONNECT can cross a configured LAN block. The
-	// built-in address checks still apply to every resolved IP.
-	lan := d.LAN
-	if len(lan) > 0 && d.tagged(r, addr) {
-		lan = nil
-	}
-	up, err := d.dial(context.Background(), r, addr, lan)
+	up, err := d.dial(context.Background(), r, addr, d.tagged(r, addr))
 	if errors.Is(err, errBlocked) {
 		refuse(c, "destination blocked")
 		return

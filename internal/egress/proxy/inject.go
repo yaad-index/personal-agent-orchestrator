@@ -25,7 +25,7 @@ import (
 func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 	transport := &http.Transport{
 		DialContext: func(ctx contextT, _, _ string) (net.Conn, error) {
-			return d.dial(ctx, r, net.JoinHostPort(host, "443"), d.LAN)
+			return d.dial(ctx, r, net.JoinHostPort(host, "443"), false)
 		},
 		TLSClientConfig:    &tls.Config{RootCAs: d.UpstreamRoots, ServerName: host, MinVersion: tls.VersionTLS12},
 		DisableCompression: true,
