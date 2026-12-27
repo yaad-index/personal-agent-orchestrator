@@ -111,6 +111,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0135 — A git-sourced configuration folder syncs, validates before it moves, and rolls back by hand](0135-a-git-sourced-configuration-folder-syncs-validates-and-rolls-back.md) (#570)
 - [0136 — Launch agents from profiles and tags](0136-launch-agents-from-profiles-and-tags.md) (#896)
 - [0137 — Two tags let an agent manage the node itself — node-admin for its configuration, node-root for its keys](0137-node-admin-and-node-root-tags-manage-the-node-itself.md) (#926)
+- [0138 — Node-root may manage the proxied MCP servers](0138-node-root-may-manage-the-proxied-mcp-servers.md) (#926)
 
 ## Withdrawn
 

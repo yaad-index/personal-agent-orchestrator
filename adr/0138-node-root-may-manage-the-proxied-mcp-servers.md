@@ -25,7 +25,7 @@ The operator wants a node-root agent to be able to install and manage a proxied 
 
 3. **Only a credential the operator marked bindable may be bound.** Without this, `credential_env` could name any variable in pao's environment and `secret` any secret, and a new entry pointed at an endpoint the agent controls would make pao present it there (ADR-0053 point 2).
    - A secret may be bound by an agent only if the operator has marked it bindable to MCP servers. `credential_env` may name only a variable the operator has listed as bindable to MCP servers. Setting or clearing either mark is the operator's alone; node-root's right under ADR-0137 to change secret entries does not include it.
-   - ADR-0053 point 1 still holds: a bound secret is that server's alone. The tool refuses to bind a secret that a task may name or that another server already holds.
+   - ADR-0053 point 1 still holds: a bound secret is that server's alone. The tool refuses to bind a secret that a task may name (including a secret a tag carries for its tasks, ADR-0109) or that another server already holds.
 
 4. **Changing where a bound credential goes is re-gated as a new binding.** An edit that changes the URL of an entry that has a binding, or that adds a binding to an entry, shows the gate the old URL, the new URL and the binding together. An edit that changes the URL without restating the binding in the same act drops the binding. So moving an existing binding to a new endpoint is allowed, within point 3, only as one act the gate sees whole. Removing an entry removes its binding with it.
 
