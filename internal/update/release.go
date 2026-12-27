@@ -45,7 +45,7 @@ func fetch(ctx context.Context, client *http.Client, url string, dst io.Writer, 
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s: %s", url, res.Status)
 	}
