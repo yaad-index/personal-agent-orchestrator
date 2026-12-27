@@ -2,6 +2,9 @@ package task
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -129,7 +132,6 @@ func TestRejectingAnUnacceptedTaskCancelsItCleanly(t *testing.T) {
 	got, err := s.Reject(ctx, access.Operator, tk.ID, "not now")
 	require.NoError(t, err)
 	assert.Equal(t, Canceled, got.Status)
-	assert.False(t, got.AwaitsAcceptance)
 	assert.Equal(t, LogEntry{At: at, By: "operator", Kind: EntryStatus, Status: Canceled, Text: "rejected by the operator, not accepted: not now"}, last(got))
 
 	e, err := s.Get(ctx, access.Operator, tk.ID)
@@ -172,4 +174,123 @@ func TestRejectingAWorkedUnacceptedTaskTellsItsAssigneeToStop(t *testing.T) {
 	assert.Equal(t, Canceled, got.Status)
 	require.NotEmpty(t, h.told)
 	assert.Contains(t, h.told[len(h.told)-1], "bee: Task "+tk.ID+" (Weekly report) was rejected by the operator and canceled. Stop working on it.")
+}
+
+// TestARejectedTaskRetriedWaitsForAcceptance: a retry is a fresh first run,
+// so a rejected task the operator retries is not dispatched until it is
+// accepted (ADR-0073 point 5).
+func TestARejectedTaskRetriedWaitsForAcceptance(t *testing.T) {
+	d, s, fleet, fg, _ := acceptanceDispatcher(t)
+	fg.via = "rule"
+	ctx := context.Background()
+	tk, err := s.CreateForOperator(ctx, access.Agent("boss"), newTask("r"))
+	require.NoError(t, err)
+	_, err = s.Reject(ctx, access.Operator, tk.ID, "")
+	require.NoError(t, err)
+
+	got, err := s.Retry(ctx, access.Operator, tk.ID)
+	require.NoError(t, err)
+	assert.Equal(t, Open, got.Status)
+	assert.True(t, got.AwaitsAcceptance, "the retried task waits again")
+
+	d.Pass(ctx)
+	assert.Empty(t, get(t, s, tk.ID).Assignee, "not dispatched before acceptance")
+	assert.Empty(t, fleet.sent("bee"))
+
+	_, err = s.Accept(ctx, access.Operator, tk.ID)
+	require.NoError(t, err)
+	d.Pass(ctx)
+	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "accepted, it is dispatched")
+}
+
+// TestATaskWorkedThenEditedAndRetriedWaitsForAcceptance: a task an agent
+// changed while it ran, then canceled and retried, carries text the operator
+// has not accepted into a fresh run, so it waits too.
+func TestATaskWorkedThenEditedAndRetriedWaitsForAcceptance(t *testing.T) {
+	s, _, _ := stewardService(t)
+	ctx := context.Background()
+	tk := worked(t, s, access.Operator)
+	_, err := s.Comment(ctx, access.Agent("boss"), tk.ID, "also do this")
+	require.NoError(t, err)
+	got := get(t, s, tk.ID)
+	require.True(t, got.Unaccepted)
+	assert.False(t, got.AwaitsAcceptance, "an edit mid-run does not stop the run")
+
+	_, err = s.Cancel(ctx, access.Operator, tk.ID, "")
+	require.NoError(t, err)
+	got = get(t, s, tk.ID)
+	got.Assignee = ""
+	require.NoError(t, s.Store.Put(FolderArchive, got))
+	got, err = s.Retry(ctx, access.Operator, tk.ID)
+	require.NoError(t, err)
+	assert.True(t, got.AwaitsAcceptance)
+}
+
+// legacyTask is a task file as a node saved it before awaits_acceptance
+// existed: open, never handed out, unaccepted since it went live, with the
+// log line that said so then.
+const legacyTask = `id: %[1]s
+title: Weekly report
+description: Write the weekly report.
+done: The report is posted.
+profile: writer
+tags:
+    - r
+owner: operator
+status: open
+created: 2026-11-21T18:30:00Z
+updated: 2026-11-21T18:30:00Z
+unaccepted: true
+log:
+    - at: 2026-11-21T18:30:00Z
+      by: agent:boss
+      kind: log
+      text: made by agent:boss for the operator, under a rule
+    - at: 2026-11-21T18:30:00Z
+      by: pao
+      kind: log
+      text: '%[2]s'
+`
+
+// TestALegacyUnacceptedTaskIsHeldOnUpgrade pins the upgrade: queued work
+// saved before awaits_acceptance existed, unaccepted from the start and
+// never handed out, is held as it would be had it been made now; one made
+// unaccepted by a later edit, or already handed out, is not.
+func TestALegacyUnacceptedTaskIsHeldOnUpgrade(t *testing.T) {
+	cases := map[string]struct {
+		text   string
+		status string
+		held   bool
+	}{
+		"made for the operator unanswered": {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
+		"fired by an unaccepted trigger":   {text: "standing authorization off: trigger nightly, which fired it, is not accepted; every run of it goes to the gate until the operator accepts the task as it stands", held: true},
+		"edited before it was handed out":  {text: "standing authorization off: agent:boss edited it; every run of it goes to the gate until the operator accepts the task as it stands"},
+		"handed out before":                {text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands", status: "assigned"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			d, s, fleet, _, _ := acceptanceDispatcher(t)
+			ctx := context.Background()
+			tk, err := s.Create(ctx, access.Operator, newTask("r"))
+			require.NoError(t, err)
+			file := fmt.Sprintf(legacyTask, tk.ID, c.text)
+			if c.status != "" {
+				file += "    - at: 2026-11-21T18:31:00Z\n      by: pao\n      kind: status\n      status: " + c.status + "\n      text: assigned to bee\n" +
+					"    - at: 2026-11-21T18:32:00Z\n      by: pao\n      kind: status\n      status: open\n      text: released\n"
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(s.Store.Root, FolderOpen, tk.ID+".yaml"), []byte(file), 0o600))
+
+			got := get(t, s, tk.ID)
+			assert.Equal(t, c.held, got.AwaitsAcceptance)
+			d.Pass(ctx)
+			if c.held {
+				assert.Empty(t, get(t, s, tk.ID).Assignee, "held until accepted")
+				assert.Empty(t, fleet.sent("bee"))
+				_, err = s.Accept(ctx, access.Operator, tk.ID)
+				require.NoError(t, err)
+				d.Pass(ctx)
+			}
+			assert.Equal(t, "bee", get(t, s, tk.ID).Assignee)
+		})
+	}
 }

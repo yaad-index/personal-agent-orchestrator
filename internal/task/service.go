@@ -801,6 +801,13 @@ func (s *Service) retry(who access.Subject, id string) (Task, error) {
 	// A retried run is dispatched afresh, with its attempts counted anew.
 	t.Assignee, t.OneOff, t.Removed, t.Released, t.Transcript, t.Attempts = "", false, false, false, "", 0
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: "retried after it was " + string(was)})
+	if t.Unaccepted && t.Owner == access.Operator.String() && !t.AwaitsAcceptance {
+		// A retry is a fresh first run: text the operator has not accepted,
+		// a rejected task's among it, waits for the operator to accept it
+		// rather than run unseen (ADR-0073 point 5).
+		t.AwaitsAcceptance = true
+		t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryLog, Text: "not accepted: it is not dispatched until the operator accepts the task as it stands, or rejects it"})
+	}
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err
 	}

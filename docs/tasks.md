@@ -86,6 +86,8 @@ pao tasks accept <id>
 
 To refuse the text in place of accepting it, reject the task: `pao tasks reject <id> --reason "..."`, "Reject it" on its page, or `POST /v1/tasks/{id}/reject`. A rejected task is canceled and archived, with the reason in its log, and an assignee working it is told to stop. Only a task with text you have not accepted is rejected; cancel any other. Your reject is judged as `pao.reject_task`: deny rules still apply.
 
+A retry is a fresh run: retrying a task with text you have not accepted, a rejected one among them, leaves it waiting, not dispatched, until you accept it. A task saved by an earlier version, unaccepted from the start and never handed out, waits the same way once you upgrade.
+
 ## Drafts
 
 A draft is a task kept for later and handed out to no one until it is promoted (ADR-0115). Use it to note an idea you do not want to lose but are not ready to run.

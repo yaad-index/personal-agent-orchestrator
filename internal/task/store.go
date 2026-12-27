@@ -197,6 +197,7 @@ func readTask(path string) (Task, error) {
 	if want := strings.TrimSuffix(filepath.Base(path), ".yaml"); t.ID != want {
 		return Task{}, fmt.Errorf("%s: holds task %s, not %s", path, t.ID, want)
 	}
+	t.upgradeAcceptance()
 	return t, nil
 }
 
