@@ -77,7 +77,7 @@ func (p *Proposal) PaoKeys() []string {
 func (p *Proposal) Tier() (NodeTier, []string) {
 	t, why := ChangeTier(p.Before, p.After)
 	for _, k := range p.PaoKeys() {
-		if (k == KeyGate || k == KeySecrets) && !slices.Contains(why, keyWhy(k)) {
+		if (k == KeyGate || k == KeySecrets || k == KeyMCPUpstreams) && !slices.Contains(why, keyWhy(k)) {
 			t, why = NodeRoot, append(why, keyWhy(k))
 		}
 	}
@@ -85,8 +85,11 @@ func (p *Proposal) Tier() (NodeTier, []string) {
 }
 
 func keyWhy(k string) string {
-	if k == KeyGate {
+	switch k {
+	case KeyGate:
 		return "it changes the gate's settings"
+	case KeyMCPUpstreams:
+		return "it changes the proxied MCP servers"
 	}
 	return "it changes the secret entries"
 }

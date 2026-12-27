@@ -215,3 +215,27 @@ func TestRestartNodeToolIsNotOfferedWithoutARestart(t *testing.T) {
 	assert.Contains(t, names, "create_tag")
 	assert.NotContains(t, names, ToolRestartNode)
 }
+
+func TestMCPUpstreamToolsAreOfferedOnlyAtNodeRoot(t *testing.T) {
+	url, _, _, g := nodeToolServer(t)
+	for _, token := range []string{"a", "b", "o"} {
+		names := listed(t, connect(t, url, token))
+		for _, tool := range mcpUpstreamTools {
+			assert.NotContains(t, names, tool.name, token)
+		}
+	}
+	root := connect(t, url, "r")
+	names := listed(t, root)
+	for _, tool := range mcpUpstreamTools {
+		assert.Contains(t, names, tool.name)
+	}
+	out := structured[nodeOutput](t, root, nodeadmin.KindCreateMCPUpstream, map[string]any{"name": "wiki", "yaml": "url: https://wiki.example/mcp\ntools: {q: {}}\n"})
+	assert.Equal(t, config.NoteRestart, out.Note, "the restart is its own act")
+	qs := g.questions()
+	require.Len(t, qs, 1)
+	assert.Equal(t, "pao.node_root.create_mcp_upstream", qs[0].Tool)
+	assert.Contains(t, string(qs[0].Input), "https://wiki.example/mcp")
+	failed, msg := toolText(t, root, nodeadmin.KindCreateMCPUpstream, map[string]any{"name": "shell", "yaml": "command: [sh]\n"})
+	require.True(t, failed)
+	assert.Contains(t, msg, "command")
+}

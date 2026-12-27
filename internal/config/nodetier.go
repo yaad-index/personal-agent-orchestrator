@@ -76,8 +76,8 @@ func (o Orchestrator) NodeTierOf(tags []string) NodeTier {
 // it does to the configuration and never by which tool made it (ADR-0137
 // point 1), with why for NodeRoot. Any change is at least NodeAdmin. It is
 // NodeRoot when it changes, adds or removes:
-//   - a secret entry, an access grant, the gate's settings, or any person's
-//     remembered allows;
+//   - a secret entry, an access grant, the gate's settings, a proxied MCP
+//     server (ADR-0138 point 1), or any person's remembered allows;
 //   - a tag's danger groups, its mode, or whether it is a node-admin or
 //     node-root tag;
 //   - an account's credentials, login, workspace_id or login_owner;
@@ -99,6 +99,9 @@ func ChangeTier(before, after *Config) (NodeTier, []string) {
 	}
 	if !sameYAML(bo.Gate, ao.Gate) {
 		root("it changes the gate's settings")
+	}
+	if !sameYAML(bo.MCPUpstreams, ao.MCPUpstreams) {
+		root("it changes the proxied MCP servers")
 	}
 	if !sameYAML(before.Access, after.Access) {
 		root("it changes the access grants")

@@ -63,7 +63,28 @@ type restartOutput struct {
 	Note       string `json:"note"`
 }
 
-func (s *Server) syncNodeTools(o *offer, enabled bool) {
+// mcpUpstreamTool is a node-root agent's act on a proxied URL MCP server
+// (ADR-0138 point 1). These are offered only while the caller carries a
+// node-root tag; the service checks that again at the gate and the write.
+type mcpUpstreamTool struct {
+	name        string
+	edit        config.Edit
+	description string
+}
+
+const mcpUpstreamCommon = " Only a URL server is managed here: an entry with an oauth credential, a command, secret_env, or a per_agent, view or forms mark stays the operator's and is refused, as is turning an entry into one. " +
+	"A binding names a credential by name only (secret: <name> or credential_env: <VAR>), never its value, and only one the operator marked bindable to MCP servers. " +
+	"The change goes to the node administration gate whole, with the old and new URL and every grant and standing rule keyed on the server's name, which follow it to the new endpoint. " +
+	"MCP servers are taken at start: the change is written and takes effect at next restart, which is its own act (restart_node)."
+
+var mcpUpstreamTools = []mcpUpstreamTool{
+	{nodeadmin.KindCreateMCPUpstream, config.Create, "Create a proxied URL MCP server under mcp_upstreams from a complete YAML entry: url, and optionally secret or credential_env, header and tools." + mcpUpstreamCommon},
+	{nodeadmin.KindEditMCPUpstream, config.Replace, "Replace a proxied URL MCP server's entry in full with a complete YAML entry. A binding the entry does not restate is dropped, so moving a binding to a new URL needs it restated in the same edit." + mcpUpstreamCommon},
+	{nodeadmin.KindRemoveMCPUpstream, config.Remove, "Remove a proxied URL MCP server, and its binding with it. Supply only the name." + mcpUpstreamCommon},
+}
+
+func (s *Server) syncNodeTools(o *offer, enabled, root bool) {
+	s.syncMCPUpstreamTools(o, enabled && root)
 	if enabled == o.admin {
 		return
 	}
@@ -89,6 +110,30 @@ func (s *Server) syncNodeTools(o *offer, enabled bool) {
 		mcp.AddTool(o.srv, &mcp.Tool{Name: tool.name, Description: tool.description + " Every change goes to the node administration gate."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in nodeInput) (*mcp.CallToolResult, nodeOutput, error) {
 				out, err := s.admin.Write(ctx, subject(req), tool.name, tool.change(tool.edit, in.Name, in.YAML))
+				if err != nil {
+					return nil, nodeOutput{}, err
+				}
+				if out.Result.Applied && s.adminApplied != nil {
+					s.adminApplied()
+				}
+				return nil, nodeOutput{Unchanged: out.Unchanged, Applied: out.Result.Applied, Note: out.Result.Note}, nil
+			})
+	}
+}
+
+func (s *Server) syncMCPUpstreamTools(o *offer, enabled bool) {
+	if enabled == o.root {
+		return
+	}
+	o.root = enabled
+	for _, tool := range mcpUpstreamTools {
+		if !enabled {
+			o.srv.RemoveTools(tool.name)
+			continue
+		}
+		mcp.AddTool(o.srv, &mcp.Tool{Name: tool.name, Description: tool.description},
+			func(ctx context.Context, req *mcp.CallToolRequest, in nodeInput) (*mcp.CallToolResult, nodeOutput, error) {
+				out, err := s.admin.WriteMCPUpstream(ctx, subject(req), tool.edit, in.Name, in.YAML)
 				if err != nil {
 					return nil, nodeOutput{}, err
 				}

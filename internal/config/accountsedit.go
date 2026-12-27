@@ -12,12 +12,16 @@ import (
 
 // paoNote is put once at the top of pao.yaml when pao first rewrites one of its
 // keys, so whoever reads the file knows the rest is theirs. pao rewrites the
-// accounts: key (ADR-0133 point 6) and the tags:, gate: and secrets: keys
-// (ADR-0137 point 8), each as a YAML node edit that keeps every other key and
+// accounts: key (ADR-0133 point 6), the tags:, gate: and secrets: keys
+// (ADR-0137 point 8) and the mcp_upstreams: key (ADR-0138 point 1), each as a YAML node edit that keeps every other key and
 // comment.
 const (
-	paoMarker = "pao rewrites only the accounts:, tags:, gate: and secrets: keys of this file"
+	paoMarker = "pao rewrites only the accounts:, tags:, gate:, secrets: and mcp_upstreams: keys of this file"
 	paoNote   = "# " + paoMarker + ", when they are changed\n# through its management surfaces; everything else, comments included, is left as written."
+
+	// prevPaoNote is the note pao put before it rewrote mcp_upstreams:
+	// (ADR-0138). It is replaced by paoNote rather than kept beside it.
+	prevPaoNote = "# pao rewrites only the accounts:, tags:, gate: and secrets: keys of this file, when they are changed\n# through its management surfaces; everything else, comments included, is left as written."
 
 	// oldPaoNote is the note an earlier pao put, when it rewrote accounts:
 	// alone. It is replaced by paoNote rather than kept beside it.
@@ -33,7 +37,7 @@ const (
 )
 
 // RewrittenKeys are the keys of pao.yaml pao may rewrite, sorted.
-var RewrittenKeys = []string{KeyAccounts, KeyGate, KeySecrets, KeyTags}
+var RewrittenKeys = []string{KeyAccounts, KeyGate, KeyMCPUpstreams, KeySecrets, KeyTags}
 
 // rootOf returns the top-level mapping of a parsed file, making one of an empty
 // file.
@@ -134,7 +138,8 @@ func withKey(b []byte, key string, val *yaml.Node) ([]byte, error) {
 		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, val)
 	}
 	if !strings.Contains(doc.HeadComment, paoMarker) {
-		head := strings.TrimSpace(strings.Replace(doc.HeadComment, oldPaoNote, "", 1))
+		head := strings.Replace(doc.HeadComment, oldPaoNote, "", 1)
+		head = strings.TrimSpace(strings.Replace(head, prevPaoNote, "", 1))
 		note := paoNote
 		if head != "" {
 			note += "\n\n" + head
