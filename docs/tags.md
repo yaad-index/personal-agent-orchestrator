@@ -240,6 +240,34 @@ tags:
   - Only the operator may ask, and only for an agent of this node that you may address and that has used the server. Each of the other cases gets the same answer.
   - The link goes to your private chat with the bot, also when you ask in a group, with no link preview. The group is told nothing unless the link could not be sent to you, and then it is told that without the link. A link anywhere an agent reads can be opened by that agent until it expires.
 
+## Environment variables
+
+Use `env` on a tag to give each agent carrying it plain configuration at launch.
+For example, a helper can read `SERVICE_HOST` directly from its environment.
+
+```yaml
+# pao.yaml
+tags:
+  reports:
+    env:
+      SERVICE_HOST: reports.example.org
+      OUTPUT_FORMAT: "json"
+```
+
+pao merges the variables from all launch tags in lexicographic tag name order.
+If two tags set the same variable, the last tag in that order wins, regardless
+of the order on the agent. For example, `reports` overrides `base`. Changes
+take effect at the next start of the agent session.
+
+Values are literal strings. An empty string sets an empty value, and `$HOME`
+stays literal. Values cannot contain NUL. Use shell variable names such as
+`SERVICE_HOST`. pao rejects names beginning with `PAO_`, names reserved by the
+egress proxy and names used by any secret's `inject.env`.
+
+Keep credentials out of this map. The agent can read every value directly.
+Use a secret with `inject` for a credential that should reach only its allowed
+hosts through the proxy.
+
 ## Launch tools and sandbox
 
 A profile names a provider, a model and an account, and a tag carries the workflow (#914). Two things a launch used to get from its profile now come from its tags:
