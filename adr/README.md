@@ -110,6 +110,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0134 — Explicit native memory handoff for disposable agents](0134-explicit-native-memory-handoff.md) (#661)
 - [0135 — A git-sourced configuration folder syncs, validates before it moves, and rolls back by hand](0135-a-git-sourced-configuration-folder-syncs-validates-and-rolls-back.md) (#570)
 - [0136 — Launch agents from profiles and tags](0136-launch-agents-from-profiles-and-tags.md) (#896)
+- [0137 — Two tags let an agent manage the node itself — node-admin for its configuration, node-root for its keys](0137-node-admin-and-node-root-tags-manage-the-node-itself.md) (#926)
 
 ## Withdrawn
 
