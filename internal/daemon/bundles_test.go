@@ -173,3 +173,28 @@ func TestATagsGroupsAreListedWithTheirLevelDescriptionAndMembers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"groups":[]`, "none is an empty list, never null")
 }
+
+func TestTagBundlesExposeOnlyAssignedSecretNames(t *testing.T) {
+	t.Setenv("BUNDLE_TEST_KEY", "environment-marker")
+	path := filepath.Join(t.TempDir(), "file-source")
+	require.NoError(t, os.WriteFile(path, []byte("file-marker"), 0600))
+	o := config.Orchestrator{
+		Tags: map[string]config.Bundle{"reports": {}, "plain": {}},
+		Secrets: []config.Secret{
+			{Name: "write", Env: "BUNDLE_TEST_KEY", Tags: []string{"reports", "reports"}},
+			{Name: "read", File: path, Tags: []string{"reports", "shared"}},
+			{Name: "unassigned", Env: "UNASSIGNED"},
+		},
+	}
+	by := bundlesByName(t, o, nil, nil)
+	require.Equal(t, []string{"read", "write"}, by["reports"].SecretNames)
+	require.Equal(t, []string{"read"}, by["shared"].SecretNames)
+	require.Contains(t, by, "plain")
+	assert.Empty(t, by["plain"].SecretNames)
+	data, err := json.Marshal(by)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"secret_names":["read","write"]`)
+	for _, excluded := range []string{"environment-marker", "BUNDLE_TEST_KEY", "file-marker", "file-source", "unassigned", "UNASSIGNED"} {
+		assert.NotContains(t, string(data), excluded)
+	}
+}

@@ -4,6 +4,7 @@
   import { tagRules } from "../lib/tagrules";
   import { tagColour } from "../lib/tagcolor";
   import { tagView, closeTag } from "../lib/tagview.svelte";
+  import TagSecrets from "./TagSecrets.svelte";
   import FenceLine from "./FenceLine.svelte";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
@@ -93,10 +94,11 @@
       <div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>
     {:else if loading}
       <div class="flex justify-center py-6"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>
-    {:else if !b || !b.declared}
+    {:else if !b || (!b.declared && !b.secret_names?.length)}
       <p class="text-sm opacity-70">Not set up in this node's configuration, so it gives nothing.</p>
     {:else}
       <div class="flex flex-col gap-2 overflow-y-auto">
+        <TagSecrets names={b.secret_names} />
         {#each servers as [server, tools] (server)}
           <details class="d-collapse d-collapse-arrow border border-base-300">
             <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">{server} <span class="font-normal opacity-60">· {tools.length} {tools.length === 1 ? "tool" : "tools"}</span></summary>
