@@ -59,6 +59,8 @@ type BundleJSON struct {
 	Name string `json:"name"`
 	// SecretNames lists only the configured names granted by this tag.
 	SecretNames []string `json:"secret_names,omitempty"`
+	// EnvNames lists the keys of the session variables configured on the tag.
+	EnvNames []string `json:"env_names,omitempty"`
 	// Declared says the tag is defined in the configuration's tag registry.
 	Declared bool     `json:"declared"`
 	Tools    []string `json:"tools"`

@@ -198,3 +198,21 @@ func TestTagBundlesExposeOnlyAssignedSecretNames(t *testing.T) {
 		assert.NotContains(t, string(data), excluded)
 	}
 }
+
+func TestTagEnvironmentNamesAreSeparateFromSecrets(t *testing.T) {
+	by := bundlesByName(t, config.Orchestrator{
+		Tags: map[string]config.Bundle{
+			"reports": {Env: map[string]string{"REGION": "region-marker", "FORMAT": "format-marker"}},
+			"plain":   {},
+		},
+		Secrets: []config.Secret{{Name: "read", Env: "SECRET_SOURCE", Tags: []string{"reports"}}},
+	}, nil, nil)
+	assert.Empty(t, by["plain"].EnvNames)
+	data, err := json.Marshal(by["reports"])
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"env_names":["FORMAT","REGION"]`)
+	assert.Contains(t, string(data), `"secret_names":["read"]`)
+	for _, excluded := range []string{"region-marker", "format-marker", "SECRET_SOURCE"} {
+		assert.NotContains(t, string(data), excluded)
+	}
+}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import TagSecrets from "../components/TagSecrets.svelte";
+  import TagNames from "../components/TagNames.svelte";
   import { onMount } from "svelte";
   import { bundles, type Bundle, type TagGroup, type ToolInfo, type TagGrant } from "../lib/api";
   import { atText, groupMembers, levelText, memoryText, mountText } from "../lib/capabilities";
@@ -53,7 +53,7 @@
           {#if b.unattended}<span class="badge" title="A task carrying only such tags may run under standing authorization">unattended</span>{/if}
         </div>
 
-        <TagSecrets names={b.secret_names} />
+        <TagNames secrets={b.secret_names} env={b.env_names} />
         {#if b.tool_info.length}
           <h3>Tools</h3>
           <ul class="tools">

@@ -247,6 +247,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 		for name, def := range o.Tags {
 			b := get(name)
 			b.Declared = true
+			b.EnvNames = slices.Sorted(maps.Keys(def.Env))
 			b.Tools = append(b.Tools, def.Tools...)
 			for _, t := range def.Tools {
 				// a configuration naming a tool nothing offers is refused at load

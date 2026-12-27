@@ -290,6 +290,7 @@ export interface Tag {
 export interface Bundle {
   name: string;
   secret_names?: string[];
+  env_names?: string[];
   // declared says the tag has a bundle in the tag registry.
   declared: boolean;
   tools: string[];
