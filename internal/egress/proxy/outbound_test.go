@@ -24,7 +24,7 @@ import (
 )
 
 func TestBlockedDestinations(t *testing.T) {
-	d := Driver{LAN: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8:1::/48")}}
+	lan := []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8:1::/48")}
 	local := []net.Addr{&net.IPNet{IP: net.ParseIP("203.0.113.7")}}
 	for _, ip := range []string{
 		"198.18.0.0", "198.19.255.255",
@@ -35,10 +35,10 @@ func TestBlockedDestinations(t *testing.T) {
 		"100.64.0.1", "100.127.255.255", "fe80::1",
 		"::ffff:127.0.0.1", "::ffff:192.168.0.1", "192.0.2.5", "2001:db8:1::2", "203.0.113.7",
 	} {
-		assert.True(t, d.blocked(netip.MustParseAddr(ip), local), ip)
+		assert.True(t, blocked(lan, netip.MustParseAddr(ip), local), ip)
 	}
 	for _, ip := range []string{"203.0.113.8", "2001:db8:2::1", "100.128.0.1", "198.20.0.1", "64:ff9b::203.0.113.8", "2002:cb00:7108::1"} {
-		assert.False(t, d.blocked(netip.MustParseAddr(ip), local), ip)
+		assert.False(t, blocked(lan, netip.MustParseAddr(ip), local), ip)
 	}
 }
 
@@ -47,18 +47,18 @@ func TestHomeNetworkDestinations(t *testing.T) {
 		&net.IPNet{IP: net.ParseIP("10.0.0.2")},
 		&net.IPNet{IP: net.ParseIP("fd00::2")},
 	}
-	d := Driver{}
+	var lan []netip.Prefix
 	for _, ip := range []string{"10.0.0.1", "172.31.0.1", "192.168.1.1", "fc00::1", "fd00::1"} {
-		assert.False(t, d.blocked(netip.MustParseAddr(ip), local), ip)
+		assert.False(t, blocked(lan, netip.MustParseAddr(ip), local), ip)
 	}
 	for _, ip := range []string{"10.0.0.2", "fd00::2", "64:ff9b::10.0.0.2", "2002:a00:2::1"} {
-		assert.True(t, d.blocked(netip.MustParseAddr(ip), local), ip)
+		assert.True(t, blocked(lan, netip.MustParseAddr(ip), local), ip)
 	}
-	d.LAN = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24"), netip.MustParsePrefix("fd00::/64")}
+	lan = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24"), netip.MustParsePrefix("fd00::/64")}
 	for _, ip := range []string{"10.0.0.1", "fd00::1", "64:ff9b::10.0.0.1", "2002:a00:1::1"} {
-		assert.True(t, d.blocked(netip.MustParseAddr(ip), local), ip)
+		assert.True(t, blocked(lan, netip.MustParseAddr(ip), local), ip)
 	}
-	assert.False(t, d.blocked(netip.MustParseAddr("10.0.1.1"), local))
+	assert.False(t, blocked(lan, netip.MustParseAddr("10.0.1.1"), local))
 }
 
 func TestProxyChecksEachDestinationBeforeDial(t *testing.T) {

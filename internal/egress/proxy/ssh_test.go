@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,6 +108,23 @@ func connect(t *testing.T, sock, addr string) int {
 		assert.Equal(t, "SSH-2.0-x\r\n", line, "carried both ways")
 	}
 	return resp.StatusCode
+}
+
+func TestSSHTagOpensOnlyExactLANDestination(t *testing.T) {
+	f := newSSHFixture(t)
+	f.d.LAN = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
+	f.d.LookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+	}
+	eg := f.open(t, "a", "web1.example:22", "files.example:2222", "127.0.0.1:22")
+	for _, addr := range []string{"web1.example:22", "files.example:2222"} {
+		assert.Equal(t, http.StatusOK, connect(t, eg.Socket, addr), addr)
+	}
+	for _, addr := range []string{"web1.example:2222", "files.example:22", "other.example:22", "10.0.0.5:22", "127.0.0.1:22"} {
+		assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, addr), addr)
+	}
+	other := f.open(t, "b")
+	assert.Equal(t, http.StatusForbidden, connect(t, other.Socket, "web1.example:22"))
 }
 
 func TestTransportDoesNotRequireAnSSHTag(t *testing.T) {
