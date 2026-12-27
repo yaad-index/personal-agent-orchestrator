@@ -5,6 +5,17 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.33.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.32.0...pao-v0.33.0) (2026-12-27)
+
+
+### Features
+
+* **config:** node-admin and node-root substrate for managing the node (ADR-0137) ([#934](https://github.com/yaad-index/personal-agent-orchestrator/issues/934)) ([3319878](https://github.com/yaad-index/personal-agent-orchestrator/commit/3319878d28475c7aa65ed4a2dcb1217e4bb8e7f5))
+* **nodeadmin:** manage accounts, channels, person settings and triggers ([#936](https://github.com/yaad-index/personal-agent-orchestrator/issues/936)) ([80a043f](https://github.com/yaad-index/personal-agent-orchestrator/commit/80a043f733109c7ae8930a687ce60f43c7709355))
+* **nodeadmin:** manage profiles and tag bundles through gated tools ([#935](https://github.com/yaad-index/personal-agent-orchestrator/issues/935)) ([17f9568](https://github.com/yaad-index/personal-agent-orchestrator/commit/17f956854a567e933b5f75c88234c0ae8acb7919))
+* **nodeadmin:** restart the node from inside, gated, with a loop guard (ADR-0137) ([#937](https://github.com/yaad-index/personal-agent-orchestrator/issues/937)) ([4f6635a](https://github.com/yaad-index/personal-agent-orchestrator/commit/4f6635a1ac27d69a06cee544bc4345b76678ae0a))
+* **ui:** show the agent profile separately from tags ([#924](https://github.com/yaad-index/personal-agent-orchestrator/issues/924)) ([5d38db5](https://github.com/yaad-index/personal-agent-orchestrator/commit/5d38db5d4cc0d438c6b0c4eb8ebf46956d573bde))
+
 ## [0.32.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.31.0...pao-v0.32.0) (2026-12-27)
 
 
