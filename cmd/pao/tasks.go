@@ -24,6 +24,7 @@ type TasksCmd struct {
 	Edit     TasksEditCmd     `cmd:"" help:"Edit a task's title, description, definition of done or how."`
 	Release  TasksReleaseCmd  `cmd:"" help:"Take a task back from its assignee, to be dispatched afresh."`
 	Accept   TasksAcceptCmd   `cmd:"" help:"Accept a task as it stands, its text and comments, so its runs are under standing authorization again."`
+	Reject   TasksRejectCmd   `cmd:"" help:"Reject a task you have not accepted, in place of accepting it: it is canceled and never run."`
 	Priority TasksPriorityCmd `cmd:"" help:"Change a task's priority, waiting or worked; it takes effect at the next dispatch."`
 	Promote  TasksPromoteCmd  `cmd:"" help:"Promote a draft into an open task, to be dispatched."`
 }
@@ -141,6 +142,24 @@ func (c TasksAcceptCmd) run(w io.Writer) error {
 		ctx, cancel := opCtx()
 		defer cancel()
 		return cl.AcceptTask(ctx, c.ID)
+	})
+}
+
+// TasksRejectCmd rejects a task the operator has not accepted, canceling it.
+type TasksRejectCmd struct {
+	NodeFlags
+	ID     string `arg:"" help:"The task's id."`
+	Reason string `help:"Why it is rejected."`
+}
+
+// Run implements tasks reject.
+func (c TasksRejectCmd) Run() error { return c.run(os.Stdout) }
+
+func (c TasksRejectCmd) run(w io.Writer) error {
+	return c.taskAct(w, func(cl *local.Client) (local.TaskJSON, error) {
+		ctx, cancel := opCtx()
+		defer cancel()
+		return cl.RejectTask(ctx, c.ID, c.Reason)
 	})
 }
 
@@ -308,7 +327,11 @@ func printTask(w io.Writer, t local.TaskJSON) error {
 		line("still ask", "yes, every call goes to the gate")
 	}
 	if t.Unaccepted {
-		line("unaccepted", fmt.Sprintf("it holds text you have not accepted; its runs go to the gate until you accept it (pao tasks accept %s)", t.ID))
+		if t.AwaitsAcceptance {
+			line("unaccepted", fmt.Sprintf("no one has read it; it is not dispatched until you accept it (pao tasks accept %s), or reject it to cancel it (pao tasks reject %s)", t.ID, t.ID))
+		} else {
+			line("unaccepted", fmt.Sprintf("it holds text you have not accepted; its runs go to the gate until you accept it (pao tasks accept %s), or reject it to cancel it (pao tasks reject %s)", t.ID, t.ID))
+		}
 	}
 	if t.Released {
 		line("released", "yes, open again once its one-off is removed")

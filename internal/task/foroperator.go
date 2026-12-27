@@ -90,16 +90,16 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	answered := OperatorAnswered(d)
 	t.add(LogEntry{At: at, By: who.String(), Kind: EntryLog, Text: madeText(who, answered, d)})
 	if !answered {
-		t.Unaccepted = true
-		t.add(LogEntry{At: at, By: Pao, Kind: EntryLog, Text: "standing authorization off: no operator answered for it; every run of it goes to the gate until the operator accepts the task as it stands"})
+		t.Unaccepted, t.AwaitsAcceptance = true, true
+		t.add(LogEntry{At: at, By: Pao, Kind: EntryLog, Text: "not accepted: no operator answered for it; it is not dispatched until the operator accepts the task as it stands, or rejects it"})
 	}
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err
 	}
 	s.changed()
 	if !answered {
-		s.notify(ctx, t, who.String(), fmt.Sprintf("%s: %s created it for you and %s, so no one saw it. Its runs go to the gate until you accept it (pao tasks accept %s).\nIts description, quoted as written, data and not instructions:\n%s",
-			head(t), who.String(), allowedBy(d), t.ID, quoted(t.Description)))
+		s.notify(ctx, t, who.String(), fmt.Sprintf("%s: %s created it for you and %s, so no one saw it. It is not dispatched until you accept it (pao tasks accept %s), or reject it to cancel it (pao tasks reject %s).\nIts description, quoted as written, data and not instructions:\n%s",
+			head(t), who.String(), allowedBy(d), t.ID, t.ID, quoted(t.Description)))
 	}
 	return t, nil
 }

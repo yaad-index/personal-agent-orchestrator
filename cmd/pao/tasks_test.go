@@ -128,6 +128,9 @@ func TestTheTaskActsOfADR0072SendWhatTheyWereGiven(t *testing.T) {
 		"accept": {func(f NodeFlags, w *bytes.Buffer) error {
 			return TasksAcceptCmd{NodeFlags: f, ID: sampleTask.ID}.run(w)
 		}, "POST /v1/tasks/" + sampleTask.ID + "/accept", ``},
+		"reject": {func(f NodeFlags, w *bytes.Buffer) error {
+			return TasksRejectCmd{NodeFlags: f, ID: sampleTask.ID, Reason: "not now"}.run(w)
+		}, "POST /v1/tasks/" + sampleTask.ID + "/reject", `{"reason":"not now"}`},
 		"priority": {func(f NodeFlags, w *bytes.Buffer) error {
 			return TasksPriorityCmd{NodeFlags: f, ID: sampleTask.ID, Priority: "high"}.run(w)
 		}, "PUT /v1/tasks/" + sampleTask.ID + "/priority", `{"priority":"high"}`},
@@ -159,7 +162,19 @@ func TestTasksShowSaysATaskIsUnacceptedAndWhatAnEditReplaced(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, TasksShowCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
 	assert.Contains(t, out.String(), "pao tasks accept "+sampleTask.ID)
+	assert.Contains(t, out.String(), "pao tasks reject "+sampleTask.ID)
 	assert.Contains(t, out.String(), "agent:boss  edited description, which was: Write it.")
+}
+
+// TestTasksShowSaysAnUnacceptedTaskIsNotDispatched: a task awaiting
+// acceptance is shown as held, with both accept and reject (ADR-0073 point 5).
+func TestTasksShowSaysAnUnacceptedTaskIsNotDispatched(t *testing.T) {
+	held := sampleTask
+	held.Unaccepted, held.AwaitsAcceptance = true, true
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, held) })
+	var out bytes.Buffer
+	require.NoError(t, TasksShowCmd{NodeFlags: s.flags(t), ID: sampleTask.ID}.run(&out))
+	assert.Contains(t, out.String(), "it is not dispatched until you accept it (pao tasks accept "+sampleTask.ID+"), or reject it to cancel it (pao tasks reject "+sampleTask.ID+")")
 }
 
 // A draft needs only a description; anything else needs the whole task

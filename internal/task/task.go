@@ -136,6 +136,14 @@ type Task struct {
 	// 5): none of its runs is under standing authorization until the operator
 	// accepts it (ADR-0072 point 6).
 	Unaccepted bool `yaml:"unaccepted,omitempty" json:"unaccepted,omitempty"`
+	// AwaitsAcceptance holds an unaccepted task back from dispatch: it went
+	// live unaccepted, made by an agent for the operator, fired by a trigger
+	// the operator has not accepted, or promoted by other than the operator,
+	// so no one has read it yet. It is not assigned, and no one-off is started
+	// for it, until the operator accepts it; the operator may reject it
+	// instead. A standing allow can make work unseen but never makes it run
+	// unseen (ADR-0073 point 5).
+	AwaitsAcceptance bool `yaml:"awaits_acceptance,omitempty" json:"awaits_acceptance,omitempty"`
 	// Dismissed acknowledges the current status or a single period of inactivity.
 	DismissedActivity time.Time `yaml:"dismissed_activity,omitempty" json:"-"`
 	Dismissed         bool      `yaml:"dismissed,omitempty" json:"dismissed,omitempty"`

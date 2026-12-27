@@ -176,6 +176,8 @@ func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
 
 	_, err = n.client.AcceptTask(ctx, created.ID)
 	assert.ErrorContains(t, err, "400", "the operator's own text leaves nothing to accept")
+	_, err = n.client.RejectTask(ctx, created.ID, "")
+	assert.ErrorContains(t, err, "400", "the operator's own text leaves nothing to reject")
 
 	got, err = n.client.ReleaseTask(ctx, created.ID, "stuck")
 	require.NoError(t, err)

@@ -157,7 +157,7 @@ func (s *Server) addTaskTools(srv *mcp.Server) {
 	}, s.createTask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolCreateOperatorTask,
-		Description: "Only for an agent carrying a task-admin tag: ask to create a task the operator owns, as the operator's own work. It is checked as the operator's task, so you need not hold its tags, but it may carry no task-admin tag and no secret. Every such create goes to the gate with the whole task, and you may be asked to wait for the operator; an unanswered question refuses it. If a rule allowed it without asking, the task starts unaccepted: its runs go to the gate until the operator accepts it. Use create_task for a task of your own. With draft, it is recorded but never dispatched until it is promoted.",
+		Description: "Only for an agent carrying a task-admin tag: ask to create a task the operator owns, as the operator's own work. It is checked as the operator's task, so you need not hold its tags, but it may carry no task-admin tag and no secret. Every such create goes to the gate with the whole task, and you may be asked to wait for the operator; an unanswered question refuses it. If a rule or mode allowed it without asking, the task starts unaccepted: it is not dispatched until the operator accepts it, and the operator may reject it instead. Use create_task for a task of your own. With draft, it is recorded but never dispatched until it is promoted.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.createOperatorTask)
 	mcp.AddTool(srv, &mcp.Tool{
@@ -167,7 +167,7 @@ func (s *Server) addTaskTools(srv *mcp.Server) {
 	}, s.promoteTask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolPromoteOperatorTask,
-		Description: "Only for an agent carrying a task-admin tag: ask to promote a draft the operator owns into an open task, as the operator's own work. It is gated as creating the operator's task is: you may be asked to wait for the operator, and an unanswered question refuses it. It is checked as promote_task checks, and starts unaccepted: its runs go to the gate until the operator accepts it.",
+		Description: "Only for an agent carrying a task-admin tag: ask to promote a draft the operator owns into an open task, as the operator's own work. It is gated as creating the operator's task is: you may be asked to wait for the operator, and an unanswered question refuses it. It is checked as promote_task checks, and starts unaccepted: its runs go to the gate until the operator accepts it, and if a rule or mode allowed it without asking it is not dispatched at all until the operator accepts it, and the operator may reject it instead.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.promoteOperatorTask)
 	mcp.AddTool(srv, &mcp.Tool{
