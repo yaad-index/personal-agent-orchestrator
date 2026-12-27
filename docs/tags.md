@@ -561,6 +561,9 @@ restart or update the node was handing back as the stop came is dropped. A
 later restart or update of that node is handed back to the same supervisor,
 which makes it, so there is only ever one supervisor and one node, however many
 updates follow. It reads a handed-back update from the state directory of the
-node that kept it, even when a restart moved the node to another one. A migration an update runs may
+node that kept it, even when a restart moved the node to another one. The
+outcome is likewise written to the state directory of the build that comes up,
+and the record in the old one is removed, so an update whose restart moves the
+state directory is still reported once. A migration an update runs may
 change only the configuration file; one that changes more is a command you run
 by hand, as `pao config migrate-profiles` is.

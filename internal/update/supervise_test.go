@@ -160,6 +160,7 @@ func TestABuildTakesItsHandoffFromTheSupervisor(t *testing.T) {
 	require.NoError(t, s.Restart(t.Context(), os.Args[0]))
 	require.True(t, s.Running())
 	assert.Equal(t, record, s.Record, "the build names where it keeps an update it hands back")
+	assert.Equal(t, record, s.UpdateRecord(), "and that is where it reads an update's outcome")
 	time.Sleep(100 * time.Millisecond)
 	assert.NoFileExists(t, out, "waits to be released")
 	assert.Equal(t, 0, s.Supervise(make(chan os.Signal)), "released, it goes on and its status is returned")

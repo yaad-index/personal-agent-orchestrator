@@ -178,6 +178,10 @@ func (s *Supervisor) Restart(ctx context.Context, binary string) error {
 	return failure
 }
 
+// UpdateRecord is where the build that serves reads an update's outcome:
+// Record, as the build that last said it serves named it.
+func (s *Supervisor) UpdateRecord() string { return s.Record }
+
 // Running says a build Restart started serves under the supervisor.
 func (s *Supervisor) Running() bool { return s.child != nil }
 
