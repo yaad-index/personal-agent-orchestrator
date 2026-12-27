@@ -51,16 +51,30 @@ func (c RunCmd) Run() error {
 		return err
 	}
 	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, Version: buildVersion(), Serving: handoff.Serving})
+	if handoff != nil {
+		// A supervised node hands its restart or update to its supervisor,
+		// which makes it and stays the node's only one, however many updates
+		// follow (ADR-0137 point 4).
+		switch {
+		case errors.Is(err, daemon.ErrUpdate):
+			os.Exit(update.ExitUpdate)
+		case errors.Is(err, daemon.ErrRestart):
+			os.Exit(update.ExitRestart)
+		}
+		return err
+	}
 	if errors.Is(err, daemon.ErrUpdate) {
 		// An agent's update (ADR-0137 point 4). This process stays up as the
 		// supervisor: it installs the release, starts it as its child and
 		// keeps the previous build until the child serves, starting the
 		// previous one in its place if it does not. The child reports how it
-		// went, and this process waits on it from then on.
+		// went, and this process supervises it from then on, making the
+		// restarts and updates it hands back.
+		record := daemon.UpdatePath(cfg.Orchestrator.StateDir)
 		sup := &update.Supervisor{Args: os.Args[1:], Env: startEnv, Config: path}
 		sigs := make(chan os.Signal, 1)
 		signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-		installUpdate(ctx, update.Install, daemon.UpdatePath(cfg.Orchestrator.StateDir), self, sup)
+		installUpdate(ctx, update.Install, record, self, sup)
 		if sup.Running() {
 			if ctx.Err() != nil {
 				// Stopped while updating: stop the build that came up too.
@@ -68,7 +82,10 @@ func (c RunCmd) Run() error {
 				return nil
 			}
 			stop()
-			if code := sup.Supervise(sigs); code != 0 {
+			code := sup.Serve(sigs, self, func(ctx context.Context) {
+				installUpdate(ctx, update.Install, record, self, sup)
+			})
+			if code != 0 {
 				os.Exit(code)
 			}
 			return nil

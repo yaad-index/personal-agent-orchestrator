@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // An Upgrade is a change a build makes to the configuration file of a node an
@@ -23,10 +24,15 @@ var upgrades []Upgrade
 
 // UpgradeFile applies this build's upgrades to the configuration file at path,
 // writing it whole once all of them applied and only when one changed it. It
-// returns the names of the upgrades that changed it.
+// returns the names of the upgrades that changed it. A path that is a symbolic
+// link is upgraded where it points, so the link stays as it is.
 func UpgradeFile(path string) ([]string, error) { return upgradeFile(path, upgrades) }
 
 func upgradeFile(path string, list []Upgrade) ([]string, error) {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

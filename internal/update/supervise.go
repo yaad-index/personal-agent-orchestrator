@@ -2,9 +2,11 @@ package update
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +19,16 @@ import (
 // says when it serves and then reports the update it was installed by. An
 // update to an earlier release is refused, as nothing would report it.
 const FirstSupervised = "pao-v0.35.0"
+
+// The exit statuses a supervised build stops with to hand its supervisor a
+// restart or an update, so the supervisor makes it and stays the only one:
+// a supervised build never supervises a build of its own.
+const (
+	// ExitRestart asks the supervisor to start the build in place again.
+	ExitRestart = 98
+	// ExitUpdate asks the supervisor to install the update the build kept.
+	ExitUpdate = 99
+)
 
 const (
 	// readyWithin bounds how long a started build has to say it serves.
@@ -55,22 +67,34 @@ type Supervisor struct {
 
 // Migrate runs binary's upgrades of the configuration (`pao config upgrade`),
 // keeping the file as it was to put back if the build then fails to start.
+// A configuration reached through a symbolic link is upgraded and put back
+// where the link points, so the link stays as it is; one the upgrade did not
+// change is left alone.
 func (s *Supervisor) Migrate(ctx context.Context, binary string) (func() error, error) {
 	if s.Config == "" {
 		return nil, errors.New("no configuration to upgrade")
 	}
-	info, err := os.Stat(s.Config)
+	path, err := filepath.EvalSymlinks(s.Config)
 	if err != nil {
 		return nil, err
 	}
-	before, err := os.ReadFile(s.Config)
+	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	undo := func() error { return putBack(s.Config, before, info.Mode().Perm()) }
+	before, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	undo := func() error {
+		if now, err := os.ReadFile(path); err == nil && bytes.Equal(now, before) {
+			return nil
+		}
+		return putBack(path, before, info.Mode().Perm())
+	}
 	ctx, cancel := context.WithTimeout(ctx, upgradeWithin)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "config", "upgrade", s.Config)
+	cmd := exec.CommandContext(ctx, binary, "config", "upgrade", path)
 	cmd.Env = s.Env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -163,12 +187,66 @@ func (s *Supervisor) Supervise(sigs <-chan os.Signal) int {
 		case sig := <-sigs:
 			_ = s.child.Process.Signal(sig)
 		case <-s.exited:
-			if code := s.child.ProcessState.ExitCode(); code >= 0 {
+			code := s.child.ProcessState.ExitCode()
+			s.child, s.exited = nil, nil
+			if code >= 0 {
 				return code
 			}
 			return 1
 		}
 	}
+}
+
+// Serve supervises the serving build at binary for the rest of the node's
+// run and returns the exit status it stops with for good. A build that stops
+// with ExitRestart is started again; one that stops with ExitUpdate has its
+// update installed by install, under s, and whichever build is then in place
+// is started if none serves. However many updates follow, this process stays
+// the build's only supervisor. A signal while it starts a build stops it.
+func (s *Supervisor) Serve(sigs <-chan os.Signal, binary string, install func(ctx context.Context)) int {
+	for {
+		code := s.Supervise(sigs)
+		if code != ExitRestart && code != ExitUpdate {
+			return code
+		}
+		var failed error
+		stopped := s.unlessSignalled(sigs, func(ctx context.Context) {
+			if code == ExitUpdate {
+				install(ctx)
+			}
+			if !s.Running() && ctx.Err() == nil {
+				failed = s.Restart(ctx, binary)
+			}
+		})
+		if stopped {
+			s.Stop()
+			return 0
+		}
+		if failed != nil {
+			slog.Error("node: the build did not start again", "binary", binary, "error", failed)
+			return 1
+		}
+	}
+}
+
+// unlessSignalled runs fn with a context that ends on a signal from sigs, and
+// says whether one came.
+func (s *Supervisor) unlessSignalled(sigs <-chan os.Signal, fn func(ctx context.Context)) bool {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done, signalled := make(chan struct{}), make(chan bool, 1)
+	go func() {
+		select {
+		case <-sigs:
+			cancel()
+			signalled <- true
+		case <-done:
+			signalled <- false
+		}
+	}()
+	fn(ctx)
+	close(done)
+	return <-signalled
 }
 
 // Stop stops the serving build.

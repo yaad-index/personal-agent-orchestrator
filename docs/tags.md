@@ -527,7 +527,8 @@ when the release needs no migration) and starts it. The process that ran the
 node stays up as its supervisor and keeps the backup until the new build says
 it serves (its listeners are open). If the upgrade fails, or the new build
 stops or does not say it serves within two minutes, it is stopped, the
-configuration file and the backup are put back, and the previous build is
+configuration file (where it points, when it is a symbolic link) and the
+backup are put back, and the previous build is
 started in its place. Every agent keeps running across it, the one asking
 included.
 
@@ -555,6 +556,8 @@ it was installed by.
 
 The supervisor stays up, as the parent of the node, for as long as the node
 runs: it passes `SIGINT` and `SIGTERM` on and exits with the node's status, so
-a service manager sees the node as before. A migration an update runs may
+a service manager sees the node as before. A later restart or update of that
+node is handed back to the same supervisor, which makes it, so there is only
+ever one supervisor and one node, however many updates follow. A migration an update runs may
 change only the configuration file; one that changes more is a command you run
 by hand, as `pao config migrate-profiles` is.

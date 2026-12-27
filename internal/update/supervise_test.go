@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -159,4 +161,93 @@ func TestABuildTakesItsHandoffFromTheSupervisor(t *testing.T) {
 	assert.NoFileExists(t, out, "waits to be released")
 	assert.Equal(t, 0, s.Supervise(make(chan os.Signal)), "released, it goes on and its status is returned")
 	assert.FileExists(t, out)
+}
+
+func TestASymlinkedConfigurationStaysALinkThroughARollback(t *testing.T) {
+	for name, build := range map[string]string{"nothing migrated": failsToServe, "migrated, then failed": migratesThenFails} {
+		t.Run(name, func(t *testing.T) {
+			s, binary, conf := node(t)
+			target := filepath.Join(t.TempDir(), "real.yaml")
+			require.NoError(t, os.Rename(conf, target))
+			require.NoError(t, os.Symlink(target, conf))
+
+			err := install(t.Context(), release(t, build), tag, binary, s)
+			require.ErrorContains(t, err, "rolled back update")
+			got, err := os.Readlink(conf)
+			require.NoError(t, err, "the configuration is still a link")
+			assert.Equal(t, target, got)
+			assert.Equal(t, "node: n1\n", read(t, target), "the file it points to is as it was")
+			assert.True(t, s.Running())
+		})
+	}
+}
+
+// updatesTwice serves, and its first two runs stop to hand an update to the
+// supervisor, as a node an agent updates twice does. Each run notes its
+// process in "$2.pids".
+const updatesTwice = "#!/bin/sh\ncase \"$1\" in\nconfig) exit 0 ;;\nrun) echo serving >&3; cat <&4 >/dev/null; echo $$ >>\"$2.pids\"; [ $(wc -l <\"$2.pids\") -le 2 ] && exit 99; exec sleep 300 ;;\nesac\n"
+
+func TestConsecutiveUpdatesKeepOneSupervisorAndAStopReachesTheNode(t *testing.T) {
+	s, binary, conf := node(t)
+	require.NoError(t, os.WriteFile(binary, []byte(updatesTwice), 0o755))
+	require.NoError(t, s.Restart(t.Context(), binary))
+
+	var installs atomic.Int32
+	sigs := make(chan os.Signal, 1)
+	code := make(chan int, 1)
+	go func() {
+		code <- s.Serve(sigs, binary, func(ctx context.Context) {
+			build := updatesTwice + fmt.Sprintf("# build %d\n", installs.Add(1))
+			assert.NoError(t, install(ctx, release(t, build), tag, binary, s))
+		})
+	}()
+	pids := func() []string { return strings.Fields(readOr(conf + ".pids")) }
+	require.Eventually(t, func() bool { return len(pids()) == 3 }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, int32(2), installs.Load())
+	for _, pid := range pids()[:2] {
+		assert.False(t, alive(t, pid), "a build that handed back its update is gone, not left supervising")
+	}
+	active := pids()[2]
+	require.True(t, alive(t, active))
+
+	sigs <- syscall.SIGTERM
+	select {
+	case <-code:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the supervisor did not stop")
+	}
+	assert.False(t, alive(t, active), "the stop reached the node that serves")
+}
+
+func TestARestartIsHandedToTheSupervisor(t *testing.T) {
+	s, binary, conf := node(t)
+	restartsOnce := strings.Replace(updatesTwice, "-le 2 ] && exit 99", "-le 1 ] && exit 98", 1)
+	require.NoError(t, os.WriteFile(binary, []byte(restartsOnce), 0o755))
+	require.NoError(t, s.Restart(t.Context(), binary))
+	sigs := make(chan os.Signal, 1)
+	code := make(chan int, 1)
+	go func() {
+		code <- s.Serve(sigs, binary, func(context.Context) { t.Error("a restart installs nothing") })
+	}()
+	require.Eventually(t, func() bool { return len(strings.Fields(readOr(conf+".pids"))) == 2 }, 10*time.Second, 10*time.Millisecond)
+	sigs <- syscall.SIGTERM
+	select {
+	case <-code:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the supervisor did not stop")
+	}
+}
+
+func readOr(path string) string {
+	b, _ := os.ReadFile(path)
+	return string(b)
+}
+
+// alive says whether process pid exists.
+func alive(t *testing.T, pid string) bool {
+	t.Helper()
+	var n int
+	_, err := fmt.Sscan(pid, &n)
+	require.NoError(t, err)
+	return syscall.Kill(n, 0) == nil
 }

@@ -53,3 +53,19 @@ func TestThisBuildsUpgradesLeaveACurrentConfigurationAlone(t *testing.T) {
 	_, err := UpgradeFile(path)
 	require.NoError(t, err)
 }
+
+func TestUpgradeFileKeepsASymlinkedConfigurationALink(t *testing.T) {
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "real.yaml"), filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.WriteFile(target, []byte("a: 1\n"), 0o600))
+	require.NoError(t, os.Symlink(target, link))
+	change := Upgrade{Name: "change", Apply: func([]byte) ([]byte, bool, error) { return []byte("b: 2\n"), true, nil }}
+	_, err := upgradeFile(link, []Upgrade{change})
+	require.NoError(t, err)
+	got, err := os.Readlink(link)
+	require.NoError(t, err, "still a link")
+	assert.Equal(t, target, got)
+	b, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "b: 2\n", string(b))
+}
