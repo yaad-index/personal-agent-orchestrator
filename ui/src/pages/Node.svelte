@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProfileLabel from "../components/ProfileLabel.svelte";
   import { onMount } from "svelte";
   import { node, budget, backends, restartNode, type Agent, type NodeInfo, type Budget, type Backend, type BackendAgent } from "../lib/api";
 
@@ -83,7 +84,7 @@
       <tbody>
         {#each info.agents as a (a.name)}
           <tr>
-            <td>{a.name}</td>
+            <td>{a.name} <ProfileLabel profile={a.profile} /></td>
             <td><span class="state" class:running={a.state === "running"}>{a.state}</span></td>
             <td>{a.tags.join(", ") || "—"}</td>
             <td>{a.backend}</td>

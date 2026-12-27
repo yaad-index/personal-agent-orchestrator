@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProfileLabel from "../components/ProfileLabel.svelte";
   import { onMount } from "svelte";
   import TagPicker from "../components/TagPicker.svelte";
   import TagChip from "../components/TagChip.svelte";
@@ -307,6 +308,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
                 <h2 class="wrap-any min-w-0 text-base font-semibold">{a.name}</h2>
+                <ProfileLabel profile={a.profile} />
                 <span class="d-badge d-badge-sm d-badge-outline">{a.backend}</span>
               </div>
               <div class="flex max-w-full flex-wrap items-center gap-1">

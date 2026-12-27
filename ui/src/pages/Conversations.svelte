@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProfileLabel from "../components/ProfileLabel.svelte";
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
   import { answerers, defaultKey, defaultsByKey, how, type Answerer } from "../lib/answering";
@@ -91,7 +92,6 @@
   const awayFrom = (name: string) => turnedAway.filter((r) => r.channel === name);
   const awayTotal = $derived(turnedAway.reduce((n, r) => n + r.count, 0));
   let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
-  const tagsOf = (agent: string) => agents.find((a) => a.name === agent)?.tags ?? [];
   const isGroup = (c: ChannelConfig) => c.target !== "private";
   // the default agent that answers a conversation, set on its group or on the channel
   const defaultOf = (c: ChannelConfig) => defaults[defaultKey(c, defaults)] ?? "";
@@ -413,6 +413,7 @@
           {@const away = awayFrom(c.name)}
           {@const unknown = known && !known.includes(c.owner)}
           {@const answeredBy = defaultOf(c)}
+          {@const answerer = agents.find((a) => a.name === answeredBy)}
           {@const bound = (answering[c.name] ?? []).filter((a) => a.bound)}
           <li class="d-card d-card-border bg-base-100 shadow-xs">
             <div class="d-card-body gap-2.5 p-4">
@@ -442,7 +443,8 @@
                   {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
                   {#if answeredBy && !agents.some((a) => a.name === answeredBy)}<option value={answeredBy}>{answeredBy}</option>{/if}
                 </select>
-                {#each tagsOf(answeredBy) as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{/each}
+                <ProfileLabel profile={answerer?.profile} />
+                {#each answerer?.tags ?? [] as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{/each}
               </div>
               {#if bound.length}
                 <div class="flex flex-wrap items-center gap-2 text-sm">

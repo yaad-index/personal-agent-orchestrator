@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProfileLabel from "../components/ProfileLabel.svelte";
   import { onMount, tick, untrack } from "svelte";
   import { node, type Agent, type WatchLine } from "../lib/api";
   import { watch } from "../lib/watch";
@@ -100,6 +101,7 @@
         <select class="d-select d-select-sm" bind:value={agent} disabled={watching}>
           {#each agents as a (a.name)}<option value={a.name}>{a.name}{a.state === "running" ? "" : " (stopped)"}</option>{/each}
         </select>
+        <ProfileLabel profile={agents.find((a) => a.name === agent)?.profile} />
       </label>
       <label class="flex flex-col gap-1 text-sm">
         <span class="opacity-70">Show</span>

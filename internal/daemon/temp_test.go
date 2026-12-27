@@ -86,6 +86,7 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 
 	info, found := nodeAgent(t, n, "tmp-a")
 	require.True(t, found)
+	assert.Equal(t, "fake", info.Profile)
 	assert.Empty(t, info.Workdir)
 	a, ok := agentByName(t, n, "tmp-a")
 	require.True(t, ok)
