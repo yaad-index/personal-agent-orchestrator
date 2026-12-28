@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -54,7 +55,12 @@ func (c RunCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, Version: buildVersion(), Serving: handoff.Serving})
+	if handoff == nil {
+		// A start no supervisor made: a self-update a killed supervisor left
+		// unfinished is undone before this build runs (#952).
+		recoverSelfUpdate(self, cfg.Orchestrator.StateDir)
+	}
+	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, StartEnviron: startEnv, Version: buildVersion(), Serving: handoff.Serving})
 	if handoff != nil {
 		// A supervised node hands its restart or update to its supervisor,
 		// which makes it and stays the node's only one, however many updates
@@ -109,6 +115,31 @@ func (c RunCmd) Run() error {
 		return syscall.Exec(self, os.Args, startEnv)
 	}
 	return err
+}
+
+// recoverSelfUpdate puts the previous build back when a self-update was
+// swapped in but never finished, records that it was rolled back, and starts
+// the build put back in place of this one.
+func recoverSelfUpdate(self, stateDir string) {
+	tag, err := update.Recover(self)
+	if err != nil {
+		slog.Error("self-update: an unfinished update could not be undone; updates are blocked until it is", "error", err)
+		return
+	}
+	if tag == "" {
+		return
+	}
+	slog.Error("self-update: an update was interrupted before the new build served; the previous build is back", "release", tag)
+	// This image may be the build that failed; the one put back is the
+	// previous one, whatever its version.
+	o := update.Outcome{From: "the previous build", To: tag, Reason: "the update was interrupted before the new build served"}
+	if err := update.RecordOutcome(stateDir, o); err != nil {
+		slog.Error("self-update: the rollback could not be recorded", "error", err)
+	}
+	// The binary at self is now the previous build: run it, not this image.
+	if err := syscall.Exec(self, os.Args, startEnv); err != nil {
+		slog.Error("self-update: could not start the previous build", "error", err)
+	}
 }
 
 // ChatCmd is a minimal client for the local channel: each line typed is sent

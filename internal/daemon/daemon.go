@@ -171,6 +171,9 @@ type Options struct {
 	// ExecSSH is the ssh binary the exec tool's runs use (ADR-0064). Empty
 	// means ssh on PATH.
 	ExecSSH string
+	// StartEnviron is the environment pao was started with, which a new
+	// build's configuration check runs with. Nil is the current one.
+	StartEnviron []string
 }
 
 // Run serves the node until ctx is done. token is the local channel's bearer
@@ -1352,11 +1355,31 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	go triggers.Run(budgetCtx, triggerEvery)
 	go skillsRef.run(budgetCtx)
 	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(cfg.Profiles))
-	go servingThenReport(budgetCtx, opts.Serving, UpdatePath(cfg.Orchestrator.StateDir), admin, func(ctx context.Context, agent, text string) {
-		if _, err := router.Route(ctx, core.Target{Kind: core.ByName, Value: agent}, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text}); err != nil {
-			slog.Warn("node update: the outcome could not be told to the agent that asked", "agent", agent, "error", err)
+	// The node also updates its own build itself, outside any agent's
+	// confinement (#952). Once the node serves and has reported any update
+	// it was installed by, it looks for a newer release on its schedule; a
+	// staged one stops the node as an agent's update does.
+	selfNotify := func(ctx context.Context, text string) {
+		if err := tellOperators(ctx, layer, text); err != nil {
+			slog.Warn("could not tell the operator about a self-update", "error", err)
 		}
-	})
+	}
+	go func() {
+		servingThenReport(budgetCtx, opts.Serving, UpdatePath(cfg.Orchestrator.StateDir), admin, func(ctx context.Context, agent, text string) {
+			if _, err := router.Route(ctx, core.Target{Kind: core.ByName, Value: agent}, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text}); err != nil {
+				slog.Warn("node update: the outcome could not be told to the agent that asked", "agent", agent, "error", err)
+			}
+		})
+		reportSelfUpdate(budgetCtx, cfg.Orchestrator.StateDir, selfNotify)
+		auto := selfUpdater(cfg.Orchestrator.SelfUpdate, cfg.Orchestrator.StateDir, opts, selfNotify, func(*update.Staged) {
+			slog.Info("pao stopping to update itself")
+			updating.Store(true)
+			askRestart()
+		})
+		if auto != nil {
+			auto.Run(budgetCtx, selfUpdateFirstLook)
+		}
+	}()
 
 	restarting := false
 	select {

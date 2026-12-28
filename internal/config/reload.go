@@ -78,6 +78,7 @@ var orchestratorReach = map[string]Reach{
 	"Bindings":        RestartOnly, // applied to the channels once, at start
 	"Accounts":        RestartOnly, // the budget book and its readers are made at start
 	"Budget":          RestartOnly, // the budget book polls on the schedule it starts with
+	"SelfUpdate":      RestartOnly, // the self-update looks on the schedule it starts with
 	"Priorities":      Reloadable,
 	"Secrets":         RestartOnly, // read from the environment once, then taken out of it
 	"Speech":          RestartOnly, // the inbox's speech client is made at start

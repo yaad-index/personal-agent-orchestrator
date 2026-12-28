@@ -998,3 +998,29 @@ func TestRemovedMeshSettingsAreRefused(t *testing.T) {
 		require.ErrorContains(t, err, key)
 	}
 }
+
+func TestSelfUpdateIsOffByDefault(t *testing.T) {
+	cfg, err := accountsConfig(t, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, SelfUpdate{Every: DefaultSelfUpdateEvery}, cfg.Orchestrator.SelfUpdate)
+}
+
+func TestSelfUpdateIsLoaded(t *testing.T) {
+	cfg, err := accountsConfig(t, "self_update:\n  auto: true\n  every: 1h\n  pin: pao-v0.35.0\n", "")
+	require.NoError(t, err)
+	assert.Equal(t, SelfUpdate{Auto: true, Every: time.Hour, Pin: "pao-v0.35.0"}, cfg.Orchestrator.SelfUpdate)
+}
+
+func TestSelfUpdateRejects(t *testing.T) {
+	for name, c := range map[string]struct{ orch, want string }{
+		"too often":      {"self_update:\n  every: 1m\n", "self_update.every must be at least 5m0s"},
+		"negative":       {"self_update:\n  every: -1h\n", "self_update.every must be at least"},
+		"pin not a tag":  {"self_update:\n  pin: latest\n", `self_update.pin "latest" is not a pao release tag`},
+		"pin unprefixed": {"self_update:\n  pin: v0.35.0\n", "is not a pao release tag"},
+		"unknown key":    {"self_update:\n  channel: beta\n", "channel"},
+	} {
+		_, err := accountsConfig(t, c.orch, "")
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), c.want, name)
+	}
+}

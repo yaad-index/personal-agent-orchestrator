@@ -39,6 +39,8 @@ KillMode=process
 
 systemd logs that it found a left-over process when the service starts again. That process is the tmux server, kept on purpose.
 
+A node that [updates itself](self-update.md) stays the service's main process: after its first update it supervises the build that serves, and `Restart=on-failure` starts it again if no build would start.
+
 To end every agent as well, stop the agents first (`pao agent stop <name>`, or `pao kill` for a temporary agent, which harvests), or kill the tmux server yourself: `tmux -L <tmux_socket> kill-server`.
 
 ## What a restart keeps and what it doesn't

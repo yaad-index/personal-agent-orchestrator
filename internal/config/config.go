@@ -29,6 +29,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
 // Orchestrator is the node-level config. Sources, channels, routing and
@@ -130,6 +131,9 @@ type Orchestrator struct {
 	Accounts []Account `yaml:"accounts"`
 	// Budget is how the accounts' figures are kept read.
 	Budget Budget `yaml:"budget"`
+	// SelfUpdate is whether and how the node updates its own build to a newer
+	// published release (docs/self-update.md).
+	SelfUpdate SelfUpdate `yaml:"self_update"`
 	// Priorities are the priorities a task may carry (ADR-0113). Empty is
 	// high (exempt from the budget), normal and low, normal the default.
 	Priorities Priorities `yaml:"priorities"`
@@ -280,6 +284,27 @@ type Budget struct {
 	// told the account is at fault. Default 5.
 	NotifyAfter int `yaml:"notify_after"`
 }
+
+// SelfUpdate is the node updating its own build. The node does it itself,
+// outside any agent's confinement: it looks for a newer release, stages and
+// verifies it, checks the configuration with it, swaps it in and keeps the
+// previous build until the new one serves.
+type SelfUpdate struct {
+	// Auto turns the automatic update on. Off by default: the operator opts in.
+	Auto bool `yaml:"auto"`
+	// Every is how often to look for a newer release. Default 6h, at least 5m.
+	Every time.Duration `yaml:"every"`
+	// Pin, when set, is the one release the node runs (pao-vMAJOR.MINOR.PATCH):
+	// it updates to the pin when that is newer than what runs and never past
+	// it. Empty follows the latest release.
+	Pin string `yaml:"pin"`
+}
+
+// The self-update defaults and floor.
+const (
+	DefaultSelfUpdateEvery = 6 * time.Hour
+	MinSelfUpdateEvery     = 5 * time.Minute
+)
 
 // The budget defaults.
 const (
@@ -1544,6 +1569,15 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	}
 	if o.Budget.NotifyAfter < 0 {
 		return nil, fmt.Errorf("%s: budget.notify_after must be positive", path)
+	}
+	if o.SelfUpdate.Every == 0 {
+		o.SelfUpdate.Every = DefaultSelfUpdateEvery
+	}
+	if o.SelfUpdate.Every < MinSelfUpdateEvery {
+		return nil, fmt.Errorf("%s: self_update.every must be at least %s", path, MinSelfUpdateEvery)
+	}
+	if p := o.SelfUpdate.Pin; p != "" && !update.ValidTag(p) {
+		return nil, fmt.Errorf("%s: self_update.pin %q is not a pao release tag (pao-vMAJOR.MINOR.PATCH)", path, p)
 	}
 
 	dir := o.ProfilesDir

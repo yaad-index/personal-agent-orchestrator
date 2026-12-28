@@ -25,6 +25,12 @@ const (
 	maxBinary   = 256 << 20
 )
 
+// ErrChecksum marks a download that does not match its release's SHA256SUMS.
+var ErrChecksum = errors.New("checksum mismatch")
+
+// ValidTag reports whether tag names a pao release (pao-vMAJOR.MINOR.PATCH).
+func ValidTag(tag string) bool { return releaseTag.MatchString(tag) }
+
 var releaseTag = regexp.MustCompile(`^pao-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 func assetName(tag, platform, arch string) (string, error) {
@@ -104,7 +110,7 @@ func download(ctx context.Context, client *http.Client, tag, path string, mode o
 	h := sha256.New()
 	err = fetch(ctx, client, base+asset, io.MultiWriter(f, h), maxBinary)
 	if err == nil && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want) {
-		err = fmt.Errorf("checksum mismatch for %s", asset)
+		err = fmt.Errorf("%w for %s", ErrChecksum, asset)
 	}
 	if err == nil {
 		err = f.Chmod(mode)
