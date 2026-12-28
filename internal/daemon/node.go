@@ -30,7 +30,7 @@ import (
 
 // nodeInfo is what the node is and the agents it holds, for the management
 // UI's node page.
-func (nb nodeBackends) nodeInfo(node string, reg *registry.Registry, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds) func() local.NodeJSON {
+func (nb nodeBackends) nodeInfo(node string, reg *registry.Registry, store *task.Store, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds) func() local.NodeJSON {
 	build := buildRevision()
 	return func() local.NodeJSON {
 		now, th := time.Now(), cmp.Or(thresholdsOf(thresholds), registry.DefaultThresholds)
@@ -61,8 +61,38 @@ func (nb nodeBackends) nodeInfo(node string, reg *registry.Registry, mode func(s
 			}
 			out.Agents = append(out.Agents, na)
 		}
+		attachCurrentTasks(out.Agents, store)
 		slices.SortFunc(out.Agents, func(x, y local.NodeAgentJSON) int { return strings.Compare(x.Name, y.Name) })
 		return out
+	}
+}
+
+// attachCurrentTasks reads the open queue once for the whole overview.
+func attachCurrentTasks(agents []local.NodeAgentJSON, store *task.Store) {
+	running := make(map[string]*local.NodeAgentJSON)
+	for i := range agents {
+		a := &agents[i]
+		if a.State == core.Running.String() {
+			running[a.Name] = a
+		}
+	}
+	if len(running) == 0 {
+		return
+	}
+	entries, err := store.In(task.FolderOpen)
+	if err != nil {
+		slog.Warn("agent overview: some tasks could not be read", "error", err)
+	}
+	for _, entry := range entries {
+		t := entry.Task
+		a := running[t.Assignee]
+		if a == nil || t.Released || t.Removed {
+			continue
+		}
+		switch t.Status {
+		case task.Assigned, task.Running, task.Blocked:
+			a.CurrentTask = &local.AgentTaskJSON{ID: t.ID, Title: t.Title, Status: string(t.Status)}
+		}
 	}
 }
 

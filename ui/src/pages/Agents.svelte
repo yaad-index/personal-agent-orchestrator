@@ -426,6 +426,12 @@
                 </div>
               </div>
             {/if}
+            {#if a.current_task}
+              <div class="mt-auto border-t border-base-300 pt-3">
+                <div class="text-xs opacity-70">Current task · {a.current_task.status}</div>
+                <a class="d-link wrap-anywhere font-medium" href={"#/tasks/" + encodeURIComponent(a.current_task.id)}>{a.current_task.title}</a>
+              </div>
+            {/if}
           </div>
         </li>
       {/each}

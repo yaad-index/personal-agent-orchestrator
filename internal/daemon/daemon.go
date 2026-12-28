@@ -1207,7 +1207,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
 		// The docs embedded in the binary, at /docs: the pages of the running version.
 		local.WithMount(docsite.Prefix, docsHandler),
-		local.WithNode(lifeOps.withStarts(nb.nodeInfo(cfg.Orchestrator.Node, reg, modes, defaultTools, mgr.Thresholds)))}, localOpts...)...)
+		local.WithNode(lifeOps.withStarts(nb.nodeInfo(cfg.Orchestrator.Node, reg, tasks.Store, modes, defaultTools, mgr.Thresholds)))}, localOpts...)...)
 	if err != nil {
 		return err
 	}

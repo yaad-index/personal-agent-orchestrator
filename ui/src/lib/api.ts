@@ -49,6 +49,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export interface Agent {
+  current_task?: { id: string; title: string; status: string };
   profile?: string;
   name: string;
   // The backend's sign-in guidance for this agent on the local node.
