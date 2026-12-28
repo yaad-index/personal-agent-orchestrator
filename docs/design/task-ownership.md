@@ -49,9 +49,22 @@ the internal store as well, so that both sources follow one rule.
   today's tasks simply became `person:<user>`, every such task would pause.
 - **Visibility** (`Service.readable`) follows the owner, the assignee and the
   task-admin tag.
+- **`Maker` does not mean "whose grants authorize".** On the ADR-0073 paths
+  an agent only asks; the operator lends the act by answering at the gate.
+  `CreateForOperator` (`internal/task/foroperator.go`) checks the task's tags
+  against the operator, not the agent, so a task-admin agent can make an
+  operator task carrying a tag it does not hold itself
+  (`internal/task/foroperator_test.go`, where `boss` makes a task tagged `r`
+  without holding `r`). Its `Maker` names the agent that asked, and the tag
+  check at dispatch still runs against `Owner`, the operator.
 - **Triggers** are owned by the subject that set them (`engine.go`,
   `t.Owner = who.String()`). In practice that is the operator, and a firing
-  copies the trigger's owner onto the task.
+  copies the trigger's owner onto the task. A task-admin agent may also ask
+  to fire an operator trigger (`FireForOperator`,
+  `internal/trigger/foroperator.go`). That firing passes the asking agent to
+  `fireLocked`, which copies it into the task's `Maker`, while the task's owner
+  and its tag check are still the trigger's owner. The agent that fires a
+  trigger can differ from the subject that set it.
 
 ## Proposed model
 
@@ -64,19 +77,35 @@ the internal store as well, so that both sources follow one rule.
 - An owner is always one of these two kinds of subject. `Task.Validate` would
   refuse an owner of the form `agent:` once migration has run.
 
-### Who made it, who owns it, who runs it
+### Who asked, whose grants, who owns it, who runs it
 
-A task keeps three separate fields:
+Who requested a task and whose grants authorize it are different questions.
+They have the same answer when an agent makes a task on its own, and different
+answers on the ADR-0073 paths, where an agent asks and the operator lends the
+act. The model keeps them in separate fields:
 
 | Field | Holds | Set by |
 |---|---|---|
 | `Owner` | the user (`operator` or `person:<n>`) | the path the task was created on, then never changed |
-| `Maker` | the agent that created it, where an agent did | `Service.Create` for every task an agent creates, not only operator tasks |
+| `Maker` | the agent that requested it, where an agent did | every path an agent creates a task on, including a trigger an agent fires; a record of who asked, never used for authorization |
+| `Grantor` (new) | the subject whose grants authorize the task's tags: `operator` or `agent:<n>` | the path the task was created on, then never changed |
 | `Assignee` | the agent running it | the dispatcher |
 
-Today `Maker` is filled in only for `create_operator_task`. Under this model it
-is filled in for every task an agent creates, so the record still shows which
-agent made the task after ownership has moved to its user.
+`Grantor` is set per path:
+
+| Path | `Owner` | `Maker` | `Grantor` |
+|---|---|---|---|
+| The operator creates a task | `operator` | empty | `operator` |
+| An agent creates a task (`Service.Create`) | `user(agent)` | the agent | the agent |
+| A task-admin agent asks for an operator task (`create_operator_task`, ADR-0073) | `operator` | the agent | `operator`, lent at the gate |
+| A trigger fires (schedule, call, or the operator firing it) | the trigger's owner | the trigger's `Maker`, if any | the trigger's `Grantor` |
+| A task-admin agent asks to fire an operator trigger (`FireForOperator`) | the trigger's owner | the firing agent | the trigger's `Grantor`, lent at the gate |
+
+Today `Maker` is filled in only on the ADR-0073 paths and for an agent firing
+an operator trigger. Under this model it is filled in for every task an agent
+creates, so the record still shows which agent asked after ownership has moved
+to its user. Because `Maker` only records who asked, filling it in more widely
+changes no authorization.
 
 ### Holding
 
@@ -87,10 +116,17 @@ the check has to keep the creating agent's bound. Proposed:
 - **When a task is created**, the creating subject must hold every tag on it,
   as it must today: the agent, or the operator. A task an agent makes can carry
   only tags that agent could give, even though its user owns it.
+  On the ADR-0073 paths the subject checked is the operator, as today: the
+  agent only asks, and the operator's answer at the gate is what lends the
+  tags.
 - **For later checks** (dispatch, each one-off call, resume), the check uses
-  `Maker` when the task has one and `Owner` when it does not. This keeps the
-  re-check pao makes today, so an agent that loses a tag still pauses the tasks
-  it made, without asking "what does a person hold?".
+  `Grantor`, never `Maker`. This keeps the re-check pao makes today for each
+  path. An agent that loses a tag still pauses the tasks it made on its own
+  (`Grantor` is that agent). An operator task a task-admin agent asked for
+  keeps the operator's authorization (`Grantor` is `operator`), so a task like
+  the one in `foroperator_test.go`, tagged `r` and asked for by an agent
+  without `r`, still dispatches. No check needs to ask "what does a person
+  hold?".
 - **A person who creates a task directly** (once a person can create one
   without going through an agent, see #530) holds what the operator's grants
   give that person. Defining this is the new decision for the ADR. Until it
@@ -98,7 +134,8 @@ the check has to keep the creating agent's bound. Proposed:
 
 The result: ownership decides whose work a task is, meaning visibility, who is
 told and which agents may run it. Holding keeps deciding what a task can do, and
-stays tied to the agent that asked for it.
+stays tied to the subject whose grants authorized it: the agent that made it on
+its own, or the operator who lent an act at the gate.
 
 ### Agents run their user's work
 
@@ -111,9 +148,24 @@ dispatcher's candidate filter.
 
 A trigger names the user its tasks belong to: an `owner:` field in its YAML,
 defaulting to the subject that set it, which is resolved to a user the same way
-a task's owner is. When a trigger set by an agent fires, its tasks belong to the
-agent's user and record the agent as `Maker`. The checks at set time and at
-each firing then use the same rule as tasks above.
+a task's owner is. A trigger carries `Maker` and `Grantor` with the same meaning
+as a task's, set when the trigger is written:
+
+- An agent that sets a trigger on its own is its `Maker` and its `Grantor`; the
+  trigger's tasks belong to the agent's user.
+- A task-admin agent that asks for an operator trigger (ADR-0073) is its
+  `Maker`; its `Grantor` is `operator`, lent at the gate.
+
+A firing authorizes the task with the trigger's `Grantor`, whoever caused the
+firing. When an agent asks to fire a trigger it did not set (`FireForOperator`),
+the requester and the trigger's creator differ: the task's `Maker` is the
+firing agent, because that is who asked for this task, and its `Grantor` and
+`Owner` are the trigger's, because the gate approved firing that trigger as
+written, not lending the firing agent anything. The extra check pao makes
+today for an agent-made or agent-fired trigger (`checkAgentTrigger`, which
+keeps node management tags off delegated operator work) stays, and runs
+against the trigger's tags as it does now. The checks at set time and at each
+firing otherwise use the same rule as tasks above.
 
 ### Access
 
@@ -133,15 +185,23 @@ The task store keeps one file per task in its folders (open, archive,
 templates, recurring; `internal/task/store.go`), so migration is a single
 rewrite pass of the kind `internal/migrate` already runs:
 
-1. For each task whose owner is `agent:<n>`, set `Maker` to `agent:<n>` (unless
-   it already has one) and set `Owner` to the user of `<n>`.
-2. When `<n>` no longer exists, or was a temporary agent that has ended, the
+1. Every task gets `Grantor` set to its current `Owner`, the subject today's
+   check already uses. For an operator task made through `create_operator_task`
+   or an agent-fired operator trigger, that is `operator`, so its `Maker` stays
+   a record of who asked and its authorization is unchanged.
+2. For each task whose owner is `agent:<n>`, set `Maker` to `agent:<n>` (unless
+   it already has one) and set `Owner` to the user of `<n>`. Its `Grantor`
+   stays `agent:<n>` from step 1.
+3. When `<n>` no longer exists, or was a temporary agent that has ended, the
    task's user cannot be recovered. Such a task goes to the node owner
-   (`operator`) and its log records the reassignment.
-3. Triggers owned by `agent:<n>` are rewritten in the same way.
+   (`operator`) and its log records the reassignment. Its `Grantor` stays
+   `agent:<n>`, so it pauses at its next check rather than gaining the
+   operator's tags.
+4. Triggers are rewritten in the same way: `Grantor` from the current owner,
+   then an `agent:<n>` owner moved to its user.
 
 After the rewrite, `Validate` refuses agent owners, so nothing can bring one
-back.
+back, and refuses a task or trigger without a `Grantor`.
 
 ## Relation to #807
 
