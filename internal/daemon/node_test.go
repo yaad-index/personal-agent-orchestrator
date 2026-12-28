@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
 func TestAWaitingQuestionIsListedUntilTheOperatorAnswersIt(t *testing.T) {
@@ -151,4 +152,27 @@ func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
 	assert.False(t, by["alice"].Declared, "an owner tag defined nowhere is listed, empty")
 	assert.Equal(t, []string{"a"}, by["alice"].Agents)
 	assert.Equal(t, []local.TaskRefJSON{{ID: created.ID, Title: "Switch off"}}, by["temp"].Tasks, "an open task needing it")
+}
+
+func TestAgentOverviewCurrentTask(t *testing.T) {
+	store := &task.Store{Root: t.TempDir()}
+	job := task.Task{ID: "t-20300101-000000-000001", Title: "Check inventory", Description: "Count items", Done: "Count recorded", Tags: []string{"team"}, Owner: "operator", Assignee: "worker"}
+	overview := func(state string) *local.AgentTaskJSON {
+		require.NoError(t, store.Put(task.FolderOpen, job))
+		agents := []local.NodeAgentJSON{{Name: "idle", State: "running"}, {Name: "worker", State: state}}
+		attachCurrentTasks(agents, store)
+		assert.Nil(t, agents[0].CurrentTask)
+		return agents[1].CurrentTask
+	}
+	for _, status := range []task.Status{task.Assigned, task.Running, task.Blocked} {
+		job.Status = status
+		assert.Equal(t, &local.AgentTaskJSON{ID: job.ID, Title: job.Title, Status: string(status)}, overview("running"))
+		assert.Nil(t, overview("stopped"))
+	}
+	for _, status := range []task.Status{task.Paused, task.Done, task.Canceled, task.Failed} {
+		job.Status = status
+		assert.Nil(t, overview("running"))
+	}
+	job.Status, job.OneOff, job.Released = task.Running, true, true
+	assert.Nil(t, overview("running"))
 }

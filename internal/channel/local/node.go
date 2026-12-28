@@ -13,9 +13,17 @@ type NodeJSON struct {
 	Agents []NodeAgentJSON `json:"agents"`
 }
 
+// AgentTaskJSON identifies the current task without its description or log.
+type AgentTaskJSON struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
 // NodeAgentJSON is one of the node's agents.
 type NodeAgentJSON struct {
-	Profile string `json:"profile,omitempty"`
+	CurrentTask *AgentTaskJSON `json:"current_task,omitempty"`
+	Profile     string         `json:"profile,omitempty"`
 	// Workdir is the absolute working directory of a local configured agent.
 	Workdir    string   `json:"workdir,omitempty"`
 	LoginIssue string   `json:"login_issue,omitempty"`
