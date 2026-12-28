@@ -145,7 +145,7 @@ func (s *Server) registerTriggers(mux *http.ServeMux) {
 			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("a payload is at most %d bytes", trigger.MaxPayload))
 			return
 		}
-		t, err := s.triggers.Call(r.Context(), r.PathValue("name"), key, trigger.FireInput{Title: r.URL.Query().Get("title"), Payload: string(body)})
+		t, err := s.triggers.Call(r.Context(), r.PathValue("name"), key, trigger.FireInput{Target: r.URL.Query().Get("target"), Title: r.URL.Query().Get("title"), Payload: string(body)})
 		if errors.Is(err, trigger.ErrBadKey) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeError(w, http.StatusUnauthorized, "unauthorized")

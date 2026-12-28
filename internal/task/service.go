@@ -101,8 +101,10 @@ type New struct {
 	Tags          []string
 	Parent        string
 	// Trigger names the trigger whose firing makes the task (ADR-0060).
-	Trigger     string
-	Attachments Attachments
+	Trigger         string
+	TriggerTarget   string
+	AllowDuplicates bool
+	Attachments     Attachments
 	// StillAsk keeps the run's every call going to the gate.
 	StillAsk bool
 	// Priority is the task's priority; empty is the node's default.
@@ -138,7 +140,7 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	t := Task{
 		ID: id, Title: n.title(), Description: n.Description, Done: n.Done, How: n.How,
-		Profile: n.Profile, Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, Attachments: n.Attachments, StillAsk: n.StillAsk,
+		Profile: n.Profile, Tags: n.Tags, Owner: who.String(), Maker: n.Maker, Parent: n.Parent, Trigger: n.Trigger, TriggerTarget: n.TriggerTarget, Attachments: n.Attachments, StillAsk: n.StillAsk,
 		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, AwaitsAcceptance: n.Unaccepted && who.Kind == access.KindOperator,
 		Status: n.status(), Created: at, Updated: at,
 		Priority: n.Priority, OutputChannel: n.OutputChannel,
@@ -194,8 +196,13 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	if t.Unaccepted {
 		t.add(LogEntry{At: at, By: Pao, Kind: EntryLog, Text: fmt.Sprintf("standing authorization off: trigger %s, which fired it, is not accepted; it is not dispatched until the operator accepts the task as it stands, or rejects it", t.Trigger)})
 	}
-	if err := s.Store.Put(FolderOpen, t); err != nil {
+	existing, err := s.Store.create(t, n.AllowDuplicates)
+	if err != nil {
 		return Task{}, err
+	}
+	if existing != "" {
+		// A firing grants no access to the prior task's contents.
+		return Task{ID: existing, Duplicate: true}, nil
 	}
 	s.changed()
 	return t, nil

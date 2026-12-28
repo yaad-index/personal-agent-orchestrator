@@ -585,6 +585,7 @@ export interface Signal {
 }
 
 export interface TriggerTask {
+  allow_duplicates?: boolean;
   title: string;
   description: string;
   done: string;
@@ -631,7 +632,7 @@ export const getTrigger = (name: string) => call<Trigger>("GET", `/v1/triggers/$
 export const setTrigger = (t: Trigger) => call<SetTrigger>("PUT", `/v1/triggers/${encodeURIComponent(t.name)}`, t);
 export const removeTrigger = (name: string) => call<void>("DELETE", `/v1/triggers/${encodeURIComponent(name)}`);
 export const fireTrigger = (name: string, payload: string) =>
-  call<Task>("POST", `/v1/triggers/${encodeURIComponent(name)}/fire`, { payload });
+  call<Task & { duplicate?: boolean }>("POST", `/v1/triggers/${encodeURIComponent(name)}/fire`, { payload });
 export const resumeTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/resume`);
 export const acceptTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/accept`);
 export const unscheduleTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/unschedule`);

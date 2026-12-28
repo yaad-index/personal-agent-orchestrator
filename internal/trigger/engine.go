@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -46,8 +48,8 @@ type Tasks interface {
 // Engine fires triggers: their schedules on each pass, and a manual signal when
 // asked. It holds one lock over every change to a trigger, so two signals for
 // one trigger, from the schedule and by hand or any two at once, are taken one
-// after the other. Every firing makes its task, even while an earlier one is not
-// over; dispatch runs a trigger's tasks one at a time, in the order made
+// after the other. Repeated targets reuse the active task by default.
+// Dispatch runs distinct tasks one at a time, in the order made
 // (ADR-0126 point 5).
 type Engine struct {
 	Store *Store
@@ -122,12 +124,13 @@ func (e *Engine) Pass(ctx context.Context) {
 
 // FireInput supplies data for one firing. An empty title uses the template title.
 type FireInput struct {
+	Target  string `json:"target,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Payload string `json:"payload,omitempty"`
 }
 
 // Fire fires a trigger by a manual signal, the operator's (ADR-0060 point 2),
-// and returns the task it created.
+// and returns the new task or the ID of an active duplicate.
 func (e *Engine) Fire(ctx context.Context, name string, in FireInput) (task.Task, error) {
 	return e.fire(ctx, name, SignalManual, in, time.Time{})
 }
@@ -152,7 +155,7 @@ func (e *Engine) fire(ctx context.Context, name, kind string, in FireInput, sche
 		}
 		scheduled = at
 	}
-	return e.fireLocked(ctx, t, firing{kind: kind, payload: in.Payload, title: in.Title, scheduled: scheduled})
+	return e.fireLocked(ctx, t, firing{kind: kind, payload: in.Payload, title: in.Title, target: in.Target, scheduled: scheduled})
 }
 
 // FireCall fires a call trigger by an HTTP call that carries its key (ADR-0060
@@ -172,11 +175,12 @@ func (e *Engine) FireCall(ctx context.Context, name, key string, in FireInput) (
 	if !keyMatches(hash, key) || hash == noKey {
 		return task.Task{}, ErrBadKey
 	}
-	return e.fireLocked(ctx, t, firing{kind: SignalCall, payload: in.Payload, title: in.Title})
+	return e.fireLocked(ctx, t, firing{kind: SignalCall, payload: in.Payload, title: in.Title, target: in.Target})
 }
 
 // firing is one signal a trigger is fired by.
 type firing struct {
+	target  string
 	kind    string
 	payload string
 	title   string
@@ -234,9 +238,15 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		// A task is as accepted as the trigger that fired it (ADR-0073 point 5).
 		Maker: f.maker, Unaccepted: t.Unaccepted,
 	}
+	n.TriggerTarget = f.targetDigest()
+	n.AllowDuplicates = t.Task.AllowDuplicates
 	made, err := e.Tasks.Create(ctx, owner, n)
 	if err != nil {
 		return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
+	}
+	if made.Duplicate {
+		t.add(Entry{At: now, Text: "skipped duplicate " + kind + " signal" + f.from() + ": target already has task " + made.ID})
+		return made, e.Store.Put(t)
 	}
 	t.Fired, t.LastTask = now, made.ID
 	t.add(Entry{At: now, Text: "fired by a " + kind + " signal" + f.from(), Task: made.ID})
@@ -244,6 +254,28 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		return made, fmt.Errorf("task %s was created, but the trigger could not record it: %w", made.ID, err)
 	}
 	return made, nil
+}
+
+// Links to individual comments on the same pull request or issue share a target.
+var itemURL = regexp.MustCompile(`(?i)^(https?://[^/\s]+/[^/\s]+/[^/\s]+/(?:pull|issues)/[0-9]+)/?(?:[?#].*)?$`)
+
+// A sender can identify the target separately when each event has different
+// text. Without a target, a bare schedule tick or button press stands alone.
+func (f firing) targetDigest() string {
+	target := strings.TrimSpace(f.target)
+	if target == "" {
+		target = strings.TrimSpace(f.payload)
+		if target == "" {
+			target = strings.TrimSpace(f.title)
+		}
+		if match := itemURL.FindStringSubmatch(target); match != nil {
+			target = strings.ToLower(match[1])
+		}
+	}
+	if target == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(target)))
 }
 
 // from names the agent whose asking fired a trigger, and how the gate let it

@@ -38,6 +38,7 @@
   let profile = $state("");
   let how = $state("");
   let stillAsk = $state(false);
+  let allowDuplicates = $state(false);
   let tools = $state("");
   let scripts = $state("");
   let secret = $state("");
@@ -101,6 +102,7 @@
       profile = t.task?.profile ?? "";
       how = t.task?.how ?? "";
       stillAsk = t.task?.still_ask ?? false;
+      allowDuplicates = t.task?.allow_duplicates ?? false;
       tools = (t.task?.attachments?.tools ?? []).join(", ");
       scripts = (t.task?.attachments?.scripts ?? []).join(", ");
       secret = t.task?.attachments?.secret ?? "";
@@ -129,6 +131,7 @@
       profile = t.profile ?? "";
       how = t.how ?? "";
       stillAsk = t.still_ask ?? false;
+      allowDuplicates = false;
       tools = (t.attachments?.tools ?? []).join(", ");
       scripts = (t.attachments?.scripts ?? []).join(", ");
       secret = t.attachments?.secret ?? "";
@@ -179,6 +182,7 @@
             ? attachments
             : undefined,
         still_ask: stillAsk || undefined,
+        allow_duplicates: allowDuplicates || undefined,
         priority: priority || undefined,
       };
     }
@@ -285,6 +289,7 @@
               <TagPicker bind:value={tags} id="g-tags" mode="held" legend="Task tags" {onLost} />
             </div>
             <label class="mt-3 flex items-center gap-2 text-sm"><input class="d-checkbox d-checkbox-sm" type="checkbox" bind:checked={stillAsk} /> Ask me before every action of its tasks, even where they could go ahead on their own</label>
+            <label class="mt-3 flex items-center gap-2 text-sm"><input class="d-checkbox d-checkbox-sm" type="checkbox" bind:checked={allowDuplicates} /> Allow multiple active tasks for the same target</label>
             <details class="d-collapse d-collapse-arrow mt-3 border border-base-300" bind:open={more}>
               <summary class="d-collapse-title text-sm font-medium">More options</summary>
               <div class="d-collapse-content flex flex-col gap-1">

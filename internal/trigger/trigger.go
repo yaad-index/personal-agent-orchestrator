@@ -73,13 +73,14 @@ type Signal struct {
 
 // Spec is the task a trigger fires, defined inline (ADR-0060 point 1).
 type Spec struct {
-	Title       string           `yaml:"title" json:"title"`
-	Description string           `yaml:"description" json:"description"`
-	Done        string           `yaml:"done" json:"done"`
-	How         string           `yaml:"how,omitempty" json:"how,omitempty"`
-	Profile     string           `yaml:"profile,omitempty" json:"profile,omitempty"`
-	Tags        []string         `yaml:"tags" json:"tags"`
-	Attachments task.Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
+	AllowDuplicates bool             `yaml:"allow_duplicates,omitempty" json:"allow_duplicates,omitempty"`
+	Title           string           `yaml:"title" json:"title"`
+	Description     string           `yaml:"description" json:"description"`
+	Done            string           `yaml:"done" json:"done"`
+	How             string           `yaml:"how,omitempty" json:"how,omitempty"`
+	Profile         string           `yaml:"profile,omitempty" json:"profile,omitempty"`
+	Tags            []string         `yaml:"tags" json:"tags"`
+	Attachments     task.Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
 	// StillAsk keeps the calls of each task it fires going to the gate
 	// (ADR-0062 point 9).
 	StillAsk bool `yaml:"still_ask,omitempty" json:"still_ask,omitempty"`
@@ -185,7 +186,7 @@ func (t Trigger) Validate() error {
 
 func (s Spec) isZero() bool {
 	return s.Profile == "" && s.Title == "" && s.Description == "" && s.Done == "" && s.How == "" && len(s.Tags) == 0 &&
-		len(s.Attachments.Tools) == 0 && len(s.Attachments.Scripts) == 0 && s.Attachments.Secret == "" && !s.StillAsk
+		len(s.Attachments.Tools) == 0 && len(s.Attachments.Scripts) == 0 && s.Attachments.Secret == "" && !s.StillAsk && !s.AllowDuplicates
 }
 
 // Scheduled reports whether the signal carries a schedule: every, daily or

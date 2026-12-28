@@ -220,3 +220,36 @@ func TestRemovingAScheduleThroughTheLocalAPIKeepsItUnaccepted(t *testing.T) {
 	_, err = client.UnscheduleTrigger(context.Background(), "sweep")
 	assert.ErrorContains(t, err, "400:")
 }
+
+func TestRepeatedCallReturnsTheActiveTaskForItsTarget(t *testing.T) {
+	store := &task.Store{Root: t.TempDir()}
+	engine := &trigger.Engine{Tasks: &task.Service{Store: store}, Store: &trigger.Store{Dir: t.TempDir()}}
+	srv, err := local.New(nil, "token", local.WithTriggers(triggersAPI{e: engine}))
+	require.NoError(t, err)
+	server := httptest.NewServer(srv.Handler())
+	defer server.Close()
+	client := &local.Client{URL: server.URL, Token: "token"}
+	tr := manualTrigger("updates", "team")
+	tr.Signal.Kind = trigger.SignalCall
+	set, err := client.SetTrigger(t.Context(), tr)
+	require.NoError(t, err)
+	call := func(target, payload string) string {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/v1/signal/updates?target="+target, strings.NewReader(payload))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+set.Key)
+		res, err := server.Client().Do(req)
+		require.NoError(t, err)
+		defer func() { _ = res.Body.Close() }()
+		require.Equal(t, http.StatusAccepted, res.StatusCode)
+		var got local.CalledJSON
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
+		require.NotEmpty(t, got.Task)
+		return got.Task
+	}
+	first := call("item-1", "first")
+	assert.Equal(t, first, call("item-1", "changed"))
+	assert.NotEqual(t, first, call("item-2", "first"))
+	entries, err := store.In(task.FolderOpen)
+	require.NoError(t, err)
+	assert.Len(t, entries, 2)
+}
