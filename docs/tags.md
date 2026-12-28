@@ -564,6 +564,10 @@ updates follow. It reads a handed-back update from the state directory of the
 node that kept it, even when a restart moved the node to another one. The
 outcome is likewise written to the state directory of the build that comes up,
 and the record in the old one is removed, so an update whose restart moves the
-state directory is still reported once. A migration an update runs may
+state directory is still reported once. An update that fails before any build
+starts (its download, say) starts the build in place under the supervisor
+before the outcome is written, so it too lands where that build reads it. Two
+state directory paths that reach the same directory, through a symbolic link,
+say, are one record, which is kept. A migration an update runs may
 change only the configuration file; one that changes more is a command you run
 by hand, as `pao config migrate-profiles` is.
