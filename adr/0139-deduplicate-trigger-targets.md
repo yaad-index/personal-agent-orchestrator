@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 
-**Supersedes:** ADR-0126, retaining all its decisions with one exception to points 1 and 5 for repeated signals (#906).
+**Supersedes:** ADR-0126 in full. Points 1 and 5 change how repeated signals create and queue work (#906). Points 2–4, 6 and 7 and the deferred decisions carry forward unchanged.
 
 ## Context
 
@@ -10,9 +10,23 @@ Several events can ask for the same work on one item. Serial dispatch still leav
 
 ## Decision
 
-After the usual firing and creation checks, reuse the active task ID for the same owner, trigger name and target. Record the skip on the trigger. Keep the existing task and its payload unchanged. A terminal task releases the target. Store a target digest with each participating task and check the open queue under the same lock as insertion.
+1. **Create one task per active target by default.** A trigger defines its name, owner, signal and task. After the usual firing and creation checks, a new target creates an ordinary open task owned by the trigger's owner and linked to the trigger. Dispatch chooses the agent by tag. If the same owner and trigger already have a non-terminal task for that target, return only its ID and a duplicate indication where supported. Log the skip on the trigger and preserve the original task and payload.
 
-Prefer a sender-supplied target. Otherwise use the signal payload, falling back to the firing's title override. Recognize links to comments on one pull request or issue as the same item. Bare schedule ticks and manual starts with no target remain independent. A template can allow duplicates. Reminders, authorization, dispatch order and parking retain their existing behavior.
+   Use the sender's target when supplied. Otherwise use the trimmed signal payload, falling back to the firing's title override. A pull request or issue URL on its own identifies the item across query strings and comment fragments. Store a target digest with the task so that edits and restarts preserve the match. Bare schedule ticks and manual starts without a target remain independent.
+
+2. **Signal sources remain pluggable.** Keep ADR-0126 point 2, including scheduled, manual and authenticated call signals.
+
+3. **Check authority at each step.** Keep point 3, including the owner's tag checks at creation, firing and dispatch.
+
+4. **Pause and report lost authority.** Keep point 4, including explicit resumption and the record of skipped firings.
+
+5. **Queue distinct work and skip active duplicates.** Check the open queue and insert under the same store lock. Open, assigned, running, blocked and paused tasks retain their targets, even when parked. Done, failed and canceled tasks release them. Setting `task.allow_duplicates: true` permits each signal to create a task for the same target. This changes admission only.
+
+   Each trigger still gives one task the turn at a time. An outstanding question parks the task and releases its turn. Answering lets it continue alongside the next task. Keep the existing question timeouts, exclusive folder constraints, notifications and take-back rules for unresponsive one-offs, including failure after three attempts.
+
+6. **Reminders remain independent.** Keep point 6. Each reminder sends its message without creating a task.
+
+7. **Keep trigger definitions local.** Keep point 7. The trigger store, inline task definitions and dispatch responsibilities stay unchanged.
 
 ## Consequences
 
