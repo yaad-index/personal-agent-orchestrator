@@ -143,6 +143,8 @@ A node whose `profiles_dir` still holds a profile written the old way, an agent 
 
 ## Agents in the UI
 
+To launch a temporary agent, expand **Start an agent** on the **Agents** page and select a runtime profile.
+
 The **Agents** page and `GET /v1/node` report activity for configured and temporary agents. A running agent starts **active**. Without a delivered message it becomes **unused** after `temp.unused_after` (10 minutes by default), even if it writes output. Once it receives a message, it becomes **idle** after `temp.idle_after` (30 minutes by default) without a delivery or output. Either event makes an idle agent active again. A stopped agent always shows **stopped**.
 
 The `flag` field gives this status. `last_activity` records the latest delivery or output, using startup as the initial time when a running agent has no recorded activity. A stopped agent with no recorded activity has no timestamp. A new configured run starts a fresh unused interval. For a configured session taken back after pao restarts, prior deliveries are unknown. It can become idle based on the last transcript write, or the time pao took it back if no write is available. It never shows unused. These flags never probe or stop an agent.
