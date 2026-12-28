@@ -5,6 +5,21 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.37.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.36.0...pao-v0.37.0) (2026-12-28)
+
+
+### Features
+
+* **trigger:** one template type, run by hand, by call or on a schedule ([#961](https://github.com/yaad-index/personal-agent-orchestrator/issues/961)) ([1ac1485](https://github.com/yaad-index/personal-agent-orchestrator/commit/1ac1485c184f8754de3f7080597cfe8718123cc6))
+* **trigger:** skip duplicate tasks for active template targets ([#966](https://github.com/yaad-index/personal-agent-orchestrator/issues/966)) ([09b58ca](https://github.com/yaad-index/personal-agent-orchestrator/commit/09b58ca1d0db58078f5312615e0e371d2a6416af))
+* **update:** check and install node releases from Advanced ([#959](https://github.com/yaad-index/personal-agent-orchestrator/issues/959)) ([4aba329](https://github.com/yaad-index/personal-agent-orchestrator/commit/4aba329eea3f014421296d7828dd6997ab6c4a42))
+
+
+### Bug Fixes
+
+* **channels:** persist paired agent assignments and restore managed output routes ([#962](https://github.com/yaad-index/personal-agent-orchestrator/issues/962)) ([79c3301](https://github.com/yaad-index/personal-agent-orchestrator/commit/79c3301540d5040ab8d92b23c5d40affcf0b3913))
+* **codex:** allow workspace edits in confined launch profiles ([#965](https://github.com/yaad-index/personal-agent-orchestrator/issues/965)) ([d788d82](https://github.com/yaad-index/personal-agent-orchestrator/commit/d788d82c45ded0c60862317157469f8797680ea4))
+
 ## [0.36.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.35.0...pao-v0.36.0) (2026-12-28)
 
 
