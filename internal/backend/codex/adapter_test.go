@@ -518,5 +518,15 @@ func TestShellProxyPolicy(t *testing.T) {
 			require.Contains(t, string(cfg), `"`+path+`" = "read"`)
 		}
 		require.NotContains(t, start.Command+string(cfg), "fixture-placeholder")
+		require.NotContains(t, string(cfg), "allow_local_binding")
+		l.Loopback = true
+		for _, unconfined := range []bool{false, true} {
+			p.Unconfined = unconfined
+			_, err = (Adapter{}).Command(p, l)
+			require.NoError(t, err)
+			cfg, err = os.ReadFile(filepath.Join(p.Transcript.Path, "live", "config.toml"))
+			require.NoError(t, err)
+			require.Equal(t, !unconfined, strings.Contains(string(cfg), "enabled = true\nallow_local_binding = true"))
+		}
 	}
 }

@@ -529,6 +529,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 		env = subscriptionEnv(t, p, providerKey, workspace, responses, modes)
 		if modes != nil {
 			l.ProxyEnv, l.ProxyFiles = modes.proxyEnv, modes.proxyFiles
+			l.Loopback = true
 		}
 		if rotation || scheduled {
 			refresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -620,6 +621,16 @@ class TestWork(unittest.TestCase):
 			}
 			if len(l.ProxyEnv) > 0 {
 				script += `        import urllib.request
+        import socket
+        for family, addr in [(socket.AF_INET, ("127.0.0.1", 0)), (socket.AF_INET6, ("::1", 0)), (socket.AF_UNIX, "test.sock")]:
+            with socket.socket(family) as server, socket.socket(family) as client:
+                server.bind(addr)
+                server.listen()
+                client.settimeout(3)
+                client.connect(server.getsockname())
+                with server.accept()[0] as peer:
+                    peer.sendall(b"x")
+                    self.assertEqual(client.recv(1), b"x")
         self.assertNotIn("UNRELATED_VALUE", os.environ)
         self.assertNotEqual(os.environ.get("GH_TOKEN"),"fixture-upstream")
         for key in ["HTTPS_PROXY","HTTP_PROXY","NO_PROXY","GH_TOKEN","SSL_CERT_FILE"]:

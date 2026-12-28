@@ -506,6 +506,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			l.Login = login
 			l.ProxyEnv, l.ProxyFiles = egressPl.ShellAccess(p)
+			l.Loopback = o.Loopback(p.Tags)
 			s, err := drivers.Command(p, l)
 			if err != nil {
 				return "", nil, err

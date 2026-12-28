@@ -295,6 +295,10 @@ wire_api = "responses"`, endpoint)
 				launch += " -c shell_environment_policy.inherit=core"
 			}
 			provider += fmt.Sprintf("\n[permissions.%s.network]\nenabled = %t", profile, network)
+			// Only the outer network namespace limits listeners to loopback.
+			if network && l.Loopback {
+				provider += "\nallow_local_binding = true"
+			}
 			launch += " -c default_permissions=" + profile + " -c features.shell_tool=true -c features.unified_exec_tty=false" +
 				" -c features.shell_snapshot=false -c features.shell_snapshot_v2=false" +
 				" -c allow_login_shell=false"
