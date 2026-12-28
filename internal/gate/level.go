@@ -68,6 +68,11 @@ type Group struct {
 	// Flagged are programs the group names only when they run with certain
 	// options.
 	Flagged []Flagged
+
+	// shipped marks a group as pao's own, as ShippedGroups gives it; a
+	// configured group, even one that replaces a shipped group by name,
+	// never carries it.
+	shipped bool
 }
 
 // Match is a tool, by name, and a regular expression over a call's canonical
@@ -110,11 +115,13 @@ func (m Match) matches(tool, input string) bool {
 
 // names reports whether the group names a call of tool with this input, by
 // the tool's name or by a match on its input. A node-admin read passes over
-// the node-admin group's own "pao.node_admin.*" pattern and only that: any
-// other pattern, a tool named in full, or a match on its input still names it.
+// the shipped node-admin group's own "pao.node_admin.*" pattern and only that:
+// a configured group, even one that replaces the shipped group by its name,
+// any other pattern, a tool named in full, or a match on its input still
+// names it.
 func (gr Group) names(tool, input string, nodeAdminRead bool) bool {
 	for _, p := range gr.Tools {
-		if nodeAdminRead && gr.Name == NodeAdminGroup && p == NodeAdminActions {
+		if nodeAdminRead && gr.shipped && gr.Name == NodeAdminGroup && p == NodeAdminActions {
 			continue
 		}
 		if anyMatch([]string{p}, tool) {
@@ -155,7 +162,7 @@ const NodeAdminGroup = "node-admin"
 // which the node's configuration may replace, move or empty (ADR-0106 points
 // 3 and 6).
 func ShippedGroups() []Group {
-	return []Group{
+	groups := []Group{
 		{Name: "disk-destructive", Level: Red,
 			Description: "Can erase a disk or a filesystem, or delete a whole tree of files, past undoing.",
 			Commands:    []string{"mkfs", "mkfs.*", "wipefs", "fdisk", "sfdisk", "parted", "dd"},
@@ -195,6 +202,10 @@ func ShippedGroups() []Group {
 			Description: "Sends a message on, or creates or changes a task, which another agent may then act on.",
 			Tools:       []string{"pao.route", "pao.create_task", "pao.promote_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.reject_task", "pao.release_task"}},
 	}
+	for i := range groups {
+		groups[i].shipped = true
+	}
+	return groups
 }
 
 // WithGroups is the shipped groups with configured merged onto them: a

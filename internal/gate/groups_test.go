@@ -290,3 +290,22 @@ func TestAConfiguredPatternOnNodeAdminReadsStillRaisesThem(t *testing.T) {
 	}
 	assert.NotEmpty(t, asker.asked())
 }
+
+// A configured group that replaces the shipped node-admin group by its name,
+// with the same pattern, is the operator's own rule: a read keeps raising it.
+func TestAConfiguredNodeAdminReplacementStillRaisesReads(t *testing.T) {
+	const read = "pao.node_admin.read_tag"
+	m := core.ModeAuto
+	g, _, asker := moded(t, "", &m)
+	require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: read, Risk: RiskRead}))
+	gr := Group{Name: NodeAdminGroup, Level: Red, Description: "reads and changes tags", Tools: []string{NodeAdminActions}}
+	g.Groups = WithGroups([]Group{gr})
+	r := req(read, `{"kind":"read_tag","name":"a"}`)
+	got, in := levelOf(t, g, r)
+	assert.Equal(t, Red, got, "the replacement keeps its hold on the read")
+	assert.Contains(t, in, NodeAdminGroup)
+	assert.Contains(t, g.described(r, mustAction(t, r)), "reads and changes tags")
+	d := g.Decide(context.Background(), r)
+	assert.False(t, d.Allow, "a red read is not run unasked: %+v", d)
+	assert.NotEmpty(t, asker.asked())
+}
