@@ -314,6 +314,15 @@ func SecretChange(name string, def any) Change {
 		if name == "" {
 			return errors.New("a secret needs a name")
 		}
+		// Replacing a marked entry could transfer the operator's mark to a
+		// different credential without touching mcp_bindable itself.
+		var o Orchestrator
+		if err := decodeStrict("pao.yaml", m.current(), &o); err != nil {
+			return err
+		}
+		if slices.Contains(o.MCPBindable.Secrets, name) {
+			return fmt.Errorf("secret %q is marked bindable to MCP servers; only the operator may change it", name)
+		}
 		return m.rewrite(KeySecrets, nil, name, def, true)
 	}}
 }

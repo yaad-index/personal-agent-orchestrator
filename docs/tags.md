@@ -86,6 +86,26 @@ mcp_upstreams:
 - **Its credential** is one of: `credential_env`, a bearer token from pao's environment; `secret`, one of the node's secrets, sent to an HTTP server as `Authorization: Bearer <secret>` or as is in the header `header` names, or to a local server in `secret_env`; or `oauth` (below). A secret a server names is that server's alone. No agent is given the credential.
 - **`tools`** lists what pao offers, by the server's own names. A tool the server has and the list leaves out is not offered. `risk: read` makes a tool green; any other tool of a server is yellow, unless a danger group says otherwise ([permissions.md](permissions.md#an-agents-permission-mode)).
 
+### Reserving MCP credentials for node-root
+
+Only the operator can edit the top-level `mcp_bindable` setting in `pao.yaml` (ADR-0138 point 3). List the names of existing node secrets and daemon environment variables eligible for binding to URL servers. Keep credential values out of the configuration.
+
+```yaml
+secrets:
+  - name: notes-key
+    file: /run/credentials/notes-key
+
+mcp_bindable:
+  secrets: [notes-key]
+  credential_env: [PAO_SEARCH_TOKEN]
+```
+
+This reserves `notes-key` for MCP even before a server uses it. No task can name it. Choose a dedicated secret without tags or injection and a dedicated environment variable. The node removes marked variables from the environment before agents start. A binding can belong to only one server. Marking a credential does not install a server or give an agent its value.
+
+Add or remove a name by hand and restart the node. Removing a mark withdraws permission for new agent bindings. It leaves existing server configuration in place. An unmarked secret with no other reservation becomes available to tasks again. To change the source of a marked secret, edit it as the operator. Agent edits cannot replace the marked entry.
+
+Servers configured directly by the operator need no marks. The marks define eligibility for the node-root tools, which are a separate part of ADR-0138.
+
 ### A code host's server under a person's identity
 
 A code host's MCP server, such as GitHub's `github-mcp-server`, acts as whoever its token belongs to. When that is a person, a review it posts is theirs, and an approval from it counts as their approval wherever a pull request needs one. So an agent that reviews through it must post comments only, and never merge unasked.

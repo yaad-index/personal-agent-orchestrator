@@ -73,6 +73,7 @@ var orchestratorReach = map[string]Reach{
 	"ProfileDefaults": Reloadable,
 	"Providers":       RestartOnly, // each holds a live connection, opened at start
 	"Channels":        Reloadable,
+	"MCPBindable":     RestartOnly, // reserves secrets and daemon variables before agents start
 	"MCPUpstreams":    RestartOnly, // each holds a live connection, its credential read from the environment once
 	"Bindings":        RestartOnly, // applied to the channels once, at start
 	"Accounts":        RestartOnly, // the budget book and its readers are made at start
