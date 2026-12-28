@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
@@ -214,5 +216,74 @@ func TestTagEnvironmentNamesAreSeparateFromSecrets(t *testing.T) {
 	assert.Contains(t, string(data), `"secret_names":["read"]`)
 	for _, excluded := range []string{"region-marker", "format-marker", "SECRET_SOURCE"} {
 		assert.NotContains(t, string(data), excluded)
+	}
+}
+
+func TestATagShowsItsNonToolGrants(t *testing.T) {
+	o := config.Orchestrator{
+		Tags: map[string]config.Bundle{
+			"forge": {
+				SSH:         []string{"git.example:2222", "build.example"},
+				LaunchTools: []string{"WebFetch"},
+				Mode:        core.ModeAuto,
+				Sandbox:     "workspace-write",
+				TaskAdmin:   true,
+				Node:        config.NodeAdminTag,
+			},
+			"plain": {},
+		},
+		Secrets: []config.Secret{
+			{Name: "token", Env: "SOURCE_TOKEN", Tags: []string{"forge"}, Inject: &config.SecretInject{Hosts: []string{"api.example"}, Env: "API_TOKEN"}},
+			{Name: "key", Env: "SOURCE_KEY", Tags: []string{"forge", "forge"}},
+		},
+	}
+	by := bundlesByName(t, o, nil, nil)
+	f := by["forge"]
+	assert.Equal(t, []string{"git.example:2222", "build.example"}, f.SSH)
+	assert.Equal(t, []string{"WebFetch"}, f.LaunchTools)
+	assert.Equal(t, "auto", f.Mode)
+	assert.Equal(t, "workspace-write", f.Sandbox)
+	assert.True(t, f.TaskAdmin)
+	assert.Equal(t, config.NodeAdminTag, f.Node)
+	assert.Equal(t, []local.SecretGrantJSON{{Name: "key"}, {Name: "token", InjectHosts: []string{"api.example"}, InjectEnv: "API_TOKEN"}}, f.Secrets,
+		"by name, once each, with where an injected one goes")
+
+	raw, err := json.Marshal(by["plain"])
+	require.NoError(t, err)
+	for _, empty := range []string{`"ssh":[]`, `"launch_tools":[]`, `"secrets":[]`} {
+		assert.Contains(t, string(raw), empty, "none is an empty list, never null")
+	}
+	for _, absent := range []string{`"mode"`, `"sandbox"`, `"task_admin"`, `"node"`} {
+		assert.NotContains(t, string(raw), absent)
+	}
+	raw, err = json.Marshal(f)
+	require.NoError(t, err)
+	for _, source := range []string{"SOURCE_TOKEN", "SOURCE_KEY"} {
+		assert.NotContains(t, string(raw), source, "where the node reads a secret is never shown")
+	}
+}
+
+// TestEveryBundleFieldIsShownOnTheTag keeps the tag view complete as the
+// Bundle schema grows: a new field fails here until the view carries it.
+func TestEveryBundleFieldIsShownOnTheTag(t *testing.T) {
+	shown := map[string]string{
+		"Env":         "env_names",
+		"Tools":       "tools, tool_info",
+		"Exec":        "exec",
+		"Policy":      "refused at load, so never carried",
+		"Groups":      "groups",
+		"Skills":      "skills",
+		"TaskAdmin":   "task_admin",
+		"Node":        "node",
+		"Mode":        "mode",
+		"SSH":         "ssh",
+		"Mounts":      "mounts",
+		"LaunchTools": "launch_tools",
+		"Sandbox":     "sandbox",
+	}
+	ty := reflect.TypeFor[config.Bundle]()
+	for i := range ty.NumField() {
+		_, ok := shown[ty.Field(i).Name]
+		assert.True(t, ok, "config.Bundle.%s is not shown on the tag: add it to BundleJSON and the tag dialog", ty.Field(i).Name)
 	}
 }

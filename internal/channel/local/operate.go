@@ -94,6 +94,34 @@ type BundleJSON struct {
 	// Mounts are the folders the tag mounts into the confined agents that
 	// carry it (ADR-0112), in the order the configuration names them.
 	Mounts []MountJSON `json:"mounts"`
+	// Secrets are the secrets the tag gives, each with where an injected one
+	// is filled in and the variable the agent is given its placeholder in.
+	// Never a value nor where the node reads it from.
+	Secrets []SecretGrantJSON `json:"secrets"`
+	// SSH are the destinations the tag makes eligible for signing with the
+	// node key (ADR-0104 point 5), each address[:port].
+	SSH []string `json:"ssh"`
+	// LaunchTools are the backend's built-in tools the tag adds to an agent's
+	// launch (#914).
+	LaunchTools []string `json:"launch_tools"`
+	// Mode is the permission mode the tag carries (ADR-0094); empty for none.
+	Mode string `json:"mode,omitempty"`
+	// Sandbox is the backend sandbox mode the tag sets (#914); empty for none.
+	Sandbox string `json:"sandbox,omitempty"`
+	// TaskAdmin says the tag is a task-admin tag (ADR-0071).
+	TaskAdmin bool `json:"task_admin,omitempty"`
+	// Node is the node management level the tag gives (ADR-0137): "admin",
+	// "root", or empty for neither.
+	Node string `json:"node,omitempty"`
+}
+
+// SecretGrantJSON is a secret a tag gives: its name and, for an injected one,
+// the hosts its value is filled in for and the variable that holds the
+// agent's placeholder.
+type SecretGrantJSON struct {
+	Name        string   `json:"name"`
+	InjectHosts []string `json:"inject_hosts,omitempty"`
+	InjectEnv   string   `json:"inject_env,omitempty"`
 }
 
 // MountJSON is a folder a tag mounts: its path, its mode ("ro" or "rw"),

@@ -317,6 +317,25 @@ export interface Bundle {
   // mounts are the folders the tag mounts into the confined agents carrying
   // it (ADR-0112), each with its mode.
   mounts: TagMount[];
+  // secrets are the secrets the tag gives, with where an injected one goes.
+  secrets: SecretGrant[];
+  // ssh are the destinations eligible for signing with the node key.
+  ssh: string[];
+  // launch_tools are the backend's built-in tools the tag adds at launch.
+  launch_tools: string[];
+  // mode is the permission mode the tag carries; sandbox the backend's
+  // sandbox mode it sets; task_admin makes it a task-admin tag; node is the
+  // node management level it gives ("admin" or "root").
+  mode?: string;
+  sandbox?: string;
+  task_admin?: boolean;
+  node?: string;
+}
+
+export interface SecretGrant {
+  name: string;
+  inject_hosts?: string[];
+  inject_env?: string;
 }
 
 export interface TagMount {

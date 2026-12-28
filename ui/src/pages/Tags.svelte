@@ -2,7 +2,7 @@
   import TagNames from "../components/TagNames.svelte";
   import { onMount } from "svelte";
   import { bundles, type Bundle, type TagGroup, type ToolInfo, type TagGrant } from "../lib/api";
-  import { atText, groupMembers, levelText, memoryText, mountText } from "../lib/capabilities";
+  import { atText, grantCounts, groupMembers, injectText, levelText, memoryText, mountText, nodeText } from "../lib/capabilities";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let list: Bundle[] | null = $state(null);
@@ -53,7 +53,26 @@
           {#if b.unattended}<span class="badge" title="A task carrying only such tags may run under standing authorization">unattended</span>{/if}
         </div>
 
-        <TagNames secrets={b.secret_names} env={b.env_names} />
+        {#if b.secrets?.length}
+          <h3>Secrets</h3>
+          <ul class="skills">
+            {#each b.secrets as s (s.name)}
+              <li><code>{s.name}</code>{#if injectText(s)}<span class="muted">{injectText(s)}</span>{/if}</li>
+            {/each}
+          </ul>
+          <TagNames env={b.env_names} />
+        {:else}
+          <TagNames secrets={b.secret_names} env={b.env_names} />
+        {/if}
+        {#if b.mode || b.sandbox || b.task_admin || b.node}
+          <h3>Settings</h3>
+          <ul class="skills">
+            {#if b.mode}<li>Permission mode <code>{b.mode}</code></li>{/if}
+            {#if b.sandbox}<li>Sandbox <code>{b.sandbox}</code></li>{/if}
+            {#if b.task_admin}<li>Task admin <span class="muted">lists and reads the tasks the operator may see, and may cancel one</span></li>{/if}
+            {#if b.node}<li><span class="badge" class:warn={b.node === "root"}>node {b.node}</span><span class="muted">{nodeText(b.node)}</span></li>{/if}
+          </ul>
+        {/if}
         {#if b.tool_info.length}
           <h3>Tools</h3>
           <ul class="tools">
@@ -68,8 +87,16 @@
               </li>
             {/each}
           </ul>
-        {:else}
-          <p class="muted">Carries no tools.</p>
+        {:else if !grantCounts(b).length}
+          <p class="muted">Gives nothing.</p>
+        {/if}
+        {#if b.ssh?.length}
+          <h3>SSH</h3>
+          <p><span class="muted">Eligible for signing with the node key:</span> {b.ssh.join(", ")}</p>
+        {/if}
+        {#if b.launch_tools?.length}
+          <h3>Launch tools</h3>
+          <p><span class="muted">Added at launch:</span> {b.launch_tools.join(", ")}</p>
         {/if}
         {#if b.groups.length}
           <h3>Danger groups</h3>

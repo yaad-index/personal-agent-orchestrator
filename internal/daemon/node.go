@@ -257,7 +257,8 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b, ok := by[name]
 			if !ok {
 				b = &local.BundleJSON{Name: name, Tools: []string{}, Groups: []local.TagGroupJSON{}, Agents: []string{}, Tasks: []local.TaskRefJSON{},
-					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{}, Unattended: slices.Contains(o.UnattendedTags, name)}
+					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{},
+					Secrets: []local.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
 			return b
@@ -266,6 +267,14 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			for _, tag := range secret.Tags {
 				b := get(tag)
 				b.SecretNames = append(b.SecretNames, secret.Name)
+				if !slices.ContainsFunc(b.Secrets, func(g local.SecretGrantJSON) bool { return g.Name == secret.Name }) {
+					g := local.SecretGrantJSON{Name: secret.Name}
+					if secret.Inject != nil {
+						g.InjectHosts = slices.Clone(secret.Inject.Hosts)
+						g.InjectEnv = secret.Inject.Env
+					}
+					b.Secrets = append(b.Secrets, g)
+				}
 			}
 		}
 		offered := toolInfo(o)
@@ -278,6 +287,12 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b := get(name)
 			b.Declared = true
 			b.EnvNames = slices.Sorted(maps.Keys(def.Env))
+			b.SSH = append(b.SSH, def.SSH...)
+			b.LaunchTools = append(b.LaunchTools, def.LaunchTools...)
+			b.Mode = string(def.Mode)
+			b.Sandbox = def.Sandbox
+			b.TaskAdmin = def.TaskAdmin
+			b.Node = def.Node
 			b.Tools = append(b.Tools, def.Tools...)
 			for _, t := range def.Tools {
 				// a configuration naming a tool nothing offers is refused at load
@@ -362,6 +377,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 		for _, b := range by {
 			sort.Strings(b.SecretNames)
 			b.SecretNames = slices.Compact(b.SecretNames)
+			slices.SortFunc(b.Secrets, func(x, y local.SecretGrantJSON) int { return strings.Compare(x.Name, y.Name) })
 			sort.Strings(b.Agents)
 			sort.Strings(b.Users)
 			slices.SortFunc(b.Granted, func(x, y local.TagGrantJSON) int {

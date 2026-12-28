@@ -1,6 +1,6 @@
 <script lang="ts">
   import { bundles, fences, type Bundle, type Fence } from "../lib/api";
-  import { allowText, atText, groupMembers, levelText, memoryText, mountText, toolOf } from "../lib/capabilities";
+  import { allowText, atText, grantCounts, groupMembers, injectText, levelText, memoryText, mountText, nodeText, toolOf } from "../lib/capabilities";
   import { tagRules } from "../lib/tagrules";
   import { tagColour } from "../lib/tagcolor";
   import { tagView, closeTag } from "../lib/tagview.svelte";
@@ -27,14 +27,8 @@
     }
     return [...by];
   });
-  const counts = $derived(
-    [
-      b?.tools.filter((t) => t !== "exec").length ? `${b.tools.filter((t) => t !== "exec").length} tools` : "",
-      b?.exec?.hosts.length ? `${b.exec.hosts.length} ${b.exec.hosts.length === 1 ? "host" : "hosts"}` : "",
-      b?.skills.length ? `${b.skills.length} ${b.skills.length === 1 ? "skill" : "skills"}` : "",
-      b?.mounts?.length ? `${b.mounts.length} ${b.mounts.length === 1 ? "folder" : "folders"}` : "",
-    ].filter(Boolean),
-  );
+  // everything the tag gives, not only its tools
+  const counts = $derived(b ? grantCounts(b) : []);
   // the commands an exec block refuses are listed with its hosts, not again here
   const ruleCount = $derived(rules.fences.length);
 
@@ -80,7 +74,7 @@
         </h2>
         {#if b}
           <div class="mt-1 flex flex-wrap items-center gap-2 text-sm opacity-80">
-            <span>{counts.length ? counts.join(" · ") : "gives no tools"}</span>
+            <span>{counts.length ? counts.join(" · ") : "gives nothing"}</span>
             {#if b.unattended}<span class="d-badge d-badge-sm d-badge-ghost">can run on its own</span>{/if}
             {#if rules.ask}<span class="d-badge d-badge-sm d-badge-warning">asks</span>{/if}
             {#if rules.deny}<span class="d-badge d-badge-sm d-badge-error">denies</span>{/if}
@@ -98,7 +92,25 @@
       <p class="text-sm opacity-70">Not set up in this node's configuration, so it gives nothing.</p>
     {:else}
       <div class="flex flex-col gap-2 overflow-y-auto">
-        <TagNames secrets={b.secret_names} env={b.env_names} />
+        {#if b.mode || b.sandbox || b.task_admin || b.node}
+          <div class="flex flex-col gap-1 rounded-box border border-base-300 px-4 py-2.5 text-sm">
+            {#if b.mode}<div><span class="font-medium">Permission mode</span> <code class="rounded-field bg-base-200 px-1.5">{b.mode}</code> <span class="text-xs opacity-60">at most this permissive, whatever else the agent carries</span></div>{/if}
+            {#if b.sandbox}<div><span class="font-medium">Sandbox</span> <code class="rounded-field bg-base-200 px-1.5">{b.sandbox}</code></div>{/if}
+            {#if b.task_admin}<div><span class="font-medium">Task admin</span> <span class="text-xs opacity-60">lists and reads the tasks the operator may see, and may cancel one</span></div>{/if}
+            {#if b.node}<div><span class={["font-medium", b.node === "root" ? "text-error" : "text-warning"]}>Node {b.node}</span> <span class="text-xs opacity-60">{nodeText(b.node)}</span></div>{/if}
+          </div>
+        {/if}
+        {#if b.secrets?.length}
+          <div class="my-2 flex flex-col gap-1 text-sm">
+            <span class="font-medium">Secrets</span>
+            {#each b.secrets as s (s.name)}
+              <div class="flex flex-wrap items-baseline gap-2"><code class="wrap-any rounded-field bg-base-200 px-1.5">{s.name}</code>{#if injectText(s)}<span class="wrap-any text-xs opacity-70">{injectText(s)}</span>{/if}</div>
+            {/each}
+          </div>
+          <TagNames env={b.env_names} />
+        {:else}
+          <TagNames secrets={b.secret_names} env={b.env_names} />
+        {/if}
         {#each servers as [server, tools] (server)}
           <details class="d-collapse d-collapse-arrow border border-base-300">
             <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">{server} <span class="font-normal opacity-60">· {tools.length} {tools.length === 1 ? "tool" : "tools"}</span></summary>
@@ -131,6 +143,26 @@
                   <ul class="ml-4 list-disc">{#each rules.refused as t, i (i)}<li class="wrap-any"><code>{t}</code></li>{/each}</ul>
                 </div>
               {/if}
+            </div>
+          </details>
+        {/if}
+
+        {#if b.ssh?.length}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">SSH <span class="font-normal opacity-60">· {b.ssh.length} {b.ssh.length === 1 ? "destination" : "destinations"}</span></summary>
+            <div class="d-collapse-content flex flex-col gap-2 text-sm">
+              <p class="text-xs opacity-70">Eligible for signing with the node key.</p>
+              <div class="flex flex-wrap gap-1">{#each b.ssh as d, i (i)}<code class="rounded-field bg-base-200 px-1.5">{d}</code>{/each}</div>
+            </div>
+          </details>
+        {/if}
+
+        {#if b.launch_tools?.length}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Launch tools <span class="font-normal opacity-60">· {b.launch_tools.length}</span></summary>
+            <div class="d-collapse-content flex flex-col gap-2 text-sm">
+              <p class="text-xs opacity-70">The backend's own tools, added at launch to each agent carrying this tag.</p>
+              <div class="flex flex-wrap gap-1">{#each b.launch_tools as t, i (i)}<code class="rounded-field bg-base-200 px-1.5">{t}</code>{/each}</div>
             </div>
           </details>
         {/if}
