@@ -324,7 +324,12 @@ func (s *Service) commit(ctx context.Context, who access.Subject, out *Outcome, 
 		case c.Remote == "":
 			notes = append(notes, fmt.Sprintf("committed as %s on %s; the folder has no remote to push to", short(c.Commit), c.Branch))
 		default:
-			notes = append(notes, fmt.Sprintf("committed as %s on %s but not pushed (%v); 'pao config sync' pushes it", short(c.Commit), c.Branch, c.PushErr))
+			next := "'pao config sync' pushes it"
+			if rejectedAsBehind(c.PushErr) {
+				// Sync refuses a diverged folder, so it cannot push this one.
+				next = "the remote has moved ahead; reconcile the folder with it, then run 'pao config sync'"
+			}
+			notes = append(notes, fmt.Sprintf("committed as %s on %s but not pushed (%v); %s", short(c.Commit), c.Branch, c.PushErr, next))
 			s.log().Warn("node change not pushed", "maker", who.String(), "action", out.Action, "commit", c.Commit, "err", c.PushErr)
 		}
 	}
@@ -583,4 +588,14 @@ func (s *Service) ReadTag(ctx context.Context, who access.Subject, name string) 
 	result, err := s.Store.ReadTag(name)
 	s.Finish(ctx, who, out, err)
 	return result, err
+}
+
+// rejectedAsBehind reports whether a push failed because the remote branch
+// has commits the folder lacks, as git says for a non-fast-forward push.
+func rejectedAsBehind(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "(fetch first)")
 }

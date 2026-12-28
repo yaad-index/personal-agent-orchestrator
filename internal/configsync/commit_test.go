@@ -220,3 +220,21 @@ func TestAWriteAndSyncUseTheBranchTheFolderTracks(t *testing.T) {
 	assert.False(t, res.Changed)
 	assert.NotEqual(t, tip, res.Current)
 }
+
+func TestLinkedWorktreesOfOneRepoTakeTheLockOnce(t *testing.T) {
+	_, clone, f := setup(t)
+	linked := filepath.Join(t.TempDir(), "profiles")
+	run(t, clone, "worktree", "add", "-q", "-b", "profiles", linked)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	unlock, err := Writes{}.Lock(ctx, []string{f.Config, filepath.Join(linked, "new.yaml")})
+	require.NoError(t, err, "the second worktree shares the first one's lock file")
+
+	short, cancelShort := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	_, err = f.Sync(short, "", "")
+	cancelShort()
+	require.ErrorContains(t, err, "busy", "the shared lock is still held")
+	unlock()
+	_, err = f.Sync(ctx, "", "")
+	require.NoError(t, err)
+}

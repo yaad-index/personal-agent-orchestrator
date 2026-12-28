@@ -456,3 +456,18 @@ func TestAProfileOutsideTheFolderStillNeedsTheFolderCommittable(t *testing.T) {
 	assert.Equal(t, head, git(t, f.dir, "rev-parse", "HEAD"))
 	assert.Equal(t, head, git(t, origin, "rev-parse", "main"))
 }
+
+func TestAPushBehindTheRemoteSaysToReconcileFirst(t *testing.T) {
+	f := newFixture(t)
+	origin := gitSourced(t, f)
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, filepath.Dir(other), "clone", "-q", origin, other)
+	git(t, other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "ahead")
+	git(t, other, "push", "-q", "origin", "main")
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.NoError(t, err)
+	require.Len(t, out.Commits, 1)
+	assert.False(t, out.Commits[0].Pushed)
+	assert.Contains(t, out.Result.Note, "reconcile the folder")
+	assert.NotContains(t, out.Result.Note, "'pao config sync' pushes it", "sync refuses a diverged folder")
+}
