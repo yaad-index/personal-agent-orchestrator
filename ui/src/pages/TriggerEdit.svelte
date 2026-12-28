@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getTask, getTrigger, setTrigger, type SignalKind, type Trigger } from "../lib/api";
-  import { hasSchedule } from "../lib/triggers";
+  import { hasSchedule, withSchedule } from "../lib/triggers";
   import { list } from "../lib/tasks";
   import { copyName, triggerName } from "../lib/route";
   import { lacking, showFirst, stillNeeded } from "../lib/forms";
@@ -149,15 +149,15 @@
       return;
     }
     const kind: SignalKind = callKey ? "call" : "manual";
-    const timed =
+    const at =
       schedule === "every"
-        ? { kind, every: every.trim() }
+        ? { every: every.trim() }
         : schedule === "weekly"
-          ? { kind, weekly: `${weekday} ${weektime.trim()}` }
-          : { kind, daily: daily.trim() };
+          ? { weekly: `${weekday} ${weektime.trim()}` }
+          : { daily: daily.trim() };
     const t: Trigger = {
       name: (name || tname).trim(),
-      signal: scheduled ? timed : { kind },
+      signal: withSchedule({ kind }, scheduled ? at : null),
     };
     if (fires === "reminder") t.notify = notify.trim();
     else {
