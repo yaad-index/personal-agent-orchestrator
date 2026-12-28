@@ -70,7 +70,7 @@ refresh and pao does not poll the provider.
 | `pao identity operator <name>` | Make a person act as the operator, or stop it. |
 | `pao identity invite <name>`, `invites`, `uninvite <id>` | Issue an invitation a person answers with `/register`, list them, and revoke one. |
 | `pao identity bind <provider> <sender> <name>`, `revoke`, `bindings` | Tie a chat account to a person directly, untie it, and list them. |
-| `pao identity permission <name> [<channel>]` | Set the one channel pao reaches a person on. |
+| `pao identity permission <name> [<channel>]` | Set the person's base channel. Notifications and permission asks follow it unless overridden in Access. |
 | `pao identity tags <name>` | Change the tags a person holds. |
 | `pao identity skills <name> [<dir>]` | Set or remove a person's own skills source. |
 | `pao access grants`, `grant <subject>`, `revoke <subject>` | List, give and take away what the operator, a person (`person:<name>`) or an agent may reach. |

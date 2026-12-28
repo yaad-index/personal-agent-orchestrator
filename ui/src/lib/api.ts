@@ -909,9 +909,11 @@ export interface Person {
   name: string;
   created: string;
   operator?: boolean;
-  // permission is the one channel the person chose to be reached on, empty
+  // permission is the base channel, empty
   // for none chosen (ADR-0081)
   permission?: string;
+  notification_channel?: string;
+  permission_ask_channel?: string;
   // reaches is the channel pao reaches them on now: the chosen one, or the
   // first of theirs, privately
   reaches?: string;
@@ -958,6 +960,8 @@ export const people = () => call<Person[]>("GET", "/v1/identity/subjects");
 export const addPerson = (name: string) => call<void>("POST", "/v1/identity/subjects", { name });
 export const removePerson = (name: string) => call<void>("DELETE", person(name));
 export const setOperator = (name: string, operator: boolean) => call<void>("PUT", `${person(name)}/operator`, { operator });
+export const setDeliveryChannel = (name: string, purpose: "notification" | "permission-ask", channel: string) =>
+  call<void>("PUT", `${person(name)}/channels/${purpose}`, { channel });
 export const setPermission = (name: string, channel: string) => call<void>("PUT", `${person(name)}/permission`, { channel });
 export const changePersonTags = (name: string, add: string[], remove: string[]) =>
   call<{ tags: string[] }>("PATCH", `${person(name)}/tags`, { add, remove });

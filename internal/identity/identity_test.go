@@ -389,3 +389,19 @@ func TestAnOperatorIsAddedFlaggedInOneStepAndAnExistingPersonIsLeftAsTheyAre(t *
 	assert.False(t, s.IsOperator("bob"), "an existing person is not flagged by it")
 	assert.ErrorIs(t, s.AddOperator("Not Valid"), ErrInvalid)
 }
+
+func TestChannelOverridesSurviveReopenAndBaseChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "id.db")
+	s, err := Open(path)
+	require.NoError(t, err)
+	require.NoError(t, s.AddSubject("user"))
+	require.NoError(t, s.SetChannel("user", "notification", "news"))
+	require.NoError(t, s.SetChannel("user", "permission-ask", "asks"))
+	require.NoError(t, s.SetPermission("user", "dm"))
+	require.NoError(t, s.Close())
+	s, err = Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	base, notice, ask := s.Channels("user")
+	assert.Equal(t, []string{"dm", "news", "asks"}, []string{base, notice, ask})
+}

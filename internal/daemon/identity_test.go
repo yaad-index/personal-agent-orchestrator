@@ -83,6 +83,19 @@ func TestAPermissionChannelIsOneOfTheSubjectsOwnChannels(t *testing.T) {
 	subs, err := a.Subjects(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "team", subs[0].Permission)
+	require.NoError(t, a.SetChannel(ctx, "alice", "notification", "team"))
+	require.NoError(t, a.SetChannel(ctx, "alice", "permission-ask", "dm"))
+	for _, purpose := range []string{"notification", "permission-ask"} {
+		assert.ErrorIs(t, a.SetChannel(ctx, "alice", purpose, "bobs"), local.ErrBadRequest)
+		assert.ErrorIs(t, a.SetChannel(ctx, "alice", purpose, "nope"), local.ErrBadRequest)
+	}
+	subs, err = a.Subjects(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "team", subs[0].NotificationChannel)
+	assert.Equal(t, "dm", subs[0].PermissionAskChannel)
+	require.NoError(t, a.SetChannel(ctx, "alice", "notification", ""))
+	base, notice, ask := ids.Channels("alice")
+	assert.Equal(t, []string{"team", "", "dm"}, []string{base, notice, ask})
 
 	err = a.SetPermission(ctx, "alice", "bobs")
 	require.ErrorIs(t, err, local.ErrBadRequest)

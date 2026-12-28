@@ -334,7 +334,7 @@ A template is a trigger fired by hand that makes a task. In the UI, "Save as tem
 
 ### Reminders
 
-A trigger may carry a message instead of a task: a reminder. Firing it sends the message to its owner, with no agent and no task. The operator is told in each operator's private conversation; an agent's reminder would go where pao tells of that agent, its user's permission channel.
+A trigger may carry a message instead of a task: a reminder. Firing it sends the message to its owner, with no agent and no task. Each operator receives reminders on their notification channel. An agent's reminders follow the same route as notices about that agent.
 
 ```yaml
 name: stretch
