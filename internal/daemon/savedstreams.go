@@ -10,21 +10,19 @@ import (
 	"os"
 	"sync"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/statefile"
 )
 
 // savedStream is one agent's stream binding as the node keeps it across a restart.
-type savedStream struct {
-	Channel string `json:"channel"`
-	Level   int    `json:"level,omitempty"`
-	Viewer  string `json:"viewer,omitempty"`
-}
+type savedStream = config.StreamRoute
 
 // savedStreams keeps the stream bindings set through the stream control, so they
 // outlive a restart of the node, wherever they were set from (ADR-0026 point 8).
 // A pause is not kept: it is a viewer's moment, not a binding.
 type savedStreams struct {
 	path string
+	save func(map[string]savedStream) error
 	mu   sync.Mutex
 	m    map[string]savedStream
 }
@@ -48,6 +46,13 @@ func loadSavedStreams(path string) (*savedStreams, error) {
 	return s, nil
 }
 
+func (s *savedStreams) persist(next map[string]savedStream) error {
+	if s.save != nil {
+		return s.save(next)
+	}
+	return statefile.Write(s.path, next)
+}
+
 // set keeps the agent's binding. On an error nothing is changed, on disk or here.
 func (s *savedStreams) set(agent string, b savedStream) error {
 	if s == nil {
@@ -57,7 +62,7 @@ func (s *savedStreams) set(agent string, b savedStream) error {
 	defer s.mu.Unlock()
 	next := maps.Clone(s.m)
 	next[agent] = b
-	if err := statefile.Write(s.path, next); err != nil {
+	if err := s.persist(next); err != nil {
 		return fmt.Errorf("keep the stream binding: %w", err)
 	}
 	s.m = next
@@ -76,7 +81,7 @@ func (s *savedStreams) forget(agent string) error {
 	}
 	next := maps.Clone(s.m)
 	delete(next, agent)
-	if err := statefile.Write(s.path, next); err != nil {
+	if err := s.persist(next); err != nil {
 		return fmt.Errorf("drop the stream binding: %w", err)
 	}
 	s.m = next

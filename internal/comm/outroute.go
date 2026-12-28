@@ -75,6 +75,27 @@ type planned struct {
 	base    int
 }
 
+// assignment resolves the current default each turn so a stopped,
+// replaced or temporarily displaced agent never leaves a stale target.
+func (l *Layer) assignment(agent string) (Dest, bool) {
+	mirrors, ok := l.defaults.(interface{ Mirror(string) (string, bool) })
+	if !ok {
+		return Dest{}, false
+	}
+	ch, ok := mirrors.Mirror(agent)
+	if !ok {
+		return Dest{}, false
+	}
+	if current, active := l.channelAgent(ch); !active || current != agent {
+		return Dest{}, false
+	}
+	scope := l.scopes[ch]
+	if scope.Conversation == "" {
+		return Dest{Kind: DestPrivate, Name: scope.Owner, Channel: ch}, true
+	}
+	return Dest{Kind: DestChannel, Name: ch}, true
+}
+
 // planFor works out where the agent's output goes, at its own level def:
 //
 //   - In a turn with an origin, to the origin's conversation, unless a standing
@@ -118,7 +139,17 @@ func (l *Layer) planFor(agent string, def int) plan {
 		}
 	}
 
+	// The assignment follows the normal stream level. A standing binding
+	// to the same conversation keeps its own level and prefix.
 	var base []target
+	if dest, ok := l.assignment(agent); ok {
+		for _, at := range l.resolve(dest) {
+			if !p.covered[at] {
+				p.covered[at] = true
+				base = append(base, target{kind: toBinding, at: at, dest: dest.String()})
+			}
+		}
+	}
 	wide := func(ch string) {
 		// A channel with one conversation that a binding shows the output in
 		// gets the binding's copy only.

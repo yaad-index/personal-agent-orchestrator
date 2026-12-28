@@ -660,6 +660,7 @@ export interface BindingList {
 }
 
 export interface ChannelDefault {
+  mirror?: boolean;
   channel?: string;
   agent: string;
 }
@@ -685,8 +686,8 @@ export const unbind = (b: Binding) => {
   return call<Binding>("DELETE", `/v1/bindings?${q}`);
 };
 export const channelDefaults = () => call<ChannelDefaults>("GET", "/v1/channels/defaults");
-export const setDefault = (channel: string, agent: string) =>
-  call<DefaultChange>("PUT", `/v1/channels/${encodeURIComponent(channel)}/default`, { agent });
+export const setDefault = (channel: string, agent: string, mirror = false) =>
+  call<DefaultChange>("PUT", `/v1/channels/${encodeURIComponent(channel)}/default`, { agent, mirror });
 export const clearDefault = (channel: string) =>
   call<DefaultChange>("DELETE", `/v1/channels/${encodeURIComponent(channel)}/default`);
 

@@ -93,9 +93,9 @@ type Routes struct {
 
 // StreamRoute is one agent's stream binding as the node keeps it.
 type StreamRoute struct {
-	Channel string `yaml:"channel"`
-	Level   int    `yaml:"level,omitempty"`
-	Viewer  string `yaml:"viewer,omitempty"`
+	Channel string `yaml:"channel" json:"channel"`
+	Level   int    `yaml:"level,omitempty" json:"level,omitempty"`
+	Viewer  string `yaml:"viewer,omitempty" json:"viewer,omitempty"`
 }
 
 // MarshalYAML writes the level as a number, or "log" for the highest.

@@ -294,3 +294,28 @@ func TestAHoldEndsWhenItsAgentIsMovedToAnotherChannel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, s.Document().Displaced, "the operator moved it: nothing is put back on the channel it left")
 }
+
+func TestAssignmentFollowsMoveAndTemporaryTakeover(t *testing.T) {
+	p := path(t)
+	s, err := Open(p)
+	require.NoError(t, err)
+	_, err = s.Assign("one", "worker", true)
+	require.NoError(t, err)
+	_, err = s.Take("one", "temporary", true)
+	require.NoError(t, err)
+	_, active := s.Mirror("worker")
+	assert.False(t, active)
+	s, err = Open(p)
+	require.NoError(t, err)
+	_, err = s.Release("one", "temporary")
+	require.NoError(t, err)
+	ch, ok := s.Mirror("worker")
+	require.True(t, ok)
+	assert.Equal(t, "one", ch)
+	_, err = s.Assign("two", "worker", true)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"two": "worker"}, s.Document().Mirrors)
+	_, err = s.Set("two", "other")
+	require.NoError(t, err)
+	assert.Empty(t, s.Document().Mirrors)
+}

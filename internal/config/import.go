@@ -332,20 +332,24 @@ func (im *importer) identity(o Orchestrator) error {
 // entry going to the person it belongs to and each held to the checks a load
 // makes, as the old node held them as it loaded.
 func (im *importer) routes(o Orchestrator) error {
+	var routes ManagedRoutes
+	if im.cfg.ManagedRoutes != nil {
+		routes = *im.cfg.ManagedRoutes
+	}
 	var saved []Binding
-	if _, err := readJSON(filepath.Join(o.StateDir, legacyBindings), &saved); err != nil {
+	if routes.Bindings != nil {
+		saved = *routes.Bindings
+	} else if _, err := readJSON(filepath.Join(o.StateDir, legacyBindings), &saved); err != nil {
 		return err
 	}
 	for _, b := range saved {
 		user := im.users[b.Agent]
 		im.keep(user, "binding "+b.Agent+" -> "+b.To, func(p *Person) { p.Routes.Bindings = append(p.Routes.Bindings, b) })
 	}
-	var streams map[string]struct {
-		Channel string `json:"channel"`
-		Level   int    `json:"level"`
-		Viewer  string `json:"viewer"`
-	}
-	if _, err := readJSON(filepath.Join(o.StateDir, legacyStreams), &streams); err != nil {
+	var streams map[string]StreamRoute
+	if routes.Streams != nil {
+		streams = *routes.Streams
+	} else if _, err := readJSON(filepath.Join(o.StateDir, legacyStreams), &streams); err != nil {
 		return err
 	}
 	for _, agent := range slices.Sorted(maps.Keys(streams)) {
@@ -360,7 +364,9 @@ func (im *importer) routes(o Orchestrator) error {
 	var defaults struct {
 		Defaults map[string]string `json:"defaults"`
 	}
-	if _, err := readJSON(filepath.Join(o.StateDir, legacyDefaults), &defaults); err != nil {
+	if routes.Assignments != nil {
+		defaults.Defaults = routes.Assignments.Defaults
+	} else if _, err := readJSON(filepath.Join(o.StateDir, legacyDefaults), &defaults); err != nil {
 		return err
 	}
 	owners := map[string]string{}

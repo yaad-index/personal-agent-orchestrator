@@ -61,7 +61,7 @@ func newOwnedBindings(t *testing.T, saved ...config.Binding) ownedBindings {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "bindings.json"), b, 0o600))
 	}
-	set, err := loadBindingSet(filepath.Join(dir, "bindings.json"), cfg, layer, func(n string) bool { return n == "alice" || n == "bob" }, profilesIn(cfg), userIn(reg))
+	set, err := (routeFiles{}).loadBindingSet(filepath.Join(dir, "bindings.json"), cfg, layer, func(n string) bool { return n == "alice" || n == "bob" }, profilesIn(cfg), userIn(reg))
 	require.NoError(t, err)
 	auth := access.Matrix{Grants: grantsOf{
 		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},

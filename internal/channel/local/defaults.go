@@ -11,6 +11,7 @@ import (
 type DefaultJSON struct {
 	Channel string `json:"channel,omitempty"`
 	Agent   string `json:"agent"`
+	Mirror  bool   `json:"mirror,omitempty"`
 }
 
 // DefaultsJSON is every channel's default agent, and the version of the stored
@@ -33,7 +34,7 @@ type DefaultChangeJSON struct {
 // while the node runs.
 type DefaultsAPI interface {
 	Defaults(ctx context.Context) (DefaultsJSON, error)
-	SetDefault(ctx context.Context, channel, agent string) (DefaultChangeJSON, error)
+	Assign(ctx context.Context, channel, agent string, mirror bool) (DefaultChangeJSON, error)
 	ClearDefault(ctx context.Context, channel string) (DefaultChangeJSON, error)
 }
 
@@ -67,7 +68,7 @@ func (s *Server) setDefault(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a default request names an agent")
 		return
 	}
-	out, err := s.defaults.SetDefault(r.Context(), r.PathValue("channel"), req.Agent)
+	out, err := s.defaults.Assign(r.Context(), r.PathValue("channel"), req.Agent, req.Mirror)
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return

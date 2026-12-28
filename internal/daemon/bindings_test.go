@@ -55,7 +55,7 @@ func (r *bindingRig) path() string { return filepath.Join(r.dir, "bindings.json"
 
 func (r *bindingRig) load(t *testing.T) *bindingSet {
 	t.Helper()
-	s, err := loadBindingSet(r.path(), r.cfg, r.layer, func(name string) bool { return name == "alice" }, profilesIn(r.cfg), usersIn(r.cfg))
+	s, err := (routeFiles{}).loadBindingSet(r.path(), r.cfg, r.layer, func(name string) bool { return name == "alice" }, profilesIn(r.cfg), usersIn(r.cfg))
 	require.NoError(t, err)
 	return s
 }
@@ -171,7 +171,7 @@ func TestASavedBindingThatNoLongerChecksIsDroppedOnLoad(t *testing.T) {
 func TestAnUnreadableBindingsFileStopsTheNode(t *testing.T) {
 	r := newBindingRig(t)
 	require.NoError(t, os.WriteFile(r.path(), []byte(`{not json`), 0o600))
-	_, err := loadBindingSet(r.path(), r.cfg, r.layer, func(string) bool { return true }, profilesIn(r.cfg), usersIn(r.cfg))
+	_, err := (routeFiles{}).loadBindingSet(r.path(), r.cfg, r.layer, func(string) bool { return true }, profilesIn(r.cfg), usersIn(r.cfg))
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, os.ErrNotExist))
 }
