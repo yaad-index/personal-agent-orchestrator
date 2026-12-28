@@ -166,7 +166,7 @@ func TestMemoryMountRequiresConfinedConfiguredAgent(t *testing.T) {
 	p.Provisioned = true
 	require.False(t, memoryMatches(p, l), "a matching alias cannot authorize adoption by a profile")
 	_, err = (Adapter{}).Command(p, l)
-	require.ErrorContains(t, err, "read-only profiles")
+	require.ErrorContains(t, err, "launch profiles")
 	p.Provisioned = false
 	p.Unconfined = true
 	_, err = (Adapter{}).Command(p, l)

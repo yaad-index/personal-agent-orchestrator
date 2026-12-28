@@ -48,8 +48,8 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 		return errors.New("codex requires transcript.format: codex")
 	}
 	if p.Provisioned {
-		if !p.ProvisionedLogin || !subscription(p) || p.Account == "" || p.Unconfined || edits(p) || strings.Contains(p.Startup.Command, memoryOption) {
-			const msg = "codex profiles require share_login, a named ChatGPT account and a confined read-only profile without memories"
+		if !p.ProvisionedLogin || !subscription(p) || p.Account == "" || p.Unconfined || strings.Contains(p.Startup.Command, memoryOption) {
+			const msg = "codex profiles require share_login, a named ChatGPT account and a confined profile without memories"
 			if !p.ProvisionedLogin {
 				return fmt.Errorf("%w: %s", backend.ErrConfiguredOnly, msg)
 			}

@@ -303,7 +303,7 @@ tags:
 ```
 
 - `launch_tools` are built-in tools of the backend. A launch's tools are its profile's `launch_tools` and those of every tag it carries, each once. A tag only adds: none takes a tool away. They fill the profile's `{tools}` placeholder, so a profile whose startup command has none gets no tool from a tag.
-- `sandbox` is the backend's own sandbox mode, written into its startup command in place of the one the profile's has. Codex takes `read-only` and `workspace-write`. A launch from a profile on a backend with no sandbox mode is refused when a tag sets one, and so is a mode the backend refuses for a launch: a Codex launch from a profile is always confined and read-only, so `workspace-write` is refused there. Where several tags set one, the least permissive wins.
+- `sandbox` is the backend's own sandbox mode, written into its startup command in place of the one the profile's has. Codex takes `read-only` and `workspace-write`. Both modes enable the shell within confinement. Only `workspace-write` allows workspace edits. A backend without sandbox support refuses a launch if a tag sets a sandbox. Where several tags set one, the least permissive wins.
 
 Both apply only to agents spawned from a profile, and only from their next launch. A configured agent's file sets its own.
 

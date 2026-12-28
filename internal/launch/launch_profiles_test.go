@@ -395,7 +395,7 @@ func codexLocate(_ string, p core.Profile) (string, bool) {
 }
 
 func TestATagsSandboxReplacesTheStartupCommandsOnACodexProfile(t *testing.T) {
-	r, err := parse(t, `account: personal
+	const profile = `account: personal
 share_login: true
 backend: codex
 inherit: [instructions, mcp, skills, settings]
@@ -410,7 +410,8 @@ workdir:
   git:
     url: https://example.com/<owner>/<repo>.git
     dir: repo
-`)
+`
+	r, err := parse(t, profile)
 	require.NoError(t, err)
 	p, err := r.InstantiateWith("a", "/w", codexLocate, Extra{Sandbox: "read-only"})
 	require.NoError(t, err)
@@ -420,8 +421,19 @@ workdir:
 	assert.Equal(t, "codex -c forced_login_method=chatgpt", p.Startup.Command, "no tag, the profile's own")
 	_, err = r.InstantiateWith("c", "/w", codexLocate, Extra{Sandbox: "bogus"})
 	assert.ErrorContains(t, err, "no sandbox mode")
-	// A launch from a profile is confined and read-only: the backend's own
-	// check refuses a tag that asks for more.
-	_, err = r.InstantiateWith("d", "/w", codexLocate, Extra{Sandbox: "workspace-write"})
-	assert.ErrorContains(t, err, "confined read-only")
+	p, err = r.InstantiateWith("d", "/w", codexLocate, Extra{Sandbox: "workspace-write"})
+	require.NoError(t, err)
+	assert.Equal(t, "codex -c forced_login_method=chatgpt --sandbox workspace-write --enable shell_tool", p.Startup.Command)
+
+	const command = "codex -c forced_login_method=chatgpt"
+	const edit = command + " --sandbox workspace-write"
+	r, err = parse(t, strings.Replace(profile, command, edit, 1))
+	require.NoError(t, err)
+	p, err = r.Instantiate("e", "/w", codexLocate)
+	require.NoError(t, err)
+	assert.Equal(t, edit, p.Startup.Command)
+	assert.True(t, p.ProvisionedLogin)
+
+	_, err = parse(t, strings.Replace(profile, command, command+" --enable memories --sandbox workspace-write", 1))
+	assert.ErrorContains(t, err, "without memories")
 }

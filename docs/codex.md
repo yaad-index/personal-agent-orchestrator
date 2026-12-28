@@ -425,7 +425,7 @@ stays disabled.
 ## Read-only launch profiles
 
 Use a [shared native login](#share-your-native-login) only for trusted
-reviewers. A shared login gives the CLI write access to the service login
+workers. A shared login gives the CLI write access to the service login
 directory, including its settings and history. Read-only here describes
 the Codex workspace permission. PAO tools still follow the grants on
 the agent and its tags. Review those grants before enabling a watcher.
@@ -470,13 +470,17 @@ profile `codex-personal` and the `review` tag. The launch also carries a tag
 named `codex-personal`, which a task can ask for to select this model. The
 dispatcher checks the account
 budget. The effective user must match the account's `login_owner` and the
-account must pin a `workspace_id`. Agent-initiated spawns, harvest seeds,
-workspace writes and native memory are unsupported. The read-only shell
-runs offline. Use ask mode for the first run and review the permission
-rules before granting unattended actions. A tag's `sandbox` is the only
-way to switch a launch to the shell: a profile without one starts with
-no shell. A Codex launch from a profile is always read-only, so a tag that
-sets `workspace-write` is refused at spawn.
+account must pin a `workspace_id`. Agent-initiated spawns, harvest seeds
+and native memory are unsupported. The read-only shell runs offline.
+Use ask mode for the first run and review the permission rules before
+granting unattended actions.
+
+For source edits, append `--sandbox workspace-write` to the profile's
+startup command. This enables patches without enabling the shell. To
+allow commands too, append `--enable shell_tool` or set
+`sandbox: workspace-write` on a tag. A tag's sandbox replaces the
+profile's setting. Both modes retain confinement and the same shared
+login requirements.
 
 The node requires Linux confinement, a local MCP endpoint and a managed
 hook policy inside the session. PAO covers project settings and skills
