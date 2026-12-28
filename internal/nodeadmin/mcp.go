@@ -33,6 +33,10 @@ type UpstreamHistory interface {
 	LastURL(name string) (string, bool)
 	// Removed records that name, pointing to url, was removed by maker.
 	Removed(name, url, maker string) error
+	// Forget drops what is recorded of name, once a create under it is
+	// written: where it pointed before that create is no longer where it
+	// last pointed.
+	Forget(name string) error
 }
 
 // Repoint is what the gate is shown of a change to where a proxied server's
@@ -138,6 +142,15 @@ func (s *Service) WriteMCPUpstream(ctx context.Context, who access.Subject, edit
 	if edit == config.Remove && repoint != nil && repoint.OldURL != "" && s.UpstreamHistory != nil {
 		if err := s.UpstreamHistory.Removed(name, repoint.OldURL, who.String()); err != nil {
 			s.log().Warn("the URL of a removed MCP server was not recorded", "server", name, "err", err)
+		}
+	}
+	// A written create ends what was recorded of the name: a later removal
+	// not made through these tools must show the gate an unknown earlier URL,
+	// not the one before this create. A refused or denied create returned
+	// above and keeps the record.
+	if edit == config.Create && !out.Unchanged && s.UpstreamHistory != nil {
+		if err := s.UpstreamHistory.Forget(name); err != nil {
+			s.log().Warn("the recorded URL of a recreated MCP server was not cleared", "server", name, "err", err)
 		}
 	}
 	return out, nil
@@ -273,5 +286,20 @@ func (h *FileHistory) Removed(name, url, maker string) error {
 		m = map[string]removedUpstream{}
 	}
 	m[name] = removedUpstream{URL: url, By: maker, Removed: time.Now().UTC()}
+	return statefile.Write(h.Path, m)
+}
+
+// Forget implements UpstreamHistory.
+func (h *FileHistory) Forget(name string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m, err := h.read()
+	if err != nil {
+		return err
+	}
+	if _, ok := m[name]; !ok {
+		return nil
+	}
+	delete(m, name)
 	return statefile.Write(h.Path, m)
 }

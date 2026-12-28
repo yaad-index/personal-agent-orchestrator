@@ -252,6 +252,45 @@ func TestACreateUnderANameRemovedByHandStillShowsWhatFollowsIt(t *testing.T) {
 	assert.Contains(t, r.String(), "not known")
 }
 
+func TestARecreatedNameForgetsWhereItPointedBeforeTheCreate(t *testing.T) {
+	f := newRemovableFixture(t)
+	ctx := context.Background()
+	_, err := f.svc.WriteMCPUpstream(ctx, root, config.Remove, "notes", "")
+	require.NoError(t, err)
+	without := f.read(t)
+	_, err = f.svc.WriteMCPUpstream(ctx, root, config.Create, "notes", "url: https://b.example/mcp\ntools: {search: {}}\n")
+	require.NoError(t, err)
+	assert.Equal(t, "https://notes.example/mcp", f.lastShown(t).Repoint.OldURL)
+	_, known := f.svc.UpstreamHistory.LastURL("notes")
+	assert.False(t, known, "a written create clears the record")
+
+	// The entry at b.example is removed by hand, outside the node tools.
+	require.NoError(t, os.WriteFile(f.pao, []byte(without), 0o600))
+	_, ok := f.upstream(t, "notes")
+	require.False(t, ok)
+
+	_, err = f.svc.WriteMCPUpstream(ctx, root, config.Create, "notes", "url: https://c.example/mcp\ntools: {search: {}}\n")
+	require.NoError(t, err)
+	r := f.lastShown(t).Repoint
+	require.NotNil(t, r)
+	assert.Empty(t, r.OldURL, "neither the URL before the last create nor the one removed by hand")
+	assert.True(t, r.OldURLUnknown)
+	assert.Contains(t, r.String(), "not known")
+}
+
+func TestARefusedCreateKeepsTheRecord(t *testing.T) {
+	f := newRemovableFixture(t)
+	ctx := context.Background()
+	_, err := f.svc.WriteMCPUpstream(ctx, root, config.Remove, "notes", "")
+	require.NoError(t, err)
+	f.gate.d = gate.Decision{Allow: false, Via: "operator", Reason: "no"}
+	_, err = f.svc.WriteMCPUpstream(ctx, root, config.Create, "notes", "url: https://b.example/mcp\ntools: {search: {}}\n")
+	require.ErrorIs(t, err, ErrDenied)
+	u, known := f.svc.UpstreamHistory.LastURL("notes")
+	require.True(t, known)
+	assert.Equal(t, "https://notes.example/mcp", u)
+}
+
 func TestARefusedRemoveRecordsNothing(t *testing.T) {
 	f := newRemovableFixture(t)
 	f.gate.d = gate.Decision{Allow: false, Via: "operator", Reason: "no"}
