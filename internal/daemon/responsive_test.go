@@ -322,3 +322,24 @@ func TestATranscriptReadUpReportsNoFigures(t *testing.T) {
 	require.NoError(t, f2.Close())
 	require.Eventually(t, func() bool { return read.Load() == 1 }, 5*time.Second, time.Millisecond, "a live one is")
 }
+
+func TestConfiguredAgentSilenceAfterTranscriptRecovery(t *testing.T) {
+	reg := registry.New()
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	p := core.Profile{Name: "a", Transcript: core.Transcript{Path: path, Format: "calls"}}
+	require.NoError(t, reg.Add(p))
+	require.NoError(t, os.WriteFile(path, []byte("call long\n"), 0o600))
+	now := time.Now().Add(time.Hour)
+	r := taskResponsiveness{asking: func() []string { return nil }, reg: reg, after: 30 * time.Minute, now: func() time.Time { return now }}
+	f := &followers{ctx: t.Context(), seen: map[string]context.CancelFunc{}, reg: reg, formats: transcriptReaders{"calls": callReader{}}, poll: time.Millisecond}
+	f.Follow(p)
+	defer f.shutdown()
+	require.Eventually(t, func() bool { return reg.ActivityKnown("a") }, 5*time.Second, time.Millisecond)
+	progress := now.Add(-r.after)
+	_, ok := r.Unresponsive("a", progress)
+	assert.False(t, ok, "the recovered call is running")
+	reg.CallEnded("a", "long")
+	silent, ok := r.Unresponsive("a", progress)
+	assert.True(t, ok)
+	assert.Equal(t, r.after, silent)
+}
