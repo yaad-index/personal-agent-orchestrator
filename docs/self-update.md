@@ -2,7 +2,17 @@
 
 A node can update its own build to a newer published release. The node does it itself, in the `pao run` process. No agent is involved and nothing runs inside an agent's confinement, which could not replace the running binary anyway.
 
-It is **off by default**. Turn it on in the orchestrator configuration:
+## Install from the UI
+
+Open **Advanced → Node updates** to see the running release tag. Choose **Check for update** to query the latest published release, even when automatic updates are off. A development build can check for releases but cannot install them.
+
+If the release is newer, choose **Install** and confirm the tag. The node checks that the release is still current, then verifies and stages it just as it would on a scheduled check. If another release has appeared, check again before installing. After the restart, sign in again to verify the running version.
+
+An explicit install can retry a failed release or move past the automatic pin. It leaves the schedule and configured pin unchanged. An older pin will never downgrade the node.
+
+## Automatic updates
+
+Automatic updates are **off by default**. Turn them on in the orchestrator configuration:
 
 ```yaml
 self_update:
@@ -11,9 +21,9 @@ self_update:
   pin: pao-v0.35.0  # optional: the one release to run
 ```
 
-- **`auto`** turns the automatic update on. Without it the node never updates itself.
+- **`auto`** turns the automatic update on. Without it the node skips scheduled checks.
 - **`every`** is how often the node looks for a newer release. It first looks ten minutes after it starts serving.
-- **`pin`**, when set, is the one release the node runs. The node updates to the pin when it is newer than the running build and never goes past it. A pin older than the running build holds the node where it is: it never moves back. Leave `pin` out to follow the latest release.
+- **`pin`**, when set, selects the release for automatic updates. The schedule updates to the pin when it is newer than the running build and never goes past it. A pin older than the running build holds the node where it is: it never moves back. Leave `pin` out to follow the latest release.
 
 `self_update` is read when pao starts. A change to it takes a restart; `pao reload` refuses it.
 

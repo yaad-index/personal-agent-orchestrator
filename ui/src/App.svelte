@@ -27,6 +27,7 @@
   import Conversations from "./pages/Conversations.svelte";
   import Access from "./pages/Access.svelte";
   import Advanced from "./pages/Advanced.svelte";
+  import Updates from "./pages/Updates.svelte";
   import Caveats from "./pages/Caveats.svelte";
   import { route } from "./lib/route";
   import { node, questions, notices, dismissNotice, type Notice } from "./lib/api";
@@ -108,7 +109,7 @@
   let theme: Theme = $state(current());
   let menuOpen = $state(false);
   const here = $derived(section(page));
-  const legacy = $derived(!(["agents", "advanced", "conversations", "channels", "access", "tasks", "approvals", "triggers", "watch", "bindings", "harvests", "caveats"].includes(at.path) || /^(tasks|triggers|watch|harvests)\//.test(at.path)));
+  const legacy = $derived(!(["agents", "advanced", "updates", "conversations", "channels", "access", "tasks", "approvals", "triggers", "watch", "bindings", "harvests", "caveats"].includes(at.path) || /^(tasks|triggers|watch|harvests)\//.test(at.path)));
 
   async function signOut() {
     try {
@@ -214,6 +215,8 @@
   <main class={legacy ? "legacy" : "mx-auto max-w-6xl px-3 py-6 sm:px-4"}>
     {#if page === "advanced"}
       <Advanced />
+    {:else if page === "updates"}
+      <Updates onLost={lost} />
     {:else if page === "node"}
       <Node onLost={lost} />
     {:else if at.path === "agents"}

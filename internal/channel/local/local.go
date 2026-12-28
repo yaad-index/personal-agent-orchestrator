@@ -75,6 +75,7 @@ type Server struct {
 	node      func() NodeJSON
 	caveats   func() CaveatsJSON
 	restart   func()
+	updates   NodeUpdates
 	// restartCheck, when set, must pass before a restart is asked.
 	restartCheck func() error
 	// logs pauses and resumes the agents' log channels.
@@ -214,6 +215,9 @@ func (s *Server) Handler() http.Handler {
 	s.registerCaveats(mux)
 	if s.node != nil {
 		mux.HandleFunc("GET /v1/node", s.auth(func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.node()) }))
+	}
+	if s.updates != nil {
+		s.registerUpdates(mux)
 	}
 	if s.restart != nil {
 		mux.HandleFunc("POST /v1/node/restart", s.auth(func(w http.ResponseWriter, _ *http.Request) {

@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
@@ -38,33 +41,84 @@ func reportSelfUpdate(ctx context.Context, stateDir string, notify func(context.
 // release it stages.
 const legacySupervisorText = "pao will not update itself yet: it runs under a supervisor from an earlier release, which cannot install a release the node stages. Restart the pao service to let it update itself."
 
-// selfUpdater is the automatic self-update the configuration asks for, nil
-// when it is off or the node cannot update itself: no binary or configuration
-// path to check it with, or a supervisor that would not install what it
-// stages (Options.LegacySupervisor), which the operator is told about.
-func selfUpdater(ctx context.Context, cfg config.SelfUpdate, stateDir string, opts Options, notify func(context.Context, string), ready func(*update.Staged)) *update.Auto {
-	if !cfg.Auto {
-		return nil
+// Both entry points use the same release source, staging reservation and
+// shutdown callback. The schedule starts only after reporting the last boot.
+type nodeUpdates struct {
+	status  local.UpdateStatus
+	auto    update.Auto
+	started chan struct{}
+}
+
+func newNodeUpdates(cfg config.SelfUpdate, stateDir string, opts Options, notify func(context.Context, string), ready func(*update.Staged)) *nodeUpdates {
+	status := local.UpdateStatus{Version: opts.Version, Auto: cfg.Auto, Pin: cfg.Pin}
+	if !update.ValidTag(opts.Version) {
+		status.Version = "Development build"
+		status.Unavailable = "Only a release build can install updates."
 	}
 	if opts.Self == "" || opts.ConfigPath == "" {
-		slog.Warn("self-update: on in the configuration, but this node has no binary or configuration path to update with")
-		return nil
+		status.Unavailable = "The binary and configuration paths are required to install updates."
 	}
 	if opts.LegacySupervisor {
-		// Staging under it would hand the release back to be started again as
-		// the same build, which would stage it again on its next look.
-		slog.Warn("self-update: on in the configuration, but the supervisor this node serves under is from an earlier release and cannot install a staged release; restart the service to let the node update itself")
-		notify(ctx, legacySupervisorText)
+		status.Unavailable = legacySupervisorText
+	}
+	return &nodeUpdates{status: status, started: make(chan struct{}), auto: update.Auto{
+		Busy: new(atomic.Bool), Latest: update.Latest,
+		Running: opts.Version, Pin: cfg.Pin, Every: cfg.Every, Binary: opts.Self, StateDir: stateDir,
+		Check: update.ConfigCheck(opts.ConfigPath, opts.StartEnviron), Ready: ready, Notify: notify,
+	}}
+}
+
+func (u *nodeUpdates) scheduled(ctx context.Context) *update.Auto {
+	if !u.status.Auto {
 		return nil
 	}
-	return &update.Auto{
-		Running:  opts.Version,
-		Pin:      cfg.Pin,
-		Every:    cfg.Every,
-		Binary:   opts.Self,
-		StateDir: stateDir,
-		Check:    update.ConfigCheck(opts.ConfigPath, opts.StartEnviron),
-		Ready:    ready,
-		Notify:   notify,
+	if reason := u.status.Unavailable; reason != "" {
+		slog.Warn("self-update disabled", "reason", reason)
+		if reason == legacySupervisorText {
+			u.auto.Notify(ctx, reason)
+		}
+		return nil
 	}
+	return &u.auto
+}
+
+func (u *nodeUpdates) Status() local.UpdateStatus { return u.status }
+
+func (u *nodeUpdates) Check(ctx context.Context) (local.UpdateStatus, error) {
+	status := u.Status()
+	tag, err := u.auto.Latest(ctx)
+	if err != nil {
+		return status, err
+	}
+	status.Latest = tag
+	if update.ValidTag(u.auto.Running) {
+		status.Newer, err = update.Newer(tag, u.auto.Running)
+	}
+	return status, err
+}
+
+func (u *nodeUpdates) Install(ctx context.Context, tag string) error {
+	if reason := u.status.Unavailable; reason != "" {
+		return errors.New(reason)
+	}
+	if err := update.Check(tag); err != nil {
+		return err
+	}
+	select {
+	case <-u.started:
+	default:
+		return errors.New("the node is still starting")
+	}
+	// A request owns its selection. Never change the live scheduler's pin.
+	attempt := u.auto
+	attempt.Requested = tag
+	staged, err := attempt.Once(ctx)
+	if err != nil {
+		return err
+	}
+	if staged == nil {
+		return errors.New("the selected release is not newer than the running build")
+	}
+	attempt.Ready(staged)
+	return nil
 }
