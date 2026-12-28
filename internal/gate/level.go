@@ -68,6 +68,11 @@ type Group struct {
 	// Flagged are programs the group names only when they run with certain
 	// options.
 	Flagged []Flagged
+
+	// shipped marks a group as pao's own, as ShippedGroups gives it; a
+	// configured group, even one that replaces a shipped group by name,
+	// never carries it.
+	shipped bool
 }
 
 // Match is a tool, by name, and a regular expression over a call's canonical
@@ -109,10 +114,19 @@ func (m Match) matches(tool, input string) bool {
 }
 
 // names reports whether the group names a call of tool with this input, by
-// the tool's name or by a match on its input.
-func (gr Group) names(tool, input string) bool {
-	if anyMatch(gr.Tools, tool) {
-		return true
+// the tool's name or by a match on its input. A node-admin read passes over
+// the shipped node-admin group's own "pao.node_admin.*" pattern and only that:
+// a configured group, even one that replaces the shipped group by its name,
+// any other pattern, a tool named in full, or a match on its input still
+// names it.
+func (gr Group) names(tool, input string, nodeAdminRead bool) bool {
+	for _, p := range gr.Tools {
+		if nodeAdminRead && gr.shipped && gr.Name == NodeAdminGroup && p == NodeAdminActions {
+			continue
+		}
+		if anyMatch([]string{p}, tool) {
+			return true
+		}
 	}
 	for _, m := range gr.Matches {
 		if m.matches(tool, input) {
@@ -140,11 +154,15 @@ const (
 	NodeRootActions  = "pao.node_root.*"
 )
 
+// NodeAdminGroup is the name of the group naming the node-admin acts that
+// change something.
+const NodeAdminGroup = "node-admin"
+
 // ShippedGroups are pao's own groups, loaded on every node by name, each of
 // which the node's configuration may replace, move or empty (ADR-0106 points
 // 3 and 6).
 func ShippedGroups() []Group {
-	return []Group{
+	groups := []Group{
 		{Name: "disk-destructive", Level: Red,
 			Description: "Can erase a disk or a filesystem, or delete a whole tree of files, past undoing.",
 			Commands:    []string{"mkfs", "mkfs.*", "wipefs", "fdisk", "sfdisk", "parted", "dd"},
@@ -167,7 +185,12 @@ func ShippedGroups() []Group {
 		{Name: "node-root", Level: Red,
 			Description: "Changes the node's keys: its secret entries, access grants, the gate's own rules or remembered allows, or who is an operator and how pao reaches them.",
 			Tools:       []string{NodeRootActions}},
-		{Name: "node-admin", Level: Yellow,
+		// The pattern names the node-admin acts that change something; a
+		// node-admin act the policy reads as a read (read_tag, and the tag
+		// list it gives) is passed over by this group's pattern and stays
+		// green, so it runs unasked as any read does (ADR-0090; see
+		// toolLevel).
+		{Name: NodeAdminGroup, Level: Yellow,
 			Description: "Changes the node's configuration (its profiles, tags, triggers, channels or accounts), or restarts or updates it.",
 			Tools:       []string{NodeAdminActions}},
 		// The tools a node posts publicly with are its own upstream servers',
@@ -179,6 +202,10 @@ func ShippedGroups() []Group {
 			Description: "Sends a message on, or creates or changes a task, which another agent may then act on.",
 			Tools:       []string{"pao.route", "pao.create_task", "pao.promote_task", "pao.edit_task", "pao.cancel_task", "pao.comment_task", "pao.accept_task", "pao.reject_task", "pao.release_task"}},
 	}
+	for i := range groups {
+		groups[i].shipped = true
+	}
+	return groups
 }
 
 // WithGroups is the shipped groups with configured merged onto them: a
@@ -202,14 +229,26 @@ func WithGroups(configured []Group) []Group {
 
 // toolLevel is the highest level of a group naming a call of tool with this
 // input, by the tool's name or a match on its input, and that group.
+//
+// A node-admin act the policy reads as a read is not a change to the node, so
+// the node-admin group's "pao.node_admin.*" pattern passes over it (that
+// pattern names the changes, ADR-0137 point 3). Every other group, a
+// configured pattern included, still raises it.
 func (g *Gate) toolLevel(tool, input string) (Level, string) {
+	read := g.nodeAdminRead(tool, input)
 	best, in := Green, ""
 	for _, gr := range g.Groups {
-		if gr.Level > best && gr.names(tool, input) {
+		if gr.Level > best && gr.names(tool, input, read) {
 			best, in = gr.Level, gr.Name
 		}
 	}
 	return best, in
+}
+
+// nodeAdminRead reports whether tool is a node-admin act the policy reads as
+// a read.
+func (g *Gate) nodeAdminRead(tool, input string) bool {
+	return g.Policy != nil && strings.HasPrefix(tool, strings.TrimSuffix(NodeAdminActions, "*")) && g.Policy.Reads(tool, input)
 }
 
 // programLevel is the highest level of a group naming the program by its
@@ -479,9 +518,10 @@ func (g *Gate) described(req Request, act action.Action) []string {
 			cmds = ex.Commands
 		}
 	}
+	read := g.nodeAdminRead(req.Tool, act.Input)
 	for _, gr := range g.Groups {
 		switch {
-		case gr.names(req.Tool, act.Input):
+		case gr.names(req.Tool, act.Input, read):
 			add(gr)
 		case gr.namesAny(cmds):
 			add(gr)

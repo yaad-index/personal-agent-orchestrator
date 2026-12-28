@@ -99,6 +99,10 @@ type Outcome struct {
 	Decision gate.Decision
 	// Answered says the operator answered the question, and so read it all.
 	Answered bool
+	// Read says the act only read the node and changed nothing. It is logged
+	// like any act, but the operator is not told of it: the notice of an act
+	// no operator answered for is for a change (ADR-0137 point 7).
+	Read bool
 	// Result is what the configuration write did; empty for an act that is
 	// not one.
 	Result config.Result
@@ -237,6 +241,11 @@ func (s *Service) write(ctx context.Context, who access.Subject, kind string, c 
 // with the details approved, not as done: the caller does it only when this
 // returns no error, and then reports what actually happened with Finish.
 func (s *Service) Act(ctx context.Context, who access.Subject, kind string, detail map[string]any) (Outcome, error) {
+	return s.act(ctx, who, kind, detail, false)
+}
+
+// act is Act, for a read when read is set.
+func (s *Service) act(ctx context.Context, who access.Subject, kind string, detail map[string]any, read bool) (Outcome, error) {
 	if err := s.mayAsk(who, kind); err != nil {
 		return Outcome{}, err
 	}
@@ -254,7 +263,7 @@ func (s *Service) Act(ctx context.Context, who access.Subject, kind string, deta
 	if err := s.reaches(who, config.NodeAdmin, nil); err != nil {
 		return Outcome{}, err
 	}
-	out := Outcome{Tier: config.NodeAdmin, Action: act, Decision: d, Answered: answered(d), Detail: shown}
+	out := Outcome{Tier: config.NodeAdmin, Action: act, Decision: d, Answered: answered(d), Read: read, Detail: shown}
 	s.authorized(ctx, who, out)
 	return out, nil
 }
@@ -262,7 +271,8 @@ func (s *Service) Act(ctx context.Context, who access.Subject, kind string, deta
 // Finish records what an act Act allowed actually did once the caller has
 // carried it out: done when failure is nil, failed otherwise, with the details
 // approved. The operator is told of a failure, and of the completion of an act
-// no operator answered for, which they were told was allowed but not yet done.
+// no operator answered for, which they were told was allowed but not yet done;
+// of neither for a read.
 func (s *Service) Finish(ctx context.Context, who access.Subject, out Outcome, failure error) {
 	attrs := []any{"maker", who.String(), "action", out.Action, "tier", out.Tier.String()}
 	attrs = append(attrs, detailAttrs(out.Detail)...)
@@ -271,7 +281,7 @@ func (s *Service) Finish(ctx context.Context, who access.Subject, out Outcome, f
 	} else {
 		s.log().Info("node act done", attrs...)
 	}
-	if s.Warn == nil || (failure == nil && out.Answered) {
+	if s.Warn == nil || out.Read || (failure == nil && out.Answered) {
 		return
 	}
 	var b strings.Builder
@@ -294,7 +304,7 @@ func (s *Service) authorized(ctx context.Context, who access.Subject, out Outcom
 	attrs := []any{"maker", who.String(), "action", out.Action, "tier", out.Tier.String(), "via", out.Decision.Via, "how", how}
 	attrs = append(attrs, detailAttrs(out.Detail)...)
 	s.log().Info("node act authorized", attrs...)
-	if out.Answered || s.Warn == nil {
+	if out.Answered || out.Read || s.Warn == nil {
 		return
 	}
 	var b strings.Builder
@@ -431,7 +441,8 @@ func orNone(s string) string {
 const KindReadTag = "read_tag"
 
 // ReadTag asks for the read before looking up the name. Only the requested
-// scope goes into the gate and audit log.
+// scope goes into the gate and audit log. It is a read: logged, but the
+// operator is not told of it.
 func (s *Service) ReadTag(ctx context.Context, who access.Subject, name string) (config.TagRead, error) {
 	if s.Store == nil {
 		return config.TagRead{}, errors.New("tag store unavailable")
@@ -443,7 +454,7 @@ func (s *Service) ReadTag(ctx context.Context, who access.Subject, name string) 
 		}
 		detail["name"] = name
 	}
-	out, err := s.Act(ctx, who, KindReadTag, detail)
+	out, err := s.act(ctx, who, KindReadTag, detail, true)
 	if err != nil {
 		return config.TagRead{}, err
 	}

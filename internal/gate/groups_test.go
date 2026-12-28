@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -219,4 +220,92 @@ func mustAction(t *testing.T, r Request) action.Action {
 	a, err := action.Of(r.Tool, r.Input)
 	require.NoError(t, err)
 	return a
+}
+
+func TestANodeAdminReadIsGreenAndRunsUnasked(t *testing.T) {
+	const read = "pao.node_admin.read_tag"
+	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip, core.ModePlan} {
+		g, judge, asker := moded(t, "", &m)
+		require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: read, Risk: RiskRead}))
+		for _, input := range []string{`{"kind":"read_tag","list":true}`, `{"kind":"read_tag","name":"a"}`, `{"kind":"read_tag","name":"b"}`} {
+			got, _ := levelOf(t, g, req(read, input))
+			assert.Equal(t, Green, got, "a read is not a change: %s under %s", input, m)
+			d := g.Decide(context.Background(), req(read, input))
+			assert.True(t, d.Allow, "%s under %s: %+v", input, m, d)
+		}
+		assert.Empty(t, asker.asked(), m)
+		assert.Zero(t, judge.calls, m)
+		// the change acts under the same pattern stay yellow
+		got, _ := levelOf(t, g, req("pao.node_admin.edit_tag", `{}`))
+		assert.Equal(t, Yellow, got, m)
+	}
+}
+
+func TestANodeAdminActWithNoReadRuleStaysYellow(t *testing.T) {
+	m := core.ModeAuto
+	g, _, _ := moded(t, "", &m)
+	got, _ := levelOf(t, g, req("pao.node_admin.read_tag", `{}`))
+	assert.Equal(t, Yellow, got, "only the policy's read makes it a read")
+	require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: "pao.node_admin.edit_tag", Risk: RiskShared}))
+	got, _ = levelOf(t, g, req("pao.node_admin.edit_tag", `{}`))
+	assert.Equal(t, Yellow, got, "a risk other than read leaves the pattern in force")
+}
+
+func TestAGroupNamingANodeAdminReadInFullStillRaisesIt(t *testing.T) {
+	const read = "pao.node_admin.read_tag"
+	m := core.ModeAuto
+	g, _, _ := moded(t, "", &m)
+	require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: read, Risk: RiskRead}))
+	g.Groups = WithGroups([]Group{{Name: "tag-reads", Level: Yellow, Description: "reads tags", Tools: []string{read}}})
+	got, in := levelOf(t, g, req(read, `{}`))
+	assert.Equal(t, Yellow, got)
+	assert.Empty(t, in)
+	g.Groups = WithGroups([]Group{{Name: "secret-tag", Level: Red, Matches: []Match{{Tool: read, Input: `"name":"keys"`}}}})
+	got, _ = levelOf(t, g, req(read, `{"name":"keys"}`))
+	assert.Equal(t, Red, got, "a match on the input still names it")
+	got, _ = levelOf(t, g, req(read, `{"name":"other"}`))
+	assert.Equal(t, Green, got)
+}
+
+func TestAConfiguredPatternOnNodeAdminReadsStillRaisesThem(t *testing.T) {
+	const read = "pao.node_admin.read_tag"
+	m := core.ModeAuto
+	g, _, asker := moded(t, "", &m)
+	require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: read, Risk: RiskRead}))
+	shipped := ShippedGroups()
+	i := slices.IndexFunc(shipped, func(gr Group) bool { return gr.Name == NodeAdminGroup })
+	require.GreaterOrEqual(t, i, 0)
+	for _, tools := range [][]string{{"pao.node_admin.read_*"}, {NodeAdminActions}} {
+		gr := Group{Name: "tag-reads", Level: Red, Description: "reads tags", Tools: tools}
+		g.Groups = WithGroups([]Group{gr})
+		r := req(read, `{"kind":"read_tag","name":"a"}`)
+		got, in := levelOf(t, g, r)
+		assert.Equal(t, Red, got, "a configured pattern %v keeps its hold on the read", tools)
+		assert.Contains(t, in, "tag-reads")
+		assert.Contains(t, g.described(r, mustAction(t, r)), "reads tags")
+		assert.NotContains(t, g.described(r, mustAction(t, r)), shipped[i].Description,
+			"the node-admin group's own pattern still passes over the read")
+		d := g.Decide(context.Background(), r)
+		assert.False(t, d.Allow, "a red read is not run unasked: %+v", d)
+	}
+	assert.NotEmpty(t, asker.asked())
+}
+
+// A configured group that replaces the shipped node-admin group by its name,
+// with the same pattern, is the operator's own rule: a read keeps raising it.
+func TestAConfiguredNodeAdminReplacementStillRaisesReads(t *testing.T) {
+	const read = "pao.node_admin.read_tag"
+	m := core.ModeAuto
+	g, _, asker := moded(t, "", &m)
+	require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: read, Risk: RiskRead}))
+	gr := Group{Name: NodeAdminGroup, Level: Red, Description: "reads and changes tags", Tools: []string{NodeAdminActions}}
+	g.Groups = WithGroups([]Group{gr})
+	r := req(read, `{"kind":"read_tag","name":"a"}`)
+	got, in := levelOf(t, g, r)
+	assert.Equal(t, Red, got, "the replacement keeps its hold on the read")
+	assert.Contains(t, in, NodeAdminGroup)
+	assert.Contains(t, g.described(r, mustAction(t, r)), "reads and changes tags")
+	d := g.Decide(context.Background(), r)
+	assert.False(t, d.Allow, "a red read is not run unasked: %+v", d)
+	assert.NotEmpty(t, asker.asked())
 }
