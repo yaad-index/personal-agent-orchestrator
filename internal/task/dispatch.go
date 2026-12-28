@@ -74,9 +74,9 @@ type Dispatcher struct {
 	UserOf func(agent string) string
 	// Liveness, when set, says whether an assignee has gone quiet.
 	Liveness Liveness
-	// Responsive, when set, says whether a one-off assignee waits on the
+	// Responsive, when set, says whether an assignee waits on the
 	// operator or has stopped answering: a task whose one-off waits gives up
-	// its trigger's turn, and one whose one-off has stopped is given back
+	// its trigger's turn, and one whose assignee has stopped is given back
 	// (ADR-0126 point 5).
 	Responsive Responsiveness
 	// FolderClash, when set, names a read-write folder an agent carrying held
@@ -189,7 +189,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		t := e.Task
 		switch {
 		case t.Assignee != "" && !t.stopped():
-			if d.assigneeGone(ctx, t) {
+			if d.assigneeGone(ctx, t) || d.assigneeUnresponsive(ctx, t) {
 				// Keep the trigger's turn for this pass. A released task
 				// competes in normal queue order on the next pass.
 				holdTrigger(running, t)
@@ -198,11 +198,6 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				} else {
 					busy[t.Assignee] = true
 				}
-				continue
-			}
-			if d.assigneeUnresponsive(ctx, t) {
-				holdTrigger(running, t)
-				d.startRemoval(ctx, t.ID)
 				continue
 			}
 			busy[t.Assignee] = true

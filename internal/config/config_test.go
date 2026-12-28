@@ -976,7 +976,7 @@ func TestUnresponsiveAfterDefaultsAndHasAFloor(t *testing.T) {
 	path := setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup})
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, 10*time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
+	assert.Equal(t, 30*time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
 
 	base := "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
 	write(t, path, base+"tasks:\n  unresponsive_after: 1m\n")

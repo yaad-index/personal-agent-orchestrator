@@ -1013,15 +1013,15 @@ type Temp struct {
 
 // Tasks are the settings of how tasks are run.
 type Tasks struct {
-	// UnresponsiveAfter is how long a task's one-off may go with no question
+	// UnresponsiveAfter is how long a task assignee may go with no question
 	// waiting, no call running, and nothing written or sent to it, before
 	// its task is given back (ADR-0126 point 5).
-	// Default 10m.
+	// Default 30m.
 	UnresponsiveAfter time.Duration `yaml:"unresponsive_after"`
 }
 
 // DefaultUnresponsiveAfter is tasks.unresponsive_after when none is set.
-const DefaultUnresponsiveAfter = 10 * time.Minute
+const DefaultUnresponsiveAfter = 30 * time.Minute
 
 // Gate is the approval gate's settings.
 type Gate struct {

@@ -3,11 +3,12 @@ package task
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 )
 
-// Responsiveness says what a one-off assignee is doing, as a trigger's turn
+// Responsiveness says what an assignee is doing, as a trigger's turn
 // needs to know (ADR-0126 point 5).
 type Responsiveness interface {
 	// Asking says a question a call of agent raised waits on the operator.
@@ -16,7 +17,7 @@ type Responsiveness interface {
 	// has written nothing, been sent nothing and had no question settle for
 	// the node's tasks.unresponsive_after; silent is for how long. An agent
 	// whose calls and last activity are not yet known is not unresponsive.
-	Unresponsive(agent string) (silent time.Duration, ok bool)
+	Unresponsive(agent string, progress time.Time) (silent time.Duration, ok bool)
 }
 
 // parkedNote is the log line of a task whose one-off agent waits on the
@@ -43,22 +44,51 @@ func (d *Dispatcher) parkedTask(t Task) bool {
 	return true
 }
 
-// assigneeUnresponsive gives t back when its one-off has stopped answering,
-// counting a try, as assigneeGone does for one that went away.
-func (d *Dispatcher) assigneeUnresponsive(ctx context.Context, t Task) bool {
-	if !t.OneOff || d.Responsive == nil {
+// assigneeUnresponsive retries idle work without charging a launch failure.
+func (d *Dispatcher) assigneeUnresponsive(ctx context.Context, before Task) bool {
+	if d.Responsive == nil || before.Interrupted {
 		return false
 	}
-	silent, ok := d.Responsive.Unresponsive(t.Assignee)
+	// Dispatcher observations (such as "gone quiet") are not task progress.
+	progress := before.Created
+	for _, e := range before.Log {
+		if e.By != Pao || e.Kind == EntryStatus {
+			progress = e.At
+		}
+	}
+	silent, ok := d.Responsive.Unresponsive(before.Assignee, progress)
 	if !ok {
 		return false
 	}
-	why := fmt.Sprintf("its one-off %s stopped answering: no question waiting, no call running, and nothing from it for %s", t.Assignee, silent.Round(time.Second))
-	n, failed := d.attemptFailed(ctx, t.ID, t.Assignee, why)
-	if n == 0 || failed {
-		return n > 0
+	d.Svc.mu.Lock()
+	t, folder, err := d.Svc.Store.Get(before.ID)
+	if err != nil || t.stopped() || t.Interrupted || t.Assignee != before.Assignee || !t.Updated.Equal(before.Updated) || t.Status != before.Status {
+		d.Svc.mu.Unlock()
+		return false
 	}
-	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: %s; it is dispatched afresh (attempt %d of %d).", head(t), why, n, MaxAttempts))
+	why := fmt.Sprintf("%s stopped answering for %s", t.Assignee, silent.Round(time.Second))
+	if t.OneOff {
+		t.setStatus(Open)
+		t.Released = true
+		why += "; released to be dispatched afresh"
+	} else {
+		t.setStatus(Assigned)
+		why += "; reassigned to the same agent"
+	}
+	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: t.Status, Text: why})
+	err = d.Svc.Store.Put(folder, t)
+	d.Svc.mu.Unlock()
+	if err != nil {
+		slog.Warn("dispatch: could not reclaim idle task", "task", t.ID, "error", err)
+		return false
+	}
+	if !t.OneOff {
+		if err := d.Fleet.Deliver(ctx, t.Assignee, t.Owner, d.brief(t, t.Assignee)); err != nil {
+			// Keep the reservation for the next timeout.
+			slog.Warn("dispatch: could not redeliver task", "task", t.ID, "error", err)
+		}
+	}
+	d.Svc.notify(ctx, t, Pao, head(t)+": "+why+".")
 	return true
 }
 

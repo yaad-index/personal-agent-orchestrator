@@ -2,8 +2,6 @@ package task
 
 import (
 	"context"
-	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,10 +31,10 @@ func (a *answering) Asking(name string) bool {
 	return a.asking[name]
 }
 
-func (a *answering) Unresponsive(name string) (time.Duration, bool) {
+func (a *answering) Unresponsive(name string, _ time.Time) (time.Duration, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return 11 * time.Minute, a.stopped[name]
+	return 11 * time.Minute, a.stopped[name] && !a.asking[name]
 }
 
 func logHas(tk Task, text string) int {
@@ -100,7 +98,7 @@ func TestAConfiguredAssigneeAskingTheOperatorKeepsItsTriggersTurn(t *testing.T) 
 	d.Pass(context.Background())
 	got := get(t, s, first.ID)
 	assert.Equal(t, Assigned, got.Status)
-	assert.Zero(t, got.Attempts, "a configured agent is never given back on silence")
+	assert.Zero(t, got.Attempts, "a question protects the assignment")
 	assert.Zero(t, logHas(got, parkedNote(got.Assignee)))
 	assert.Equal(t, Open, get(t, s, second.ID).Status, "nor does its task give up the turn")
 }
@@ -131,23 +129,38 @@ func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
 	a.stop("writer-a")
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee == "writer-b" })
 	got := get(t, s, first.ID)
-	assert.Equal(t, 1, got.Attempts, "it counts as a try")
-	why := "its one-off writer-a stopped answering: no question waiting, no call running, and nothing from it for 11m0s"
-	assert.Equal(t, 1, logHas(got, why+"; released to be dispatched afresh (attempt 1 of 3)"))
+	assert.Zero(t, got.Attempts)
+	why := "writer-a stopped answering for 11m0s; released to be dispatched afresh"
+	assert.Equal(t, 1, logHas(got, why))
 	_, killed := o.snapshot()
 	assert.Equal(t, []string{"operator writer-a"}, killed, "the one-off is removed")
-	assert.Contains(t, told.all(), "operator: Task "+first.ID+" (Weekly report): "+why+"; it is dispatched afresh (attempt 1 of 3).")
+	assert.Contains(t, told.all(), "operator: Task "+first.ID+" (Weekly report): "+why+".")
 	assert.Equal(t, Open, get(t, s, second.ID).Status, "the task given back keeps its trigger's turn")
 
 	a.stop("writer-b")
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee == "writer-c" })
 	a.stop("writer-c")
-	passUntil(t, d, func() bool { return get(t, s, first.ID).Status == Failed })
-	got = get(t, s, first.ID)
-	assert.Equal(t, MaxAttempts, got.Attempts)
-	// The one-off's removal runs on its own and may log after the failure.
-	assert.True(t, slices.ContainsFunc(got.Log, func(e LogEntry) bool { return strings.Contains(e.Text, "failed after 3 attempts") }))
-	passUntil(t, d, func() bool { return get(t, s, second.ID).Assignee == "writer-d" })
+	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee == "writer-d" })
+	assert.Zero(t, get(t, s, first.ID).Attempts)
+}
+
+func TestIdleConfiguredAgentGetsItsBlockedTaskAgain(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
+	a := newAnswering()
+	d.Responsive = a
+	item := fired(t, s, "", 0)
+	d.Pass(t.Context())
+	item = get(t, s, item.ID)
+	require.Equal(t, "bee", item.Assignee)
+	item.Status = Blocked
+	require.NoError(t, s.Store.Put(FolderOpen, item))
+	a.stop("bee")
+	d.Pass(t.Context())
+	got := get(t, s, item.ID)
+	assert.Equal(t, Assigned, got.Status)
+	assert.Equal(t, "bee", got.Assignee)
+	assert.Len(t, fleet.sent("bee"), 2)
 }
 
 func TestAOneOffWaitingOnTheOperatorIsNotUnresponsiveHere(t *testing.T) {
