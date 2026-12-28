@@ -8,7 +8,7 @@ require (
 )
 
 require (
-	github.com/disgoorg/disgo v0.20.1-0.20261116223422-05fe0f6826ff
+	github.com/disgoorg/disgo v0.21.0
 	github.com/disgoorg/snowflake/v2 v2.0.3
 	github.com/go-telegram/bot v1.32.0
 	github.com/gorilla/websocket v1.5.3

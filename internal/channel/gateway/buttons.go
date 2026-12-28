@@ -39,7 +39,7 @@ type shown struct {
 // without a label, or whose command does not fit in a button, gets none. It is
 // nil when no action gets a button.
 func buttons(actions []core.Action) []model.LayoutComponent {
-	var all []model.InteractiveComponent
+	var all []model.ActionRowSubComponent
 	for _, a := range actions {
 		if a.Label == "" || a.Command == "" || len([]rune(a.Command)) > maxPayload || len(all) == perRow*maxRows {
 			continue

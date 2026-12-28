@@ -4,8 +4,8 @@ github.com/alecthomas/kong v1.17.0 h1:f52BVWChYMDkMkCoqkEWRuFOk/K4B5LO7xIijeLJRd
 github.com/alecthomas/kong v1.17.0/go.mod h1:wrlbXem1CWqUV5Vbmss5ISYhsVPkBb1Yo7YKJghju2I=
 github.com/alecthomas/repr v0.5.2 h1:SU73FTI9D1P5UNtvseffFSGmdNci/O6RsqzeXJtP0Qs=
 github.com/alecthomas/repr v0.5.2/go.mod h1:Fr0507jx4eOXV7AlPV6AVZLYrLIuIeSOWtW57eE/O/4=
-github.com/disgoorg/disgo v0.20.1-0.20261116223422-05fe0f6826ff h1:hg7k/udSTcCIUVdlum1ay4JCOuwA/e8JlT0Bf2PiS1o=
-github.com/disgoorg/disgo v0.20.1-0.20261116223422-05fe0f6826ff/go.mod h1:ZMGQXsHdnrc7rIgcugi6Ht8sSPOKXwy7WKeNlDGfgKg=
+github.com/disgoorg/disgo v0.21.0 h1:mXs2igIyrpEqlx9fSsvVxq0HeUVcC++FvFescz3rP0A=
+github.com/disgoorg/disgo v0.21.0/go.mod h1:JtsyZgKzz8ZFZZ0pxew7hz/BtVzkLnpGccuxFcQaIeA=
 github.com/disgoorg/json/v2 v2.0.0 h1:U16yy/ARK7/aEpzjjqK1b/KaqqGHozUdeVw/DViEzQI=
 github.com/disgoorg/json/v2 v2.0.0/go.mod h1:jZTBC0nIE1WeetSEI3/Dka8g+qglb4FPVmp5I5HpEfI=
 github.com/disgoorg/omit v1.0.0 h1:y0LkVUOyUHT8ZlnhIAeOZEA22UYykeysK8bLJ0SfT78=

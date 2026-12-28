@@ -169,10 +169,9 @@ func newAdapter(spec adapter.Spec, h adapter.Handler) (*Adapter, error) {
 	))
 	dialer := *websocket.DefaultDialer
 	dialer.ReadBufferSize, dialer.WriteBufferSize = 1<<14, 1<<14
-	a.gate = gw.New(spec.Credential, a.event,
+	a.gate = gw.New(spec.Credential, a.event, a.closed,
 		gw.WithURL(set.gateway), gw.WithIntents(intents...), gw.WithLogger(quiet),
 		gw.WithDialer(&dialer), gw.WithCompression(gw.CompressionNone),
-		gw.WithAutoReconnect(true), gw.WithCloseHandler(a.closed),
 	)
 	return a, nil
 }
@@ -277,7 +276,7 @@ func (a *Adapter) Run(ctx context.Context) error {
 
 // closed is told when the gateway is closed and the library will not reconnect
 // on its own. A close Run made itself, as it stops, is not news.
-func (a *Adapter) closed(_ gw.Gateway, err error, _ bool) {
+func (a *Adapter) closed(_ gw.Gateway, err error) {
 	a.mu.Lock()
 	ctx := a.runCtx
 	a.mu.Unlock()
