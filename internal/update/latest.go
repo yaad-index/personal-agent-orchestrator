@@ -78,3 +78,14 @@ func latest(ctx context.Context, client *http.Client) (string, error) {
 	}
 	return tag, nil
 }
+
+// Newer reports whether release tag a is a later version than b. Both must be
+// pao release tags.
+func Newer(a, b string) (bool, error) {
+	for _, t := range []string{a, b} {
+		if !releaseTag.MatchString(t) {
+			return false, fmt.Errorf("invalid pao release tag %q", t)
+		}
+	}
+	return older(b, a), nil
+}

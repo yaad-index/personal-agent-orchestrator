@@ -24,6 +24,7 @@ These pages are how to set up, run and use a pao node, written from what the cod
 ## Operating it
 
 - [Running pao as a service](running.md): systemd, what a restart keeps, and attaching to an agent's terminal.
+- [Updating pao itself](self-update.md): the node moving itself to a newer release, checked before the swap and rolled back if it does not start.
 - [The management UI](ui.md): each page and what it does.
 - [The command line and chat commands](cli.md): every `pao` command and every `/pao` command.
 

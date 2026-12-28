@@ -1,12 +1,14 @@
 package update
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -124,10 +126,11 @@ func TestAMigrationIsKeptWithABuildThatServes(t *testing.T) {
 }
 
 func TestHandoffIsTakenOnceAndLeftOutOfTheEnvironment(t *testing.T) {
-	h, env := TakeHandoff([]string{"A=1", HandoffEnv + "=elsewhere", "B=2"})
+	h, env := TakeHandoff([]string{"A=1", HandoffEnv + "=elsewhere", SupervisorEnv + "=" + installsStaged, "B=2"})
 	assert.Nil(t, h, "only the descriptors a supervisor hands over are taken")
 	assert.Equal(t, []string{"A=1", "B=2"}, env)
 	h.Serving(t.Context()) // a start no supervisor made says nothing
+	assert.True(t, h.InstallsStaged(), "a start no supervisor made installs what it stages itself")
 }
 
 // TestHelperBuild is a build in Go for the supervisor to start: it takes its
@@ -143,9 +146,12 @@ func TestHelperBuild(t *testing.T) {
 	}
 	h.UpdateAt(os.Getenv("PAO_TEST_HELPER_RECORD"))
 	for _, kv := range env {
-		if strings.HasPrefix(kv, HandoffEnv+"=") {
+		if strings.HasPrefix(kv, HandoffEnv+"=") || strings.HasPrefix(kv, SupervisorEnv+"=") {
 			os.Exit(4)
 		}
+	}
+	if says := os.Getenv("PAO_TEST_HELPER_STAGED"); says != "" {
+		_ = os.WriteFile(says, []byte(fmt.Sprint(h.InstallsStaged())), 0o600)
 	}
 	h.Serving(t.Context())
 	_ = os.WriteFile(out, []byte("released"), 0o600)
@@ -165,6 +171,44 @@ func TestABuildTakesItsHandoffFromTheSupervisor(t *testing.T) {
 	assert.NoFileExists(t, out, "waits to be released")
 	assert.Equal(t, 0, s.Supervise(make(chan os.Signal)), "released, it goes on and its status is returned")
 	assert.FileExists(t, out)
+}
+
+func TestABuildHearsItsSupervisorInstallsWhatItStages(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "released")
+	says := filepath.Join(t.TempDir(), "staged")
+	s := &Supervisor{Args: []string{"-test.run=^TestHelperBuild$"}, Env: append(os.Environ(), "PAO_TEST_HELPER_BUILD="+out, "PAO_TEST_HELPER_STAGED="+says), ReadyWithin: 10 * time.Second}
+	t.Cleanup(s.Stop)
+	require.NoError(t, s.Restart(t.Context(), os.Args[0]))
+	assert.Equal(t, 0, s.Supervise(make(chan os.Signal)))
+	b, err := os.ReadFile(says)
+	require.NoError(t, err)
+	assert.Equal(t, "true", string(b))
+}
+
+func TestABuildUnderAnEarlierSupervisorHearsItWouldNotInstallWhatItStages(t *testing.T) {
+	// A supervisor from a release before #952 hands over the descriptors
+	// only, as this does, and says nothing of staged releases.
+	out := filepath.Join(t.TempDir(), "released")
+	says := filepath.Join(t.TempDir(), "staged")
+	readyR, readyW, err := os.Pipe()
+	require.NoError(t, err)
+	proceedR, proceedW, err := os.Pipe()
+	require.NoError(t, err)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperBuild$")
+	cmd.Env = append(os.Environ(), "PAO_TEST_HELPER_BUILD="+out, "PAO_TEST_HELPER_STAGED="+says, HandoffEnv+"="+handoffFDs)
+	cmd.ExtraFiles = []*os.File{readyW, proceedR}
+	require.NoError(t, cmd.Start())
+	_ = readyW.Close()
+	_ = proceedR.Close()
+	line, err := bufio.NewReader(readyR).ReadString('\n')
+	require.NoError(t, err)
+	assert.Equal(t, servingLine+"\n", line)
+	_ = readyR.Close()
+	_ = proceedW.Close()
+	require.NoError(t, cmd.Wait())
+	b, err := os.ReadFile(says)
+	require.NoError(t, err)
+	assert.Equal(t, "false", string(b))
 }
 
 func TestASymlinkedConfigurationStaysALinkThroughARollback(t *testing.T) {

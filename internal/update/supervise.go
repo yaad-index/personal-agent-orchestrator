@@ -122,7 +122,7 @@ func (s *Supervisor) Restart(ctx context.Context, binary string) error {
 		return err
 	}
 	cmd := exec.Command(binary, s.Args...)
-	cmd.Env = append(withoutHandoff(s.Env), HandoffEnv+"="+handoffFDs)
+	cmd.Env = append(withoutHandoff(s.Env), HandoffEnv+"="+handoffFDs, SupervisorEnv+"="+installsStaged)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stdout, os.Stderr
 	cmd.ExtraFiles = []*os.File{readyW, proceedR}
 	err = cmd.Start()
@@ -298,9 +298,9 @@ func stop(cmd *exec.Cmd, exited <-chan struct{}) {
 }
 
 func withoutHandoff(env []string) []string {
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env)+2)
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, HandoffEnv+"=") {
+		if !strings.HasPrefix(kv, HandoffEnv+"=") && !strings.HasPrefix(kv, SupervisorEnv+"=") {
 			out = append(out, kv)
 		}
 	}

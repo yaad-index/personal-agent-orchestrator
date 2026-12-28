@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
@@ -46,8 +47,17 @@ func installUpdate(ctx context.Context, install installer, record, self string, 
 		return
 	}
 	if !ok {
-		slog.Error("node update: asked to update, but no update is kept; starting again without one", "path", record)
+		// No agent asked: the node may have staged a release of its own
+		// build (#952).
+		installStaged(ctx, record, self, node)
 		return
+	}
+	// An agent's update goes first; a release the node staged of itself
+	// would only stand in its way.
+	if staged, err := update.StagedAt(self); err == nil && staged != nil {
+		if err := staged.Discard(); err != nil {
+			slog.Error("node update: a release the node staged of itself could not be dropped", "release", staged.Tag, "error", err)
+		}
 	}
 	slog.Info("node update: installing", "version", p.Tag, "binary", self)
 	err = install(ctx, p.Tag, self, node)
@@ -97,4 +107,45 @@ func sameRecord(a, b string) bool {
 		return true
 	}
 	return os.SameFile(ai, bi)
+}
+
+// installStaged installs the release the node staged of its own build
+// (#952) beside self, under node, as installUpdate does an agent's: the
+// previous build is kept until the new one serves, and the build in place is
+// started when none serves. How it went is recorded in the self-update record
+// of the build that serves, the state directory it said with its record;
+// failing that, the staging build's, then the one record is in. The node
+// released then reports it.
+func installStaged(ctx context.Context, record, self string, node supervisor) {
+	staged, err := update.StagedAt(self)
+	if err != nil {
+		slog.Error("self-update: the staged release could not be read; starting again without it", "error", err)
+		return
+	}
+	if staged == nil {
+		slog.Error("node update: asked to update, but no update is kept; starting again without one", "path", record)
+		return
+	}
+	slog.Info("self-update: installing", "from", staged.Report.From, "to", staged.Tag, "binary", self)
+	err = staged.Commit(ctx, node)
+	if err != nil {
+		slog.Error("self-update: rolled back", "to", staged.Tag, "error", err)
+	} else {
+		slog.Info("self-update: updated", "to", staged.Tag)
+	}
+	if !node.Running() && ctx.Err() == nil {
+		if err := node.Restart(ctx, self); err != nil {
+			slog.Error("self-update: the build in place did not start", "binary", self, "error", err)
+		}
+	}
+	dir := staged.Report.StateDir
+	if r := node.UpdateRecord(); node.Running() && r != "" {
+		dir = filepath.Dir(r)
+	}
+	if dir == "" {
+		dir = filepath.Dir(record)
+	}
+	if err := staged.RecordInstall(dir, err); err != nil {
+		slog.Error("self-update: the outcome could not be recorded", "release", staged.Tag, "dir", dir, "error", err)
+	}
 }
