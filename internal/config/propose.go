@@ -120,6 +120,9 @@ func (s *Store) Propose(c Change) (*Proposal, error) {
 	return p, nil
 }
 
+// Files are the files the proposal writes or removes, sorted.
+func (p *Proposal) Files() []string { return slices.Sorted(maps.Keys(p.overlay)) }
+
 // GitSourced also covers a profiles_dir outside the configuration folder.
 func (p *Proposal) GitSourced() bool {
 	return p.store.GitSourced() || (p.profilePath != "" && InGitTree(filepath.Dir(p.profilePath)))
@@ -254,7 +257,8 @@ func redactIndex(b []byte) string {
 }
 
 // GitSourced reports whether the configuration folder is inside a git working
-// tree (ADR-0135), where an agent's change is refused (ADR-0137 point 9).
+// tree (ADR-0135), where an agent's change is committed and pushed once
+// written (ADR-0140).
 func (s *Store) GitSourced() bool { return InGitTree(filepath.Dir(s.path)) }
 
 // InGitTree reports whether dir is inside a git working tree: it, or a

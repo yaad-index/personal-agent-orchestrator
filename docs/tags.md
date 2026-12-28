@@ -434,9 +434,11 @@ For operator triggers use [the existing trigger tools](tasks.md).
 
 Before anything goes to the gate, pao checks the whole change as a load would. A change that would not load is refused and nothing is written. If the configuration on disk changes while you are being asked, the change is refused too, and the agent must ask again. pao rewrites only the `accounts:`, `tags:`, `gate:`, `secrets:` and `mcp_upstreams:` keys of `pao.yaml`, and keeps every other key and comment as you wrote them. Every other key stays yours alone.
 
+On a configuration folder inside a git working tree (a [git-sourced folder](running.md#a-configuration-folder-in-git)), an allowed change is committed once it is written, as its own commit naming the act and the agent, and pushed to the branch's remote, so the folder stays clean and `pao config sync` keeps working. The commit uses the working tree's own branch, remote, git identity and credentials (a fallback name of `pao` only where the tree has no identity configured). A file git ignores, or one that was there already but untracked, is written but left out of the commit, so nothing you keep out of the repository is put in it. If the push fails, the commit stays and the next `pao config sync` pushes it before it fetches. If the commit itself fails (a hook refusing it, say), the change stays written but uncommitted, and pao tells you: commit or discard it before the next sync. The result's note says which happened. A folder not in git is written as before, with no commit.
+
 These are refused outright:
 
-- any agent change to a configuration folder inside a git working tree, which would leave it with uncommitted changes and block `pao config sync`. Make the change in the repository.
+- an agent change on a git-sourced folder that could not be committed for it: one pinned to a commit by `pao config rollback` (return it to a branch with `pao config sync --branch <name>` first), or one whose files the change writes already hold uncommitted changes, which the agent's commit would take in. It is refused before the gate, with nothing written.
 - an agent setting a secret's value or an attachment's token. An agent may add an attachment's entry with no value, or remove one. You set the value yourself.
 
 pao logs each act with the agent that made it and whether you answered or a rule, a remembered allow, the agent's mode or the judge let it through. The log keeps the earlier values. If no one answered for an act, pao tells you what changed.
@@ -472,8 +474,8 @@ out a protected field such as `mode` also requires the root tier. Remove
 takes only the name. A profile still needed by a configured agent cannot be
 removed. The node checks the proposed files before asking and again before
 writing. If the file changed during approval, ask again with the current
-definition. A profile inside a git working tree must be changed in its
-repository.
+definition. A profile inside a git working tree is committed and pushed
+like any other change on a git-sourced folder.
 
 The result reports whether the definition was unchanged or applied and
 includes a note when a restart or reload is needed. A running session keeps

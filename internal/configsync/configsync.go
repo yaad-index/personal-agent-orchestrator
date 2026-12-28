@@ -37,6 +37,7 @@ type Result struct {
 	Current  string // commit the folder is at now
 	Changed  bool   // the folder moved
 	Branch   string // branch checked out; empty when pinned to a commit
+	Pushed   bool   // local commits the remote lacked were pushed first
 }
 
 func (f Folder) git(ctx context.Context, dir string, args ...string) (string, error) {
@@ -224,22 +225,50 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if err != nil {
 		return Result{}, fmt.Errorf("no branch %s on %s: %w", branch, remote, err)
 	}
+	hasLocal := cur == branch
+	if !hasLocal {
+		_, err := f.git(ctx, top, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
+		hasLocal = err == nil
+	}
+	base := "refs/heads/" + branch
+	if cur == branch {
+		base = "HEAD"
+	}
+	// A branch only ahead of the remote holds commits made here, such as an
+	// agent's configuration write whose push failed (ADR-0140): they
+	// are pushed now, and the remote's tip becomes the local one.
+	pushed := false
+	if hasLocal {
+		local, err := f.git(ctx, top, "rev-parse", "--verify", base+"^{commit}")
+		if err != nil {
+			return Result{}, err
+		}
+		if local != target {
+			if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", target, local); err == nil {
+				// Nothing that does not validate is pushed.
+				if err := f.validate(ctx, top, rel, local); err != nil {
+					return Result{}, err
+				}
+				if _, err := f.git(ctx, top, "push", "-q", remote, "refs/heads/"+branch+":refs/heads/"+branch); err != nil {
+					return Result{}, fmt.Errorf("the folder holds commits %s/%s does not have, and pushing them failed; nothing was changed: %w", remote, branch, err)
+				}
+				if _, err := f.git(ctx, top, "fetch", remote); err != nil {
+					return Result{}, err
+				}
+				if target, err = f.git(ctx, top, "rev-parse", "--verify", remote+"/"+branch+"^{commit}"); err != nil {
+					return Result{}, err
+				}
+				pushed = true
+			}
+		}
+	}
 	if err := f.validate(ctx, top, rel, target); err != nil {
 		return Result{}, err
 	}
 	// The local branch must be able to fast-forward to the validated target
 	// before anything changes: a local commit the remote lacks would otherwise
 	// stay live, or a switch be left behind by a failed merge.
-	hasLocal := cur == branch
-	if !hasLocal {
-		_, err := f.git(ctx, top, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
-		hasLocal = err == nil
-	}
 	if hasLocal {
-		base := "refs/heads/" + branch
-		if cur == branch {
-			base = "HEAD"
-		}
 		if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", base, target); err != nil {
 			return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s (local commits it does not have?); nothing was changed: %w", remote, branch, err)
 		}
@@ -271,7 +300,7 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if now != target {
 		return Result{}, fmt.Errorf("the folder is at %s, not the validated %s", short(now), short(target))
 	}
-	return Result{Previous: prev, Current: now, Changed: prev != now, Branch: branch}, nil
+	return Result{Previous: prev, Current: now, Changed: prev != now, Branch: branch, Pushed: pushed}, nil
 }
 
 // Rollback moves the folder to ref, any commit, tag or branch the repository

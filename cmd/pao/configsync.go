@@ -74,6 +74,11 @@ func syncFolder(path string) configsync.Folder {
 // reload. A refused reload leaves the folder moved and says so: the node keeps
 // its last good configuration (ADR-0120).
 func finishMove(w io.Writer, verb string, res configsync.Result, nf NodeFlags, noReload bool) error {
+	if res.Pushed {
+		if _, err := fmt.Fprintf(w, "pushed the folder's own commits to the remote, up to %s\n", res.Current[:12]); err != nil {
+			return err
+		}
+	}
 	if !res.Changed {
 		_, err := fmt.Fprintf(w, "%s: already at %s\n", verb, res.Current[:12])
 		return err
