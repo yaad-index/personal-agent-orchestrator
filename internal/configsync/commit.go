@@ -136,16 +136,31 @@ func (w Writes) trees(ctx context.Context, files []string) ([]tree, error) {
 // with its own. It returns the files to commit once written: those in a
 // working tree, less those git ignores and those that are there already but
 // untracked, which the operator keeps out of the repository and an agent's
-// commit must not put in it. Nothing is changed.
-func (w Writes) Ready(ctx context.Context, files []string) ([]string, error) {
+// commit must not put in it. The working trees guard lies in are held to the
+// same pin check, and to the same refusal when git cannot read them, though
+// nothing in them is written or committed: the configuration folder is
+// checked so even when a change writes only outside it. Nothing is changed.
+func (w Writes) Ready(ctx context.Context, files, guard []string) ([]string, error) {
 	trees, err := w.trees(ctx, files)
 	if err != nil {
 		return nil, err
+	}
+	guarded, err := w.trees(ctx, guard)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range guarded {
+		if !slices.ContainsFunc(trees, func(t tree) bool { return t.top == g.top }) {
+			trees = append(trees, tree{top: g.top})
+		}
 	}
 	var commit []string
 	for _, t := range trees {
 		if _, err := w.run(ctx, t.top, nil, "symbolic-ref", "-q", "HEAD"); err != nil {
 			return nil, fmt.Errorf("%s is pinned to a commit by a rollback; return it to a branch with 'pao config sync --branch <name>' first", t.top)
+		}
+		if len(t.rels) == 0 {
+			continue // guarded only; nothing written there
 		}
 		out, err := w.run(ctx, t.top, nil, append([]string{"status", "--porcelain", "--untracked-files=no", "--"}, t.rels...)...)
 		if err != nil {

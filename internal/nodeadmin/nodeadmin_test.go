@@ -289,8 +289,8 @@ func TestAGitSourcedFolderGitCannotReadRefusesBeforeTheGate(t *testing.T) {
 // failingGit is ready for anything and fails every commit.
 type failingGit struct{}
 
-func (failingGit) Lock(context.Context, []string) (func(), error)            { return func() {}, nil }
-func (failingGit) Ready(_ context.Context, files []string) ([]string, error) { return files, nil }
+func (failingGit) Lock(context.Context, []string) (func(), error)               { return func() {}, nil }
+func (failingGit) Ready(_ context.Context, files, _ []string) ([]string, error) { return files, nil }
 func (failingGit) Commit(context.Context, []string, string) ([]configsync.Committed, error) {
 	return nil, errors.New("a hook refused it")
 }
@@ -427,4 +427,32 @@ func TestAReadAllowedUnaskedIsLoggedButNotToldToTheOperator(t *testing.T) {
 	_, err = f.svc.Act(context.Background(), access.Agent("admin"), "restart_node", nil)
 	require.NoError(t, err)
 	assert.NotEmpty(t, f.warns)
+}
+
+func TestAProfileOutsideTheFolderStillNeedsTheFolderCommittable(t *testing.T) {
+	f := newFixture(t)
+	external := filepath.Join(t.TempDir(), "profiles")
+	require.NoError(t, os.MkdirAll(external, 0o755))
+	// A git repository above the temporary directory is not the profiles'.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(filepath.Dir(external)))
+	require.NoError(t, os.WriteFile(f.pao, []byte(strings.Replace(paoYAML, "profiles_dir: profiles", "profiles_dir: "+external, 1)), 0o600))
+	origin := gitSourced(t, f)
+	git(t, f.dir, "checkout", "-q", "--detach")
+	draft := filepath.Join(external, "draft.yaml")
+	c := config.EditProfile(config.Create, "draft", "backend: claude\ninherit: [instructions, mcp, skills, settings, memory]\n")
+
+	_, err := f.svc.Write(context.Background(), access.Agent("root"), "edit_profile", c)
+	require.ErrorIs(t, err, ErrGitSourced, "a pinned folder refuses a profile written outside it")
+	assert.Empty(t, f.gate.reqs)
+	assert.NoFileExists(t, draft)
+
+	git(t, f.dir, "checkout", "-q", "main")
+	head := git(t, f.dir, "rev-parse", "HEAD")
+	out, err := f.svc.Write(context.Background(), access.Agent("root"), "edit_profile", c)
+	require.NoError(t, err)
+	assert.FileExists(t, draft)
+	assert.Empty(t, out.Commits, "only the files written are committed, and none is in git")
+	require.NoError(t, out.CommitErr)
+	assert.Equal(t, head, git(t, f.dir, "rev-parse", "HEAD"))
+	assert.Equal(t, head, git(t, origin, "rev-parse", "main"))
 }

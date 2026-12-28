@@ -52,8 +52,9 @@ type Git interface {
 	// in (a `pao config sync` from the command line) until it is released.
 	Lock(ctx context.Context, files []string) (func(), error)
 	// Ready refuses, before they are written, a change to files that could
-	// not be committed, and returns those of them to commit once written.
-	Ready(ctx context.Context, files []string) ([]string, error)
+	// not be committed, or one made while a working tree guard lies in is
+	// pinned, and returns those of files to commit once written.
+	Ready(ctx context.Context, files, guard []string) ([]string, error)
 	// Commit commits files, already written, and pushes them.
 	Commit(ctx context.Context, files []string, message string) ([]configsync.Committed, error)
 }
@@ -261,7 +262,7 @@ func (s *Service) write(ctx context.Context, who access.Subject, kind string, c 
 	if p.GitSourced() {
 		// The write and its commit hold the folder's lock, which a sync
 		// takes too, so a sync never runs git between them.
-		unlock, err := s.git().Lock(ctx, p.Files())
+		unlock, err := s.git().Lock(ctx, p.Guarded())
 		if err != nil {
 			return Outcome{}, fmt.Errorf("%w: %v", ErrGitSourced, err)
 		}
@@ -298,7 +299,7 @@ func (s *Service) gitReady(ctx context.Context, p *config.Proposal) ([]string, e
 	if !p.GitSourced() {
 		return nil, nil
 	}
-	files, err := s.git().Ready(ctx, p.Files())
+	files, err := s.git().Ready(ctx, p.Files(), p.Guarded())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrGitSourced, err)
 	}

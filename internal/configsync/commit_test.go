@@ -23,7 +23,7 @@ func TestAWriteIsCommittedAndPushedLeavingTheFolderClean(t *testing.T) {
 	paths := []string{f.Config, filepath.Join(clone, "secret.yaml"), filepath.Join(clone, "local.yaml"), filepath.Join(clone, "profiles", "new.yaml")}
 	w := Writes{}
 	ctx := context.Background()
-	commit, err := w.Ready(ctx, paths)
+	commit, err := w.Ready(ctx, paths, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{f.Config, filepath.Join(clone, "profiles", "new.yaml")}, commit,
 		"an ignored file and one there already untracked are not committed")
@@ -55,7 +55,7 @@ func TestAFailedPushKeepsTheCommitAndSyncPushesIt(t *testing.T) {
 
 	w := Writes{}
 	ctx := context.Background()
-	commit, err := w.Ready(ctx, []string{f.Config})
+	commit, err := w.Ready(ctx, []string{f.Config}, nil)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
 	done, err := w.Commit(ctx, commit, "pao: an agent's change")
@@ -86,22 +86,35 @@ func TestReadyRefusesAPinnedOrDirtyFolder(t *testing.T) {
 	_, clone, f := setup(t)
 	ctx := context.Background()
 	require.NoError(t, os.WriteFile(f.Config, []byte("edited by hand"), 0o600))
-	_, err := Writes{}.Ready(ctx, []string{f.Config})
+	_, err := Writes{}.Ready(ctx, []string{f.Config}, nil)
 	require.ErrorContains(t, err, "uncommitted changes")
-	_, err = Writes{}.Ready(ctx, []string{filepath.Join(clone, "other.yaml")})
+	_, err = Writes{}.Ready(ctx, []string{filepath.Join(clone, "other.yaml")}, nil)
 	require.NoError(t, err, "only the files the change writes must be clean")
 
 	run(t, clone, "checkout", "-q", "pao.yaml")
 	run(t, clone, "checkout", "-q", "--detach")
-	_, err = Writes{}.Ready(ctx, []string{f.Config})
+	_, err = Writes{}.Ready(ctx, []string{f.Config}, nil)
 	require.ErrorContains(t, err, "pinned")
+
+	// A file written outside the folder, with the folder guarded: the pin
+	// still refuses, and only the written file would be committed.
+	outside := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
+	external := filepath.Join(outside, "draft.yaml")
+	_, err = Writes{}.Ready(ctx, []string{external}, []string{external, f.Config})
+	require.ErrorContains(t, err, "pinned", "the guarded folder is checked though nothing is written there")
+	run(t, clone, "checkout", "-q", "main")
+	require.NoError(t, os.WriteFile(f.Config, []byte("edited by hand"), 0o600))
+	commit, err := Writes{}.Ready(ctx, []string{external}, []string{external, f.Config})
+	require.NoError(t, err, "a guarded file not written need not be clean")
+	assert.Empty(t, commit)
 }
 
 func TestAFileInNoWorkingTreeIsLeftOut(t *testing.T) {
 	dir := t.TempDir()
 	// A git repository above the temporary directory is not the file's.
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
-	commit, err := Writes{}.Ready(context.Background(), []string{filepath.Join(dir, "pao.yaml")})
+	commit, err := Writes{}.Ready(context.Background(), []string{filepath.Join(dir, "pao.yaml")}, nil)
 	require.NoError(t, err)
 	assert.Empty(t, commit)
 }
@@ -121,7 +134,7 @@ func TestSyncRetriesThePushOnTheRemoteTheWriteUsed(t *testing.T) {
 
 	w := Writes{}
 	ctx := context.Background()
-	files, err := w.Ready(ctx, []string{f.Config})
+	files, err := w.Ready(ctx, []string{f.Config}, nil)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
 	done, err := w.Commit(ctx, files, "pao: an agent's change")
@@ -142,7 +155,7 @@ func TestAWorkingTreeGitCannotReadIsAnErrorNotSkipped(t *testing.T) {
 	_, clone, f := setup(t)
 	ctx := context.Background()
 	missing := Writes{Git: filepath.Join(t.TempDir(), "no-git")}
-	_, err := missing.Ready(ctx, []string{f.Config})
+	_, err := missing.Ready(ctx, []string{f.Config}, nil)
 	require.ErrorContains(t, err, "git cannot read", "no git binary")
 	_, err = missing.Commit(ctx, []string{f.Config}, "pao: an agent's change")
 	require.Error(t, err)
@@ -154,9 +167,9 @@ func TestAWorkingTreeGitCannotReadIsAnErrorNotSkipped(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-	_, err = Writes{}.Ready(ctx, []string{f.Config})
+	_, err = Writes{}.Ready(ctx, []string{f.Config}, nil)
 	require.ErrorContains(t, err, "git cannot read", "dubious ownership")
-	_, err = Writes{}.Ready(ctx, []string{filepath.Join(clone, "profiles", "new.yaml")})
+	_, err = Writes{}.Ready(ctx, []string{filepath.Join(clone, "profiles", "new.yaml")}, nil)
 	require.ErrorContains(t, err, "git cannot read", "a file not there yet")
 }
 
@@ -191,7 +204,7 @@ func TestAWriteAndSyncUseTheBranchTheFolderTracks(t *testing.T) {
 
 	w := Writes{}
 	ctx := context.Background()
-	files, err := w.Ready(ctx, []string{f.Config})
+	files, err := w.Ready(ctx, []string{f.Config}, nil)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
 	done, err := w.Commit(ctx, files, "pao: an agent's change")

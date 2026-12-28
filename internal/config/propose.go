@@ -123,6 +123,20 @@ func (s *Store) Propose(c Change) (*Proposal, error) {
 // Files are the files the proposal writes or removes, sorted.
 func (p *Proposal) Files() []string { return slices.Sorted(maps.Keys(p.overlay)) }
 
+// Guarded are the files whose git working trees a write checks and holds:
+// those it writes, and pao.yaml when the configuration folder is git-sourced,
+// even when the change writes nothing there (a profile in a profiles_dir
+// outside the folder), since a folder pinned by a rollback is refused for
+// any change (ADR-0140 point 3).
+func (p *Proposal) Guarded() []string {
+	files := p.Files()
+	if p.store.GitSourced() && !slices.Contains(files, p.store.path) {
+		files = append(files, p.store.path)
+		slices.Sort(files)
+	}
+	return files
+}
+
 // GitSourced also covers a profiles_dir outside the configuration folder.
 func (p *Proposal) GitSourced() bool {
 	return p.store.GitSourced() || (p.profilePath != "" && InGitTree(filepath.Dir(p.profilePath)))
