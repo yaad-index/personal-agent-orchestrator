@@ -461,7 +461,7 @@
   {/if}
 
   <details class="d-collapse d-collapse-arrow d-card-border bg-base-100" open={!!launchFrom || !!profile}>
-    <summary class="d-collapse-title text-sm font-semibold">Start a temporary agent</summary>
+    <summary class="d-collapse-title text-sm font-semibold">Start an agent</summary>
     <div class="d-collapse-content flex flex-col gap-3">
       {#if launchProfileList.length === 0}
         <p class="text-sm opacity-70">This node has no profiles to start one from.</p>
