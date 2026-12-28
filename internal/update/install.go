@@ -221,14 +221,21 @@ func clearWorking(binary string) error {
 	if os.Remove(dir) == nil {
 		return nil
 	}
-	owner := filepath.Join(dir, ownerName)
-	if oi, err := os.Lstat(owner); err != nil || !oi.Mode().IsRegular() {
-		return unknown
-	}
-	if b, err := os.ReadFile(owner); err != nil || string(b) != ownerMark {
+	if !marked(dir) {
 		return unknown
 	}
 	return os.RemoveAll(dir)
+}
+
+// marked reports whether dir carries this updater's mark: a regular file
+// ownerName holding exactly ownerMark.
+func marked(dir string) bool {
+	owner := filepath.Join(dir, ownerName)
+	if oi, err := os.Lstat(owner); err != nil || !oi.Mode().IsRegular() {
+		return false
+	}
+	b, err := os.ReadFile(owner)
+	return err == nil && string(b) == ownerMark
 }
 
 // makeWorking makes the working directory beside binary, with this updater's
@@ -253,9 +260,6 @@ func StagedAt(binary string) (*Staged, error) {
 	}
 	if st.Swapped {
 		return nil, fmt.Errorf("an install into %s was interrupted; inspect %s.update", binary, binary)
-	}
-	if !releaseTag.MatchString(st.Tag) {
-		return nil, fmt.Errorf("staged release %q is not a pao release tag", st.Tag)
 	}
 	return &Staged{Tag: st.Tag, Binary: binary, Report: Report{StateDir: st.StateDir, Pin: st.Pin, From: st.From}}, nil
 }
@@ -356,12 +360,21 @@ func writeStage(dir string, st stage) error {
 	return os.Rename(tmp, filepath.Join(dir, stateName))
 }
 
-// readStage reads dir's stage; ok is false when dir does not exist. A
-// directory without a readable stage is an error: it is not one this package
-// can carry on or undo.
+// readStage reads dir's stage; ok is false when dir does not exist. Anything
+// else that is not a staging directory this updater made is an error, and
+// nothing in it is touched: it must be a directory (not a link) carrying this
+// updater's mark, with a stage that names a pao release tag. Only then may a
+// caller rename or remove anything in it.
 func readStage(dir string) (st stage, ok bool, err error) {
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
 		return st, false, nil
+	}
+	if err != nil {
+		return st, false, err
+	}
+	if !info.IsDir() || !marked(dir) {
+		return st, false, fmt.Errorf("%s is not a staging directory this updater made; inspect it and move it away", dir)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, stateName))
 	if err != nil {
@@ -369,6 +382,9 @@ func readStage(dir string) (st stage, ok bool, err error) {
 	}
 	if err := json.Unmarshal(b, &st); err != nil {
 		return st, false, fmt.Errorf("an unfinished update in %s is damaged: %w", dir, err)
+	}
+	if !releaseTag.MatchString(st.Tag) {
+		return st, false, fmt.Errorf("an unfinished update in %s names %q, not a pao release tag; inspect it", dir, st.Tag)
 	}
 	return st, true, nil
 }

@@ -142,12 +142,75 @@ func TestRecoverDropsAReleaseNeverSwappedIn(t *testing.T) {
 }
 
 func TestRecoverLeavesAnUnknownStagingDirectory(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, dir string){
+		"empty": func(t *testing.T, dir string) {},
+		"a stage but no mark": func(t *testing.T, dir string) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, stateName), []byte(`{}`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "notes"), []byte("keep"), 0o600))
+		},
+		"a release stage but no mark": func(t *testing.T, dir string) {
+			require.NoError(t, writeStage(dir, stage{Tag: tag, Swapped: true}))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, previousName), []byte("keep"), 0o600))
+		},
+		"a foreign mark": func(t *testing.T, dir string) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ownerName), []byte("someone else"), 0o600))
+			require.NoError(t, writeStage(dir, stage{Tag: tag}))
+		},
+		"the mark but no release tag": func(t *testing.T, dir string) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ownerName), []byte(ownerMark), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, stateName), []byte(`{}`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "notes"), []byte("keep"), 0o600))
+		},
+		"the mark and a swap naming no release": func(t *testing.T, dir string) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ownerName), []byte(ownerMark), 0o600))
+			require.NoError(t, writeStage(dir, stage{Tag: "../elsewhere", Swapped: true}))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, previousName), []byte("keep"), 0o600))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			binary := installed(t, oldBuild)
+			dir := binary + ".update"
+			require.NoError(t, os.Mkdir(dir, 0o700))
+			setup(t, dir)
+			before := listing(t, dir)
+
+			_, err := Recover(binary)
+			require.Error(t, err)
+			_, err = StagedAt(binary)
+			require.Error(t, err)
+			assert.Equal(t, before, listing(t, dir), "nothing in an unrecognised directory is renamed or removed")
+			assert.Equal(t, oldBuild, read(t, binary))
+		})
+	}
+}
+
+func TestRecoverLeavesALinkInPlaceOfTheStagingDirectory(t *testing.T) {
 	binary := installed(t, oldBuild)
-	require.NoError(t, os.Mkdir(binary+".update", 0o700))
+	elsewhere := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(elsewhere, ownerName), []byte(ownerMark), 0o600))
+	require.NoError(t, writeStage(elsewhere, stage{Tag: tag}))
+	require.NoError(t, os.Symlink(elsewhere, binary+".update"))
+	before := listing(t, elsewhere)
+
 	_, err := Recover(binary)
 	require.Error(t, err)
-	assert.DirExists(t, binary+".update")
-	assert.Equal(t, oldBuild, read(t, binary))
+	assert.Equal(t, before, listing(t, elsewhere))
+	_, err = os.Lstat(binary + ".update")
+	assert.NoError(t, err)
+}
+
+// listing returns each file under dir with its contents.
+func listing(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		require.NoError(t, err)
+		got[e.Name()] = string(b)
+	}
+	return got
 }
 
 func TestNewer(t *testing.T) {

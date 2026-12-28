@@ -26,11 +26,24 @@ func servingBuild(name, record string) string {
 	return "#!/bin/sh\n# " + name + "\n[ \"$1\" = config ] && exit 0\necho \"serving " + record + "\" >&3\nexec 3>&-\ncat <&4 >/dev/null\nexit 0\n"
 }
 
+// stagingMark is the mark internal/update puts in a staging directory it
+// made; a directory without it is never installed, recovered or removed.
+const stagingMark = "pao self-update staging\n"
+
 // stageScript is shell that stages build as release tag beside the running
 // binary, as the node's Auto would, with the stage file state.
 func stageScript(build, state string) string {
-	return "mkdir \"$0.update\" && printf '%s' '" + build + "' > \"$0.update/new\" && chmod 750 \"$0.update/new\" && " +
+	return "mkdir \"$0.update\" && printf 'pao self-update staging\\n' > \"$0.update/owner\" && " +
+		"printf '%s' '" + build + "' > \"$0.update/new\" && chmod 750 \"$0.update/new\" && " +
 		"printf '%s' '" + state + "' > \"$0.update/state.json\""
+}
+
+// markStaging makes the staging directory beside binary as internal/update
+// does, with its mark.
+func markStaging(t *testing.T, binary string) {
+	t.Helper()
+	require.NoError(t, os.Mkdir(binary+".update", 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(binary+".update", "owner"), []byte(stagingMark), 0o600))
 }
 
 // selfNode is a node binary running build, its configuration and a real
@@ -56,7 +69,7 @@ func TestARestoredBuildReadsTheSelfUpdateFailureWhereItSaysItRecords(t *testing.
 	const pin = "pao-v1.2.4"
 	a, b := t.TempDir(), t.TempDir()
 	sup, binary := selfNode(t, servingBuild("restored", filepath.Join(b, "node-update.json")))
-	require.NoError(t, os.Mkdir(binary+".update", 0o700))
+	markStaging(t, binary)
 	require.NoError(t, os.WriteFile(filepath.Join(binary+".update", "new"), []byte(crashingBuild), 0o750))
 	state := fmt.Sprintf(`{"tag":%q,"state_dir":%q,"pin":%q,"from":"pao-v1.2.3"}`, pin, a, pin)
 	require.NoError(t, os.WriteFile(filepath.Join(binary+".update", "state.json"), []byte(state), 0o600))
@@ -131,7 +144,7 @@ func TestAnAgentsUpdateDropsAReleaseTheNodeStagedOfItself(t *testing.T) {
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "pao")
 	require.NoError(t, os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o750))
-	require.NoError(t, os.Mkdir(binary+".update", 0o700))
+	markStaging(t, binary)
 	require.NoError(t, os.WriteFile(filepath.Join(binary+".update", "new"), []byte("#!/bin/sh\n"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(binary+".update", "state.json"), []byte(`{"tag":"pao-v1.2.4"}`), 0o600))
 	record := filepath.Join(dir, "node-update.json")
