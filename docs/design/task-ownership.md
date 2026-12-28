@@ -48,7 +48,11 @@ the internal store as well, so that both sources follow one rule.
   at each step and pause the task or trigger when it fails. If the owner of
   today's tasks simply became `person:<user>`, every such task would pause.
 - **Visibility** (`Service.readable`) follows the owner, the assignee and the
-  task-admin tag.
+  task-admin tag. An agent sees the tasks it owns, the tasks carrying a tag
+  it is granted to list, the tasks assigned to it, and, while it carries a
+  task-admin tag, the tasks the operator may see. The admin check
+  reads the tags the agent carries now, so an agent that loses the tag stops
+  seeing the operator tasks it asked for. `Maker` plays no part in it.
 - **`Maker` does not mean "whose grants authorize".** On the ADR-0073 paths
   an agent only asks; the operator lends the act by answering at the gate.
   `CreateForOperator` (`internal/task/foroperator.go`) checks the task's tags
@@ -87,7 +91,7 @@ act. The model keeps them in separate fields:
 | Field | Holds | Set by |
 |---|---|---|
 | `Owner` | the user (`operator` or `person:<n>`) | the path the task was created on, then never changed |
-| `Maker` | the agent that requested it, where an agent did | every path an agent creates a task on, including a trigger an agent fires; a record of who asked, never used for authorization |
+| `Maker` | the agent that requested it, where an agent did | every path an agent creates a task on, including a trigger an agent fires; a record of who asked, never used for authorization or read access |
 | `Grantor` (new) | the subject whose grants authorize the task's tags: `operator` or `agent:<n>` | the path the task was created on, then never changed |
 | `Assignee` | the agent running it | the dispatcher |
 
@@ -105,7 +109,7 @@ Today `Maker` is filled in only on the ADR-0073 paths and for an agent firing
 an operator trigger. Under this model it is filled in for every task an agent
 creates, so the record still shows which agent asked after ownership has moved
 to its user. Because `Maker` only records who asked, filling it in more widely
-changes no authorization.
+changes no authorization and no read access (see [Access](#access)).
 
 ### Holding
 
@@ -172,9 +176,20 @@ firing otherwise use the same rule as tasks above.
 - A user sees and acts on the tasks they own, plus the tasks assigned to their
   agents.
 - The operator sees and acts on every user's tasks.
-- An agent sees the tasks it made, the tasks assigned to it, and, with a
-  task-admin tag, its own user's tasks. It no longer sees every operator task
-  just because it holds that tag.
+- An agent sees the tasks whose `Grantor` is that agent (the tasks it made on
+  its own, which it owns today), the tasks carrying a tag it is granted to
+  list, as today, the tasks assigned to it, and, while it
+  carries a task-admin tag, its own user's tasks. It no longer sees every
+  operator task just because it holds that tag, unless its user is the node
+  owner, whose tasks are the operator's.
+- `Maker` grants no read access. An agent that asked for an operator task
+  (`create_operator_task`) or fired an operator trigger (`FireForOperator`) is
+  that task's `Maker` but not its `Grantor`, so it sees the task only while it
+  is assigned to it, is granted to list one of its tags, or carries a
+  task-admin tag, as today. The
+  task-admin check reads the tags the agent carries at the time of the read,
+  so an agent that loses the tag loses that view, even of tasks it asked for.
+  This adds no read grant beyond today's.
 - Owner notices go to the owning user's channel, following ADR-0130 point 4.
   They no longer go to an agent's session. `pickedUp` and the other notices
   addressed to an agent owner change to match.
