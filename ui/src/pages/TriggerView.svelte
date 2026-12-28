@@ -46,7 +46,7 @@
       const made1 = await fireTrigger(name, payload);
       payload = "";
       made = made1.id ?? "";
-      notice = made ? "Ran it now." : "The reminder was sent.";
+      notice = made1.duplicate ? "A task for this target is already active." : made ? "Ran it now." : "The reminder was sent.";
     });
   // removing the schedule keeps the template, and its key, and moves it to
   // the unscheduled templates

@@ -209,6 +209,7 @@ type TriggersFireCmd struct {
 	NodeFlags
 	Name    string `arg:"" help:"The trigger's name."`
 	Title   string `help:"Override the task title for this firing only."`
+	Target  string `help:"Stable target for grouping repeat signals while the task is active."`
 	Payload string `help:"Text the task is given to read, as data."`
 }
 
@@ -222,7 +223,7 @@ func (c TriggersFireCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	t, err := cl.FireTrigger(ctx, c.Name, trigger.FireInput{Title: c.Title, Payload: c.Payload})
+	t, err := cl.FireTrigger(ctx, c.Name, trigger.FireInput{Target: c.Target, Title: c.Title, Payload: c.Payload})
 	if err != nil {
 		return err
 	}

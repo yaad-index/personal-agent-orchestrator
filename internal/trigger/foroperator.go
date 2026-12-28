@@ -185,7 +185,9 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 	}
 	if !answered && e.Warn != nil {
 		what := "it sent its reminder"
-		if made.ID != "" {
+		if made.Duplicate {
+			what = "the target already has task " + made.ID
+		} else if made.ID != "" {
 			what = "it made task " + made.ID + " (" + made.Title + ")"
 		}
 		e.Warn(fmt.Sprintf("Trigger %s was fired for you by %s, %s, so no one saw it: %s.", name, who.String(), how(false, d), what))
@@ -384,6 +386,7 @@ func parts(t Trigger) []part {
 		{"secret", t.Task.Attachments.Secret},
 		{"checkout", t.Task.Attachments.Checkout},
 		{"still_ask", t.Task.StillAsk},
+		{"allow_duplicates", t.Task.AllowDuplicates},
 		{"priority", t.Task.Priority},
 	}
 }

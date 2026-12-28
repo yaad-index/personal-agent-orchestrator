@@ -83,6 +83,7 @@
       const task = await fireTrigger(t.name, payloads[t.name] ?? "");
       payloads[t.name] = "";
       made = task.id ?? "";
+      if (task.duplicate) return "A task for this target is already active.";
       return t.notify ? "The reminder was sent." : `Ran ${t.task?.title ?? t.name} now.`;
     });
 

@@ -97,6 +97,10 @@ type Task struct {
 	Parent string `yaml:"parent,omitempty" json:"parent,omitempty"`
 	// Trigger is the trigger whose firing created it, if any (ADR-0060 point 1).
 	Trigger string `yaml:"trigger,omitempty" json:"trigger,omitempty"`
+	// TriggerTarget is a digest of the firing target, stable across task edits.
+	TriggerTarget string `yaml:"trigger_target,omitempty" json:"-"`
+	// Duplicate marks a firing response that only identifies an existing task.
+	Duplicate bool `yaml:"-" json:"duplicate,omitempty"`
 	// Attachments are what an agent needs to run it.
 	Attachments Attachments `yaml:"attachments,omitempty" json:"attachments,omitzero"`
 	// Priority is one of the node's priorities (ADR-0113): it orders the

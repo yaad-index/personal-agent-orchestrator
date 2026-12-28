@@ -56,6 +56,34 @@ func (s *Store) Put(folder string, t Task) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.putLocked(folder, t)
+}
+
+// create checks the active queue and writes under the same lock. Only new
+// tasks compete for a target. Reports and other updates use Put directly.
+func (s *Store) create(t Task, allowDuplicates bool) (string, error) {
+	if allowDuplicates || t.Trigger == "" || t.TriggerTarget == "" {
+		return "", s.Put(FolderOpen, t)
+	}
+	if err := t.Validate(); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	open, err := s.readFolder(FolderOpen)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range open {
+		old := entry.Task
+		if old.Owner == t.Owner && old.Trigger == t.Trigger && old.TriggerTarget == t.TriggerTarget && !old.Status.Terminal() {
+			return old.ID, nil
+		}
+	}
+	return "", s.putLocked(FolderOpen, t)
+}
+
+func (s *Store) putLocked(folder string, t Task) error {
 	prev, _, err := s.find(t.ID)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
