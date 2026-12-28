@@ -156,7 +156,8 @@ func TestProvisionedLoginLifecycle(t *testing.T) {
 	_, err := a.Command(p, l)
 	require.Error(t, err)
 	l.MCPURL = "http://127.0.0.1:7433/mcp"
-	for range 2 {
+	for _, option := range []string{"", editOption} {
+		p.Startup.Command = "codex" + chatLogin + option
 		start, err := a.Command(p, l)
 		require.NoError(t, err)
 		require.NotNil(t, start.Project)
