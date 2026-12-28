@@ -23,7 +23,7 @@ type fakeIdentity struct {
 	err      error
 
 	gotName, gotChannel, gotSender, gotSubject string
-	gotPermission                              string
+	gotPurpose, gotPermission                  string
 	gotSkills                                  string
 	gotBind                                    BindingJSON
 }
@@ -56,6 +56,10 @@ func (f *fakeIdentity) SetOperator(_ context.Context, n string, on bool) error {
 func (f *fakeIdentity) ChangeTags(_ context.Context, n string, c TagChangeJSON) ([]string, error) {
 	f.gotName, f.gotTags = n, c
 	return append([]string{"kept"}, c.Add...), f.err
+}
+func (f *fakeIdentity) SetChannel(ctx context.Context, n, purpose, ch string) error {
+	f.gotPurpose = purpose
+	return f.SetPermission(ctx, n, ch)
 }
 func (f *fakeIdentity) SetPermission(_ context.Context, n, ch string) error {
 	f.gotName, f.gotPermission = n, ch
@@ -91,7 +95,7 @@ func TestIdentityRoutesNeedTheBearerToken(t *testing.T) {
 	f := &fakeIdentity{}
 	_, ts := newServer(t, &fakeLayer{}, WithIdentity(f))
 	for _, c := range [][2]string{
-		{"GET", "/v1/identity/subjects"}, {"POST", "/v1/identity/subjects"}, {"DELETE", "/v1/identity/subjects/a"}, {"PUT", "/v1/identity/subjects/a/permission"},
+		{"GET", "/v1/identity/subjects"}, {"POST", "/v1/identity/subjects"}, {"DELETE", "/v1/identity/subjects/a"}, {"PUT", "/v1/identity/subjects/a/permission"}, {"PUT", "/v1/identity/subjects/a/channels/notification"},
 		{"PATCH", "/v1/identity/subjects/a/tags"}, {"GET", "/v1/identity/bindings"}, {"POST", "/v1/identity/bindings"}, {"DELETE", "/v1/identity/bindings?channel=c&sender=s"},
 	} {
 		for _, auth := range []string{"", "Bearer wrong"} {
@@ -118,6 +122,8 @@ func TestTheClientReachesEachIdentityOperation(t *testing.T) {
 	assert.Equal(t, "bob", f.gotName)
 	require.NoError(t, c.RemoveSubject(ctx, "a b"))
 	assert.Equal(t, "a b", f.gotName)
+	require.NoError(t, c.SetChannel(ctx, "bob", "permission-ask", "dm"))
+	assert.Equal(t, [3]string{"bob", "permission-ask", "dm"}, [3]string{f.gotName, f.gotPurpose, f.gotPermission})
 	require.NoError(t, c.SetPermission(ctx, "bob", "bob-team"))
 	assert.Equal(t, [2]string{"bob", "bob-team"}, [2]string{f.gotName, f.gotPermission})
 	require.NoError(t, c.SetPermission(ctx, "bob", ""))

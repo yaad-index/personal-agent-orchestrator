@@ -15,6 +15,7 @@
     removePerson,
     setOperator,
     setPermission,
+    setDeliveryChannel,
     changePersonTags,
     setPersonSkills,
     senderBindings,
@@ -68,7 +69,12 @@
   // the person being edited, and the edits not yet saved
   let editing = $state("");
   let draftTags: string[] = $state([]);
-  let draftPermission = $state("");
+  const routes = [
+    { field: "permission", purpose: "base", label: "Base channel" },
+    { field: "notification_channel", purpose: "notification", label: "Notifications and task results" },
+    { field: "permission_ask_channel", purpose: "permission-ask", label: "Permission asks" },
+  ] as const;
+  let draftChannels = $state({ permission: "", notification_channel: "", permission_ask_channel: "" });
   let draftSkills = $state("");
 
   // the new person, sender, invitation and grant
@@ -156,7 +162,7 @@
     }
     editing = p.name;
     draftTags = [...(p.tags ?? [])];
-    draftPermission = p.permission ?? "";
+    for (const { field } of routes) draftChannels[field] = p[field] ?? "";
     draftSkills = p.skills ?? "";
   }
 
@@ -191,10 +197,12 @@
     });
   }
 
-  function savePermission(p: Person) {
+  function saveChannel(p: Person, route: (typeof routes)[number]) {
+    const channel = draftChannels[route.field];
     run(async () => {
-      await setPermission(p.name, draftPermission);
-      return draftPermission ? `pao reaches ${p.name} in ${draftPermission}.` : `pao reaches ${p.name} on the first of their channels, privately.`;
+      if (route.purpose === "base") await setPermission(p.name, channel);
+      else await setDeliveryChannel(p.name, route.purpose, channel);
+      return `Saved ${route.label.toLowerCase()} for ${p.name}.`;
     });
   }
 
@@ -433,7 +441,9 @@
                     {/if}
                   </div>
                   <div class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-                    <span class="opacity-70">Reached on</span><span class="wrap-any">{p.permission || (p.reaches ? `${p.reaches}, privately` : "nowhere yet")}</span>
+                    <span class="opacity-70">Base channel</span><span class="wrap-any">{p.permission || (p.reaches ? `${p.reaches}, privately` : "nowhere yet")}</span>
+                    <span class="opacity-70">Notifications</span><span class="wrap-any">{p.notification_channel || "Base channel"}</span>
+                    <span class="opacity-70">Permission asks</span><span class="wrap-any">{p.permission_ask_channel || "Base channel"}</span>
                     {#if own.length}<span class="opacity-70">Owns</span><span class="wrap-any">{own.join(", ")}</span>{/if}
                     {#if p.skills}<span class="opacity-70">Skills</span><code class="wrap-any">{p.skills}</code>{/if}
                   </div>
@@ -449,17 +459,21 @@
                     <span>Acts as the operator</span>
                     <button class="d-btn d-btn-xs" disabled={busy} onclick={() => toggleOperator(current)}>{current.operator ? "Stop" : "Allow"}</button>
                   </div>
-                  <label class="flex flex-col gap-1">
-                    <span>pao reaches them on (notices, task results, questions)</span>
-                    <span class="flex gap-2">
-                      <select class="d-select d-select-sm min-w-0 flex-1" bind:value={draftPermission}>
-                        <option value="">first of theirs, privately{current.reaches && !current.permission ? ` (${current.reaches})` : ""}</option>
-                        {#each ownChannels as c (c)}<option value={c}>{c}</option>{/each}
-                        {#if draftPermission && !ownChannels.includes(draftPermission)}<option value={draftPermission}>{draftPermission}</option>{/if}
-                      </select>
-                      <button class="d-btn d-btn-sm" disabled={busy || draftPermission === (current.permission ?? "")} onclick={() => savePermission(current)}>Save</button>
-                    </span>
-                  </label>
+                  {#each routes as route (route.field)}
+                    <div class="flex flex-col gap-1">
+                      <label for={route.field}>{route.label}</label>
+                      <div class="flex gap-2">
+                        <select id={route.field} class="d-select d-select-sm min-w-0 flex-1" bind:value={draftChannels[route.field]}>
+                          <option value="">{route.purpose === "base" ? "First of theirs, privately" : "Use base channel"}</option>
+                          {#each ownChannels as c (c)}<option value={c}>{c}</option>{/each}
+                          {#if draftChannels[route.field] && !ownChannels.includes(draftChannels[route.field])}
+                            <option value={draftChannels[route.field]}>{draftChannels[route.field]} (unavailable)</option>
+                          {/if}
+                        </select>
+                        <button class="d-btn d-btn-sm" aria-label={`Save ${route.label.toLowerCase()}`} disabled={busy || draftChannels[route.field] === (current[route.field] ?? "")} onclick={() => saveChannel(current, route)}>Save</button>
+                      </div>
+                    </div>
+                  {/each}
                   <div class="flex flex-col gap-1">
                     <TagPicker bind:value={draftTags} mode="known" legend="Tags they can give" {onLost} />
                     <div><button class="d-btn d-btn-sm" disabled={busy} onclick={() => saveTags(current)}>Save tags</button></div>

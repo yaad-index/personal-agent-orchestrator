@@ -77,6 +77,9 @@ func TestALogChannelIsNoAgentsDefaultAndNoOnesPermissionChannel(t *testing.T) {
 	t.Cleanup(func() { _ = ids.Close() })
 	require.NoError(t, ids.AddSubject("alice"))
 	a := identityAPI{s: ids, owners: channelOwners(logChs), logs: logs}
+	for _, purpose := range []string{"notification", "permission-ask"} {
+		require.ErrorIs(t, a.SetChannel(ctx, "alice", purpose, "logs"), local.ErrBadRequest)
+	}
 	err = a.SetPermission(ctx, "alice", "logs")
 	require.ErrorIs(t, err, local.ErrBadRequest)
 	assert.Contains(t, err.Error(), "no question there could be answered")

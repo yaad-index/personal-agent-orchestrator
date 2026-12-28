@@ -18,7 +18,7 @@ type IdentityCmd struct {
 	Subjects   SubjectsCmd      `cmd:"" help:"List the human subjects."`
 	Add        SubjectAddCmd    `cmd:"" help:"Create a human subject."`
 	Operator   OperatorCmd      `cmd:"" help:"Flag a subject as acting as the operator, or clear the flag."`
-	Permission PermissionCmd    `cmd:"" help:"Set the one channel pao reaches a person on, with their notices, task results and gate questions, or go back to the first of theirs, privately."`
+	Permission PermissionCmd    `cmd:"" help:"Set the base channel for notices, task results and gate questions, or go back to the first of theirs, privately."`
 	Tags       SubjectTagsCmd   `cmd:"" help:"Add or remove tags a subject carries, which bound what it may give (ADR-0068)."`
 	Skills     SubjectSkillsCmd `cmd:"" help:"Set a subject's own skills source, looked up before the node's for their agents, or remove it (ADR-0070)."`
 	Remove     SubjectRemoveCmd `cmd:"" help:"Delete a subject and every binding that resolves to it."`
@@ -48,7 +48,7 @@ func (c SubjectsCmd) run(w io.Writer) error {
 		return err
 	}
 	for _, s := range subs {
-		// the one channel pao reaches them on: the one set, or, unset, the
+		// their base channel: the one set, or, unset, the
 		// first of theirs, privately (ADR-0081)
 		perm := s.Permission
 		switch {
@@ -73,7 +73,7 @@ func (c SubjectsCmd) run(w io.Writer) error {
 type SubjectAddCmd struct {
 	NodeFlags
 	Name       string `arg:"" help:"Subject name: lowercase letters, digits, '-' and '_', at most 32."`
-	Permission string `help:"The one channel, of the subject's, pao reaches them on; by default the first of theirs, privately."`
+	Permission string `help:"The subject's base channel; by default the first of theirs, privately."`
 }
 
 // Run implements identity add.
@@ -102,8 +102,7 @@ func (c SubjectAddCmd) run(w io.Writer) error {
 	return err
 }
 
-// PermissionCmd sets a subject's permission channel (ADR-0058 point 6): the one
-// channel pao reaches them on (ADR-0081).
+// PermissionCmd sets a subject's base channel (ADR-0081).
 type PermissionCmd struct {
 	NodeFlags
 	Name    string `arg:"" help:"Subject."`

@@ -9,12 +9,21 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// NotifyAgent sends pao's own message about one agent, such as a gate question
-// the agent's call raised or a notice that it did not start, to the agent's
-// stderr destinations (ADR-0029 point 4). Where the agent has no stderr binding,
-// it goes to the one channel pao reaches the user the agent belongs to on
-// (ADR-0058 point 6, ADR-0081), and for an agent of no user, to each
-// operator's one channel and every channel no one owns. Like Notify, the message is stored in no agent's scope.
+type deliveryPurpose int
+
+const (
+	baseChannel deliveryPurpose = iota
+	notificationChannel
+	permissionAskChannel
+)
+
+// AskAgent sends a gate question using each recipient's permission-ask channel.
+func (l *Layer) AskAgent(ctx context.Context, agent string, m core.Message) (core.Message, error) {
+	return l.sendAgentNotice(ctx, agent, m, permissionAskChannel)
+}
+
+// NotifyAgent sends a notice using each recipient's notification channel.
+// Explicit stderr bindings take precedence for both notices and questions.
 //
 // A stderr destination is shown the message only if every one of its readers may
 // see it (point 6). One that may not is held back and logged once, never
@@ -22,8 +31,12 @@ import (
 // all, nothing is sent and an error says so: a question nobody is shown cannot
 // be answered.
 func (l *Layer) NotifyAgent(ctx context.Context, agent string, m core.Message) (core.Message, error) {
+	return l.sendAgentNotice(ctx, agent, m, notificationChannel)
+}
+
+func (l *Layer) sendAgentNotice(ctx context.Context, agent string, m core.Message, purpose deliveryPurpose) (core.Message, error) {
 	m.Kind = core.MessageSystemEvent
-	targets, err := l.stderrTargets(agent, m)
+	targets, err := l.stderrTargets(agent, m, purpose)
 	if err != nil {
 		return core.Message{}, err
 	}
@@ -35,13 +48,13 @@ func (l *Layer) NotifyAgent(ctx context.Context, agent string, m core.Message) (
 }
 
 // stderrTargets returns where pao's message m about agent goes.
-func (l *Layer) stderrTargets(agent string, m core.Message) ([]target, error) {
+func (l *Layer) stderrTargets(agent string, m core.Message, purpose deliveryPurpose) ([]target, error) {
 	bs := l.bindingsOf(agent, StreamStderr)
 	if len(bs) == 0 {
 		if user := l.userOf(agent); user != "" && l.identity != nil {
-			return l.permissionTargets(agent, user, m)
+			return l.permissionTargets(agent, user, m, purpose)
 		}
-		return l.operatorsPrivately(agent, m), nil
+		return l.operatorsPrivately(agent, m, purpose), nil
 	}
 	var out []target
 	first := map[origin]string{}
@@ -70,7 +83,7 @@ func (l *Layer) stderrTargets(agent string, m core.Message) ([]target, error) {
 // operatorsPrivately is where pao's message m, about agent or about the node,
 // goes to the operators: each operator once, on the one channel pao reaches
 // them on (ADR-0081), and every channel no one owns, such as the local channel.
-func (l *Layer) operatorsPrivately(agent string, m core.Message) []target {
+func (l *Layer) operatorsPrivately(agent string, m core.Message, purpose deliveryPurpose) []target {
 	if l.unscoped {
 		var out []target
 		for _, ch := range l.Channels() {
@@ -85,7 +98,7 @@ func (l *Layer) operatorsPrivately(agent string, m core.Message) []target {
 	out := l.unowned(agent)
 	// Each operator is reached once, on their one channel (ADR-0081).
 	for _, op := range l.operatorOwners() {
-		if t, ok := l.reachTarget(op, agent, m); ok {
+		if t, ok := l.reachTarget(op, agent, m, purpose); ok {
 			out = append(out, t)
 		}
 	}
@@ -124,7 +137,19 @@ func (l *Layer) operatorOwners() []string {
 // to them privately, never into a group they did not choose. It is false for a
 // person with no channel pao can show a message in.
 func (l *Layer) Reaches(person string) (channel string, set, ok bool) {
-	if ch := l.identity.Permission(person); ch != "" {
+	return l.deliveryChannel(person, baseChannel)
+}
+
+func (l *Layer) deliveryChannel(person string, purpose deliveryPurpose) (channel string, set, ok bool) {
+	ch, notification, ask := l.identity.Channels(person)
+	// A removed, reassigned or log-only override falls back to the current base.
+	if purpose == notificationChannel && notification != "" && l.ownChannel(person, notification) {
+		return notification, true, true
+	}
+	if purpose == permissionAskChannel && ask != "" && l.ownChannel(person, ask) {
+		return ask, true, true
+	}
+	if ch != "" {
 		if l.ownChannel(person, ch) {
 			return ch, true, true
 		}
@@ -156,8 +181,8 @@ func (l *Layer) ownChannel(person, ch string) bool {
 
 // reachTarget is where pao's message m about agent goes for person: their one
 // channel, privately, or in the group that channel is when they chose it.
-func (l *Layer) reachTarget(person, agent string, m core.Message) (target, bool) {
-	ch, set, ok := l.Reaches(person)
+func (l *Layer) reachTarget(person, agent string, m core.Message, purpose deliveryPurpose) (target, bool) {
+	ch, set, ok := l.deliveryChannel(person, purpose)
 	if !ok {
 		return target{}, false
 	}
@@ -185,14 +210,14 @@ func (l *Layer) userOf(agent string) string {
 // channel pao reaches the user on (Reaches, ADR-0081). A user who is not an
 // operator may not answer a gate question (ADR-0046 point 4), so the operators
 // are told as well, each on their own one channel.
-func (l *Layer) permissionTargets(agent, user string, m core.Message) ([]target, error) {
+func (l *Layer) permissionTargets(agent, user string, m core.Message, purpose deliveryPurpose) ([]target, error) {
 	var out []target
-	if t, ok := l.reachTarget(user, agent, m); ok {
+	if t, ok := l.reachTarget(user, agent, m, purpose); ok {
 		out = append(out, t)
 	}
 	operator := l.identity.IsOperator(user)
 	if !operator {
-		out = append(out, l.operatorsPrivately(agent, m)...)
+		out = append(out, l.operatorsPrivately(agent, m, purpose)...)
 	}
 	// An operator pao reaches on no channel of theirs, as the node's owner is
 	// before they have one, is told where the node's operator reads: on the
@@ -225,7 +250,7 @@ func (l *Layer) NotifyOperators(ctx context.Context, m core.Message) (core.Messa
 	if err != nil {
 		return core.Message{}, err
 	}
-	return stored, l.sendRouted(ctx, stored, outRoute{targets: l.operatorsPrivately("", m)})
+	return stored, l.sendRouted(ctx, stored, outRoute{targets: l.operatorsPrivately("", m, notificationChannel)})
 }
 
 // NotifyOperatorsOn is NotifyOperators on the one channel named: each operator's

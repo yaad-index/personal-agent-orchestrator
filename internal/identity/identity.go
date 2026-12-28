@@ -60,10 +60,10 @@ type Subject struct {
 	// Operator marks a human acting as the operator (ADR-0022). Only the operator
 	// surface sets it.
 	Operator bool
-	// Permission is the channel where pao asks about the subject's agents and
-	// tells of them (ADR-0058 point 6); empty means the subject's private
-	// conversation.
-	Permission string
+	// Permission retains the existing base channel. An empty base uses
+	// private delivery. Empty overrides follow the current base.
+	Permission                                string
+	NotificationChannel, PermissionAskChannel string
 	// Tags are the tags the subject carries (ADR-0068 point 2), which bound
 	// what it may give. Only the operator surface changes them.
 	Tags []string
@@ -75,11 +75,13 @@ type Subject struct {
 
 // record is what is stored for a subject.
 type record struct {
-	Created    time.Time `json:"created"`
-	Operator   bool      `json:"operator,omitempty"`
-	Permission string    `json:"permission,omitempty"`
-	Tags       []string  `json:"tags,omitempty"`
-	Skills     string    `json:"skills,omitempty"`
+	Created              time.Time `json:"created"`
+	Operator             bool      `json:"operator,omitempty"`
+	Permission           string    `json:"permission,omitempty"`
+	NotificationChannel  string    `json:"notification_channel,omitempty"`
+	PermissionAskChannel string    `json:"permission_ask_channel,omitempty"`
+	Tags                 []string  `json:"tags,omitempty"`
+	Skills               string    `json:"skills,omitempty"`
 }
 
 func (r record) bytes() []byte {
@@ -172,7 +174,7 @@ func (s *Store) Subjects() ([]Subject, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		return tx.Bucket(subjects).ForEach(func(k, v []byte) error {
 			r := parseRecord(v)
-			out = append(out, Subject{Name: string(k), Created: r.Created, Operator: r.Operator, Permission: r.Permission, Tags: r.Tags, Skills: r.Skills})
+			out = append(out, Subject{Name: string(k), Created: r.Created, Operator: r.Operator, Permission: r.Permission, NotificationChannel: r.NotificationChannel, PermissionAskChannel: r.PermissionAskChannel, Tags: r.Tags, Skills: r.Skills})
 			return nil
 		})
 	})
@@ -330,6 +332,11 @@ func (s *Store) ChangeTags(name string, add, remove []string) ([]string, error) 
 // the channel is one of the subject's is the caller's to check: the store does
 // not know the channels.
 func (s *Store) SetPermission(name, channel string) error {
+	return s.SetChannel(name, "base", channel)
+}
+
+// SetChannel updates one preference without overwriting concurrent edits to the others.
+func (s *Store) SetChannel(name, purpose, channel string) error {
 	if channel != "" && !channelRE.MatchString(channel) {
 		return fmt.Errorf("%w: channel %q", ErrInvalid, channel)
 	}
@@ -340,7 +347,16 @@ func (s *Store) SetPermission(name, channel string) error {
 			return ErrNoSubject
 		}
 		r := parseRecord(v)
-		r.Permission = channel
+		switch purpose {
+		case "base":
+			r.Permission = channel
+		case "notification":
+			r.NotificationChannel = channel
+		case "permission-ask":
+			r.PermissionAskChannel = channel
+		default:
+			return fmt.Errorf("%w: unknown channel purpose %q", ErrInvalid, purpose)
+		}
 		return b.Put([]byte(name), r.bytes())
 	})
 }
@@ -367,14 +383,20 @@ func (s *Store) SetSkills(name, dir string) error {
 // Permission is the subject's permission channel, read afresh: "" for its
 // private conversation, and for a subject that does not exist.
 func (s *Store) Permission(name string) string {
-	var ch string
+	base, _, _ := s.Channels(name)
+	return base
+}
+
+// Channels reads the base and optional overrides together on each delivery.
+func (s *Store) Channels(name string) (base, notification, ask string) {
 	_ = s.db.View(func(tx *bolt.Tx) error {
 		if v := tx.Bucket(subjects).Get([]byte(name)); v != nil {
-			ch = parseRecord(v).Permission
+			r := parseRecord(v)
+			base, notification, ask = r.Permission, r.NotificationChannel, r.PermissionAskChannel
 		}
 		return nil
 	})
-	return ch
+	return base, notification, ask
 }
 
 // IsOperator reports whether the subject exists and is flagged operator. It is

@@ -72,19 +72,23 @@ func (a identityAPI) SetOperator(_ context.Context, name string, on bool) error 
 // SetPermission sets a subject's permission channel: one of the channels the
 // node runs that the subject owns, since pao asks there about the subject's
 // agents (ADR-0058 point 6), or "" for the subject's private conversation.
-func (a identityAPI) SetPermission(_ context.Context, name, channel string) error {
+func (a identityAPI) SetPermission(ctx context.Context, name, channel string) error {
+	return a.SetChannel(ctx, name, "base", channel)
+}
+
+func (a identityAPI) SetChannel(_ context.Context, name, purpose, channel string) error {
 	if owner, ok := a.owners[channel]; channel != "" && (!ok || owner != name) {
 		if !ok {
 			return translated{local.ErrBadRequest, fmt.Errorf("no channel %q", channel)}
 		}
-		return translated{local.ErrBadRequest, fmt.Errorf("channel %q is %s's, not %s's: a permission channel is one of the user's own", channel, owner, name)}
+		return translated{local.ErrBadRequest, fmt.Errorf("channel %q is %s's, not %s's: a delivery channel is one of the user's own", channel, owner, name)}
 	}
 	if a.logs != nil {
 		if of, ok := a.logs()[channel]; ok {
 			return translated{local.ErrBadRequest, fmt.Errorf("channel %q is agent %q's log channel, which takes no input, so no question there could be answered", channel, of)}
 		}
 	}
-	return identityErr(a.s.SetPermission(name, channel))
+	return identityErr(a.s.SetChannel(name, purpose, channel))
 }
 
 // ChangeTags changes the tags a subject carries (ADR-0068 point 7). The
@@ -110,7 +114,7 @@ func (a identityAPI) Subjects(context.Context) ([]local.SubjectJSON, error) {
 	subs, err := a.s.Subjects()
 	out := make([]local.SubjectJSON, 0, len(subs))
 	for _, s := range subs {
-		j := local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, Tags: s.Tags, Skills: s.Skills}
+		j := local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, NotificationChannel: s.NotificationChannel, PermissionAskChannel: s.PermissionAskChannel, Tags: s.Tags, Skills: s.Skills}
 		if a.reaches != nil {
 			if ch, _, ok := a.reaches(s.Name); ok {
 				j.Reaches = ch

@@ -46,7 +46,7 @@ func taken(chs map[string]*convChannel) map[string]map[string][]string {
 
 func TestAnAgentsQuestionGoesToItsUsersPrivateConversationOnceByDefault(t *testing.T) {
 	l, _, chs := permissionSetup(t)
-	_, err := l.NotifyAgent(context.Background(), "a", question)
+	_, err := l.AskAgent(context.Background(), "a", question)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs),
 		"alice's private conversation, once though two of her channels are on tg; not her group, not bob")
@@ -55,12 +55,12 @@ func TestAnAgentsQuestionGoesToItsUsersPrivateConversationOnceByDefault(t *testi
 func TestAnAgentsQuestionGoesToTheChannelItsUserSet(t *testing.T) {
 	l, id, chs := permissionSetup(t)
 	id.permission["alice"] = "team"
-	_, err := l.NotifyAgent(context.Background(), "a", question)
+	_, err := l.AskAgent(context.Background(), "a", question)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"team": {"-5": {"allow?"}}}, taken(chs), "her group, and not privately")
 
 	id.permission["alice"] = "chat"
-	_, err = l.NotifyAgent(context.Background(), "a", question)
+	_, err = l.AskAgent(context.Background(), "a", question)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs))
 }
@@ -69,7 +69,7 @@ func TestAPermissionChannelThatIsNotTheUsersOwnIsNotUsed(t *testing.T) {
 	l, id, chs := permissionSetup(t)
 	for _, ch := range []string{"bobdm", "gone"} {
 		id.permission["alice"] = ch
-		_, err := l.NotifyAgent(context.Background(), "a", question)
+		_, err := l.AskAgent(context.Background(), "a", question)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs), "%s: her private conversation instead", ch)
 	}
@@ -77,7 +77,7 @@ func TestAPermissionChannelThatIsNotTheUsersOwnIsNotUsed(t *testing.T) {
 
 func TestAQuestionAboutAnAgentOfANonOperatorStillReachesTheOperator(t *testing.T) {
 	l, _, chs := permissionSetup(t)
-	_, err := l.NotifyAgent(context.Background(), "b", question)
+	_, err := l.AskAgent(context.Background(), "b", question)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs),
 		"the operator, who answers it, privately and once; never bob, who may not answer it")
@@ -98,7 +98,7 @@ func twoProviders(t *testing.T) (*Layer, *fakeIdentity, map[string]*convChannel)
 
 func TestAPersonOnTwoServicesIsReachedOnceOnTheFirstOfTheirs(t *testing.T) {
 	l, _, chs := twoProviders(t)
-	_, err := l.NotifyAgent(context.Background(), "a", question)
+	_, err := l.AskAgent(context.Background(), "a", question)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs),
 		"once, on the first of her channels in order; not again on the other service (ADR-0081)")
@@ -107,7 +107,7 @@ func TestAPersonOnTwoServicesIsReachedOnceOnTheFirstOfTheirs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"task done"}}}, taken(chs), "a node message too")
 
-	_, err = l.NotifyAgent(context.Background(), "b", question)
+	_, err = l.AskAgent(context.Background(), "b", question)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs), "and the operator's copy of another user's question")
 
@@ -120,7 +120,7 @@ func TestAPersonOnTwoServicesIsReachedOnceOnTheFirstOfTheirs(t *testing.T) {
 func TestAPersonIsReachedOnlyOnTheChannelTheyChose(t *testing.T) {
 	l, id, chs := twoProviders(t)
 	id.permission["alice"] = "dcdm"
-	_, err := l.NotifyAgent(context.Background(), "a", question)
+	_, err := l.AskAgent(context.Background(), "a", question)
 	require.NoError(t, err)
 	_, err = l.NotifyOperators(context.Background(), core.Message{Sender: "pao", Text: "task done"})
 	require.NoError(t, err)
@@ -156,7 +156,7 @@ func TestAnOperatorWithNoChannelIsToldOnTheChannelsNoOneOwns(t *testing.T) {
 	assert.Equal(t, []string{"allow?"}, took(), "on the channel no one owns, where the node's operator reads")
 	assert.Empty(t, taken(chs), "and on no person's channel")
 
-	_, err = l.NotifyAgent(context.Background(), "a", question)
+	_, err = l.AskAgent(context.Background(), "a", question)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs),
 		"an operator with a channel of theirs is reached there")
@@ -166,4 +166,42 @@ func TestAnOperatorWithNoChannelIsToldOnTheChannelsNoOneOwns(t *testing.T) {
 	_, err = l.NotifyAgent(context.Background(), "d", question)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"allow?"}, took(), "a person who is no operator: the operators' copy goes there, as before")
+}
+
+func TestDeliveryChannelsFollowLivePreferences(t *testing.T) {
+	l, id, chs := twoProviders(t)
+	ctx := context.Background()
+	id.permission["alice"] = "team"
+	id.notifications = map[string]string{"alice": "chat"}
+	id.asks = map[string]string{"alice": "dcdm"}
+	send := func() {
+		t.Helper()
+		_, err := l.AskAgent(ctx, "a", question)
+		require.NoError(t, err)
+		_, err = l.NotifyAgent(ctx, "a", core.Message{Sender: core.Pao, Text: "notice"})
+		require.NoError(t, err)
+		_, err = l.NotifyOperators(ctx, core.Message{Sender: core.Pao, Text: "task"})
+		require.NoError(t, err)
+	}
+	send()
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"notice", "task"}}, "dcdm": {"od": {"allow?"}}}, taken(chs))
+	id.notifications["alice"] = "dcdm"
+	send()
+	assert.Equal(t, map[string]map[string][]string{"dcdm": {"od": {"allow?", "notice", "task"}}}, taken(chs))
+	id.notifications["alice"] = ""
+	id.asks["alice"] = "bobdm"
+	send()
+	assert.Equal(t, map[string]map[string][]string{"team": {"-5": {"allow?", "notice", "task"}}}, taken(chs))
+	id.permission["alice"] = "chat"
+	id.asks["alice"] = ""
+	send()
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?", "notice", "task"}}}, taken(chs))
+}
+
+func TestOperatorCopyUsesTheOperatorsAskChannel(t *testing.T) {
+	l, id, chs := twoProviders(t)
+	id.asks = map[string]string{"alice": "dcdm", "bob": "bobdm"}
+	_, err := l.AskAgent(context.Background(), "b", question)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"dcdm": {"od": {"allow?"}}}, taken(chs))
 }

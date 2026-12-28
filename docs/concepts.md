@@ -33,7 +33,7 @@ pao is reached from chat ([channels.md](channels.md)):
 - The **local channel** is the node's own: `pao chat`, `pao message` and the UI talk to agents through it.
 - An agent's output can also be **bound** to more places, such as a group or a log channel (`pao bindings`, the Output routing page).
 
-pao reaches each person on one channel of theirs, where it puts its questions about their agents and its notices.
+Notifications and permission asks follow each person's base channel by default. The operator can [choose a separate channel](channels.md) for either in the person view.
 
 ## Tags and access
 
