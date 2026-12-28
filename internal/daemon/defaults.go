@@ -113,13 +113,27 @@ func (a defaultsAPI) Defaults(context.Context) (local.DefaultsJSON, error) {
 	d := a.store.Document()
 	out := local.DefaultsJSON{Version: d.Version, Defaults: make([]local.DefaultJSON, 0, len(d.Defaults))}
 	for ch, agent := range d.Defaults {
-		out.Defaults = append(out.Defaults, local.DefaultJSON{Channel: ch, Agent: agent})
+		out.Defaults = append(out.Defaults, local.DefaultJSON{Channel: ch, Agent: agent, Mirror: d.Mirrors[ch] == agent})
 	}
 	sort.Slice(out.Defaults, func(i, j int) bool { return out.Defaults[i].Channel < out.Defaults[j].Channel })
 	return out, nil
 }
 
-func (a defaultsAPI) SetDefault(_ context.Context, channel, agent string) (local.DefaultChangeJSON, error) {
+func (a defaultsAPI) SetDefault(ctx context.Context, channel, agent string) (local.DefaultChangeJSON, error) {
+	return a.Assign(ctx, channel, agent, false)
+}
+
+// Mirror resolves a paired assignment by name on every turn, including
+// after a restart or a temporary takeover.
+func (a defaultsAPI) Mirror(agent string) (string, bool) {
+	key, ok := a.store.Mirror(agent)
+	if !ok || !a.channels[key] || a.notOwners(key, agent) != nil {
+		return "", false
+	}
+	return a.chanOf[key], true
+}
+
+func (a defaultsAPI) Assign(_ context.Context, channel, agent string, mirror bool) (local.DefaultChangeJSON, error) {
 	if err := a.chatChannel(channel); err != nil {
 		return local.DefaultChangeJSON{}, err
 	}
@@ -133,7 +147,10 @@ func (a defaultsAPI) SetDefault(_ context.Context, channel, agent string) (local
 	if err := a.notOwners(channel, agent); err != nil {
 		return local.DefaultChangeJSON{}, err
 	}
-	c, err := a.store.Set(channel, agent)
+	if mirror && !access.Allowed(a.auth, subjectOf(a.by), access.Watch, access.AgentResource(agent, ps[0].Tags)) {
+		return local.DefaultChangeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", agent)}
+	}
+	c, err := a.store.Assign(channel, agent, mirror)
 	if err != nil {
 		return local.DefaultChangeJSON{}, err
 	}

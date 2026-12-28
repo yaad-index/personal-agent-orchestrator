@@ -38,7 +38,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/docsite"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -299,7 +298,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	warnSkillProblems(ids, cfg.Orchestrator, cfg.Profiles)
-	defaults, err := defaultagent.Open(filepath.Join(cfg.Orchestrator.StateDir, defaultsFile))
+	routes := routingFiles(cfg, opts.ConfigPath, nb.Loader)
+	defaults, err := routes.defaults()
 	if err != nil {
 		return err
 	}
@@ -709,7 +709,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		rt.WatchMenus(ctx, p, menuWatch, stalled, func(ctx context.Context) error { return life.stop(ctx, p) })
 	}
-	saved, err := loadSavedStreams(filepath.Join(cfg.Orchestrator.StateDir, "streams.json"))
+	saved, err := routes.streams()
 	if err != nil {
 		return err
 	}
@@ -869,7 +869,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	watch.formats = formats
 	watch.resolve = nb.resolveTranscript
 	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch, owners: ownersOf(cfg)}
-	standing, err := loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured, userIn(reg))
+	standing, err := routes.loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured, userIn(reg))
 	if err != nil {
 		return err
 	}

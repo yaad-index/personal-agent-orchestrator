@@ -1280,8 +1280,10 @@ const (
 
 // Config is the loaded and validated result.
 type Config struct {
-	Orchestrator Orchestrator
-	Profiles     []core.Profile
+	// ManagedRoutes is the startup snapshot for a node using the managed file.
+	ManagedRoutes *ManagedRoutes
+	Orchestrator  Orchestrator
+	Profiles      []core.Profile
 	// People are the people of the configuration folder (people/<name>/), with
 	// their channels, routes and remembered allows; none when the node is not
 	// on the folder layout.
@@ -1674,6 +1676,8 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		}
 		cfg.People = fold.people
 		cfg.Access = fold.grants
+	} else if o.Managed != "" {
+		cfg.ManagedRoutes = &managed.Routes
 	}
 	return cfg, nil
 }

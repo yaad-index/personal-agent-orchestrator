@@ -9,14 +9,25 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
 	"go.yaml.in/yaml/v3"
 )
+
+// ManagedRoutes keeps operator routing separately from channel definitions.
+// Missing sections still use the corresponding legacy file. An explicitly
+// empty section must never resurrect a cleared legacy entry.
+type ManagedRoutes struct {
+	Assignments *defaultagent.Document  `yaml:"assignments,omitempty"`
+	Streams     *map[string]StreamRoute `yaml:"streams,omitempty"`
+	Bindings    *[]Binding              `yaml:"bindings,omitempty"`
+}
 
 // Managed is the content of the file pao manages (ADR-0055). It holds only the
 // settings the management UI sets, in the same form as the orchestrator config;
 // any other setting in it is a load error, not ignored.
 type Managed struct {
-	Channels []Channel `yaml:"channels,omitempty"`
+	Routes   ManagedRoutes `yaml:"routes,omitempty"`
+	Channels []Channel     `yaml:"channels,omitempty"`
 }
 
 // ErrNotManaged is returned for a write when the orchestrator config turns the
@@ -112,6 +123,27 @@ func WriteManaged(path string, m Managed, checks ...func(*Config) error) error {
 func (ld Loader) WriteManaged(path string, m Managed, checks ...func(*Config) error) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	return ld.writeManaged(path, m, checks)
+}
+
+// EditManaged serializes read-modify-write across channel and routing controls.
+func (ld Loader) EditManaged(path, managedPath string, edit func(*Managed), checks ...func(*Config) error) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	var m Managed
+	if err := decodeFile(managedPath, &m); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	edit(&m)
+	return ld.writeManaged(path, m, append(checks, func(cfg *Config) error {
+		if cfg.Orchestrator.ManagedPath() != managedPath || cfg.ManagedRoutes == nil {
+			return errors.New("managed configuration changed, restart before editing")
+		}
+		return nil
+	}))
+}
+
+func (ld Loader) writeManaged(path string, m Managed, checks []func(*Config) error) error {
 	cfg, err := ld.checkManaged(path, m, checks)
 	if err != nil {
 		return err

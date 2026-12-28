@@ -31,10 +31,11 @@ type listedBinding struct {
 
 // bindingSet is the node's standing bindings (ADR-0029 points 3 and 8): those of
 // the config, and those set while the node runs, from chat or the operator
-// surface. The ones set while it runs are kept in a state file, so they outlive a
+// surface. The ones set while it runs are kept with the managed routes or in a state file, so they outlive a
 // restart. A config binding is not removed or set twice from outside the config.
 type bindingSet struct {
 	path   string
+	save   func([]config.Binding) error
 	layer  *comm.Layer
 	known  config.BindingKnown
 	config []config.Binding
@@ -49,33 +50,48 @@ type bindingSet struct {
 	runtime []config.Binding
 }
 
+func (s *bindingSet) persist(next []config.Binding) error {
+	if s.save != nil {
+		return s.save(next)
+	}
+	return statefile.Write(s.path, next)
+}
+
 // loadBindingSet reads the bindings set at runtime from path, a missing file being
 // none, and gives the layer every binding. A saved binding that no longer checks,
 // such as one whose agent or group the config dropped, is dropped and said so in
 // the log.
-func loadBindingSet(path string, cfg *config.Config, layer *comm.Layer, subject func(string) bool, configured func(string) bool, userOf func(string) string) (*bindingSet, error) {
+func (f routeFiles) loadBindingSet(path string, cfg *config.Config, layer *comm.Layer, subject func(string) bool, configured func(string) bool, userOf func(string) string) (*bindingSet, error) {
 	s := &bindingSet{path: path, layer: layer, config: cfg.Orchestrator.Bindings, subject: subject, known: knownFor(cfg, configured), userOf: userOf, owners: ownersOf(cfg)}
-	b, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, fmt.Errorf("standing bindings: %w", err)
-	default:
-		var saved []config.Binding
-		if err := json.Unmarshal(b, &saved); err != nil {
-			return nil, fmt.Errorf("standing bindings: %s: %w", path, err)
+	if f.edit != nil {
+		s.save = func(next []config.Binding) error {
+			return f.edit(func(m *config.Managed) { m.Routes.Bindings = &next })
 		}
-		for _, sb := range saved {
-			if err := s.check(&sb); err != nil {
-				slog.Info("standing binding dropped", "agent", sb.Agent, "stream", sb.Stream, "destination", sb.To, "why", err.Error())
-				continue
-			}
-			s.runtime = append(s.runtime, sb)
+	}
+	var saved []config.Binding
+	if f.snapshot.Bindings != nil {
+		saved = *f.snapshot.Bindings
+	} else {
+		b, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("standing bindings: %w", err)
 		}
-		if len(s.runtime) != len(saved) {
-			if err := statefile.Write(path, s.runtime); err != nil {
-				slog.Warn("standing bindings could not be rewritten", "error", err)
+		if err == nil {
+			if err := json.Unmarshal(b, &saved); err != nil {
+				return nil, fmt.Errorf("standing bindings: %s: %w", path, err)
 			}
+		}
+	}
+	for _, sb := range saved {
+		if err := s.check(&sb); err != nil {
+			slog.Info("standing binding dropped", "agent", sb.Agent, "stream", sb.Stream, "destination", sb.To, "why", err.Error())
+			continue
+		}
+		s.runtime = append(s.runtime, sb)
+	}
+	if len(s.runtime) != len(saved) {
+		if err := s.persist(s.runtime); err != nil {
+			slog.Warn("standing bindings could not be rewritten", "error", err)
 		}
 	}
 	s.apply()
@@ -134,7 +150,7 @@ func (s *bindingSet) add(b config.Binding) (config.Binding, error) {
 		return config.Binding{}, translated{local.ErrConflict, fmt.Errorf("agent %q is already bound to %s", b.Agent, b.To)}
 	}
 	next := append(slices.Clone(s.runtime), b)
-	if err := statefile.Write(s.path, next); err != nil {
+	if err := s.persist(next); err != nil {
 		return config.Binding{}, fmt.Errorf("keep the standing binding: %w", err)
 	}
 	s.runtime = next
@@ -164,7 +180,7 @@ func (s *bindingSet) remove(agent, stream, to string) (config.Binding, error) {
 	}
 	gone := s.runtime[i]
 	next := slices.Delete(slices.Clone(s.runtime), i, i+1)
-	if err := statefile.Write(s.path, next); err != nil {
+	if err := s.persist(next); err != nil {
 		return config.Binding{}, fmt.Errorf("drop the standing binding: %w", err)
 	}
 	s.runtime = next
@@ -245,7 +261,7 @@ func (s *bindingSet) clearChannel(was config.Channel, owner string) error {
 	if len(next) == len(s.runtime) {
 		return nil
 	}
-	if err := statefile.Write(s.path, next); err != nil {
+	if err := s.persist(next); err != nil {
 		return fmt.Errorf("drop the standing bindings to channel %q: %w", was.Name, err)
 	}
 	s.runtime = next

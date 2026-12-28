@@ -306,7 +306,7 @@ func (a *channelConfigAPI) change(edit func(config.Orchestrator, *config.Managed
 	for _, f := range last {
 		checks = append(checks, func(*config.Config) error { return f() })
 	}
-	if err := a.nb.WriteManaged(a.path, m, checks...); err != nil {
+	if err := a.nb.EditManaged(a.path, o.ManagedPath(), func(current *config.Managed) { current.Channels = m.Channels }, checks...); err != nil {
 		var t translated
 		if errors.As(err, &t) {
 			return err

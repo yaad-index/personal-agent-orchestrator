@@ -60,6 +60,7 @@
   // the default agents by where they are stored, the agents that answer each
   // conversation by channel name, the agents that could, and the messages each
   // turned away
+  let mirrors: Record<string, string> = $state({});
   let defaults: Record<string, string> = $state({});
   let answering: Record<string, Answerer[]> = $state({});
   let agents: Agent[] = $state([]);
@@ -73,6 +74,7 @@
       known = ps.map((p) => p.name);
       list = l;
       defaults = defaultsByKey(ds.defaults);
+      mirrors = defaultsByKey(ds.defaults.filter((d) => d.mirror));
       answering = answerers(l.channels, bs.bindings, defaults);
       agents = info.agents;
       turnedAway = rj;
@@ -105,8 +107,8 @@
     const key = defaultKey(c, defaults);
     try {
       if (agent) {
-        const r = await setDefault(key, agent);
-        notice = `${agent} now answers ${c.name}${r.previous && r.previous !== agent ? ` instead of ${r.previous}` : ""}${r.left ? `, and no longer answers ${r.left}` : ""}.`;
+        const r = await setDefault(key, agent, true);
+        notice = `${agent} now answers and mirrors output in ${c.name}${r.previous && r.previous !== agent ? ` instead of ${r.previous}` : ""}${r.left ? `, and no longer answers ${r.left}` : ""}.`;
       } else {
         await clearDefault(key);
         notice = `No agent answers ${c.name} now.`;
@@ -436,13 +438,20 @@
                   class="d-select d-select-xs w-auto"
                   aria-label={`Agent that answers ${c.name}`}
                   value={answeredBy}
-                  disabled={busy}
+                  disabled={busy || !c.applied}
                   onchange={(e) => answer(c, (e.currentTarget as HTMLSelectElement).value)}
                 >
                   <option value="">no agent</option>
                   {#each agents as a (a.name)}<option value={a.name}>{a.name}</option>{/each}
                   {#if answeredBy && !agents.some((a) => a.name === answeredBy)}<option value={answeredBy}>{answeredBy}</option>{/if}
                 </select>
+                {#if answeredBy}
+                  {#if mirrors[defaultKey(c, defaults)] === answeredBy}
+                    <span class="d-badge d-badge-sm d-badge-info d-badge-soft">output mirrored</span>
+                  {:else}
+                    <button class="d-btn d-btn-xs" disabled={busy || !c.applied} onclick={() => answer(c, answeredBy)}>Mirror output here</button>
+                  {/if}
+                {/if}
                 <ProfileLabel profile={answerer?.profile} />
                 {#each answerer?.tags ?? [] as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{/each}
               </div>
