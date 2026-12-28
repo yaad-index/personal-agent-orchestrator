@@ -128,6 +128,9 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 		names = append(names, tool.name)
 	}
 	names = append(names, ToolRestartNode)
+	for _, tool := range mcpUpstreamTools {
+		names = append(names, tool.name)
+	}
 	names = append(names, FileTools...)
 	names = append(names, ToolSendFile)
 	for _, t := range names {

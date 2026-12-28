@@ -104,7 +104,7 @@ This reserves `notes-key` for MCP even before a server uses it. No task can name
 
 Add or remove a name by hand and restart the node. Removing a mark withdraws permission for new agent bindings. It leaves existing server configuration in place. An unmarked secret with no other reservation becomes available to tasks again. To change the source of a marked secret, edit it as the operator. Agent edits cannot replace the marked entry.
 
-Servers configured directly by the operator need no marks. The marks define eligibility for the node-root tools, which are a separate part of ADR-0138.
+Servers configured directly by the operator need no marks. The marks define which credentials a node-root agent may bind ([Managing proxied MCP servers from an agent](#managing-proxied-mcp-servers-from-an-agent)).
 
 ### A code host's server under a person's identity
 
@@ -414,7 +414,7 @@ The gate allowing a restart or update authorizes it; it does not mean it happene
 
 What a change does decides which tag it needs, not which tool makes it. pao compares the configuration before and after the change. It needs `node: root` when it adds, edits or removes any of these:
 
-- a secret entry, an access grant, any `gate:` setting, or anyone's remembered allows
+- a secret entry, an access grant, any `gate:` setting, a proxied MCP server under `mcp_upstreams`, or anyone's remembered allows
 - a tag's `groups`, its `mode`, or its `node` setting
 - an account's `credentials`, `login`, `workspace_id` or `login_owner`
 - any person's operator flag, `handles`, `tags` or `attachments`
@@ -431,7 +431,7 @@ Each tool takes a `name` and a single `yaml` mapping. Omit `yaml` for removal.
 
 For operator triggers use [the existing trigger tools](tasks.md).
 
-Before anything goes to the gate, pao checks the whole change as a load would. A change that would not load is refused and nothing is written. If the configuration on disk changes while you are being asked, the change is refused too, and the agent must ask again. pao rewrites only the `accounts:`, `tags:`, `gate:` and `secrets:` keys of `pao.yaml`, and keeps every other key and comment as you wrote them. Every other key stays yours alone.
+Before anything goes to the gate, pao checks the whole change as a load would. A change that would not load is refused and nothing is written. If the configuration on disk changes while you are being asked, the change is refused too, and the agent must ask again. pao rewrites only the `accounts:`, `tags:`, `gate:`, `secrets:` and `mcp_upstreams:` keys of `pao.yaml`, and keeps every other key and comment as you wrote them. Every other key stays yours alone.
 
 These are refused outright:
 
@@ -469,6 +469,26 @@ repository.
 The result reports whether the definition was unchanged or applied and
 includes a note when a restart or reload is needed. A running session keeps
 its launch settings. New launches read the updated profile.
+
+### Managing proxied MCP servers from an agent
+
+An agent carrying a `node: root` tag can ask to create, edit and remove a URL server under `mcp_upstreams` (ADR-0138). The tools are offered only to a node-root agent.
+
+| Tool | Gate action | Takes |
+|---|---|---|
+| `create_mcp_upstream` | `pao.node_root.create_mcp_upstream` | `name` and the whole entry as `yaml` |
+| `edit_mcp_upstream` | `pao.node_root.edit_mcp_upstream` | `name` and the whole entry as `yaml` |
+| `remove_mcp_upstream` | `pao.node_root.remove_mcp_upstream` | `name` only |
+
+For example, `{"name":"wiki","yaml":"url: https://wiki.lan/mcp\nsecret: wiki-key\ntools: {search: {risk: read}}"}`. An entry may set `url`, `secret` or `credential_env`, `header` and `tools`.
+
+- **A binding is a name, never a value.** `secret` names one of the node's secrets and `credential_env` names a daemon variable, and each must be one you marked under `mcp_bindable` ([above](#reserving-mcp-credentials-for-node-root)). A secret a task may name, or one another server holds, is refused. You still set every value yourself. An edit that keeps your own binding of an unmarked credential and leaves the URL as it is does not need a mark.
+- **An edit replaces the whole entry.** A binding the edit does not restate is dropped. To move a binding to a new URL, restate it in the same edit, so the gate sees the move and the binding together.
+- **A move shows what follows the name.** A server's tools are named `<name>__<tool>`, and grants and rules keyed on those names follow the name to whatever URL it points to. So every create, every edit that changes the URL and every remove shows the gate a `repoint`: the URL the name points to now (for a create, the URL the name pointed to when an agent last removed it, or "not known" if it was removed by hand), the new URL, the binding and its `header`, any binding dropped, and each grant, tag, danger group, level and remembered allow keyed on the name. If no one answered for the act, the message pao sends you includes the same detail.
+- **These stay yours and are refused:** an entry with an `oauth` credential, and adding, removing or replacing one; an entry marked `per_agent`, `view` or `forms`, and setting or clearing any of those marks; a `command` entry, `secret_env`, and turning a URL entry into a command entry or the reverse. An agent can neither edit nor remove such an entry, so it cannot replace it under the same name either.
+- **A change takes effect at the next restart.** MCP servers connect at start, so the result says `written, takes effect at next restart`. Use `restart_node` as a separate act to apply it.
+
+The same checks as every node change apply: the whole configuration is checked before the gate, a bad change is refused whole, and the log records the agent that made it and the earlier entry.
 
 ### Restarting the node from an agent
 

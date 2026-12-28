@@ -29,7 +29,7 @@ pao ships these groups:
 | `power` | red | `shutdown`, `reboot`, `poweroff`, `halt` |
 | `privilege` | red | `sudo`, `su`, `doas`, `pkexec` |
 | `control-plane` | red | `pao.spawn`, `pao.kill`, `pao.create_operator_task`, `pao.promote_operator_task`, `pao.set_operator_trigger`, `pao.fire_trigger`, `pao.node_admin.set_operator_trigger`, `pao.node_admin.fire_trigger` |
-| `node-root` | red | `pao.node_root.*`: an agent's change to the node's keys (secret entries, access grants, the gate's own settings, remembered allows) or to a setting they protect ([tags.md](tags.md#tags-that-manage-the-node)) |
+| `node-root` | red | `pao.node_root.*`: an agent's change to the node's keys (secret entries, access grants, the gate's own settings, remembered allows, proxied MCP servers) or to a setting they protect ([tags.md](tags.md#tags-that-manage-the-node)) |
 | `node-admin` | yellow | `pao.node_admin.*`: an agent's change to the node's configuration, and its restart and update |
 | `public-writes` | yellow | nothing as shipped: the node's own tools that post publicly as you go here |
 | `pao-writes` | yellow | `pao.route` and the task tools that create, promote, edit, cancel, comment on, accept or release a task |

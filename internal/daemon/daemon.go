@@ -956,8 +956,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return checkOwnerTags(ids, next.Profiles)
 		}
 		admin = &nodeadmin.Service{Store: writer, Gate: gt, Carries: carried,
-			TierOf: func(tags []string) config.NodeTier { return orch().NodeTierOf(tags) },
-			Warn:   func(_ context.Context, text string) { notifyOperator(text) },
+			TierOf:          func(tags []string) config.NodeTier { return orch().NodeTierOf(tags) },
+			Warn:            func(_ context.Context, text string) { notifyOperator(text) },
+			UpstreamHistory: &nodeadmin.FileHistory{Path: filepath.Join(cfg.Orchestrator.StateDir, "mcp-upstreams-removed.json")},
 		}
 	}
 	triggers.NodeAdmin = admin

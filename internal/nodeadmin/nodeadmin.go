@@ -71,6 +71,10 @@ type Service struct {
 	// Restarts guards against agents restarting the node in a loop. Nil
 	// refuses every restart.
 	Restarts *RestartGuard
+	// UpstreamHistory remembers where a removed MCP server's name pointed, so
+	// a create under it shows the gate the move (ADR-0138 point 4). Nil
+	// remembers nothing: such a create shows the earlier URL as not known.
+	UpstreamHistory UpstreamHistory
 }
 
 // Outcome says what an allowed act did.
@@ -90,7 +94,9 @@ type Outcome struct {
 	Unchanged bool
 	// Detail is what the gate was shown for an act that is not a
 	// configuration write: its kind, its tier and the caller's details, such
-	// as the version an update is to. Empty for a configuration write.
+	// as the version an update is to. For a configuration write it is what
+	// the gate was shown beyond the change itself, such as where a proxied
+	// server's name pointed before and what follows it (ADR-0138 point 4).
 	Detail map[string]any
 }
 
@@ -134,6 +140,16 @@ func (s *Service) log() *slog.Logger {
 // made it and how it was let through, and the operator is told of a change no
 // operator answered for (point 7).
 func (s *Service) Write(ctx context.Context, who access.Subject, kind string, c config.Change) (Outcome, error) {
+	return s.write(ctx, who, kind, c, nil)
+}
+
+// judge checks a proposal further before it goes to the gate, and returns
+// what more the gate is to be shown of it. An error refuses the change whole.
+type judge func(p *config.Proposal) (map[string]any, error)
+
+// write is Write with more to check, and more to show the gate, once the
+// change is proposed and before it is put to the gate.
+func (s *Service) write(ctx context.Context, who access.Subject, kind string, c config.Change, more judge) (Outcome, error) {
 	if err := s.mayAsk(who, kind); err != nil {
 		return Outcome{}, err
 	}
@@ -170,6 +186,17 @@ func (s *Service) Write(ctx context.Context, who access.Subject, kind string, c 
 	if len(why) > 0 {
 		detail["why"] = why
 	}
+	var extra map[string]any
+	if more != nil {
+		if extra, err = more(p); err != nil {
+			return Outcome{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		for k, v := range extra {
+			if _, ok := detail[k]; !ok {
+				detail[k] = v
+			}
+		}
+	}
 	d, err := s.decide(ctx, who, act, detail)
 	if err != nil {
 		return Outcome{}, err
@@ -187,7 +214,7 @@ func (s *Service) Write(ctx context.Context, who access.Subject, kind string, c 
 		s.log().Warn("node change not written", "maker", who.String(), "action", act, "err", err)
 		return Outcome{}, err
 	}
-	out := Outcome{Tier: need, Action: act, Decision: d, Answered: answered(d), Result: res}
+	out := Outcome{Tier: need, Action: act, Decision: d, Answered: answered(d), Result: res, Detail: extra}
 	s.record(ctx, who, out, p.Changes)
 	return out, nil
 }
@@ -355,6 +382,7 @@ func (s *Service) record(ctx context.Context, who access.Subject, out Outcome, c
 			attrs = append(attrs, "note", out.Result.Note)
 		}
 	}
+	attrs = append(attrs, detailAttrs(out.Detail)...)
 	s.log().Info("node changed", attrs...)
 	if out.Answered || s.Warn == nil {
 		return
@@ -364,6 +392,7 @@ func (s *Service) record(ctx context.Context, who access.Subject, out Outcome, c
 	for _, c := range changes {
 		fmt.Fprintf(&b, "\n%s\nwas:\n%s\nnow:\n%s", c.Where, orNone(c.Before), orNone(c.After))
 	}
+	writeDetail(&b, out.Detail)
 	if out.Result.Note != "" {
 		fmt.Fprintf(&b, "\n(%s)", out.Result.Note)
 	}

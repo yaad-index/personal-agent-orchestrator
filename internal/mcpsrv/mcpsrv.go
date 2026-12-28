@@ -173,6 +173,7 @@ type offer struct {
 
 	mu      sync.Mutex
 	admin   bool
+	root    bool
 	proxied map[string]upstream.Tool
 }
 
@@ -317,7 +318,11 @@ func (s *Server) sync(ctx context.Context, who access.Subject, o *offer) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	s.syncNodeTools(o, s.admin != nil && s.admin.Tier(who) >= config.NodeAdmin)
+	tier := config.NodeNone
+	if s.admin != nil {
+		tier = s.admin.Tier(who)
+	}
+	s.syncNodeTools(o, tier >= config.NodeAdmin, tier >= config.NodeRoot)
 	var gone []string
 	for name := range o.proxied {
 		if _, ok := want[name]; !ok {
