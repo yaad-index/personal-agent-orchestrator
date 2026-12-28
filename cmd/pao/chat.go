@@ -60,7 +60,7 @@ func (c RunCmd) Run() error {
 		// unfinished is undone before this build runs (#952).
 		recoverSelfUpdate(self, cfg.Orchestrator.StateDir)
 	}
-	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, StartEnviron: startEnv, Version: buildVersion(), Serving: handoff.Serving})
+	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, StartEnviron: startEnv, Version: buildVersion(), Serving: handoff.Serving, LegacySupervisor: !handoff.InstallsStaged()})
 	if handoff != nil {
 		// A supervised node hands its restart or update to its supervisor,
 		// which makes it and stays the node's only one, however many updates

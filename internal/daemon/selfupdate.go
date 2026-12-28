@@ -33,15 +33,28 @@ func reportSelfUpdate(ctx context.Context, stateDir string, notify func(context.
 	notify(ctx, o.Text())
 }
 
+// legacySupervisorText is what the operator is told when the node would
+// update itself but serves under a supervisor that cannot install the
+// release it stages.
+const legacySupervisorText = "pao will not update itself yet: it runs under a supervisor from an earlier release, which cannot install a release the node stages. Restart the pao service to let it update itself."
+
 // selfUpdater is the automatic self-update the configuration asks for, nil
-// when it is off or the node cannot update itself (no binary or configuration
-// path to check it with).
-func selfUpdater(cfg config.SelfUpdate, stateDir string, opts Options, notify func(context.Context, string), ready func(*update.Staged)) *update.Auto {
+// when it is off or the node cannot update itself: no binary or configuration
+// path to check it with, or a supervisor that would not install what it
+// stages (Options.LegacySupervisor), which the operator is told about.
+func selfUpdater(ctx context.Context, cfg config.SelfUpdate, stateDir string, opts Options, notify func(context.Context, string), ready func(*update.Staged)) *update.Auto {
 	if !cfg.Auto {
 		return nil
 	}
 	if opts.Self == "" || opts.ConfigPath == "" {
 		slog.Warn("self-update: on in the configuration, but this node has no binary or configuration path to update with")
+		return nil
+	}
+	if opts.LegacySupervisor {
+		// Staging under it would hand the release back to be started again as
+		// the same build, which would stage it again on its next look.
+		slog.Warn("self-update: on in the configuration, but the supervisor this node serves under is from an earlier release and cannot install a staged release; restart the service to let the node update itself")
+		notify(ctx, legacySupervisorText)
 		return nil
 	}
 	return &update.Auto{

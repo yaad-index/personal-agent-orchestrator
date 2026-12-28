@@ -153,6 +153,12 @@ type Options struct {
 	// node may report an update it was installed by: a supervising update
 	// keeps the previous build until it is called (ADR-0137 point 4).
 	Serving func(ctx context.Context)
+	// LegacySupervisor says the node serves under a supervisor from a release
+	// before #952, which installs an agent's update but not a release the
+	// node staged of itself. The node then does not update itself, and tells
+	// the operator to restart the service, after which the node supervises
+	// itself with this build.
+	LegacySupervisor bool
 	// Unsandboxed runs every agent outside the sandbox. It is for pao's own
 	// tests, which have no pao binary to sandbox with; pao never sets it.
 	Unsandboxed bool
@@ -1371,7 +1377,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 		})
 		reportSelfUpdate(budgetCtx, cfg.Orchestrator.StateDir, selfNotify)
-		auto := selfUpdater(cfg.Orchestrator.SelfUpdate, cfg.Orchestrator.StateDir, opts, selfNotify, func(*update.Staged) {
+		auto := selfUpdater(budgetCtx, cfg.Orchestrator.SelfUpdate, cfg.Orchestrator.StateDir, opts, selfNotify, func(*update.Staged) {
 			slog.Info("pao stopping to update itself")
 			updating.Store(true)
 			askRestart()
