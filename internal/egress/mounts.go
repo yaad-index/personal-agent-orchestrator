@@ -170,6 +170,9 @@ func (t *tagMounts) apply(spec *confine.Spec, home string, ms []config.Mount) er
 		if err := makeMountPoint(at); err != nil {
 			return fmt.Errorf("folder %s, which %s mounts, goes at %s: %w", m.Folder, strings.Join(m.Tags, ", "), at, err)
 		}
+		if err := os.MkdirAll(m.Folder, 0o700); err != nil {
+			return fmt.Errorf("prepare mount source for %s: %w", strings.Join(m.Tags, ", "), err)
+		}
 		spec.Places = append(spec.Places, confine.Place{From: m.Folder, At: at, Write: m.Write})
 	}
 	return nil

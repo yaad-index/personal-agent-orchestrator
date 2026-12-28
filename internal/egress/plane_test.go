@@ -863,7 +863,7 @@ func TestTempPolicyModeAndMounts(t *testing.T) {
 						}
 						return nil
 					}
-					e.mounts = NewTagMounts(fixed(mountConfig()))
+					e.mounts = NewTagMounts(fixed(mountConfigAt(t.TempDir())))
 					return e
 				}
 				e := plane()
