@@ -48,8 +48,8 @@ type SSHReach struct {
 
 // InjectRule puts one secret into the agent's calls to the hosts it names.
 // The agent is given only a placeholder, in the variable Env; the placeholder
-// is replaced by the secret's value in a request header on its way to one of
-// Hosts, and an echo of the value in a response is put back to the
+// is replaced by the secret's value in a request header or URL path on its way
+// to one of Hosts, and an echo of the value in a response is put back to the
 // placeholder.
 type InjectRule struct {
 	Secret string

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -111,9 +112,24 @@ func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
 	if cred == "" {
 		cred = r.Header.Get("X-Api-Key")
 	}
+	bot := strings.HasPrefix(r.URL.Path, "/bot")
+	if bot {
+		cred = strings.TrimSpace(r.RequestURI + " " + cred)
+	}
 	u.mu.Lock()
 	u.seen = cred
 	u.mu.Unlock()
+	if r.URL.Path == "/bot"+ValueA+"/getMe" {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+		return
+	}
+	if bot {
+		w.Header().Set("X-Echo", r.RequestURI)
+		w.Header().Set("Trailer", "X-Echo-Trailer")
+		_, _ = io.WriteString(w, r.URL.Path+" "+r.RequestURI)
+		w.Header().Set("X-Echo-Trailer", r.RequestURI)
+		return
+	}
 	switch r.URL.Path {
 	case "/echo":
 		w.Header().Set("X-Echo", cred)

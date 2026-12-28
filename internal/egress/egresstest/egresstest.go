@@ -56,11 +56,12 @@ type answer struct {
 	status              int
 }
 
-// The secret values the contract resolves. The second ends in a newline, as a
+// The secret values the contract resolves. ValueB ends in a newline, as a
 // secret held in a file does.
 const (
-	ValueA = "real-value-aaaa-0123456789"
-	ValueB = "real-value-bbbb-9876543210\n"
+	pathValue = "123456:example/part?# +%"
+	ValueA    = "real-value-aaaa-0123456789"
+	ValueB    = "real-value-bbbb-9876543210\n"
 )
 
 // Run checks the contract against the driver newDriver builds from a Fixture.
@@ -92,6 +93,8 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 		Dir: t.TempDir(),
 		Secrets: core.SecretResolverFunc(func(name string) ([]byte, error) {
 			switch name {
+			case "path":
+				return []byte(pathValue), nil
 			case "a":
 				return []byte(ValueA), nil
 			case "b":
@@ -125,6 +128,50 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 	assert.NotContains(t, phA, strings.TrimSpace(ValueA))
 	client := agentClient(t, eg, env)
 
+	t.Run("a token embedded in a path segment authenticates without a header", func(t *testing.T) {
+		got := up.get(t, client, "https://a.test/bot"+phA+"/getMe", "Accept", "application/json")
+		require.Equal(t, http.StatusOK, got.status)
+		assert.Equal(t, "/bot"+ValueA+"/getMe", got.seen)
+		assert.JSONEq(t, `{"ok":true}`, got.body)
+	})
+	t.Run("a path alone selects the secret and its echoes are scrubbed", func(t *testing.T) {
+		eg, err := drv.Open(context.Background(), "path", core.EgressPolicy{Inject: []core.InjectRule{
+			{Secret: "path", Hosts: []string{"a.test"}, Env: "TOKEN"},
+		}})
+		require.NoError(t, err)
+		defer func() { _ = drv.Close("path") }()
+		env := envMap(eg.Env)
+		ph := env["TOKEN"]
+		require.NotEmpty(t, ph)
+		c := agentClient(t, eg, env)
+		escaped := url.PathEscape(pathValue)
+		suffix := "/getMe/keep%2Fslash?query=" + ph
+		answered()
+		got := up.get(t, c, "https://a.test/bot%70"+ph[1:]+suffix, "Accept", "application/json")
+		require.Equal(t, http.StatusOK, got.status)
+		assert.Equal(t, "/bot"+escaped+suffix, got.seen)
+		assert.Equal(t, "/bot"+ph+"/getMe/keep/slash /bot"+ph+suffix, got.body)
+		assert.Equal(t, "/bot"+ph+suffix, got.header)
+		assert.Equal(t, got.header, got.trailer)
+		assert.Equal(t, []answer{{"path", "path", "a.test", http.StatusOK}}, answered())
+		assert.NotContains(t, logBuf.String(), pathValue)
+		assert.NotContains(t, logBuf.String(), escaped)
+	})
+	t.Run("path and header share one resolution and query alone does not trigger", func(t *testing.T) {
+		answered()
+		got := up.get(t, client, "https://a.test/bot"+phA+"/"+phA, "Authorization", "Bearer "+phA)
+		assert.Equal(t, "/bot"+ValueA+"/"+ValueA+" Bearer "+ValueA, got.seen)
+		assert.Equal(t, "/bot"+phA+"/"+phA, got.header)
+		assert.Equal(t, []answer{{"agent-1", "a", "a.test", http.StatusOK}}, answered())
+		got = up.get(t, client, "https://a.test/bot?token="+phA, "Accept", "application/json")
+		assert.Equal(t, "/bot?token="+phA, got.seen)
+		assert.Empty(t, answered())
+	})
+	t.Run("a foreign path placeholder refuses the entire request", func(t *testing.T) {
+		got := up.get(t, client, "https://a.test/bot"+phB+"/getMe", "Authorization", "Bearer "+phA)
+		assert.Equal(t, http.StatusForbidden, got.status)
+		assert.Empty(t, got.seen)
+	})
 	t.Run("a bearer placeholder is filled on its way out", func(t *testing.T) {
 		got := up.get(t, client, "https://a.test/echo", "Authorization", "Bearer "+phA)
 		assert.Equal(t, "Bearer "+ValueA, got.seen)
@@ -284,6 +331,9 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 		carriedMu.Lock()
 		carried["tagged"] = nil
 		carriedMu.Unlock()
+		denied := up.get(t, c, "https://x.test/bot"+env["T"]+"/getMe", "Accept", "application/json")
+		assert.Equal(t, http.StatusForbidden, denied.status)
+		assert.Empty(t, denied.seen)
 		assert.Equal(t, http.StatusForbidden, up.get(t, c, "https://x.test/echo", "Authorization", "Bearer "+env["T"]).status, "revoked: at once")
 	})
 	t.Run("secrets sharing a variable under different tags: the one the agent carries now is put in", func(t *testing.T) {
