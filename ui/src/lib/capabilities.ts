@@ -116,6 +116,7 @@ export function settings(b: Bundle): string[] {
   return [
     b.mode ? `${b.mode} mode` : "",
     b.sandbox ? `${b.sandbox} sandbox` : "",
+    b.loopback ? "local listeners" : "",
     b.task_admin ? "task admin" : "",
     b.node ? `node ${b.node}` : "",
   ].filter(Boolean);

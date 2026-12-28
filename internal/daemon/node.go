@@ -291,6 +291,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b.LaunchTools = append(b.LaunchTools, def.LaunchTools...)
 			b.Mode = string(def.Mode)
 			b.Sandbox = def.Sandbox
+			b.Loopback = def.Loopback
 			b.TaskAdmin = def.TaskAdmin
 			b.Node = def.Node
 			b.Tools = append(b.Tools, def.Tools...)

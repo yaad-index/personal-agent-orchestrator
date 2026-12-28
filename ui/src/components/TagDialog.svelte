@@ -92,10 +92,11 @@
       <p class="text-sm opacity-70">Not set up in this node's configuration, so it gives nothing.</p>
     {:else}
       <div class="flex flex-col gap-2 overflow-y-auto">
-        {#if b.mode || b.sandbox || b.task_admin || b.node}
+        {#if b.mode || b.sandbox || b.loopback || b.task_admin || b.node}
           <div class="flex flex-col gap-1 rounded-box border border-base-300 px-4 py-2.5 text-sm">
             {#if b.mode}<div><span class="font-medium">Permission mode</span> <code class="rounded-field bg-base-200 px-1.5">{b.mode}</code> <span class="text-xs opacity-60">at most this permissive, whatever else the agent carries</span></div>{/if}
             {#if b.sandbox}<div><span class="font-medium">Sandbox</span> <code class="rounded-field bg-base-200 px-1.5">{b.sandbox}</code></div>{/if}
+            {#if b.loopback}<div><span class="font-medium">Local listeners</span> <span class="text-xs opacity-60">a confined shell may bind loopback ports, for tests</span></div>{/if}
             {#if b.task_admin}<div><span class="font-medium">Task admin</span> <span class="text-xs opacity-60">lists and reads the tasks the operator may see, and may cancel one</span></div>{/if}
             {#if b.node}<div><span class={["font-medium", b.node === "root" ? "text-error" : "text-warning"]}>Node {b.node}</span> <span class="text-xs opacity-60">{nodeText(b.node)}</span></div>{/if}
           </div>

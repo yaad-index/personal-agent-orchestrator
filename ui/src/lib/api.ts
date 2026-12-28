@@ -324,10 +324,12 @@ export interface Bundle {
   // launch_tools are the backend's built-in tools the tag adds at launch.
   launch_tools: string[];
   // mode is the permission mode the tag carries; sandbox the backend's
-  // sandbox mode it sets; task_admin makes it a task-admin tag; node is the
+  // sandbox mode it sets; loopback lets a confined shell bind local
+  // listeners; task_admin makes it a task-admin tag; node is the
   // node management level it gives ("admin" or "root").
   mode?: string;
   sandbox?: string;
+  loopback?: boolean;
   task_admin?: boolean;
   node?: string;
 }

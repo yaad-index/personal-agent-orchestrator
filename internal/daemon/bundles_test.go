@@ -227,6 +227,7 @@ func TestATagShowsItsNonToolGrants(t *testing.T) {
 				LaunchTools: []string{"WebFetch"},
 				Mode:        core.ModeAuto,
 				Sandbox:     "workspace-write",
+				Loopback:    true,
 				TaskAdmin:   true,
 				Node:        config.NodeAdminTag,
 			},
@@ -243,6 +244,7 @@ func TestATagShowsItsNonToolGrants(t *testing.T) {
 	assert.Equal(t, []string{"WebFetch"}, f.LaunchTools)
 	assert.Equal(t, "auto", f.Mode)
 	assert.Equal(t, "workspace-write", f.Sandbox)
+	assert.True(t, f.Loopback)
 	assert.True(t, f.TaskAdmin)
 	assert.Equal(t, config.NodeAdminTag, f.Node)
 	assert.Equal(t, []local.SecretGrantJSON{{Name: "key"}, {Name: "token", InjectHosts: []string{"api.example"}, InjectEnv: "API_TOKEN"}}, f.Secrets,
@@ -253,7 +255,7 @@ func TestATagShowsItsNonToolGrants(t *testing.T) {
 	for _, empty := range []string{`"ssh":[]`, `"launch_tools":[]`, `"secrets":[]`} {
 		assert.Contains(t, string(raw), empty, "none is an empty list, never null")
 	}
-	for _, absent := range []string{`"mode"`, `"sandbox"`, `"task_admin"`, `"node"`} {
+	for _, absent := range []string{`"mode"`, `"sandbox"`, `"loopback"`, `"task_admin"`, `"node"`} {
 		assert.NotContains(t, string(raw), absent)
 	}
 	raw, err = json.Marshal(f)
@@ -280,6 +282,7 @@ func TestEveryBundleFieldIsShownOnTheTag(t *testing.T) {
 		"Mounts":      "mounts",
 		"LaunchTools": "launch_tools",
 		"Sandbox":     "sandbox",
+		"Loopback":    "loopback",
 	}
 	ty := reflect.TypeFor[config.Bundle]()
 	for i := range ty.NumField() {

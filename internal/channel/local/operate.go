@@ -108,6 +108,8 @@ type BundleJSON struct {
 	Mode string `json:"mode,omitempty"`
 	// Sandbox is the backend sandbox mode the tag sets (#914); empty for none.
 	Sandbox string `json:"sandbox,omitempty"`
+	// Loopback says the tag lets a confined shell bind local listeners.
+	Loopback bool `json:"loopback,omitempty"`
 	// TaskAdmin says the tag is a task-admin tag (ADR-0071).
 	TaskAdmin bool `json:"task_admin,omitempty"`
 	// Node is the node management level the tag gives (ADR-0137): "admin",

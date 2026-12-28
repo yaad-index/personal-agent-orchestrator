@@ -64,11 +64,12 @@
         {:else}
           <TagNames secrets={b.secret_names} env={b.env_names} />
         {/if}
-        {#if b.mode || b.sandbox || b.task_admin || b.node}
+        {#if b.mode || b.sandbox || b.loopback || b.task_admin || b.node}
           <h3>Settings</h3>
           <ul class="skills">
             {#if b.mode}<li>Permission mode <code>{b.mode}</code></li>{/if}
             {#if b.sandbox}<li>Sandbox <code>{b.sandbox}</code></li>{/if}
+            {#if b.loopback}<li>Local listeners <span class="muted">a confined shell may bind loopback ports, for tests</span></li>{/if}
             {#if b.task_admin}<li>Task admin <span class="muted">lists and reads the tasks the operator may see, and may cancel one</span></li>{/if}
             {#if b.node}<li><span class="badge" class:warn={b.node === "root"}>node {b.node}</span><span class="muted">{nodeText(b.node)}</span></li>{/if}
           </ul>

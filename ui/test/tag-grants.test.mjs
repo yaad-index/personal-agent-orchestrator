@@ -28,10 +28,11 @@ test("a tag's summary counts every grant, not only its tools", async () => {
         groups: [{ name: "g" }],
         mode: "auto",
         sandbox: "read-only",
+        loopback: true,
         task_admin: true,
         node: "admin",
       }),
-      ["1 tool", "2 hosts", "2 SSH destinations", "1 launch tool", "1 skill", "1 folder", "1 secret", "2 variables", "1 danger group", "auto mode", "read-only sandbox", "task admin", "node admin"],
+      ["1 tool", "2 hosts", "2 SSH destinations", "1 launch tool", "1 skill", "1 folder", "1 secret", "2 variables", "1 danger group", "auto mode", "read-only sandbox", "local listeners", "task admin", "node admin"],
     );
     assert.equal(injectText({ name: "k" }), "");
     assert.equal(injectText({ inject_hosts: ["api.example"], inject_env: "TOKEN" }), "filled in for api.example; placeholder in TOKEN");
