@@ -1,7 +1,7 @@
 // What a tag gives and the rules on it, said plainly (ADR-0076 points 2 and
 // 3). The wording is simplified; the set of rules never is.
 
-import type { ExecAllow, ExecDeny, Fence, TagGroup, TagMount } from "./api";
+import type { Bundle, ExecAllow, ExecDeny, Fence, TagGroup, TagMount } from "./api";
 
 // action is a tool's name as the gate judges its calls.
 export const action = (tool: string) => "pao." + tool;
@@ -82,4 +82,55 @@ export function memoryText(m: TagMount): string {
 // atText is where in each agent's home a folder is mounted (ADR-0121 point 5).
 export function atText(m: TagMount): string {
   return `in each home at ~/${m.at}`;
+}
+
+const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+// standaloneExec is whether a tag lists the exec tool without an exec block
+// of its own: it gives the tool, but no hosts by itself.
+export function standaloneExec(b: Bundle): boolean {
+  return b.tools.includes("exec") && !b.exec;
+}
+
+// grantCounts is everything a tag gives, counted, for a one-line summary:
+// empty only when the tag gives nothing at all. The exec tool is counted by
+// its hosts where the tag has an exec block, and as a tool where it has not.
+export function grantCounts(b: Bundle): string[] {
+  const tools = b.exec ? b.tools.filter((t) => t !== "exec").length : b.tools.length;
+  return [
+    tools ? plural(tools, "tool") : "",
+    b.exec?.hosts.length ? plural(b.exec.hosts.length, "host") : "",
+    b.ssh?.length ? plural(b.ssh.length, "SSH destination") : "",
+    b.launch_tools?.length ? plural(b.launch_tools.length, "launch tool") : "",
+    b.skills.length ? plural(b.skills.length, "skill") : "",
+    b.mounts?.length ? plural(b.mounts.length, "folder") : "",
+    b.secrets?.length ? plural(b.secrets.length, "secret") : b.secret_names?.length ? plural(b.secret_names.length, "secret") : "",
+    b.env_names?.length ? plural(b.env_names.length, "variable") : "",
+    b.groups.length ? plural(b.groups.length, "danger group") : "",
+    ...settings(b),
+  ].filter(Boolean);
+}
+
+// settings are a tag's switches, each as words.
+export function settings(b: Bundle): string[] {
+  return [
+    b.mode ? `${b.mode} mode` : "",
+    b.sandbox ? `${b.sandbox} sandbox` : "",
+    b.loopback ? "local listeners" : "",
+    b.task_admin ? "task admin" : "",
+    b.node ? `node ${b.node}` : "",
+  ].filter(Boolean);
+}
+
+// nodeText says what a node management level lets an agent do (ADR-0137).
+export function nodeText(level: string): string {
+  if (level === "root") return "may ask to change the node's configuration, restart and update it, and its keys";
+  if (level === "admin") return "may ask to change the node's configuration and to restart and update it";
+  return level;
+}
+
+// injectText says where an injected secret goes.
+export function injectText(s: { inject_hosts?: string[]; inject_env?: string }): string {
+  if (!s.inject_hosts?.length) return "";
+  return `filled in for ${s.inject_hosts.join(", ")}` + (s.inject_env ? `; placeholder in ${s.inject_env}` : "");
 }

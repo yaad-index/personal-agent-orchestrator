@@ -148,7 +148,8 @@ func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
 			Matches: []local.ToolMatchJSON{{Tool: "ha__TurnOff", Match: "fridge"}}, Commands: []string{}}},
 		Agents: []string{"a"}, Tasks: []local.TaskRefJSON{},
 		ToolInfo: []local.ToolInfoJSON{{Name: "ha__TurnOff", Server: "ha"}}, Skills: []local.SkillRefJSON{},
-		Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{}}, by["ha"])
+		Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{},
+		Secrets: []local.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}}, by["ha"])
 	assert.False(t, by["alice"].Declared, "an owner tag defined nowhere is listed, empty")
 	assert.Equal(t, []string{"a"}, by["alice"].Agents)
 	assert.Equal(t, []local.TaskRefJSON{{ID: created.ID, Title: "Switch off"}}, by["temp"].Tasks, "an open task needing it")
