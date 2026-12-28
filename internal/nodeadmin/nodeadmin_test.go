@@ -266,9 +266,30 @@ func TestAGitSourcedFolderThatCannotTakeACommitRefusesBeforeTheGate(t *testing.T
 	assert.NotContains(t, f.read(t), "new:")
 }
 
+func TestAGitSourcedFolderGitCannotReadRefusesBeforeTheGate(t *testing.T) {
+	f := newFixture(t)
+	gitSourced(t, f)
+	git(t, f.dir, "checkout", "-q", "--detach")
+	f.svc.Git = configsync.Writes{Git: filepath.Join(t.TempDir(), "no-git")}
+	_, err := f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrGitSourced, "a pinned folder is not let through because git is missing")
+	assert.Empty(t, f.gate.reqs)
+	assert.NotContains(t, f.read(t), "new:")
+
+	f.svc.Git = nil
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	_, err = f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrGitSourced, "git refusing a folder owned by another user")
+	assert.Empty(t, f.gate.reqs)
+	assert.NotContains(t, f.read(t), "new:")
+}
+
 // failingGit is ready for anything and fails every commit.
 type failingGit struct{}
 
+func (failingGit) Lock(context.Context, []string) (func(), error)            { return func() {}, nil }
 func (failingGit) Ready(_ context.Context, files []string) ([]string, error) { return files, nil }
 func (failingGit) Commit(context.Context, []string, string) ([]configsync.Committed, error) {
 	return nil, errors.New("a hook refused it")

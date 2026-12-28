@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
 // Writes commits an agent's configuration write on a git-sourced folder and
@@ -70,8 +72,11 @@ type tree struct {
 }
 
 // trees groups files by the git working tree each lies in. A file in no
-// working tree is left out. A file need not exist yet: its nearest existing
-// directory is what is asked.
+// working tree (no .git above it, as git looks) is left out. A file under a
+// .git that git cannot read (no git binary, or git refusing the folder as
+// owned by another user) is an error, never left out: leaving it out would
+// skip the checks and the commit a git-sourced folder needs. A file need not
+// exist yet: its nearest existing directory is what is asked.
 func (w Writes) trees(ctx context.Context, files []string) ([]tree, error) {
 	byTop := map[string]*tree{}
 	var order []string
@@ -94,7 +99,10 @@ func (w Writes) trees(ctx context.Context, files []string) ([]tree, error) {
 		}
 		top, err := w.run(ctx, dir, nil, "rev-parse", "--show-toplevel")
 		if err != nil {
-			continue // not in a working tree
+			if !config.InGitTree(dir) {
+				continue // not in a working tree
+			}
+			return nil, fmt.Errorf("%s is in a git working tree that git cannot read: %w", f, err)
 		}
 		if t, e := filepath.EvalSymlinks(top); e == nil {
 			top = t
@@ -227,7 +235,7 @@ func (w Writes) commitTree(ctx context.Context, t tree, message string) (Committ
 	c := Committed{Top: t.top, Commit: head, Branch: branch}
 	c.Remote = w.remote(ctx, t.top, branch)
 	if c.Remote != "" {
-		_, c.PushErr = w.run(ctx, t.top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+branch)
+		_, c.PushErr = w.run(ctx, t.top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+w.upstream(ctx, t.top, branch, c.Remote))
 		c.Pushed = c.PushErr == nil
 	}
 	return c, true, nil
@@ -261,4 +269,17 @@ func (w Writes) remote(ctx context.Context, top, branch string) string {
 		return "origin"
 	}
 	return ""
+}
+
+// upstream is the branch on remote that branch tracks: the one its
+// branch.<name>.merge names when it tracks remote, else the same name.
+func (w Writes) upstream(ctx context.Context, top, branch, remote string) string {
+	if r, err := w.run(ctx, top, nil, "config", "branch."+branch+".remote"); err != nil || r != remote {
+		return branch
+	}
+	m, err := w.run(ctx, top, nil, "config", "branch."+branch+".merge")
+	if err != nil || !strings.HasPrefix(m, "refs/heads/") {
+		return branch
+	}
+	return strings.TrimPrefix(m, "refs/heads/")
 }

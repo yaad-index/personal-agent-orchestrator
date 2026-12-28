@@ -203,6 +203,11 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if err != nil {
 		return Result{}, err
 	}
+	unlock, err := (Writes{Git: f.Git}).lockDir(ctx, top)
+	if err != nil {
+		return Result{}, err
+	}
+	defer unlock()
 	prev, cur, err := f.head(ctx, top)
 	if err != nil {
 		return Result{}, err
@@ -220,15 +225,18 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 			return Result{}, fmt.Errorf("branch %s has no remote to sync from; name one with --remote", branch)
 		}
 	}
+	// The branch on the remote that branch tracks, which may have another
+	// name; the same name when it tracks none there.
+	up := (Writes{Git: f.Git}).upstream(ctx, top, branch, remote)
 	if err := f.clean(ctx, top); err != nil {
 		return Result{}, err
 	}
 	if _, err := f.git(ctx, top, "fetch", "--prune", remote); err != nil {
 		return Result{}, err
 	}
-	target, err := f.git(ctx, top, "rev-parse", "--verify", remote+"/"+branch+"^{commit}")
+	target, err := f.git(ctx, top, "rev-parse", "--verify", remote+"/"+up+"^{commit}")
 	if err != nil {
-		return Result{}, fmt.Errorf("no branch %s on %s: %w", branch, remote, err)
+		return Result{}, fmt.Errorf("no branch %s on %s: %w", up, remote, err)
 	}
 	hasLocal := cur == branch
 	if !hasLocal {
@@ -254,13 +262,13 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 				if err := f.validate(ctx, top, rel, local); err != nil {
 					return Result{}, err
 				}
-				if _, err := f.git(ctx, top, "push", "-q", remote, "refs/heads/"+branch+":refs/heads/"+branch); err != nil {
-					return Result{}, fmt.Errorf("the folder holds commits %s/%s does not have, and pushing them failed; nothing was changed: %w", remote, branch, err)
+				if _, err := f.git(ctx, top, "push", "-q", remote, "refs/heads/"+branch+":refs/heads/"+up); err != nil {
+					return Result{}, fmt.Errorf("the folder holds commits %s/%s does not have, and pushing them failed; nothing was changed: %w", remote, up, err)
 				}
 				if _, err := f.git(ctx, top, "fetch", remote); err != nil {
 					return Result{}, err
 				}
-				if target, err = f.git(ctx, top, "rev-parse", "--verify", remote+"/"+branch+"^{commit}"); err != nil {
+				if target, err = f.git(ctx, top, "rev-parse", "--verify", remote+"/"+up+"^{commit}"); err != nil {
 					return Result{}, err
 				}
 				pushed = true
@@ -275,7 +283,7 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	// stay live, or a switch be left behind by a failed merge.
 	if hasLocal {
 		if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", base, target); err != nil {
-			return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s (local commits it does not have?); nothing was changed: %w", remote, branch, err)
+			return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s (local commits it does not have?); nothing was changed: %w", remote, up, err)
 		}
 	}
 	if err := f.protect(ctx, top, target); err != nil {
@@ -290,13 +298,13 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 				return Result{}, err
 			}
 		} else {
-			if _, err := f.git(ctx, top, "switch", "-c", branch, "--track", remote+"/"+branch); err != nil {
+			if _, err := f.git(ctx, top, "switch", "-c", branch, "--track", remote+"/"+up); err != nil {
 				return Result{}, err
 			}
 		}
 	}
 	if _, err := f.git(ctx, top, "merge", "--ff-only", target); err != nil {
-		return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s: %w", remote, branch, err)
+		return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s: %w", remote, up, err)
 	}
 	now, _, err := f.head(ctx, top)
 	if err != nil {
@@ -319,6 +327,11 @@ func (f Folder) Rollback(ctx context.Context, ref string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	unlock, err := (Writes{Git: f.Git}).lockDir(ctx, top)
+	if err != nil {
+		return Result{}, err
+	}
+	defer unlock()
 	target, err := f.git(ctx, top, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if err != nil {
 		return Result{}, fmt.Errorf("unknown ref %q: %w", ref, err)

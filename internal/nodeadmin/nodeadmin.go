@@ -48,6 +48,9 @@ var (
 // Git commits an agent's write on a git-sourced folder and pushes it
 // (ADR-0140). configsync.Writes is the one pao uses.
 type Git interface {
+	// Lock holds off anything else pao runs in the working trees files lie
+	// in (a `pao config sync` from the command line) until it is released.
+	Lock(ctx context.Context, files []string) (func(), error)
 	// Ready refuses, before they are written, a change to files that could
 	// not be committed, and returns those of them to commit once written.
 	Ready(ctx context.Context, files []string) ([]string, error)
@@ -255,6 +258,15 @@ func (s *Service) write(ctx context.Context, who access.Subject, kind string, c 
 	}
 	s.gitMu.Lock()
 	defer s.gitMu.Unlock()
+	if p.GitSourced() {
+		// The write and its commit hold the folder's lock, which a sync
+		// takes too, so a sync never runs git between them.
+		unlock, err := s.git().Lock(ctx, p.Files())
+		if err != nil {
+			return Outcome{}, fmt.Errorf("%w: %v", ErrGitSourced, err)
+		}
+		defer unlock()
+	}
 	toCommit, err := s.gitReady(ctx, p)
 	if err != nil {
 		return Outcome{}, err

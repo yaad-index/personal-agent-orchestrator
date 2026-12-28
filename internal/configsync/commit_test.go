@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,4 +136,74 @@ func TestSyncRetriesThePushOnTheRemoteTheWriteUsed(t *testing.T) {
 	assert.True(t, res.Pushed)
 	assert.Equal(t, done[0].Commit, run(t, team, "rev-parse", "main"))
 	assert.Equal(t, start, run(t, other, "rev-parse", "main"), "the other remote is left alone")
+}
+
+func TestAWorkingTreeGitCannotReadIsAnErrorNotSkipped(t *testing.T) {
+	_, clone, f := setup(t)
+	ctx := context.Background()
+	missing := Writes{Git: filepath.Join(t.TempDir(), "no-git")}
+	_, err := missing.Ready(ctx, []string{f.Config})
+	require.ErrorContains(t, err, "git cannot read", "no git binary")
+	_, err = missing.Commit(ctx, []string{f.Config}, "pao: an agent's change")
+	require.Error(t, err)
+	_, err = missing.Lock(ctx, []string{f.Config})
+	require.Error(t, err)
+
+	// git refusing a folder owned by another user, as it does without a
+	// safe.directory entry for it.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	_, err = Writes{}.Ready(ctx, []string{f.Config})
+	require.ErrorContains(t, err, "git cannot read", "dubious ownership")
+	_, err = Writes{}.Ready(ctx, []string{filepath.Join(clone, "profiles", "new.yaml")})
+	require.ErrorContains(t, err, "git cannot read", "a file not there yet")
+}
+
+func TestSyncWaitsForAnAgentsWriteAndCommit(t *testing.T) {
+	origin, _, f := setup(t)
+	tip := commit(t, origin, "good2")
+	ctx := context.Background()
+	unlock, err := Writes{}.Lock(ctx, []string{f.Config})
+	require.NoError(t, err)
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	_, err = f.Sync(short, "", "")
+	cancel()
+	require.ErrorContains(t, err, "busy")
+	short, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+	_, err = f.Rollback(short, "HEAD")
+	cancel()
+	require.ErrorContains(t, err, "busy")
+
+	unlock()
+	res, err := f.Sync(ctx, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, tip, res.Current)
+}
+
+func TestAWriteAndSyncUseTheBranchTheFolderTracks(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	run(t, origin, "branch", "live")
+	run(t, clone, "fetch", "-q", "origin")
+	run(t, clone, "branch", "-q", "--set-upstream-to=origin/live", "main")
+	start := run(t, origin, "rev-parse", "main")
+
+	w := Writes{}
+	ctx := context.Background()
+	files, err := w.Ready(ctx, []string{f.Config})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
+	done, err := w.Commit(ctx, files, "pao: an agent's change")
+	require.NoError(t, err)
+	require.Len(t, done, 1)
+	require.NoError(t, done[0].PushErr)
+	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "live"), "pushed to the tracked branch")
+	assert.Equal(t, start, run(t, origin, "rev-parse", "main"), "not to a branch of the same name")
+
+	tip := commit(t, origin, "good3") // on origin's checked-out main, which the folder does not follow
+	res, err := f.Sync(ctx, "", "")
+	require.NoError(t, err)
+	assert.False(t, res.Changed)
+	assert.NotEqual(t, tip, res.Current)
 }

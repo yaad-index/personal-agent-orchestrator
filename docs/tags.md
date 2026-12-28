@@ -438,7 +438,7 @@ On a configuration folder inside a git working tree (a [git-sourced folder](runn
 
 These are refused outright:
 
-- an agent change on a git-sourced folder that could not be committed for it: one pinned to a commit by `pao config rollback` (return it to a branch with `pao config sync --branch <name>` first), or one whose files the change writes already hold uncommitted changes, which the agent's commit would take in. It is refused before the gate, with nothing written.
+- an agent change on a git-sourced folder that could not be committed for it: one pinned to a commit by `pao config rollback` (return it to a branch with `pao config sync --branch <name>` first), or one whose files the change writes already hold uncommitted changes, which the agent's commit would take in. It is refused too when git cannot read the working tree (git missing, or refusing a folder owned by another user; add it to `safe.directory`). It is refused before the gate, with nothing written.
 - an agent setting a secret's value or an attachment's token. An agent may add an attachment's entry with no value, or remove one. You set the value yourself.
 
 pao logs each act with the agent that made it and whether you answered or a rule, a remembered allow, the agent's mode or the judge let it through. The log keeps the earlier values. If no one answered for an act, pao tells you what changed.
