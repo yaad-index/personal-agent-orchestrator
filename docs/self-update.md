@@ -4,6 +4,8 @@ A node can update its own build to a newer published release. The node does it i
 
 ## Install from the UI
 
+The **Node** page shows the running release tag under **Build**. For development builds it shows the short commit with a `-dirty` suffix if the source tree had changes, or `unknown` if no commit was recorded.
+
 Open **Advanced → Node updates** to see the running release tag. Choose **Check for update** to query the latest published release, even when automatic updates are off. A development build can check for releases but cannot install them.
 
 If the release is newer, choose **Install** and confirm the tag. The node checks that the release is still current, then verifies and stages it just as it would on a scheduled check. If another release has appeared, check again before installing. After the restart, sign in again to verify the running version.

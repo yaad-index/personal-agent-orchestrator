@@ -177,3 +177,9 @@ func TestAgentOverviewCurrentTask(t *testing.T) {
 	job.Status, job.OneOff, job.Released = task.Running, true, true
 	assert.Nil(t, overview("running"))
 }
+
+func TestNodeBuildShowsReleaseTagOrDevelopmentRevision(t *testing.T) {
+	assert.Equal(t, "pao-v0.40.0", nodeBuild("pao-v0.40.0"))
+	assert.Equal(t, buildRevision(), nodeBuild("pao-v0.40.0-2-gabcdef0"))
+	assert.Equal(t, buildRevision(), nodeBuild(""))
+}
