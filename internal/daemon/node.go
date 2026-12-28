@@ -25,13 +25,14 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 )
 
 // nodeInfo is what the node is and the agents it holds, for the management
 // UI's node page.
-func (nb nodeBackends) nodeInfo(node string, reg *registry.Registry, store *task.Store, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds) func() local.NodeJSON {
-	build := buildRevision()
+func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, store *task.Store, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds) func() local.NodeJSON {
+	build := nodeBuild(version)
 	return func() local.NodeJSON {
 		now, th := time.Now(), cmp.Or(thresholdsOf(thresholds), registry.DefaultThresholds)
 		out := local.NodeJSON{Node: node, Build: build, Agents: []local.NodeAgentJSON{}}
@@ -94,6 +95,14 @@ func attachCurrentTasks(agents []local.NodeAgentJSON, store *task.Store) {
 			a.CurrentTask = &local.AgentTaskJSON{ID: t.ID, Title: t.Title, Status: string(t.Status)}
 		}
 	}
+}
+
+// nodeBuild uses the same release tags as the node updates page.
+func nodeBuild(version string) string {
+	if update.ValidTag(version) {
+		return version
+	}
+	return buildRevision()
 }
 
 // buildRevision is the commit this binary was built from, marked when the tree
