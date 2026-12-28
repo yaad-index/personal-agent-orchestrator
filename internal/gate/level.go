@@ -109,16 +109,17 @@ func (m Match) matches(tool, input string) bool {
 }
 
 // names reports whether the group names a call of tool with this input, by
-// the tool's name or by a match on its input. exactOnly passes over the
-// group's tool patterns: only a tool named in full, or a match on its input,
-// names the call.
-func (gr Group) names(tool, input string, exactOnly bool) bool {
-	if exactOnly {
-		if slices.Contains(gr.Tools, tool) {
+// the tool's name or by a match on its input. A node-admin read passes over
+// the node-admin group's own "pao.node_admin.*" pattern and only that: any
+// other pattern, a tool named in full, or a match on its input still names it.
+func (gr Group) names(tool, input string, nodeAdminRead bool) bool {
+	for _, p := range gr.Tools {
+		if nodeAdminRead && gr.Name == NodeAdminGroup && p == NodeAdminActions {
+			continue
+		}
+		if anyMatch([]string{p}, tool) {
 			return true
 		}
-	} else if anyMatch(gr.Tools, tool) {
-		return true
 	}
 	for _, m := range gr.Matches {
 		if m.matches(tool, input) {
@@ -145,6 +146,10 @@ const (
 	NodeAdminActions = "pao.node_admin.*"
 	NodeRootActions  = "pao.node_root.*"
 )
+
+// NodeAdminGroup is the name of the group naming the node-admin acts that
+// change something.
+const NodeAdminGroup = "node-admin"
 
 // ShippedGroups are pao's own groups, loaded on every node by name, each of
 // which the node's configuration may replace, move or empty (ADR-0106 points
@@ -175,9 +180,10 @@ func ShippedGroups() []Group {
 			Tools:       []string{NodeRootActions}},
 		// The pattern names the node-admin acts that change something; a
 		// node-admin act the policy reads as a read (read_tag, and the tag
-		// list it gives) is passed over by it and stays green, so it runs
-		// unasked as any read does (ADR-0090; see toolLevel).
-		{Name: "node-admin", Level: Yellow,
+		// list it gives) is passed over by this group's pattern and stays
+		// green, so it runs unasked as any read does (ADR-0090; see
+		// toolLevel).
+		{Name: NodeAdminGroup, Level: Yellow,
 			Description: "Changes the node's configuration (its profiles, tags, triggers, channels or accounts), or restarts or updates it.",
 			Tools:       []string{NodeAdminActions}},
 		// The tools a node posts publicly with are its own upstream servers',
@@ -214,14 +220,14 @@ func WithGroups(configured []Group) []Group {
 // input, by the tool's name or a match on its input, and that group.
 //
 // A node-admin act the policy reads as a read is not a change to the node, so
-// a group's tool patterns pass over it ("pao.node_admin.*" names the changes,
-// ADR-0137 point 3): only a group naming it in full, or matching its input,
-// raises it.
+// the node-admin group's "pao.node_admin.*" pattern passes over it (that
+// pattern names the changes, ADR-0137 point 3). Every other group, a
+// configured pattern included, still raises it.
 func (g *Gate) toolLevel(tool, input string) (Level, string) {
-	exactOnly := g.nodeAdminRead(tool, input)
+	read := g.nodeAdminRead(tool, input)
 	best, in := Green, ""
 	for _, gr := range g.Groups {
-		if gr.Level > best && gr.names(tool, input, exactOnly) {
+		if gr.Level > best && gr.names(tool, input, read) {
 			best, in = gr.Level, gr.Name
 		}
 	}
@@ -501,10 +507,10 @@ func (g *Gate) described(req Request, act action.Action) []string {
 			cmds = ex.Commands
 		}
 	}
-	exactOnly := g.nodeAdminRead(req.Tool, act.Input)
+	read := g.nodeAdminRead(req.Tool, act.Input)
 	for _, gr := range g.Groups {
 		switch {
-		case gr.names(req.Tool, act.Input, exactOnly):
+		case gr.names(req.Tool, act.Input, read):
 			add(gr)
 		case gr.namesAny(cmds):
 			add(gr)

@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -264,4 +265,28 @@ func TestAGroupNamingANodeAdminReadInFullStillRaisesIt(t *testing.T) {
 	assert.Equal(t, Red, got, "a match on the input still names it")
 	got, _ = levelOf(t, g, req(read, `{"name":"other"}`))
 	assert.Equal(t, Green, got)
+}
+
+func TestAConfiguredPatternOnNodeAdminReadsStillRaisesThem(t *testing.T) {
+	const read = "pao.node_admin.read_tag"
+	m := core.ModeAuto
+	g, _, asker := moded(t, "", &m)
+	require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: read, Risk: RiskRead}))
+	shipped := ShippedGroups()
+	i := slices.IndexFunc(shipped, func(gr Group) bool { return gr.Name == NodeAdminGroup })
+	require.GreaterOrEqual(t, i, 0)
+	for _, tools := range [][]string{{"pao.node_admin.read_*"}, {NodeAdminActions}} {
+		gr := Group{Name: "tag-reads", Level: Red, Description: "reads tags", Tools: tools}
+		g.Groups = WithGroups([]Group{gr})
+		r := req(read, `{"kind":"read_tag","name":"a"}`)
+		got, in := levelOf(t, g, r)
+		assert.Equal(t, Red, got, "a configured pattern %v keeps its hold on the read", tools)
+		assert.Contains(t, in, "tag-reads")
+		assert.Contains(t, g.described(r, mustAction(t, r)), "reads tags")
+		assert.NotContains(t, g.described(r, mustAction(t, r)), shipped[i].Description,
+			"the node-admin group's own pattern still passes over the read")
+		d := g.Decide(context.Background(), r)
+		assert.False(t, d.Allow, "a red read is not run unasked: %+v", d)
+	}
+	assert.NotEmpty(t, asker.asked())
 }
