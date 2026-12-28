@@ -58,6 +58,7 @@ type Launch struct {
 	// ProxyEnv names the variables supplied by the confined egress proxy.
 	// ProxyFiles are its public trust files. Neither contains secret values.
 	ProxyEnv, ProxyFiles []string
+	Loopback             bool
 	// PolicyMounted verifies the requested system policy in this running
 	// agent's namespace. Only the daemon supplies it during readiness checks.
 	PolicyMounted func(SystemPolicy) bool

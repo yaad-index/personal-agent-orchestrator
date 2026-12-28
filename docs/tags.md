@@ -304,6 +304,7 @@ tags:
 
 - `launch_tools` are built-in tools of the backend. A launch's tools are its profile's `launch_tools` and those of every tag it carries, each once. A tag only adds: none takes a tool away. They fill the profile's `{tools}` placeholder, so a profile whose startup command has none gets no tool from a tag.
 - `sandbox` is the backend's own sandbox mode, written into its startup command in place of the one the profile's has. Codex takes `read-only` and `workspace-write`. Both modes enable the shell within confinement. Only `workspace-write` allows workspace edits. A backend without sandbox support refuses a launch if a tag sets a sandbox. Where several tags set one, the least permissive wins.
+- `loopback: true` on any carried tag lets a confined Codex shell bind local listeners for tests. The namespace provides IPv4 and IPv6 loopback alongside the proxy forwards. Unix sockets still follow filesystem permissions. The setting defaults to false and has no effect outside confinement or on outbound access.
 
 Both apply only to agents spawned from a profile, and only from their next launch. A configured agent's file sets its own.
 

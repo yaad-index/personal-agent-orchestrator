@@ -10,11 +10,13 @@ import (
 
 func TestATagsLaunchToolsAndSandboxAreLoadedAndMerged(t *testing.T) {
 	dir := t.TempDir()
-	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  review:\n    launch_tools: [Grep, Glob]\n    sandbox: read-only\n  edit:\n    launch_tools: [Glob, Edit]\n    sandbox: workspace-write\n  plain: {}\n")
+	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  review:\n    launch_tools: [Grep, Glob]\n    sandbox: read-only\n  edit:\n    loopback: true\n    launch_tools: [Glob, Edit]\n    sandbox: workspace-write\n  plain: {}\n")
 	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
 	cfg, err := Load(filepath.Join(dir, "pao.yaml"))
 	require.NoError(t, err)
 	o := cfg.Orchestrator
+	assert.True(t, o.Loopback([]string{"plain", "edit", "undefined"}))
+	assert.False(t, o.Loopback([]string{"loopback", "plain"}))
 	assert.Equal(t, []string{"Edit", "Glob", "Grep"}, o.LaunchToolsOf([]string{"review", "edit", "plain", "undefined"}), "each tool once, sorted")
 	assert.Empty(t, o.LaunchToolsOf([]string{"plain"}))
 	modes := []string{"read-only", "workspace-write"}

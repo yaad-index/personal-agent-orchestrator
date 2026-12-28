@@ -24,6 +24,8 @@ import (
 
 // Bundle is one tag's definition.
 type Bundle struct {
+	// Loopback permits local listeners in a confined shell.
+	Loopback bool `yaml:"loopback"`
 	// Env holds literal, non-secret variables for the agent session.
 	Env map[string]string `yaml:"env"`
 	// Tools are the pao-side names of the tools the tag carries: an upstream
@@ -91,6 +93,11 @@ func (o Orchestrator) EnvOf(tags []string) []string {
 		env = append(env, name+"="+values[name])
 	}
 	return env
+}
+
+// Loopback reports whether any carried tag opts into local binding.
+func (o Orchestrator) Loopback(tags []string) bool {
+	return slices.ContainsFunc(tags, func(tag string) bool { return o.Tags[tag].Loopback })
 }
 
 // LaunchToolsOf are the built-in tools the tags add to a launch, sorted, each
