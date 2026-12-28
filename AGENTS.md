@@ -39,6 +39,10 @@ Behaviour lives in `internal/<concern>`; `cmd/pao` only parses and wires.
   and docs. Everything else is described by its role.
 - ADRs are immutable once Accepted: a change is a new ADR that supersedes it.
   Detail the ADRs leave open is decided in code and captured afterwards.
+- A design that changes behaviour or the access model is written as an ADR,
+  not as a document under `docs/design/`, even when an issue asks for a
+  "design doc". `docs/design/` holds guides and explanations that decide
+  nothing.
 - The operator docs in `docs/` describe what is built. A change to what an
   operator sees (a setting, a command, a UI page, a refusal, a default) updates
   them in the same PR. A gap the docs name is an open issue, listed in
