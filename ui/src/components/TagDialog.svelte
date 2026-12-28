@@ -1,6 +1,6 @@
 <script lang="ts">
   import { bundles, fences, type Bundle, type Fence } from "../lib/api";
-  import { allowText, atText, grantCounts, groupMembers, injectText, levelText, memoryText, mountText, nodeText, toolOf } from "../lib/capabilities";
+  import { allowText, atText, grantCounts, standaloneExec, groupMembers, injectText, levelText, memoryText, mountText, nodeText, toolOf } from "../lib/capabilities";
   import { tagRules } from "../lib/tagrules";
   import { tagColour } from "../lib/tagcolor";
   import { tagView, closeTag } from "../lib/tagview.svelte";
@@ -16,7 +16,7 @@
 
   const name = $derived(tagView.name);
   const rules = $derived(tagRules(b, all));
-  // the tag's tools by the server they come from
+  // the tag's tools by the server they come from; exec is shown on its own
   const servers = $derived.by(() => {
     const by = new Map<string, { name: string; reads: boolean }[]>();
     for (const t of b?.tool_info ?? []) {
@@ -124,6 +124,12 @@
           </details>
         {/each}
 
+        {#if standaloneExec(b)}
+          <div class="flex flex-col gap-1 rounded-box border border-base-300 px-4 py-2.5 text-sm">
+            <span class="font-medium">{toolOf({ tool: "exec" })}</span>
+            <span class="text-xs opacity-70">Gives the tool, but no hosts by itself: the hosts and commands come from the tags with an exec block.</span>
+          </div>
+        {/if}
         {#if b.exec}
           <details class="d-collapse d-collapse-arrow border border-base-300">
             <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Commands on hosts <span class="font-normal opacity-60">· {b.exec.hosts.length} {b.exec.hosts.length === 1 ? "host" : "hosts"}</span></summary>

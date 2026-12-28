@@ -86,10 +86,17 @@ export function atText(m: TagMount): string {
 
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+// standaloneExec is whether a tag lists the exec tool without an exec block
+// of its own: it gives the tool, but no hosts by itself.
+export function standaloneExec(b: Bundle): boolean {
+  return b.tools.includes("exec") && !b.exec;
+}
+
 // grantCounts is everything a tag gives, counted, for a one-line summary:
-// empty only when the tag gives nothing at all.
+// empty only when the tag gives nothing at all. The exec tool is counted by
+// its hosts where the tag has an exec block, and as a tool where it has not.
 export function grantCounts(b: Bundle): string[] {
-  const tools = b.tools.filter((t) => t !== "exec").length;
+  const tools = b.exec ? b.tools.filter((t) => t !== "exec").length : b.tools.length;
   return [
     tools ? plural(tools, "tool") : "",
     b.exec?.hosts.length ? plural(b.exec.hosts.length, "host") : "",

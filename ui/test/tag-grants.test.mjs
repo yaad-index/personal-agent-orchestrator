@@ -7,8 +7,12 @@ const bare = { name: "t", declared: true, tools: [], groups: [], agents: [], tas
 test("a tag's summary counts every grant, not only its tools", async () => {
   const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false } });
   try {
-    const { grantCounts, injectText } = await server.ssrLoadModule("/src/lib/capabilities.ts");
+    const { grantCounts, injectText, standaloneExec } = await server.ssrLoadModule("/src/lib/capabilities.ts");
     assert.deepEqual(grantCounts(bare), [], "a tag that gives nothing counts nothing");
+    const ops = { ...bare, tools: ["exec"] };
+    assert.deepEqual(grantCounts(ops), ["1 tool"], "a tag that lists exec without an exec block still gives the tool");
+    assert.equal(standaloneExec(ops), true, "and is shown as the standalone tool, with no hosts of its own");
+    assert.equal(standaloneExec({ ...ops, exec: { hosts: ["h1"], allow: [], deny: [] } }), false, "a tag with its own exec block shows its hosts instead");
     assert.deepEqual(grantCounts({ ...bare, ssh: ["git.example"] }), ["1 SSH destination"], "a tag with no tools still says what it gives");
     assert.deepEqual(
       grantCounts({
