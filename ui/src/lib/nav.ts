@@ -20,6 +20,7 @@ export const main: NavItem[] = [
 
 export const advanced: NavItem[] = [
   { key: "node", label: "This node", href: "#/node", about: "Its build, its agents' backends and accounts, and restarting pao." },
+  { key: "updates", label: "Node updates", href: "#/updates", about: "Check for a newer release and install it on this node." },
   { key: "bindings", label: "Output routing", href: "#/bindings", about: "Where each agent's output goes, and which agent answers each conversation by default." },
   { key: "tags", label: "Tags", href: "#/tags", about: "Each tag, what it lets its carriers use, its rules, and who carries it." },
   { key: "profiles", label: "Profiles and templates", href: "#/profiles", about: "How each agent is started: its backend, model and working directory." },

@@ -37,9 +37,9 @@ func TestSelfUpdateRollbackIsReported(t *testing.T) {
 func TestSelfUpdaterIsOptIn(t *testing.T) {
 	opts := Options{Self: "/opt/pao", ConfigPath: "/etc/pao.yaml", Version: "pao-v0.34.1"}
 	notify := func(context.Context, string) {}
-	assert.Nil(t, selfUpdater(t.Context(), config.SelfUpdate{Every: time.Hour}, t.TempDir(), opts, notify, nil), "off unless the operator turns it on")
-	assert.Nil(t, selfUpdater(t.Context(), config.SelfUpdate{Auto: true, Every: time.Hour}, t.TempDir(), Options{Version: "pao-v0.34.1"}, notify, nil), "nothing to update with")
-	a := selfUpdater(t.Context(), config.SelfUpdate{Auto: true, Every: time.Hour, Pin: "pao-v0.35.0"}, t.TempDir(), opts, notify, nil)
+	assert.Nil(t, newNodeUpdates(config.SelfUpdate{Every: time.Hour}, t.TempDir(), opts, notify, nil).scheduled(t.Context()), "off unless the operator turns it on")
+	assert.Nil(t, newNodeUpdates(config.SelfUpdate{Auto: true, Every: time.Hour}, t.TempDir(), Options{Version: "pao-v0.34.1"}, notify, nil).scheduled(t.Context()), "nothing to update with")
+	a := newNodeUpdates(config.SelfUpdate{Auto: true, Every: time.Hour, Pin: "pao-v0.35.0"}, t.TempDir(), opts, notify, nil).scheduled(t.Context())
 	require.NotNil(t, a)
 	assert.Equal(t, "pao-v0.34.1", a.Running)
 	assert.Equal(t, "pao-v0.35.0", a.Pin)
@@ -56,15 +56,15 @@ func TestSelfUpdaterWaitsForASupervisorThatInstallsWhatItStages(t *testing.T) {
 	opts := Options{Self: "/opt/pao", ConfigPath: "/etc/pao.yaml", Version: "pao-v0.35.0", LegacySupervisor: true}
 	var told []string
 	notify := func(_ context.Context, text string) { told = append(told, text) }
-	assert.Nil(t, selfUpdater(t.Context(), config.SelfUpdate{Auto: true, Every: time.Hour}, t.TempDir(), opts, notify, nil))
+	assert.Nil(t, newNodeUpdates(config.SelfUpdate{Auto: true, Every: time.Hour}, t.TempDir(), opts, notify, nil).scheduled(t.Context()))
 	require.Len(t, told, 1)
 	assert.Contains(t, told[0], "Restart the pao service")
 
 	told = nil
-	assert.Nil(t, selfUpdater(t.Context(), config.SelfUpdate{Every: time.Hour}, t.TempDir(), opts, notify, nil))
+	assert.Nil(t, newNodeUpdates(config.SelfUpdate{Every: time.Hour}, t.TempDir(), opts, notify, nil).scheduled(t.Context()))
 	assert.Empty(t, told, "nothing to say when the self-update is off")
 
 	opts.LegacySupervisor = false
-	assert.NotNil(t, selfUpdater(t.Context(), config.SelfUpdate{Auto: true, Every: time.Hour}, t.TempDir(), opts, notify, nil))
+	assert.NotNil(t, newNodeUpdates(config.SelfUpdate{Auto: true, Every: time.Hour}, t.TempDir(), opts, notify, nil).scheduled(t.Context()))
 	assert.Empty(t, told)
 }

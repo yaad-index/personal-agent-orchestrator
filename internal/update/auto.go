@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,6 +18,12 @@ import (
 // the node to stop so its supervisor swaps it in. It runs in the node
 // process, outside any agent's confinement; no agent is involved.
 type Auto struct {
+	// Busy is shared by the scheduled and manual callers. A successful
+	// stage reserves the binary until the supervisor takes over.
+	Busy *atomic.Bool
+	// Requested is the published release explicitly confirmed for one
+	// manual attempt, independent of the schedule's pin and skip list.
+	Requested string
 	// Running is the version of the running build. A build that is not a
 	// release (a development build) never updates itself.
 	Running string
@@ -83,9 +90,19 @@ func (a *Auto) Run(ctx context.Context, first time.Duration) {
 // when the node is where it should be. A release that fails its checksum or
 // the configuration check is recorded as failed, the operator told, and not
 // tried again, except once when a pin is newly set to it.
-func (a *Auto) Once(ctx context.Context) (*Staged, error) {
+func (a *Auto) Once(ctx context.Context) (result *Staged, err error) {
+	if a.Busy != nil {
+		if !a.Busy.CompareAndSwap(false, true) {
+			return nil, errors.New("an update is already in progress")
+		}
+		defer func() {
+			if result == nil {
+				a.Busy.Store(false)
+			}
+		}()
+	}
 	target := a.Pin
-	if target == "" {
+	if target == "" || a.Requested != "" {
 		latest := a.Latest
 		if latest == nil {
 			latest = Latest
@@ -94,6 +111,9 @@ func (a *Auto) Once(ctx context.Context) (*Staged, error) {
 		if target, err = latest(ctx); err != nil {
 			return nil, err
 		}
+	}
+	if a.Requested != "" && a.Requested != target {
+		return nil, errors.New("the latest release changed, check for updates again")
 	}
 	newer, err := Newer(target, a.Running)
 	if err != nil {
@@ -118,7 +138,7 @@ func (a *Auto) Once(ctx context.Context) (*Staged, error) {
 		}
 		return nil, a.writeIf(changed, rec)
 	}
-	if slices.Contains(rec.Failed, target) {
+	if a.Requested == "" && slices.Contains(rec.Failed, target) {
 		// A pin newly set to a release that failed before is the operator's
 		// explicit choice of it: it is tried once more. A pin that was already
 		// in effect when it failed is not, across looks and restarts alike.

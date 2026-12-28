@@ -1041,3 +1041,16 @@ export const forget = (r: Remembered) => {
   } else q.set("match", r.match ?? "");
   return call<{ changed: boolean }>("DELETE", `/v1/policy/remembered?${q}`);
 };
+
+export interface UpdateStatus {
+  version: string;
+  auto: boolean;
+  pin?: string;
+  unavailable?: string;
+  latest?: string;
+  newer: boolean;
+}
+
+export const updateStatus = () => call<UpdateStatus>("GET", "/v1/node/update");
+export const checkUpdate = () => call<UpdateStatus>("POST", "/v1/node/update/check");
+export const installUpdate = (tag: string) => call<void>("POST", "/v1/node/update/install", { tag });
