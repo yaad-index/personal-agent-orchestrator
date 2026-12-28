@@ -34,6 +34,9 @@ type TriggersAPI interface {
 	// Accept accepts a trigger an agent set unseen, as it stands, so the
 	// tasks it fires start accepted (ADR-0073 point 5).
 	Accept(ctx context.Context, name string) (trigger.Trigger, error)
+	// Unschedule removes a trigger's schedule and nothing else, so it stays
+	// as accepted, or not, as it was.
+	Unschedule(ctx context.Context, name string) (trigger.Trigger, error)
 }
 
 // SetTriggerJSON is a trigger as set, and the key a new call trigger was
@@ -170,6 +173,14 @@ func (s *Server) registerTriggers(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, t)
 	}))
+	mux.HandleFunc("POST /v1/triggers/{name}/unschedule", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		t, err := s.triggers.Unschedule(r.Context(), r.PathValue("name"))
+		if err != nil {
+			writeError(w, triggerStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	}))
 }
 
 func triggerStatus(err error) int {
@@ -237,5 +248,12 @@ func (c *Client) ResumeTrigger(ctx context.Context, name string) (trigger.Trigge
 func (c *Client) AcceptTrigger(ctx context.Context, name string) (trigger.Trigger, error) {
 	var out trigger.Trigger
 	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/accept", nil, http.StatusOK, &out)
+	return out, err
+}
+
+// UnscheduleTrigger removes a trigger's schedule and nothing else.
+func (c *Client) UnscheduleTrigger(ctx context.Context, name string) (trigger.Trigger, error) {
+	var out trigger.Trigger
+	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/unschedule", nil, http.StatusOK, &out)
 	return out, err
 }

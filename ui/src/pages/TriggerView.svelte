@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getTrigger, fireTrigger, resumeTrigger, acceptTrigger, removeTrigger, rotateTriggerKey, type Trigger } from "../lib/api";
-  import { whenText } from "../lib/triggers";
+  import { getTrigger, fireTrigger, resumeTrigger, acceptTrigger, removeTrigger, rotateTriggerKey, unscheduleTrigger, type Trigger } from "../lib/api";
+  import { hasSchedule, scheduleText, whenText } from "../lib/triggers";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let t = $state<Trigger | null>(null);
@@ -19,7 +19,7 @@
       t = await getTrigger(name);
     } catch (err) {
       onLost(err);
-      error = err instanceof Error ? err.message : "Could not load the trigger.";
+      error = err instanceof Error ? err.message : "Could not load the template.";
     }
   }
 
@@ -46,8 +46,18 @@
       const made1 = await fireTrigger(name, payload);
       payload = "";
       made = made1.id ?? "";
-      notice = made ? "Started." : "The reminder was sent.";
+      notice = made ? "Ran it now." : "The reminder was sent.";
     });
+  // removing the schedule keeps the template, and its key, and moves it to
+  // the unscheduled templates
+  const unschedule = () => {
+    if (!t || !confirm(`Remove ${name}'s schedule? It stays, to run by hand${t.signal.kind === "call" ? " or by a call" : ""}.`)) return;
+    // only the schedule changes: who made it and whether it is accepted stay
+    return act("remove its schedule", async () => {
+      await unscheduleTrigger(name);
+      notice = "Its schedule was removed.";
+    });
+  };
   const resume = () => act("resume it", async () => void (await resumeTrigger(name)));
   const accept = () => act("accept it", async () => void (await acceptTrigger(name)));
   const rotate = () => {
@@ -147,15 +157,31 @@
         {#if t.state !== "paused"}
           <div class="d-card d-card-border bg-base-100">
             <div class="d-card-body gap-2 p-5">
-              <h2 class="d-card-title text-lg">Start it now</h2>
-              <p class="text-sm opacity-70">{t.signal.kind === "time" ? "Without waiting for its time. " : ""}{t.notify ? "The reminder is sent now." : "A note, if you give one, is there for the task to read."}</p>
+              <h2 class="d-card-title text-lg">Run now</h2>
+              <p class="text-sm opacity-70">{hasSchedule(t.signal) ? "Without waiting for its time. " : ""}{t.notify ? "The reminder is sent now." : "A note, if you give one, is there for the task to read."}</p>
               <div class="flex flex-wrap gap-2">
                 {#if !t.notify}<input class="d-input d-input-sm min-w-40 flex-1" aria-label="Note for the task" placeholder="a note (optional)" bind:value={payload} />{/if}
-                <button class="d-btn d-btn-sm d-btn-primary" disabled={busy} onclick={fire}>{busy ? "Starting…" : "Start"}</button>
+                <button class="d-btn d-btn-sm d-btn-primary" disabled={busy} onclick={fire}>{busy ? "Running…" : "Run now"}</button>
               </div>
             </div>
           </div>
         {/if}
+        <div class={["d-card d-card-border", hasSchedule(t.signal) ? "border-info/40 bg-info/5" : "bg-base-100"]}>
+          <div class="d-card-body gap-2 p-5">
+            <h2 class="d-card-title text-lg">Schedule</h2>
+            {#if hasSchedule(t.signal)}
+              <p class="font-semibold text-info">{scheduleText(t.signal)}</p>
+              <p class="text-sm opacity-70">It starts on its own at this time, besides by hand{t.signal.kind === "call" ? " and by a call" : ""}.</p>
+              <div class="flex flex-wrap gap-2">
+                <a class="d-btn d-btn-sm d-btn-outline" href={"#/triggers/" + encodeURIComponent(t.name) + "/edit"}>Edit schedule</a>
+                <button class="d-btn d-btn-sm d-btn-ghost d-btn-error" disabled={busy} onclick={unschedule}>Remove schedule</button>
+              </div>
+            {:else}
+              <p class="text-sm opacity-70">None: it starts only by hand{t.signal.kind === "call" ? " or by a call" : ""}.</p>
+              <a class="d-btn d-btn-sm d-btn-outline self-start" href={"#/triggers/" + encodeURIComponent(t.name) + "/edit"}>Add a schedule</a>
+            {/if}
+          </div>
+        </div>
         {#if t.signal.kind === "call"}
           <div class="d-card d-card-border bg-base-100">
             <div class="d-card-body gap-2 p-5">

@@ -107,3 +107,11 @@ func TestTriggersSetExplainsMissingNameAndPreservesTagError(t *testing.T) {
 	assert.EqualError(t, err, "400: "+msg)
 	assert.Empty(t, out.String())
 }
+
+func TestSignalTextShowsAScheduleBesideHowElseATemplateStarts(t *testing.T) {
+	assert.Equal(t, "daily 07:30", signalText(trigger.Signal{Kind: trigger.SignalTime, Daily: "07:30"}))
+	assert.Equal(t, "manual", signalText(trigger.Signal{Kind: trigger.SignalManual}))
+	assert.Equal(t, "call", signalText(trigger.Signal{Kind: trigger.SignalCall}))
+	assert.Equal(t, "call, every 1h", signalText(trigger.Signal{Kind: trigger.SignalCall, Every: "1h"}))
+	assert.Equal(t, "manual, weekly Mon 09:00", signalText(trigger.Signal{Kind: trigger.SignalManual, Weekly: "Mon 09:00"}))
+}

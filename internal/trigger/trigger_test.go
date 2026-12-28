@@ -156,7 +156,7 @@ func TestATriggerIsWhole(t *testing.T) {
 		"weekly \"Sunday 03:00\"":       func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Weekly: "Sunday 03:00"} },
 		"weekly \"Sun\"":                func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Weekly: "Sun"} },
 		"weekly \"Sun 3am\"":            func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Weekly: "Sun 3am"} },
-		"a manual signal has no":        func(t *Trigger) { t.Signal = Signal{Kind: SignalManual, Weekly: "Sun 03:00"} },
+		"a schedule is one of":          func(t *Trigger) { t.Signal = Signal{Kind: SignalManual, Daily: "07:30", Weekly: "Sun 03:00"} },
 		"at least 1m0s":                 func(t *Trigger) { t.Signal.Every = "30s" },
 		"HH:MM":                         func(t *Trigger) { t.Signal = Signal{Kind: SignalTime, Daily: "7am"} },
 		"at least one tag":              func(t *Trigger) { t.Task.Tags = nil },
@@ -513,14 +513,73 @@ func TestATriggerThatStillAsksFiresTasksThatStillAsk(t *testing.T) {
 	assert.ErrorContains(t, reminder.Validate(), "a task or a notify, not both", "still_ask is part of a task")
 }
 
-func TestATimeSignalHasOneSchedule(t *testing.T) {
+func TestASignalHasAtMostOneSchedule(t *testing.T) {
 	both := Signal{Kind: SignalTime, Daily: "07:30", Weekly: "Sun 07:30"}
 	require.Error(t, both.validate())
-	assert.Equal(t, "a time signal has one of every, daily or weekly", both.validate().Error())
-	for _, s := range []Signal{{Kind: SignalManual, Every: "1h"}, {Kind: SignalCall, Daily: "07:30"}, {Kind: SignalManual, Weekly: "Sun 03:00"}} {
-		require.Error(t, s.validate())
-		assert.Contains(t, s.validate().Error(), "signal has no schedule")
+	assert.Equal(t, "a schedule is one of every, daily or weekly", both.validate().Error())
+	none := Signal{Kind: SignalTime}
+	require.Error(t, none.validate())
+	assert.Equal(t, "a time signal has one of every, daily or weekly", none.validate().Error())
+	// a schedule is a property of any template, beside how else it is fired
+	for _, s := range []Signal{{Kind: SignalManual, Every: "1h"}, {Kind: SignalCall, Daily: "07:30"}, {Kind: SignalManual, Weekly: "Sun 03:00"}, {Kind: SignalManual}, {Kind: SignalCall}} {
+		assert.NoError(t, s.validate(), s)
 	}
+	assert.True(t, Signal{Kind: SignalCall, Daily: "07:30"}.Scheduled())
+	assert.False(t, Signal{Kind: SignalCall}.Scheduled())
+}
+
+func TestAManualOrCallTemplateWithAScheduleFiresOnItAndStaysFiredItsOtherWays(t *testing.T) {
+	e, ft, clk, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("byhand", Signal{Kind: SignalManual, Every: "1h"}))
+	require.NoError(t, err)
+	_, key, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall, Every: "1h"}))
+	require.NoError(t, err)
+	require.NotEmpty(t, key, "a scheduled call template is still given its key")
+
+	e.Pass(context.Background())
+	assert.Empty(t, ft.made, "not due before its first interval")
+	clk.t = clk.t.Add(time.Hour)
+	e.Pass(context.Background())
+	require.Len(t, ft.made, 2, "both fire on their schedule")
+
+	_, err = e.Fire(context.Background(), "byhand", FireInput{})
+	require.NoError(t, err, "a scheduled template is still started by hand")
+	_, err = e.Fire(context.Background(), "hook", FireInput{})
+	require.NoError(t, err)
+	made, err := e.FireCall(context.Background(), "hook", key, FireInput{Payload: "from outside"})
+	require.NoError(t, err, "its key still fires it")
+	assert.Contains(t, made.Description, "from outside")
+	_, err = e.FireCall(context.Background(), "byhand", key, FireInput{})
+	assert.ErrorIs(t, err, ErrBadKey)
+	assert.Len(t, ft.made, 5)
+}
+
+func TestAScheduleAddedOrRemovedMovesATemplateWithoutFiringItForThePast(t *testing.T) {
+	e, ft, clk, _ := engine(t)
+	_, key, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
+	require.NoError(t, err)
+	clk.t = clk.t.Add(48 * time.Hour)
+	e.Pass(context.Background())
+	assert.Empty(t, ft.made, "no schedule: never due")
+
+	got, again, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall, Every: "1h"}))
+	require.NoError(t, err)
+	assert.Empty(t, again, "adding a schedule keeps its key")
+	assert.Equal(t, clk.t, got.Checked, "a schedule added counts from now")
+	e.Pass(context.Background())
+	assert.Empty(t, ft.made, "not fired for the time before it had a schedule")
+	clk.t = clk.t.Add(time.Hour)
+	e.Pass(context.Background())
+	require.Len(t, ft.made, 1)
+
+	_, _, err = e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
+	require.NoError(t, err)
+	clk.t = clk.t.Add(5 * time.Hour)
+	e.Pass(context.Background())
+	assert.Len(t, ft.made, 1, "its schedule removed, it no longer fires on its own")
+	_, err = e.FireCall(context.Background(), "hook", key, FireInput{})
+	require.NoError(t, err, "the same key fires it throughout")
+	assert.Len(t, ft.made, 2)
 }
 
 func TestAWeeklyTriggerIsDueOnItsDayAtItsTime(t *testing.T) {
@@ -622,4 +681,76 @@ func TestManualFireNamesTheTagBlockingTaskCreation(t *testing.T) {
 	assert.ErrorContains(t, err, `"reports"`)
 	assert.ErrorContains(t, err, "resume the trigger")
 	assert.Empty(t, ft.made)
+}
+
+// staleAfterList runs change once, at the first clock read after the pass has
+// listed the triggers, so the pass holds a copy read before it.
+func staleAfterList(e *Engine, clk *clockAt, change func()) {
+	once := false
+	e.Now = func() time.Time {
+		if !once {
+			once = true
+			change()
+		}
+		return clk.now()
+	}
+}
+
+func TestAPassFiresNothingForAScheduleRemovedAfterItListed(t *testing.T) {
+	e, ft, clk, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("alert", Signal{Kind: SignalCall, Every: "1h"}))
+	require.NoError(t, err)
+	clk.t = clk.t.Add(time.Hour)
+	staleAfterList(e, clk, func() {
+		_, err := e.Unschedule("alert")
+		require.NoError(t, err)
+	})
+	e.Pass(context.Background())
+	assert.Empty(t, ft.made, "its schedule was gone before it fired")
+	got, err := e.Store.Get("alert")
+	require.NoError(t, err)
+	assert.False(t, got.Signal.Scheduled())
+	assert.True(t, got.Fired.IsZero())
+}
+
+func TestAPassFiresNothingForAScheduleChangedAfterItListed(t *testing.T) {
+	e, ft, clk, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Every: "1h"}))
+	require.NoError(t, err)
+	clk.t = clk.t.Add(time.Hour)
+	staleAfterList(e, clk, func() {
+		_, _, err := e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Every: "2h"}))
+		require.NoError(t, err)
+	})
+	e.Pass(context.Background())
+	assert.Empty(t, ft.made, "a changed schedule counts from when it changed")
+
+	e.Now = clk.now
+	clk.t = clk.t.Add(2 * time.Hour)
+	e.Pass(context.Background())
+	assert.Len(t, ft.made, 1, "and fires when the new one is due")
+}
+
+func TestUnschedulingKeepsHowItStartsOtherwise(t *testing.T) {
+	e, _, _, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("alert", Signal{Kind: SignalCall, Daily: "07:30"}))
+	require.NoError(t, err)
+	before, err := e.Store.Get("alert")
+	require.NoError(t, err)
+	got, err := e.Unschedule("alert")
+	require.NoError(t, err)
+	assert.Equal(t, Signal{Kind: SignalCall}, got.Signal)
+	assert.Equal(t, before.KeyHash, got.KeyHash, "its key still calls it")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "its schedule was removed")
+
+	_, _, err = e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Weekly: "Mon 07:30"}))
+	require.NoError(t, err)
+	got, err = e.Unschedule("weekly")
+	require.NoError(t, err)
+	assert.Equal(t, Signal{Kind: SignalManual}, got.Signal, "a time trigger cannot stand unscheduled")
+
+	_, err = e.Unschedule("weekly")
+	assert.ErrorIs(t, err, ErrInvalid, "nothing left to remove")
+	_, err = e.Unschedule("none")
+	assert.ErrorIs(t, err, ErrNotFound)
 }

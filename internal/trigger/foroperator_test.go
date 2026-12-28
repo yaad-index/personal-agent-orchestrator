@@ -279,9 +279,11 @@ func TestATaskAdminAgentFiresTheOperatorsManualTrigger(t *testing.T) {
 	assert.False(t, made.Unaccepted, "as accepted as its trigger, which the operator set")
 }
 
-func TestAnAgentFiresOnlyTheOperatorsActiveManualTrigger(t *testing.T) {
+func TestAnAgentFiresOnlyTheOperatorsActiveNonCallTrigger(t *testing.T) {
 	e, ft, g, _ := adminEngine(t, answered)
 	_, _, err := e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Every: "1h"}))
+	require.NoError(t, err)
+	_, _, err = e.Set(access.Operator, report("scheduledhook", Signal{Kind: SignalCall, Daily: "07:30"}))
 	require.NoError(t, err)
 	_, _, err = e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
 	require.NoError(t, err)
@@ -292,7 +294,7 @@ func TestAnAgentFiresOnlyTheOperatorsActiveManualTrigger(t *testing.T) {
 	agents.Owner, agents.State = "agent:clerk", Active
 	require.NoError(t, e.Store.Put(agents))
 
-	for name, want := range map[string]error{"weekly": ErrInvalid, "hook": ErrInvalid, "held": ErrPaused, "theirs": ErrForbidden, "gone": ErrNotFound} {
+	for name, want := range map[string]error{"scheduledhook": ErrInvalid, "hook": ErrInvalid, "held": ErrPaused, "theirs": ErrForbidden, "gone": ErrNotFound} {
 		_, err := e.FireForOperator(context.Background(), clerk, name, "")
 		assert.ErrorIs(t, err, want, name)
 	}
@@ -300,6 +302,21 @@ func TestAnAgentFiresOnlyTheOperatorsActiveManualTrigger(t *testing.T) {
 	assert.ErrorIs(t, err, ErrForbidden)
 	assert.Empty(t, g.asked)
 	assert.Empty(t, ft.made)
+}
+
+func TestAnAgentFiresAScheduledTemplateByHand(t *testing.T) {
+	e, ft, g, _ := adminEngine(t, answered)
+	_, _, err := e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Every: "1h"}))
+	require.NoError(t, err)
+	_, _, err = e.Set(access.Operator, report("daily", Signal{Kind: SignalManual, Daily: "07:30"}))
+	require.NoError(t, err)
+	for _, name := range []string{"weekly", "daily"} {
+		made, err := e.FireForOperator(context.Background(), clerk, name, "")
+		require.NoError(t, err, name)
+		assert.Equal(t, name, made.Trigger)
+	}
+	assert.Len(t, g.asked, 2, "each firing still goes to the gate")
+	assert.Len(t, ft.made, 2)
 }
 
 func keys(m map[string]any) []string {
@@ -392,4 +409,21 @@ func TestAgentTriggersRejectNodeTagsBeforeApprovalAndAtExecution(t *testing.T) {
 	require.ErrorIs(t, err, ErrForbidden)
 	_, err = e.Fire(ctx, tr.Name, FireInput{})
 	require.ErrorIs(t, err, ErrForbidden)
+}
+
+func TestUnschedulingAnUnacceptedTriggerLeavesItUnaccepted(t *testing.T) {
+	e, ft, _, _ := adminEngine(t, byRule)
+	_, err := e.SetForOperator(context.Background(), clerk, report("sweep", Signal{Kind: SignalManual, Every: "1h"}))
+	require.NoError(t, err)
+
+	got, err := e.Unschedule("sweep")
+	require.NoError(t, err)
+	assert.False(t, got.Signal.Scheduled())
+	assert.True(t, got.Unaccepted, "removing a schedule accepts nothing")
+	assert.Equal(t, "agent:clerk", got.Maker)
+
+	made, err := e.Fire(context.Background(), "sweep", FireInput{})
+	require.NoError(t, err)
+	assert.True(t, made.Unaccepted, "the next run still asks before each action")
+	assert.Len(t, ft.made, 1)
 }

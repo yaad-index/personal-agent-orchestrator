@@ -81,3 +81,8 @@ func (a triggersAPI) Accept(_ context.Context, name string) (trigger.Trigger, er
 	t, err := a.e.Accept(name)
 	return shown(t), err
 }
+
+func (a triggersAPI) Unschedule(_ context.Context, name string) (trigger.Trigger, error) {
+	t, err := a.e.Unschedule(name)
+	return shown(t), err
+}

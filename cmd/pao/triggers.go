@@ -50,15 +50,22 @@ func (c TriggersListCmd) run(w io.Writer) error {
 }
 
 func signalText(s trigger.Signal) string {
+	var at string
 	switch {
 	case s.Every != "":
-		return "every " + s.Every
+		at = "every " + s.Every
 	case s.Daily != "":
-		return "daily " + s.Daily
+		at = "daily " + s.Daily
 	case s.Weekly != "":
-		return "weekly " + s.Weekly
+		at = "weekly " + s.Weekly
+	default:
+		return s.Kind
 	}
-	return s.Kind
+	if s.Kind == trigger.SignalTime {
+		return at
+	}
+	// a manual or call template that also has a schedule
+	return s.Kind + ", " + at
 }
 
 // TriggersShowCmd shows one trigger.

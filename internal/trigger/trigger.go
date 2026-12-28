@@ -15,12 +15,23 @@ import (
 )
 
 // The kinds of signal a trigger waits for (ADR-0060 point 2).
+//
+// A trigger is one kind of task template, launched three ways: by hand at any
+// time, by an outside call (a call signal, with its own key), and on a
+// schedule. The schedule is a property of the template, not a kind of its own:
+// a manual or call signal may carry one (every, daily or weekly) beside how it
+// is otherwise fired, and a time signal is a template whose only other launch
+// is by hand. Any template, scheduled or not, is fired by hand the same way,
+// and a call template answers its key whether or not it has a schedule.
 const (
-	// SignalTime is a schedule pao checks about once a minute.
+	// SignalTime is a schedule pao checks about once a minute; it always
+	// carries one.
 	SignalTime = "time"
-	// SignalManual is fired on demand by the operator.
+	// SignalManual is fired on demand by the operator, and may carry a
+	// schedule too.
 	SignalManual = "manual"
-	// SignalCall is fired by an HTTP call carrying the trigger's own key.
+	// SignalCall is fired by an HTTP call carrying the trigger's own key, and
+	// may carry a schedule too.
 	SignalCall = "call"
 )
 
@@ -45,16 +56,17 @@ const MaxLog = 50
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Signal is what a trigger waits for.
+// Signal is what a trigger waits for: how it is fired from outside, and its
+// schedule, if it has one.
 type Signal struct {
-	// Kind is time or manual.
+	// Kind is time, manual or call.
 	Kind string `yaml:"kind" json:"kind"`
-	// Every repeats a time signal at this interval, from the last firing.
+	// Every repeats a scheduled signal at this interval, from the last firing.
 	Every string `yaml:"every,omitempty" json:"every,omitempty"`
-	// Daily fires a time signal once a day at this time, "HH:MM", in the
+	// Daily fires a scheduled signal once a day at this time, "HH:MM", in the
 	// node's local time.
 	Daily string `yaml:"daily,omitempty" json:"daily,omitempty"`
-	// Weekly fires a time signal once a week on this day at this time,
+	// Weekly fires a scheduled signal once a week on this day at this time,
 	// "Mon 07:30", in the node's local time.
 	Weekly string `yaml:"weekly,omitempty" json:"weekly,omitempty"`
 }
@@ -176,41 +188,53 @@ func (s Spec) isZero() bool {
 		len(s.Attachments.Tools) == 0 && len(s.Attachments.Scripts) == 0 && s.Attachments.Secret == "" && !s.StillAsk
 }
 
+// Scheduled reports whether the signal carries a schedule: every, daily or
+// weekly. A scheduled trigger fires on its own besides how its kind fires it.
+func (s Signal) Scheduled() bool {
+	return s.Every != "" || s.Daily != "" || s.Weekly != ""
+}
+
 func (s Signal) validate() error {
 	switch s.Kind {
-	case SignalManual, SignalCall:
-		if s.Every != "" || s.Daily != "" || s.Weekly != "" {
-			return fmt.Errorf("a %s signal has no schedule", s.Kind)
+	case SignalManual, SignalCall, SignalTime:
+	default:
+		return fmt.Errorf("signal kind %q is not %s, %s or %s", s.Kind, SignalTime, SignalManual, SignalCall)
+	}
+	set := 0
+	for _, v := range []string{s.Every, s.Daily, s.Weekly} {
+		if v != "" {
+			set++
 		}
-		return nil
-	case SignalTime:
-		set := 0
-		for _, v := range []string{s.Every, s.Daily, s.Weekly} {
-			if v != "" {
-				set++
-			}
-		}
-		if set != 1 {
-			return errors.New("a time signal has one of every, daily or weekly")
-		}
-		switch {
-		case s.Every != "":
-			d, err := time.ParseDuration(s.Every)
-			if err != nil || d < MinEvery {
-				return fmt.Errorf("every %q must be a duration of at least %s", s.Every, MinEvery)
-			}
-		case s.Daily != "":
-			if _, _, err := clock(s.Daily); err != nil {
-				return err
-			}
-		default:
-			if _, _, _, err := week(s.Weekly); err != nil {
-				return err
-			}
-		}
+	}
+	switch {
+	case set > 1:
+		return errors.New("a schedule is one of every, daily or weekly")
+	case set == 0 && s.Kind == SignalTime:
+		return errors.New("a time signal has one of every, daily or weekly")
+	case set == 0:
 		return nil
 	}
-	return fmt.Errorf("signal kind %q is not %s, %s or %s", s.Kind, SignalTime, SignalManual, SignalCall)
+	switch {
+	case s.Every != "":
+		d, err := time.ParseDuration(s.Every)
+		if err != nil || d < MinEvery {
+			return fmt.Errorf("every %q must be a duration of at least %s", s.Every, MinEvery)
+		}
+	case s.Daily != "":
+		if _, _, err := clock(s.Daily); err != nil {
+			return err
+		}
+	default:
+		if _, _, _, err := week(s.Weekly); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sameSchedule reports whether two signals carry the same schedule, or none.
+func sameSchedule(a, b Signal) bool {
+	return a.Every == b.Every && a.Daily == b.Daily && a.Weekly == b.Weekly
 }
 
 // weekdays are the days a weekly signal names, as it writes them.
@@ -242,12 +266,12 @@ func clock(s string) (int, int, error) {
 	return t.Hour(), t.Minute(), nil
 }
 
-// Due returns the latest scheduled time of a time trigger at or before now that
+// Due returns the latest scheduled time of a scheduled trigger at or before now that
 // it has not yet been considered for, and whether there is one. Missed times
 // collapse to the latest, so a trigger whose node was down fires once at start,
 // not once per time it missed (ADR-0060 point 2).
 func (t Trigger) Due(now time.Time) (time.Time, bool) {
-	if t.State != Active || t.Signal.Kind != SignalTime {
+	if t.State != Active || !t.Signal.Scheduled() {
 		return time.Time{}, false
 	}
 	since := t.Created

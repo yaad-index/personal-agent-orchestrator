@@ -634,6 +634,7 @@ export const fireTrigger = (name: string, payload: string) =>
   call<Task>("POST", `/v1/triggers/${encodeURIComponent(name)}/fire`, { payload });
 export const resumeTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/resume`);
 export const acceptTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/accept`);
+export const unscheduleTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/unschedule`);
 export const rotateTriggerKey = (name: string) => call<{ key: string }>("POST", `/v1/triggers/${encodeURIComponent(name)}/key`);
 
 export interface Channel {
