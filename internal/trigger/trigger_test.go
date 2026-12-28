@@ -682,3 +682,75 @@ func TestManualFireNamesTheTagBlockingTaskCreation(t *testing.T) {
 	assert.ErrorContains(t, err, "resume the trigger")
 	assert.Empty(t, ft.made)
 }
+
+// staleAfterList runs change once, at the first clock read after the pass has
+// listed the triggers, so the pass holds a copy read before it.
+func staleAfterList(e *Engine, clk *clockAt, change func()) {
+	once := false
+	e.Now = func() time.Time {
+		if !once {
+			once = true
+			change()
+		}
+		return clk.now()
+	}
+}
+
+func TestAPassFiresNothingForAScheduleRemovedAfterItListed(t *testing.T) {
+	e, ft, clk, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("alert", Signal{Kind: SignalCall, Every: "1h"}))
+	require.NoError(t, err)
+	clk.t = clk.t.Add(time.Hour)
+	staleAfterList(e, clk, func() {
+		_, err := e.Unschedule("alert")
+		require.NoError(t, err)
+	})
+	e.Pass(context.Background())
+	assert.Empty(t, ft.made, "its schedule was gone before it fired")
+	got, err := e.Store.Get("alert")
+	require.NoError(t, err)
+	assert.False(t, got.Signal.Scheduled())
+	assert.True(t, got.Fired.IsZero())
+}
+
+func TestAPassFiresNothingForAScheduleChangedAfterItListed(t *testing.T) {
+	e, ft, clk, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Every: "1h"}))
+	require.NoError(t, err)
+	clk.t = clk.t.Add(time.Hour)
+	staleAfterList(e, clk, func() {
+		_, _, err := e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Every: "2h"}))
+		require.NoError(t, err)
+	})
+	e.Pass(context.Background())
+	assert.Empty(t, ft.made, "a changed schedule counts from when it changed")
+
+	e.Now = clk.now
+	clk.t = clk.t.Add(2 * time.Hour)
+	e.Pass(context.Background())
+	assert.Len(t, ft.made, 1, "and fires when the new one is due")
+}
+
+func TestUnschedulingKeepsHowItStartsOtherwise(t *testing.T) {
+	e, _, _, _ := engine(t)
+	_, _, err := e.Set(access.Operator, report("alert", Signal{Kind: SignalCall, Daily: "07:30"}))
+	require.NoError(t, err)
+	before, err := e.Store.Get("alert")
+	require.NoError(t, err)
+	got, err := e.Unschedule("alert")
+	require.NoError(t, err)
+	assert.Equal(t, Signal{Kind: SignalCall}, got.Signal)
+	assert.Equal(t, before.KeyHash, got.KeyHash, "its key still calls it")
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, "its schedule was removed")
+
+	_, _, err = e.Set(access.Operator, report("weekly", Signal{Kind: SignalTime, Weekly: "Mon 07:30"}))
+	require.NoError(t, err)
+	got, err = e.Unschedule("weekly")
+	require.NoError(t, err)
+	assert.Equal(t, Signal{Kind: SignalManual}, got.Signal, "a time trigger cannot stand unscheduled")
+
+	_, err = e.Unschedule("weekly")
+	assert.ErrorIs(t, err, ErrInvalid, "nothing left to remove")
+	_, err = e.Unschedule("none")
+	assert.ErrorIs(t, err, ErrNotFound)
+}

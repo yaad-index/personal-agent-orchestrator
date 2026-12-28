@@ -142,6 +142,16 @@ func (e *Engine) fire(ctx context.Context, name, kind string, in FireInput, sche
 	if err != nil {
 		return task.Task{}, err
 	}
+	if !scheduled.IsZero() {
+		// The template may have changed since the pass read it: its schedule
+		// removed or changed, or it paused. Fire only a time it is still due
+		// for as it stands now.
+		at, due := t.Due(e.now())
+		if !due {
+			return task.Task{}, nil
+		}
+		scheduled = at
+	}
 	return e.fireLocked(ctx, t, firing{kind: kind, payload: in.Payload, title: in.Title, scheduled: scheduled})
 }
 
@@ -321,6 +331,32 @@ func (e *Engine) Resume(name string) (Trigger, error) {
 	now := e.now()
 	t.State, t.Checked = Active, now
 	t.add(Entry{At: now, Text: "resumed"})
+	return t, e.Store.Put(t)
+}
+
+// Unschedule removes a trigger's schedule and nothing else: who made it and
+// whether it is accepted stay as they were, so removing a schedule never
+// accepts what nobody read (ADR-0073 point 5). A legacy time trigger, which
+// cannot stand without a schedule, becomes a manual one.
+func (e *Engine) Unschedule(name string) (Trigger, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t, err := e.Store.Get(name)
+	if err != nil {
+		return Trigger{}, err
+	}
+	if !t.Signal.Scheduled() {
+		return Trigger{}, fmt.Errorf("%w: trigger %q has no schedule to remove", ErrInvalid, name)
+	}
+	was := describe(t)
+	t.Signal.Every, t.Signal.Daily, t.Signal.Weekly = "", "", ""
+	if t.Signal.Kind == SignalTime {
+		t.Signal.Kind = SignalManual
+	}
+	if err := t.Validate(); err != nil {
+		return Trigger{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	t.add(Entry{At: e.now(), Text: "its schedule was removed; it was: " + was})
 	return t, e.Store.Put(t)
 }
 

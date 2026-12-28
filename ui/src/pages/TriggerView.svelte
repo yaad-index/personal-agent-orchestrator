@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getTrigger, fireTrigger, resumeTrigger, acceptTrigger, removeTrigger, rotateTriggerKey, setTrigger, type Trigger } from "../lib/api";
-  import { hasSchedule, scheduleText, whenText, withSchedule } from "../lib/triggers";
+  import { getTrigger, fireTrigger, resumeTrigger, acceptTrigger, removeTrigger, rotateTriggerKey, unscheduleTrigger, type Trigger } from "../lib/api";
+  import { hasSchedule, scheduleText, whenText } from "../lib/triggers";
 
   let { name, onLost }: { name: string; onLost: (err: unknown) => void } = $props();
   let t = $state<Trigger | null>(null);
@@ -52,9 +52,9 @@
   // the unscheduled templates
   const unschedule = () => {
     if (!t || !confirm(`Remove ${name}'s schedule? It stays, to run by hand${t.signal.kind === "call" ? " or by a call" : ""}.`)) return;
-    const was = t;
+    // only the schedule changes: who made it and whether it is accepted stay
     return act("remove its schedule", async () => {
-      await setTrigger({ name: was.name, signal: withSchedule(was.signal, null), task: was.task, notify: was.notify, state: was.state });
+      await unscheduleTrigger(name);
       notice = "Its schedule was removed.";
     });
   };

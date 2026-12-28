@@ -410,3 +410,20 @@ func TestAgentTriggersRejectNodeTagsBeforeApprovalAndAtExecution(t *testing.T) {
 	_, err = e.Fire(ctx, tr.Name, FireInput{})
 	require.ErrorIs(t, err, ErrForbidden)
 }
+
+func TestUnschedulingAnUnacceptedTriggerLeavesItUnaccepted(t *testing.T) {
+	e, ft, _, _ := adminEngine(t, byRule)
+	_, err := e.SetForOperator(context.Background(), clerk, report("sweep", Signal{Kind: SignalManual, Every: "1h"}))
+	require.NoError(t, err)
+
+	got, err := e.Unschedule("sweep")
+	require.NoError(t, err)
+	assert.False(t, got.Signal.Scheduled())
+	assert.True(t, got.Unaccepted, "removing a schedule accepts nothing")
+	assert.Equal(t, "agent:clerk", got.Maker)
+
+	made, err := e.Fire(context.Background(), "sweep", FireInput{})
+	require.NoError(t, err)
+	assert.True(t, made.Unaccepted, "the next run still asks before each action")
+	assert.Len(t, ft.made, 1)
+}

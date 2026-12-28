@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -194,4 +195,28 @@ func TestCreationErrorsThroughLocalAPI(t *testing.T) {
 	assert.ErrorContains(t, err, "400:")
 	assert.ErrorContains(t, err, `undefined tag "missing"`)
 	assert.ErrorContains(t, err, "correct its spelling")
+}
+
+func TestRemovingAScheduleThroughTheLocalAPIKeepsItUnaccepted(t *testing.T) {
+	svc := &task.Service{Store: &task.Store{Root: t.TempDir()}}
+	engine := &trigger.Engine{Tasks: svc, Store: &trigger.Store{Dir: t.TempDir()}}
+	tr := manualTrigger("sweep", "reports")
+	tr.Signal.Every = "1h"
+	tr.Owner, tr.State, tr.Created = "operator", trigger.Active, time.Now()
+	tr.Maker, tr.Unaccepted = "agent:clerk", true
+	require.NoError(t, engine.Store.Put(tr))
+	srv, err := local.New(nil, "token", local.WithTriggers(triggersAPI{e: engine}))
+	require.NoError(t, err)
+	server := httptest.NewServer(srv.Handler())
+	defer server.Close()
+	client := &local.Client{URL: server.URL, Token: "token"}
+
+	got, err := client.UnscheduleTrigger(context.Background(), "sweep")
+	require.NoError(t, err)
+	assert.Equal(t, trigger.Signal{Kind: trigger.SignalManual}, got.Signal)
+	assert.True(t, got.Unaccepted, "removing a schedule accepts nothing")
+	assert.Equal(t, "agent:clerk", got.Maker)
+
+	_, err = client.UnscheduleTrigger(context.Background(), "sweep")
+	assert.ErrorContains(t, err, "400:")
 }
