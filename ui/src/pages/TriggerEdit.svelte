@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getTask, getTrigger, setTrigger, type SignalKind, type Trigger } from "../lib/api";
+  import { hasSchedule } from "../lib/triggers";
   import { list } from "../lib/tasks";
   import { copyName, triggerName } from "../lib/route";
   import { lacking, showFirst, stillNeeded } from "../lib/forms";
@@ -16,7 +17,12 @@
     onLost,
   }: { name?: string; fromTask?: string; copy?: string; onLost: (err: unknown) => void } = $props();
   let tname = $state("");
-  let kind = $state<SignalKind>("time");
+  // a template is always run by hand; it may also take an outside call with
+  // its key, and may also have a schedule
+  let callKey = $state(false);
+  // whether it was loaded with a key, to say what turning it off does
+  let hadKey = $state(false);
+  let scheduled = $state(false);
   let schedule = $state<"every" | "daily" | "weekly">("daily");
   let every = $state("24h");
   let daily = $state("09:00");
@@ -48,7 +54,7 @@
   // set once the operator tries to save it with something still missing
   let tried = $state(false);
   const timeLacks = $derived(
-    kind !== "time"
+    !scheduled
       ? false
       : schedule === "every"
         ? !every.trim()
@@ -75,7 +81,9 @@
     try {
       const t = await getTrigger(name || copy);
       tname = name ? t.name : copyName(t.name);
-      kind = t.signal.kind;
+      callKey = t.signal.kind === "call";
+      hadKey = !!name && callKey;
+      scheduled = hasSchedule(t.signal);
       schedule = t.signal.every ? "every" : t.signal.weekly ? "weekly" : "daily";
       every = t.signal.every || "24h";
       daily = t.signal.daily || "09:00";
@@ -101,7 +109,7 @@
       more = !!(how || tools || scripts || secret || checkout || priority);
     } catch (err) {
       onLost(err);
-      error = err instanceof Error ? err.message : "Could not load the trigger.";
+      error = err instanceof Error ? err.message : "Could not load the template.";
     }
   });
 
@@ -111,7 +119,8 @@
     try {
       const t = await getTask(fromTask);
       tname = triggerName(t.title);
-      kind = "manual";
+      callKey = false;
+      scheduled = false;
       fires = "task";
       title = t.title;
       description = t.description;
@@ -139,6 +148,7 @@
       showFirst(lacks);
       return;
     }
+    const kind: SignalKind = callKey ? "call" : "manual";
     const timed =
       schedule === "every"
         ? { kind, every: every.trim() }
@@ -147,7 +157,7 @@
           : { kind, daily: daily.trim() };
     const t: Trigger = {
       name: (name || tname).trim(),
-      signal: kind === "time" ? timed : { kind },
+      signal: scheduled ? timed : { kind },
     };
     if (fires === "reminder") t.notify = notify.trim();
     else {
@@ -180,7 +190,7 @@
       else location.hash = "#/triggers/" + encodeURIComponent(r.trigger.name);
     } catch (err) {
       onLost(err);
-      error = err instanceof Error ? err.message : "Could not save the trigger.";
+      error = err instanceof Error ? err.message : "Could not save the template.";
     } finally {
       busy = false;
     }
@@ -194,10 +204,10 @@
 <section class="flex flex-col gap-5">
   <a class="d-link d-link-hover text-sm opacity-80" href={name ? "#/triggers/" + encodeURIComponent(name) : "#/tasks"}>← {name || "Tasks"}</a>
   <div>
-    <h1 class="text-2xl font-bold tracking-tight">{name ? `Change ${name}` : fromTask ? "Save as template" : "New schedule"}</h1>
+    <h1 class="text-2xl font-bold tracking-tight">{name ? `Change ${name}` : fromTask ? "Save as template" : "New template"}</h1>
     {#if fromTask}
       <p class="mt-1 max-w-3xl opacity-70">
-        A template waits on the Tasks page until you start it, and makes this task again each time. Filled in from <a class="d-link" href={"#/tasks/" + encodeURIComponent(fromTask)}>the task</a>; nothing is saved until you save it.
+        A template waits on the Tasks page until you run it, and makes this task again each time. Give it a schedule to also run it on its own. Filled in from <a class="d-link" href={"#/tasks/" + encodeURIComponent(fromTask)}>the task</a>; nothing is saved until you save it.
       </p>
     {:else if copy}
       <p class="mt-1 opacity-70">Filled in from <a class="d-link" href={"#/triggers/" + encodeURIComponent(copy)}>{copy}</a>; nothing is saved until you save it.</p>
@@ -215,31 +225,43 @@
     <form class="flex flex-col gap-5" novalidate onsubmit={save}>
       <div class="d-card d-card-border bg-base-100">
         <div class="d-card-body gap-2 p-5">
-          <h2 class="d-card-title text-lg">When</h2>
-          <label class="flex items-center gap-2 text-sm"><input class="d-radio d-radio-sm" type="radio" bind:group={kind} value="time" /> At a time</label>
-          {#if kind === "time"}
-            <div class="ml-6 flex flex-wrap items-center gap-2">
-              <select class="d-select d-select-sm w-auto" aria-label="Schedule" bind:value={schedule}>
-                <option value="daily">every day at</option>
-                <option value="weekly">every week on</option>
-                <option value="every">every</option>
-              </select>
-              {#if schedule === "daily"}
-                <input class="d-input d-input-sm w-28" id="g-when" aria-label="Time of day" bind:value={daily} placeholder="HH:MM" required />
-              {:else if schedule === "weekly"}
-                <select class="d-select d-select-sm w-auto" aria-label="Day of the week" bind:value={weekday}>
-                  {#each days as d (d)}<option value={d}>{d}</option>{/each}
-                </select>
-                <span class="text-sm">at</span>
-                <input class="d-input d-input-sm w-28" id="g-when" aria-label="Time of day" bind:value={weektime} placeholder="HH:MM" required />
+          <h2 class="d-card-title text-lg">How it starts</h2>
+          <p class="text-sm">By hand, any time, with <strong>Run now</strong>.</p>
+          <label class="flex items-center gap-2 text-sm"><input class="d-checkbox d-checkbox-sm" type="checkbox" bind:checked={callKey} /> Also when another system calls pao with its key</label>
+          {#if hadKey && !callKey}<p class="ml-6 text-xs text-warning">Saving without this ends its key: a call with it starts nothing from then on.</p>{/if}
+          <div class="mt-2 flex flex-col gap-2 rounded-box border border-base-300 p-3" id="g-schedule">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold">Schedule</h3>
+              {#if scheduled}
+                <button class="d-btn d-btn-xs d-btn-ghost d-btn-error" type="button" onclick={() => (scheduled = false)}>Remove schedule</button>
               {:else}
-                <input class="d-input d-input-sm w-28" id="g-when" aria-label="Interval" bind:value={every} placeholder="e.g. 6h, 30m" required />
+                <button class="d-btn d-btn-xs d-btn-outline" type="button" onclick={() => (scheduled = true)}>Add a schedule</button>
               {/if}
             </div>
-            <p class="ml-6 text-xs opacity-70">In this node's time zone, looked at about once a minute: it may come a minute or two late.</p>
-          {/if}
-          <label class="flex items-center gap-2 text-sm"><input class="d-radio d-radio-sm" type="radio" bind:group={kind} value="manual" /> Only when I start it (a template)</label>
-          <label class="flex items-center gap-2 text-sm"><input class="d-radio d-radio-sm" type="radio" bind:group={kind} value="call" /> When another system calls pao with its key</label>
+            {#if scheduled}
+              <div class="flex flex-wrap items-center gap-2">
+                <select class="d-select d-select-sm w-auto" aria-label="Schedule" bind:value={schedule}>
+                  <option value="daily">every day at</option>
+                  <option value="weekly">every week on</option>
+                  <option value="every">every</option>
+                </select>
+                {#if schedule === "daily"}
+                  <input class="d-input d-input-sm w-28" id="g-when" aria-label="Time of day" bind:value={daily} placeholder="HH:MM" required />
+                {:else if schedule === "weekly"}
+                  <select class="d-select d-select-sm w-auto" aria-label="Day of the week" bind:value={weekday}>
+                    {#each days as d (d)}<option value={d}>{d}</option>{/each}
+                  </select>
+                  <span class="text-sm">at</span>
+                  <input class="d-input d-input-sm w-28" id="g-when" aria-label="Time of day" bind:value={weektime} placeholder="HH:MM" required />
+                {:else}
+                  <input class="d-input d-input-sm w-28" id="g-when" aria-label="Interval" bind:value={every} placeholder="e.g. 6h, 30m" required />
+                {/if}
+              </div>
+              <p class="text-xs opacity-70">In this node's time zone, looked at about once a minute: it may come a minute or two late. A schedule added or changed counts from when it is saved.</p>
+            {:else}
+              <p class="text-xs opacity-70">None: it starts only by hand{callKey ? " or by a call" : ""}. With a schedule it also starts on its own, and is listed with the scheduled templates.</p>
+            {/if}
+          </div>
         </div>
       </div>
 

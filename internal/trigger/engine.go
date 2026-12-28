@@ -98,7 +98,8 @@ func (e *Engine) Run(ctx context.Context, every time.Duration) {
 	}
 }
 
-// Pass fires each time trigger that is due, once for the latest time it is due.
+// Pass fires each scheduled trigger that is due, of any kind, once for the
+// latest time it is due.
 func (e *Engine) Pass(ctx context.Context) {
 	all, err := e.Store.List()
 	if err != nil {
@@ -409,6 +410,11 @@ func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made string)
 		if t.State == Active && old.State == Paused {
 			// resuming goes through Resume, which checks again
 			t.State = Paused
+		}
+		if !sameSchedule(t.Signal, old.Signal) {
+			// a schedule added or changed counts from now, so it does not
+			// fire at once for a time before it was set
+			t.Checked = now
 		}
 		t.add(Entry{At: now, Text: changed + "; it was: " + describe(old)})
 	} else {

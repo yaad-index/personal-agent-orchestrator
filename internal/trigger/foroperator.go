@@ -137,10 +137,11 @@ func replaceable(old Trigger, found bool) error {
 	return nil
 }
 
-// FireForOperator fires the operator's manual trigger name, with an optional
-// payload for its task to read, at the asking of who, an agent carrying a
-// task-admin or node management tag. The gate is always asked, shown the
-// trigger, its owner, its task's title and tags and the payload (point 4).
+// FireForOperator fires the operator's manual or scheduled trigger name now,
+// any but a call trigger, with an optional payload for its task to read, at
+// the asking of who, an agent carrying a task-admin or node management tag.
+// The gate is always asked, shown the trigger, its owner, its task's title
+// and tags and the payload (point 4).
 // The task it makes is as accepted as the trigger is, and records who fired it
 // (points 5 and 6); the operator is told of a firing no operator answered for.
 func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, payload string) (task.Task, error) {
@@ -157,8 +158,8 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 		return task.Task{}, fmt.Errorf("%w: %q", ErrNotFound, name)
 	case t.Owner != access.Operator.String():
 		return task.Task{}, fmt.Errorf("%w: trigger %q is not the operator's", ErrForbidden, name)
-	case t.Signal.Kind != SignalManual:
-		return task.Task{}, fmt.Errorf("%w: trigger %q is fired by %s; an agent fires only a manual trigger", ErrInvalid, name, t.Signal.Kind)
+	case t.Signal.Kind == SignalCall:
+		return task.Task{}, fmt.Errorf("%w: trigger %q is fired by a call with its key; an agent fires only a manual or scheduled trigger", ErrInvalid, name)
 	case t.State == Paused:
 		return task.Task{}, fmt.Errorf("%w: trigger %q", ErrPaused, name)
 	}

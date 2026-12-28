@@ -129,7 +129,7 @@ An agent with a task-admin tag can ask to make work that is yours, not its own (
 - **Create one of your tasks**, over `create_operator_task`, judged as `pao.create_operator_task`. With `draft`, it makes one of your drafts.
 - **Promote one of your drafts**, over `promote_operator_task`, judged as `pao.promote_operator_task` (see [Drafts](#drafts)).
 - **Set one of your triggers**, over `set_operator_trigger`, judged as `pao.set_operator_trigger`: a new one, or a replace of one by its name. A replace keeps the trigger's history and does not resume a paused one.
-- **Fire one of your manual triggers**, over `fire_trigger`, judged as `pao.fire_trigger`, with an optional payload.
+- **Fire one of your manual or scheduled triggers**, over `fire_trigger`, judged as `pao.fire_trigger`, with an optional payload.
 
 An agent with a node management tag can also set and fire your triggers. These requests use `pao.node_admin.set_operator_trigger` and `pao.node_admin.fire_trigger`. Both are red in the shipped control-plane group. An agent carrying both roles uses the task-admin actions above. Agents cannot set or fire operator triggers whose tasks carry a node management tag. The node checks again at firing time, including scheduled firings of agent-created triggers.
 
@@ -139,7 +139,7 @@ What it makes is yours and checked as yours: you hold every tag, so the agent ne
 - a replace of a call trigger, which would end its key and every caller using it;
 - a replace of a trigger you do not own.
 
-The agent cannot resume, remove or rename a trigger, nor give a call trigger a new key, nor fire a trigger that is not manual.
+The agent cannot resume, remove or rename a trigger, nor give a call trigger a new key, nor fire a call trigger.
 
 Every such act goes to the gate, and the request carries the whole of what is made: every field of a task; the name, signal and task or reminder of a trigger, and for a replace each part that changes with its earlier value; and for a firing, the trigger's name, owner, task title and tags, and the payload. An unanswered question refuses it. If the trigger changed while you were asked, the act is refused and the agent is told to ask again.
 
@@ -290,14 +290,14 @@ Every notice, and every reminder, starts with a label that marks it as automated
 
 ## Triggers
 
-A trigger fires a task (ADR-0126): on a schedule, or by hand. Each firing makes an ordinary task, owned by the trigger's owner and named after the trigger, which pao dispatches as above. A trigger is defined in a YAML file and set from the command line; the operator owns it.
+A trigger fires a task (ADR-0126). It is one kind of task template, launched three ways: by hand at any time, by another system's call with its key (a `call` signal), and on a schedule. The schedule is a property of the template, not a kind of its own: a `manual` or `call` signal may carry one beside how else it is fired, and a `time` signal is a template with a schedule that is otherwise started by hand. Every template, scheduled or not, can be fired by hand, and a `call` template answers its key whether or not it has a schedule. Each firing makes an ordinary task, owned by the trigger's owner and named after the trigger, which pao dispatches as above. A trigger is defined in a YAML file and set from the command line; the operator owns it.
 
 ```yaml
 # weekly.yaml
 name: weekly-report
 signal:
-  kind: time        # or manual, or call
-  daily: "07:30"    # node local time; or weekly: "Sun 07:30", or every: 6h (at least 1m)
+  kind: manual      # or call, to also take another system's call; time is kept and needs a schedule
+  daily: "07:30"    # optional schedule, node local time; or weekly: "Sun 07:30", or every: 6h (at least 1m)
 task:
   title: Weekly report
   description: Write the weekly report.
@@ -316,7 +316,7 @@ pao triggers accept weekly-report
 pao triggers remove weekly-report
 ```
 
-- A schedule is one of `daily`, `weekly` or `every`. `daily` and `weekly` follow the node's clock, so a firing stays at its time of day across a change to or from summer time. `weekly` names a day by its first three letters, in any case. `every` counts from the last firing.
+- A schedule is at most one of `daily`, `weekly` or `every`; a `time` signal must have one, a `manual` or `call` signal may. Adding, changing or removing it keeps the trigger, its history and a call trigger's key; an added or changed schedule counts from when it is set, so it does not fire at once for a time before it existed. `pao triggers list` shows a manual or call template's schedule after its kind, such as `call, daily 07:30`. `daily` and `weekly` follow the node's clock, so a firing stays at its time of day across a change to or from summer time. `weekly` names a day by its first three letters, in any case. `every` counts from the last firing.
 - pao checks schedules about once a minute, so a firing may come a minute or two late. Exact-time work belongs to the system's own scheduler. A trigger whose times were missed while pao was down fires once at start, for the latest of them.
 - Every firing makes its task, even while an earlier task of the same trigger is not over; nothing is refused. A trigger's tasks run one at a time, in the order they were made (a higher priority first, as for every task): the next is dispatched once the one before it is done, failed or canceled. A task waiting its turn stays open, and its log says which task it waits for.
 - A task whose one-off asks you a question (an approval, or a menu on its screen put to you) gives up its turn at once, so the trigger's next task goes on. The one-off is kept, waiting in the call that asked: your answer reaches it, and the task carries on beside the next one, without taking the turn back. Its log says it gave the turn up. The question still times out after `gate.ask_timeout`, as every question does. If the one-off holds a read-write folder, from its tags, that the next task's one-off would also need, and one of them may hold it only alone, the next task waits for it and you are told once.
@@ -330,7 +330,7 @@ pao triggers remove weekly-report
 
 ### Templates
 
-A template is a trigger fired by hand that makes a task. In the UI, "Save as template" on a task's page opens a new trigger filled in from that task, fired by hand, and **Ready to start by hand** on the Tasks page lists every such trigger, each with a note box (the payload) and Start, Change and Duplicate. "Duplicate" on a task's page fills in a new task from it, and on a trigger's page fills in a new trigger named after it with `-copy`. Nothing is created or saved until you create or save it.
+A template is a trigger that makes a task. In the UI, "Save as template" on a task's page opens a new template filled in from that task, and the **Templates** tab of the Tasks page lists every template in two groups: **Scheduled**, the ones with a schedule, each a card showing its schedule; and **Unscheduled**, the ones run only by hand or by a call, each on one line with a note box (the payload). Every template has **Run now**, which fires it, as `pao triggers fire` does. A template's edit page has **Add a schedule**, the schedule's fields, and **Remove schedule**, and a template's page shows its schedule with **Edit schedule** and **Remove schedule**: adding or removing one moves the template between the two groups. "Duplicate" on a task's page fills in a new task from it, and on a trigger's page fills in a new trigger named after it with `-copy`. Nothing is created or saved until you create or save it.
 
 ### Reminders
 
@@ -348,7 +348,7 @@ A reminder fires every time it is due, since there is no task to wait on, and it
 
 ### Fired by a call
 
-A trigger of kind `call` is fired by another system calling pao. Setting it prints its key once:
+A trigger of kind `call` is fired by another system calling pao, and may also have a schedule. Setting it prints its key once:
 
 ```
 $ pao triggers set alert.yaml

@@ -33,10 +33,10 @@ var TriggerTools = []string{ToolSetOperatorTrigger, ToolFireTrigger}
 
 type setTriggerInput struct {
 	Name        string   `json:"name" jsonschema:"the trigger's name: lowercase letters, digits, '-' or '_'; a trigger of this name is replaced"`
-	Signal      string   `json:"signal" jsonschema:"time, fired on a schedule, or manual, fired on demand"`
-	Every       string   `json:"every,omitempty" jsonschema:"for a time signal: repeat at this interval, such as 6h, at least 1m"`
-	Daily       string   `json:"daily,omitempty" jsonschema:"for a time signal: once a day at this time, HH:MM, in the node's local time"`
-	Weekly      string   `json:"weekly,omitempty" jsonschema:"for a time signal: once a week on this day at this time, such as Sun 03:00"`
+	Signal      string   `json:"signal" jsonschema:"manual, fired on demand, with an optional schedule (every, daily or weekly) that also fires it on its own; time is accepted too, and needs a schedule"`
+	Every       string   `json:"every,omitempty" jsonschema:"an optional schedule: repeat at this interval, such as 6h, at least 1m"`
+	Daily       string   `json:"daily,omitempty" jsonschema:"an optional schedule: once a day at this time, HH:MM, in the node's local time"`
+	Weekly      string   `json:"weekly,omitempty" jsonschema:"an optional schedule: once a week on this day at this time, such as Sun 03:00"`
 	Notify      string   `json:"notify,omitempty" jsonschema:"a reminder to send the operator in place of a task; leave the task fields out"`
 	Title       string   `json:"title,omitempty" jsonschema:"the title of the task each firing makes"`
 	Description string   `json:"description,omitempty" jsonschema:"what the task is to do"`
@@ -54,7 +54,7 @@ type triggerOutput struct {
 }
 
 type fireTriggerInput struct {
-	Name    string `json:"name" jsonschema:"the name of the operator's manual trigger"`
+	Name    string `json:"name" jsonschema:"the name of the operator's manual or scheduled trigger"`
 	Payload string `json:"payload,omitempty" jsonschema:"text for the task to read, as data after its description; it changes nothing else of the task"`
 }
 
@@ -67,12 +67,12 @@ func (s *Server) addTriggerTools(srv *mcp.Server) {
 	notDestructive := false
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolSetOperatorTrigger,
-		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: a schedule (time) or an on-demand (manual) signal, and the task each firing makes or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin or node management tag and no secret. You cannot make a call trigger or replace one, nor resume, remove or rename a trigger. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted until the operator accepts it, and each task it fires meanwhile is not dispatched until the operator accepts that task.",
+		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: an on-demand (manual) signal, optionally with a schedule, and the task each firing makes or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin or node management tag and no secret. You cannot make a call trigger or replace one, nor resume, remove or rename a trigger. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted until the operator accepts it, and each task it fires meanwhile is not dispatched until the operator accepts that task.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.setOperatorTrigger)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolFireTrigger,
-		Description: "Only for an agent carrying a task-admin or node management tag: ask to fire the operator's manual trigger now, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A firing always makes its task; a trigger's tasks run one at a time, in the order made. You cannot fire a task carrying a node management tag. Every permitted firing goes to the gate; an unanswered question refuses it.",
+		Description: "Only for an agent carrying a task-admin or node management tag: ask to fire the operator's manual or scheduled trigger now, any but one fired by a call with its key, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A firing always makes its task; a trigger's tasks run one at a time, in the order made. You cannot fire a task carrying a node management tag. Every permitted firing goes to the gate; an unanswered question refuses it.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.fireTrigger)
 }

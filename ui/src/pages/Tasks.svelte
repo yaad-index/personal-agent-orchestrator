@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, retryTask, dismissTask, bundles, fences, type Task, type Trigger } from "../lib/api";
   import { terminal, warns, needsAttention, retryable, statusText } from "../lib/tasks";
-  import { whenText } from "../lib/triggers";
+  import { grouped, scheduleText } from "../lib/triggers";
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
 
@@ -14,10 +14,10 @@
   let busy = $state("");
   // the task a by-hand start just made, linked from the notice
   let made = $state("");
-  // a payload for each by-hand start, by trigger name
+  // a payload for each run-now start, by template name
   let payloads = $state<Record<string, string>>({});
   // the tab shown
-  let tab = $state<"tasks" | "drafts" | "schedules" | "ended" | "attention">("tasks");
+  let tab = $state<"tasks" | "drafts" | "templates" | "ended" | "attention">("tasks");
   // the chips' deny and ask marks; the page works without them
   let marks: Map<string, { deny: boolean; ask: boolean }> = $state.raw(new Map());
   onMount(() => {
@@ -38,9 +38,9 @@
   const ended = $derived((all ?? []).filter((t) => terminal(t.status) && !needsAttention(t)).sort(newest));
   const asking = $derived(open.filter(needs));
   const going = $derived(open.filter((t) => !needs(t)));
-  // every trigger only the operator starts, a template or a reminder
-  const byHand = $derived((starters ?? []).filter((t) => t.signal.kind === "manual"));
-  const byThemselves = $derived((starters ?? []).filter((t) => t.signal.kind !== "manual"));
+  // one kind of template, each run now by hand, by an outside call where it
+  // has a key, and on its schedule where it has one: grouped by the schedule
+  const groups = $derived(grouped(starters ?? []));
 
   // the tasks and the triggers load on their own: one failing shows its
   // error and leaves the other in place, never a page that waits forever
@@ -56,7 +56,7 @@
         .catch(failed("tasks", () => (all ??= []))),
       triggers()
         .then((t) => (starters = t))
-        .catch(failed("schedules", () => (starters ??= []))),
+        .catch(failed("templates", () => (starters ??= []))),
     ]);
   }
 
@@ -83,7 +83,7 @@
       const task = await fireTrigger(t.name, payloads[t.name] ?? "");
       payloads[t.name] = "";
       made = task.id ?? "";
-      return t.notify ? "The reminder was sent." : `Started ${t.task?.title ?? t.name}.`;
+      return t.notify ? "The reminder was sent." : `Ran ${t.task?.title ?? t.name} now.`;
     });
 
   const promote = (t: Task) =>
@@ -155,7 +155,7 @@
       <h1 class="text-2xl font-bold tracking-tight">Tasks</h1>
       <div class="mt-2 flex flex-wrap gap-2">
         <a class="d-btn d-btn-primary d-btn-sm" href="#/tasks/new">New task</a>
-        <a class="d-btn d-btn-outline d-btn-sm" href="#/triggers/new">New schedule</a>
+        <a class="d-btn d-btn-outline d-btn-sm" href="#/triggers/new">New template</a>
         <button class="d-btn d-btn-ghost d-btn-sm" onclick={() => ((error = ""), load())}>Refresh</button>
       </div>
     </div>
@@ -165,7 +165,7 @@
       {/if}
       <button role="tab" class={["d-tab", tab === "tasks" && "d-tab-active"]} aria-selected={tab === "tasks"} onclick={() => (tab = "tasks")}>Open <span class="ms-1 opacity-60">{open.length}</span></button>
       <button role="tab" class={["d-tab", tab === "drafts" && "d-tab-active"]} aria-selected={tab === "drafts"} onclick={() => (tab = "drafts")}>Drafts <span class="ms-1 opacity-60">{drafts.length}</span></button>
-      <button role="tab" class={["d-tab", tab === "schedules" && "d-tab-active"]} aria-selected={tab === "schedules"} onclick={() => (tab = "schedules")}>Schedules <span class="ms-1 opacity-60">{(starters ?? []).length}</span></button>
+      <button role="tab" class={["d-tab", tab === "templates" && "d-tab-active"]} aria-selected={tab === "templates"} onclick={() => (tab = "templates")}>Templates <span class="ms-1 opacity-60">{(starters ?? []).length}</span></button>
       <button role="tab" class={["d-tab", tab === "ended" && "d-tab-active"]} aria-selected={tab === "ended"} onclick={() => (tab = "ended")}>Ended <span class="ms-1 opacity-60">{ended.length}</span></button>
     </div>
   </div>
@@ -234,50 +234,72 @@
         {/each}
       </ul>
     {/if}
-  {:else if tab === "schedules"}
-    <h2 class="text-sm font-semibold">On their own</h2>
-    {#if byThemselves.length === 0}
-      <p class="text-sm opacity-70">Nothing starts by itself.</p>
-    {:else}
-      <ul class="flex flex-col gap-1.5">
-        {#each byThemselves as t (t.name)}
-          <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
-            <span class="d-badge d-badge-sm d-badge-ghost">{whenText(t.signal)}</span>
-            <a class="wrap-any min-w-0 font-medium hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? (t.notify ? `Reminder: ${t.notify}` : t.name)}</a>
-            {@render chips(t.task?.tags ?? [])}
-            {#if t.unaccepted}<a class="d-badge d-badge-sm d-badge-warning" href={triggerHref(t.name)} title="Set up by an agent: what it starts asks you until you accept it">not accepted</a>{/if}
-            {#if t.state === "paused"}<span class="d-badge d-badge-sm d-badge-warning">paused</span>{/if}
-            <span class="text-xs opacity-60">{t.fired ? `last ${when(t.fired)}` : "never yet"}</span>
-            <span class="ms-auto flex gap-1">
-              {#if t.state === "paused"}<button class="d-btn d-btn-xs d-btn-outline" disabled={!!busy} onclick={() => resume(t)}>{busy === "resume" + t.name ? "Resuming…" : "Resume"}</button>{/if}
-              <a class="d-btn d-btn-xs d-btn-ghost" href={triggerHref(t.name) + "/edit"}>Edit</a>
-            </span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    <h2 class="mt-2 text-sm font-semibold">By hand</h2>
-    {#if byHand.length === 0}
-      <p class="text-sm opacity-70">None saved. Save one from a task's page with "Save as template".</p>
-    {:else}
-      <ul class="flex flex-col gap-1.5">
-        {#each byHand as t (t.name)}
-          <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
-            <a class="wrap-any min-w-0 font-medium hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? (t.notify ? `Reminder: ${t.notify}` : t.name)}</a>
-            {@render chips(t.task?.tags ?? [])}
-            {#if t.unaccepted}<span class="d-badge d-badge-sm d-badge-warning">not accepted</span>{/if}
-            {#if t.state === "paused"}<span class="d-badge d-badge-sm d-badge-warning">paused</span>{/if}
-            <span class="ms-auto flex flex-wrap items-center gap-1">
-              {#if !t.notify}<input class="d-input d-input-xs w-40" aria-label={"Note for " + t.name} placeholder="note (optional)" bind:value={payloads[t.name]} />{/if}
-              {#if t.state === "paused"}<button class="d-btn d-btn-xs d-btn-outline" disabled={!!busy} onclick={() => resume(t)}>{busy === "resume" + t.name ? "Resuming…" : "Resume"}</button>{/if}
-              <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy || t.state === "paused"} onclick={() => start(t)}>{busy === "fire" + t.name ? "Starting…" : "Start"}</button>
-              <a class="d-btn d-btn-xs d-btn-ghost" href={triggerHref(t.name) + "/edit"}>Edit</a>
-              <a class="d-btn d-btn-xs d-btn-ghost" href={"#/triggers/new?copy=" + encodeURIComponent(t.name)}>Copy</a>
-            </span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
+  {:else if tab === "templates"}
+    <p class="max-w-3xl text-sm opacity-70">One kind of template, started three ways: <strong>Run now</strong> by hand, any time; by another system calling pao with its key, where it has one; and on its schedule, where it has one. Adding or removing a schedule moves a template between the two groups below.</p>
+
+    <section class="flex flex-col gap-3 rounded-box border-2 border-info/40 bg-info/5 p-4" aria-labelledby="scheduled-heading">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="scheduled-heading" class="text-lg font-semibold">Scheduled <span class="ms-1 text-sm font-normal opacity-60">{groups.scheduled.length}</span></h2>
+        <p class="text-xs opacity-70">Start on their own at their time, and still run by hand or by a call.</p>
+      </div>
+      {#if groups.scheduled.length === 0}
+        <p class="text-sm opacity-70">No template has a schedule. Add one from a template's Edit.</p>
+      {:else}
+        <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {#each groups.scheduled as t (t.name)}
+            <li class="d-card d-card-border bg-base-100 shadow-xs">
+              <div class="d-card-body gap-2 p-4">
+                <div class="flex items-center gap-2 text-info">
+                  <span class="text-base font-bold">{scheduleText(t.signal)}</span>
+                  {#if t.state === "paused"}<span class="d-badge d-badge-sm d-badge-warning ms-auto">paused</span>{/if}
+                </div>
+                <a class="wrap-any min-w-0 font-semibold hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? (t.notify ? `Reminder: ${t.notify}` : t.name)}</a>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {@render chips(t.task?.tags ?? [])}
+                  {#if t.signal.kind === "call"}<span class="d-badge d-badge-sm d-badge-ghost" title="Another system can also start it with its key">outside call</span>{/if}
+                  {#if t.unaccepted}<a class="d-badge d-badge-sm d-badge-warning" href={triggerHref(t.name)} title="Set up by an agent: what it starts asks you until you accept it">not accepted</a>{/if}
+                </div>
+                <div class="text-xs opacity-60">{t.fired ? `last ran ${when(t.fired)}` : "has not run yet"}</div>
+                <div class="flex flex-wrap gap-1">
+                  {#if t.state === "paused"}<button class="d-btn d-btn-xs d-btn-outline" disabled={!!busy} onclick={() => resume(t)}>{busy === "resume" + t.name ? "Resuming…" : "Resume"}</button>{/if}
+                  <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy || t.state === "paused"} onclick={() => start(t)}>{busy === "fire" + t.name ? "Running…" : "Run now"}</button>
+                  <a class="d-btn d-btn-xs d-btn-ghost" href={triggerHref(t.name) + "/edit"}>Edit schedule</a>
+                </div>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <section class="flex flex-col gap-2" aria-labelledby="unscheduled-heading">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="unscheduled-heading" class="text-lg font-semibold">Unscheduled <span class="ms-1 text-sm font-normal opacity-60">{groups.unscheduled.length}</span></h2>
+        <p class="text-xs opacity-70">Run only by hand, or by another system's call with the key.</p>
+      </div>
+      {#if groups.unscheduled.length === 0}
+        <p class="text-sm opacity-70">None. Save one from a task's page with "Save as template", or make a new template.</p>
+      {:else}
+        <ul class="flex flex-col gap-1.5">
+          {#each groups.unscheduled as t (t.name)}
+            <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
+              <a class="wrap-any min-w-0 font-medium hover:underline" href={triggerHref(t.name)}>{t.task?.title ?? (t.notify ? `Reminder: ${t.notify}` : t.name)}</a>
+              {@render chips(t.task?.tags ?? [])}
+              {#if t.signal.kind === "call"}<span class="d-badge d-badge-sm d-badge-ghost" title="Another system can also start it with its key">outside call</span>{/if}
+              {#if t.unaccepted}<a class="d-badge d-badge-sm d-badge-warning" href={triggerHref(t.name)} title="Set up by an agent: what it starts asks you until you accept it">not accepted</a>{/if}
+              {#if t.state === "paused"}<span class="d-badge d-badge-sm d-badge-warning">paused</span>{/if}
+              <span class="ms-auto flex flex-wrap items-center gap-1">
+                {#if !t.notify}<input class="d-input d-input-xs w-40" aria-label={"Note for " + t.name} placeholder="note (optional)" bind:value={payloads[t.name]} />{/if}
+                {#if t.state === "paused"}<button class="d-btn d-btn-xs d-btn-outline" disabled={!!busy} onclick={() => resume(t)}>{busy === "resume" + t.name ? "Resuming…" : "Resume"}</button>{/if}
+                <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy || t.state === "paused"} onclick={() => start(t)}>{busy === "fire" + t.name ? "Running…" : "Run now"}</button>
+                <a class="d-btn d-btn-xs d-btn-ghost" href={triggerHref(t.name) + "/edit"}>Edit</a>
+                <a class="d-btn d-btn-xs d-btn-ghost" href={"#/triggers/new?copy=" + encodeURIComponent(t.name)}>Copy</a>
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
   {:else}
     {#if ended.length === 0}
       <p class="text-sm opacity-70">None yet.</p>
