@@ -68,13 +68,25 @@ type Service struct {
 	// RestartCheck, when set, must pass before a restart: the configuration on
 	// disk would start the node again.
 	RestartCheck func() error
-	// Restarts guards against agents restarting the node in a loop. Nil
-	// refuses every restart.
+	// Restarts guards against agents restarting the node in a loop, an update
+	// counted as the restart it makes. Nil refuses every restart and update.
 	Restarts *RestartGuard
 	// UpstreamHistory remembers where a removed MCP server's name pointed, so
 	// a create under it shows the gate the move (ADR-0138 point 4). Nil
 	// remembers nothing: such a create shows the earlier URL as not known.
 	UpstreamHistory UpstreamHistory
+	// UpdateNode asks the node to stop, install the release u names and start
+	// again, its agents kept running. It keeps u durably before it returns, so
+	// the node that comes back reports the outcome with ReportUpdate; an error
+	// leaves the node as it is. Nil means the node cannot be updated from
+	// inside.
+	UpdateNode func(u PendingUpdate) error
+	// Version is the release the node runs, shown at the gate beside the one
+	// an update is to.
+	Version string
+	// LatestRelease names the newest published release. Nil refuses an update
+	// to "latest".
+	LatestRelease func(ctx context.Context) (string, error)
 }
 
 // Outcome says what an allowed act did.

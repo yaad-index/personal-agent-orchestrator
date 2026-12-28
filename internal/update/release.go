@@ -1,5 +1,6 @@
 // Package update stages and installs a specific pao release (ADR-0137).
-// Authorization and process supervision belong to the caller.
+// Authorization belongs to the caller; Supervisor is the process supervision
+// a node updating its own build runs under.
 package update
 
 import (

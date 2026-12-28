@@ -83,6 +83,20 @@ var mcpUpstreamTools = []mcpUpstreamTool{
 	{nodeadmin.KindRemoveMCPUpstream, config.Remove, "Remove a proxied URL MCP server, and its binding with it. Supply only the name." + mcpUpstreamCommon},
 }
 
+// ToolUpdateNode is an agent's asking to update the node's build (ADR-0137
+// point 4).
+const ToolUpdateNode = nodeadmin.KindUpdate
+
+type updateInput struct {
+	Version string `json:"version" jsonschema:"The pao release tag to install, such as pao-v1.2.3, or latest for the newest published release"`
+}
+
+type updateOutput struct {
+	Updating bool   `json:"updating"`
+	Version  string `json:"version"`
+	Note     string `json:"note"`
+}
+
 func (s *Server) syncNodeTools(o *offer, enabled, root bool) {
 	s.syncMCPUpstreamTools(o, enabled && root)
 	if enabled == o.admin {
@@ -90,8 +104,24 @@ func (s *Server) syncNodeTools(o *offer, enabled, root bool) {
 	}
 	o.admin = enabled
 	if !enabled {
-		o.srv.RemoveTools(ToolRestartNode)
-	} else if s.admin.RestartNode != nil {
+		o.srv.RemoveTools(ToolRestartNode, ToolUpdateNode)
+	}
+	if enabled && s.admin.UpdateNode != nil {
+		mcp.AddTool(o.srv, &mcp.Tool{Name: ToolUpdateNode, Description: "Ask to update the node's build to a pao release: pao downloads that release's binary, verifies its checksum, keeps the running one as a backup, runs the new build's configuration upgrades and starts it, " +
+			"putting the configuration and the backup back and starting the previous build again if the new one fails to migrate or does not come up serving. Every agent, you included, keeps running across it; pao's tools are back once it is up, and pao tells you what came of it then. " +
+			"Name a release tag (pao-vMAJOR.MINOR.PATCH, pao-v0.35.0 or later) or \"latest\", which is looked up first so the gate shows the exact version to be installed. " +
+			"It goes to the node administration gate as its own act, apart from configuration changes and from restart_node. " +
+			"It is refused when the configuration on disk would not start the node, and by the same loop guard as restart_node, which counts it as a restart."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in updateInput) (*mcp.CallToolResult, updateOutput, error) {
+				out, err := s.admin.Update(ctx, subject(req), in.Version)
+				if err != nil {
+					return nil, updateOutput{}, err
+				}
+				version, _ := out.Detail["version"].(string)
+				return nil, updateOutput{Updating: true, Version: version, Note: "the update was allowed and the node is installing it; allowed is not done: pao tells you once it is back whether it now runs " + version + " or rolled back"}, nil
+			})
+	}
+	if enabled && s.admin.RestartNode != nil {
 		mcp.AddTool(o.srv, &mcp.Tool{Name: ToolRestartNode, Description: "Ask to restart the node: pao stops and starts again, and every agent, you included, keeps running across it; pao's tools are back once it is up. " +
 			"It goes to the node administration gate as its own act, apart from any configuration change, so a change written \"takes effect at next restart\" is applied only by asking for this. " +
 			"It is refused when the configuration on disk would not start the node, and by a restart-loop guard: not within a few minutes of the last restart an agent asked for, nor more than a few in an hour."},

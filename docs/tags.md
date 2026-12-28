@@ -514,3 +514,60 @@ made in `agent-restarts.json` in the state directory, so the guard holds
 across the restarts themselves. If that file cannot be read or written, an
 agent's restart is refused; remove a damaged one by hand. Your own restarts,
 from the UI or the command line, are not counted or limited.
+
+### Updating the node's build from an agent
+
+An agent carrying either management tier can call `update_node` with a
+release tag, for example `{"version":"pao-v0.35.0"}`, or `{"version":"latest"}`
+for the newest published release. pao downloads that release's binary for this
+machine, verifies it against the release's `SHA256SUMS`, keeps the running
+binary as a backup and puts the new one in its place. It then runs the new
+build's configuration upgrades (`pao config upgrade`, which changes nothing
+when the release needs no migration) and starts it. The process that ran the
+node stays up as its supervisor and keeps the backup until the new build says
+it serves (its listeners are open). If the upgrade fails, or the new build
+stops or does not say it serves within two minutes, it is stopped, the
+configuration file (where it points, when it is a symbolic link) and the
+backup are put back, and the previous build is
+started in its place. Every agent keeps running across it, the one asking
+included.
+
+An update goes to the gate as `pao.node_admin.update_node`, showing the version
+to install beside the one running; `latest` is looked up first, so the gate
+names the exact release. It is its own act, apart from configuration changes
+and from `restart_node`: allowing either of those never allows an update.
+
+Allowing an update authorizes it; it is not done yet. Once the node is back,
+it reports what came of it: done only when the install ran and the node now
+runs the release asked for, failed otherwise, with the reason (a failed
+download or checksum, or a build that failed to migrate or to serve and was
+rolled back).
+The asking agent is told, and so are you when the update failed or when no
+operator answered for it. The pending update is kept in `node-update.json` in
+the state directory until it is reported.
+
+An update is refused before the gate, and checked again once allowed, as a
+restart is: when the configuration on disk would not start the node, and by
+the restart-loop guard, which counts an update as the restart it makes. It is
+also refused for a tag that is not a pao release, for a platform no release is
+built for, for the version already running, and for a release older than
+`pao-v0.35.0`, the first that serves under the supervisor and reports an update
+it was installed by.
+
+The supervisor stays up, as the parent of the node, for as long as the node
+runs: it passes `SIGINT` and `SIGTERM` on and exits with the node's status, so
+a service manager sees the node as before. A stop it passes on is final: a
+restart or update the node was handing back as the stop came is dropped. A
+later restart or update of that node is handed back to the same supervisor,
+which makes it, so there is only ever one supervisor and one node, however many
+updates follow. It reads a handed-back update from the state directory of the
+node that kept it, even when a restart moved the node to another one. The
+outcome is likewise written to the state directory of the build that comes up,
+and the record in the old one is removed, so an update whose restart moves the
+state directory is still reported once. An update that fails before any build
+starts (its download, say) starts the build in place under the supervisor
+before the outcome is written, so it too lands where that build reads it. Two
+state directory paths that reach the same directory, through a symbolic link,
+say, are one record, which is kept. A migration an update runs may
+change only the configuration file; one that changes more is a command you run
+by hand, as `pao config migrate-profiles` is.
