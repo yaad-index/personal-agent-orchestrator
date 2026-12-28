@@ -40,6 +40,10 @@ var nodeTools = []nodeTool{
 	{"remove_tag", config.Remove, config.EditTag, "Remove an existing tag. Removing node, mode or groups requires node-root. Supply only the name."},
 }
 
+type readTagInput struct {
+	Name string `json:"name,omitempty" jsonschema:"Tag to read. Omit to list all defined tags."`
+}
+
 type nodeInput struct {
 	Name string `json:"name" jsonschema:"Target name, or person/channel for channel tools"`
 	YAML string `json:"yaml,omitempty" jsonschema:"YAML mapping for the selected operation. Omit for removal."`
@@ -104,7 +108,13 @@ func (s *Server) syncNodeTools(o *offer, enabled, root bool) {
 	}
 	o.admin = enabled
 	if !enabled {
-		o.srv.RemoveTools(ToolRestartNode, ToolUpdateNode)
+		o.srv.RemoveTools(ToolRestartNode, ToolUpdateNode, nodeadmin.KindReadTag)
+	} else if s.admin.Store != nil {
+		mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindReadTag, Description: "List defined tag names or supply name to read one complete YAML bundle for edit_tag. Reads the saved configuration through the node administration gate. Secret bindings are listed separately by name only.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+			func(ctx context.Context, req *mcp.CallToolRequest, in readTagInput) (*mcp.CallToolResult, config.TagRead, error) {
+				result, err := s.admin.ReadTag(ctx, subject(req), in.Name)
+				return nil, result, err
+			})
 	}
 	if enabled && s.admin.UpdateNode != nil {
 		mcp.AddTool(o.srv, &mcp.Tool{Name: ToolUpdateNode, Description: "Ask to update the node's build to a pao release: pao downloads that release's binary, verifies its checksum, keeps the running one as a backup, runs the new build's configuration upgrades and starts it, " +
