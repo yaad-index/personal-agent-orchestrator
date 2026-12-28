@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -192,4 +193,47 @@ func (s *Store) proposeProfile(e *profileEdit) (*Proposal, error) {
 		profilePath: path, profileExists: exists, profileBefore: old,
 		Changes: []Changed{{Where: path, Before: old, After: e.text}},
 	}, nil
+}
+
+// TagRead holds either the defined names or one editable bundle and the
+// names of secrets bound to it outside the bundle.
+type TagRead struct {
+	Tags    []string `json:"tags,omitzero"`
+	Name    string   `json:"name,omitempty"`
+	YAML    string   `json:"yaml,omitempty"`
+	Secrets []string `json:"secrets,omitempty"`
+}
+
+// ReadTag reads the file EditTag edits, including changes awaiting restart.
+// Decode before resolving paths or loading credentials. Only the typed bundle
+// is serialized, so comments and secret sources never travel with it.
+func (s *Store) ReadTag(name string) (TagRead, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var o Orchestrator
+	if err := decodeFile(s.path, &o); err != nil {
+		// A decoder error can quote unrelated configuration.
+		return TagRead{}, errors.New("cannot read tag definitions from configuration")
+	}
+	if name == "" {
+		names := slices.AppendSeq(make([]string, 0, len(o.Tags)), maps.Keys(o.Tags))
+		slices.Sort(names)
+		return TagRead{Tags: names}, nil
+	}
+	b, ok := o.Tags[name]
+	if !ok {
+		return TagRead{}, fmt.Errorf("unknown tag %q", name)
+	}
+	data, err := yaml.Marshal(b)
+	if err != nil {
+		return TagRead{}, errors.New("cannot encode tag definition")
+	}
+	result := TagRead{Name: name, YAML: string(data)}
+	for _, secret := range o.Secrets {
+		if slices.Contains(secret.Tags, name) {
+			result.Secrets = append(result.Secrets, secret.Name)
+		}
+	}
+	slices.Sort(result.Secrets)
+	return result, nil
 }

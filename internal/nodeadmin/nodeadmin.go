@@ -426,3 +426,28 @@ func orNone(s string) string {
 	}
 	return strings.TrimRight(s, "\n")
 }
+
+// KindReadTag gates both listing defined tags and reading a named bundle.
+const KindReadTag = "read_tag"
+
+// ReadTag asks for the read before looking up the name. Only the requested
+// scope goes into the gate and audit log.
+func (s *Service) ReadTag(ctx context.Context, who access.Subject, name string) (config.TagRead, error) {
+	if s.Store == nil {
+		return config.TagRead{}, errors.New("tag store unavailable")
+	}
+	detail := map[string]any{"list": name == ""}
+	if name != "" {
+		if err := config.CheckTagName(name); err != nil {
+			return config.TagRead{}, err
+		}
+		detail["name"] = name
+	}
+	out, err := s.Act(ctx, who, KindReadTag, detail)
+	if err != nil {
+		return config.TagRead{}, err
+	}
+	result, err := s.Store.ReadTag(name)
+	s.Finish(ctx, who, out, err)
+	return result, err
+}

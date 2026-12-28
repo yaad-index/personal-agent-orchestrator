@@ -7,8 +7,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -287,4 +289,93 @@ func TestMCPUpstreamToolsAreOfferedOnlyAtNodeRoot(t *testing.T) {
 	failed, msg := toolText(t, root, nodeadmin.KindCreateMCPUpstream, map[string]any{"name": "shell", "yaml": "command: [sh]\n"})
 	require.True(t, failed)
 	assert.Contains(t, msg, "command")
+}
+
+func TestReadTag(t *testing.T) {
+	url, dir, _, g := nodeToolServer(t)
+	admin, root := connect(t, url, "a"), connect(t, url, "r")
+	for _, token := range []string{"b", "o"} {
+		assert.NotContains(t, listed(t, connect(t, url, token)), "read_tag")
+	}
+	path := filepath.Join(dir, "pao.yaml")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	t.Setenv("TEST_SECRET_SOURCE", "never-return-this")
+	data = append(data, []byte(`  review:
+    env: {STYLE: concise}
+    skills: [proofread]
+    mode: ask
+    tools: [exec]
+    mounts: [{folder: /work, mode: ro}]
+    ssh: [example.invalid]
+secrets:
+  - {name: key, env: TEST_SECRET_SOURCE, tags: [review]}
+  - {name: other, file: private-file, tags: [keys]}
+`)...)
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	names := structured[config.TagRead](t, admin, "read_tag", map[string]any{})
+	assert.Equal(t, []string{"keys", "review", "upkeep"}, names.Tags)
+	assert.Empty(t, names.YAML)
+	args := map[string]any{"name": "review"}
+	for _, client := range []*mcp.ClientSession{admin, root} {
+		out := structured[config.TagRead](t, client, "read_tag", args)
+		assert.Equal(t, "review", out.Name)
+		assert.Equal(t, []string{"key"}, out.Secrets)
+		var b config.Bundle
+		require.NoError(t, yaml.Unmarshal([]byte(out.YAML), &b))
+		assert.Equal(t, "concise", b.Env["STYLE"])
+		assert.Equal(t, []string{"proofread"}, b.Skills)
+		assert.Equal(t, "ask", string(b.Mode))
+		assert.Equal(t, []string{"exec"}, b.Tools)
+		assert.Equal(t, []string{"example.invalid"}, b.SSH)
+		require.Len(t, b.Mounts, 1)
+		assert.Equal(t, "/work", b.Mounts[0].Folder)
+		failed, text := toolText(t, client, "read_tag", args)
+		require.False(t, failed)
+		for _, hidden := range []string{"never-return-this", "TEST_SECRET_SOURCE", "private-file", "other"} {
+			assert.NotContains(t, text, hidden)
+		}
+	}
+	failed, msg := toolText(t, admin, "read_tag", map[string]any{"name": "missing"})
+	require.True(t, failed)
+	assert.Contains(t, msg, "unknown tag")
+	for _, q := range g.questions() {
+		assert.Equal(t, "pao.node_admin.read_tag", q.Tool)
+	}
+	require.Len(t, g.questions(), 6)
+	g.mu.Lock()
+	g.allow = false
+	g.mu.Unlock()
+	failed, msg = toolText(t, admin, "read_tag", args)
+	require.True(t, failed)
+	assert.NotContains(t, msg, "proofread")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, data, after)
+}
+
+func TestReadTagForEdit(t *testing.T) {
+	url, _, live, _ := nodeToolServer(t)
+	admin := connect(t, url, "a")
+	args := map[string]any{"name": "draft", "yaml": "skills: [review]\nenv: {STYLE: concise}"}
+	failed, msg := toolText(t, admin, "create_tag", args)
+	require.False(t, failed, msg)
+	out := structured[config.TagRead](t, admin, "read_tag", map[string]any{"name": "draft"})
+	args["yaml"] = strings.Replace(out.YAML, "concise", "full", 1)
+	failed, msg = toolText(t, admin, "edit_tag", args)
+	require.False(t, failed, msg)
+	b := live.Orchestrator().Tags["draft"]
+	assert.Equal(t, "full", b.Env["STYLE"])
+	assert.Equal(t, []string{"review"}, b.Skills)
+}
+
+func TestReadTagDoesNotEchoInvalidConfiguration(t *testing.T) {
+	url, dir, _, _ := nodeToolServer(t)
+	admin := connect(t, url, "a")
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("secrets: private-content\n"), 0600))
+	failed, msg := toolText(t, admin, "read_tag", map[string]any{})
+	require.True(t, failed)
+	assert.Contains(t, msg, "cannot read tag definitions")
+	assert.NotContains(t, msg, "private-content")
 }
