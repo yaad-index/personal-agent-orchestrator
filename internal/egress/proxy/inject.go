@@ -12,13 +12,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 )
 
 // injector proxies the agent's requests for host on to the real host, with
-// the secret whose placeholder a request carries filled into its headers.
+// the secret whose placeholder a request carries filled into its headers and URL path.
 // Each request's value is resolved for it alone, put in only if the agent
 // carries one of the secret's tags at that moment, and overwritten once the
 // response is passed on (ADR-0109).
@@ -31,7 +32,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 		DisableCompression: true,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if foreign(req.Header, r, host) {
+		if foreign(req, r, host) {
 			d.log().Warn("egress: refused another host's placeholder", "agent", r.agent, "host", host)
 			http.Error(w, "this placeholder is not for this host", http.StatusForbidden)
 			return
@@ -39,7 +40,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 		var pairs []pair
 		done := map[string]bool{}
 		for _, held := range r.inject[host] {
-			if done[held.placeholder] || !carries(req.Header, held.placeholder) {
+			if done[held.placeholder] || !carries(req, held.placeholder) {
 				continue
 			}
 			done[held.placeholder] = true
@@ -63,11 +64,28 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 			pairs = append(pairs, pair{value: value, placeholder: []byte(ru.placeholder), secret: ru.secret})
 		}
 		defer clearPairs(pairs)
+		// Only path substitutions add a second possible spelling of an echo.
+		// Account for each secret once, even when both placements are used.
+		var pathPairs []pathPair
+		var escaped []pair
+		for _, p := range pairs {
+			if !strings.Contains(req.URL.Path, string(p.placeholder)) {
+				continue
+			}
+			wire := url.PathEscape(string(p.value))
+			pathPairs = append(pathPairs, pathPair{p, wire})
+			if wire != string(p.value) {
+				escaped = append(escaped, pair{value: []byte(wire), placeholder: p.placeholder})
+			}
+		}
+		defer clearPairs(escaped)
+		echoes := append(escaped, pairs...)
 		rp := &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.Out.URL.Scheme = "https"
 				pr.Out.URL.Host = host
 				pr.Out.Host = host
+				fillPath(pr.Out.URL, pathPairs)
 				for _, p := range pairs {
 					fill(pr.Out.Header, p)
 				}
@@ -81,14 +99,19 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 						d.Answered(r.agent, p.secret, host, resp.StatusCode)
 					}
 				}
-				return scrub(resp, pairs)
+				return scrub(resp, echoes)
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 				if errors.Is(err, errBlocked) {
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}
-				d.log().Warn("egress: upstream failed", "agent", r.agent, "host", host, "err", err)
+				// Transport errors can include the outgoing request target.
+				if len(pathPairs) > 0 {
+					d.log().Warn("egress: upstream failed", "agent", r.agent, "host", host)
+				} else {
+					d.log().Warn("egress: upstream failed", "agent", r.agent, "host", host, "err", err)
+				}
 				w.WriteHeader(http.StatusBadGateway)
 			},
 			ErrorLog: discardLog,
@@ -142,10 +165,13 @@ func (d *Driver) mayResolve(agent string, ru *rule) bool {
 	return slices.ContainsFunc(ru.tags, func(t string) bool { return slices.Contains(have, t) })
 }
 
-// carries reports whether a header carries ph, as it is or in a Basic
+// carries reports whether the decoded path or a header carries ph, as it is or in a Basic
 // authorization's decoded user:password.
-func carries(h http.Header, ph string) bool {
-	for _, vs := range h {
+func carries(req *http.Request, ph string) bool {
+	if strings.Contains(req.URL.Path, ph) {
+		return true
+	}
+	for _, vs := range req.Header {
 		for _, v := range vs {
 			dec, _ := basic(v)
 			if strings.Contains(v, ph) || strings.Contains(dec, ph) {
@@ -162,9 +188,53 @@ func clearPairs(pairs []pair) {
 	}
 }
 
+type pathPair struct {
+	pair
+	wire string
+}
+
+// fillPath matches the decoded path but copies the original wire spelling
+// outside each match. In particular an encoded slash must stay encoded.
+// Only original input is scanned, never text inserted from a secret.
+func fillPath(u *url.URL, pairs []pathPair) {
+	if len(pairs) == 0 {
+		return
+	}
+	path, raw := u.Path, u.EscapedPath()
+	var decoded, encoded strings.Builder
+	for len(path) > 0 {
+		n := 1
+		var replacement *pathPair
+		for i := range pairs {
+			if strings.HasPrefix(path, string(pairs[i].placeholder)) {
+				replacement = &pairs[i]
+				n = len(replacement.placeholder)
+				break
+			}
+		}
+		// Each decoded byte consumes one literal byte or one %XX escape.
+		end := 0
+		for range n {
+			if raw[end] == '%' {
+				end += 3
+			} else {
+				end++
+			}
+		}
+		if replacement != nil {
+			decoded.Write(replacement.value)
+			encoded.WriteString(replacement.wire)
+		} else {
+			decoded.WriteByte(path[0])
+			encoded.WriteString(raw[:end])
+		}
+		path, raw = path[n:], raw[end:]
+	}
+	u.Path, u.RawPath = decoded.String(), encoded.String()
+}
+
 // fill replaces the pair's placeholder with its value in every header, and in
-// a Basic authorization's decoded user:password. Only headers are filled: a
-// placeholder in the URL or the body goes out as it is.
+// a Basic authorization's decoded user:password. The query and body are left alone.
 func fill(h http.Header, p pair) {
 	ph := string(p.placeholder)
 	for k, vs := range h {
@@ -182,11 +252,11 @@ func fill(h http.Header, p pair) {
 	}
 }
 
-// foreign reports whether a header carries a placeholder that no secret for
+// foreign reports whether a path or header carries a placeholder that no secret for
 // host is given by.
-func foreign(h http.Header, r *run, host string) bool {
+func foreign(req *http.Request, r *run, host string) bool {
 	for _, ru := range r.rules {
-		if !slices.Contains(ru.hosts, host) && carries(h, ru.placeholder) &&
+		if !slices.Contains(ru.hosts, host) && carries(req, ru.placeholder) &&
 			!slices.ContainsFunc(r.inject[host], func(o *rule) bool { return o.placeholder == ru.placeholder }) {
 			return true
 		}

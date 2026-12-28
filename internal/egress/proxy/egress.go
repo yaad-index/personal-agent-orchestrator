@@ -5,9 +5,8 @@
 //
 // The agent holds only a placeholder. The proxy resolves the real value
 // through the Secrets plane, keeps it in memory, and puts it into a request
-// header on the way out; an echo of the value in a response is put back to the
-// placeholder before the agent reads it. Nothing the proxy logs carries a
-// header: a decision is logged by host only.
+// header or URL path on the way out. Echoes are replaced with the placeholder
+// before the agent reads them. Decisions are logged by host only.
 //
 // The proxy is a boundary only if it is the agent's only way out. This
 // package serves each agent on a Unix socket; making that socket the only
