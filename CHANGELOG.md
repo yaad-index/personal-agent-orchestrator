@@ -5,6 +5,15 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.35.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.34.1...pao-v0.35.0) (2026-12-28)
+
+
+### Features
+
+* **config:** reserve operator-marked credentials for MCP bindings ([#951](https://github.com/yaad-index/personal-agent-orchestrator/issues/951)) ([3bd75d8](https://github.com/yaad-index/personal-agent-orchestrator/commit/3bd75d801f451ee847dd8a6da789b5a53443eb0d))
+* **nodeadmin:** gated update_node tool to update the node's build ([#948](https://github.com/yaad-index/personal-agent-orchestrator/issues/948)) ([fa5d360](https://github.com/yaad-index/personal-agent-orchestrator/commit/fa5d3604252f269efb11394883d843185b5de853))
+* **nodeadmin:** let node-root manage proxied URL MCP servers ([#953](https://github.com/yaad-index/personal-agent-orchestrator/issues/953)) ([f59ca49](https://github.com/yaad-index/personal-agent-orchestrator/commit/f59ca499003c3abb77d04ac5339890286201d550))
+
 ## [0.34.1](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.34.0...pao-v0.34.1) (2026-12-27)
 
 
