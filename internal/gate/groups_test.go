@@ -220,3 +220,48 @@ func mustAction(t *testing.T, r Request) action.Action {
 	require.NoError(t, err)
 	return a
 }
+
+func TestANodeAdminReadIsGreenAndRunsUnasked(t *testing.T) {
+	const read = "pao.node_admin.read_tag"
+	for _, m := range []core.Mode{core.ModeAsk, core.ModeAuto, core.ModeSkip, core.ModePlan} {
+		g, judge, asker := moded(t, "", &m)
+		require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: read, Risk: RiskRead}))
+		for _, input := range []string{`{"kind":"read_tag","list":true}`, `{"kind":"read_tag","name":"a"}`, `{"kind":"read_tag","name":"b"}`} {
+			got, _ := levelOf(t, g, req(read, input))
+			assert.Equal(t, Green, got, "a read is not a change: %s under %s", input, m)
+			d := g.Decide(context.Background(), req(read, input))
+			assert.True(t, d.Allow, "%s under %s: %+v", input, m, d)
+		}
+		assert.Empty(t, asker.asked(), m)
+		assert.Zero(t, judge.calls, m)
+		// the change acts under the same pattern stay yellow
+		got, _ := levelOf(t, g, req("pao.node_admin.edit_tag", `{}`))
+		assert.Equal(t, Yellow, got, m)
+	}
+}
+
+func TestANodeAdminActWithNoReadRuleStaysYellow(t *testing.T) {
+	m := core.ModeAuto
+	g, _, _ := moded(t, "", &m)
+	got, _ := levelOf(t, g, req("pao.node_admin.read_tag", `{}`))
+	assert.Equal(t, Yellow, got, "only the policy's read makes it a read")
+	require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: "pao.node_admin.edit_tag", Risk: RiskShared}))
+	got, _ = levelOf(t, g, req("pao.node_admin.edit_tag", `{}`))
+	assert.Equal(t, Yellow, got, "a risk other than read leaves the pattern in force")
+}
+
+func TestAGroupNamingANodeAdminReadInFullStillRaisesIt(t *testing.T) {
+	const read = "pao.node_admin.read_tag"
+	m := core.ModeAuto
+	g, _, _ := moded(t, "", &m)
+	require.NoError(t, g.Policy.SetBuiltin(Rule{Tool: read, Risk: RiskRead}))
+	g.Groups = WithGroups([]Group{{Name: "tag-reads", Level: Yellow, Description: "reads tags", Tools: []string{read}}})
+	got, in := levelOf(t, g, req(read, `{}`))
+	assert.Equal(t, Yellow, got)
+	assert.Empty(t, in)
+	g.Groups = WithGroups([]Group{{Name: "secret-tag", Level: Red, Matches: []Match{{Tool: read, Input: `"name":"keys"`}}}})
+	got, _ = levelOf(t, g, req(read, `{"name":"keys"}`))
+	assert.Equal(t, Red, got, "a match on the input still names it")
+	got, _ = levelOf(t, g, req(read, `{"name":"other"}`))
+	assert.Equal(t, Green, got)
+}

@@ -6,6 +6,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 )
 
@@ -90,6 +91,23 @@ var mcpUpstreamTools = []mcpUpstreamTool{
 // ToolUpdateNode is an agent's asking to update the node's build (ADR-0137
 // point 4).
 const ToolUpdateNode = nodeadmin.KindUpdate
+
+// nodeAdminReads are the node-admin tools that only read the node's
+// configuration, each offered with ReadOnlyHint set. A read is not a change
+// to the node (ADR-0137 point 3 levels the changes), so each is read as a read
+// at the gate: the node-admin danger group's pattern passes over it, and it
+// runs unasked as any read does (ADR-0090).
+var nodeAdminReads = []string{nodeadmin.KindReadTag}
+
+// NodeAdminReadRules are the builtin gate rules reading each node-admin read
+// act as a read.
+func NodeAdminReadRules() []gate.Rule {
+	rules := make([]gate.Rule, 0, len(nodeAdminReads))
+	for _, kind := range nodeAdminReads {
+		rules = append(rules, gate.Rule{Tool: nodeadmin.Action(config.NodeAdmin, kind), Risk: gate.RiskRead})
+	}
+	return rules
+}
 
 type updateInput struct {
 	Version string `json:"version" jsonschema:"The pao release tag to install, such as pao-v1.2.3, or latest for the newest published release"`

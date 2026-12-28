@@ -290,3 +290,26 @@ func mustLoad(t *testing.T, pao string) *config.Config {
 	require.NoError(t, err)
 	return cfg
 }
+
+func TestAReadAllowedUnaskedIsLoggedButNotToldToTheOperator(t *testing.T) {
+	f := newFixture(t)
+	f.gate.d = gate.Decision{Allow: true, Via: "rule", Reason: "read actions are allowed"}
+	for _, name := range []string{"", "upkeep"} {
+		_, err := f.svc.ReadTag(context.Background(), access.Agent("admin"), name)
+		require.NoError(t, err, name)
+	}
+	_, err := f.svc.ReadTag(context.Background(), access.Agent("admin"), "missing")
+	require.Error(t, err)
+	assert.Empty(t, f.warns, "a read changes nothing, so the operator is not told of it")
+	require.Len(t, f.gate.reqs, 3)
+	for _, r := range f.gate.reqs {
+		assert.Equal(t, "pao.node_admin.read_tag", r.Tool)
+	}
+	assert.Contains(t, f.log.String(), "node act done")
+	assert.Contains(t, f.log.String(), "node act failed")
+
+	// an act that is not a read, let through unasked, is still told
+	_, err = f.svc.Act(context.Background(), access.Agent("admin"), "restart_node", nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, f.warns)
+}

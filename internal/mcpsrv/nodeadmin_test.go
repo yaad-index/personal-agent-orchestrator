@@ -14,6 +14,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
@@ -378,4 +379,24 @@ func TestReadTagDoesNotEchoInvalidConfiguration(t *testing.T) {
 	require.True(t, failed)
 	assert.Contains(t, msg, "cannot read tag definitions")
 	assert.NotContains(t, msg, "private-content")
+}
+
+// Every node-admin tool offered as read-only is read as a read at the gate,
+// and no change act is: the read rules follow the tools' ReadOnlyHint.
+func TestNodeAdminReadOnlyToolsAreReadsAtTheGate(t *testing.T) {
+	url, _, _, _ := nodeToolServer(t)
+	p, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"), GateRules(DefaultServerName)...)
+	require.NoError(t, err)
+	tools, plain := listed(t, connect(t, url, "a")), listed(t, connect(t, url, "b"))
+	require.Contains(t, tools, nodeadmin.KindReadTag)
+	checked := 0
+	for name, tool := range tools {
+		if _, everyone := plain[name]; everyone {
+			continue // not a node tool
+		}
+		checked++
+		readOnly := tool.Annotations != nil && tool.Annotations.ReadOnlyHint
+		assert.Equal(t, readOnly, p.Reads(nodeadmin.Action(config.NodeAdmin, name), `{}`), name)
+	}
+	assert.Greater(t, checked, 1)
 }

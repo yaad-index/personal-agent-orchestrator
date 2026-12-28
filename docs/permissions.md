@@ -30,12 +30,13 @@ pao ships these groups:
 | `privilege` | red | `sudo`, `su`, `doas`, `pkexec` |
 | `control-plane` | red | `pao.spawn`, `pao.kill`, `pao.create_operator_task`, `pao.promote_operator_task`, `pao.set_operator_trigger`, `pao.fire_trigger`, `pao.node_admin.set_operator_trigger`, `pao.node_admin.fire_trigger` |
 | `node-root` | red | `pao.node_root.*`: an agent's change to the node's keys (secret entries, access grants, the gate's own settings, remembered allows, proxied MCP servers) or to a setting they protect ([tags.md](tags.md#tags-that-manage-the-node)) |
-| `node-admin` | yellow | `pao.node_admin.*`: an agent's change to the node's configuration, and its restart and update |
+| `node-admin` | yellow | `pao.node_admin.*`: an agent's change to the node's configuration, and its restart and update. A node-admin act that only reads (`read_tag`) is passed over by the pattern and is green |
 | `public-writes` | yellow | nothing as shipped: the node's own tools that post publicly as you go here |
 | `pao-writes` | yellow | `pao.route` and the task tools that create, promote, edit, cancel, comment on, accept or release a task |
 
 Two things are classified outside the groups:
 - Every upstream server's tool is yellow, unless its `risk` in the server's configuration is `read`, which makes it green. Only the node's own `risk` counts, not what the server says of its tool. A group naming the tool decides instead.
+- A node-admin act the policy reads as a read (as shipped, `pao.node_admin.read_tag`, which lists tags or reads one) is green: a group's pattern such as `pao.node_admin.*` passes over it, and only a group naming it in full, or matching its input, raises it. It runs unasked as any read does, and the operator is not told of it; the log still records it.
 - pao's tools on files (`pao.copy_file`, `pao.move_file`, `pao.remove_file`) on a file the agent doesn't own are red, and no setting changes that. They run with pao's reach, outside the agent's confinement. On the agent's own files they run as before.
 
 `gate.groups` changes them. Each group is loaded by its name: a group you write replaces the shipped group of that name, and a new name adds one. Nothing else changes; adding a group never removes another.

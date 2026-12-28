@@ -455,7 +455,8 @@ order, or with `{"name":"review"}` to get that tag’s complete `yaml` mapping.
 The read uses the saved configuration, including changes awaiting restart.
 Literal `env` settings are part of the bundle. The separate `secrets` list
 contains only names bound to this tag. Leave it out of the mapping passed to
-`edit_tag`. Both reads go through the gate as `pao.node_admin.read_tag`.
+`edit_tag`. Both reads go through the gate as `pao.node_admin.read_tag`,
+which is green: it runs unasked as any read does ([permissions.md](permissions.md)).
 
 Pass `name` without a directory or file extension. For create and edit, pass
 `yaml` as a string containing one complete mapping. For example, to create

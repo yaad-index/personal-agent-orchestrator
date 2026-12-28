@@ -113,6 +113,7 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 		{Tool: task.ActionList, Risk: gate.RiskRead},
 		{Tool: task.ActionRead, Risk: gate.RiskRead},
 	}
+	rules = append(rules, NodeAdminReadRules()...)
 	for _, t := range proxied {
 		if t.Risk != "" {
 			rules = append(rules, gate.Rule{Tool: ProxiedAction(t.Name), Risk: t.Risk})
