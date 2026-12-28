@@ -289,6 +289,8 @@ func TestAFailedCommitLeavesTheWriteAndTellsTheOperator(t *testing.T) {
 
 func TestAFolderNotGitSourcedMakesNoCommit(t *testing.T) {
 	f := newFixture(t)
+	// A git repository above the temporary directory is not the folder's.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(f.dir))
 	f.svc.Git = failingGit{}
 	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
 	require.NoError(t, err)

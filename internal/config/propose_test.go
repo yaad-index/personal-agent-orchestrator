@@ -139,12 +139,16 @@ func TestAProposalWritesNothingUntilAppliedAndNotOnceTheFolderMoved(t *testing.T
 
 func TestAGitSourcedFolderIsKnown(t *testing.T) {
 	pao, dir := folderNode(t, nil)
+	// A git repository above the temporary directory is not the folder's.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	s := NewStore(pao, Loader{}, nil)
 	assert.False(t, s.GitSourced())
 	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
 	assert.True(t, s.GitSourced())
 	sub := filepath.Join(dir, "profiles")
 	assert.True(t, InGitTree(sub), "a folder inside the working tree is in it")
+	t.Setenv("GIT_CEILING_DIRECTORIES", dir)
+	assert.False(t, InGitTree(sub), "like git, nothing at or above a ceiling directory is looked at")
 }
 
 func TestNodeTierOfTags(t *testing.T) {

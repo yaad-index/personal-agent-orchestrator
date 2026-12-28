@@ -98,7 +98,41 @@ func TestReadyRefusesAPinnedOrDirtyFolder(t *testing.T) {
 
 func TestAFileInNoWorkingTreeIsLeftOut(t *testing.T) {
 	dir := t.TempDir()
+	// A git repository above the temporary directory is not the file's.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	commit, err := Writes{}.Ready(context.Background(), []string{filepath.Join(dir, "pao.yaml")})
 	require.NoError(t, err)
 	assert.Empty(t, commit)
+}
+
+func TestSyncRetriesThePushOnTheRemoteTheWriteUsed(t *testing.T) {
+	team, clone, f := setup(t)
+	run(t, team, "config", "receive.denyCurrentBranch", "ignore")
+	other := filepath.Join(t.TempDir(), "other.git")
+	run(t, clone, "clone", "-q", "--bare", team, other)
+	start := run(t, other, "rev-parse", "main")
+	run(t, clone, "remote", "rename", "origin", "team")
+	run(t, clone, "remote", "add", "origin", other)
+	run(t, clone, "fetch", "-q", "origin")
+	require.Equal(t, "team", run(t, clone, "config", "branch.main.remote"))
+	good := run(t, clone, "remote", "get-url", "team")
+	run(t, clone, "remote", "set-url", "team", filepath.Join(t.TempDir(), "gone"))
+
+	w := Writes{}
+	ctx := context.Background()
+	files, err := w.Ready(ctx, []string{f.Config})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
+	done, err := w.Commit(ctx, files, "pao: an agent's change")
+	require.NoError(t, err)
+	require.Len(t, done, 1)
+	assert.Equal(t, "team", done[0].Remote)
+	require.Error(t, done[0].PushErr)
+
+	run(t, clone, "remote", "set-url", "team", good)
+	res, err := f.Sync(ctx, "", "")
+	require.NoError(t, err)
+	assert.True(t, res.Pushed)
+	assert.Equal(t, done[0].Commit, run(t, team, "rev-parse", "main"))
+	assert.Equal(t, start, run(t, other, "rev-parse", "main"), "the other remote is left alone")
 }

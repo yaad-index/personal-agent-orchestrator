@@ -15,7 +15,7 @@ import (
 type ConfigSyncCmd struct {
 	NodeFlags
 	Path     string `arg:"" type:"existingfile" help:"Path to the orchestrator config file, in a git working tree."`
-	Remote   string `help:"The remote to fetch." default:"origin"`
+	Remote   string `help:"The remote to fetch. Default: the branch's configured remote, else origin."`
 	Branch   string `help:"The branch to follow. Default: the branch checked out; needed to leave a rollback's pin."`
 	NoReload bool   `name:"no-reload" help:"Move the folder but do not ask the running node to reload."`
 }

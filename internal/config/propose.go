@@ -262,18 +262,25 @@ func redactIndex(b []byte) string {
 func (s *Store) GitSourced() bool { return InGitTree(filepath.Dir(s.path)) }
 
 // InGitTree reports whether dir is inside a git working tree: it, or a
-// directory above it, holds .git.
+// directory above it, holds .git. Like git, it looks no higher than a
+// directory GIT_CEILING_DIRECTORIES names.
 func InGitTree(dir string) bool {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return false
+	}
+	ceilings := map[string]bool{}
+	for _, c := range filepath.SplitList(os.Getenv("GIT_CEILING_DIRECTORIES")) {
+		if filepath.IsAbs(c) {
+			ceilings[filepath.Clean(c)] = true
+		}
 	}
 	for {
 		if _, err := os.Lstat(filepath.Join(abs, ".git")); err == nil {
 			return true
 		}
 		up := filepath.Dir(abs)
-		if up == abs {
+		if up == abs || ceilings[up] {
 			return false
 		}
 		abs = up

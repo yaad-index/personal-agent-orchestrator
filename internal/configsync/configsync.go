@@ -194,16 +194,14 @@ func (f Folder) head(ctx context.Context, top string) (commit, branch string, er
 	return commit, b, nil
 }
 
-// Sync fetches the remote and moves the folder to the tip of branch (the
+// Sync fetches the remote (when empty, the one branch follows, else origin,
+// as for an agent's write) and moves the folder to the tip of branch (the
 // branch checked out when empty), provided that tip validates and the move is a
 // fast-forward. A folder pinned by Rollback names its branch to leave the pin.
 func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error) {
 	top, rel, err := f.root(ctx)
 	if err != nil {
 		return Result{}, err
-	}
-	if remote == "" {
-		remote = "origin"
 	}
 	prev, cur, err := f.head(ctx, top)
 	if err != nil {
@@ -214,6 +212,13 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	}
 	if branch == "" {
 		return Result{}, errors.New("the folder is pinned to a commit by a rollback; name the branch to return to with --branch")
+	}
+	if remote == "" {
+		// The remote an agent's write was pushed to, so a retried push goes
+		// to the same repository and never to another one.
+		if remote = (Writes{Git: f.Git}).remote(ctx, top, branch); remote == "" {
+			return Result{}, fmt.Errorf("branch %s has no remote to sync from; name one with --remote", branch)
+		}
 	}
 	if err := f.clean(ctx, top); err != nil {
 		return Result{}, err
