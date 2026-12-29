@@ -410,7 +410,7 @@ in the live sessions directory across launches for extraction. They
 retain conversation text on disk. Disabling memory archives the sessions
 and database on the next launch and leaves private notes on disk.
 
-Removing the tag unmounts the folder and restarts the agent. Memory
+Removing the tag restarts the agent, and the restarted agent no longer has the folder mounted. Memory
 turns off unless `--enable memories` is set, in which case the agent
 resumes using its private memory. A folder change archives the old sessions and
 native SQLite state privately so the new folder will not receive earlier

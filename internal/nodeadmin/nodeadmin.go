@@ -567,6 +567,35 @@ func orNone(s string) string {
 // KindReadTag gates both listing defined tags and reading a named bundle.
 const KindReadTag = "read_tag"
 
+// KindListMounts is a read of the folders tags mount into agents, the changes
+// waiting for a restart and the leftovers (ADR-0144); KindCleanMounts removes
+// the leftovers.
+const (
+	KindListMounts  = "list_mounts"
+	KindCleanMounts = "clean_mounts"
+)
+
+// ReadMounts asks the gate for a read of the node's mounts. It is a read:
+// logged, but the operator is not told of it. The caller reads them only when
+// this returns no error, and reports with Finish.
+func (s *Service) ReadMounts(ctx context.Context, who access.Subject, agent string) (Outcome, error) {
+	detail := map[string]any{}
+	if agent != "" {
+		detail["agent"] = agent
+	}
+	return s.act(ctx, who, KindListMounts, detail, true)
+}
+
+// CleanMounts asks the gate to remove leftovers, the whole of which it is
+// shown. The caller removes them only when this returns no error, and reports
+// with Finish.
+func (s *Service) CleanMounts(ctx context.Context, who access.Subject, leftovers []string) (Outcome, error) {
+	if len(leftovers) == 0 {
+		return Outcome{}, fmt.Errorf("%w: nothing to clean: every mount belongs to a live agent", ErrInvalid)
+	}
+	return s.act(ctx, who, KindCleanMounts, map[string]any{"remove": strings.Join(leftovers, "; ")}, false)
+}
+
 // ReadTag asks for the read before looking up the name. Only the requested
 // scope goes into the gate and audit log. It is a read: logged, but the
 // operator is not told of it.

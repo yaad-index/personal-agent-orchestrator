@@ -45,7 +45,8 @@ func TestATagAddedThatGivesASecondMemoryFolderIsRefused(t *testing.T) {
 	assert.Equal(t, []string{"m1"}, p.Tags)
 	assert.Empty(t, kept, "nothing written")
 
-	after, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"m2"}, Remove: []string{"m1"}})
+	out, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"m2"}, Remove: []string{"m1"}})
+	after := out.Tags
 	require.NoError(t, err, "one memory folder swapped for another is one")
 	assert.Equal(t, []string{"m2"}, after)
 }

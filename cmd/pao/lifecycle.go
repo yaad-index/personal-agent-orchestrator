@@ -91,12 +91,19 @@ func (c AgentTagsCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	tags, err := cl.ChangeAgentTags(ctx, c.Name, local.TagChangeJSON{Add: c.Add, Remove: c.Remove})
+	out, err := cl.ChangeAgentTags(ctx, c.Name, local.TagChangeJSON{Add: c.Add, Remove: c.Remove})
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "agent %s carries: %s\n", c.Name, tagList(tags))
-	return err
+	if _, err = fmt.Fprintf(w, "agent %s carries: %s\n", c.Name, tagList(out.Tags)); err != nil {
+		return err
+	}
+	for _, m := range out.Mounts {
+		if _, err := fmt.Fprintln(w, m); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // AgentWorkdirCmd prints the path resolved by the running node.

@@ -83,6 +83,7 @@ type Server struct {
 	// logs pauses and resumes the agents' log channels.
 	logs       LogPauser
 	agentTags  AgentTagger
+	mountsView Mounts
 	agentMode  AgentModer
 	remembered RememberedRules
 	fences     FenceRules
@@ -211,6 +212,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerChannelConfig(mux)
 	s.registerLogs(mux)
 	s.registerAgentTags(mux)
+	s.registerMounts(mux)
 	s.registerAgentMode(mux)
 	s.registerRemembered(mux)
 	s.registerFences(mux)

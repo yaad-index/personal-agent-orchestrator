@@ -415,8 +415,8 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 			if memory := e.mounts.memoryOf(p.Tags); memory != "" {
 				e.mounts.memory[p.Name] = memory
 			}
-			if err = e.mounts.apply(&spec, p.Workdir, ms); err != nil {
-				e.mounts.release(p.Name)
+			if err = e.mounts.apply(&spec, p.Name, p.Workdir, e.ledger(), ms); err != nil {
+				e.mounts.releaseMounts(p.Name, e.ledger())
 			}
 		}
 		e.mu.Unlock()
@@ -456,7 +456,7 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 			e.mu.Unlock()
 			if err := writeHeld(filepath.Dir(eg.Socket), h); err != nil {
 				e.mu.Lock()
-				e.mounts.release(p.Name)
+				e.mounts.releaseMounts(p.Name, e.ledger())
 				e.mu.Unlock()
 				_ = e.drv.Close(p.Name)
 				return "", nil, fmt.Errorf("egress: %w", err)
@@ -617,17 +617,6 @@ func (e *Plane) HeldMounts(agent string) ([]config.Mount, string, bool) {
 		return nil, "", false
 	}
 	return slices.Clone(ms), e.mounts.memory[agent], ok
-}
-
-// Retag takes back, at once, the folders a confined agent no longer carries a
-// tag for (ADR-0112 point 6).
-func (e *Plane) Retag(agent string, tags []string) error {
-	if e.mounts == nil {
-		return nil
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.mounts.retag(agent, filepath.Join(e.drv.Dir, agent), tags)
 }
 
 // privateHome never persists the root: startup files and mount points must
@@ -865,7 +854,7 @@ func (e *Plane) Stop(agent string) error {
 	delete(e.pending, agent)
 	delete(e.confined, agent)
 	if e.mounts != nil {
-		e.mounts.release(agent)
+		e.mounts.releaseMounts(agent, e.ledger())
 	}
 	e.mu.Unlock()
 	return e.drv.Close(agent)

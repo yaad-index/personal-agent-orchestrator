@@ -36,6 +36,7 @@ tags:
   A configured agent's tags are read at start, so an edit to its file applies when it is restarted. To change the tags of an agent while it runs, configured or temporary, use `pao agent tags <name> --add <tag> --remove <tag>` (ADR-0068). The change applies from the agent's next call, without a restart:
   - for a configured agent, it is written to the agent's file, held to the same checks as a save from the UI, so a restart keeps it;
   - a task the agent is working that needs a tag it lost is paused, and the operator and the task's owner are told; a configured agent is told to stop and the task is taken back from it, ready for `pao tasks resume`;
+  - a change to the folders the agent's tags mount waits for its next restart, and the command says so, one line per folder ([mount changes and cleanup](#mount-changes-and-cleanup));
   - only the operator's command line and API change tags, and no agent changes its own.
 
   A person carries tags too, kept on their record and changed the same way: `pao identity tags <user> --add <tag> --remove <tag>`.
@@ -383,6 +384,27 @@ Your skills changed (added: water; updated: shelve). The list in CLAUDE.md is cu
 
 A skill's file or description changing counts as updated. Nothing is sent when nothing changed, and an agent starting gets no notice, since its session reads the list fresh. Each problem is told to you once while the agent runs, and again only if it changes, comes back after it was gone, or the agent is started again. A removed skill's file and line are gone, so the agent can't open it again, but what it already read stays in its context until it compacts or restarts.
 
+### Mount changes and cleanup
+
+A running agent's mounts are set when it starts and never change while it runs (ADR-0144). When a tag is given to or taken from a running agent, by `pao agent tags`, the UI or any other route, or a reload or a node tool changes a tag's mounts while agents carrying it run, the mount waits for the agent's next restart. The tag's other grants (tools, skills, access) change at once. You are told one line per folder:
+
+| Change | Message |
+|---|---|
+| Mount added | `Tag <tag> adds <folder> at <at>. <agent> is running, so the folder appears after its next restart.` |
+| Mount removed | `Tag <tag> was removed. <agent> keeps <folder> at <at> until its next restart.` |
+| Mode changed | says which mode the agent keeps until its next restart |
+
+`pao agent tags` and the UI's **Edit tags** print the lines; `pao reload` prints them after its notes, and the operator's notice of a reload or of a node tool's edit carries them. Each is also in pao's log, with the agent. Until a restart applies it, the change shows on the Agents page as **Pending mount changes**, beside the agent's current mounts, and in `pao mounts list`. Any restart applies it: a fresh restart or one that resumes the conversation, since both build the agent's sandbox again. Until then a folder whose tag was taken away stays mounted, and one the agent holds read-write alone stays held.
+
+An agent that is stopped, killed or removed releases every mount: the bind ends with its sandbox, pao lets go of its read-write holds, and the mount points pao made in its home are removed while they are empty. pao records each mount point it makes in `mount-points.json` in its state directory, so it knows them across its own restarts; an empty folder that was already where a mount goes is the agent's and is kept.
+
+| Command | Tool (through the node administration gate) | What it does |
+|---|---|---|
+| `pao mounts list [--agent <name>]` | `list_mounts` | Every mount, with its agent, tags, folder, `at` path and mode; the changes waiting for a restart; and the leftovers no live agent owns. |
+| `pao mounts clean [--yes]` | `clean_mounts` | Removes the leftovers. Shows what it will remove and asks first, unless `--yes`; the tool shows the gate the whole list. Never touches what is in a folder. |
+
+A leftover is an empty mount point pao made in the home of an agent that is not running, pao's record of what was mounted in an agent that no longer runs, or a read-write hold on a folder for one. A mount point with anything in it is the agent's own and never a leftover. pao checks for leftovers when it starts, logs each, and tells you how many it found. `list_mounts` is a read, so it runs unasked as any read does; `clean_mounts` is a change, and both need a node-admin tag.
+
 ### Mounted folders in the instructions file
 
 An agent whose tags mount folders also has them listed in its instructions file, in a block of their own beside the skills' block, so it knows what is mounted and where without looking. Each folder is listed by its path relative to the working directory and its mode, and the memory folder, if a tag names one, after them:
@@ -401,7 +423,7 @@ Your memory is kept in `vault/.memory/`, inside a mounted folder, so it outlives
 <!-- pao:mounts:end -->
 ```
 
-It is written as the skills' block is: at each start before the backend, every minute while the agent runs, and at once when its tags change; only when it would change, never through a link, and taken away with the blank line before it when nothing is mounted. A shared read-write folder says so. At a start it lists what the agent's tags mount. While the agent runs it lists what is mounted in it, so a folder a tag taken away named leaves the list at once, and one a gained tag names is listed from the agent's next start, when it is mounted. pao records what is mounted in each confined agent, so after pao itself restarts the list is still what is mounted, not what the agent's tags now say. The memory folder listed is the one the agent's session started with, while the folder it is in is still mounted read-write: a gained tag's memory folder is listed from the next start, even if that tag names a folder already mounted. An agent started by a pao that kept no such record has nothing listed until it next starts, however its tags change meanwhile. An agent running unconfined has nothing mounted and nothing listed. A file whose mounts lines are out of order is left alone, and you are told; the skills are delivered all the same. The agent gets no notice when the list changes.
+It is written as the skills' block is: at each start before the backend, every minute while the agent runs, and at once when its tags change; only when it would change, never through a link, and taken away with the blank line before it when nothing is mounted. A shared read-write folder says so. At a start it lists what the agent's tags mount. While the agent runs it lists what is mounted in it, so a folder a tag taken away named stays listed until the agent's next start, when it is unmounted, and one a gained tag names is listed from that start, when it is mounted. pao records what is mounted in each confined agent, so after pao itself restarts the list is still what is mounted, not what the agent's tags now say. The memory folder listed is the one the agent's session started with, while the folder it is in is still mounted read-write: a gained tag's memory folder is listed from the next start, even if that tag names a folder already mounted. An agent started by a pao that kept no such record has nothing listed until it next starts, however its tags change meanwhile. An agent running unconfined has nothing mounted and nothing listed. A file whose mounts lines are out of order is left alone, and you are told; the skills are delivered all the same. The agent gets no notice when the list changes.
 
 A working directory under version control shows the block and `.pao/` as changes. Ignore `.pao/` there if you like, or name an instructions file the repository ignores. pao doesn't edit ignore files.
 

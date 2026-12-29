@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
@@ -35,9 +36,10 @@ type agentTagger struct {
 	// retag keeps a temporary agent's new tags in its record before they
 	// apply, so a restart takes it back with them (ADR-0093); nil keeps none.
 	retag func(name string, tags []string) error
-	// unmount takes back from a running agent the folders it no longer
-	// carries a tag for (ADR-0112 point 6); nil takes none back.
-	unmount func(ctx context.Context, agent string, tags []string)
+	// announceMounts are the lines of the changes to a running agent's
+	// mounts its tags would make at its next start, which wait for it, not
+	// said before (ADR-0144); nil says none.
+	announceMounts func(agent string, tags []string) []string
 	// memory is the memory folder tags give an agent, refused where they give
 	// more than one (ADR-0116 point 4); nil gives none.
 	memory func(tags []string) (string, error)
@@ -47,18 +49,23 @@ type agentTagger struct {
 	remember func(ctx context.Context, agent string)
 }
 
-func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) ([]string, error) {
+func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) (local.AgentTagsJSON, error) {
+	tags, mounts, err := a.changeTags(ctx, name, c)
+	return local.AgentTagsJSON{Tags: tags, Mounts: mounts}, err
+}
+
+func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagChangeJSON) ([]string, []string, error) {
 	for _, t := range append(slices.Clone(c.Add), c.Remove...) {
 		if err := config.CheckTagName(t); err != nil {
-			return nil, translated{local.ErrBadRequest, err}
+			return nil, nil, translated{local.ErrBadRequest, err}
 		}
 		if slices.Contains(c.Add, t) && slices.Contains(c.Remove, t) {
-			return nil, translated{local.ErrBadRequest, fmt.Errorf("tag %q is both added and removed", t)}
+			return nil, nil, translated{local.ErrBadRequest, fmt.Errorf("tag %q is both added and removed", t)}
 		}
 	}
 	p, _, ok := a.reg.Lookup(name)
 	if !ok {
-		return nil, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
+		return nil, nil, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
 	}
 	if a.memory != nil {
 		// Refused before anything is written: the tags it would carry give it
@@ -70,7 +77,7 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 			err = a.drivers.CheckMemoryMount(candidate)
 		}
 		if err != nil {
-			return nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
+			return nil, nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
 		}
 	}
 	var after []string
@@ -78,25 +85,25 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 		after = changedTags(p.Tags, c)
 		if a.retag != nil {
 			if err := a.retag(name, after); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	} else {
 		if a.profiles == nil {
-			return nil, translated{local.ErrBadRequest, errors.New("this node has no agents directory to write the change to")}
+			return nil, nil, translated{local.ErrBadRequest, errors.New("this node has no agents directory to write the change to")}
 		}
 		np, err := a.profiles.ChangeTags(name, c.Add, c.Remove)
 		if err != nil {
 			if errors.Is(err, local.ErrNotFound) {
-				return nil, translated{local.ErrNotFound, err}
+				return nil, nil, translated{local.ErrNotFound, err}
 			}
-			return nil, translated{local.ErrBadRequest, err}
+			return nil, nil, translated{local.ErrBadRequest, err}
 		}
 		after = np.Tags
 	}
 	before, err := a.reg.SetTags(name, after)
 	if err != nil {
-		return nil, translated{local.ErrNotFound, err}
+		return nil, nil, translated{local.ErrNotFound, err}
 	}
 	if a.changed != nil {
 		a.changed(ctx)
@@ -107,11 +114,15 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 			lost = append(lost, t)
 		}
 	}
-	if len(lost) > 0 && a.unmount != nil {
-		a.unmount(ctx, name, after)
+	// A running agent's mounts wait for its next start: what changes is
+	// said, never done while it runs (ADR-0144).
+	var mounts []string
+	if a.announceMounts != nil {
+		for _, line := range a.announceMounts(name, after) {
+			slog.Info("tag mounts: a change waits for the agent's next restart", "agent", name, "change", line)
+			mounts = append(mounts, line)
+		}
 	}
-	// After the folders are taken back, so its instructions list what is
-	// mounted now.
 	if a.skills != nil {
 		a.skills(ctx, name)
 	}
@@ -125,7 +136,7 @@ func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.T
 			a.remember(ctx, name)
 		}
 	}
-	return after, nil
+	return after, mounts, nil
 }
 
 // changedTags are tags with c's removals taken out and its additions put in.

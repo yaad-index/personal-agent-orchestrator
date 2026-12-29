@@ -129,6 +129,9 @@ type Reloaded struct {
 	Applied []string
 	// Notes are what the configuration's check says beside it.
 	Notes []string
+	// Mounts are the changes to running agents' mounts it made that wait
+	// for each agent's next restart, a line each (ADR-0144).
+	Mounts []string
 }
 
 // Reloader reads the configuration again and puts it in place of the one in
@@ -199,8 +202,12 @@ func (r *Reloader) Reload() (Reloaded, error) {
 // something (ADR-0120 point 6): what applies now, and that what an agent is
 // started with waits for its next start.
 func reloadReport(r Reloaded) string {
-	return "the configuration was reloaded: " + strings.Join(r.Applied, ", ") + " changed. " +
+	out := "the configuration was reloaded: " + strings.Join(r.Applied, ", ") + " changed. " +
 		"What is read at each call applies now; what an agent is started with applies at its next start."
+	for _, m := range r.Mounts {
+		out += "\n" + m
+	}
+	return out
 }
 
 // reloadAPI serves a reload to the management surface.
@@ -208,7 +215,7 @@ type reloadAPI func() (Reloaded, error)
 
 func (f reloadAPI) Reload(context.Context) (local.ReloadJSON, error) {
 	r, err := f()
-	return local.ReloadJSON{Applied: r.Applied, Notes: r.Notes}, err
+	return local.ReloadJSON{Applied: r.Applied, Notes: r.Notes, Mounts: r.Mounts}, err
 }
 
 // CheckInjected reports an agent of cfg, or one a profile spawns, whose tags

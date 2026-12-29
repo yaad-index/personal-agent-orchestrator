@@ -1017,7 +1017,15 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 	}
 	triggers.NodeAdmin = admin
-	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithNodeAdmin(admin, func() { applied(live.Current()) }), mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy),
+	mounts := mountView{reg: reg, plane: egressPl}
+	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithNodeAdmin(admin, func() {
+		applied(live.Current())
+		// A tag's mounts the change edited wait for the agents running with
+		// it to restart, and are said (ADR-0144).
+		if lines := mounts.announce(); len(lines) > 0 {
+			notifyOperator(strings.Join(lines, "\n"))
+		}
+	}), mcpsrv.WithMounts(mounts), mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy),
 		mcpsrv.WithTasks(tasks), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
 			p, _, ok := reg.Lookup(agent)
 			if !ok {
@@ -1174,27 +1182,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	modes := modeView(reg, orch, egressPl.ConfinedNow)
 	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modes}))
+	localOpts = append(localOpts, local.WithMounts(mounts))
 	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
-		unmount: func(ctx context.Context, agent string, tags []string) {
-			// A folder it no longer carries a tag for is taken back at once; if
-			// it cannot be, the agent does not keep it running (ADR-0112 point 6).
-			err := egressPl.Retag(agent, tags)
-			if err == nil {
-				return
-			}
-			slog.Error("tag mounts: a folder could not be taken back from an agent that lost its tag; it is stopped", "agent", agent, "error", err)
-			if p, _, ok := reg.Lookup(agent); ok {
-				if kerr := rt.Kill(ctx, p); kerr != nil {
-					slog.Error("tag mounts: the agent could not be stopped", "agent", agent, "error", kerr)
-				} else {
-					_ = reg.SetState(agent, core.Stopped)
-				}
-			}
-			notifyOperator(fmt.Sprintf("Agent %q lost a tag that mounted a folder into it, and the folder could not be taken back while it ran (%v), so it was stopped.", agent, err))
-		},
-		drivers:  nb.Drivers(),
-		memory:   memoryIn(orch),
-		remember: egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: notifyOperator}.Lost}))
+		announceMounts: egressPl.AnnounceMounts,
+		drivers:        nb.Drivers(),
+		memory:         memoryIn(orch),
+		remember:       egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: notifyOperator}.Lost}))
 	// A reload puts a new configuration in effect whole or not at all
 	// (ADR-0120). What reads the configuration at each use sees it at once;
 	// what is made from it once is made again here, and the operator is told
@@ -1214,6 +1207,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			slog.Warn("reload refused", "error", err)
 			return got, err
 		}
+		// A tag's mounts changed for agents running with it wait for their
+		// next start, and are said (ADR-0144).
+		got.Mounts = mounts.announce()
 		slog.Info("reloaded", "applied", got.Applied)
 		if len(got.Applied) > 0 {
 			notifyOperator(reloadReport(got))
@@ -1248,7 +1244,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
 		// The docs embedded in the binary, at /docs: the pages of the running version.
 		local.WithMount(docsite.Prefix, docsHandler),
-		local.WithNode(lifeOps.withStarts(nb.nodeInfo(cfg.Orchestrator.Node, opts.Version, reg, tasks.Store, modes, defaultTools, mgr.Thresholds)))}, localOpts...)...)
+		local.WithNode(lifeOps.withStarts(nb.nodeInfo(cfg.Orchestrator.Node, opts.Version, reg, tasks.Store, modes, defaultTools, mgr.Thresholds, mounts.ofAgent)))}, localOpts...)...)
 	if err != nil {
 		return err
 	}
@@ -1311,6 +1307,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		slog.Info("taken back stopped, as no session of theirs outlived the restart", "agents", stopped)
 	}
 	mgr.ReclaimOrphans(ctx)
+	// What mounts left behind that no live agent owns is checked for once
+	// the agents still running are known, and reported (ADR-0144).
+	if lines := mounts.announce(); len(lines) > 0 {
+		notifyOperator(strings.Join(lines, "\n"))
+	}
+	if ls := mounts.startupLeftovers(); len(ls) > 0 {
+		notifyOperator(fmt.Sprintf("pao found %d mount leftover(s) that no live agent owns: `pao mounts list` shows them and `pao mounts clean` removes them.", len(ls)))
+	}
 	// An agent with a handle that the node no longer has, configured or kept
 	// on record, was removed while pao was not running: its per-agent state is
 	// dropped too. Then waiting handles are tried, now and from time to time.

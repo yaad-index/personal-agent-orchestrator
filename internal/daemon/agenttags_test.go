@@ -54,7 +54,8 @@ func TestARunningConfiguredAgentsTagsChangeWithoutARestartAndOutlastOne(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, "echo: [human]: hi", n.next(t).Text, "b is running")
 
-	tags, err := n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}})
+	out, err := n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}})
+	tags := out.Tags
 	require.NoError(t, err)
 	assert.Equal(t, []string{"team", "alice", "night"}, tags)
 	assert.Equal(t, []string{"team", "alice", "night"}, listedTags(t, n, "b"), "carried at once, with no restart")
@@ -136,7 +137,8 @@ func TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall(t *testing.T)
 	t.Cleanup(func() { _ = open.Close() })
 	assert.NotContains(t, toolNames(t, open), "search__query")
 
-	tags, err := n.client.ChangeAgentTags(ctx, "tmp-a", local.TagChangeJSON{Add: []string{"ha"}})
+	out, err := n.client.ChangeAgentTags(ctx, "tmp-a", local.TagChangeJSON{Add: []string{"ha"}})
+	tags := out.Tags
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"fake", "ha"}, tags)
 	select {

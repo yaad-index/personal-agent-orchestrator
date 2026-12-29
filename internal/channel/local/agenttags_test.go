@@ -16,9 +16,9 @@ type fakeTagger struct {
 	err    error
 }
 
-func (f *fakeTagger) ChangeAgentTags(_ context.Context, name string, c TagChangeJSON) ([]string, error) {
+func (f *fakeTagger) ChangeAgentTags(_ context.Context, name string, c TagChangeJSON) (AgentTagsJSON, error) {
 	f.name, f.change = name, c
-	return []string{"team", "night"}, f.err
+	return AgentTagsJSON{Tags: []string{"team", "night"}, Mounts: []string{"Tag night adds /srv/n at n. b is running, so the folder appears after its next restart."}}, f.err
 }
 
 func TestAnAgentsTagsChangeOnlyWithTheOperatorsToken(t *testing.T) {
@@ -31,9 +31,10 @@ func TestAnAgentsTagsChangeOnlyWithTheOperatorsToken(t *testing.T) {
 	assert.Empty(t, f.name, "nothing reached the tagger")
 
 	c := &Client{URL: ts.URL, Token: token}
-	tags, err := c.ChangeAgentTags(context.Background(), "b", TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}})
+	out, err := c.ChangeAgentTags(context.Background(), "b", TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"team", "night"}, tags)
+	assert.Equal(t, []string{"team", "night"}, out.Tags)
+	assert.Equal(t, []string{"Tag night adds /srv/n at n. b is running, so the folder appears after its next restart."}, out.Mounts, "a mount change waiting is said")
 	assert.Equal(t, "b", f.name)
 	assert.Equal(t, TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}}, f.change)
 

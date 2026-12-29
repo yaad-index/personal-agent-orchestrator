@@ -117,6 +117,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0141 — The client reopens MCP after a pao restart](0141-mcp-sessions-after-restart.md) (#554)
 - [0142 — Automatically resume a stale agent at a safe point](0142-automatic-agent-resume.md) (#1018)
 - [0143 — Optional echo of voice notes](0143-voice-note-echo.md) (#1025)
+- [0144 — A running agent's mounts change only at its next start](0144-a-running-agents-mounts-change-only-at-its-next-start.md) (amends 0112 point 6, 0116 point 5; #1024)
 
 ## Withdrawn
 
