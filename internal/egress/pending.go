@@ -237,15 +237,28 @@ func (e *Plane) Leftovers(live func(agent string) bool) []Leftover {
 		}
 	}
 	e.mounts.load(e.ledger())
+	stale := false
 	for _, a := range slices.Sorted(maps.Keys(e.mounts.made)) {
 		if _, ok := e.mounts.held[a]; ok || live(a) {
 			continue
 		}
+		var kept []madePoint
 		for _, p := range e.mounts.made[a] {
+			// A folder there now that is not the one pao made, or none, is
+			// not pao's: its record is retired.
+			if !p.is() {
+				stale = true
+				continue
+			}
+			kept = append(kept, p)
 			if emptyDir(p.At) && !e.mounts.claimed("", p.At) {
 				out = append(out, Leftover{Kind: "mount point", Agent: a, Folder: p.Folder, Path: p.At})
 			}
 		}
+		e.mounts.made[a] = kept
+	}
+	if stale {
+		e.mounts.save(e.ledger())
 	}
 	if ents, err := os.ReadDir(e.drv.Dir); err == nil {
 		for _, ent := range ents {
@@ -270,7 +283,8 @@ func (e *Plane) ledger() string {
 }
 
 // Clean removes ls, as Leftovers gave them: a mount point only while it is
-// still an empty folder, never what is in one; a record; a hold, let go. It
+// still the empty folder pao made, by device and inode, never what is in
+// one; a record; a hold, let go. It
 // returns those it removed, and why any could not be.
 func (e *Plane) Clean(ls []Leftover) ([]Leftover, error) {
 	if e.mounts == nil {
@@ -299,6 +313,12 @@ func (e *Plane) Clean(ls []Leftover) ([]Leftover, error) {
 			i := slices.IndexFunc(e.mounts.made[l.Agent], func(p madePoint) bool { return p.At == l.Path })
 			if i < 0 {
 				errs = append(errs, fmt.Errorf("%s is not a mount point pao made, so it is left alone", l.Path))
+				continue
+			}
+			if !e.mounts.made[l.Agent][i].is() {
+				e.mounts.made[l.Agent] = slices.Delete(e.mounts.made[l.Agent], i, i+1)
+				e.mounts.save(e.ledger())
+				errs = append(errs, fmt.Errorf("%s is no longer the folder pao made there, so it is left alone", l.Path))
 				continue
 			}
 			if !emptyDir(l.Path) {
@@ -362,8 +382,9 @@ func emptyDir(path string) bool {
 }
 
 // releaseMounts lets go of everything agent holds and removes the mount
-// points pao made for it, as its ledger says, each only while it is an empty
-// folder that no other agent's mount goes at. An empty folder pao found
+// points pao made for it, as its ledger says, each only while it is the
+// very folder pao made, by device and inode, empty, and no other agent's
+// mount goes at it. An empty folder pao found
 // there is the agent's and is kept. A mount point with something in it is
 // the agent's from then on, so it is no longer recorded. The bind itself
 // ends with the agent's namespaces. The caller holds the plane's lock.
@@ -379,6 +400,8 @@ func (t *tagMounts) releaseMounts(agent, ledger string) {
 		switch {
 		case t.claimed("", p.At):
 			kept = append(kept, p)
+		case !p.is():
+			// Not the folder pao made there, or none: it is not pao's.
 		case emptyDir(p.At):
 			if err := os.Remove(p.At); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				kept = append(kept, p)

@@ -78,9 +78,21 @@ type tagMounts struct {
 const madeFile = "mount-points.json"
 
 // madePoint is a mount point pao made, and the folder it was made for.
+// Dev and Ino are the device and inode of the folder pao made: a folder at
+// At that is not that one, as one moved away and another made in its
+// place, is not pao's, and is never removed.
 type madePoint struct {
 	At     string `json:"at"`
 	Folder string `json:"folder"`
+	Dev    uint64 `json:"dev"`
+	Ino    uint64 `json:"ino"`
+}
+
+// is reports whether the folder at p.At is the one pao made there: the same
+// device and inode. A point recorded without them is never one.
+func (p madePoint) is() bool {
+	dev, ino, ok := dirID(p.At)
+	return ok && p.Ino != 0 && dev == p.Dev && ino == p.Ino
 }
 
 // NewTagMounts tracks held folders and reads current grants on each change.
@@ -199,7 +211,11 @@ func (t *tagMounts) apply(spec *confine.Spec, agent, home, ledger string, ms []c
 		at := mountPoint(home, m)
 		fresh, err := makeMountPoint(at)
 		if fresh {
-			made = append(made, madePoint{At: at, Folder: m.Folder})
+			// One whose identity cannot be told is not recorded: pao would
+			// never know it again as the folder it made, so never remove it.
+			if dev, ino, ok := dirID(at); ok {
+				made = append(made, madePoint{At: at, Folder: m.Folder, Dev: dev, Ino: ino})
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("folder %s, which %s mounts, goes at %s: %w", m.Folder, strings.Join(m.Tags, ", "), at, err)

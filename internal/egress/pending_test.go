@@ -247,3 +247,45 @@ func TestCleanLeavesAMountPointClaimedSinceItWasListed(t *testing.T) {
 	assert.ErrorContains(t, err, "now belongs to a starting agent")
 	assert.DirExists(t, at, "nor is one another agent's mount goes at")
 }
+
+// A folder put where a mount point pao made was, after the original was
+// moved away, is not pao's: it is neither cleaned, listed, nor removed when
+// an agent ends, and the stale record is retired.
+func TestAFolderSwappedInForAMountPointIsKept(t *testing.T) {
+	root := t.TempDir()
+	e, _ := autoPlane(t)
+	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
+	idle := core.Profile{Name: "idle", Workdir: t.TempDir(), Tags: []string{"data-rw"}}
+	at := filepath.Join(idle.Workdir, "data")
+	leaveMountPoints(t, e, idle)
+	ls := e.Leftovers(func(string) bool { return false })
+	require.Equal(t, []Leftover{{Kind: "mount point", Agent: "idle", Folder: filepath.Join(root, "data"), Path: at}}, ls)
+
+	require.NoError(t, os.Rename(at, at+".old"))
+	require.NoError(t, os.Mkdir(at, 0o700))
+	done, err := e.Clean(ls)
+	assert.Empty(t, done)
+	assert.ErrorContains(t, err, "is no longer the folder pao made there")
+	assert.DirExists(t, at, "the folder swapped in is kept")
+	assert.DirExists(t, at+".old")
+	assert.Empty(t, e.Leftovers(func(string) bool { return false }), "nor is it listed again")
+	assert.NotContains(t, e.mounts.made, "idle", "the stale record is retired")
+
+	// The same at the end of an agent's run.
+	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"data-rw"}}
+	_, _, err = e.wrap(p, "claude", nil)
+	require.NoError(t, err)
+	pat := filepath.Join(p.Workdir, "data")
+	require.NoError(t, os.Rename(pat, pat+".old"))
+	require.NoError(t, os.Mkdir(pat, 0o700))
+	require.NoError(t, e.Stop("auto-1"))
+	assert.DirExists(t, pat, "the folder swapped in is kept when the agent ends")
+	assert.NotContains(t, e.mounts.made, "auto-1")
+
+	// A record made before identities were kept is never acted on.
+	e.mu.Lock()
+	e.mounts.made["idle"] = []madePoint{{At: at, Folder: filepath.Join(root, "data")}}
+	e.mu.Unlock()
+	assert.Empty(t, e.Leftovers(func(string) bool { return false }))
+	assert.DirExists(t, at)
+}
