@@ -62,3 +62,22 @@ func (ContextReader) Read(line []byte) (core.ContextReading, bool) {
 	}
 	return core.ContextReading{}, false
 }
+
+// TurnMetadata identifies bookkeeping that may follow a completed turn.
+func (ContextReader) TurnMetadata(line []byte) bool {
+	var rec struct {
+		Type        string
+		Subtype     string
+		IsSidechain bool
+	}
+	if json.Unmarshal(line, &rec) != nil || rec.IsSidechain {
+		return false
+	}
+	switch rec.Type {
+	case "system":
+		return rec.Subtype == "turn_duration" || rec.Subtype == "stop_hook_summary"
+	case "stop_hook_summary", "file-history-snapshot", "attachment":
+		return true
+	}
+	return false
+}

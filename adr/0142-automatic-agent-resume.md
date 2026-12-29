@@ -21,7 +21,8 @@ start. Pending profile edits still need a separate restart.
 Check every ten seconds. Require recovered activity, no outstanding call,
 command, gate question or menu, and no nonterminal task held by the agent,
 including parked work. Exclude compaction. Require an input prompt and
-a complete turn-end record at the end of the bound transcript, written
+a complete turn-end record followed only by backend-recognized bookkeeping
+in the final MiB of the bound transcript. The file must have been updated
 after the last input delivered by this process. A quiet interval alone
 cannot distinguish an idle agent from one thinking or awaiting input.
 
@@ -32,9 +33,10 @@ stopping the session. Release the reservation when the attempt returns.
 
 ## Consequences
 
-The operator receives one waiting notice per stale episode and a notice
+The operator receives one waiting notice after a minute of deferrals
+per stale episode and a notice
 and log entry for a restart. Missing evidence can keep an agent waiting
-indefinitely, including a transcript that ends with unrelated metadata.
+indefinitely, including a transcript that ends with unknown records.
 An operator can still inspect the session and resume manually. These
 checks cover input routed by pao. Direct typing in an attached terminal
 does not participate in the delivery lock.

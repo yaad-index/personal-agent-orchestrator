@@ -142,7 +142,8 @@ directly into an attached session while automatic resume is enabled.
 
 If the adapter cannot resume the recorded conversation or pao cannot
 confirm a safe point, the agent stays stale. pao sends one waiting
-notice. You can inspect the session and use **Restart with resume**
+notice after a minute of deferrals. You can inspect the session and use
+**Restart with resume**
 when available. A successful automatic restart is logged and announced
 with the agent name and reason. It preserves the running profile and
 conversation. Use a manual fresh restart to apply pending profile edits.

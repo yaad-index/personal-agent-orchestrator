@@ -3,12 +3,16 @@ package daemon
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
@@ -52,7 +56,7 @@ func TestAutomaticResume(t *testing.T) {
 		tasks: &task.Service{Store: &task.Store{Root: t.TempDir()}},
 		orch:  func() config.Orchestrator { return cfg }, tell: func(s string) { notices = append(notices, s) },
 		idle: func(context.Context, core.Profile) bool { return idle }}
-	waiting := map[string]bool{}
+	waiting := map[string]time.Time{}
 	pass := func() { a.pass(t.Context(), waiting) }
 	resume := func(core.Profile) (string, error) { return "conversation", nil }
 	a.life.session = resume
@@ -65,6 +69,8 @@ func TestAutomaticResume(t *testing.T) {
 	a.life.session = nil
 	pass()
 	require.True(t, reg.Stale("agent"))
+	require.Empty(t, notices)
+	waiting["agent"] = time.Now().Add(-time.Second)
 	a.life.session = resume
 	idle = false
 	pass()
@@ -100,4 +106,31 @@ func TestAutomaticResume(t *testing.T) {
 	require.Equal(t, []string{"kill agent", "launch agent"}, probe.events)
 	require.Equal(t, "conversation", probe.launched.ResumeID)
 	require.Len(t, notices, 2)
+}
+
+func TestRestartTranscriptTail(t *testing.T) {
+	path := t.TempDir() + "/record"
+	check := func(reader core.ContextReader, body string, want bool) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte(body), 0600))
+		require.Equal(t, want, endedTurn(path, reader, time.Time{}))
+	}
+	const end = `{"type":"assistant","message":{"stop_reason":"end_turn","usage":{"input_tokens":42}}}
+`
+	const tail = `{"type":"system","subtype":"turn_duration","durationMs":100}
+{"type":"system","subtype":"stop_hook_summary","hookCount":1}
+{"type":"file-history-snapshot"}
+{"type":"attachment","attachment":{"type":"hook_success"}}
+`
+	reader := claudecode.ContextReader{}
+	check(reader, end+tail, true)
+	check(reader, tail, false)
+	for _, line := range []string{`{"type":"user","message":{"content":[{"type":"tool_result"}]}}`, `{"type":"user"}`, `{"type":"unknown"}`, `{"type":"system","subtype":"unknown"}`, `{"type":"assistant","message":{"stop_reason":"tool_use","usage":{"input_tokens":1}}}`, `{`, strings.Repeat(" ", 1<<20) + `{"type":"attachment"}`} {
+		check(reader, end+line+"\n"+tail, false)
+	}
+	const complete = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn"}}
+`
+	check(codex.Reader{}, complete, true)
+	check(codex.Reader{}, complete+`{"type":"event_msg","payload":{"type":"task_started"}}
+`, false)
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // A gauge can retain an earlier turn end while the harness is thinking.
-// Require the actual final record of the bound file to end a turn. An
+// Require the last non-metadata record of the bound file to end a turn. An
 // incomplete, oversized or unrecognized record defers the restart.
 func endedTurn(path string, reader core.ContextReader, input time.Time) bool {
 	f, err := os.Open(path)
@@ -33,12 +33,23 @@ func endedTurn(path string, reader core.ContextReader, input time.Time) bool {
 		return false
 	}
 	b = b[:size-1]
-	start := bytes.LastIndexByte(b, '\n') + 1
-	if start == 0 && size < st.Size() {
-		return false
+	metadata, _ := reader.(interface{ TurnMetadata([]byte) bool })
+	for len(b) > 0 {
+		start := bytes.LastIndexByte(b, '\n') + 1
+		if start == 0 && size < st.Size() {
+			return false
+		}
+		line := b[start:]
+		if metadata == nil || !metadata.TurnMetadata(line) {
+			r, ok := reader.Read(line)
+			return ok && r.TurnEnded
+		}
+		if start == 0 {
+			return false
+		}
+		b = b[:start-1]
 	}
-	r, ok := reader.Read(b[start:])
-	return ok && r.TurnEnded
+	return false
 }
 
 func (e compactEnv) sessionLock(name string) *sync.Mutex {
@@ -100,7 +111,7 @@ func (a *autoRestart) attempt(ctx context.Context, p core.Profile) error {
 func (a *autoRestart) run(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
-	waiting := map[string]bool{}
+	waiting := map[string]time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -111,7 +122,7 @@ func (a *autoRestart) run(ctx context.Context) {
 	}
 }
 
-func (a *autoRestart) pass(ctx context.Context, waiting map[string]bool) {
+func (a *autoRestart) pass(ctx context.Context, waiting map[string]time.Time) {
 	for _, v := range a.env.reg.All() {
 		n := v.Profile.Name
 		if !v.Stale || v.Temp != nil || v.State != core.Running || !a.orch().AutoRestart.Allows(n) {
@@ -134,8 +145,16 @@ func (a *autoRestart) pass(ctx context.Context, waiting map[string]bool) {
 			}
 			slog.Warn("automatic resume did not complete", "agent", n, "error", err)
 			a.tell(fmt.Sprintf("Automatic resume of agent %q failed after its stale session stopped. Check the session.", n))
-		case !waiting[n]:
-			waiting[n] = true
+		default:
+			deadline, seen := waiting[n]
+			if !seen {
+				waiting[n] = time.Now().Add(time.Minute)
+				continue
+			}
+			if deadline.IsZero() || time.Now().Before(deadline) {
+				continue
+			}
+			waiting[n] = time.Time{} // Already notified.
 			slog.Info("automatic resume deferred", "agent", n, "error", err)
 			a.tell(fmt.Sprintf("Agent %q still has a stale tool connection. Waiting for a safe point and a resumable conversation.", n))
 		}
