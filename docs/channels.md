@@ -170,6 +170,7 @@ speech:
   url: http://stt.lan:8123/v1     # pao posts the recording to <url>/audio/transcriptions
   language: en                    # optional: the language spoken; left out, the endpoint tells
   secret: stt-token               # optional: a secret sent as the endpoint's bearer token
+  echo: false                     # optional: post voice note transcripts in the same chat
   max_seconds: 600                # optional: the longest recording sent; 600 by default
 ```
 
@@ -179,6 +180,8 @@ The agent then reads what was said, and where the recording is kept:
 [voice note, transcribed]: turn the hall lights off
 (recording: /var/lib/pao/state/inbox/notes/20261129T180000Z-1a2b3c4d-voice.ogg)
 ```
+
+Any channel owner can send a voice note under the same rules as text. Set `speech.echo: true` on the node to have pao reply in the same chat after delivery, for example `[pao]: Heard: turn the hall lights off`. Everyone in a group can see this reply. It includes neither the caption nor the recording path. For silence it reads `[pao]: Heard: (nothing could be made out)`. Echo is off by default and does not apply to ordinary audio files.
 
 Without `speech`, a voice note or an audio file is refused, and the recording goes nowhere. A recording the endpoint can't transcribe is refused with why, and nothing is kept. Choose the endpoint knowing a person's voice goes there: one on your own network keeps it there.
 
@@ -200,7 +203,7 @@ A file refused for its size is told to its sender where they sent it, with its s
 pao could not take the file, so it was not passed on: it is 25.3 MB, more than the 20 MB the channel hands a bot
 ```
 
-Text sent with media that is refused still reaches the agent, after a note of what it was not given, and the sender is told it was passed on:
+If transcription fails, pao tells the sender even with echo off and delivers nothing, including any caption. For other refusals, text sent with media still reaches the agent, after a note of what it was not given, and the sender is told it was passed on:
 
 ```
 [a file was sent with this and not passed on: it is 25.3 MB, more than the 20 MB the channel hands a bot]
