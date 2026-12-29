@@ -64,18 +64,20 @@ type Server struct {
 	watch     WatchAPI
 	lifecycle LifecycleAPI
 	reload    ReloadAPI
-	rejected  RejectedAPI
-	notices   NoticesAPI
-	identity  IdentityAPI
-	budget    func() []BudgetJSON
-	tasks     TasksAPI
-	mounts    []mount
-	sessions  *webui.Sessions
-	profiles  ProfilesAPI
-	node      func() NodeJSON
-	caveats   func() CaveatsJSON
-	restart   func()
-	updates   NodeUpdates
+	// configSync syncs a git-sourced configuration folder (ADR-0135).
+	configSync ConfigSyncAPI
+	rejected   RejectedAPI
+	notices    NoticesAPI
+	identity   IdentityAPI
+	budget     func() []BudgetJSON
+	tasks      TasksAPI
+	mounts     []mount
+	sessions   *webui.Sessions
+	profiles   ProfilesAPI
+	node       func() NodeJSON
+	caveats    func() CaveatsJSON
+	restart    func()
+	updates    NodeUpdates
 	// restartCheck, when set, must pass before a restart is asked.
 	restartCheck func() error
 	// logs pauses and resumes the agents' log channels.
@@ -191,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerWatch(mux)
 	s.registerLifecycle(mux)
 	s.registerReload(mux)
+	s.registerConfigSync(mux)
 	s.registerRejected(mux)
 	s.registerNotices(mux)
 	s.registerIdentity(mux)

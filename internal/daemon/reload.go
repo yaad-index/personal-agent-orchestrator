@@ -106,6 +106,23 @@ func checkTranscripts(cfg *config.Config, formats transcriptReaders) error {
 // setting only a restart takes.
 var ErrRestartOnly = errors.New("only a restart takes")
 
+// RestartOnlyError is a reload refused because what it changes includes
+// settings only a restart takes. It is ErrRestartOnly, and names them.
+type RestartOnlyError struct {
+	// Settings are the changed settings a reload cannot take.
+	Settings []string
+	// pre and post frame ErrRestartOnly's words: a setting only a restart
+	// of pao takes, or one this node does not yet apply while it runs.
+	pre, post string
+}
+
+func (e *RestartOnlyError) Error() string {
+	return fmt.Sprintf("the configuration was not reloaded: it changes %s, which %s%s%s", strings.Join(e.Settings, ", "), e.pre, ErrRestartOnly, e.post)
+}
+
+// Unwrap makes the refusal ErrRestartOnly.
+func (e *RestartOnlyError) Unwrap() error { return ErrRestartOnly }
+
 // Reloaded is what a reload did.
 type Reloaded struct {
 	// Applied are the settings it changed; none when the file changed nothing.
@@ -155,7 +172,7 @@ func (r *Reloader) Reload() (Reloaded, error) {
 	}
 	d := config.Diff(cur, next)
 	if len(d.RestartOnly) > 0 {
-		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: it changes %s, which %w of pao", strings.Join(d.RestartOnly, ", "), ErrRestartOnly)
+		return Reloaded{}, &RestartOnlyError{Settings: d.RestartOnly, post: " of pao"}
 	}
 	var unapplied []string
 	for _, s := range d.Reloadable {
@@ -164,7 +181,7 @@ func (r *Reloader) Reload() (Reloaded, error) {
 		}
 	}
 	if len(unapplied) > 0 {
-		return Reloaded{}, fmt.Errorf("the configuration was not reloaded: it changes %s, which on this node %w for now", strings.Join(unapplied, ", "), ErrRestartOnly)
+		return Reloaded{}, &RestartOnlyError{Settings: unapplied, pre: "on this node ", post: " for now"}
 	}
 	if d.Empty() {
 		return Reloaded{Notes: notes}, nil

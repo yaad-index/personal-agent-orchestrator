@@ -63,12 +63,7 @@ func (c ConfigRollbackCmd) run(ctx context.Context, w io.Writer) error {
 	return err
 }
 
-func syncFolder(path string) configsync.Folder {
-	return configsync.Folder{Config: path, Check: func(p string) error {
-		_, _, err := daemon.CheckConfig(p)
-		return err
-	}}
-}
+func syncFolder(path string) configsync.Folder { return daemon.ConfigFolder(path) }
 
 // finishMove reports a move and, unless told not to, has the running node
 // reload. A refused reload leaves the folder moved and says so: the node keeps
