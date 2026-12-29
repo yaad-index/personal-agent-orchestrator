@@ -84,6 +84,11 @@ func (a *autoRestart) attempt(ctx context.Context, p core.Profile) error {
 		return errWaiting
 	}
 	defer release()
+	resumeDelivery, ok := a.life.router.TryHoldDelivery(n)
+	if !ok {
+		return errWaiting
+	}
+	defer resumeDelivery()
 	return a.life.resumeWhen(ctx, n, func(current core.Profile) error {
 		if !a.safe(ctx, current) {
 			return errWaiting
