@@ -150,12 +150,16 @@ func (c AgentsCmd) run(w io.Writer) error {
 		return err
 	}
 	var configured []local.NodeAgentJSON
+	resumeHint := make(map[string]string)
 	if c.All {
 		info, err := cl.Node(ctx)
 		if err != nil {
 			return err
 		}
 		for _, a := range info.Agents {
+			if a.CanResume {
+				resumeHint[a.Name] = "\tpao agent restart --resume " + a.Name
+			}
 			if !a.Temporary {
 				configured = append(configured, a)
 			}
@@ -164,10 +168,7 @@ func (c AgentsCmd) run(w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	// A configured agent has no flag, profile or channel of a temporary one.
 	for _, a := range configured {
-		suffix := staleMark(a.Stale)
-		if a.CanResume {
-			suffix += "\tpao agent restart --resume " + a.Name
-		}
+		suffix := staleMark(a.Stale) + resumeHint[a.Name]
 		if a.LoginIssue != "" {
 			suffix += "\t" + a.LoginIssue
 		}
@@ -176,7 +177,7 @@ func (c AgentsCmd) run(w io.Writer) error {
 		}
 	}
 	for _, a := range agents {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Profile, a.Channel, staleMark(a.Stale)); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Profile, a.Channel, staleMark(a.Stale)+resumeHint[a.Name]); err != nil {
 			return err
 		}
 	}

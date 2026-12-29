@@ -164,9 +164,13 @@ func (l lifecycle) stopSharedSession(ctx context.Context, name string) error {
 
 func (l lifecycle) resumable(name string) (core.Profile, error) {
 	p, state, ok := l.reg.Lookup(name)
-	_, temporary := l.reg.TempOf(name)
-	if !ok || state != core.Running || temporary || l.session == nil {
-		return p, errors.New("resume requires a running configured agent")
+	if !ok || state != core.Running || l.session == nil {
+		return p, errors.New("resume requires a running agent")
+	}
+	if v, temporary := l.reg.TempOf(name); temporary {
+		if err := refuseOneOff(name, registry.AgentView{Temp: &v}, "restarted"); err != nil {
+			return p, err
+		}
 	}
 	id, err := l.session(p)
 	if err != nil {

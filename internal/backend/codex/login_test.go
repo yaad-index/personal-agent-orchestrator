@@ -172,6 +172,17 @@ func TestProvisionedLoginLifecycle(t *testing.T) {
 		file := filepath.Join(root, "rollout-"+firstThread+".jsonl")
 		require.NoError(t, os.WriteFile(file, []byte(rolloutMeta(firstThread, p.Workdir, `"cli"`)), 0600))
 		require.True(t, a.Ready(p, l))
+		resume := p
+		resume.ResumeID, err = a.ResumeSession(p, l)
+		require.NoError(t, err)
+		require.Equal(t, firstThread, resume.ResumeID)
+		restarted, err := a.Command(resume, l)
+		require.NoError(t, err)
+		require.NotNil(t, restarted.Project)
+		require.True(t, strings.HasSuffix(restarted.Project.Command, " resume "+firstThread))
+		got, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+		require.NoError(t, err)
+		require.Equal(t, file, got)
 		l.PolicyMounted = nil
 		require.False(t, a.Ready(p, l))
 		other := p
