@@ -235,8 +235,9 @@ func (w Writes) commitTree(ctx context.Context, t tree, message string) (Committ
 	if len(rels) == 0 {
 		return Committed{}, false, nil
 	}
-	branch, err := w.run(ctx, t.top, nil, "symbolic-ref", "--short", "-q", "HEAD")
-	if err != nil {
+	ref, err := w.run(ctx, t.top, nil, "symbolic-ref", "-q", "HEAD")
+	branch, onBranch := strings.CutPrefix(ref, "refs/heads/")
+	if err != nil || !onBranch {
 		return Committed{}, false, errors.New("the working tree is pinned to a commit by a rollback, so the change was not committed")
 	}
 	if _, err := w.run(ctx, t.top, nil, append([]string{"add", "-A", "--"}, rels...)...); err != nil {

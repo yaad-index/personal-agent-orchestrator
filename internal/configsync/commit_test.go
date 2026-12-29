@@ -73,6 +73,44 @@ func TestAFailedPushKeepsTheCommitAndSyncPushesIt(t *testing.T) {
 	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "main"))
 }
 
+// A tag named like the branch makes "symbolic-ref --short" answer
+// "heads/main"; the write and the sync must still push refs/heads/main.
+func TestATagNamedLikeTheBranchDoesNotChangeWhereItIsPushed(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	run(t, clone, "tag", "main")
+	w := Writes{}
+	ctx := context.Background()
+
+	commit, err := w.Ready(ctx, []string{f.Config}, nil)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
+	done, err := w.Commit(ctx, commit, "pao: an agent's change")
+	require.NoError(t, err)
+	require.Len(t, done, 1)
+	require.NoError(t, done[0].PushErr)
+	assert.True(t, done[0].Pushed)
+	assert.Equal(t, "main", done[0].Branch)
+	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "refs/heads/main"))
+
+	good := run(t, clone, "remote", "get-url", "origin")
+	run(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	commit, err = w.Ready(ctx, []string{f.Config}, nil)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.Config, []byte("good3"), 0o600))
+	done, err = w.Commit(ctx, commit, "pao: another change")
+	require.NoError(t, err)
+	require.Len(t, done, 1)
+	assert.False(t, done[0].Pushed)
+
+	run(t, clone, "remote", "set-url", "origin", good)
+	res, err := f.Sync(ctx, "", "")
+	require.NoError(t, err)
+	assert.True(t, res.Pushed)
+	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "refs/heads/main"))
+	assert.NotContains(t, run(t, origin, "for-each-ref", "--format=%(refname)", "refs/heads/"), "refs/heads/heads/")
+}
+
 func TestAFailedFirstPushOfANewBranchIsPublishedBySync(t *testing.T) {
 	origin, clone, f := setup(t)
 	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")

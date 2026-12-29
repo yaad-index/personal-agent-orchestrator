@@ -187,8 +187,11 @@ func (f Folder) head(ctx context.Context, top string) (commit, branch string, er
 	if err != nil {
 		return "", "", err
 	}
-	b, err := f.git(ctx, top, "symbolic-ref", "--short", "-q", "HEAD")
-	if err != nil {
+	// The full ref, not --short: a tag of the same name makes --short
+	// return "heads/<b>".
+	ref, err := f.git(ctx, top, "symbolic-ref", "-q", "HEAD")
+	b, onBranch := strings.CutPrefix(ref, "refs/heads/")
+	if err != nil || !onBranch {
 		b = "" // detached
 	}
 	return commit, b, nil
