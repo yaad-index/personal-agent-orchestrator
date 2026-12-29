@@ -568,7 +568,7 @@ func orNone(s string) string {
 const KindReadTag = "read_tag"
 
 // KindListMounts is a read of the folders tags mount into agents, the changes
-// waiting for a restart and the leftovers (ADR-0142); KindCleanMounts removes
+// waiting for a restart and the leftovers (ADR-0143); KindCleanMounts removes
 // the leftovers.
 const (
 	KindListMounts  = "list_mounts"

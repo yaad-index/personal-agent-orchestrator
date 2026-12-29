@@ -38,7 +38,7 @@ type agentTagger struct {
 	retag func(name string, tags []string) error
 	// announceMounts are the lines of the changes to a running agent's
 	// mounts its tags would make at its next start, which wait for it, not
-	// said before (ADR-0142); nil says none.
+	// said before (ADR-0143); nil says none.
 	announceMounts func(agent string, tags []string) []string
 	// memory is the memory folder tags give an agent, refused where they give
 	// more than one (ADR-0116 point 4); nil gives none.
@@ -115,7 +115,7 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagCha
 		}
 	}
 	// A running agent's mounts wait for its next start: what changes is
-	// said, never done while it runs (ADR-0142).
+	// said, never done while it runs (ADR-0143).
 	var mounts []string
 	if a.announceMounts != nil {
 		for _, line := range a.announceMounts(name, after) {

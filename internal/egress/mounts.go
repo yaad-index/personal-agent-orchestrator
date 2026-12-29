@@ -62,7 +62,7 @@ type tagMounts struct {
 	memory   map[string]string
 	memoryOf func(tags []string) string
 	// told holds, by agent, the lines of the changes waiting in it that the
-	// operator was told of, so each is said once (ADR-0142).
+	// operator was told of, so each is said once (ADR-0143).
 	told map[string][]string
 	// made holds, by agent, the mount points pao made for it and has not
 	// removed, running or not; loaded says it was read from the ledger,

@@ -21,7 +21,7 @@ type HeldMountJSON struct {
 }
 
 // PendingMountJSON is a change to a running agent's mounts that waits for its
-// next restart (ADR-0142).
+// next restart (ADR-0143).
 type PendingMountJSON struct {
 	Agent string `json:"agent"`
 	// Kind is "add", "remove" or "mode".
@@ -60,7 +60,7 @@ type MountCleanJSON struct {
 	Errors  []string       `json:"errors,omitempty"`
 }
 
-// Mounts shows and cleans up the folders tags mount into agents (ADR-0142).
+// Mounts shows and cleans up the folders tags mount into agents (ADR-0143).
 type Mounts interface {
 	Mounts(agent string) MountsJSON
 	// CleanMounts removes those of approved that are still leftovers.

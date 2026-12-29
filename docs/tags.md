@@ -386,7 +386,7 @@ A skill's file or description changing counts as updated. Nothing is sent when n
 
 ### Mount changes and cleanup
 
-A running agent's mounts are set when it starts and never change while it runs (ADR-0142). When a tag is given to or taken from a running agent, by `pao agent tags`, the UI or any other route, or a reload or a node tool changes a tag's mounts while agents carrying it run, the mount waits for the agent's next restart. The tag's other grants (tools, skills, access) change at once. You are told one line per folder:
+A running agent's mounts are set when it starts and never change while it runs (ADR-0143). When a tag is given to or taken from a running agent, by `pao agent tags`, the UI or any other route, or a reload or a node tool changes a tag's mounts while agents carrying it run, the mount waits for the agent's next restart. The tag's other grants (tools, skills, access) change at once. You are told one line per folder:
 
 | Change | Message |
 |---|---|

@@ -16,7 +16,7 @@ import (
 
 // MountChange is a change to what is mounted in a running confined agent that
 // waits for its next start: its mounts are set when it starts and never change
-// while it runs (ADR-0142).
+// while it runs (ADR-0143).
 type MountChange struct {
 	// Kind is "add", "remove" or "mode".
 	Kind string `json:"kind"`
@@ -34,7 +34,7 @@ type MountChange struct {
 	Write bool `json:"write"`
 }
 
-// Message is the line the operator is told of c in agent (ADR-0142).
+// Message is the line the operator is told of c in agent (ADR-0143).
 func (c MountChange) Message(agent string) string {
 	tag := tagWord(c.Tags)
 	switch c.Kind {
@@ -130,7 +130,7 @@ func (t *tagMounts) pending(agent string, tags []string) []MountChange {
 }
 
 // PendingMounts are the changes to the confined agent named that its tags,
-// as tags gives them, wait to make at its next start (ADR-0142).
+// as tags gives them, wait to make at its next start (ADR-0143).
 func (e *Plane) PendingMounts(agent string, tags []string) []MountChange {
 	if e.mounts == nil {
 		return nil
@@ -142,7 +142,7 @@ func (e *Plane) PendingMounts(agent string, tags []string) []MountChange {
 
 // AnnounceMounts are the lines of the changes waiting in the confined agent
 // named, as tags gives them, that it was not told of before in this session:
-// each change is said once, when it first waits (ADR-0142).
+// each change is said once, when it first waits (ADR-0143).
 func (e *Plane) AnnounceMounts(agent string, tags []string) []string {
 	if e.mounts == nil {
 		return nil

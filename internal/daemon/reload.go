@@ -130,7 +130,7 @@ type Reloaded struct {
 	// Notes are what the configuration's check says beside it.
 	Notes []string
 	// Mounts are the changes to running agents' mounts it made that wait
-	// for each agent's next restart, a line each (ADR-0142).
+	// for each agent's next restart, a line each (ADR-0143).
 	Mounts []string
 }
 
