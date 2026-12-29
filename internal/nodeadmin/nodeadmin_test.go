@@ -7,7 +7,9 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/configsync"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
@@ -194,15 +197,144 @@ func TestAChangeMadeMeanwhileIsNotWrittenOver(t *testing.T) {
 	assert.NotContains(t, f.read(t), "new:")
 }
 
-func TestAGitSourcedFolderRefusesAnAgentsChange(t *testing.T) {
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	return strings.TrimSpace(string(out))
+}
+
+// gitSourced makes the fixture's folder a clone of a bare origin, everything
+// committed and pushed, and returns the origin.
+func gitSourced(t *testing.T, f *fixture) string {
+	t.Helper()
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	git(t, filepath.Dir(origin), "init", "-q", "--bare", "-b", "main", origin)
+	git(t, f.dir, "init", "-q", "-b", "main")
+	git(t, f.dir, "add", "-A")
+	git(t, f.dir, "commit", "-q", "-m", "start")
+	git(t, f.dir, "remote", "add", "origin", origin)
+	git(t, f.dir, "push", "-q", "-u", "origin", "main")
+	return origin
+}
+
+func TestTheNoteNamesTheBranchTheChangeWasPushedTo(t *testing.T) {
 	f := newFixture(t)
-	require.NoError(t, os.Mkdir(filepath.Join(f.dir, ".git"), 0o755))
-	_, err := f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("new", map[string]any{}))
-	require.ErrorIs(t, err, ErrGitSourced)
-	assert.Empty(t, f.gate.reqs)
+	origin := gitSourced(t, f)
+	git(t, f.dir, "push", "-q", "origin", "main:live")
+	git(t, f.dir, "branch", "-q", "--set-upstream-to=origin/live", "main")
+	start := git(t, origin, "rev-parse", "main")
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.NoError(t, err)
+	require.Len(t, out.Commits, 1)
+	c := out.Commits[0]
+	require.True(t, c.Pushed)
+	assert.Equal(t, c.Commit, git(t, origin, "rev-parse", "live"))
+	assert.Equal(t, start, git(t, origin, "rev-parse", "main"))
+	assert.Contains(t, out.Result.Note, "pushed to origin/live")
+	assert.NotContains(t, out.Result.Note, "origin/main")
+}
+
+func TestAChangeOnAGitSourcedFolderIsCommittedAndPushed(t *testing.T) {
+	f := newFixture(t)
+	origin := gitSourced(t, f)
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.NoError(t, err)
+	assert.Contains(t, f.read(t), "new:")
+	require.Len(t, out.Commits, 1)
+	require.NoError(t, out.CommitErr)
+	c := out.Commits[0]
+	assert.True(t, c.Pushed)
+	assert.Equal(t, c.Commit, git(t, origin, "rev-parse", "main"))
+	assert.Empty(t, git(t, f.dir, "status", "--porcelain", "--untracked-files=no"), "the folder is left clean for the next sync")
+	assert.Contains(t, out.Result.Note, "pushed to origin/main")
+	assert.Contains(t, git(t, f.dir, "log", "-1", "--format=%B"), "pao.node_admin.set_tag, asked for by agent:admin")
 	// a restart is not a configuration write
 	_, err = f.svc.Act(context.Background(), access.Agent("admin"), "restart", nil)
 	require.NoError(t, err)
+}
+
+func TestAFailedPushLeavesTheChangeCommitted(t *testing.T) {
+	f := newFixture(t)
+	gitSourced(t, f)
+	git(t, f.dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.NoError(t, err, "the change is written and committed; only the push failed")
+	require.Len(t, out.Commits, 1)
+	assert.False(t, out.Commits[0].Pushed)
+	assert.Contains(t, out.Result.Note, "not pushed")
+	assert.Equal(t, out.Commits[0].Commit, git(t, f.dir, "rev-parse", "HEAD"))
+	assert.Empty(t, git(t, f.dir, "status", "--porcelain", "--untracked-files=no"))
+}
+
+func TestAGitSourcedFolderThatCannotTakeACommitRefusesBeforeTheGate(t *testing.T) {
+	f := newFixture(t)
+	gitSourced(t, f)
+	require.NoError(t, os.WriteFile(f.pao, []byte(paoYAML+"# edited by hand\n"), 0o600))
+	_, err := f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrGitSourced, "the operator's uncommitted edit would be swept into the agent's commit")
+	git(t, f.dir, "checkout", "-q", "pao.yaml")
+	git(t, f.dir, "checkout", "-q", "--detach")
+	_, err = f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrGitSourced, "a folder pinned by a rollback")
+	assert.Empty(t, f.gate.reqs)
+	assert.NotContains(t, f.read(t), "new:")
+}
+
+func TestAGitSourcedFolderGitCannotReadRefusesBeforeTheGate(t *testing.T) {
+	f := newFixture(t)
+	gitSourced(t, f)
+	git(t, f.dir, "checkout", "-q", "--detach")
+	f.svc.Git = configsync.Writes{Git: filepath.Join(t.TempDir(), "no-git")}
+	_, err := f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrGitSourced, "a pinned folder is not let through because git is missing")
+	assert.Empty(t, f.gate.reqs)
+	assert.NotContains(t, f.read(t), "new:")
+
+	f.svc.Git = nil
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	_, err = f.svc.Write(context.Background(), access.Agent("root"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.ErrorIs(t, err, ErrGitSourced, "git refusing a folder owned by another user")
+	assert.Empty(t, f.gate.reqs)
+	assert.NotContains(t, f.read(t), "new:")
+}
+
+// failingGit is ready for anything and fails every commit.
+type failingGit struct{}
+
+func (failingGit) Lock(context.Context, []string) (func(), error)               { return func() {}, nil }
+func (failingGit) Ready(_ context.Context, files, _ []string) ([]string, error) { return files, nil }
+func (failingGit) Commit(context.Context, []string, string) ([]configsync.Committed, error) {
+	return nil, errors.New("a hook refused it")
+}
+
+func TestAFailedCommitLeavesTheWriteAndTellsTheOperator(t *testing.T) {
+	f := newFixture(t)
+	gitSourced(t, f)
+	f.svc.Git = failingGit{}
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.NoError(t, err)
+	require.Error(t, out.CommitErr)
+	assert.Contains(t, out.Result.Note, "not committed")
+	assert.Contains(t, f.read(t), "new:")
+	require.NotEmpty(t, f.warns)
+	assert.Contains(t, f.warns[0], "not committed")
+}
+
+func TestAFolderNotGitSourcedMakesNoCommit(t *testing.T) {
+	f := newFixture(t)
+	// A git repository above the temporary directory is not the folder's.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(f.dir))
+	f.svc.Git = failingGit{}
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.NoError(t, err)
+	assert.Empty(t, out.Commits)
+	require.NoError(t, out.CommitErr)
+	assert.Empty(t, out.Result.Note)
 }
 
 func TestABadChangeIsRefusedWholeBeforeTheGate(t *testing.T) {
@@ -312,4 +444,47 @@ func TestAReadAllowedUnaskedIsLoggedButNotToldToTheOperator(t *testing.T) {
 	_, err = f.svc.Act(context.Background(), access.Agent("admin"), "restart_node", nil)
 	require.NoError(t, err)
 	assert.NotEmpty(t, f.warns)
+}
+
+func TestAProfileOutsideTheFolderStillNeedsTheFolderCommittable(t *testing.T) {
+	f := newFixture(t)
+	external := filepath.Join(t.TempDir(), "profiles")
+	require.NoError(t, os.MkdirAll(external, 0o755))
+	// A git repository above the temporary directory is not the profiles'.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(filepath.Dir(external)))
+	require.NoError(t, os.WriteFile(f.pao, []byte(strings.Replace(paoYAML, "profiles_dir: profiles", "profiles_dir: "+external, 1)), 0o600))
+	origin := gitSourced(t, f)
+	git(t, f.dir, "checkout", "-q", "--detach")
+	draft := filepath.Join(external, "draft.yaml")
+	c := config.EditProfile(config.Create, "draft", "backend: claude\ninherit: [instructions, mcp, skills, settings, memory]\n")
+
+	_, err := f.svc.Write(context.Background(), access.Agent("root"), "edit_profile", c)
+	require.ErrorIs(t, err, ErrGitSourced, "a pinned folder refuses a profile written outside it")
+	assert.Empty(t, f.gate.reqs)
+	assert.NoFileExists(t, draft)
+
+	git(t, f.dir, "checkout", "-q", "main")
+	head := git(t, f.dir, "rev-parse", "HEAD")
+	out, err := f.svc.Write(context.Background(), access.Agent("root"), "edit_profile", c)
+	require.NoError(t, err)
+	assert.FileExists(t, draft)
+	assert.Empty(t, out.Commits, "only the files written are committed, and none is in git")
+	require.NoError(t, out.CommitErr)
+	assert.Equal(t, head, git(t, f.dir, "rev-parse", "HEAD"))
+	assert.Equal(t, head, git(t, origin, "rev-parse", "main"))
+}
+
+func TestAPushBehindTheRemoteSaysToReconcileFirst(t *testing.T) {
+	f := newFixture(t)
+	origin := gitSourced(t, f)
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, filepath.Dir(other), "clone", "-q", origin, other)
+	git(t, other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "ahead")
+	git(t, other, "push", "-q", "origin", "main")
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.NoError(t, err)
+	require.Len(t, out.Commits, 1)
+	assert.False(t, out.Commits[0].Pushed)
+	assert.Contains(t, out.Result.Note, "reconcile the folder")
+	assert.NotContains(t, out.Result.Note, "'pao config sync' pushes it", "sync refuses a diverged folder")
 }

@@ -20,9 +20,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/configsync"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
@@ -34,11 +37,31 @@ var (
 	// ErrInvalid is a change refused before the gate: one that does not load,
 	// or that is not an agent's to make.
 	ErrInvalid = errors.New("invalid change")
-	// ErrGitSourced is a configuration change on a folder that is a git
-	// working tree, which an agent's change would leave with uncommitted
-	// tracked changes that block the next sync (ADR-0137 point 9).
-	ErrGitSourced = errors.New("the configuration folder is git-sourced: the change belongs in its repository, not made here by an agent")
+	// ErrGitSourced is a configuration change on a git-sourced folder that
+	// could not be committed for the agent once written (ADR-0140):
+	// the folder is pinned by a rollback, or the files it writes already hold
+	// uncommitted changes. It is refused before the gate and before anything
+	// is written.
+	ErrGitSourced = errors.New("the configuration folder is git-sourced and cannot take the change as a commit")
 )
+
+// Git commits an agent's write on a git-sourced folder and pushes it
+// (ADR-0140). configsync.Writes is the one pao uses.
+type Git interface {
+	// Lock holds off anything else pao runs in the working trees files lie
+	// in (a `pao config sync` from the command line) until it is released.
+	Lock(ctx context.Context, files []string) (func(), error)
+	// Ready refuses, before they are written, a change to files that could
+	// not be committed, or one made while a working tree guard lies in is
+	// pinned, and returns those of files to commit once written.
+	Ready(ctx context.Context, files, guard []string) ([]string, error)
+	// Commit commits files, already written, and pushes them.
+	Commit(ctx context.Context, files []string, message string) ([]configsync.Committed, error)
+}
+
+// gitTimeout bounds the commit and push after a write, which run even when
+// the asking is gone: the write is done by then.
+const gitTimeout = 2 * time.Minute
 
 // Gate is the approval gate, as an agent's asking goes to it.
 type Gate interface {
@@ -87,6 +110,13 @@ type Service struct {
 	// LatestRelease names the newest published release. Nil refuses an update
 	// to "latest".
 	LatestRelease func(ctx context.Context) (string, error)
+	// Git commits a write on a git-sourced folder and pushes it. Nil is
+	// configsync.Writes with git on the path.
+	Git Git
+
+	// gitMu keeps one agent's write and its commit together, so two writes
+	// never share or race a commit.
+	gitMu sync.Mutex
 }
 
 // Outcome says what an allowed act did.
@@ -104,8 +134,15 @@ type Outcome struct {
 	// no operator answered for is for a change (ADR-0137 point 7).
 	Read bool
 	// Result is what the configuration write did; empty for an act that is
-	// not one.
+	// not one. On a git-sourced folder its Note also says what was committed
+	// and pushed.
 	Result config.Result
+	// Commits are the commits a write on a git-sourced folder made, one per
+	// working tree, each with whether it was pushed.
+	Commits []configsync.Committed
+	// CommitErr is why a write on a git-sourced folder was written but not
+	// committed. The write stands; the operator is told.
+	CommitErr error
 	// Unchanged says the change was already so: nothing was asked or written.
 	Unchanged bool
 	// Detail is what the gate was shown for an act that is not a
@@ -146,9 +183,10 @@ func (s *Service) log() *slog.Logger {
 
 // Write makes change c, of kind kind, to the configuration at the asking of
 // who. The change is applied to a candidate and checked whole first, so a bad
-// change is refused before anything else (ADR-0137 point 8). It is refused on a
-// git-sourced folder (point 9), and when it would set a person's attachment
-// value (point 6). The tier it needs is decided by what it does, compared
+// change is refused before anything else (ADR-0137 point 8). On a git-sourced
+// folder it is committed and pushed once written (ADR-0140), and refused before
+// the gate when it could not be committed. It is refused when it would set a
+// person's attachment value (point 6). The tier it needs is decided by what it does, compared
 // before and after (point 1), and who's tags must reach it. The gate is asked
 // with the whole change, each part beside what it replaces (point 2), under
 // the action of that tier and kind (point 3). Only once allowed is it written,
@@ -172,9 +210,6 @@ func (s *Service) write(ctx context.Context, who access.Subject, kind string, c 
 	if s.Store == nil {
 		return Outcome{}, fmt.Errorf("%w: no configuration store", ErrForbidden)
 	}
-	if s.Store.GitSourced() {
-		return Outcome{}, ErrGitSourced
-	}
 	p, err := s.Store.Propose(c)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -182,8 +217,8 @@ func (s *Service) write(ctx context.Context, who access.Subject, kind string, c 
 	if p == nil {
 		return Outcome{Unchanged: true}, nil
 	}
-	if p.GitSourced() {
-		return Outcome{}, ErrGitSourced
+	if _, err := s.gitReady(ctx, p); err != nil {
+		return Outcome{}, err
 	}
 	for _, k := range p.PaoKeys() {
 		if !slices.Contains(config.RewrittenKeys, k) {
@@ -222,8 +257,20 @@ func (s *Service) write(ctx context.Context, who access.Subject, kind string, c 
 	if err := s.reaches(who, need, why); err != nil {
 		return Outcome{}, err
 	}
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
 	if p.GitSourced() {
-		return Outcome{}, ErrGitSourced
+		// The write and its commit hold the folder's lock, which a sync
+		// takes too, so a sync never runs git between them.
+		unlock, err := s.git().Lock(ctx, p.Guarded())
+		if err != nil {
+			return Outcome{}, fmt.Errorf("%w: %v", ErrGitSourced, err)
+		}
+		defer unlock()
+	}
+	toCommit, err := s.gitReady(ctx, p)
+	if err != nil {
+		return Outcome{}, err
 	}
 	res, err := s.Store.Apply(p)
 	if err != nil {
@@ -231,8 +278,83 @@ func (s *Service) write(ctx context.Context, who access.Subject, kind string, c 
 		return Outcome{}, err
 	}
 	out := Outcome{Tier: need, Action: act, Decision: d, Answered: answered(d), Result: res, Detail: extra}
+	if p.GitSourced() {
+		s.commit(ctx, who, &out, toCommit)
+	}
 	s.record(ctx, who, out, p.Changes)
 	return out, nil
+}
+
+func (s *Service) git() Git {
+	if s.Git != nil {
+		return s.Git
+	}
+	return configsync.Writes{}
+}
+
+// gitReady refuses, on a git-sourced folder, a change that could not be
+// committed once written, and returns the files to commit. Elsewhere it
+// passes with none.
+func (s *Service) gitReady(ctx context.Context, p *config.Proposal) ([]string, error) {
+	if !p.GitSourced() {
+		return nil, nil
+	}
+	files, err := s.git().Ready(ctx, p.Files(), p.Guarded())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrGitSourced, err)
+	}
+	return files, nil
+}
+
+// commit commits and pushes an allowed write on a git-sourced folder, and says
+// what it did in out's note. A failed push leaves the commit, which the next
+// sync pushes; a failed commit leaves the write in place, uncommitted, and
+// the operator is told, since it blocks the next sync until it is committed or
+// discarded.
+func (s *Service) commit(ctx context.Context, who access.Subject, out *Outcome, files []string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitTimeout)
+	defer cancel()
+	msg := fmt.Sprintf("pao: %s, asked for by %s\n\nWritten through the node tools (ADR-0137), %s.", out.Action, who.String(), howAllowed(out.Decision, out.Answered))
+	out.Commits, out.CommitErr = s.git().Commit(ctx, files, msg)
+	var notes []string
+	for _, c := range out.Commits {
+		switch {
+		case c.Pushed:
+			notes = append(notes, fmt.Sprintf("committed as %s and pushed to %s/%s", short(c.Commit), c.Remote, c.Upstream))
+		case c.Remote == "":
+			notes = append(notes, fmt.Sprintf("committed as %s on %s; the folder has no remote to push to", short(c.Commit), c.Branch))
+		default:
+			next := "'pao config sync' pushes it"
+			if rejectedAsBehind(c.PushErr) {
+				// Sync refuses a diverged folder, so it cannot push this one.
+				next = "the remote has moved ahead; reconcile the folder with it, then run 'pao config sync'"
+			}
+			notes = append(notes, fmt.Sprintf("committed as %s on %s but not pushed (%v); %s", short(c.Commit), c.Branch, c.PushErr, next))
+			s.log().Warn("node change not pushed", "maker", who.String(), "action", out.Action, "commit", c.Commit, "err", c.PushErr)
+		}
+	}
+	if out.CommitErr != nil {
+		notes = append(notes, fmt.Sprintf("written but not committed (%v); commit or discard it before the next 'pao config sync'", out.CommitErr))
+		s.log().Warn("node change not committed", "maker", who.String(), "action", out.Action, "err", out.CommitErr)
+		if s.Warn != nil {
+			s.Warn(ctx, fmt.Sprintf("%s, asked for by %s, was written to the git-sourced configuration folder but not committed: %v. Commit or discard it, or the next 'pao config sync' is refused.", out.Action, who.String(), out.CommitErr))
+		}
+	}
+	if len(notes) == 0 {
+		return
+	}
+	note := strings.Join(notes, "; ")
+	if out.Result.Note != "" {
+		note = out.Result.Note + "; " + note
+	}
+	out.Result.Note = note
+}
+
+func short(c string) string {
+	if len(c) > 12 {
+		return c[:12]
+	}
+	return c
 }
 
 // Act asks the gate for an act on the node that is not a configuration write,
@@ -393,10 +515,7 @@ func answered(d gate.Decision) bool { return d.Allow && d.Via == "operator" }
 // value it replaced, and whether the operator answered or something else let
 // it through. The operator is told of one no operator answered for.
 func (s *Service) record(ctx context.Context, who access.Subject, out Outcome, changes []config.Changed) {
-	how := "approved by the operator"
-	if !out.Answered {
-		how = allowedBy(out.Decision)
-	}
+	how := howAllowed(out.Decision, out.Answered)
 	attrs := []any{"maker", who.String(), "action", out.Action, "tier", out.Tier.String(), "via", out.Decision.Via, "how", how}
 	if len(changes) > 0 {
 		attrs = append(attrs, "changes", changes, "written", out.Result.Written)
@@ -419,6 +538,14 @@ func (s *Service) record(ctx context.Context, who access.Subject, out Outcome, c
 		fmt.Fprintf(&b, "\n(%s)", out.Result.Note)
 	}
 	s.Warn(ctx, b.String())
+}
+
+// howAllowed says how an act was let through.
+func howAllowed(d gate.Decision, answered bool) string {
+	if answered {
+		return "approved by the operator"
+	}
+	return allowedBy(d)
 }
 
 // allowedBy says what let an act through that no operator answered for.
@@ -461,4 +588,14 @@ func (s *Service) ReadTag(ctx context.Context, who access.Subject, name string) 
 	result, err := s.Store.ReadTag(name)
 	s.Finish(ctx, who, out, err)
 	return result, err
+}
+
+// rejectedAsBehind reports whether a push failed because the remote branch
+// has commits the folder lacks, as git says for a non-fast-forward push.
+func rejectedAsBehind(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "(fetch first)")
 }

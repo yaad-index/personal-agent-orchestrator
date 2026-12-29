@@ -120,6 +120,23 @@ func (s *Store) Propose(c Change) (*Proposal, error) {
 	return p, nil
 }
 
+// Files are the files the proposal writes or removes, sorted.
+func (p *Proposal) Files() []string { return slices.Sorted(maps.Keys(p.overlay)) }
+
+// Guarded are the files whose git working trees a write checks and holds:
+// those it writes, and pao.yaml when the configuration folder is git-sourced,
+// even when the change writes nothing there (a profile in a profiles_dir
+// outside the folder), since a folder pinned by a rollback is refused for
+// any change (ADR-0140 point 3).
+func (p *Proposal) Guarded() []string {
+	files := p.Files()
+	if p.store.GitSourced() && !slices.Contains(files, p.store.path) {
+		files = append(files, p.store.path)
+		slices.Sort(files)
+	}
+	return files
+}
+
 // GitSourced also covers a profiles_dir outside the configuration folder.
 func (p *Proposal) GitSourced() bool {
 	return p.store.GitSourced() || (p.profilePath != "" && InGitTree(filepath.Dir(p.profilePath)))
@@ -254,22 +271,30 @@ func redactIndex(b []byte) string {
 }
 
 // GitSourced reports whether the configuration folder is inside a git working
-// tree (ADR-0135), where an agent's change is refused (ADR-0137 point 9).
+// tree (ADR-0135), where an agent's change is committed and pushed once
+// written (ADR-0140).
 func (s *Store) GitSourced() bool { return InGitTree(filepath.Dir(s.path)) }
 
 // InGitTree reports whether dir is inside a git working tree: it, or a
-// directory above it, holds .git.
+// directory above it, holds .git. Like git, it looks no higher than a
+// directory GIT_CEILING_DIRECTORIES names.
 func InGitTree(dir string) bool {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return false
+	}
+	ceilings := map[string]bool{}
+	for _, c := range filepath.SplitList(os.Getenv("GIT_CEILING_DIRECTORIES")) {
+		if filepath.IsAbs(c) {
+			ceilings[filepath.Clean(c)] = true
+		}
 	}
 	for {
 		if _, err := os.Lstat(filepath.Join(abs, ".git")); err == nil {
 			return true
 		}
 		up := filepath.Dir(abs)
-		if up == abs {
+		if up == abs || ceilings[up] {
 			return false
 		}
 		abs = up

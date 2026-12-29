@@ -15,7 +15,7 @@ import (
 type ConfigSyncCmd struct {
 	NodeFlags
 	Path     string `arg:"" type:"existingfile" help:"Path to the orchestrator config file, in a git working tree."`
-	Remote   string `help:"The remote to fetch." default:"origin"`
+	Remote   string `help:"The remote to fetch. Default: the branch's configured remote, else origin."`
 	Branch   string `help:"The branch to follow. Default: the branch checked out; needed to leave a rollback's pin."`
 	NoReload bool   `name:"no-reload" help:"Move the folder but do not ask the running node to reload."`
 }
@@ -74,6 +74,11 @@ func syncFolder(path string) configsync.Folder {
 // reload. A refused reload leaves the folder moved and says so: the node keeps
 // its last good configuration (ADR-0120).
 func finishMove(w io.Writer, verb string, res configsync.Result, nf NodeFlags, noReload bool) error {
+	if res.Pushed {
+		if _, err := fmt.Fprintf(w, "pushed the folder's own commits to the remote, up to %s\n", res.Current[:12]); err != nil {
+			return err
+		}
+	}
 	if !res.Changed {
 		_, err := fmt.Fprintf(w, "%s: already at %s\n", verb, res.Current[:12])
 		return err
