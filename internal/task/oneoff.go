@@ -55,11 +55,6 @@ type Liveness interface {
 	Stalled(agent string) (time.Time, bool)
 }
 
-// MaxAttempts limits failed launches, lost one-offs and silent assignments together.
-// Starts are retrySpawn apart, so a task whose one-off never comes up fails
-// after about (MaxAttempts-1)*retrySpawn, and a trigger's next task goes on.
-const MaxAttempts = 3
-
 // retryRemoval is how long after a failed kill it is tried again, and
 // retrySpawn after a failed spawn, so a refused one is not asked about on
 // every pass.
@@ -198,7 +193,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 			d.mu.Lock()
 			d.spawnAt[id] = d.Svc.now().Add(retrySpawn)
 			d.mu.Unlock()
-			d.wait(id, fmt.Sprintf("%s (attempt %d of %d)", why, n, MaxAttempts))
+			d.wait(id, fmt.Sprintf("%s (attempt %d of %d)", why, n, d.MaxAttempts))
 		}
 		return
 	}
@@ -395,7 +390,7 @@ func (d *Dispatcher) assigneeGone(ctx context.Context, t Task) bool {
 	if n == 0 || failed {
 		return n > 0
 	}
-	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: %s; it is dispatched afresh (attempt %d of %d).", head(t), why, n, MaxAttempts))
+	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: %s; it is dispatched afresh (attempt %d of %d).", head(t), why, n, d.MaxAttempts))
 	return true
 }
 
@@ -417,7 +412,7 @@ func (d *Dispatcher) attemptFailed(ctx context.Context, id, agent, why string, s
 	t.Attempts++
 	now := d.Svc.now()
 	folder := FolderOpen
-	failed := t.Attempts >= MaxAttempts
+	failed := t.Attempts >= d.MaxAttempts
 	switch {
 	case failed:
 		t.setStatus(Failed)
@@ -428,7 +423,7 @@ func (d *Dispatcher) attemptFailed(ctx context.Context, id, agent, why string, s
 		// any release, so it is never handed out while it may still work.
 		t.setStatus(Open)
 		t.Released = t.OneOff
-		t.add(LogEntry{At: now, By: Pao, Kind: EntryStatus, Status: Open, Text: fmt.Sprintf("%s; released to be dispatched afresh (attempt %d of %d)", why, t.Attempts, MaxAttempts)})
+		t.add(LogEntry{At: now, By: Pao, Kind: EntryStatus, Status: Open, Text: fmt.Sprintf("%s; released to be dispatched afresh (attempt %d of %d)", why, t.Attempts, d.MaxAttempts)})
 	}
 	err = d.Svc.Store.Put(folder, t)
 	d.Svc.mu.Unlock()

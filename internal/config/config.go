@@ -1013,6 +1013,7 @@ type Temp struct {
 
 // Tasks are the settings of how tasks are run.
 type Tasks struct {
+	MaxAttempts int `yaml:"max_attempts"`
 	// UnresponsiveAfter is how long a task assignee may go with no question
 	// waiting, no call running, and nothing written or sent to it, before
 	// its task is given back (ADR-0126 point 5).
@@ -1022,6 +1023,9 @@ type Tasks struct {
 
 // DefaultUnresponsiveAfter is tasks.unresponsive_after when none is set.
 const DefaultUnresponsiveAfter = 30 * time.Minute
+
+// DefaultMaxAttempts is the shared task failure limit when omitted.
+const DefaultMaxAttempts = 3
 
 // Gate is the approval gate's settings.
 type Gate struct {
@@ -1312,7 +1316,7 @@ func (ld Loader) Load(path string) (*Config, error) { return ld.load(path, nil) 
 // load reads the configuration. A non-nil override stands in for the managed
 // file's content, to check a change before it is written.
 func (ld Loader) load(path string, override *Managed) (*Config, error) {
-	var o Orchestrator
+	o := Orchestrator{Tasks: Tasks{MaxAttempts: DefaultMaxAttempts}}
 	if err := ld.decode(path, &o); err != nil {
 		return nil, err
 	}
@@ -1404,6 +1408,9 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	}
 	if o.Temp.IdleAfter == 0 {
 		o.Temp.IdleAfter = DefaultIdleAfter
+	}
+	if o.Tasks.MaxAttempts < 1 {
+		return nil, fmt.Errorf("%s: tasks.max_attempts must be at least 1", path)
 	}
 	if o.Tasks.UnresponsiveAfter == 0 {
 		o.Tasks.UnresponsiveAfter = DefaultUnresponsiveAfter

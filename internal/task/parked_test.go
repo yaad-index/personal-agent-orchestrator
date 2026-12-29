@@ -141,7 +141,7 @@ func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee == "writer-c" })
 	a.stop("writer-c")
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Status == Failed })
-	assert.Equal(t, MaxAttempts, get(t, s, first.ID).Attempts)
+	assert.Equal(t, d.MaxAttempts, get(t, s, first.ID).Attempts)
 	assert.Contains(t, told.all(), "operator: Task "+first.ID+" (Weekly report): failed: writer-c stopped answering for 11m0s, and pao gave up after 3 attempts.")
 	passUntil(t, d, func() bool { return get(t, s, second.ID).Assignee == "writer-d" })
 }
@@ -149,6 +149,7 @@ func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
 func TestIdleConfiguredAgentLosesItsBlockedTask(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
+	d.MaxAttempts = 2
 	a := newAnswering()
 	d.Responsive = a
 	item := fired(t, s, "", 0)
@@ -158,7 +159,7 @@ func TestIdleConfiguredAgentLosesItsBlockedTask(t *testing.T) {
 	told := &notices{}
 	s.Notify = told.notify
 	a.stop("bee")
-	for attempt := 1; attempt <= MaxAttempts; attempt++ {
+	for attempt := 1; attempt <= d.MaxAttempts; attempt++ {
 		item.Status = Blocked
 		require.NoError(t, s.Store.Put(FolderOpen, item))
 		d.Pass(t.Context())
@@ -166,7 +167,8 @@ func TestIdleConfiguredAgentLosesItsBlockedTask(t *testing.T) {
 		require.Empty(t, item.Assignee)
 		require.Equal(t, attempt, item.Attempts)
 		assert.Len(t, fleet.sent("bee"), attempt)
-		if attempt < MaxAttempts {
+		if attempt < d.MaxAttempts {
+			assert.Contains(t, last(item).Text, "attempt 1 of 2")
 			require.Equal(t, Open, item.Status)
 			d.Pass(t.Context())
 			item = get(t, s, item.ID)
@@ -174,7 +176,7 @@ func TestIdleConfiguredAgentLosesItsBlockedTask(t *testing.T) {
 		}
 	}
 	assert.Equal(t, Failed, item.Status)
-	assert.Contains(t, told.all(), "operator: Task "+item.ID+" (Weekly report): failed: bee stopped answering for 11m0s, and pao gave up after 3 attempts.")
+	assert.Contains(t, told.all(), "operator: Task "+item.ID+" (Weekly report): failed: bee stopped answering for 11m0s, and pao gave up after 2 attempts.")
 }
 
 func TestAOneOffWaitingOnTheOperatorIsNotUnresponsiveHere(t *testing.T) {

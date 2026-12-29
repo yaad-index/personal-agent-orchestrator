@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/runsecret"
 )
@@ -60,6 +61,7 @@ type Headroom interface {
 // that holds no other task, and whose account has headroom. With none, the
 // task waits.
 type Dispatcher struct {
+	MaxAttempts int
 	// inflight are the spawns and removals a pass started beside itself,
 	// which Wait waits for.
 	inflight sync.WaitGroup
@@ -159,7 +161,7 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 
 // NewDispatcher returns a dispatcher whose Kick wakes its Run.
 func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
-	return &Dispatcher{Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
+	return &Dispatcher{MaxAttempts: config.DefaultMaxAttempts, Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
 		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}, toldHeld: map[string]bool{}}
 }
 

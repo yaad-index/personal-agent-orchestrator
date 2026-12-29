@@ -1047,6 +1047,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
+	dispatcher.MaxAttempts = cmp.Or(cfg.Orchestrator.Tasks.MaxAttempts, config.DefaultMaxAttempts)
 	dispatcher.Responsive = taskResponsiveness{asking: askingAgents(pending, prompts), reg: reg, after: cmp.Or(cfg.Orchestrator.Tasks.UnresponsiveAfter, config.DefaultUnresponsiveAfter), now: time.Now}
 	dispatcher.FolderClash = cfg.Orchestrator.FolderClash
 	dispatcher.Gone = sessions.gone

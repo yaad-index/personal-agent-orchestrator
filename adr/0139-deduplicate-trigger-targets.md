@@ -24,7 +24,7 @@ Several events can ask for the same work on one item. Serial dispatch still leav
 
    Each trigger still gives one task the turn at a time. An outstanding question parks the task and releases its turn. Answering lets it continue alongside the next task. Keep the existing question timeouts, exclusive folder constraints, and notifications.
 
-   For silent assignees, #837 updates ADR-0126 point 5. A pending question, running call or interrupted turn prevents reclaim. After 30 minutes by default without task progress or session activity, pao takes the task back from either kind of agent. It removes a task-owned one-off and leaves a configured agent running. Each reclaim counts toward the same three attempts as failed launches and lost one-offs. After the first two attempts, the task returns to normal dispatch. On the third, pao fails the task and tells its owner.
+   For silent assignees, #837 updates ADR-0126 point 5. A pending question, running call or interrupted turn prevents reclaim. After 30 minutes by default without task progress or session activity, pao takes the task back from either kind of agent. It removes a task-owned one-off and leaves a configured agent running. The node setting `tasks.max_attempts` (default 3, minimum 1) limits failed launches, lost one-offs and idle reclaims together for each task. While attempts remain, the task returns to normal dispatch. When the task reaches the limit, pao fails it and tells its owner.
 
 6. **Reminders remain independent.** Keep point 6. Each reminder sends its message without creating a task.
 
