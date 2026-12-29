@@ -98,6 +98,42 @@ func TestAFailedFirstPushOfANewBranchIsPublishedBySync(t *testing.T) {
 	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "local-only"))
 }
 
+func TestASingleBranchCloneStillSeesTheBranchItPublished(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	// A fetch refspec that covers only main, as a single-branch clone has.
+	run(t, clone, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+	run(t, clone, "switch", "-q", "-c", "local-only")
+	good := run(t, clone, "remote", "get-url", "origin")
+	run(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+
+	w := Writes{}
+	ctx := context.Background()
+	files, err := w.Ready(ctx, []string{f.Config}, nil)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
+	done, err := w.Commit(ctx, files, "pao: an agent's change")
+	require.NoError(t, err)
+	require.Len(t, done, 1)
+	require.Error(t, done[0].PushErr)
+
+	run(t, clone, "remote", "set-url", "origin", good)
+	res, err := f.Sync(ctx, "", "")
+	require.NoError(t, err, "the published branch is fetched by name")
+	assert.True(t, res.Pushed)
+	assert.Equal(t, done[0].Commit, res.Current)
+	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "local-only"))
+
+	// The branch is on the remote now, though the refspec leaves it out: a
+	// later sync takes the remote's tip, never treating it as a new branch.
+	run(t, origin, "switch", "-q", "local-only")
+	next := commit(t, origin, "good3")
+	res, err = f.Sync(ctx, "", "")
+	require.NoError(t, err)
+	assert.False(t, res.Pushed)
+	assert.Equal(t, next, res.Current)
+}
+
 func TestSyncDoesNotPublishANewBranchThatDoesNotValidate(t *testing.T) {
 	origin, clone, f := setup(t)
 	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
