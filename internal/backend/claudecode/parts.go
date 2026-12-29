@@ -3,6 +3,7 @@ package claudecode
 import (
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -14,6 +15,9 @@ var (
 	_ backend.Hooker          = Adapter{}
 	_ backend.Keeper          = Adapter{}
 	_ backend.Hider           = Adapter{}
+
+	_ backend.SharedTranscripter = Adapter{}
+	_ backend.InputGlypher       = Adapter{}
 )
 
 // TranscriptFormat implements backend.Transcripter.
@@ -24,6 +28,18 @@ func (Adapter) TranscriptReader() core.TranscriptReader { return Reader{} }
 
 // TranscriptDir implements backend.Transcripter.
 func (Adapter) TranscriptDir(home string, p core.Profile) string { return TranscriptDir(home, p) }
+
+// SharedTranscript implements backend.SharedTranscripter: Claude Code once
+// wrote every agent's transcripts under the node user's own ~/.claude/projects,
+// and now writes an agent's in its own ConfigDir.
+func (Adapter) SharedTranscript(home, path string) bool {
+	rel, err := filepath.Rel(filepath.Join(home, ".claude", "projects"), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// InputGlyphs implements backend.InputGlypher: Claude Code starts its idle
+// input line at ❯.
+func (Adapter) InputGlyphs() []string { return []string{"❯"} }
 
 // ContextReader implements backend.ContextReporter.
 func (Adapter) ContextReader() core.ContextReader { return ContextReader{} }

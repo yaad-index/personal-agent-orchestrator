@@ -202,9 +202,25 @@ func TestWithoutBlockingNothingIsWatched(t *testing.T) {
 
 func TestLaunchIsReadyAtAnInputPromptWhateverTheBannerSaysAndHoweverStaleItsPattern(t *testing.T) {
 	ft := &fakeTerm{panes: []string{"A banner no pattern knows\n──────\n❯\u00a0\n──────\n  some new footer wording\n"}}
-	p := New(ft, WithPollInterval(time.Millisecond))
+	p := New(ft, WithPollInterval(time.Millisecond), WithInputGlyphs(func(core.Profile) []string { return []string{"❯"} }))
 	prof := core.Profile{Name: "a", Startup: core.Startup{Command: "x", ReadyPattern: "for shortcuts", ReadyTimeout: 2 * time.Second}}
 	require.NoError(t, p.Launch(context.Background(), prof))
 	prof.Startup.ReadyPattern = ""
 	require.NoError(t, p.Launch(context.Background(), prof))
+}
+
+func TestLaunchReadsTheInputPromptByTheGlyphsOfTheAgentsBackend(t *testing.T) {
+	ft := &fakeTerm{panes: []string{"A banner\n──────\n❯\u00a0\n──────\n"}}
+	p := New(ft, WithPollInterval(time.Millisecond), WithInputGlyphs(func(p core.Profile) []string {
+		if p.Backend == "draws-it" {
+			return []string{"❯"}
+		}
+		return []string{"›"}
+	}))
+	prof := core.Profile{Name: "a", Backend: "draws-it", Startup: core.Startup{Command: "x", ReadyTimeout: time.Second}}
+	require.NoError(t, p.Launch(context.Background(), prof))
+	prof.Backend = "draws-another"
+	prof.Startup.ReadyTimeout = 50 * time.Millisecond
+	var re *ReadinessError
+	require.ErrorAs(t, p.Launch(context.Background(), prof), &re, "another backend's glyph is no input line")
 }
