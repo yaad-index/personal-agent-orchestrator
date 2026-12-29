@@ -49,7 +49,6 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 |---|---|---|
 | Delegated Codex profiles beyond operator-owned read-only reviews | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
 | Native Codex memory across disposable workers | [backend comparison](multi-runtime.md#compare-workflows) | [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661) |
-| An agent taken back after a restart reaching pao's tools again without its own restart | [running](running.md) | [#554](https://github.com/yaad-index/personal-agent-orchestrator/issues/554) |
 | Each agent confined under a uid of its own | [permissions](permissions.md) | [#514](https://github.com/yaad-index/personal-agent-orchestrator/issues/514) |
 | A person other than the operator steering pao from a channel they own | [channels](channels.md) | [#530](https://github.com/yaad-index/personal-agent-orchestrator/issues/530), [#524](https://github.com/yaad-index/personal-agent-orchestrator/issues/524) |
 | Liveness for a configured agent, and a quiet-hours notifier | [running](running.md) | [#522](https://github.com/yaad-index/personal-agent-orchestrator/issues/522), [#526](https://github.com/yaad-index/personal-agent-orchestrator/issues/526) |
