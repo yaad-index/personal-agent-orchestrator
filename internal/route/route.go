@@ -107,7 +107,11 @@ func (r *Router) Resolve(t core.Target) ([]core.Profile, error) {
 func (r *Router) deliver(ctx context.Context, p core.Profile, m core.Message) Result {
 	res := Result{Agent: p.Name}
 
-	launched, err := r.ensureRunning(ctx, p)
+	// Keep a relaunch from overtaking a paste or its activity stamp.
+	lock := r.lockFor(p.Name)
+	lock.Lock()
+	defer lock.Unlock()
+	launched, err := r.launchLocked(ctx, p)
 	if err != nil {
 		res.Err = err
 		return res

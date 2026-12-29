@@ -632,3 +632,18 @@ func TestDismissalOnlyAcknowledgesTheCurrentProblem(t *testing.T) {
 		})
 	}
 }
+
+func TestReservedAgentCannotTakeWorkDuringRestart(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "agent", Tags: []string{"r"}, Account: "sub", Running: true}}}
+	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
+	tk := create(t, s, access.Operator, "r")
+	release, ok := s.ReserveRestart("agent")
+	require.True(t, ok)
+	d.Pass(t.Context())
+	require.Empty(t, get(t, s, tk.ID).Assignee)
+	release()
+	d.Pass(t.Context())
+	require.Equal(t, "agent", get(t, s, tk.ID).Assignee)
+	_, ok = s.ReserveRestart("agent")
+	require.False(t, ok)
+}

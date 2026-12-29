@@ -87,7 +87,8 @@ type Service struct {
 	Priorities func() Priorities
 
 	// mu serialises read-modify-write of one task file.
-	mu sync.Mutex
+	mu         sync.Mutex
+	restarting map[string]bool
 }
 
 // New is what a caller asks to create: everything of a task but what pao sets.
@@ -1016,4 +1017,28 @@ func (s *Service) ValidateLaunch(profile, checkout, owner string) error {
 		return fmt.Errorf("cannot launch profile %q: %w", profile, err)
 	}
 	return nil
+}
+
+// ReserveRestart excludes dispatch between the task check and a relaunch.
+// A released but still blocked task also prevents restarting its assignee.
+func (s *Service) ReserveRestart(agent string) (func(), bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.restarting[agent] {
+		return nil, false
+	}
+	all, err := s.Store.List()
+	if err != nil {
+		return nil, false
+	}
+	for _, e := range all {
+		if e.Task.Assignee == agent && !e.Task.Status.Terminal() {
+			return nil, false
+		}
+	}
+	if s.restarting == nil {
+		s.restarting = make(map[string]bool)
+	}
+	s.restarting[agent] = true
+	return func() { s.mu.Lock(); defer s.mu.Unlock(); delete(s.restarting, agent) }, true
 }
