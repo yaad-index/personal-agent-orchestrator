@@ -55,9 +55,7 @@ type Liveness interface {
 	Stalled(agent string) (time.Time, bool)
 }
 
-// MaxAttempts is how many one-offs pao tries for a task before the task
-// fails: each one that could not be started, a start that was not ready in
-// time among them, and each that went away while it held the task, counts.
+// MaxAttempts limits failed launches, lost one-offs and silent assignments together.
 // Starts are retrySpawn apart, so a task whose one-off never comes up fails
 // after about (MaxAttempts-1)*retrySpawn, and a trigger's next task goes on.
 const MaxAttempts = 3
@@ -196,7 +194,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 	}
 	if err != nil {
 		why := fmt.Sprintf("a one-off from profile %s could not be started: %v", profile, err)
-		if n, failed := d.attemptFailed(ctx, id, "", why); !failed {
+		if n, failed := d.attemptFailed(ctx, id, "", why, nil); !failed {
 			d.mu.Lock()
 			d.spawnAt[id] = d.Svc.now().Add(retrySpawn)
 			d.mu.Unlock()
@@ -393,7 +391,7 @@ func (d *Dispatcher) assigneeGone(ctx context.Context, t Task) bool {
 		return d.releaseGone(ctx, t)
 	}
 	why := fmt.Sprintf("its one-off %s went away while it held the task", t.Assignee)
-	n, failed := d.attemptFailed(ctx, t.ID, t.Assignee, why)
+	n, failed := d.attemptFailed(ctx, t.ID, t.Assignee, why, nil)
 	if n == 0 || failed {
 		return n > 0
 	}
@@ -401,19 +399,20 @@ func (d *Dispatcher) assigneeGone(ctx context.Context, t Task) bool {
 	return true
 }
 
-// attemptFailed counts a failed attempt at running task id. Once the task
-// has used up MaxAttempts it fails, with why in its log, and its owner is
-// told; until then a task whose one-off, gone, held it is released. It
-// returns the attempts counted, 0 where the task was no longer the one-off's
-// to heal, and whether the task failed.
-func (d *Dispatcher) attemptFailed(ctx context.Context, id, gone, why string) (int, bool) {
+// attemptFailed counts a failed try and releases assigned work for retry.
+// A silence check is stale if the task changed while activity was checked.
+func (d *Dispatcher) attemptFailed(ctx context.Context, id, agent, why string, snapshot *Task) (int, bool) {
 	d.Svc.mu.Lock()
 	t, _, err := d.Svc.Store.Get(id)
 	// An interrupted turn may have committed edits. Recheck under the lock
 	// in case the notice arrived while probing liveness.
-	if err != nil || t.stopped() || t.Interrupted || t.Assignee != gone {
+	if err != nil || t.stopped() || t.Interrupted || t.Assignee != agent ||
+		(snapshot != nil && (!t.Updated.Equal(snapshot.Updated) || t.Status != snapshot.Status)) {
 		d.Svc.mu.Unlock()
 		return 0, false
+	}
+	if agent != "" && !t.OneOff {
+		t.Assignee = ""
 	}
 	t.Attempts++
 	now := d.Svc.now()
@@ -424,11 +423,11 @@ func (d *Dispatcher) attemptFailed(ctx context.Context, id, gone, why string) (i
 		t.setStatus(Failed)
 		folder = FolderArchive
 		t.add(LogEntry{At: now, By: Pao, Kind: EntryStatus, Status: Failed, Text: fmt.Sprintf("%s; failed after %d attempts", why, t.Attempts)})
-	case gone != "":
+	case agent != "":
 		// The one-off keeps the task until dispatch has removed it, as for
 		// any release, so it is never handed out while it may still work.
 		t.setStatus(Open)
-		t.Released = true
+		t.Released = t.OneOff
 		t.add(LogEntry{At: now, By: Pao, Kind: EntryStatus, Status: Open, Text: fmt.Sprintf("%s; released to be dispatched afresh (attempt %d of %d)", why, t.Attempts, MaxAttempts)})
 	}
 	err = d.Svc.Store.Put(folder, t)

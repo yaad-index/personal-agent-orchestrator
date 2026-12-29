@@ -129,22 +129,24 @@ func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
 	a.stop("writer-a")
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee == "writer-b" })
 	got := get(t, s, first.ID)
-	assert.Zero(t, got.Attempts)
-	why := "writer-a stopped answering for 11m0s; released to be dispatched afresh"
+	assert.Equal(t, 1, got.Attempts)
+	why := "writer-a stopped answering for 11m0s; released to be dispatched afresh (attempt 1 of 3)"
 	assert.Equal(t, 1, logHas(got, why))
 	_, killed := o.snapshot()
 	assert.Equal(t, []string{"operator writer-a"}, killed, "the one-off is removed")
-	assert.Contains(t, told.all(), "operator: Task "+first.ID+" (Weekly report): "+why+".")
+
 	assert.Equal(t, Open, get(t, s, second.ID).Status, "the task given back keeps its trigger's turn")
 
 	a.stop("writer-b")
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee == "writer-c" })
 	a.stop("writer-c")
-	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee == "writer-d" })
-	assert.Zero(t, get(t, s, first.ID).Attempts)
+	passUntil(t, d, func() bool { return get(t, s, first.ID).Status == Failed })
+	assert.Equal(t, MaxAttempts, get(t, s, first.ID).Attempts)
+	assert.Contains(t, told.all(), "operator: Task "+first.ID+" (Weekly report): failed: writer-c stopped answering for 11m0s, and pao gave up after 3 attempts.")
+	passUntil(t, d, func() bool { return get(t, s, second.ID).Assignee == "writer-d" })
 }
 
-func TestIdleConfiguredAgentGetsItsBlockedTaskAgain(t *testing.T) {
+func TestIdleConfiguredAgentLosesItsBlockedTask(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	a := newAnswering()
@@ -153,14 +155,26 @@ func TestIdleConfiguredAgentGetsItsBlockedTaskAgain(t *testing.T) {
 	d.Pass(t.Context())
 	item = get(t, s, item.ID)
 	require.Equal(t, "bee", item.Assignee)
-	item.Status = Blocked
-	require.NoError(t, s.Store.Put(FolderOpen, item))
+	told := &notices{}
+	s.Notify = told.notify
 	a.stop("bee")
-	d.Pass(t.Context())
-	got := get(t, s, item.ID)
-	assert.Equal(t, Assigned, got.Status)
-	assert.Equal(t, "bee", got.Assignee)
-	assert.Len(t, fleet.sent("bee"), 2)
+	for attempt := 1; attempt <= MaxAttempts; attempt++ {
+		item.Status = Blocked
+		require.NoError(t, s.Store.Put(FolderOpen, item))
+		d.Pass(t.Context())
+		item = get(t, s, item.ID)
+		require.Empty(t, item.Assignee)
+		require.Equal(t, attempt, item.Attempts)
+		assert.Len(t, fleet.sent("bee"), attempt)
+		if attempt < MaxAttempts {
+			require.Equal(t, Open, item.Status)
+			d.Pass(t.Context())
+			item = get(t, s, item.ID)
+			require.Equal(t, "bee", item.Assignee)
+		}
+	}
+	assert.Equal(t, Failed, item.Status)
+	assert.Contains(t, told.all(), "operator: Task "+item.ID+" (Weekly report): failed: bee stopped answering for 11m0s, and pao gave up after 3 attempts.")
 }
 
 func TestAOneOffWaitingOnTheOperatorIsNotUnresponsiveHere(t *testing.T) {

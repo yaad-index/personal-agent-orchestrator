@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 )
@@ -44,7 +43,7 @@ func (d *Dispatcher) parkedTask(t Task) bool {
 	return true
 }
 
-// assigneeUnresponsive retries idle work without charging a launch failure.
+// assigneeUnresponsive counts a silent assignment as a failed try.
 func (d *Dispatcher) assigneeUnresponsive(ctx context.Context, before Task) bool {
 	if d.Responsive == nil || before.Interrupted {
 		return false
@@ -60,36 +59,9 @@ func (d *Dispatcher) assigneeUnresponsive(ctx context.Context, before Task) bool
 	if !ok {
 		return false
 	}
-	d.Svc.mu.Lock()
-	t, folder, err := d.Svc.Store.Get(before.ID)
-	if err != nil || t.stopped() || t.Interrupted || t.Assignee != before.Assignee || !t.Updated.Equal(before.Updated) || t.Status != before.Status {
-		d.Svc.mu.Unlock()
-		return false
-	}
-	why := fmt.Sprintf("%s stopped answering for %s", t.Assignee, silent.Round(time.Second))
-	if t.OneOff {
-		t.setStatus(Open)
-		t.Released = true
-		why += "; released to be dispatched afresh"
-	} else {
-		t.setStatus(Assigned)
-		why += "; reassigned to the same agent"
-	}
-	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryStatus, Status: t.Status, Text: why})
-	err = d.Svc.Store.Put(folder, t)
-	d.Svc.mu.Unlock()
-	if err != nil {
-		slog.Warn("dispatch: could not reclaim idle task", "task", t.ID, "error", err)
-		return false
-	}
-	if !t.OneOff {
-		if err := d.Fleet.Deliver(ctx, t.Assignee, t.Owner, d.brief(t, t.Assignee)); err != nil {
-			// Keep the reservation for the next timeout.
-			slog.Warn("dispatch: could not redeliver task", "task", t.ID, "error", err)
-		}
-	}
-	d.Svc.notify(ctx, t, Pao, head(t)+": "+why+".")
-	return true
+	why := fmt.Sprintf("%s stopped answering for %s", before.Assignee, silent.Round(time.Second))
+	n, _ := d.attemptFailed(ctx, before.ID, before.Assignee, why, &before)
+	return n > 0
 }
 
 // heldByParked says t waits because a parked task of its trigger holds a
