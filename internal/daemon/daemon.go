@@ -1185,6 +1185,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	if opts.ConfigPath != "" {
 		localOpts = append(localOpts, local.WithReload(reloadAPI(reload)))
+		// The UI's sync is the command's (ADR-0135), then this reload.
+		localOpts = append(localOpts, local.WithConfigSync(configSyncer{folder: nb.configFolder(opts.ConfigPath), reload: reload}))
 		hup := make(chan os.Signal, 1)
 		ossignal.Notify(hup, syscall.SIGHUP)
 		defer ossignal.Stop(hup)

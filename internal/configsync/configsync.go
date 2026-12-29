@@ -422,3 +422,23 @@ func (f Folder) Rollback(ctx context.Context, ref string) (Result, error) {
 	}
 	return Result{Previous: prev, Current: target, Changed: prev != target}, nil
 }
+
+// State is where a git-sourced folder stands.
+type State struct {
+	Commit string // commit checked out
+	Branch string // branch checked out; empty when pinned to a commit
+}
+
+// State says where the folder stands. An error means it is not a git working
+// tree with a commit checked out, so there is nothing to sync.
+func (f Folder) State(ctx context.Context) (State, error) {
+	top, _, err := f.root(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	commit, branch, err := f.head(ctx, top)
+	if err != nil {
+		return State{}, err
+	}
+	return State{Commit: commit, Branch: branch}, nil
+}

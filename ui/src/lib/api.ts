@@ -230,6 +230,42 @@ export const skillsView = () => call<Skills>("GET", "/v1/skills");
 export const backends = () => call<Backend[]>("GET", "/v1/backends");
 export const template = (name: string) => call<TemplateFile>("GET", `/v1/templates/${encodeURIComponent(name)}`);
 export const restartNode = () => call<void>("POST", "/v1/node/restart");
+
+// ConfigSyncState says whether the node's configuration folder is a git
+// working tree it can sync (ADR-0135), and where it stands.
+export interface ConfigSyncState {
+  git: boolean;
+  commit?: string;
+  // branch is empty when a rollback pinned the folder to a commit.
+  branch?: string;
+}
+
+// ConfigSync is what a sync did, as `pao config sync` reports it.
+export interface ConfigSync {
+  previous: string;
+  current: string;
+  // changed is false when the folder was already up to date.
+  changed: boolean;
+  branch: string;
+  // pushed says the folder's own commits were pushed to the remote first.
+  pushed: boolean;
+  applied: string[];
+  notes: string[];
+  // restart_only are changed settings only a restart puts in effect; when
+  // there are any the node did not reload.
+  restart_only: string[];
+  // reload_error says why the folder moved but the node did not reload.
+  reload_error?: string;
+}
+
+// configSyncState is null on a node that serves no sync, as one started
+// without a configuration file does.
+export const configSyncState = () =>
+  call<ConfigSyncState>("GET", "/v1/config/sync").catch((err) => {
+    if (err instanceof APIError && err.status === 404) return null;
+    throw err;
+  });
+export const syncConfig = () => call<ConfigSync>("POST", "/v1/config/sync");
 export const restartAgent = (name: string) => call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/restart`);
 
 export interface Question {

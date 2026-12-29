@@ -249,3 +249,16 @@ func TestRollbackRefusesATrackedFileOverDeepLocalFile(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(clone, "notes", "a", "b", "local"))
 	assert.Equal(t, "secret", string(b))
 }
+
+func TestStateSaysWhereAGitFolderStands(t *testing.T) {
+	_, clone, f := setup(t)
+	st, err := f.State(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, run(t, clone, "rev-parse", "HEAD"), st.Commit)
+	assert.Equal(t, "main", st.Branch)
+
+	plain := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(plain, "pao.yaml"), []byte("good"), 0o600))
+	_, err = Folder{Config: filepath.Join(plain, "pao.yaml")}.State(context.Background())
+	assert.Error(t, err, "a folder outside git has no state to sync")
+}
