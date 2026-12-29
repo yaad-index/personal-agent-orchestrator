@@ -5,6 +5,20 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.43.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.42.0...pao-v0.43.0) (2026-12-29)
+
+
+### Features
+
+* **comm:** optionally echo voice notes after delivery ([#1027](https://github.com/yaad-index/personal-agent-orchestrator/issues/1027)) ([59b993c](https://github.com/yaad-index/personal-agent-orchestrator/commit/59b993c2f6c103f9e43a4be0f5ab49c36fb2a6f7))
+* **daemon:** resume stale agents automatically at a safe point ([#1022](https://github.com/yaad-index/personal-agent-orchestrator/issues/1022)) ([c0e6bab](https://github.com/yaad-index/personal-agent-orchestrator/commit/c0e6babb2a138a85892582ed11dfd999b0611ec9))
+* **mounts:** announce pending mount changes, release mounts on end, add mount commands ([#1028](https://github.com/yaad-index/personal-agent-orchestrator/issues/1028)) ([b44fcd5](https://github.com/yaad-index/personal-agent-orchestrator/commit/b44fcd55f564d3fe4bd882073aa8dd5efaa8e9b2))
+
+
+### Bug Fixes
+
+* **agents:** offer restart with resume for temporary agents ([#1021](https://github.com/yaad-index/personal-agent-orchestrator/issues/1021)) ([d4e63f1](https://github.com/yaad-index/personal-agent-orchestrator/commit/d4e63f1a96dc2bcb74926acb67f50ee60718521e)), refs [#1019](https://github.com/yaad-index/personal-agent-orchestrator/issues/1019)
+
 ## [0.42.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.41.0...pao-v0.42.0) (2026-12-29)
 
 
